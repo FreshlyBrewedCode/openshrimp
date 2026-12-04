@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Agents, agentWidget } from "./agents.ts";
+import { AGENT_TTL_MS, Agents, agentWidget } from "./agents.ts";
 import { Hub, PATCH_INTERVAL_MS } from "./hub.ts";
 import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
 
@@ -335,6 +335,46 @@ describe("agents", () => {
     const bad = agents.report("s2", { label: "x", state: "sleeping" }, "t");
     expect(!bad.ok && bad.error).toContain("state");
     expect(agents.report("bad id!", { label: "x", state: "done" }, "t").ok).toBe(false);
+  });
+
+  test("a report without a detail keeps the detail while the state stays the same", () => {
+    const { hub, clock } = setup();
+    const agents = new Agents(hub, clock);
+    const detailOf = () =>
+      (hub.get("agent-s4")!.spec.elements.detail?.props as { text: unknown[] } | undefined)
+        ?.text[0];
+    const report = (state: "working" | "needs-you" | "done", detail?: string) =>
+      ok(agents.report("s4", { label: "x", state, detail }, "t"));
+    report("needs-you", "Allow Bash");
+    const before = hub.get("agent-s4")!;
+    clock.advance(6000);
+    report("needs-you"); // the notification, six seconds later
+    expect(hub.get("agent-s4")).toEqual(before); // same detail, same elapsed start
+    report("working"); // the state changed: the old detail does not follow
+    expect(detailOf()).toEqual({ $elapsed: expect.any(String) }); // only the elapsed time
+    report("working", "Thinking");
+    report("working");
+    expect(detailOf()).toBe("Thinking");
+  });
+
+  test("an agent the hub stops hearing from is dropped; any report keeps it alive", () => {
+    const { hub, clock } = setup();
+    const agents = new Agents(hub, clock);
+    const report = (state: "working" | "done" = "working") =>
+      ok(agents.report("s3", { label: "openshrimp · main", state, detail: "Bash" }, "t"));
+    report();
+    clock.advance(AGENT_TTL_MS - 1000);
+    report(); // unchanged, but it was heard from
+    clock.advance(AGENT_TTL_MS - 1000);
+    expect(hub.has("agent-s3")).toBe(true);
+    clock.advance(2000);
+    expect(hub.has("agent-s3")).toBe(false);
+    // Removing it by hand leaves no timer that could remove a later agent of the same id.
+    report();
+    agents.remove("s3");
+    report("done");
+    clock.advance(AGENT_TTL_MS - 1000);
+    expect(hub.has("agent-s3")).toBe(true);
   });
 
   test("every agent widget validates", () => {

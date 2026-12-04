@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { configDir, DEFAULT_PORT, resolvePort } from "./config.ts";
+import { allowedHosts, configDir, DEFAULT_LAB_DIR, DEFAULT_PORT, resolvePort } from "./config.ts";
 import { connect, disconnect, findClaude, MARKETPLACE_REMOTE } from "./connect.ts";
 import { serve } from "./server.ts";
 import { TokenStore } from "./tokens.ts";
@@ -20,6 +20,8 @@ Commands:
 
 Options:
   --port <n>          Port on 127.0.0.1 (default ${DEFAULT_PORT}, env OPENSHRIMP_PORT; 0 = any free port)
+  --allow-host <name> Also answer to this host name (repeatable, env OPENSHRIMP_ALLOW_HOSTS): for a
+                      reverse proxy such as tailscale serve. Off by default; no auth on /device yet
   --config-dir <dir>  Where tokens live (default ~/.config/openshrimp, env OPENSHRIMP_CONFIG_DIR)
   --no-mcp            connect: skip the MCP server (status hooks only)
   --no-plugin         connect: skip the plugin (MCP server only)
@@ -36,6 +38,7 @@ async function main(argv: string[]): Promise<number> {
       name: { type: "string" },
       "no-mcp": { type: "boolean", default: false },
       "no-plugin": { type: "boolean", default: false },
+      "allow-host": { type: "string", multiple: true },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -102,8 +105,15 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "serve" && !action) {
-    const serving = serve({ port, tokens, version: pkg.version });
+    const labDir = process.env.OPENSHRIMP_LAB_DIR || DEFAULT_LAB_DIR;
+    const allowHosts = allowedHosts(values["allow-host"]);
+    const serving = serve({ port, tokens, version: pkg.version, allowHosts, labDir });
     console.log(`openshrimp hub ${pkg.version} on ${serving.url}`);
+    console.log(
+      serving.labServed
+        ? `  lab     ${serving.url}/  (the simulator, in Hub mode)`
+        : "  lab     not built: run `bun run lab:build` to serve the simulator here (or `bun run demo`)",
+    );
     console.log(`  device  ws://127.0.0.1:${serving.port}/device`);
     console.log(`  MCP     ${serving.url}/mcp  (bearer token)`);
     console.log(`  agents  ${serving.url}/api/agents/<id>  (bearer token)`);

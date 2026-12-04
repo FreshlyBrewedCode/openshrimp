@@ -19,6 +19,8 @@
     "test": "bun test --pass-with-no-tests packages && cargo test --workspace",
     "check": "bun run format:check && bun run lint && bun run typecheck && bun run test",
     "lab": "bun run --cwd packages/lab dev",
+    "lab:build": "bun run --cwd packages/lab build",
+    "demo": "bun run lab:build && bun run hub serve",
     "lab:shots": "packages/lab/scripts/shots.sh",
     "lab:motion": "packages/lab/scripts/motion.sh"
   },

@@ -336,3 +336,44 @@ nav a.on {
 .poke-id {
   width: 90px;
 }
+
+/* Simulator source switch and the hub link status */
+.sim-source {
+  display: inline-flex;
+  align-self: flex-start;
+  border: 1px solid #c9c9c4;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.sim-source button {
+  padding: 6px 14px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.sim-source button + button {
+  border-left: 1px solid #c9c9c4;
+}
+.sim-source button.on {
+  background: #1f1f20;
+  color: #fff;
+}
+.sim-link {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.sim-link i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: #b5b5b0;
+}
+.sim-link.ok i {
+  background: #1f1f20;
+}

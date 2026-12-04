@@ -1,7 +1,6 @@
-import type { Scene } from "@openshrimp/os";
 import { scenarios, STATUSES, type Scenario, type Status } from "@openshrimp/schema";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Device, LONG_PRESS_MS, type DeviceButton, type Press } from "../sim/Device.tsx";
+import { useEffect, useMemo, useState } from "react";
+import { type DeviceButton, type Press } from "../sim/Device.tsx";
 import {
   advance,
   clockOf,
@@ -17,7 +16,11 @@ import {
 } from "../sim/playback.ts";
 import { agentWidget, SANDBOX, statusOf } from "../sim/sandbox.ts";
 import { follow, frameAt, layersAt, startMotion, type Motion } from "../sim/motion.ts";
-import { FrameView, type WidgetInput } from "../sim/SceneView.tsx";
+import { Screens, SceneInfo, SourceSwitch, useReducedMotion, type Source } from "../sim/parts.tsx";
+import type { WidgetInput } from "../sim/SceneView.tsx";
+import { useButtonKeys } from "../sim/useButtonKeys.ts";
+import { servedByHub } from "../device/served.ts";
+import { HubSimulator } from "./HubSimulator.tsx";
 import { scenario } from "./common.tsx";
 import { describe } from "./Scenarios.tsx";
 
@@ -25,7 +28,8 @@ import { describe } from "./Scenarios.tsx";
  * The OS simulator: the device at the panel's real pixels and at its physical size, a scene
  * source (a scenario played through `packages/os`, plus hand-made widgets), its three buttons
  * on screen and on the keyboard, and playback controls. The view only sees a scene and widget
- * specs (`SceneView`'s seam); the hub will be another source.
+ * specs (`SceneView`'s seam); the live hub is the other source (`HubSimulator.tsx`), switched
+ * with the Scenario / Sandbox / Hub buttons.
  *
  * `?capture` stops both clocks and hands them to a script, deterministically: with
  * `#/simulator?id=<scenario>&seek=<ms>&play=<ms>` the page seeks to `seek` (at rest), then plays
@@ -35,14 +39,6 @@ import { describe } from "./Scenarios.tsx";
  */
 
 const SPEEDS = [0.25, 0.5, 1, 2];
-const KEYS: Record<string, DeviceButton> = {
-  ArrowUp: "top",
-  Enter: "middle",
-  ArrowRight: "middle",
-  ArrowDown: "bottom",
-};
-/** One millimetre in CSS px (CSS fixes 96 px per inch). */
-const MM = 96 / 25.4;
 
 interface Sim {
   pb: Playback;
@@ -98,7 +94,37 @@ function captured(id: string, seekMs: number, playMs: number, reducedMotion: boo
 
 const params = () => new URLSearchParams(location.hash.split("?")[1] ?? "");
 
+/**
+ * The simulator page: the live hub (the default when a hub served this page, or `?hub=` /
+ * `#/simulator?source=hub` says so) or a local scenario.
+ */
 export function Simulator() {
+  const [hub, setHub] = useState(startsOnHub);
+  useEffect(() => {
+    const on = () => setHub(startsOnHub());
+    addEventListener("hashchange", on);
+    return () => removeEventListener("hashchange", on);
+  }, []);
+  const go = (source: Source) => {
+    const hash =
+      source === "hub"
+        ? "source=hub"
+        : `id=${source === "sandbox" ? SANDBOX.id : "split-in-motion"}`;
+    history.replaceState(null, "", `${location.search}#/simulator?${hash}`);
+    setHub(source === "hub");
+  };
+  return hub ? <HubSimulator onSource={go} /> : <LocalSimulator onSource={go} />;
+}
+
+/** Hub mode is the landing view when a hub served the page; a scenario's `id` asks for local. */
+function startsOnHub(): boolean {
+  const q = params();
+  if (q.get("source")) return q.get("source") === "hub";
+  if (q.has("id") || new URLSearchParams(location.search).has("capture")) return false;
+  return servedByHub() || new URLSearchParams(location.search).has("hub");
+}
+
+function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
   const capture = new URLSearchParams(location.search).has("capture");
   const ids = [...Object.keys(scenarios), SANDBOX.id];
   const systemReduced = useReducedMotion();
@@ -111,7 +137,6 @@ export function Simulator() {
       : initial(id, true),
   );
   const [speed, setSpeed] = useState(1);
-  const [pressed, setPressed] = useState<ReadonlySet<DeviceButton>>(new Set());
 
   /** Every change goes through here, so the view follows it. */
   const update = (f: (s: Sim) => Sim) => setSim((s) => settle(f(s), reducedMotion));
@@ -156,50 +181,13 @@ export function Simulator() {
     return () => cancelAnimationFrame(raf);
   }, [capture, speed, reducedMotion]);
 
-  // Keyboard: arrow up / enter / arrow down are the buttons (hold for a long press); space
-  // plays and pauses, r restarts. Held keys live in a ref: the listeners are renewed often.
-  const held = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; fired: boolean }>());
-  useEffect(() => {
-    const keys = held.current;
-    const down = (e: KeyboardEvent) => {
-      if (e.target instanceof Element && e.target.closest("input, select, textarea")) return;
-      const b = KEYS[e.key];
-      if (b) {
-        e.preventDefault();
-        if (e.repeat || keys.has(e.key)) return;
-        const h = {
-          fired: false,
-          timer: setTimeout(() => {
-            h.fired = true;
-            onButton(b, "long");
-          }, LONG_PRESS_MS),
-        };
-        keys.set(e.key, h);
-        setPressed((p) => new Set(p).add(b));
-      } else if (e.key === " ") {
-        e.preventDefault();
-        update((s) => ({ ...s, playing: !s.playing }));
-      } else if (e.key === "r") update(restart);
-    };
-    const up = (e: KeyboardEvent) => {
-      const b = KEYS[e.key];
-      const h = keys.get(e.key);
-      if (!b || !h) return;
-      clearTimeout(h.timer);
-      keys.delete(e.key);
-      if (!h.fired) onButton(b, "short");
-      setPressed((p) => {
-        const n = new Set(p);
-        n.delete(b);
-        return n;
-      });
-    };
-    addEventListener("keydown", down);
-    addEventListener("keyup", up);
-    return () => {
-      removeEventListener("keydown", down);
-      removeEventListener("keyup", up);
-    };
+  // Keyboard: ↑ Enter ↓ are the buttons; space plays and pauses, r restarts.
+  const pressed = useButtonKeys(onButton, (e) => {
+    if (e.target instanceof Element && e.target.closest("input, select, textarea")) return;
+    if (e.key === " ") {
+      e.preventDefault();
+      update((s) => ({ ...s, playing: !s.playing }));
+    } else if (e.key === "r") update(restart);
   });
 
   // Capture mode: stepping by hand from a script (playwright).
@@ -226,34 +214,30 @@ export function Simulator() {
   const s = sim.pb.scenario;
   const end = Math.max(endOf(s) + 3000, sim.t);
 
-  const screen = (unit: number) => (
-    <Device unit={unit} pressed={pressed} onButton={onButton}>
-      <FrameView frame={frame} layers={layers} now={now} scale={1} onInput={onTouch} />
-    </Device>
+  const bare = new URLSearchParams(location.search).has("bare");
+  const screens = (
+    <Screens
+      frame={frame}
+      layers={layers}
+      now={now}
+      pressed={pressed}
+      onButton={onButton}
+      onTouch={onTouch}
+      bare={bare}
+    />
   );
-
-  if (new URLSearchParams(location.search).has("bare"))
-    return <div className="sim-bare">{screen(2)}</div>;
+  if (bare) return <div className="sim-bare">{screens}</div>;
 
   return (
     <div className="sim">
-      <div className="sim-devices">
-        <figure>
-          {screen(2)}
-          <figcaption>
-            480 × 480: the panel's pixels. Buttons on the right edge, or ↑ Enter ↓ (hold for a long
-            press).
-          </figcaption>
-        </figure>
-        <figure>
-          {screen((39 * MM) / 240)}
-          <figcaption>
-            Real size: the screen is 39 mm wide (CSS millimetres, true only if your monitor's DPI
-            matches what the browser assumes).
-          </figcaption>
-        </figure>
-      </div>
+      {screens}
       <div className="sim-panel">
+        <SourceSwitch
+          value={id === SANDBOX.id ? "sandbox" : "scenario"}
+          onChange={(v) =>
+            v === "hub" ? onSource(v) : choose(v === "sandbox" ? SANDBOX.id : "split-in-motion")
+          }
+        />
         <label className="sim-row">
           <span>Scenario</span>
           <select value={id} onChange={(e) => choose(e.target.value)}>
@@ -311,19 +295,6 @@ export function Simulator() {
   );
 }
 
-const REDUCED = "(prefers-reduced-motion: reduce)";
-
-function useReducedMotion(): boolean {
-  return useSyncExternalStore(
-    (on) => {
-      const m = matchMedia(REDUCED);
-      m.addEventListener("change", on);
-      return () => m.removeEventListener("change", on);
-    },
-    () => matchMedia(REDUCED).matches,
-  );
-}
-
 function Scrubber({
   scenario: s,
   t,
@@ -355,39 +326,6 @@ function Scrubber({
         onChange={(e) => onSeek(Number(e.target.value))}
         aria-label="Scenario time"
       />
-    </div>
-  );
-}
-
-function SceneInfo({ scene }: { scene: Scene }) {
-  return (
-    <div className="scene-info">
-      <div className="rl">
-        Scene{" "}
-        <span>
-          · {scene.layout}
-          {scene.direction ? `, ${scene.direction}` : ""}
-        </span>
-      </div>
-      {scene.panes.length === 0 && <div>Nothing on screen.</div>}
-      {scene.panes.map((p) => (
-        <div key={p.widget}>
-          {p.open ? "▸ " : ""}
-          {p.widget}{" "}
-          <span>
-            · {p.size} {p.length} · {p.surface}
-          </span>
-        </div>
-      ))}
-      {scene.peek && (
-        <div>
-          peek {scene.peek.widget}{" "}
-          <span>
-            · from the {scene.peek.edge} · {scene.peek.surface}
-          </span>
-        </div>
-      )}
-      {scene.overflow && <div>+{scene.overflow} waiting off screen</div>}
     </div>
   );
 }

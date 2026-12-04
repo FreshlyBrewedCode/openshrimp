@@ -9,6 +9,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@openshrimp/protocol": "workspace:*",
     "@openshrimp/schema": "workspace:*",
     "zod": "4.6.7"
   }

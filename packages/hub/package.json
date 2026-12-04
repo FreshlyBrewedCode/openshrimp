@@ -1,0 +1,21 @@
+{
+  "name": "@openshrimp/hub",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The OpenShrimp controller: device link, widget store, scene policy and MCP server",
+  "license": "FSL-1.1-ALv2",
+  "bin": {
+    "openshrimp": "./src/cli.ts"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@openshrimp/os": "workspace:*",
+    "@openshrimp/protocol": "workspace:*",
+    "@openshrimp/schema": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

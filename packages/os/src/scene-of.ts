@@ -1,5 +1,5 @@
 import { PANE_NAMES, profile, tokens, type PaneName, type SurfaceName } from "@openshrimp/schema";
-import type { Scene, ScenePane } from "./scene.ts";
+import type { Scene, ScenePane } from "@openshrimp/protocol";
 import { focusTarget, visible, type OsState, type WidgetEntry } from "./state.ts";
 
 /**

@@ -1,0 +1,122 @@
+import { SCHEMA_VERSION, type WidgetSpec } from "@openshrimp/schema";
+import { z } from "zod";
+import type { Clock, Hub, Result } from "./hub.ts";
+
+/**
+ * Agent status for harness integrations (the Claude Code plugin's hooks, others later). A hook
+ * reports one session's state in a few fields; the hub builds the agent widget from it (the
+ * "Agent" column of R3Ladder: Value, Label, Shrimp, Detail with `$elapsed`), so every
+ * integration gets the same look and stays a dumb shell script.
+ *
+ *   PUT    /api/agents/:id  { label, state: working | needs-you | done, detail?, startedAt? }
+ *   DELETE /api/agents/:id
+ *
+ * Lenient on purpose (hooks can't fix their input): a too-long label or detail is shortened,
+ * unknown fields are ignored. Idempotent: the same report twice changes nothing.
+ */
+
+export const AGENT_STATES = ["working", "needs-you", "done"] as const;
+export type AgentState = (typeof AGENT_STATES)[number];
+
+/** The id in the path: a session id or any stable name. The widget id is `agent-<id>`. */
+export const AgentId = z
+  .string()
+  .regex(/^[A-Za-z0-9._-]{1,57}$/, "an agent id is 1 to 57 letters, digits, dots, dashes or _");
+
+export const AgentReport = z.object({
+  /** Who is working: project (and branch). Shortened to 24 characters. */
+  label: z.string().trim().min(1).max(200),
+  state: z.enum(AGENT_STATES),
+  /** The last tool or what it waits for. Shortened to 32 characters. */
+  detail: z.string().trim().max(200).optional(),
+  /**
+   * When the current step began (ISO 8601 or epoch ms), for the elapsed time. Default: when the
+   * state or the detail last changed, as the hub saw it.
+   */
+  startedAt: z.union([z.iso.datetime({ offset: true }), z.number().int().nonnegative()]).optional(),
+});
+export type AgentReport = z.infer<typeof AgentReport>;
+
+const VALUE: Record<AgentState, string> = {
+  working: "Working",
+  "needs-you": "Needs you",
+  done: "Done",
+};
+const SHRIMP: Record<AgentState, "working" | "asks" | "idle"> = {
+  working: "working",
+  "needs-you": "asks",
+  done: "idle",
+};
+/** Done is news (white); the OS lets a notice go quiet (calm) after five minutes. */
+const STATUS = { working: "working", "needs-you": "needs-you", done: "notice" } as const;
+
+const shorten = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1)}…`);
+const iso = (ms: number) =>
+  new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(".000Z", "Z");
+
+/** The agent widget for a report; `since` is the start of the elapsed time (ms). */
+export function agentWidget(r: AgentReport, since: number): WidgetSpec {
+  const detail = r.detail ? shorten(r.detail, 32) : undefined;
+  const parts: unknown[] = [];
+  if (detail) parts.push(detail);
+  if (r.state !== "done") parts.push({ $elapsed: iso(since) });
+  const children = ["state", "name", "shrimp", ...(parts.length ? ["detail"] : [])];
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    root: "widget",
+    elements: {
+      widget: { type: "Widget", props: { status: STATUS[r.state] }, children },
+      state: { type: "Value", props: { text: VALUE[r.state] } },
+      name: { type: "Label", props: { text: shorten(r.label, 24) } },
+      shrimp: { type: "Shrimp", props: { state: SHRIMP[r.state] } },
+      ...(parts.length ? { detail: { type: "Detail", props: { text: parts } } } : {}),
+    },
+  } as WidgetSpec;
+}
+
+/** Agent reports → widgets in the hub. Remembers the last report per agent for `since`. */
+export class Agents {
+  private readonly last = new Map<string, { state: AgentState; detail?: string; since: number }>();
+
+  constructor(
+    private readonly hub: Hub,
+    private readonly clock: Clock,
+  ) {}
+
+  static widgetId(id: string): string {
+    return `agent-${id}`;
+  }
+
+  report(id: string, body: unknown, owner: string): Result<{ widget: string }> {
+    const idOk = AgentId.safeParse(id);
+    if (!idOk.success) return { ok: false, error: idOk.error.issues[0]!.message };
+    const parsed = AgentReport.safeParse(body);
+    if (!parsed.success) {
+      const i = parsed.error.issues[0]!;
+      return { ok: false, error: `${i.path.join(".") || "body"}: ${i.message}` };
+    }
+    const r = parsed.data;
+    const widget = Agents.widgetId(id);
+    const prev = this.hub.has(widget) ? this.last.get(id) : undefined;
+    const since =
+      r.startedAt !== undefined
+        ? typeof r.startedAt === "number"
+          ? r.startedAt
+          : Date.parse(r.startedAt)
+        : prev && prev.state === r.state && prev.detail === r.detail
+          ? prev.since
+          : this.clock.now();
+    this.last.set(id, { state: r.state, detail: r.detail, since });
+    const spec = agentWidget(r, since);
+    const current = this.hub.get(widget);
+    if (current && JSON.stringify(current.spec) === JSON.stringify(spec))
+      return { ok: true, widget };
+    const shown = this.hub.show(spec, { id: widget, owner });
+    return shown.ok ? { ok: true, widget } : shown;
+  }
+
+  remove(id: string): boolean {
+    this.last.delete(id);
+    return this.hub.dismiss(Agents.widgetId(id));
+  }
+}

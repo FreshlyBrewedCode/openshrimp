@@ -1,0 +1,120 @@
+# Run the hub
+
+The hub (`packages/hub`) is the controller: `openshrimp serve`, a Bun process on 127.0.0.1. It
+holds the widgets, runs the scene policy and talks to devices (the simulator, later a board),
+harnesses (MCP) and integrations (HTTP). Code map: [packages/hub/README.md](../../packages/hub/README.md);
+wire format: [packages/protocol/README.md](../../packages/protocol/README.md).
+
+## Start it
+
+```sh
+nix develop -c bun run hub serve                # port 7970
+nix develop -c bun run hub serve --port 7975    # or OPENSHRIMP_PORT=7975
+```
+
+It prints its URLs and logs what connects (devices, refused requests, MCP calls). Ctrl+C stops
+it. Ports: see `LOCAL.md` in the main checkout for the ones free on this machine. In tests use
+`--port 0` (any free port) and a temp `--config-dir`.
+
+## Tokens
+
+MCP and the HTTP API need a bearer token; each client gets its own:
+
+```sh
+nix develop -c bun run hub token create --name claude-code   # printed once, with the claude mcp add line
+nix develop -c bun run hub token list
+nix develop -c bun run hub token revoke claude-code          # by name or id; a running hub sees it at once
+```
+
+Tokens live in `~/.config/openshrimp/tokens.json` (`$XDG_CONFIG_HOME/openshrimp`, or
+`--config-dir` / `OPENSHRIMP_CONFIG_DIR`), mode 0600, **hashed** (SHA-256): the plain token is
+only ever shown by `token create`. Agents: never touch the real config dir in tests; never paste
+a token into the repo, an issue or a PR.
+
+## Connect Claude Code
+
+```sh
+claude mcp add --transport http --scope user openshrimp http://127.0.0.1:7970/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+The tools then show up as `mcp__openshrimp__show` and friends.
+
+## MCP tools
+
+Streamable HTTP, stateless (each POST is one JSON-RPC message with one JSON answer; no session,
+no initialize needed).
+
+| Tool      | Arguments                                                                                                               | Returns                                                                     |
+| --------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `show`    | `widget`: a widget spec (JSON Schema from the catalog)                                                                  | its id; or the readable validation errors (`isError`)                       |
+| `update`  | `id`, and a new `widget` and/or `state` values (top-level keys replace)                                                 | ok, or errors                                                               |
+| `ask`     | `question` (≤ 40), two `options` `{label ≤ 10, value}`, `primary?`, `label?`, `timeout_seconds?` (default 120, max 600) | the chosen value (also `structuredContent.answer`), or "no answer within …" |
+| `dismiss` | `id`                                                                                                                    | ok, or "not on the screen"                                                  |
+
+`show`'s description carries the whole design prompt (`packages/schema/generated/prompt.md`), so
+a model stays inside the design language. An `ask` shows an orange needs-you widget (question,
+Choice, label, shrimp asking), waits for a `choose` from any device, then removes the widget. On
+timeout it is removed too. Clients with a 60 s request timeout (the MCP SDK's default) should
+pass `timeout_seconds` below that.
+
+Call one by hand:
+
+```sh
+TOKEN=osh_...   # from token create
+curl -s http://127.0.0.1:7970/mcp -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"show","arguments":{"widget":
+      {"schemaVersion":1,"root":"widget","elements":{
+        "widget":{"type":"Widget","props":{"status":"notice"},"children":["value","label"]},
+        "value":{"type":"Value","props":{"text":"Done"}},
+        "label":{"type":"Label","props":{"text":"Backup"}}}}}}}'
+```
+
+Or with the MCP inspector (`npx @modelcontextprotocol/inspector`): transport "Streamable HTTP",
+URL `http://127.0.0.1:7970/mcp`, header `Authorization: Bearer <token>`.
+
+## The agents API (for harness integrations)
+
+Hooks are tiny fire-and-forget scripts, so this is simpler than MCP: report a session's state,
+the hub builds the agent widget (R3Ladder's "Agent": Value, Label, Shrimp, Detail with elapsed
+time), so every integration looks the same.
+
+```sh
+curl -s -X PUT http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization: Bearer $TOKEN" \
+  -d '{"label":"openshrimp · main","state":"working","detail":"Bash"}'
+curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization: Bearer $TOKEN"
+```
+
+- `PUT /api/agents/:id` (`POST` works too), id = 1–57 of `A-Za-z0-9._-` (a session id); the
+  widget id is `agent-<id>`. Body (JSON; unknown fields are ignored):
+  - `label` (required): project and branch. Shortened to 24 characters.
+  - `state` (required): `working` (grey, shrimp working), `needs-you` (orange, peeks in, shrimp
+    asks) or `done` (a white "Done"; the OS lets it go quiet, calm, after five minutes).
+  - `detail`: the last tool or what it waits for. Shortened to 32 characters.
+  - `startedAt`: ISO 8601 or epoch ms for the elapsed time. Default: since the state or the
+    detail last changed (so it reads "how long this step has taken").
+  - Answers `200 {"widget":"agent-<id>"}`, or `400 {"error":…}`. Idempotent: the same report
+    again changes nothing on the screen, so hooks may report as often as they like.
+- `DELETE /api/agents/:id`: removes it. Always `204`, also when it was already gone.
+
+## Other endpoints
+
+- `GET /health`: `{ok, version, devices, widgets}`, no token needed (nothing secret in it).
+- `WS /device`: the device protocol. The first message must be a `hello`; the hub answers with
+  the full state. Try it with any WebSocket client: send
+  `{"t":"hello","v":1,"device":"probe","profile":"square-240","catalog":1,"touch":true,"audio":false,"buttons":3,"firmware":"cli"}`.
+
+## Security model (wave 1)
+
+- Listens on 127.0.0.1 only (not configurable). Every request must name a loopback host
+  (`localhost`, `127.0.0.1`, `[::1]`), which stops DNS rebinding, and a request a browser sends
+  must come from a loopback origin (`Origin` header), which stops drive-by web pages.
+- MCP and the agents API need a bearer token; refusals are logged.
+- **The device socket has no authentication yet.** Any local process may connect as a device,
+  see every widget and answer asks. Acceptable on a single-user machine for wave 1; pairing (QR
+  plus short code, a key per device, docs/design "Pairing and handoff") comes before the hub
+  listens beyond loopback for a real board.
+- One scene for all: every connected device (several simulator tabs, a board) sees the same
+  screen, and a button on one changes it for all. The profile is `square-240`.
+- Widgets live in memory: a restart starts empty (integrations report again on their next hook).

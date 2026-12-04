@@ -1,6 +1,14 @@
 export { playScenario, toInput, type PlayedScene } from "./play.ts";
 export { nextDeadline, reduce, type OsInput } from "./reduce.ts";
-export { Direction, Edge, Layout, Scene, ScenePane, ScenePeek, WidgetId } from "./scene.ts";
+export {
+  Direction,
+  Edge,
+  Layout,
+  Scene,
+  ScenePane,
+  ScenePeek,
+  WidgetId,
+} from "@openshrimp/protocol";
 export { sceneOf } from "./scene-of.ts";
 export {
   createState,

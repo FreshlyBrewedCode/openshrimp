@@ -1,7 +1,8 @@
 # Architecture
 
-> Status: agreed at the kickoff brainstorm (2026-12-04), nothing built yet. Decisions are in
-> [docs/adr/](adr/); this document is the map. Update it when the shape changes.
+> Status: agreed at the kickoff brainstorm (2026-12-04); the schema, the OS, the protocol and the
+> hub are built. Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
+> shape changes.
 
 ## The parts
 
@@ -75,19 +76,28 @@ only matters inside the hub.
 ## Device protocol
 
 Transport-independent: the same messages over WebSocket (Wi-Fi) now and Bluetooth GATT later.
-Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0.
+Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; the details are in
+[its README](../packages/protocol/README.md).
 
-- `hello` (device → hub): device id, form-factor profile, catalog version, capabilities (touch,
-  audio, buttons), firmware version.
-- `define` (hub → device): a compiled widget (structure, resolved static values, time bindings).
-- `patch` (hub → device): changed values for a defined widget.
-- `scene` (hub → device): which widgets are shown and how (focus, stack direction and order,
-  peek, accordion), as decided by the scene policy.
-- `event` (device → hub): button, touch, choice, toggle, dismissal.
+- `hello` (device → hub): protocol version, device id, form-factor profile, catalog version, the
+  elements it draws (if not all), capabilities (touch, audio, buttons), firmware version.
+- `welcome` (hub → device): the hub's version and clock. The device drops what it held; the full
+  state follows (every `define`, then the `scene`), so a reconnect needs no resume logic.
+- `define` (hub → device): a compiled widget: elements in keep-order, `$state` resolved,
+  fallbacks applied for this device, only time bindings left. `id` + `rev`; idempotent.
+- `patch` (hub → device): changed prop values for a defined widget (≤ 2/s per widget, last value
+  wins). A change of status, surface or structure is a new `rev` and a `define` instead.
+- `scene` (hub → device): which widgets are shown and how (the `Scene` below).
+- `forget` (hub → device): a widget is gone for good.
+- `event` (device → hub): `button`, `choose`, `toggle`, `dismiss`; optionally numbered, so a
+  device can re-send unacknowledged events (`ack`) after a reconnect.
+- `error` (hub → device): with `fatal`, the hub closes the connection (wrong version, unknown
+  profile, no `hello` first).
 - Later: audio frames for push-to-talk, pairing messages.
 
 JSON on the wire for now; a compact binary encoding (e.g. CBOR) is a later optimisation behind
-the same schema.
+the same schema. In the hub, devices connect at `ws://127.0.0.1:7970/device`
+([docs/agents/hub.md](agents/hub.md)).
 
 ## Scene policy (the "OS")
 
@@ -101,7 +111,8 @@ what the policy needs per widget: its status, its own surface override (white be
 scan), its insertion order and when its status last changed. Never the content: collapse is the
 renderer's job, driven by the pane's size class.
 
-**The scene** (`Scene` in `packages/os`, reused by the protocol's `scene` message) is plain JSON:
+**The scene** (`Scene`, defined in `packages/protocol` so the wire format stays Apache-2.0, and
+re-exported by `packages/os`) is plain JSON:
 the profile; the layout (`focus`, `stack`, `accordion`) and, for stacks, the direction; the panes
 in stack order, each with widget id, size class (`full`, `half`, `third`, `quarter`, `strip`),
 exact length in design units and surface, one of them `open` in an accordion; an optional `peek`
@@ -168,6 +179,12 @@ json-render + AI SDK code mode; the definition there is now our device catalog).
 
 - The device draws validated data only; the hub validates every widget against the catalog
   and rules before compiling it.
+- The hub listens on 127.0.0.1 only. Every request must name a loopback host (no DNS rebinding)
+  and, if a browser sent it, come from a loopback origin (no drive-by pages). MCP and the
+  integration API need a bearer token per client; tokens are stored hashed outside the repo
+  (`~/.config/openshrimp/`) and revoked with `openshrimp token revoke`. Refusals are logged.
+- **Wave 1 limitation:** the device WebSocket is unauthenticated (any local process can connect
+  as a device). Pairing comes before the hub listens beyond loopback.
 - Generated code (saved-widget queries, later) runs only on the hub, sandboxed, limited to the
   tools it declared, after the user approved those capabilities.
 - Agent approvals surface as orange "asks" on the device; the harness keeps its own permissions.

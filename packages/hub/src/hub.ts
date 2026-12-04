@@ -1,0 +1,560 @@
+import { randomBytes } from "node:crypto";
+import {
+  createState,
+  nextDeadline,
+  reduce,
+  sceneOf,
+  type OsInput,
+  type OsState,
+} from "@openshrimp/os";
+import {
+  encode,
+  MAX_DEVICE_MESSAGE,
+  parseDeviceMessage,
+  PROTOCOL_VERSION,
+  type ERROR_CODES,
+  type Event,
+  type Hello,
+  type HubMessage,
+} from "@openshrimp/protocol";
+import {
+  formatIssues,
+  PROFILE_IDS,
+  SCHEMA_VERSION,
+  validateWidget,
+  type WidgetSpec,
+} from "@openshrimp/schema";
+import {
+  compile,
+  diff,
+  FULL_SUPPORT,
+  getPointer,
+  missingBindings,
+  setPointer,
+  shapeOf,
+  type CompiledWidget,
+  type Support,
+} from "./compile.ts";
+
+/** At most one patch per widget per this many ms (≤ 2/s); the last value wins. */
+export const PATCH_INTERVAL_MS = 500;
+/** A device that sends no `hello` within this is closed. */
+export const HELLO_TIMEOUT_MS = 5000;
+/** Event numbers remembered per device, to drop re-sent events. */
+const SEEN_EVENTS = 64;
+
+/** The hub's clock and timers, injectable so tests run on a manual clock. */
+export interface Clock {
+  now(): number;
+  /** Run `fn` after `ms`; returns a cancel function. */
+  later(ms: number, fn: () => void): () => void;
+}
+export const systemClock: Clock = {
+  now: () => Date.now(),
+  later: (ms, fn) => {
+    const t = setTimeout(fn, ms);
+    return () => clearTimeout(t);
+  },
+};
+
+export type Log = (line: string) => void;
+
+/** One connection to a device (a WebSocket now, a GATT link later). */
+export interface DeviceLink {
+  send(text: string): void;
+  close(code: number, reason: string): void;
+  /** Where it connects from, for the log. */
+  remote?: string;
+}
+
+/** What the transport calls on the hub for a connection. */
+export interface DeviceHandle {
+  receive(text: string): void;
+  closed(): void;
+}
+
+export type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
+
+/** How a wait for an answer ended. */
+export type Outcome =
+  | { kind: "chosen"; value: string; label: string }
+  | { kind: "timeout" }
+  | { kind: "dismissed" }
+  | { kind: "aborted" };
+
+/** Who made a widget: an MCP client (by token name) or an integration. For logs and later rules. */
+export type Owner = string;
+
+/**
+ * A live widget. The store is an in-memory map for now; everything in here is plain JSON except
+ * the timer, so persisting it later is a matter of saving `id`, `spec`, `state`, `rev`, `owner`.
+ */
+interface Live {
+  id: string;
+  spec: WidgetSpec;
+  state: Record<string, unknown>;
+  /** Bumped when the shape changes (a new `define`); value changes go out as patches. */
+  rev: number;
+  shape: string;
+  owner: Owner;
+  lastFlush: number;
+  timer: (() => void) | null;
+}
+
+interface Session {
+  link: DeviceLink;
+  hello: Hello | null;
+  support: Support;
+  /** What this device holds: per widget the rev and compiled form last sent. */
+  sent: Map<string, { rev: number; compiled: CompiledWidget }>;
+  lastScene: string;
+  cancelHello: (() => void) | null;
+}
+
+type ErrorCode = (typeof ERROR_CODES)[number];
+
+/**
+ * The hub's core, transport-free: the widget store, compile, the scene policy (the
+ * `@openshrimp/os` reducer, which the hub owns and ticks) and the connected devices.
+ *
+ * Wave-1 simplification: there is one scene. Every connected device (the simulator in several
+ * tabs, a board) gets the same scene, and a button or touch on any of them changes it for all.
+ * The profile is `square-240` for everyone. Per-device scenes come with more profiles.
+ */
+export class Hub {
+  readonly version: string;
+  private readonly clock: Clock;
+  private readonly log: Log;
+  private readonly widgets = new Map<string, Live>();
+  private readonly devices = new Set<Session>();
+  private readonly waiters = new Map<string, Set<(o: Outcome) => void>>();
+  private readonly seen = new Map<string, number[]>();
+  private os: OsState = createState({ profile: "square-240" });
+  private cancelTick: (() => void) | null = null;
+
+  constructor(opts: { clock?: Clock; log?: Log; version?: string } = {}) {
+    this.clock = opts.clock ?? systemClock;
+    this.log = opts.log ?? (() => {});
+    this.version = opts.version ?? "0.0.0";
+  }
+
+  // ---------- widgets ----------
+
+  /** Ids of the live widgets, in stack order. */
+  ids(): string[] {
+    return this.os.widgets.map((w) => w.id);
+  }
+
+  has(id: string): boolean {
+    return this.widgets.has(id);
+  }
+
+  /** The spec and state of a widget (a copy). */
+  get(id: string): { spec: WidgetSpec; state: Record<string, unknown>; rev: number } | null {
+    const w = this.widgets.get(id);
+    return w ? structuredClone({ spec: w.spec, state: w.state, rev: w.rev }) : null;
+  }
+
+  /**
+   * Show a widget: validate, store, send its `define` to every device and add it to the scene.
+   * With an `id` that is live, it replaces that widget instead (the same as `update`).
+   */
+  show(
+    input: unknown,
+    opts: { id?: string; owner?: Owner } = {},
+  ): Result<{ id: string; warnings: string }> {
+    const checked = this.check(input, undefined);
+    if (!checked.ok) return checked;
+    const id = opts.id ?? this.newId();
+    if (this.widgets.has(id)) {
+      const r = this.replace(this.widgets.get(id)!, checked.spec, checked.state);
+      return r.ok ? { ok: true, id, warnings: checked.warnings } : r;
+    }
+    const { spec, state } = checked;
+    const w: Live = {
+      id,
+      spec,
+      state,
+      rev: 0,
+      shape: shapeOf(spec),
+      owner: opts.owner ?? "hub",
+      lastFlush: -Infinity,
+      timer: null,
+    };
+    this.widgets.set(id, w);
+    this.flush(w);
+    const root = rootProps(spec);
+    this.input({ type: "add", widget: id, status: root.status, surface: root.surface });
+    return { ok: true, id, warnings: checked.warnings };
+  }
+
+  /**
+   * Change a widget: a new spec (its `state` merges into the current one), new state values
+   * (top-level keys replace), or both. Value-only changes go out as rate-limited patches.
+   */
+  update(
+    id: string,
+    change: { widget?: unknown; state?: Record<string, unknown> },
+  ): Result<{ warnings: string }> {
+    const w = this.widgets.get(id);
+    if (!w)
+      return {
+        ok: false,
+        error: `No widget "${id}" is live (it may have been dismissed); show it again.`,
+      };
+    const seed = (change.widget as { state?: Record<string, unknown> } | undefined)?.state;
+    const checked = this.check(change.widget ?? w.spec, { ...w.state, ...seed, ...change.state });
+    if (!checked.ok) return checked;
+    const r = this.replace(w, checked.spec, checked.state);
+    return r.ok ? { ok: true, warnings: checked.warnings } : r;
+  }
+
+  /** Take a widget off the screen for good. False when it isn't live. */
+  dismiss(id: string): boolean {
+    if (!this.widgets.has(id)) return false;
+    this.input({ type: "dismiss", widget: id });
+    return true;
+  }
+
+  /**
+   * Wait for the user to answer a widget's Choice. Resolves with the option chosen on a device,
+   * or `timeout`, `dismissed` (the widget went away) or `aborted` (the caller gave up).
+   */
+  waitForChoice(id: string, timeoutMs: number, signal?: AbortSignal): Promise<Outcome> {
+    if (!this.widgets.has(id)) return Promise.resolve({ kind: "dismissed" });
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (o: Outcome) => {
+        if (done) return;
+        done = true;
+        cancel();
+        signal?.removeEventListener("abort", onAbort);
+        this.waiters.get(id)?.delete(finish);
+        resolve(o);
+      };
+      const onAbort = () => finish({ kind: "aborted" });
+      const cancel = this.clock.later(timeoutMs, () => finish({ kind: "timeout" }));
+      if (signal?.aborted) return finish({ kind: "aborted" });
+      signal?.addEventListener("abort", onAbort);
+      let set = this.waiters.get(id);
+      if (!set) this.waiters.set(id, (set = new Set()));
+      set.add(finish);
+    });
+  }
+
+  private newId(): string {
+    let id: string;
+    do id = `w-${randomBytes(4).toString("hex")}`;
+    while (this.widgets.has(id));
+    return id;
+  }
+
+  /** Validate a spec (with `state` overriding its own seed) the way a model needs it. */
+  private check(
+    input: unknown,
+    state: Record<string, unknown> | undefined,
+  ): Result<{ spec: WidgetSpec; state: Record<string, unknown>; warnings: string }> {
+    const candidate =
+      state && typeof input === "object" && input !== null
+        ? { ...input, state: { ...(input as { state?: object }).state, ...state } }
+        : input;
+    const r = validateWidget(candidate);
+    const warnings = formatIssues(r.issues.filter((i) => i.severity === "warning"));
+    if (!r.ok || !r.widget)
+      return { ok: false, error: formatIssues(r.issues.filter((i) => i.severity === "error")) };
+    const { state: seed, ...spec } = r.widget;
+    const merged = (seed ?? {}) as Record<string, unknown>;
+    const missing = missingBindings(spec as WidgetSpec, merged);
+    if (missing.length) return { ok: false, error: missing.join("\n") };
+    return { ok: true, spec: spec as WidgetSpec, state: merged, warnings };
+  }
+
+  private replace(w: Live, spec: WidgetSpec, state: Record<string, unknown>): Result<object> {
+    const shape = shapeOf(spec);
+    const structural = shape !== w.shape;
+    if (structural) w.rev++;
+    w.spec = spec;
+    w.state = state;
+    w.shape = shape;
+    if (structural) this.flush(w);
+    else this.schedule(w);
+    const root = rootProps(spec);
+    this.input({ type: "update", widget: w.id, status: root.status, surface: root.surface });
+    return { ok: true };
+  }
+
+  // ---------- sending ----------
+
+  /** A value change: flush now if the widget's last flush is old enough, else once it is. */
+  private schedule(w: Live) {
+    if (w.timer) return;
+    const wait = w.lastFlush + PATCH_INTERVAL_MS - this.clock.now();
+    if (wait <= 0) this.flush(w);
+    else
+      w.timer = this.clock.later(wait, () => {
+        w.timer = null;
+        this.flush(w);
+      });
+  }
+
+  /**
+   * Bring every device up to date with this widget (a define or a patch each). Only a flush
+   * that sent something starts the next interval.
+   */
+  private flush(w: Live) {
+    w.timer?.();
+    w.timer = null;
+    let sent = false;
+    for (const d of this.devices) if (d.hello && this.sendWidget(d, w)) sent = true;
+    if (sent) w.lastFlush = this.clock.now();
+  }
+
+  /** Send what this device lacks of the widget; false when it was up to date. */
+  private sendWidget(d: Session, w: Live): boolean {
+    const compiled = compile(w.spec, w.state, d.support);
+    const sent = d.sent.get(w.id);
+    const set = sent && sent.rev === w.rev ? diff(sent.compiled, compiled) : null;
+    d.sent.set(w.id, { rev: w.rev, compiled });
+    if (set === null) this.send(d, { t: "define", id: w.id, rev: w.rev, ...compiled });
+    else if (Object.keys(set).length)
+      this.send(d, { t: "patch", id: w.id, rev: w.rev, set: set as never });
+    else return false;
+    return true;
+  }
+
+  private sendScene(only?: Session) {
+    const text = encode({ t: "scene", scene: sceneOf(this.os) });
+    for (const d of only ? [only] : this.devices)
+      if (d.hello && d.lastScene !== text) {
+        d.lastScene = text;
+        d.link.send(text);
+      }
+  }
+
+  private send(d: Session, message: HubMessage) {
+    d.link.send(encode(message));
+  }
+
+  // ---------- the scene policy ----------
+
+  /** Feed the OS reducer; send the scene if it changed; drop widgets the OS let go of. */
+  private input(input: OsInput) {
+    const next = reduce(this.os, input, this.clock.now());
+    if (next === this.os) return;
+    this.os = next;
+    const gone = [...this.widgets.keys()].filter((id) => !next.widgets.some((w) => w.id === id));
+    this.sendScene();
+    for (const id of gone) this.drop(id);
+    this.armTick();
+  }
+
+  private armTick() {
+    this.cancelTick?.();
+    this.cancelTick = null;
+    const at = nextDeadline(this.os);
+    if (at === null) return;
+    this.cancelTick = this.clock.later(Math.max(0, at - this.clock.now()), () => {
+      this.cancelTick = null;
+      this.input({ type: "tick" });
+      this.armTick();
+    });
+  }
+
+  /** Forget a widget the scene no longer has. */
+  private drop(id: string) {
+    const w = this.widgets.get(id);
+    if (!w) return;
+    w.timer?.();
+    this.widgets.delete(id);
+    for (const finish of [...(this.waiters.get(id) ?? [])]) finish({ kind: "dismissed" });
+    this.waiters.delete(id);
+    for (const d of this.devices) if (d.sent.delete(id)) this.send(d, { t: "forget", id });
+  }
+
+  // ---------- devices ----------
+
+  /** A new device connection. It must say `hello` first. */
+  connect(link: DeviceLink): DeviceHandle {
+    const d: Session = {
+      link,
+      hello: null,
+      support: FULL_SUPPORT,
+      sent: new Map(),
+      lastScene: "",
+      cancelHello: null,
+    };
+    this.devices.add(d);
+    d.cancelHello = this.clock.later(HELLO_TIMEOUT_MS, () => {
+      if (!d.hello) this.fatal(d, "hello-first", `no hello within ${HELLO_TIMEOUT_MS / 1000} s`);
+    });
+    return {
+      receive: (text) => this.receive(d, text),
+      closed: () => {
+        d.cancelHello?.();
+        if (this.devices.delete(d) && d.hello) this.log(`device ${d.hello.device} disconnected`);
+      },
+    };
+  }
+
+  /** Connected devices that said hello. */
+  connectedDevices(): { device: string; profile: string; firmware: string }[] {
+    return [...this.devices]
+      .filter((d) => d.hello)
+      .map((d) => ({
+        device: d.hello!.device,
+        profile: d.hello!.profile,
+        firmware: d.hello!.firmware,
+      }));
+  }
+
+  private error(d: Session, code: ErrorCode, message: string) {
+    this.send(d, { t: "error", code, message: message.slice(0, 200) });
+  }
+
+  private fatal(d: Session, code: ErrorCode, message: string) {
+    d.cancelHello?.();
+    this.send(d, { t: "error", code, message: message.slice(0, 200), fatal: true });
+    this.log(`device ${d.hello?.device ?? d.link.remote ?? "?"} refused: ${message}`);
+    this.devices.delete(d);
+    d.link.close(4000, code);
+  }
+
+  private receive(d: Session, text: string) {
+    if (!this.devices.has(d)) return;
+    if (text.length > MAX_DEVICE_MESSAGE) return this.error(d, "invalid", "message too large");
+    const parsed = parseDeviceMessage(text);
+    if (!parsed.ok) {
+      if (!d.hello) return this.fatal(d, "hello-first", `expected a hello: ${parsed.error}`);
+      return this.error(d, "invalid", parsed.error);
+    }
+    const m = parsed.message;
+    if (m.t === "hello") return this.hello(d, m);
+    if (!d.hello) return this.fatal(d, "hello-first", "say hello first");
+    this.event(d, m);
+  }
+
+  private hello(d: Session, m: Hello) {
+    if (m.v !== PROTOCOL_VERSION)
+      return this.fatal(
+        d,
+        "version",
+        `this hub speaks protocol version ${PROTOCOL_VERSION}, not ${m.v}`,
+      );
+    if (!(PROFILE_IDS as readonly string[]).includes(m.profile))
+      return this.fatal(
+        d,
+        "profile",
+        `unknown profile "${m.profile}"; known: ${PROFILE_IDS.join(", ")}`,
+      );
+    if (m.catalog > SCHEMA_VERSION)
+      return this.fatal(
+        d,
+        "catalog",
+        `this hub knows catalog version ${SCHEMA_VERSION}, not ${m.catalog}`,
+      );
+    d.cancelHello?.();
+    d.cancelHello = null;
+    const again = d.hello !== null;
+    d.hello = m;
+    d.support = m.elements ? new Set(m.elements) : FULL_SUPPORT;
+    d.sent.clear();
+    d.lastScene = "";
+    if (!again)
+      this.log(
+        `device ${m.device} connected (${m.profile}, firmware ${m.firmware}${d.link.remote ? `, from ${d.link.remote}` : ""})`,
+      );
+    // Full state: the device drops what it holds on welcome; every widget, then the scene.
+    this.send(d, { t: "welcome", v: PROTOCOL_VERSION, hub: this.version, now: this.clock.now() });
+    for (const id of this.ids()) {
+      const w = this.widgets.get(id);
+      if (w) this.sendWidget(d, w);
+    }
+    this.sendScene(d);
+  }
+
+  private event(d: Session, e: Event) {
+    if (e.n !== undefined) {
+      const seen = this.seen.get(d.hello!.device) ?? [];
+      const repeat = seen.includes(e.n);
+      if (!repeat) this.seen.set(d.hello!.device, [...seen, e.n].slice(-SEEN_EVENTS));
+      if (repeat) return this.send(d, { t: "ack", n: e.n });
+    }
+    this.handleEvent(d, e);
+    if (e.n !== undefined) this.send(d, { t: "ack", n: e.n });
+  }
+
+  private handleEvent(d: Session, e: Event) {
+    if (e.kind === "button")
+      return this.input({ type: "button", button: e.button, press: e.press });
+    const w = this.widgets.get(e.widget);
+    if (!w) return this.error(d, "unknown-widget", `no widget "${e.widget}"`);
+    if (e.kind === "dismiss") {
+      if (rootProps(w.spec).status !== "notice")
+        return this.error(d, "invalid", "only a notice can be dismissed on the device");
+      return this.input({ type: "dismiss", widget: w.id });
+    }
+    const el = w.spec.elements[e.element];
+    if (e.kind === "choose") {
+      if (!el || (el.type !== "Choice" && el.type !== "PhoneOption"))
+        return this.error(d, "unknown-widget", `no choice "${e.element}" in "${w.id}"`);
+      const options = resolved(el.props.options, w.state) as { label: string; value: string }[];
+      const option = options?.find((o) => o.value === e.value);
+      if (!option)
+        return this.error(d, "invalid", `"${e.value}" is not an option of "${e.element}"`);
+      this.input({
+        type: "input",
+        widget: w.id,
+        element: e.element,
+        event: "choose",
+        value: e.value,
+      });
+      for (const finish of [...(this.waiters.get(w.id) ?? [])])
+        finish({ kind: "chosen", value: option.value, label: option.label });
+      return;
+    }
+    // toggle: the device already shows the new state; the hub takes it over (confirms it).
+    if (!el || el.type !== "Toggle")
+      return this.error(d, "unknown-widget", `no toggle "${e.element}" in "${w.id}"`);
+    const on = el.props.on as unknown;
+    if (typeof on === "object" && on !== null && "$state" in on)
+      w.state = setPointer(w.state, (on as { $state: string }).$state, e.value);
+    else
+      w.spec = {
+        ...w.spec,
+        elements: { ...w.spec.elements, [e.element]: { ...el, props: { on: e.value } } },
+      } as WidgetSpec;
+    this.schedule(w);
+    this.input({
+      type: "input",
+      widget: w.id,
+      element: e.element,
+      event: "toggle",
+      value: e.value,
+    });
+  }
+
+  /** Stop timers, close devices, end waits. */
+  close() {
+    this.cancelTick?.();
+    for (const w of this.widgets.values()) w.timer?.();
+    for (const set of this.waiters.values())
+      for (const finish of [...set]) finish({ kind: "aborted" });
+    for (const d of this.devices) {
+      d.cancelHello?.();
+      d.link.close(1001, "hub stopping");
+    }
+    this.devices.clear();
+  }
+}
+
+function rootProps(spec: WidgetSpec) {
+  const root = spec.elements[spec.root]!;
+  if (root.type !== "Widget") throw new Error("the root is not a Widget");
+  return root.props;
+}
+
+function resolved(value: unknown, state: unknown): unknown {
+  if (typeof value === "object" && value !== null && "$state" in value)
+    return getPointer(state, (value as { $state: string }).$state).value;
+  return value;
+}

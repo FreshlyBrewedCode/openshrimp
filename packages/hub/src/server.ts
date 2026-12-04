@@ -1,0 +1,169 @@
+import type { Server, ServerWebSocket } from "bun";
+import { Agents } from "./agents.ts";
+import { HOST } from "./config.ts";
+import { Hub, systemClock, type Clock, type DeviceHandle, type Log } from "./hub.ts";
+import { handleMcp } from "./mcp.ts";
+import { bearerToken, type TokenStore } from "./tokens.ts";
+
+export const DEVICE_PATH = "/device";
+export const MCP_PATH = "/mcp";
+export const AGENTS_PATH = "/api/agents/";
+
+/**
+ * `openshrimp serve`: one HTTP server on 127.0.0.1.
+ *
+ *   GET  /health            liveness and counts, no auth (nothing secret in it)
+ *   WS   /device            the device protocol (the simulator, later a board on the LAN)
+ *   POST /mcp               MCP, streamable HTTP, stateless; bearer token
+ *   PUT  /api/agents/:id    agent status from harness hooks; bearer token
+ *   DELETE /api/agents/:id
+ *
+ * Safe by default (principle 5): loopback only; every request must name a loopback host (no DNS
+ * rebinding) and, if a browser sent it, come from a loopback origin (no drive-by pages). MCP and
+ * the API need a token. The device socket is unauthenticated in wave 1 (see docs/agents/hub.md).
+ */
+
+const LOOPBACK_NAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** `localhost:7970` → true. Requests for any other name are refused. */
+export function isLoopbackHost(host: string | null): boolean {
+  if (!host) return false;
+  const name = host.replace(/:\d+$/, "").toLowerCase();
+  return LOOPBACK_NAMES.has(name);
+}
+
+/** No Origin (not a browser) or a loopback page's origin, e.g. the design lab's. */
+export function isLoopbackOrigin(origin: string | null): boolean {
+  if (origin === null) return true;
+  try {
+    const u = new URL(origin);
+    return (u.protocol === "http:" || u.protocol === "https:") && isLoopbackHost(u.host);
+  } catch {
+    return false;
+  }
+}
+
+export interface ServeOptions {
+  port: number;
+  tokens: TokenStore;
+  log?: Log;
+  clock?: Clock;
+  version?: string;
+}
+
+export interface Serving {
+  hub: Hub;
+  port: number;
+  url: string;
+  stop(): Promise<void>;
+}
+
+type SocketData = { handle?: DeviceHandle; remote: string };
+
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  Response.json(body, { status, headers });
+
+export function serve(opts: ServeOptions): Serving {
+  const log = opts.log ?? ((line: string) => console.log(`${new Date().toISOString()} ${line}`));
+  const clock = opts.clock ?? systemClock;
+  const hub = new Hub({ clock, log, version: opts.version });
+  const agents = new Agents(hub, clock);
+
+  const authenticate = (req: Request, what: string) => {
+    const token = bearerToken(req.headers);
+    const record = token ? opts.tokens.verify(token) : null;
+    if (!record) log(`refused ${what}: ${token ? "unknown token" : "no token"}`);
+    return record;
+  };
+  const unauthorized = () =>
+    json({ error: "missing or invalid bearer token" }, 401, {
+      "WWW-Authenticate": 'Bearer realm="openshrimp"',
+    });
+
+  const server: Server<SocketData> = Bun.serve<SocketData>({
+    hostname: HOST,
+    port: opts.port,
+    async fetch(req, srv) {
+      const url = new URL(req.url);
+      if (!isLoopbackHost(req.headers.get("host")))
+        return json({ error: "this hub only answers to localhost" }, 403);
+      const origin = req.headers.get("origin");
+      if (!isLoopbackOrigin(origin)) {
+        log(`refused ${url.pathname} from origin ${origin}`);
+        return json({ error: "only pages on this machine may talk to the hub" }, 403);
+      }
+      const path = url.pathname;
+
+      if (path === "/health" && req.method === "GET")
+        return json({
+          ok: true,
+          version: hub.version,
+          devices: hub.connectedDevices().length,
+          widgets: hub.ids().length,
+        });
+
+      if (path === DEVICE_PATH) {
+        const remote = srv.requestIP(req)?.address ?? "?";
+        if (srv.upgrade(req, { data: { remote } })) return undefined;
+        return json({ error: "a WebSocket upgrade is expected here" }, 426);
+      }
+
+      if (path === MCP_PATH) {
+        const record = authenticate(req, "mcp");
+        if (!record) return unauthorized();
+        srv.timeout(req, 0); // an `ask` waits for the user
+        return handleMcp(hub, req, { owner: record.name, log });
+      }
+
+      if (path.startsWith(AGENTS_PATH)) {
+        const id = decodeURIComponent(path.slice(AGENTS_PATH.length));
+        const record = authenticate(req, "api");
+        if (!record) return unauthorized();
+        if (req.method === "PUT" || req.method === "POST") {
+          let body: unknown;
+          try {
+            body = await req.json();
+          } catch {
+            return json({ error: "the body is not JSON" }, 400);
+          }
+          const r = agents.report(id, body, record.name);
+          return r.ok ? json({ widget: r.widget }) : json({ error: r.error }, 400);
+        }
+        if (req.method === "DELETE") {
+          agents.remove(id);
+          return new Response(null, { status: 204 });
+        }
+        return json({ error: "use PUT or DELETE" }, 405, { Allow: "PUT, POST, DELETE" });
+      }
+
+      return json({ error: "not found" }, 404);
+    },
+    websocket: {
+      maxPayloadLength: 4096,
+      open(ws: ServerWebSocket<SocketData>) {
+        ws.data.handle = hub.connect({
+          send: (text) => void ws.send(text),
+          close: (code, reason) => ws.close(code, reason),
+          remote: ws.data.remote,
+        });
+      },
+      message(ws, message) {
+        ws.data.handle?.receive(typeof message === "string" ? message : message.toString());
+      },
+      close(ws) {
+        ws.data.handle?.closed();
+      },
+    },
+  });
+
+  const port = server.port!;
+  return {
+    hub,
+    port,
+    url: `http://${HOST}:${port}`,
+    async stop() {
+      hub.close();
+      await server.stop(true);
+    },
+  };
+}

@@ -6,7 +6,7 @@ import {
   type Status,
 } from "@openshrimp/schema";
 import { nextDeadline, reduce, type OsInput } from "./reduce.ts";
-import type { Scene } from "./scene.ts";
+import type { Scene } from "@openshrimp/protocol";
 import { sceneOf } from "./scene-of.ts";
 import { createState, type OsState, type WidgetSurface } from "./state.ts";
 

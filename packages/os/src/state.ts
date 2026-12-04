@@ -1,5 +1,5 @@
 import { profile, type ProfileId, type Status, type SurfaceName } from "@openshrimp/schema";
-import type { Direction } from "./scene.ts";
+import type { Direction } from "@openshrimp/protocol";
 
 /** The surfaces a widget may ask for itself (calm 2 is the OS's, for alternation only). */
 export type WidgetSurface = Exclude<SurfaceName, "calm2">;

@@ -105,7 +105,9 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   widget id is `agent-<id>`. Body (JSON; unknown fields are ignored):
   - `label` (required): project and branch. Shortened to 24 characters.
   - `state` (required): `working` (grey, shrimp working), `needs-you` (orange, peeks in, shrimp
-    asks) or `done` (a white "Done"; the OS lets it go quiet, calm, after five minutes).
+    asks; the value's short form is "asks" for small panes, and the detail comes before the
+    shrimp in keep-order, so a half shows what it waits for) or `done` (a white "Done"; the OS
+    lets it go quiet, calm, after five minutes).
   - `detail`: the last tool or what it waits for. Shortened to 32 characters.
   - `startedAt`: ISO 8601 or epoch ms for the elapsed time. Default: since the state or the
     detail last changed (so it reads "how long this step has taken").

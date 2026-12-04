@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { agentWidget, type AgentState } from "@openshrimp/hub";
 import {
   resolveWidget,
   scenarios,
@@ -162,5 +163,123 @@ describe("the bar as the bottom edge", () => {
     const l = layout("ladder-timer", "pasta", { w: 240, h: 60 });
     const edge = l.draws.find((d): d is RectDraw => d.kind === "rect" && d.y + d.h === 60);
     expect(edge!.x).toBe(0);
+  });
+});
+
+/** The hub's agent widget, as the simulator gets it from Claude Code sessions. */
+function agent(state: AgentState, label: string, detail?: string) {
+  const now = Date.parse("2026-12-04T18:00:00Z");
+  return resolveWidget(agentWidget({ label, state, detail }, now - 90_000), now);
+}
+
+function agentLayout(state: AgentState, label: string, size: Size, detail?: string) {
+  return layoutWidget(agent(state, label, detail), size, { measure: estimateMeasure });
+}
+
+const texts = (l: ReturnType<typeof layoutWidget>) =>
+  l.draws.flatMap((d) =>
+    d.kind === "text" ? [d.lines.map((ln) => ln.map((r) => r.text).join(""))] : [],
+  );
+const types = (l: ReturnType<typeof layoutWidget>) => l.shown.map((e) => e.type).sort();
+
+const LONG = "shrimp-firmware · spike"; // 23 characters, the hub allows 24
+
+describe("stacked agents: you can tell which is which (keep-order over space)", () => {
+  test("a long label at a third: the shrimp gives way, the label stays (cut if it must)", () => {
+    const l = agentLayout("working", LONG, { w: 240, h: 79 }, "Bash");
+    expect(types(l)).toEqual(["Label", "Value"]);
+    const label = texts(l)
+      .flat()
+      .find((t) => t.startsWith("shrimp-f"));
+    expect(label).toBeDefined();
+    // Cut with an ellipsis, but enough left to recognise it (Label.minChars).
+    expect(label!.replace("…", "").length).toBeGreaterThanOrEqual(8);
+  });
+
+  test("a long label at a quarter and at the strip stays", () => {
+    for (const h of [58.5, 34]) {
+      const l = agentLayout("working", LONG, { w: 240, h }, "Bash");
+      expect(types(l)).toEqual(["Label", "Value"]);
+    }
+  });
+
+  test("a short label keeps the shrimp at a third (R3Ladder)", () => {
+    const l = agentLayout("working", "fix-auth", { w: 240, h: 79 });
+    expect(types(l)).toEqual(["Label", "Shrimp", "Value"]);
+  });
+
+  test("never a later element while an earlier one is cut or dropped", () => {
+    for (const state of ["working", "needs-you", "done"] as const) {
+      for (const label of ["fix-auth", "openshrimp · main", LONG]) {
+        for (const h of [79, 58.5, 34]) {
+          const l = agentLayout(state, label, { w: 240, h }, "Allow Bash");
+          const shown = types(l);
+          expect(shown).toContain("Label");
+          const cut = texts(l)
+            .flat()
+            .some((t) => t.endsWith("…"));
+          if (cut) expect(shown).not.toContain("Shrimp");
+        }
+      }
+    }
+  });
+
+  test("two halves: the label gets its width, the value stays on one line", () => {
+    const l = agentLayout("working", "openshrimp · main", { w: 240, h: 119 }, "Bash");
+    expect(texts(l)).toContainEqual(["openshrimp · main"]);
+    const value = l.draws.find((d) => d.kind === "text" && d.lines[0]![0]!.text === "Working");
+    expect(value && value.kind === "text" && value.lines.length).toBe(1);
+  });
+
+  test("a half with a label that fits beside the shrimp keeps R3Ladder's look", () => {
+    const l = agentLayout("working", "fix-auth", { w: 240, h: 119 }, "Bash");
+    expect(types(l)).toEqual(["Label", "Shrimp", "Value"]);
+  });
+
+  test("needs you at half: label, the value on one line, and what it waits for", () => {
+    const l = agentLayout("needs-you", "docs · feat/login", { w: 240, h: 119 }, "Allow Bash");
+    expect(types(l)).toEqual(["Detail", "Label", "Value"]);
+    expect(texts(l)).toContainEqual(["Needs you"]);
+    expect(
+      texts(l)
+        .flat()
+        .some((t) => t.startsWith("Allow Bash")),
+    ).toBe(true);
+  });
+
+  test("needs you at a third: the label whole, the value in its short form", () => {
+    const l = agentLayout("needs-you", "docs · feat/login", { w: 240, h: 79 }, "Allow Bash");
+    expect(types(l)).toEqual(["Label", "Value"]);
+    expect(texts(l)).toContainEqual(["docs · feat/login"]);
+    expect(texts(l)).toContainEqual(["asks"]);
+  });
+
+  test("needs you at the strip says asks", () => {
+    const l = agentLayout("needs-you", "docs", { w: 240, h: 34 });
+    expect(texts(l)).toContainEqual(["asks"]);
+    expect(texts(l)).toContainEqual(["docs"]);
+  });
+
+  test("a question still wraps; a word or two does not", () => {
+    const q = layoutWidget(
+      resolveWidget(
+        {
+          schemaVersion: 1,
+          root: "w",
+          elements: {
+            w: { type: "Widget", props: { status: "needs-you" }, children: ["v", "l"] },
+            v: { type: "Value", props: { text: "Run the migration on staging?" } },
+            l: { type: "Label", props: { text: "docs" } },
+          },
+        } as WidgetSpec,
+        0,
+      ),
+      { w: 240, h: 240 },
+      { measure: estimateMeasure },
+    );
+    const value = q.draws.find((d) => d.kind === "text" && d.lines[0]![0]!.text.startsWith("Run"));
+    expect(value && value.kind === "text" && value.lines.length).toBeGreaterThan(1);
+    const full = agentLayout("needs-you", "docs", { w: 240, h: 240 });
+    expect(texts(full)).toContainEqual(["Needs you"]);
   });
 });

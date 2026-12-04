@@ -52,6 +52,12 @@ const VALUE: Record<AgentState, string> = {
   "needs-you": "Needs you",
   done: "Done",
 };
+/** One word for the smallest panes, as R3Stack's strips say it ("docs · asks"). */
+const SHORT: Record<AgentState, { short?: string }> = {
+  working: {},
+  "needs-you": { short: "asks" },
+  done: {},
+};
 const SHRIMP: Record<AgentState, "working" | "asks" | "idle"> = {
   working: "working",
   "needs-you": "asks",
@@ -70,13 +76,23 @@ export function agentWidget(r: AgentReport, since: number): WidgetSpec {
   const parts: unknown[] = [];
   if (detail) parts.push(detail);
   if (r.state !== "done") parts.push({ $elapsed: iso(since) });
-  const children = ["state", "name", "shrimp", ...(parts.length ? ["detail"] : [])];
+  // Keep-order (the widget's call, principle 2): state, name, then for an agent that needs you
+  // what it waits for before the shrimp (a half keeps three elements: "Allow Bash" beats the
+  // mascot), else the shrimp before the detail (R3Ladder's agent).
+  const detailFirst = r.state === "needs-you";
+  const children = [
+    "state",
+    "name",
+    ...(parts.length && detailFirst ? ["detail"] : []),
+    "shrimp",
+    ...(parts.length && !detailFirst ? ["detail"] : []),
+  ];
   return {
     schemaVersion: SCHEMA_VERSION,
     root: "widget",
     elements: {
       widget: { type: "Widget", props: { status: STATUS[r.state] }, children },
-      state: { type: "Value", props: { text: VALUE[r.state] } },
+      state: { type: "Value", props: { text: VALUE[r.state], ...SHORT[r.state] } },
       name: { type: "Label", props: { text: shorten(r.label, 24) } },
       shrimp: { type: "Shrimp", props: { state: SHRIMP[r.state] } },
       ...(parts.length ? { detail: { type: "Detail", props: { text: parts } } } : {}),

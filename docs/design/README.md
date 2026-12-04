@@ -155,7 +155,10 @@ square: **full 240, half 120, third 80, quarter 60, strip ≈ 34**.
   prose version. Forms: bar `bar → thin → edge`, list `rows → next`, toggle `switch → words`,
   result `disc → mark`, handoff `glyph → phone-mark`.
 - **Short forms:** a Label or Value may carry a `short` text for small panes (`Living room` →
-  `Living`, a question → `asks`), as the strips in `R3Ladder.png` and `R3Stack.png` show.
+  `Living`, a question → `asks`), as the strips in `R3Ladder.png` and `R3Stack.png` show. The
+  strip prefers them; at a third and a quarter they are used when the full text would cut or
+  drop an element (a value's short form ranks below its smallest size). Narrow columns always
+  use them.
 
 ### How the OS places elements (settled by the design lab)
 
@@ -169,9 +172,20 @@ The lab's renderer (`packages/lab/src/render/layout.ts`, see
   left (padding per step in `metrics.Pane`): elements drop from the back of the keep-order;
   the value never drops. The value takes the largest size of the scale that fits (it may wrap
   to three lines at full, two at half).
+- **Keep-order wins over space:** nothing later in the keep-order shows while an earlier
+  element is dropped or cut for lack of room (only the drop table drops out of order). Before
+  anything is cut or dropped the value shrinks: down its sizes, then (in a row) to its `short`
+  form. A label (or a list row) that still doesn't fit whole is cut with an ellipsis, keeping
+  at least `metrics.Label.minChars` characters, rather than dropped: in a stack of agents the
+  label is how you tell them apart.
+- **One line for a word or two:** a value of up to `metrics.Value.oneLineWords` words takes a
+  smaller size on one line before it wraps ("Needs you"); wrapping is for questions.
 - **Where, by type:** full and half stack top to bottom: steps, result disc, handoff glyph,
   shrimp, label, short code, value + unit, bar, details, list, trend, toggle, buttons. At half
-  the shrimp moves beside the label and value, and the result disc sits before the value.
+  the shrimp moves beside the label and value, and the result disc sits before the value. The
+  shrimp never takes width the label needs: a label too long to sit beside it gets the full
+  width and the shrimp moves beside the value alone, at its half size or its third size if
+  the value's lines are that tall; otherwise it drops.
   Below a half, one row: `[shrimp] label or next list row … [mark] value`, a thin bar or the
   steps under it, the edge at the bottom.
 - **The label becomes an overline** (caps, 12) next to a list (`PACKING · 2/4`), steps, a short

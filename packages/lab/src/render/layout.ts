@@ -10,6 +10,7 @@ import type { Draw, Run, TextDraw } from "./draw.ts";
 import type { Measure } from "./measure.ts";
 import {
   formAt,
+  STEPS,
   metric,
   metricAt,
   metricList,
@@ -416,13 +417,20 @@ function layoutColumn(ctx: Ctx, all: El[]) {
   }
   const budget = ctx.size.h - 2 * ctx.padY;
   const valueSizes = typeSizes("value", ctx.step);
+  // A value of a word or two ("Needs you") takes a smaller size on one line before it wraps;
+  // wrapping is for questions and sentences.
+  const valueEl = set.find(isValue);
+  const words = valueEl ? str(valueEl.props.text).split(/\s+/).filter(Boolean).length : 0;
+  const passes = words > 1 && words <= metric("Value", "oneLineWords") ? [1, 0] : [0];
   for (;;) {
     const discSizes = discCandidates(ctx, set);
     const sizes = set.some(isValue) ? valueSizes : [0];
-    for (const vs of sizes) {
-      for (const ds of discSizes) {
-        const blocks = columnBlocks(ctx, set, vs, ds);
-        if (blocks && total(blocks) <= budget) return placeColumn(ctx, set, blocks);
+    for (const lines of passes) {
+      for (const vs of sizes) {
+        for (const ds of discSizes) {
+          const blocks = columnBlocks(ctx, set, vs, ds, false, lines);
+          if (blocks && total(blocks) <= budget) return placeColumn(ctx, set, blocks);
+        }
       }
     }
     const i = set.findLastIndex((e) => !isValue(e));
@@ -467,7 +475,18 @@ function placeColumn(ctx: Ctx, set: El[], blocks: Block[]) {
   };
 }
 
-function columnBlocks(ctx: Ctx, set: El[], vs: number, ds: number, force = false): Block[] | null {
+/**
+ * The column's blocks with the value at size `vs` (and a result disc at `ds`); null when it
+ * doesn't fit that way. `lines` caps the value's lines (0: as many as the step allows).
+ */
+function columnBlocks(
+  ctx: Ctx,
+  set: El[],
+  vs: number,
+  ds: number,
+  force = false,
+  lines = 0,
+): Block[] | null {
   const { step, colors: c, padX } = ctx;
   const full = step === "full";
   const contentW = ctx.size.w - 2 * padX;
@@ -488,31 +507,61 @@ function columnBlocks(ctx: Ctx, set: El[], vs: number, ds: number, force = false
   const choice = find("Choice") ?? find("PhoneOption");
   const details = set.filter((e) => e.type === "Detail");
 
-  const shrimpSide = !!shrimp && !full;
-  const shrimpSize = shrimp ? metric("Shrimp", "size", step) : 0;
   const discInline = !!result && result.form === "disc" && !full;
   const resultRow = !!result && result.form === "disc" && full;
-  const textW = contentW - (shrimpSide ? shrimpSize + metric("Shrimp", "gapSide") : 0);
-
-  // The value: largest size whose words fit in the lines this step allows.
-  let valueLines: Run[][] = [];
-  let valueLH = 0;
   const listOverline = !!list && !!label;
-  if (value && !listOverline) {
+  const gapSide = metric("Shrimp", "gapSide");
+
+  // The value: largest size whose words fit in the lines this step allows, in `textW`.
+  const valueOf = (textW: number): { lines: Run[][]; lh: number } | null => {
+    if (!value || listOverline) return { lines: [], lh: 0 };
     const valueW = textW - (discInline ? ds + metric("Result", "inlineGap") : 0);
     const proto = run("value", vs, c.text, str(value.props.text));
     const uRun = unit ? unitRun(ctx, unit, vs, false) : undefined;
-    const maxLines = force ? 1 : metric("Value", "maxLines", step);
-    let lines = wrap(ctx, proto, valueW, maxLines);
-    if (!lines && force) lines = [proto.text];
-    if (!lines) return null;
-    if (uRun && lines.length === 1) {
-      const w = width(ctx, { ...proto, text: lines[0]! }) + width(ctx, uRun);
+    const maxLines = force ? 1 : lines || metric("Value", "maxLines", step);
+    let wrapped = wrap(ctx, proto, valueW, maxLines);
+    if (!wrapped && force) wrapped = [proto.text];
+    if (!wrapped) return null;
+    if (uRun && wrapped.length === 1) {
+      const w = width(ctx, { ...proto, text: wrapped[0]! }) + width(ctx, uRun);
       if (w > valueW && !force) return null;
-      valueLines = [[{ ...proto, text: lines[0]! }, uRun]];
-    } else valueLines = lines.map((l) => [{ ...proto, text: l }]);
-    valueLH = lineHeight("value", vs);
-  }
+      return { lines: [[{ ...proto, text: wrapped[0]! }, uRun]], lh: lineHeight("value", vs) };
+    }
+    return { lines: wrapped.map((l) => [{ ...proto, text: l }]), lh: lineHeight("value", vs) };
+  };
+
+  // The shrimp at half sits beside the text, never taking width the label (earlier in
+  // keep-order) needs: beside label and value when the label fits next to it (R3Ladder's
+  // half), else beside the value alone, as large as the value's lines allow (its size at this
+  // step or a smaller one's), else it doesn't fit this way.
+  const labelSize = typeSizes("label", step)[0] ?? 15;
+  const labelW = label ? width(ctx, run("label", labelSize, c.dim, str(label.props.text))) : 0;
+  let shrimpSize = shrimp ? metric("Shrimp", "size", step) : 0;
+  let shrimpBy: "none" | "text" | "value" = shrimp && !full ? "text" : "none";
+  let textW = contentW - (shrimpBy === "text" ? shrimpSize + gapSide : 0);
+  let valueW = textW;
+  let v: { lines: Run[][]; lh: number } | null;
+  if (shrimpBy === "text" && labelW > textW) {
+    shrimpBy = "value";
+    textW = contentW;
+    const fallbacks = STEPS.slice(STEPS.findIndex((s) => s.name === step))
+      .map((s) => metricAt("Shrimp", "size", s.name))
+      .filter((n): n is number => n !== undefined);
+    v = null;
+    for (const size of fallbacks) {
+      const got = valueOf(contentW - size - gapSide);
+      if (got && got.lines.length && got.lines.length * got.lh >= size) {
+        shrimpSize = size;
+        valueW = contentW - size - gapSide;
+        v = got;
+        break;
+      }
+    }
+    if (!v) return null;
+  } else v = valueOf(valueW);
+  if (!v) return null;
+  const valueLines = v.lines;
+  const valueLH = v.lh;
 
   const overline =
     !!label && (!!list || !!steps || !!shortCode || valueLines.length > 1 || resultRow);
@@ -582,7 +631,7 @@ function columnBlocks(ctx: Ctx, set: El[], vs: number, ds: number, force = false
     });
   }
 
-  if (shrimp && !shrimpSide) {
+  if (shrimp && shrimpBy === "none") {
     blocks.push({
       h: shrimpSize,
       above: 0,
@@ -627,14 +676,19 @@ function columnBlocks(ctx: Ctx, set: El[], vs: number, ds: number, force = false
       vx += ds + metric("Result", "inlineGap");
     }
     const vy = y + (valueBlockH - valueLines.length * valueLH) / 2;
-    out.push(textDraw(vx, vy, textW - (vx - x), valueLH, valueLines));
+    out.push(textDraw(vx, vy, valueW - (vx - x), valueLH, valueLines));
     return out;
   };
 
-  if (shrimpSide && shrimp) {
+  if (shrimpBy !== "none" && shrimp) {
     const lb = labelBlock;
     const textH = (lb?.h ?? 0) + valueBlockH;
     const h = Math.max(textH, shrimpSize);
+    // Beside the text: centred on label and value. Beside the value: centred on its lines.
+    const sy = (y: number) =>
+      shrimpBy === "text"
+        ? y + (h - shrimpSize) / 2
+        : y + (h - textH) / 2 + (lb?.h ?? 0) + (valueBlockH - shrimpSize) / 2;
     blocks.push({
       h,
       above: 0,
@@ -645,13 +699,7 @@ function columnBlocks(ctx: Ctx, set: El[], vs: number, ds: number, force = false
         if (lb) out.push(textDraw(x, ty, textW, lb.lh, [[lb.run]]));
         out.push(...renderValue(ty + (lb?.h ?? 0)));
         out.push(
-          ...shrimpDraw(
-            str(shrimp.props.state),
-            x + contentW - shrimpSize,
-            y + (h - shrimpSize) / 2,
-            shrimpSize,
-            c,
-          ),
+          ...shrimpDraw(str(shrimp.props.state), x + contentW - shrimpSize, sy(y), shrimpSize, c),
         );
         return out;
       },
@@ -927,9 +975,10 @@ function layoutRow(ctx: Ctx, all: El[]) {
   interface Plan {
     valueRuns: Run[];
     vs: number;
-    left?: { kind: "label"; run: Run } | { kind: "list"; size: number };
+    left?: { kind: "label"; run: Run } | { kind: "list"; size: number; w: number };
     shrimp: boolean;
-    complete: boolean;
+    /** How well each left element shows, in keep-order (see `rank`). */
+    score: number[];
   }
 
   const rightWidth = (runs: Run[]) =>
@@ -941,67 +990,108 @@ function layoutRow(ctx: Ctx, all: El[]) {
     return t ? run("label", size, c.dim, t) : undefined;
   };
 
+  // How well a text shows: whole (its text or its short form), cut with an ellipsis but keeping
+  // enough to recognise it, cut to a stub, or not at all. Plans compare these in keep-order.
+  const WHOLE = 3;
+  const CUT = 2;
+  const STUB = 1;
+  const minChars = metric("Label", "minChars");
+  const cutLevel = (full: string, cut: Run) => {
+    const kept = [...cut.text].length - 1;
+    return kept >= Math.min(minChars, [...full].length - 1) ? CUT : STUB;
+  };
+
+  // Keep-order of the left side: the first text item (label or list row) and the shrimp.
+  const leftOrder = [leftText, shrimpSize ? shrimp : undefined]
+    .filter((e): e is El => !!e)
+    .sort((a, b) => all.indexOf(a) - all.indexOf(b));
+
   const plan = (vs: number, text: string): Plan | null => {
     const valueRuns = text ? [run("value", vs, c.text, text)] : [];
     if (text && unit && value) valueRuns.push(unitRun(ctx, unit, vs, true));
     let room = W - (text ? rightWidth(valueRuns) : 0);
     if (room < 0) return null;
-    let complete = true;
     let left: Plan["left"];
     let useShrimp = false;
-    // Keep-order decides who gets the room first.
-    const order = [leftText, shrimpSize ? shrimp : undefined]
-      .filter((e): e is El => !!e)
-      .sort((a, b) => all.indexOf(a) - all.indexOf(b));
-    for (const e of order) {
-      if (e.type === "Shrimp") {
+    const score: number[] = [];
+    // Keep-order decides who gets the room first, and an element only gets room while every
+    // element before it shows whole: nothing later takes the place of an earlier one.
+    let open = true;
+    for (const e of leftOrder) {
+      let level = 0;
+      const avail = room - gap;
+      if (open && e.type === "Shrimp") {
         // A leading shrimp may sit in the row's left padding (the glyph is round).
         const need = shrimpSize + metric("Shrimp", "gapSide") - metric("Shrimp", "rowInset");
-        if (room - gap >= need) {
+        if (avail >= need) {
           useShrimp = true;
           room -= need;
-        } else complete = false;
-        continue;
-      }
-      if (e.type === "List") {
-        if (nextRow && room - gap >= listRowWidth(ctx, nextRow.text, listSize)) {
-          left = { kind: "list", size: listSize };
-          room -= listRowWidth(ctx, nextRow.text, listSize);
-        } else complete = false;
-        continue;
-      }
-      // A label: the short text at the strip, else the full text if it fits, else the short.
-      const preferShort = step === "strip" && !!str(e.props.short);
-      let chosen: Run | undefined;
-      for (const size of labelSizes) {
-        for (const short of preferShort ? [true, false] : [false, true]) {
-          const r = labelRun(size, short);
-          if (r && room - gap >= width(ctx, r)) {
+          level = WHOLE;
+        }
+      } else if (open && e.type === "List" && nextRow) {
+        const need = listRowWidth(ctx, nextRow.text, listSize);
+        const textRoom = avail - (need - width(ctx, run("listRow", listSize, "", nextRow.text)));
+        const r = fit(ctx, run("listRow", listSize, "", nextRow.text), textRoom);
+        if (need <= avail) level = WHOLE;
+        else if (textRoom > 0 && width(ctx, r) <= textRoom) level = cutLevel(nextRow.text, r);
+        if (level) {
+          const w = Math.min(need, avail);
+          left = { kind: "list", size: listSize, w };
+          room -= w;
+        }
+      } else if (open && e.type === "Label") {
+        // The short text first at the strip, else the full text if it fits, else the short;
+        // a label that fits in neither form is cut with an ellipsis, never dropped for a
+        // later element.
+        const preferShort = step === "strip" && !!str(e.props.short);
+        let chosen: Run | undefined;
+        for (const size of labelSizes) {
+          for (const short of preferShort ? [true, false] : [false, true]) {
+            const r = labelRun(size, short);
+            if (r && avail >= width(ctx, r)) {
+              chosen = r;
+              break;
+            }
+          }
+          if (chosen) break;
+        }
+        if (chosen) level = WHOLE;
+        else {
+          const r0 = labelRun(labelSizes[0] ?? 15, false);
+          const r = r0 && avail > 0 ? fit(ctx, r0, avail) : undefined;
+          if (r0 && r && width(ctx, r) <= avail) {
             chosen = r;
-            break;
+            level = cutLevel(r0.text, r);
           }
         }
-        if (chosen) break;
+        if (chosen) {
+          left = { kind: "label", run: chosen };
+          room -= width(ctx, chosen);
+        }
       }
-      if (chosen) {
-        left = { kind: "label", run: chosen };
-        room -= width(ctx, chosen);
-      } else complete = false;
+      if (level !== WHOLE) open = false;
+      score.push(level);
     }
-    return { valueRuns, vs, left, shrimp: useShrimp, complete };
+    return { valueRuns, vs, left, shrimp: useShrimp, score };
   };
 
+  /** Keep-order first: the plan whose earliest differing element shows better wins. */
+  const better = (a: Plan, b: Plan) => {
+    for (let i = 0; i < a.score.length; i++) {
+      if (a.score[i] !== b.score[i]) return a.score[i]! > b.score[i]!;
+    }
+    return false;
+  };
+
+  // The value shrinks before anything on the left is cut or dropped: its sizes from the
+  // largest, then its short form (at the strip the short form comes first: a question becomes
+  // "asks"). Of the plans, the best in keep-order wins; on a tie, the larger value.
   let best: Plan | null = null;
-  // At the strip a value's short form comes first (a question becomes "asks").
   const texts = step === "strip" ? [valueShort, valueText] : [valueText, valueShort];
-  outer: for (const text of texts.filter(Boolean)) {
+  for (const text of texts.filter(Boolean)) {
     for (const vs of sizes) {
       const p = plan(vs, text);
-      if (p?.complete) {
-        best = p;
-        break outer;
-      }
-      if (p && !best) best = p;
+      if (p && (!best || better(p, best))) best = p;
     }
   }
   if (!valueText) best = plan(0, "");
@@ -1009,7 +1099,7 @@ function layoutRow(ctx: Ctx, all: El[]) {
     valueRuns: [fit(ctx, run("value", sizes.at(-1) ?? 14, c.text, valueShort || valueText), W)],
     vs: sizes.at(-1) ?? 14,
     shrimp: false,
-    complete: false,
+    score: [],
   };
 
   // Vertical: the row, and below it a thin bar or the steps at a third.
@@ -1046,7 +1136,7 @@ function layoutRow(ctx: Ctx, all: El[]) {
     const r = best.left.run;
     draws.push(textDraw(lx, cy - leftLH / 2, width(ctx, r) + 1, leftLH, [[r]]));
   } else if (best.left?.kind === "list" && nextRow) {
-    draws.push(...listRowDraw(ctx, nextRow, lx, cy - leftLH / 2, W - (lx - padX), best.left.size));
+    draws.push(...listRowDraw(ctx, nextRow, lx, cy - leftLH / 2, best.left.w, best.left.size));
   }
 
   const right = padX + W;

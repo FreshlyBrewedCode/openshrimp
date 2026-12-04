@@ -23,9 +23,12 @@ offline: Space Grotesk is bundled (`packages/lab/fonts/`, OFL).
 pixels and at its real size (the screen is 39 mm wide, drawn in CSS millimetres: right only if
 the monitor's DPI is what the browser assumes), scenes from `packages/os`, animated.
 
-- **Buttons:** on the device's right edge (click; hold for a long press), or the keyboard:
-  ↑ top, Enter (or →) middle, ↓ bottom; hold 500 ms for a long press. Space plays and pauses,
-  `r` restarts. Touching a Choice button or a Toggle in a pane sends the `input`.
+- **Buttons:** the real hardware has three buttons on the device's **top edge**, so the frame
+  draws them there, in a row, left to right: up, select, down (click or tap; hold for a long
+  press), or the keyboard: ↑ top, Enter (or →) middle, ↓ bottom; hold 500 ms for a long press.
+  Which physical button maps to which action is still a proposal until the firmware spike (#9).
+  Space plays and pauses, `r` restarts. Touching a Choice button or a Toggle in a pane sends the
+  `input`.
 - **Playback:** pick a scenario (or **Sandbox**: nothing scripted), play / pause / restart,
   speed 0.25×–2×, the scrubber and the step list (with the steps' notes) seek. Seeking replays
   the scenario from the start; things done by hand are dropped. Time values in widgets tick
@@ -54,8 +57,29 @@ How it is built (`src/sim/`):
   runs (`advance`, `seek`), plus inputs and hand-made widgets (`send`, `put`, `remove`,
   `setStatus`). Tests: `playback.test.ts`. The hub will be another source: it sends `scene`
   and the widget specs; button presses and touches go to it as `event`s instead of `send`.
-- `Device.tsx`: the case and the three buttons; `sandbox.ts`: hand-made agent widgets;
+- `Device.tsx`: the case and the three top-edge buttons (touch targets of at least 44 px); `sandbox.ts`: hand-made agent widgets;
   `parts.tsx`: what both sources share (the source switch, the two screens); `useButtonKeys.ts`.
+
+## Responsive: phones to wide desktops
+
+The lab is used on a phone as much as on a desktop (the hub serves it at `/`). From 360 px wide
+up, portrait and landscape, no page scrolls sideways:
+
+- **Simulator:** the device is the hero and is scaled to fit the viewport (`useFit` in
+  `sim/parts.tsx`, `unitFor` in `sim/Device.tsx`: as wide as the column, as tall as the
+  viewport minus the navigation, at most 2.5 px per design unit; a phone's address bar sliding
+  away does not rescale it). Portrait: device on top, controls below. Landscape and wide: the
+  device stays in view on the left, the controls scroll on the right. The real-size device
+  shows beside the hero from 1200 px.
+- **Touch:** each button's touch target is at least 44 px (it reaches into the room above the
+  case and onto the bezel, never onto the screen), `touch-action` stops double-tap zoom and the
+  300 ms delay, and there is no text selection or callout on a long press. Controls are 44 px
+  high on phones and touch screens.
+- **Navigation:** one row that scrolls sideways inside the bar. **Boards:** less padding, grids
+  reflow to fewer columns, the collapse ladder scrolls inside the page.
+- The viewport meta has `viewport-fit=cover`; padding follows the safe-area insets.
+- Nothing drawn inside the 240 × 240 screen depends on the viewport. `?bare` is unchanged: the
+  case at 2 px per unit for screenshots.
 
 ## Hub mode: the simulator as a device
 

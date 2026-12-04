@@ -185,7 +185,7 @@ const ROWS: { type: ElementType; widget: WidgetSpec }[] = [
 
 export function Sizes() {
   return (
-    <div className="board" style={{ width: 1500, gap: 28 }}>
+    <div className="board" style={{ maxWidth: 1500, gap: 28 }}>
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <div className="eyebrow">LAB · COLLAPSE</div>
         <h1>Every element, five sizes</h1>

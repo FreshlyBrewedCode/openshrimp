@@ -30,7 +30,7 @@ export function Board({
   children: ReactNode;
 }) {
   return (
-    <div className="board" style={{ width, gap }}>
+    <div className="board" style={{ maxWidth: width, gap }}>
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <div className="eyebrow">{eyebrow}</div>
         <h1>{title}</h1>

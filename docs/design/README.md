@@ -177,7 +177,12 @@ The lab's renderer (`packages/lab/src/render/layout.ts`, see
   anything is cut or dropped the value shrinks: down its sizes, then (in a row) to its `short`
   form. A label (or a list row) that still doesn't fit whole is cut with an ellipsis, keeping
   at least `metrics.Label.minChars` characters, rather than dropped: in a stack of agents the
-  label is how you tell them apart.
+  label is how you tell them apart. _Proposed:_ in a row the label is the last thing to give:
+  the value first steps down through the row sizes (a third's, a quarter's, then the strip's
+  15 and 14; no size outside the scale) and takes its `short` form, and only when the full label
+  still doesn't fit beside the smallest value does the label go: its `short` form (agents: the
+  project name without the branch), else a cut that keeps every character that fits (not just
+  `minChars`, which stays the floor). At the strip a label's short form still comes first, except for a "project · branch" label: that one shows whole when it fits. When label and value fit at the large size nothing changes.
 - **One line for a word or two:** a value of up to `metrics.Value.oneLineWords` words takes a
   smaller size on one line before it wraps ("Needs you"); wrapping is for questions.
 - **Where, by type:** full and half stack top to bottom: steps, result disc, handoff glyph,

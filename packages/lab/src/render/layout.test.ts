@@ -224,6 +224,91 @@ describe("stacked agents: you can tell which is which (keep-order over space)", 
     }
   });
 
+  const valueSizeOf = (l: ReturnType<typeof layoutWidget>, text: string) => {
+    for (const d of l.draws)
+      if (d.kind === "text")
+        for (const ln of d.lines) for (const r of ln) if (r.text === text) return r.size;
+    return undefined;
+  };
+
+  test("rows: the value steps down before the label is cut (third and quarter)", () => {
+    for (const h of [79, 58.5]) {
+      const l = agentLayout("working", "api · fix-tests", { w: 240, h }, "Bash");
+      expect(texts(l)).toContainEqual(["api · fix-tests"]);
+      const big = valueSizeOf(agentLayout("working", "docs", { w: 240, h }), "Working")!;
+      expect(valueSizeOf(l, "Working")!).toBeLessThan(big);
+      expect(valueSizeOf(l, "Working")!).toBeGreaterThanOrEqual(14); // the strip's smallest
+    }
+  });
+
+  test("rows: a label that fits keeps the big value (the boards' look)", () => {
+    expect(valueSizeOf(agentLayout("working", "docs", { w: 240, h: 79 }), "Working")).toBe(28);
+    expect(valueSizeOf(agentLayout("working", "docs", { w: 240, h: 58.5 }), "Working")).toBe(24);
+  });
+
+  const withShort = (text: string, short?: string) =>
+    resolveWidget(
+      {
+        schemaVersion: 1,
+        root: "w",
+        elements: {
+          w: { type: "Widget", props: { status: "working" }, children: ["v", "l"] },
+          v: { type: "Value", props: { text: "Working" } },
+          l: { type: "Label", props: { text, ...(short ? { short } : {}) } },
+        },
+      } as WidgetSpec,
+      0,
+    );
+
+  test("rows: too long even beside the smallest value, the short form, then a cut", () => {
+    const text = "a-rather-long-project · a-rather-long-branch";
+    for (const h of [79, 58.5]) {
+      const size = { w: 240, h };
+      const s = layoutWidget(withShort(text, "a-rather-long"), size, { measure: estimateMeasure });
+      expect(texts(s)).toContainEqual(["a-rather-long"]);
+      // No short form: cut with an ellipsis, keeping more than minChars where the room allows.
+      const cut = layoutWidget(withShort(text), size, { measure: estimateMeasure });
+      const t = texts(cut)
+        .flat()
+        .find((x) => x.endsWith("…"))!;
+      expect(t.length - 1).toBeGreaterThan(8);
+      expect(valueSizeOf(cut, "Working")).toBe(15); // the most room for the label
+    }
+  });
+
+  test("the hub gives an agent label its project name as the short form", () => {
+    const l = agentLayout("working", "a-rather-long-project · a-rather-long-branch", {
+      w: 240,
+      h: 58.5,
+    });
+    // 24 characters of label never fit with the value: no short form past 12, so a cut.
+    expect(
+      texts(l)
+        .flat()
+        .some((t) => t.endsWith("…")),
+    ).toBe(true);
+    const w = agentWidget({ label: "openshrimp · feature/branch-name", state: "working" }, 0);
+    const props = w.elements.name!.props as { short?: string };
+    expect(props.short).toBe("openshrimp");
+  });
+
+  test("the strip shows a project · branch label whole when it fits, else the project", () => {
+    const fits = agentLayout("working", "api · fix-tests", { w: 240, h: 34 });
+    expect(texts(fits)).toContainEqual(["api · fix-tests"]);
+    const tight = agentLayout("working", "openshrimp · feature/x", { w: 240, h: 34 });
+    expect(
+      texts(tight)
+        .flat()
+        .some((t) => t === "openshrimp" || t.includes("·")),
+    ).toBe(true);
+  });
+
+  test("rows: needs you steps down too, and keeps the label", () => {
+    const l = agentLayout("needs-you", "api · fix-tests", { w: 240, h: 58.5 }, "Allow");
+    expect(texts(l)).toContainEqual(["api · fix-tests"]);
+    expect(types(l)).toEqual(["Label", "Value"]);
+  });
+
   test("two halves: the label gets its width, the value stays on one line", () => {
     const l = agentLayout("working", "openshrimp · main", { w: 240, h: 119 }, "Bash");
     expect(texts(l)).toContainEqual(["openshrimp · main"]);

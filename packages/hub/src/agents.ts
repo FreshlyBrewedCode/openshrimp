@@ -67,6 +67,28 @@ const SHRIMP: Record<AgentState, "working" | "asks" | "idle"> = {
 const STATUS = { working: "working", "needs-you": "needs-you", done: "notice" } as const;
 
 const shorten = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1)}…`);
+const SEP = " · ";
+const LABEL_MAX = 24;
+/**
+ * "project · branch" within 24 characters: the project name stays whole, the branch gives way
+ * first (what tells agents apart is the project); a project too long itself is cut.
+ */
+function shortenLabel(label: string): string {
+  if (label.length <= LABEL_MAX) return label;
+  const at = label.indexOf(SEP);
+  if (at < 0) return shorten(label, LABEL_MAX);
+  const project = label.slice(0, at);
+  const room = LABEL_MAX - project.length - SEP.length;
+  if (room >= 4) return `${project}${SEP}${shorten(label.slice(at + SEP.length), room)}`;
+  return shorten(label, LABEL_MAX);
+}
+/** The project alone, the Label's short form for panes where "project · branch" is cut. */
+function labelShort(label: string): string | undefined {
+  const at = label.indexOf(SEP);
+  const project = (at < 0 ? "" : label.slice(0, at)).trim();
+  // The catalog allows 12 characters; a project name cut to fit would only be a worse stub.
+  return project && project.length <= 12 ? project : undefined;
+}
 const iso = (ms: number) =>
   new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(".000Z", "Z");
 
@@ -93,7 +115,13 @@ export function agentWidget(r: AgentReport, since: number): WidgetSpec {
     elements: {
       widget: { type: "Widget", props: { status: STATUS[r.state] }, children },
       state: { type: "Value", props: { text: VALUE[r.state], ...SHORT[r.state] } },
-      name: { type: "Label", props: { text: shorten(r.label, 24) } },
+      name: {
+        type: "Label",
+        props: {
+          text: shortenLabel(r.label),
+          ...(labelShort(r.label) ? { short: labelShort(r.label) } : {}),
+        },
+      },
       shrimp: { type: "Shrimp", props: { state: SHRIMP[r.state] } },
       ...(parts.length ? { detail: { type: "Detail", props: { text: parts } } } : {}),
     },

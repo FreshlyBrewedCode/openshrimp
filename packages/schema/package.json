@@ -1,0 +1,22 @@
+{
+  "name": "@openshrimp/schema",
+  "version": "0.0.0",
+  "private": true,
+  "description": "OpenShrimp widget format: tokens, device catalog, widget rules, time values and scenarios",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tokens.json": "./tokens.json",
+    "./scenarios/*": "./scenarios/*",
+    "./generated/*": "./generated/*"
+  },
+  "scripts": {
+    "generate": "bun scripts/generate.ts",
+    "prompt": "bun scripts/print-prompt.ts"
+  },
+  "dependencies": {
+    "@json-render/core": "0.23.2",
+    "zod": "4.6.7"
+  }
+}

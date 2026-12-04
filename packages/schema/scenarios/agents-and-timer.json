@@ -1,0 +1,167 @@
+{
+  "schemaVersion": 1,
+  "id": "agents-and-timer",
+  "title": "Three agents and a timer, docs asks",
+  "description": "A vertical stack (R3Stack): a timer and three agent sessions. api finishes (white), docs asks a question (orange) and is answered on the device.",
+  "profile": "square-240",
+  "start": "2026-12-04T18:00:00Z",
+  "sceneHint": { "layout": "stack", "direction": "vertical" },
+  "widgets": {
+    "pasta": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "calm" },
+          "children": ["value", "label", "bar", "detail"]
+        },
+        "value": { "type": "Value", "props": { "text": { "$countdown": "2026-12-04T18:12:40Z" } } },
+        "label": { "type": "Label", "props": { "text": "Pasta" } },
+        "bar": {
+          "type": "Bar",
+          "props": {
+            "value": {
+              "$progress": "2026-12-04T17:52:40Z",
+              "to": "2026-12-04T18:12:40Z",
+              "remaining": true
+            }
+          }
+        },
+        "detail": { "type": "Detail", "props": { "text": "of 20 min" } }
+      }
+    },
+    "api": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "working" },
+          "children": ["state", "name", "shrimp", "detail"]
+        },
+        "state": { "type": "Value", "props": { "text": "Working" } },
+        "name": { "type": "Label", "props": { "text": "api" } },
+        "shrimp": { "type": "Shrimp", "props": { "state": "working" } },
+        "detail": {
+          "type": "Detail",
+          "props": { "text": ["cargo test", { "$elapsed": "2026-12-04T17:58:10Z" }] }
+        }
+      }
+    },
+    "api-done": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "notice" },
+          "children": ["state", "result", "name", "detail"]
+        },
+        "state": { "type": "Value", "props": { "text": "Done" } },
+        "result": { "type": "Result", "props": { "mark": "check" } },
+        "name": { "type": "Label", "props": { "text": "api" } },
+        "detail": { "type": "Detail", "props": { "text": ["12 files", "tests pass"] } }
+      }
+    },
+    "web": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "working" },
+          "children": ["state", "name", "shrimp", "detail"]
+        },
+        "state": { "type": "Value", "props": { "text": "Working" } },
+        "name": { "type": "Label", "props": { "text": "web" } },
+        "shrimp": { "type": "Shrimp", "props": { "state": "working" } },
+        "detail": {
+          "type": "Detail",
+          "props": { "text": ["Read", { "$elapsed": "2026-12-04T17:59:40Z" }] }
+        }
+      }
+    },
+    "docs": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "working" },
+          "children": ["state", "name", "shrimp", "detail"]
+        },
+        "state": { "type": "Value", "props": { "text": "Working" } },
+        "name": { "type": "Label", "props": { "text": "docs" } },
+        "shrimp": { "type": "Shrimp", "props": { "state": "working" } },
+        "detail": {
+          "type": "Detail",
+          "props": { "text": ["Write", { "$elapsed": "2026-12-04T17:59:00Z" }] }
+        }
+      }
+    },
+    "docs-asks": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "needs-you" },
+          "children": ["question", "name", "choice"]
+        },
+        "question": {
+          "type": "Value",
+          "props": { "text": "Run the migration on staging?", "short": "asks" }
+        },
+        "name": { "type": "Label", "props": { "text": "docs" } },
+        "choice": {
+          "type": "Choice",
+          "props": {
+            "options": [
+              { "label": "No", "value": "no" },
+              { "label": "Run", "value": "run" }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "timeline": [
+    { "at": 0, "type": "add", "widget": "pasta" },
+    { "at": 0, "type": "add", "widget": "api" },
+    { "at": 0, "type": "add", "widget": "web" },
+    { "at": 0, "type": "add", "widget": "docs" },
+    {
+      "at": 8000,
+      "type": "update",
+      "widget": "api",
+      "spec": "api-done",
+      "note": "api finishes: white, the pane has news"
+    },
+    {
+      "at": 15000,
+      "type": "update",
+      "widget": "docs",
+      "spec": "docs-asks",
+      "note": "docs asks: orange, the pane opens"
+    },
+    {
+      "at": 24000,
+      "type": "input",
+      "widget": "docs",
+      "element": "choice",
+      "event": "choose",
+      "value": "run",
+      "note": "tap Run"
+    },
+    {
+      "at": 25000,
+      "type": "update",
+      "widget": "docs",
+      "spec": "docs",
+      "set": { "detail": { "text": ["Bash", { "$elapsed": "2026-12-04T18:00:25Z" }] } },
+      "note": "back to work"
+    },
+    { "at": 40000, "type": "dismiss", "widget": "api", "note": "the news was seen" }
+  ]
+}

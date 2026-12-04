@@ -1,0 +1,121 @@
+import { z } from "zod";
+import tokensJson from "../tokens.json" with { type: "json" };
+
+/** Pane sizes, largest first. A pane is named by its share of the 240 square. */
+export const PANE_NAMES = ["full", "half", "third", "quarter", "strip"] as const;
+export const PaneName = z.enum(PANE_NAMES);
+export type PaneName = z.infer<typeof PaneName>;
+
+export const STATUSES = ["calm", "working", "notice", "needs-you"] as const;
+export const Status = z.enum(STATUSES);
+export type Status = z.infer<typeof Status>;
+
+export const SURFACES = ["black", "calm2", "grey", "white", "orange"] as const;
+export const SurfaceName = z.enum(SURFACES);
+export type SurfaceName = z.infer<typeof SurfaceName>;
+
+const Hex = z.string().regex(/^#[0-9A-F]{6}$/, "a colour is #RRGGBB in upper case");
+
+const perPane = <T extends z.ZodType>(value: T) => z.partialRecord(PaneName, value);
+
+const TypeStyle = z.strictObject({
+  weight: z.number().int(),
+  /** In em, as in CSS letter-spacing. */
+  letterSpacing: z.number(),
+  uppercase: z.boolean(),
+  /** Candidate sizes per pane, largest first; the OS takes the largest that fits. */
+  sizes: perPane(z.array(z.number().int().positive()).min(1)),
+});
+
+const Metric = z.union([z.number(), perPane(z.number())]);
+
+const Profile = z.strictObject({
+  canvas: z.strictObject({
+    width: z.number().int(),
+    height: z.number().int(),
+    cornerRadius: z.number(),
+    pixelScale: z.number().int(),
+  }),
+  padding: z.strictObject({ x: z.number() }),
+  paneGap: z.number(),
+  panes: z.array(z.strictObject({ name: PaneName, size: z.number().int() })),
+  stack: z.strictObject({
+    directions: z.array(z.enum(["vertical", "horizontal"])),
+    maxEqualPanes: z.number().int(),
+    maxStrips: z.number().int(),
+    maxPanes: z.number().int(),
+  }),
+  type: z.record(z.string(), TypeStyle),
+  /** Per element and pane: the form it takes there, or null where it drops out. */
+  drop: z.record(z.string(), z.record(PaneName, z.string().nullable())),
+  metrics: z.record(z.string(), z.record(z.string(), Metric)),
+});
+export type Profile = z.infer<typeof Profile>;
+
+const SurfaceColors = z.strictObject({
+  background: z.string(),
+  text: z.string(),
+  dim: z.string(),
+  fill: z.string(),
+  track: z.string(),
+  accent: z.string(),
+});
+
+export const TokensSchema = z.strictObject({
+  tokensVersion: z.literal(1),
+  font: z.strictObject({ family: z.string() }),
+  colors: z.record(z.string(), Hex),
+  surfaces: z.record(SurfaceName, SurfaceColors),
+  statusSurfaces: z.record(Status, SurfaceName),
+  calmAlternation: z.array(SurfaceName),
+  profiles: z.record(z.string(), Profile),
+});
+export type Tokens = z.infer<typeof TokensSchema>;
+
+/** The shared tokens (`tokens.json`), checked at load time. */
+export const tokens: Tokens = TokensSchema.parse(tokensJson);
+
+export const PROFILE_IDS = ["square-240"] as const;
+export type ProfileId = (typeof PROFILE_IDS)[number];
+
+export function profile(id: ProfileId = "square-240"): Profile {
+  const p = tokens.profiles[id];
+  if (!p) throw new Error(`tokens.json has no profile "${id}"`);
+  return p;
+}
+
+/** Resolve a colour token name (e.g. "warmWhite") to its hex value. */
+export function color(name: string): string {
+  const hex = tokens.colors[name];
+  if (!hex) throw new Error(`tokens.json has no colour "${name}"`);
+  return hex;
+}
+
+/** The smallest pane an element still shows in, or null if it shows nowhere. */
+export function smallestPane(element: string, id: ProfileId = "square-240"): PaneName | null {
+  const row = profile(id).drop[element];
+  if (!row) return null;
+  let smallest: PaneName | null = null;
+  for (const pane of PANE_NAMES) if (row[pane] != null) smallest = pane;
+  return smallest;
+}
+
+/**
+ * Every (weight, size) the device has to bake for a profile, sorted. Fonts are rasterised at
+ * exactly these sizes, so this list is the type scale's real cost on the device.
+ */
+export function bakedFontSizes(id: ProfileId = "square-240"): { weight: number; size: number }[] {
+  const seen = new Set<string>();
+  const out: { weight: number; size: number }[] = [];
+  for (const style of Object.values(profile(id).type)) {
+    for (const sizes of Object.values(style.sizes)) {
+      for (const size of sizes ?? []) {
+        const key = `${style.weight}/${size}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ weight: style.weight, size });
+      }
+    }
+  }
+  return out.sort((a, b) => a.weight - b.weight || b.size - a.size);
+}

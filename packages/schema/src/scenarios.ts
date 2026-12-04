@@ -1,0 +1,23 @@
+import agentsAndTimer from "../scenarios/agents-and-timer.json" with { type: "json" };
+import handoff from "../scenarios/handoff.json" with { type: "json" };
+import ladderAgent from "../scenarios/ladder-agent.json" with { type: "json" };
+import ladderChecklist from "../scenarios/ladder-checklist.json" with { type: "json" };
+import ladderTemperature from "../scenarios/ladder-temperature.json" with { type: "json" };
+import ladderTimer from "../scenarios/ladder-timer.json" with { type: "json" };
+import outcomes from "../scenarios/outcomes.json" with { type: "json" };
+import pairing from "../scenarios/pairing.json" with { type: "json" };
+
+/**
+ * Every scenario file, unvalidated, by id (a test checks that this list matches the folder and
+ * that each validates). Run them through `validateScenario()` to get typed scenarios.
+ */
+export const scenarios: Record<string, unknown> = {
+  "ladder-timer": ladderTimer,
+  "ladder-agent": ladderAgent,
+  "ladder-checklist": ladderChecklist,
+  "ladder-temperature": ladderTemperature,
+  "agents-and-timer": agentsAndTimer,
+  outcomes,
+  pairing,
+  handoff,
+};

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ladder-temperature",
+  "title": "Temperature",
+  "description": "The temperature column of the collapse ladder (R3Ladder). Keeps value, label, detail; the unit rides on the value. The value is a $state binding the hub keeps up to date.",
+  "profile": "square-240",
+  "start": "2026-12-04T17:00:00Z",
+  "sceneHint": { "layout": "focus", "focus": "living-room" },
+  "widgets": {
+    "living-room": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "calm" },
+          "children": ["value", "unit", "label", "detail"]
+        },
+        "value": { "type": "Value", "props": { "text": { "$state": "/temperature" } } },
+        "unit": { "type": "Unit", "props": { "text": "°" } },
+        "label": { "type": "Label", "props": { "text": "Living room", "short": "Living" } },
+        "detail": { "type": "Detail", "props": { "text": "Heating to 22°" } }
+      },
+      "state": { "temperature": "21.5" }
+    }
+  },
+  "timeline": [
+    { "at": 0, "type": "add", "widget": "living-room" },
+    {
+      "at": 20000,
+      "type": "update",
+      "widget": "living-room",
+      "set": { "value": { "text": "21.7" } },
+      "note": "a pushed value"
+    },
+    {
+      "at": 40000,
+      "type": "update",
+      "widget": "living-room",
+      "set": { "value": { "text": "22" }, "detail": { "text": "At 22°" } }
+    }
+  ]
+}

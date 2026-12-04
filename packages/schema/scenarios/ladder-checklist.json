@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "id": "ladder-checklist",
+  "title": "Checklist",
+  "description": "The checklist column of the collapse ladder (R3Ladder). Keeps next item, count, label, rest: the List shows four rows at full, two at half and only the current one below.",
+  "profile": "square-240",
+  "start": "2026-12-04T07:30:00Z",
+  "sceneHint": { "layout": "focus", "focus": "packing" },
+  "widgets": {
+    "packing": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "calm" },
+          "children": ["list", "count", "label"]
+        },
+        "list": {
+          "type": "List",
+          "props": {
+            "rows": [
+              { "text": "Passport", "state": "done" },
+              { "text": "Charger", "state": "done" },
+              { "text": "Keys", "state": "current" },
+              { "text": "Tickets", "state": "todo" }
+            ]
+          }
+        },
+        "count": { "type": "Value", "props": { "text": "2/4" } },
+        "label": { "type": "Label", "props": { "text": "Packing" } }
+      }
+    }
+  },
+  "timeline": [
+    { "at": 0, "type": "add", "widget": "packing" },
+    {
+      "at": 15000,
+      "type": "update",
+      "widget": "packing",
+      "set": {
+        "list": {
+          "rows": [
+            { "text": "Passport", "state": "done" },
+            { "text": "Charger", "state": "done" },
+            { "text": "Keys", "state": "done" },
+            { "text": "Tickets", "state": "current" }
+          ]
+        },
+        "count": { "text": "3/4" }
+      },
+      "note": "keys packed"
+    },
+    {
+      "at": 30000,
+      "type": "update",
+      "widget": "packing",
+      "set": {
+        "list": {
+          "rows": [
+            { "text": "Passport", "state": "done" },
+            { "text": "Charger", "state": "done" },
+            { "text": "Keys", "state": "done" },
+            { "text": "Tickets", "state": "done" }
+          ]
+        },
+        "count": { "text": "4/4" }
+      },
+      "note": "all packed"
+    },
+    { "at": 30000, "type": "status", "widget": "packing", "status": "notice" },
+    { "at": 40000, "type": "dismiss", "widget": "packing" }
+  ]
+}

@@ -1,0 +1,1355 @@
+{
+  "$id": "https://openshrimp.dev/schema/widget.schema.json",
+  "title": "OpenShrimp widget",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "root": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,23}$"
+    },
+    "elements": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,23}$"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Widget"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "calm",
+                      "working",
+                      "notice",
+                      "needs-you"
+                    ]
+                  },
+                  "surface": {
+                    "type": "string",
+                    "enum": [
+                      "black",
+                      "grey",
+                      "white",
+                      "orange"
+                    ]
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "additionalProperties": false
+              },
+              "children": {
+                "minItems": 1,
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,23}$"
+                }
+              }
+            },
+            "required": [
+              "type",
+              "props",
+              "children"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Label"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 24
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "short": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 12
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "What this is: a name such as a project, room or timer. `short` replaces it in the smallest panes."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Value"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "$countdown": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                              },
+                              "format": {
+                                "type": "string",
+                                "enum": [
+                                  "clock",
+                                  "short"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "$countdown"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "$elapsed": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                              },
+                              "format": {
+                                "type": "string",
+                                "enum": [
+                                  "clock",
+                                  "short"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "$elapsed"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "short": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 10
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "The hero: a number, a time or one word. Never drops, only scales. A question for an ask may be longer (it wraps); give it a one-word `short` for small panes."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Unit"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "A unit that rides on the Value (min, °, %). Needs a Value."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Detail"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40
+                      },
+                      {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 32
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "$state": {
+                                "type": "string",
+                                "format": "starts_with",
+                                "pattern": "^\\/.*"
+                              }
+                            },
+                            "required": [
+                              "$state"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "$countdown": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                  },
+                                  "format": {
+                                    "type": "string",
+                                    "enum": [
+                                      "clock",
+                                      "short"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "$countdown"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "$elapsed": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                  },
+                                  "format": {
+                                    "type": "string",
+                                    "enum": [
+                                      "clock",
+                                      "short"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "$elapsed"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "minItems": 1,
+                        "maxItems": 3,
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 32
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "$state": {
+                                  "type": "string",
+                                  "format": "starts_with",
+                                  "pattern": "^\\/.*"
+                                }
+                              },
+                              "required": [
+                                "$state"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "$countdown": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                    },
+                                    "format": {
+                                      "type": "string",
+                                      "enum": [
+                                        "clock",
+                                        "short"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "$countdown"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "$elapsed": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                    },
+                                    "format": {
+                                      "type": "string",
+                                      "enum": [
+                                        "clock",
+                                        "short"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "$elapsed"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "One dim line of context. A list of parts is joined with ' · ' (e.g. last tool and elapsed time)."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Bar"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$progress": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "to": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "remaining": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "$progress",
+                          "to"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "A progress bar, value 0 to 1. Thins in small panes and becomes the pane's bottom edge."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "EdgeGauge"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$progress": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "to": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "remaining": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "$progress",
+                          "to"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "The screen border as a gauge, value 0 to 1. An occasional touch, not a theme; prefer Bar."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Steps"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 2,
+                        "maximum": 7
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "done": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 7
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "count",
+                  "done"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "Up to seven segments; `done` of `count` are filled, the next one is highlighted, all done ends in a check."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "List"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "rows": {
+                    "anyOf": [
+                      {
+                        "minItems": 1,
+                        "maxItems": 8,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 20
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "done",
+                                "current",
+                                "todo"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "text",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "rows"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "Checklist rows, each done, current or todo. Four show at full size, two at half, only the current one below."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Toggle"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "on": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "on"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "An on/off switch the user can flip; name it with a Label. Reports `toggle`."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Choice"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "options": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "prefixItems": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 10
+                              },
+                              "value": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 10
+                              },
+                              "value": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ],
+                        "items": false,
+                        "minItems": 2,
+                        "maxItems": 2
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "primary": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "const": 0
+                          },
+                          {
+                            "type": "number",
+                            "const": 1
+                          }
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "options"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "Two buttons, e.g. No / Yes; `primary` (default 1) is the filled one. Reports `choose` with the option's value."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Shrimp"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "idle",
+                          "working",
+                          "asleep",
+                          "asks"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "The mascot standing in for an agent: idle, working, asleep or asks."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Trend"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "values": {
+                    "anyOf": [
+                      {
+                        "minItems": 2,
+                        "maxItems": 12,
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "highlight": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 11
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "values"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "Up to twelve bars, oldest first; the last is drawn bright, `highlight` (an index) in the accent."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Result"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "mark": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "check",
+                          "cross"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "mark"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "What happened: a check or a cross. The surface (status) says how urgent it is, never the colour of the mark."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Celebrate"
+              },
+              "props": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "Happy shrimp with confetti. It ends a flow (merged, paired); a background task finishing gets a quiet notice instead."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "ScanCode"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "data": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "data"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "A QR code (always black on white) encoding `data`, usually a link; the Label is its caption."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "ShortCode"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[0-9A-Z]{1,6}$"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "Up to six characters to compare with another screen, e.g. 4815."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Handoff"
+              },
+              "props": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "Device-to-phone glyph: this step is happening on the phone. Becomes a phone mark in small panes."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "PhoneOption"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "options": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "prefixItems": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 10
+                              },
+                              "value": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "phone": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 10
+                              },
+                              "value": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "phone": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ],
+                        "items": false,
+                        "minItems": 2,
+                        "maxItems": 2
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$state": {
+                            "type": "string",
+                            "format": "starts_with",
+                            "pattern": "^\\/.*"
+                          }
+                        },
+                        "required": [
+                          "$state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "options"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "Like Choice, but the option with `phone: true` sends the step to the phone, e.g. Later / Phone. Reports `choose`."
+          }
+        ]
+      }
+    },
+    "state": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "root",
+    "elements"
+  ],
+  "additionalProperties": false
+}

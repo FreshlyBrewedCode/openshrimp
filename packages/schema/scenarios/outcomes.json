@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "id": "outcomes",
+  "title": "Success and error",
+  "description": "The outcome set (R4Outcome), one after another in focus: the mark says what happened, the surface how urgent it is.",
+  "profile": "square-240",
+  "start": "2026-12-04T11:00:00Z",
+  "sceneHint": { "layout": "focus" },
+  "widgets": {
+    "sent": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "calm" },
+          "children": ["state", "result", "detail"]
+        },
+        "state": { "type": "Value", "props": { "text": "Sent" } },
+        "result": { "type": "Result", "props": { "mark": "check" } },
+        "detail": { "type": "Detail", "props": { "text": "Message to the team" } }
+      }
+    },
+    "failed": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "calm" },
+          "children": ["state", "result", "detail"]
+        },
+        "state": { "type": "Value", "props": { "text": "Failed" } },
+        "result": { "type": "Result", "props": { "mark": "cross" } },
+        "detail": { "type": "Detail", "props": { "text": ["Build", "3 tests failing"] } }
+      }
+    },
+    "deploy-failed": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "needs-you" },
+          "children": ["state", "choice", "name", "result"]
+        },
+        "state": { "type": "Value", "props": { "text": "Failed at migrate", "short": "failed" } },
+        "choice": {
+          "type": "Choice",
+          "props": {
+            "options": [
+              { "label": "Drop", "value": "drop" },
+              { "label": "Retry", "value": "retry" }
+            ]
+          }
+        },
+        "name": { "type": "Label", "props": { "text": "deploy" } },
+        "result": { "type": "Result", "props": { "mark": "cross" } }
+      }
+    },
+    "merged": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "calm" },
+          "children": ["state", "celebrate", "detail"]
+        },
+        "state": { "type": "Value", "props": { "text": "Merged" } },
+        "celebrate": { "type": "Celebrate", "props": {} },
+        "detail": { "type": "Detail", "props": { "text": "#482 fix auth" } }
+      }
+    },
+    "quiet-done": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "notice" },
+          "children": ["state", "result", "detail"]
+        },
+        "state": { "type": "Value", "props": { "text": "Done" } },
+        "result": { "type": "Result", "props": { "mark": "check" } },
+        "detail": { "type": "Detail", "props": { "text": ["api", "12 files changed"] } }
+      }
+    },
+    "all-set": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "calm" },
+          "children": ["state", "steps", "label", "detail"]
+        },
+        "state": { "type": "Value", "props": { "text": "All set" } },
+        "steps": { "type": "Steps", "props": { "count": 3, "done": 3 } },
+        "label": { "type": "Label", "props": { "text": "Setup" } },
+        "detail": { "type": "Detail", "props": { "text": "Ask me anything" } }
+      }
+    }
+  },
+  "timeline": [
+    { "at": 0, "type": "add", "widget": "sent", "note": "success: check, one word, one line" },
+    { "at": 4000, "type": "dismiss", "widget": "sent" },
+    {
+      "at": 4000,
+      "type": "add",
+      "widget": "failed",
+      "note": "error: the cross is the only orange"
+    },
+    { "at": 8000, "type": "dismiss", "widget": "failed" },
+    {
+      "at": 8000,
+      "type": "add",
+      "widget": "deploy-failed",
+      "note": "error that needs you: orange, a choice"
+    },
+    {
+      "at": 12000,
+      "type": "input",
+      "widget": "deploy-failed",
+      "element": "choice",
+      "event": "choose",
+      "value": "retry"
+    },
+    { "at": 12000, "type": "dismiss", "widget": "deploy-failed" },
+    { "at": 12000, "type": "add", "widget": "merged", "note": "celebrate: ends a flow" },
+    { "at": 16000, "type": "dismiss", "widget": "merged" },
+    {
+      "at": 16000,
+      "type": "add",
+      "widget": "quiet-done",
+      "note": "quiet success: news from the background"
+    },
+    { "at": 20000, "type": "dismiss", "widget": "quiet-done" },
+    {
+      "at": 20000,
+      "type": "add",
+      "widget": "all-set",
+      "note": "steps, finished: the bar ends in the mark"
+    },
+    { "at": 24000, "type": "dismiss", "widget": "all-set" }
+  ]
+}

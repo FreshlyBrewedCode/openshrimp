@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "id": "pairing",
+  "title": "Pairing a phone",
+  "description": "The pairing flow (R4Handoff, top row): a code to scan on white, a short code to compare, then the celebration.",
+  "profile": "square-240",
+  "start": "2026-12-04T10:00:00Z",
+  "sceneHint": { "layout": "focus", "focus": "pairing" },
+  "widgets": {
+    "pair-scan": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "calm", "surface": "white" },
+          "children": ["code", "label"]
+        },
+        "code": { "type": "ScanCode", "props": { "data": "openshrimp://pair/7K2-94Q" } },
+        "label": { "type": "Label", "props": { "text": "Scan to pair" } }
+      }
+    },
+    "pair-compare": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "calm" },
+          "children": ["code", "question", "choice"]
+        },
+        "code": { "type": "ShortCode", "props": { "code": "4815" } },
+        "question": {
+          "type": "Label",
+          "props": { "text": "Same on your phone?", "short": "Pairing" }
+        },
+        "choice": {
+          "type": "Choice",
+          "props": {
+            "options": [
+              { "label": "No", "value": "no" },
+              { "label": "Yes", "value": "yes" }
+            ]
+          }
+        }
+      }
+    },
+    "paired": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "calm" },
+          "children": ["state", "celebrate", "detail"]
+        },
+        "state": { "type": "Value", "props": { "text": "Paired" } },
+        "celebrate": { "type": "Celebrate", "props": {} },
+        "detail": { "type": "Detail", "props": { "text": "Phone connected" } }
+      }
+    }
+  },
+  "timeline": [
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "pairing",
+      "spec": "pair-scan",
+      "note": "the screen turns white for the code"
+    },
+    {
+      "at": 10000,
+      "type": "update",
+      "widget": "pairing",
+      "spec": "pair-compare",
+      "note": "the phone scanned it: compare"
+    },
+    {
+      "at": 16000,
+      "type": "input",
+      "widget": "pairing",
+      "element": "choice",
+      "event": "choose",
+      "value": "yes",
+      "note": "tap Yes"
+    },
+    {
+      "at": 17000,
+      "type": "update",
+      "widget": "pairing",
+      "spec": "paired",
+      "note": "the flow ends in the celebration"
+    },
+    { "at": 22000, "type": "dismiss", "widget": "pairing" }
+  ]
+}

@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "id": "handoff",
+  "title": "Hand off to the phone",
+  "description": "An ask that moves to the phone (R4Handoff, middle row): it arrives over a timer, goes to the phone, stays calm while you are away and comes back as a result.",
+  "profile": "square-240",
+  "start": "2026-12-04T18:00:00Z",
+  "sceneHint": { "layout": "focus", "focus": "pasta" },
+  "widgets": {
+    "pasta": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "calm" },
+          "children": ["value", "label", "bar"]
+        },
+        "value": { "type": "Value", "props": { "text": { "$countdown": "2026-12-04T18:12:40Z" } } },
+        "label": { "type": "Label", "props": { "text": "Pasta" } },
+        "bar": {
+          "type": "Bar",
+          "props": {
+            "value": {
+              "$progress": "2026-12-04T17:52:40Z",
+              "to": "2026-12-04T18:12:40Z",
+              "remaining": true
+            }
+          }
+        }
+      }
+    },
+    "offer": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "needs-you" },
+          "children": ["question", "phone", "name"]
+        },
+        "question": {
+          "type": "Value",
+          "props": { "text": "Review 12 changed files?", "short": "asks" }
+        },
+        "phone": {
+          "type": "PhoneOption",
+          "props": {
+            "options": [
+              { "label": "Later", "value": "later" },
+              { "label": "Phone", "value": "phone", "phone": true }
+            ]
+          }
+        },
+        "name": { "type": "Label", "props": { "text": "docs" } }
+      }
+    },
+    "handed-off": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "calm" },
+          "children": ["state", "handoff", "name", "detail"]
+        },
+        "state": { "type": "Value", "props": { "text": "On your phone", "short": "phone" } },
+        "handoff": { "type": "Handoff", "props": {} },
+        "name": { "type": "Label", "props": { "text": "docs" } },
+        "detail": { "type": "Detail", "props": { "text": ["docs", "review 12 files"] } }
+      }
+    },
+    "approved": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "notice" },
+          "children": ["state", "result", "name", "detail", "next"]
+        },
+        "state": { "type": "Value", "props": { "text": "Approved" } },
+        "result": { "type": "Result", "props": { "mark": "check" } },
+        "name": { "type": "Label", "props": { "text": "docs" } },
+        "detail": { "type": "Detail", "props": { "text": "From your phone" } },
+        "next": { "type": "Detail", "props": { "text": "docs carries on" } }
+      }
+    }
+  },
+  "timeline": [
+    { "at": 0, "type": "add", "widget": "pasta" },
+    {
+      "at": 5000,
+      "type": "add",
+      "widget": "docs",
+      "spec": "offer",
+      "note": "docs asks; one button is the phone"
+    },
+    {
+      "at": 9000,
+      "type": "input",
+      "widget": "docs",
+      "element": "phone",
+      "event": "choose",
+      "value": "phone",
+      "note": "tap Phone"
+    },
+    {
+      "at": 9500,
+      "type": "update",
+      "widget": "docs",
+      "spec": "handed-off",
+      "note": "calm and black while you are away"
+    },
+    {
+      "at": 30000,
+      "type": "update",
+      "widget": "docs",
+      "spec": "approved",
+      "note": "the answer returns as a result"
+    },
+    { "at": 36000, "type": "dismiss", "widget": "docs" }
+  ]
+}

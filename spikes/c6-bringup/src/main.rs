@@ -2,6 +2,7 @@
 //! Ember screen with our own band renderer, measures, then keeps animating. Numbers are logged on
 //! lines starting with `NUM|` (grep them out of the serial log).
 
+mod buttons;
 mod font;
 mod panel;
 mod pmic;
@@ -283,6 +284,13 @@ fn main() -> anyhow::Result<()> {
     log_heap("after_band_buffers");
     let mut r = Renderer { panel, bufs, flip: 0 };
 
+    // Buttons: every press is logged from the start; KEY presses reach the render loop below
+    // through the same channel as the WebSocket events.
+    let (tx, rx) = mpsc::channel::<WsEvent>();
+    let tx_key = tx.clone();
+    let tx_test = tx.clone();
+    buttons::spawn(move |t| drop(tx_key.send(WsEvent::Key(t))));
+
     let t = r.region(&[], FULL, MAX_BAND, true);
     log::info!("NUM|clear_black_ms|{}", ms(t.total));
     // Test pattern for eyes on the board (full brightness): 2 s white, 2 s orange, then black.
@@ -359,7 +367,6 @@ fn main() -> anyhow::Result<()> {
 
     // WebSocket client (esp-idf-svc over the esp_websocket_client component). Its callback runs on
     // the client's own task; events reach the render loop over a channel, stamped on arrival.
-    let (tx, rx) = mpsc::channel::<WsEvent>();
     let ws_url = option_env!("OPENSHRIMP_WS_URL").filter(|_| has_creds);
     let mut ws = None;
     if let Some(url) = ws_url {
@@ -413,6 +420,19 @@ fn main() -> anyhow::Result<()> {
     let mut ws_state = "down";
     let mut next_frame = now_us();
     let mut last_frame_start = now_us();
+    let t_loop_start = now_us();
+    let mut screen_on = true;
+    // Test aid (build with OPENSHRIMP_SCREEN_SELFTEST=1): fake two KEY presses 3 s and 6 s after the
+    // loop starts, so the screen goes dark for 3 s without anybody touching the board.
+    if option_env!("OPENSHRIMP_SCREEN_SELFTEST").is_some() {
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                std::thread::sleep(Duration::from_secs(3));
+                log::info!("selftest: injecting a KEY press");
+                drop(tx_test.send(WsEvent::Key(now_us())));
+            }
+        });
+    }
     loop {
         // Wait for the next frame, but wake at once for a message from the server.
         let wait = (next_frame - now_us()).max(0) as u64;
@@ -445,6 +465,34 @@ fn main() -> anyhow::Result<()> {
                     }
                     ws_state = "down";
                 }
+                WsEvent::Key(t) => {
+                    // A press during boot (test pattern, benchmarks, Wi-Fi) is stale by now.
+                    if t < t_loop_start {
+                        log::info!("screen: KEY pressed before the demo loop started, ignored");
+                        continue;
+                    }
+                    let t0 = now_us();
+                    if screen_on {
+                        screen_on = false;
+                        match r.panel.sleep() {
+                            Ok(()) => log::info!("screen: off (brightness 0, display off, sleep in) in {} ms", (now_us() - t0) / 1000),
+                            Err(e) => log::warn!("screen: sleep failed: {e}"),
+                        }
+                    } else {
+                        let text = detail.clone().unwrap_or_else(|| counter(calls));
+                        let res = r.panel.wake_begin().and_then(|_| {
+                            // Redraw while the display is still off, then show it: no stale frame.
+                            r.region(&scene(progress.min(1000), &text), FULL, MAX_BAND, true);
+                            r.panel.wake_end()
+                        });
+                        screen_on = true;
+                        next_frame = now_us();
+                        match res {
+                            Ok(()) => log::info!("screen: on (sleep out, redraw, display on, brightness) in {} ms", (now_us() - t0) / 1000),
+                            Err(e) => log::warn!("screen: wake failed: {e}"),
+                        }
+                    }
+                }
                 WsEvent::Text(t_rx, text) => {
                     let msg: Incoming = match serde_json::from_str(&text) {
                         Ok(m) => m,
@@ -457,7 +505,8 @@ fn main() -> anyhow::Result<()> {
                     let fitted = fit_detail(&d);
                     let t_parsed = now_us();
                     let list = scene(progress.min(1000), &fitted);
-                    let timing = r.region(&list, DETAIL, MAX_BAND, true);
+                    // Screen off: remember the text, draw it when the screen comes back.
+                    let timing = if screen_on { r.region(&list, DETAIL, MAX_BAND, true) } else { Timing::default() };
                     let t_drawn = now_us();
                     detail = Some(fitted);
                     log::info!(
@@ -484,14 +533,17 @@ fn main() -> anyhow::Result<()> {
         let t0 = now_us();
         stats.interval(t0 - last_frame_start);
         last_frame_start = t0;
-        next_frame = t0 + FRAME_US;
-        progress = (progress + 4) % 1004;
-        let text = detail.clone().unwrap_or_else(|| counter(calls));
-        r.region(&scene(progress.min(1000), &text), BAR, MAX_BAND, true);
-        if detail.is_none() && now_us() - t_count >= 1_000_000 {
-            t_count = now_us();
-            calls += 1;
-            r.region(&scene(progress.min(1000), &counter(calls)), DETAIL, MAX_BAND, true);
+        // Screen off: no drawing (the panel is asleep), just a slow tick for Wi-Fi and the logs.
+        next_frame = t0 + if screen_on { FRAME_US } else { OFF_TICK_US };
+        if screen_on {
+            progress = (progress + 4) % 1004;
+            let text = detail.clone().unwrap_or_else(|| counter(calls));
+            r.region(&scene(progress.min(1000), &text), BAR, MAX_BAND, true);
+            if detail.is_none() && now_us() - t_count >= 1_000_000 {
+                t_count = now_us();
+                calls += 1;
+                r.region(&scene(progress.min(1000), &counter(calls)), DETAIL, MAX_BAND, true);
+            }
         }
         stats.busy(now_us() - t0);
 
@@ -505,8 +557,9 @@ fn main() -> anyhow::Result<()> {
         if now_us() - t_log >= 10_000_000 {
             let (free, min, _) = heap();
             log::info!(
-                "NUM|steady|{}|free={free}|min_free={min}|wifi={}|ws={ws_state}",
+                "NUM|steady|{}|free={free}|min_free={min}|screen={}|wifi={}|ws={ws_state}",
                 stats.summary(),
+                if screen_on { "on" } else { "off" },
                 if !has_creds { "started" } else if wifi.is_connected().unwrap_or(false) { "connected" } else { "down" },
             );
             t_log = now_us();
@@ -516,16 +569,20 @@ fn main() -> anyhow::Result<()> {
 }
 
 const FRAME_US: i64 = 33_333;
+/// Loop tick while the screen is off.
+const OFF_TICK_US: i64 = 250_000;
 const WS_RECONNECT_MS: u64 = 1000;
 
 /// `hello`, shaped like the planned device protocol (docs/architecture.md): a placeholder device
 /// id, the form-factor profile, catalog version and what this firmware can do (nothing yet).
-const HELLO: &str = r#"{"type":"hello","device":"spike-0000","profile":"square-240","catalog":"0","firmware":"spike-9","capabilities":{"touch":false,"audio":false,"buttons":false}}"#;
+const HELLO: &str = r#"{"type":"hello","device":"spike-0000","profile":"square-240","catalog":"0","firmware":"spike-9","capabilities":{"touch":false,"audio":false,"buttons":true}}"#;
 
 enum WsEvent {
     Connected(i64),
     Disconnected(i64),
     Text(i64, String),
+    /// A debounced KEY (GPIO 10) press, with its time: toggles the screen.
+    Key(i64),
 }
 
 /// What the spike understands from the server: `{"detail": "...", "seq": n}`.

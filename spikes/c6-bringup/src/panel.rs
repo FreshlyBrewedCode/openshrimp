@@ -121,6 +121,33 @@ impl Panel {
         Ok(())
     }
 
+    /// Screen off: brightness 0, display off (0x28), then sleep in (0x10). Waits for queued pixel
+    /// pushes first. The panel's GRAM and registers are kept in sleep; pixel writes are not.
+    pub fn sleep(&mut self) -> Result<(), EspError> {
+        self.wait_idle();
+        self.cmd(0x51, &[0x00])?;
+        self.cmd(0x28, &[])?;
+        self.cmd(0x10, &[])?;
+        esp_idf_svc::hal::delay::FreeRtos::delay_ms(20);
+        Ok(())
+    }
+
+    /// Screen on, part 1: sleep out (0x11) and the wait the controller needs. The display is still
+    /// off, so the caller can redraw the picture now (pixel writes work, nothing is shown yet).
+    pub fn wake_begin(&mut self) -> Result<(), EspError> {
+        self.cmd(0x11, &[])?;
+        esp_idf_svc::hal::delay::FreeRtos::delay_ms(130);
+        Ok(())
+    }
+
+    /// Screen on, part 2: display on (0x29) and full brightness again.
+    pub fn wake_end(&mut self) -> Result<(), EspError> {
+        self.wait_idle();
+        self.cmd(0x29, &[])?;
+        esp_idf_svc::hal::delay::FreeRtos::delay_ms(20);
+        self.cmd(0x51, &[0xFF])
+    }
+
     /// Queue a pixel push into the window (x, y, w, h). Returns before the DMA finishes; the next
     /// `cmd` (the next window) blocks until it has. The buffer must stay untouched until then.
     /// The CO5300 wants even window starts and sizes.

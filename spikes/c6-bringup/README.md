@@ -16,7 +16,8 @@ through ESP-IDF's `esp_lcd` SPI IO, AXP2101 PMIC over I2C, Wi-Fi station and a W
 4. Benchmarks (log lines starting with `NUM|`), then Wi-Fi: start, scan, connect if credentials
    were baked in, then a WebSocket client to `OPENSHRIMP_WS_URL` (sends `hello`, shows the
    `detail` text it receives, answers each message with a `drawn` event).
-5. Animates: the progress bar advances at ~30 fps; the detail line counts calls once a second
+5. Buttons: KEY toggles the screen, all three are logged (see Buttons).
+6. Animates: the progress bar advances at ~30 fps; the detail line counts calls once a second
    until the first server message, then shows the last received text.
 
 Build-time env (kept out of the repo, never logged): `OPENSHRIMP_WIFI_SSID`,
@@ -28,6 +29,39 @@ Medium 32 px), warm-white `Working` (SemiBold 88 px), a 360×8 progress bar (tra
 warm-white fill), a dim detail line (`npm test · N calls`, or the received text), a warm-white
 (#F4EFE8) rounded strip with black `notice` / `reply`, and an orange (#FF6A3D) rounded strip with
 black `docs` / `asks`.
+
+## Buttons
+
+Three buttons sit on the board's top edge. From the photos in Waveshare's wiki, seen from the front
+(screen towards you, USB-C at the bottom), left to right: **BOOT, PWR, KEY** (silkscreen "IO10").
+The order comes from two photos, not from holding the board: check it with the log. Source for
+the wiring: the schematic's KEYS sheet and Waveshare's pin diagram (they agree).
+
+| Button | Wired to | Firmware reads it as | Notes |
+|---|---|---|---|
+| BOOT | GPIO 9, 10 K pull-up, switch to GND | plain input, 0 = pressed | Strapping pin: held at reset it enters the ROM download mode. Once running it is an ordinary input. |
+| PWR | AXP2101 PWRON pin; a BSS138 buffers it, inverted, onto GPIO 18 | plain input, **1 = pressed** (idle reads 0, confirmed on the board) | The PMIC owns the long press (power off) and the press that powers the board on. We only read the level and do not touch the PMIC's key settings. |
+| KEY | GPIO 10, 10 K pull-up, switch to GND | plain input, 0 = pressed | No side effects. The most useful of the three. |
+
+There is **no reset button** (EN/CHIP_PU only has an RC network), so all three buttons can be read
+by firmware: 2 plain GPIOs (BOOT, KEY) and PWR through the buffer on GPIO 18 (the PMIC's own IRQ
+status would work too but needs IRQ setup; not used).
+
+`src/buttons.rs` polls the three GPIOs every 5 ms, debounces over 20 ms and logs every edge as
+`button: boot|key|pwr down|up` (plus the raw idle levels once at start).
+
+**KEY toggles the screen** (short press, on the press, not the release): off = brightness 0,
+display off (0x28), sleep in (0x10); on = sleep out (0x11, 130 ms), full redraw while the display is
+still off, display on (0x29), brightness 0xFF. While the screen is off the loop stops drawing and
+ticks every 250 ms (a WebSocket `detail` that arrives is kept and shown when the screen comes
+back). Off took 19 ms, on 173 ms including the redraw. Power with the screen off was not measured.
+Presses before the demo loop starts (test pattern, benchmarks, the Wi-Fi connect wait: ~35 s after
+boot with credentials) are logged but ignored.
+
+Tested: boot, idle levels as above, the demo screen and numbers unchanged, and the off/on path run
+by a self-test (`OPENSHRIMP_SCREEN_SELFTEST=1` at build time injects two fake KEY presses 3 s and
+6 s after the loop starts: the log shows both transitions and frames resume). **Not tested: a real
+press**, and what the panel shows while asleep and after waking (the display is write-only).
 
 ## The dark screen in phase 1 (root cause)
 

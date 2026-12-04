@@ -29,6 +29,10 @@ The screen stayed dark because the panel's chip select was on **GPIO 5**, copied
 - **Fonts:** fontdue bakes no kerning for Space Grotesk (GPOS only), so the real baker needs a shaper at bake time. 8-bit alpha costs 227 KB for the 88 px face alone; try 4-bit alpha or RLE.
 - **Black on orange looks maroon on the photo.** It isn't a renderer bug: full coverage is exactly #000000, and the RGB565 blend is exact per channel. At 32 px, though, only ~45 % of a glyph's ink pixels are fully covered, and the anti-aliased edges over orange are dark orange-browns; with AMOLED halation around thin strokes the text reads as tinted. A warm-white strip with black text is now on screen for comparison. If it still bothers people, try stem darkening (a coverage curve for dark-on-light) or a heavier weight on strips. _Waiting for the user's look at the white strip._
 
+### Buttons
+
+All three buttons on the top edge are readable by firmware, and there is no reset button: BOOT is GPIO 9 and KEY is GPIO 10 (both 0 when pressed), PWR is the AXP2101's PWRON pin, buffered and inverted onto GPIO 18 (1 when pressed). The PMIC keeps the PWR long press (power off), so for the product's up / select / down use short presses only. Details and the KEY screen toggle: README, "Buttons". The S3 board's buttons must be re-checked from its own schematic.
+
 ### Wi-Fi / WebSocket: what blocked
 
 1. The board's scans (10–20 networks) and a targeted scan for the configured SSID never see it. The C6 is 2.4 GHz only, so the likely cause is a 5 GHz-only network. It needs a 2.4 GHz network in the local credentials.

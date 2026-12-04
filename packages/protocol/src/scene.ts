@@ -4,7 +4,9 @@ import { z } from "zod";
 /**
  * A scene: what is on screen, as plain JSON. A renderer (the lab's simulator, the device) draws
  * it without knowing the policy that made it, and animates from one scene to the next by
- * matching panes (and the peek) by widget id. It becomes the protocol's `scene` message.
+ * matching panes (and the peek) by widget id. It is the body of the protocol's `scene` message.
+ * The policy that makes scenes is `@openshrimp/os` (FSL); the schema lives here so the wire
+ * format stays Apache-2.0 (ADR 0003, amendment 1).
  */
 
 /** A widget instance id, as the hub and the protocol name it. */

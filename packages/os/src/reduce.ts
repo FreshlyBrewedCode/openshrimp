@@ -158,7 +158,11 @@ function dismiss(s: Work, id: string) {
     s.peek = null;
     if (s.focus?.by === "peek") s.focus = null;
   }
-  if (s.focus?.widget === id) s.focus = null;
+  if (s.focus?.widget === id) {
+    s.focus = null;
+    // The peek rose over the widget that went: there is nothing left to rise over.
+    if (s.peek) settlePeek(s);
+  }
   if (s.open?.widget === id) s.open = null;
   if (s.restoreFocus === id) s.restoreFocus = null;
   unpark(s);

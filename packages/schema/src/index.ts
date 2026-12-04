@@ -8,6 +8,7 @@ export {
   SCHEMA_VERSION,
   SHRIMP_STATES,
   WidgetProps,
+  WidgetSurface,
   type ElementDef,
   type ElementType,
 } from "./catalog.ts";
@@ -56,6 +57,7 @@ export {
   type Tokens,
 } from "./tokens.ts";
 export {
+  ELEMENT_KEY,
   formatIssues,
   INTERACTIVE,
   StateRef,

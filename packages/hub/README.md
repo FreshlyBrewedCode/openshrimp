@@ -1,0 +1,21 @@
+# @openshrimp/hub
+
+The controller as a local Bun process: `openshrimp serve`. It holds the widgets, compiles them
+for each device, runs the scene policy (`@openshrimp/os`) and talks to devices over the device
+protocol (`@openshrimp/protocol`), to harnesses over MCP, and to integrations over a small HTTP
+API. FSL-1.1-ALv2, like the rest of the project.
+
+How to run it, the HTTP and MCP surface and the security model: [docs/agents/hub.md](../../docs/agents/hub.md).
+
+## Inside
+
+- `hub.ts`: the core, transport-free. Widget store (in memory; each entry is plain JSON so it
+  can be persisted later), validate → compile → `define`/`patch` per device, the OS reducer and
+  its ticks, device sessions and events, waits for answers (`ask`).
+- `compile.ts`: spec + state → the `define` for a device: `$state` resolved, fallbacks applied
+  (Steps → Bar, List → Detail, …), the shape check that decides patch or new `rev`.
+- `agents.ts`: agent reports (`PUT /api/agents/:id`) → the agent widget.
+- `mcp.ts`: the MCP tools `show`, `update`, `ask`, `dismiss` (stateless streamable HTTP).
+- `server.ts`: `Bun.serve` on 127.0.0.1: `/device`, `/mcp`, `/api/agents/:id`, `/health`; host,
+  origin and token checks.
+- `tokens.ts`, `config.ts`, `cli.ts`: tokens (hashed, in the config dir), paths, the CLI.

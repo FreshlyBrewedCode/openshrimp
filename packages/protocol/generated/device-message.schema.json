@@ -1,0 +1,241 @@
+{
+  "$id": "https://openshrimp.dev/protocol/device-message.schema.json",
+  "title": "OpenShrimp device → hub message",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "hello"
+        },
+        "v": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "device": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "catalog": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "elements": {
+          "maxItems": 18,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "Label",
+              "Value",
+              "Unit",
+              "Detail",
+              "Bar",
+              "EdgeGauge",
+              "Steps",
+              "List",
+              "Toggle",
+              "Choice",
+              "Shrimp",
+              "Trend",
+              "Result",
+              "Celebrate",
+              "ScanCode",
+              "ShortCode",
+              "Handoff",
+              "PhoneOption"
+            ]
+          }
+        },
+        "touch": {
+          "type": "boolean"
+        },
+        "audio": {
+          "type": "boolean"
+        },
+        "buttons": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "firmware": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "required": [
+        "t",
+        "v",
+        "device",
+        "profile",
+        "catalog",
+        "touch",
+        "audio",
+        "buttons",
+        "firmware"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "event"
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "kind": {
+              "type": "string",
+              "const": "button"
+            },
+            "button": {
+              "type": "string",
+              "enum": [
+                "top",
+                "middle",
+                "bottom"
+              ]
+            },
+            "press": {
+              "type": "string",
+              "enum": [
+                "short",
+                "long"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "kind",
+            "button",
+            "press"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "event"
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "kind": {
+              "type": "string",
+              "const": "choose"
+            },
+            "widget": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "element": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,23}$"
+            },
+            "value": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
+          "required": [
+            "t",
+            "kind",
+            "widget",
+            "element",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "event"
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "kind": {
+              "type": "string",
+              "const": "toggle"
+            },
+            "widget": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "element": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,23}$"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "t",
+            "kind",
+            "widget",
+            "element",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "event"
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "kind": {
+              "type": "string",
+              "const": "dismiss"
+            },
+            "widget": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "t",
+            "kind",
+            "widget"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  ]
+}

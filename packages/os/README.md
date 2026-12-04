@@ -18,7 +18,8 @@ sceneOf(state); // focus on pasta, fix-auth peeking from the bottom
   `dismiss`, `button`, `input`) plus `tick`. `add` and `update` carry the widget's status and
   surface override after the change; that is all the OS takes from a widget. Returns the same
   object when nothing changed (an update without a status change never changes the scene).
-- `sceneOf(state)`: the scene, plain JSON (`Scene`, a Zod schema the protocol reuses).
+- `sceneOf(state)`: the scene, plain JSON (`Scene`, a Zod schema defined in
+  `@openshrimp/protocol` so the wire format stays Apache-2.0, re-exported here).
 - `nextDeadline(state)`: when to tick next (a peek settling, a notice going quiet), or null.
 - `playScenario(scenario)`: a validated `packages/schema` scenario played through the reducer,
   `[{ at, step?, scene }]`.

@@ -1,0 +1,282 @@
+import {
+  Countdown,
+  ELEMENT_KEY,
+  ELEMENTS,
+  ELEMENT_TYPES,
+  Elapsed,
+  MAX_ELEMENTS,
+  Progress,
+  Status,
+  WidgetSurface,
+  type ElementType,
+} from "@openshrimp/schema";
+import { z } from "zod";
+import { Scene, WidgetId } from "./scene.ts";
+
+/**
+ * The device protocol: every message between a device (or the lab's simulator) and its one
+ * controller, the hub. Transport-independent: one JSON object per WebSocket text frame now, one
+ * per GATT write later.
+ *
+ * Rules that keep it cheap for a small device and a slow, lossy link:
+ * - Every message is a flat JSON object with a `t` tag. Unions are tagged (`t`, `kind`, an
+ *   element's `type`); nothing has to be guessed from its shape.
+ * - Only plain JSON: strings, numbers, booleans, arrays, objects. Times are epoch ms (`now`) or
+ *   ISO 8601 inside time bindings.
+ * - `define` is idempotent: the same `id` + `rev` can arrive twice. `patch` replaces whole prop
+ *   values, so a repeated patch is harmless too. `scene` is always the whole scene.
+ * - After every `hello` the hub sends the full state (`welcome`, every `define`, the `scene`),
+ *   so a reconnect needs no resume logic: the device drops what it held on `welcome`.
+ * - Additions inside a version are new optional fields or new message types, which an older
+ *   peer ignores. `PROTOCOL_VERSION` moves only when a field changes meaning or goes away.
+ */
+
+/** Version 1: wave 1 (hello, welcome, define, patch, scene, forget, event, ack, error). */
+export const PROTOCOL_VERSION = 1;
+
+/** A device's own id: stable across reboots, no secrets, no serial numbers. */
+export const DeviceId = z
+  .string()
+  .regex(/^[A-Za-z0-9._-]{1,64}$/, "a device id is 1 to 64 letters, digits, dots, dashes or _");
+
+const ElementKey = z.string().regex(ELEMENT_KEY);
+const TimeText = z.union([Countdown, Elapsed]);
+
+// ---------- device → hub ----------
+
+/**
+ * The first message on every connection. Says who the device is and what it can draw; the hub
+ * compiles widgets for exactly that.
+ */
+export const Hello = z.strictObject({
+  t: z.literal("hello"),
+  /** The protocol version the device speaks (`PROTOCOL_VERSION`). */
+  v: z.number().int().positive(),
+  device: DeviceId,
+  /** Form-factor profile, e.g. `square-240`. A string, so the hub can say "unknown profile". */
+  profile: z.string().min(1).max(32),
+  /** The widget catalog version the device implements (`SCHEMA_VERSION` in packages/schema). */
+  catalog: z.number().int().positive(),
+  /**
+   * The elements the device draws, when it lacks some; omitted = the whole catalog. The hub
+   * replaces the missing ones by their fallbacks (Steps → Bar, …) before sending.
+   */
+  elements: z.array(z.enum(ELEMENT_TYPES)).max(ELEMENT_TYPES.length).optional(),
+  touch: z.boolean(),
+  audio: z.boolean(),
+  /** Physical buttons (the first boards have three: top, middle, bottom). */
+  buttons: z.number().int().min(0).max(8),
+  firmware: z.string().min(1).max(32),
+});
+export type Hello = z.infer<typeof Hello>;
+
+/**
+ * Something the user did. `n` (optional) numbers events so a device can re-send the ones the hub
+ * has not acknowledged (`ack`) after a reconnect; the hub ignores numbers it has already seen.
+ */
+const eventBase = {
+  t: z.literal("event"),
+  n: z.number().int().min(0).max(0xffff_ffff).optional(),
+};
+
+export const ButtonEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("button"),
+  button: z.enum(["top", "middle", "bottom"]),
+  press: z.enum(["short", "long"]),
+});
+/** A Choice or PhoneOption answered: `value` is the option's `value`. */
+export const ChooseEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("choose"),
+  widget: WidgetId,
+  element: ElementKey,
+  value: z.string().min(1).max(32),
+});
+/** A Toggle flipped: `value` is the new state the device already shows. */
+export const ToggleEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("toggle"),
+  widget: WidgetId,
+  element: ElementKey,
+  value: z.boolean(),
+});
+/** The user dismissed a widget on the device (only a notice can be: "seen"). */
+export const DismissEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("dismiss"),
+  widget: WidgetId,
+});
+export const Event = z.discriminatedUnion("kind", [
+  ButtonEvent,
+  ChooseEvent,
+  ToggleEvent,
+  DismissEvent,
+]);
+export type Event = z.infer<typeof Event>;
+
+export const DeviceMessage = z.discriminatedUnion("t", [Hello, Event]);
+export type DeviceMessage = z.infer<typeof DeviceMessage>;
+
+// ---------- hub → device ----------
+
+/** The answer to a good `hello`. The device drops every define it holds; the full state follows. */
+export const Welcome = z.strictObject({
+  t: z.literal("welcome"),
+  v: z.number().int().positive(),
+  /** The hub's version, for logs. */
+  hub: z.string().min(1).max(32),
+  /** The hub's clock (epoch ms): a device without a real-time clock sets its own from it. */
+  now: z.number().int().nonnegative(),
+});
+export type Welcome = z.infer<typeof Welcome>;
+
+/**
+ * Props of a compiled element: the catalog's plain values, plus the typed time bindings where
+ * the element takes them. No `$state` and no other expression: the hub has resolved them.
+ */
+function compiledProps(type: ElementType): z.ZodObject {
+  const def = ELEMENTS[type];
+  const shape: Record<string, z.ZodType> = {};
+  for (const [key, schema] of Object.entries(def.props.shape) as [string, z.ZodType][]) {
+    const optional = schema instanceof z.ZodOptional;
+    const base = optional ? (schema as z.ZodOptional<z.ZodType>).unwrap() : schema;
+    const dyn = def.dynamic[key];
+    let out: z.ZodType = base;
+    if (type === "Detail" && key === "text") {
+      const part = z.union([z.string().min(1).max(32), TimeText]);
+      out = z.union([z.string().min(1).max(40), z.array(part).min(1).max(3)]);
+    } else if (dyn === "text") out = z.union([base, TimeText]);
+    else if (dyn === "fraction") out = z.union([base, Progress]);
+    shape[key] = optional ? out.optional() : out;
+  }
+  return z.strictObject(shape);
+}
+
+/** One element of a defined widget. Detail parts in a list are drawn joined with " · ". */
+export const DefinedElement = z.discriminatedUnion(
+  "type",
+  ELEMENT_TYPES.map((type) =>
+    z.strictObject({ key: ElementKey, type: z.literal(type), props: compiledProps(type) }),
+  ) as unknown as [z.ZodObject, ...z.ZodObject[]],
+);
+export type DefinedElement = {
+  key: string;
+  type: ElementType;
+  props: Record<string, unknown>;
+};
+
+/**
+ * A compiled widget: validated, static values resolved, fallbacks applied for this device, only
+ * time bindings left. `elements` is the keep-order (most important first), flat. A new `rev`
+ * replaces the widget; the same `id` + `rev` again is a no-op.
+ */
+export const Define = z.strictObject({
+  t: z.literal("define"),
+  id: WidgetId,
+  rev: z.number().int().nonnegative(),
+  status: Status,
+  surface: WidgetSurface.optional(),
+  elements: z.array(DefinedElement).max(MAX_ELEMENTS),
+});
+export type Define = Omit<z.infer<typeof Define>, "elements"> & { elements: DefinedElement[] };
+
+/**
+ * New values for a defined widget: `set[elementKey][prop]` replaces that prop's whole value
+ * (same forms as in `define`). Applies only to the widget's `rev`; the device ignores a patch
+ * for another rev (a full define follows anyway). The hub sends at most two per second per
+ * widget, the last value wins.
+ */
+export const Patch = z.strictObject({
+  t: z.literal("patch"),
+  id: WidgetId,
+  rev: z.number().int().nonnegative(),
+  set: z.record(ElementKey, z.record(z.string().min(1).max(32), z.json())),
+});
+export type Patch = z.infer<typeof Patch>;
+
+/** What is on screen (`Scene`, decided by the hub's scene policy). Every pane's widget is defined. */
+export const SceneMessage = z.strictObject({
+  t: z.literal("scene"),
+  scene: Scene,
+});
+export type SceneMessage = z.infer<typeof SceneMessage>;
+
+/** The widget is gone for good: the device may free it (it is already off the scene). */
+export const Forget = z.strictObject({
+  t: z.literal("forget"),
+  id: WidgetId,
+});
+export type Forget = z.infer<typeof Forget>;
+
+/** The hub has handled the event numbered `n`. */
+export const Ack = z.strictObject({
+  t: z.literal("ack"),
+  n: z.number().int().min(0).max(0xffff_ffff),
+});
+export type Ack = z.infer<typeof Ack>;
+
+export const ERROR_CODES = [
+  /** The device speaks another protocol version. Fatal. */
+  "version",
+  /** Unknown form-factor profile. Fatal. */
+  "profile",
+  /** The device's catalog is newer than the hub's. Fatal. */
+  "catalog",
+  /** The first message was not a `hello`. Fatal. */
+  "hello-first",
+  /** A message the hub could not parse or use. */
+  "invalid",
+  /** An event for a widget or element the hub doesn't know (any more). */
+  "unknown-widget",
+] as const;
+
+/** Something went wrong. With `fatal`, the hub closes the connection after sending it. */
+export const ErrorMessage = z.strictObject({
+  t: z.literal("error"),
+  code: z.enum(ERROR_CODES),
+  message: z.string().max(200),
+  fatal: z.literal(true).optional(),
+});
+export type ErrorMessage = z.infer<typeof ErrorMessage>;
+
+export const HubMessage = z.discriminatedUnion("t", [
+  Welcome,
+  Define,
+  Patch,
+  SceneMessage,
+  Forget,
+  Ack,
+  ErrorMessage,
+]);
+export type HubMessage = Welcome | Define | Patch | SceneMessage | Forget | Ack | ErrorMessage;
+
+/** Largest message a device sends (bytes of JSON); the hub drops bigger ones. */
+export const MAX_DEVICE_MESSAGE = 1024;
+
+export type Parsed<T> = { ok: true; message: T } | { ok: false; error: string };
+
+function parse<T>(schema: z.ZodType<T>, text: string): Parsed<T> {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return { ok: false, error: "not JSON" };
+  }
+  const r = schema.safeParse(json);
+  if (r.success) return { ok: true, message: r.data };
+  const first = r.error.issues[0]!;
+  const at = first.path.length ? first.path.join(".") : "message";
+  return { ok: false, error: `${at}: ${first.message}`.slice(0, 200) };
+}
+
+/** Parse one frame from a device. */
+export const parseDeviceMessage = (text: string): Parsed<DeviceMessage> =>
+  parse(DeviceMessage, text);
+
+/** Parse one frame from the hub (the simulator and test clients use it). */
+export const parseHubMessage = (text: string): Parsed<HubMessage> =>
+  parse(HubMessage as unknown as z.ZodType<HubMessage>, text);
+
+/** One message as it goes on the wire. */
+export const encode = (message: DeviceMessage | HubMessage): string => JSON.stringify(message);

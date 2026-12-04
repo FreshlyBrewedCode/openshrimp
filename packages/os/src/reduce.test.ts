@@ -401,6 +401,15 @@ describe("dismissing gives the screen back", () => {
     const o = many(3).press("middle").dismiss("w1");
     expect(o.panes).toEqual(["w2:half:black", "w3:half:calm2"]);
   });
+
+  test("dismissing the widget a peek rises over settles the peek", () => {
+    const alone = os().add("done", "notice").add("ask", "needs-you").dismiss("done");
+    expect(alone.scene.peek).toBeUndefined();
+    expect(alone.panes).toEqual(["ask:full:orange"]);
+    const more = many(2).press("middle").add("ask", "needs-you").dismiss("w1");
+    expect(more.scene.peek).toBeUndefined();
+    expect(more.panes).toEqual(["w2:half:black", "ask:half:orange"]);
+  });
 });
 
 describe("buttons (proposed mapping)", () => {

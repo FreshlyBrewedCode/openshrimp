@@ -1,0 +1,19 @@
+{
+  "name": "@openshrimp/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "description": "OpenShrimp device protocol: the messages between a device and its controller (hub)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./generated/*": "./generated/*"
+  },
+  "scripts": {
+    "generate": "bun scripts/generate.ts"
+  },
+  "dependencies": {
+    "@openshrimp/schema": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

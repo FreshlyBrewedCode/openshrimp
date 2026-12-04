@@ -1,0 +1,12 @@
+{
+  "name": "openshrimp",
+  "description": "Integrations for OpenShrimp, the little screen that shows what your AI is doing",
+  "owner": { "name": "OpenShrimp" },
+  "plugins": [
+    {
+      "name": "openshrimp",
+      "source": "./integrations/claude-code",
+      "description": "Your Claude Code sessions on your OpenShrimp screen: working, needs you, done"
+    }
+  ]
+}

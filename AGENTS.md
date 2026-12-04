@@ -26,6 +26,7 @@ main checkout. Never copy anything from it into the repo.
 - `packages/protocol`: device ⇄ controller messages (Apache-2.0)
 - `packages/hub`: the controller as a Bun process: device link, MCP server, scene policy
 - `packages/lab`: the React design lab and OS simulator
+- `integrations/`: harness integrations (`claude-code`: the plugin whose hooks report sessions to the hub)
 - `crates/`: the Rust core (layout, collapse, display list, rasterizer) and firmware
 - `docs/design/rounds/`: the four design rounds (boards, html, png; `render.sh` re-renders)
 - `docs/research/`: earlier explorations that inform the design (not decisions)

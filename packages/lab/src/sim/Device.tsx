@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { P } from "../render/tokens.ts";
 
 export type DeviceButton = "top" | "middle" | "bottom";
@@ -7,14 +7,59 @@ export type Press = "short" | "long";
 /** Held this long, a press is long (it fires while still held). Lab-only for now. */
 export const LONG_PRESS_MS = 500;
 
+/** Design units per millimetre: the screen is 39 mm wide. */
+const UNITS_PER_MM = P.canvas.width / 39;
+const BEZEL = 3.5 * UNITS_PER_MM;
+/** How far a button stands out of the case's top edge. */
+const LIP = 1.1 * UNITS_PER_MM;
+/** The case: the screen plus a bezel all round. */
+export const CASE = { w: P.canvas.width + 2 * BEZEL, h: P.canvas.height + 2 * BEZEL };
+/** What the device occupies, in design units: the case plus the buttons standing out above it. */
+export const DEVICE = { w: CASE.w, h: CASE.h + LIP };
+/** A finger needs this much (CSS px) to press a button reliably. */
+export const TOUCH_MIN = 44;
+
 /**
- * The device around the screen, quietly: a dark case with the screen inset, three buttons on
- * its right edge. Proportions from the board: the screen is 39 mm wide in a 46 mm case. The
- * Waveshare board has three side buttons (PWR, BOOT, KEY); their exact positions are not
- * documented in text, so top / middle / bottom sit evenly on one edge here (an assumption).
+ * The three buttons on the top edge, left to right: up, select, down (the order is the
+ * proposed mapping; which physical button does what is a proposal until the firmware spike,
+ * #9). Centres as a fraction of the case's width, kept clear of the rounded corners.
+ */
+const BUTTONS: { button: DeviceButton; label: string; at: number }[] = [
+  { button: "top", label: "up", at: 0.3 },
+  { button: "middle", label: "select", at: 0.5 },
+  { button: "bottom", label: "down", at: 0.7 },
+];
+const NUB_W = 6.4 * UNITS_PER_MM;
+/** The press pushes a button this far into the case. */
+const TRAVEL = 0.7 * LIP;
+/** The touch target reaches this far down the bezel (never onto the screen). */
+const REACH = 0.75 * BEZEL;
+
+/** How much empty room the touch targets need above the case at this `unit` (CSS px). */
+export function extraTop(unit: number): number {
+  return Math.max(0, TOUCH_MIN - (LIP + REACH) * unit);
+}
+
+/**
+ * The largest scale at which the device, with the room its touch targets need above it, fits a
+ * box of `w` × `h` CSS px.
+ */
+export function unitFor(w: number, h: number): number {
+  const k = LIP + REACH;
+  // Height used is `DEVICE.h * u + max(0, TOUCH_MIN - k * u)`: the larger of two lines.
+  return Math.min(w / DEVICE.w, h / DEVICE.h, (h - TOUCH_MIN) / (DEVICE.h - k));
+}
+
+/**
+ * The device around the screen, quietly: a dark case with the screen inset and three hardware
+ * buttons standing out of its top edge, seen from the front. Proportions from the board: the
+ * screen is 39 mm wide in a 46 mm case. The Waveshare board's three buttons sit on the top
+ * edge; the case's design is ours.
  *
  * Everything is in design units scaled by `unit` (CSS px per unit), so the same markup draws
- * the 480 px panel view and the real-size view.
+ * the 480 px panel view, the real-size view and whatever fits a phone. A button's touch target
+ * is at least 44 px: it reaches up into the room the device keeps above itself and down onto
+ * the bezel, never onto the screen.
  */
 export function Device({
   unit,
@@ -28,76 +73,103 @@ export function Device({
   pressed?: ReadonlySet<DeviceButton>;
   onButton?: (button: DeviceButton, press: Press) => void;
 }) {
-  const { width, height, cornerRadius } = P.canvas;
-  const mm = width / 39; // design units per millimetre
-  const bezel = 3.5 * mm;
-  const caseW = width + 2 * bezel;
-  const caseH = height + 2 * bezel;
-  const buttonH = 6 * mm;
-  const buttonD = 1.1 * mm;
-  const ys: Record<DeviceButton, number> = {
-    top: caseH * 0.27,
-    middle: caseH * 0.5,
-    bottom: caseH * 0.73,
-  };
+  const extra = extraTop(unit);
+  const [held, setHeld] = useState<ReadonlySet<DeviceButton>>(new Set());
+  const mark = (b: DeviceButton, on: boolean) =>
+    setHeld((h) => {
+      if (h.has(b) === on) return h;
+      const n = new Set(h);
+      if (on) n.add(b);
+      else n.delete(b);
+      return n;
+    });
+  const spacing = (BUTTONS[1]!.at - BUTTONS[0]!.at) * CASE.w * unit;
+  const hitW = Math.min(spacing, Math.max(TOUCH_MIN, NUB_W * unit));
   return (
-    <div style={{ width: (caseW + buttonD) * unit, height: caseH * unit, flex: "none" }}>
+    <div
+      className="device"
+      style={{ width: CASE.w * unit, height: DEVICE.h * unit + extra, flex: "none" }}
+    >
       <div
         style={{
-          position: "relative",
-          width: caseW + buttonD,
-          height: caseH,
+          position: "absolute",
+          left: 0,
+          top: extra,
+          width: CASE.w,
+          height: DEVICE.h,
           transform: `scale(${unit})`,
           transformOrigin: "0 0",
         }}
       >
-        {(Object.keys(ys) as DeviceButton[]).map((b) => (
-          <SideButton
-            key={b}
-            button={b}
-            x={caseW - buttonD * 0.6}
-            y={ys[b] - buttonH / 2}
-            w={buttonD * 1.6}
-            h={buttonH}
-            down={pressed?.has(b) ?? false}
-            onButton={onButton}
+        {BUTTONS.map(({ button, at }) => (
+          <div
+            key={button}
+            className={`device-nub${pressed?.has(button) || held.has(button) ? " down" : ""}`}
+            style={{
+              position: "absolute",
+              left: at * CASE.w - NUB_W / 2,
+              top: 0,
+              width: NUB_W,
+              height: LIP + 2 * TRAVEL,
+              borderRadius: `${LIP * 0.6}px ${LIP * 0.6}px 0 0`,
+              ["--travel" as string]: `${TRAVEL}px`,
+            }}
           />
         ))}
         <div
           className="device-case"
           style={{
             position: "absolute",
-            inset: `0 ${buttonD}px 0 0`,
-            borderRadius: cornerRadius + bezel,
+            left: 0,
+            top: LIP,
+            width: CASE.w,
+            height: CASE.h,
+            borderRadius: P.canvas.cornerRadius + BEZEL,
           }}
         />
-        <div style={{ position: "absolute", left: bezel, top: bezel }}>{children}</div>
+        <div style={{ position: "absolute", left: BEZEL, top: LIP + BEZEL }}>{children}</div>
       </div>
+      {BUTTONS.map(({ button, label, at }) => (
+        <HitArea
+          key={button}
+          button={button}
+          label={label}
+          left={at * CASE.w * unit - hitW / 2}
+          width={hitW}
+          height={extra + (LIP + REACH) * unit}
+          onHeld={mark}
+          onButton={onButton}
+        />
+      ))}
     </div>
   );
 }
 
-function SideButton({
+/**
+ * A button's touch target: transparent, over the button and the bezel below it. A press is
+ * long once held for LONG_PRESS_MS: it fires then, and the release does nothing.
+ */
+function HitArea({
   button,
-  x,
-  y,
-  w,
-  h,
-  down,
+  label,
+  left,
+  width,
+  height,
+  onHeld,
   onButton,
 }: {
   button: DeviceButton;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  down: boolean;
+  label: string;
+  left: number;
+  width: number;
+  height: number;
+  onHeld: (button: DeviceButton, on: boolean) => void;
   onButton?: (button: DeviceButton, press: Press) => void;
 }) {
-  // A press is long once held for LONG_PRESS_MS: it fires then, and the release does nothing.
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fired = useRef(false);
   const release = (cancel: boolean) => {
+    onHeld(button, false);
     if (timer.current === null) return;
     clearTimeout(timer.current);
     timer.current = null;
@@ -106,12 +178,14 @@ function SideButton({
   return (
     <button
       type="button"
-      className={`device-button${down ? " down" : ""}`}
-      title={`${button} button (hold for a long press)`}
-      aria-label={`${button} button`}
+      className="device-hit"
+      title={`${label} button (hold for a long press)`}
+      aria-label={`${label} button`}
       onPointerDown={(e) => {
+        if (e.button !== 0 && e.pointerType === "mouse") return;
         e.currentTarget.setPointerCapture(e.pointerId);
         fired.current = false;
+        onHeld(button, true);
         timer.current = setTimeout(() => {
           fired.current = true;
           onButton?.(button, "long");
@@ -119,7 +193,8 @@ function SideButton({
       }}
       onPointerUp={() => release(false)}
       onPointerCancel={() => release(true)}
-      style={{ position: "absolute", left: x, top: y, width: w, height: h, borderRadius: w / 2 }}
+      onContextMenu={(e) => e.preventDefault()}
+      style={{ position: "absolute", left, top: 0, width, height }}
     />
   );
 }

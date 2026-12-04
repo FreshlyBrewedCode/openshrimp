@@ -125,7 +125,11 @@ How a scene becomes the next (panes matched by widget id):
 
 ### Buttons
 
-Proposed, **not yet confirmed by the user**: the simplest mapping that works one-handed.
+The device has three physical buttons on its **top edge** (per the hardware; the simulator draws
+them there, left to right: up, select, down). Which physical button maps to which action below is
+**still a proposal**, to be settled with the firmware spike (#9): the simplest mapping that works
+one-handed. "Top", "middle" and "bottom" name the actions (previous, select, next), not
+positions on the case.
 
 | Button                | Stack or accordion                                                                                                                              | Focus                       | While a peek rises       |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |

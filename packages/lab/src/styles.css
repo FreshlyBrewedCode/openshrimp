@@ -1,34 +1,79 @@
 /* Page chrome only. Everything inside a pane is placed by the layout and painted inline. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
 body {
   margin: 0;
   background: #e8e8e6;
   font-family: Inter, system-ui, sans-serif;
   color: #111;
+  /* No double-tap zoom and no 300 ms click delay; pinch still works. */
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 nav {
   display: flex;
   gap: 18px;
-  align-items: baseline;
-  padding: 12px 24px;
+  align-items: center;
+  box-sizing: border-box;
+  height: calc(48px + env(safe-area-inset-top));
+  padding: 0 max(24px, env(safe-area-inset-right)) 0 max(24px, env(safe-area-inset-left));
+  padding-top: env(safe-area-inset-top);
   background: #111;
   color: #f4efe8;
   font-size: 14px;
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 2;
+  /* Seven pages do not fit a phone: the row scrolls sideways, inside the bar. */
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+nav::-webkit-scrollbar {
+  display: none;
+}
+nav b {
+  flex: none;
 }
 nav a {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   color: #8a8580;
   text-decoration: none;
 }
 nav a.on {
   color: #ff6a3d;
 }
+nav a:focus-visible {
+  outline: 2px solid #ff6a3d;
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+@media (max-width: 719px) {
+  nav {
+    gap: 4px;
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+  nav b {
+    margin-right: 8px;
+  }
+  nav a {
+    padding: 0 10px;
+  }
+}
 .board {
   box-sizing: border-box;
   padding: 64px;
   display: flex;
   flex-direction: column;
+  /* A board is as wide as its design (inline `max-width`) but never wider than the screen. */
+  width: 100%;
 }
 .eyebrow {
   font-size: 13px;
@@ -103,6 +148,7 @@ nav a.on {
   display: flex;
   gap: 20px;
   align-items: center;
+  min-width: 0;
 }
 .sizes-row > .rl {
   width: 96px;
@@ -127,6 +173,7 @@ nav a.on {
 }
 .scenario-tabs button,
 .controls button {
+  min-height: 32px;
   border: 1px solid #bdbdbd;
   background: #fbfbfb;
   border-radius: 8px;
@@ -148,9 +195,13 @@ nav a.on {
 }
 .player {
   display: flex;
+  flex-wrap: wrap;
   gap: 40px;
   margin-top: 24px;
   align-items: flex-start;
+}
+.live {
+  min-width: 0;
 }
 .timeline {
   width: 300px;
@@ -159,6 +210,7 @@ nav a.on {
 }
 .controls {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
 }
@@ -204,33 +256,49 @@ nav a.on {
 }
 /* Simulator */
 .sim {
-  display: flex;
-  gap: 48px;
-  padding: 40px 48px;
-  align-items: flex-start;
-  flex-wrap: wrap;
+  --pad-l: max(16px, env(safe-area-inset-left));
+  --pad-r: max(16px, env(safe-area-inset-right));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  padding: 8px var(--pad-r) calc(24px + env(safe-area-inset-bottom)) var(--pad-l);
 }
 .sim-bare {
   display: inline-block;
   padding: 24px;
 }
 .sim-devices {
+  min-width: 0;
   display: flex;
   gap: 56px;
   align-items: flex-end;
-  flex-wrap: wrap;
+  justify-content: center;
 }
 .sim-devices figure {
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  align-items: center;
+  gap: 8px;
+  /* A long press on the device must not select text or open a callout. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 .sim-devices figcaption {
   max-width: 300px;
+  text-align: center;
   font-size: 13px;
   line-height: 18px;
   color: #5a5a5a;
+}
+.sim-hero figcaption {
+  max-width: 420px;
+}
+/* The device sits in its own box so the touch targets can reach above the case. */
+.device {
+  position: relative;
 }
 .device-case {
   background: linear-gradient(150deg, #2c2c2e, #141415 60%);
@@ -239,22 +307,44 @@ nav a.on {
     0 10px 28px rgba(0, 0, 0, 0.22),
     0 2px 5px rgba(0, 0, 0, 0.18);
 }
-.device-button {
+/* A hardware button seen from the front: a lighter nub standing out of the top edge. */
+.device-nub {
+  background: linear-gradient(180deg, #4a4a4d, #26262a);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+  transition:
+    transform 70ms,
+    background 70ms;
+}
+.device-nub.down {
+  transform: translateY(var(--travel));
+  background: linear-gradient(180deg, #ff6a3d, #c8421c);
+}
+/* The touch target: invisible, 44 px at least, over the nub and the bezel below it. */
+.device-hit {
   padding: 0;
   border: 0;
-  background: #1f1f20;
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  background: transparent;
   cursor: pointer;
-  transition: transform 80ms;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  border-radius: 10px;
 }
-.device-button:active,
-.device-button.down {
-  transform: translateX(-2.5px);
-  background: #2a2a2c;
+.device-hit:focus-visible {
+  outline: 2px solid #ff6a3d;
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .device-hit:hover {
+    background: rgba(255, 255, 255, 0.5);
+  }
 }
 .sim-panel {
-  width: 360px;
-  flex: none;
+  min-width: 0;
+  width: 100%;
+  max-width: 520px;
+  justify-self: center;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -270,8 +360,37 @@ nav a.on {
   gap: 8px;
   align-items: center;
 }
+.sim-row select {
+  flex: 1;
+  min-width: 0;
+}
+/* Wide and landscape: the device stays in view on the left, the controls scroll on the right. */
+@media (min-width: 720px) and (min-aspect-ratio: 1/1) {
+  .sim {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+    gap: 32px;
+    padding-top: 12px;
+  }
+  .sim-devices {
+    position: sticky;
+    top: 60px;
+  }
+  .sim-panel {
+    width: auto;
+    max-width: none;
+    justify-self: stretch;
+  }
+}
+@media (min-width: 1100px) {
+  .sim {
+    padding-left: max(32px, env(safe-area-inset-left));
+    padding-right: max(32px, env(safe-area-inset-right));
+  }
+}
 .sim-panel select,
 .poke button {
+  box-sizing: border-box;
+  min-height: 32px;
   border: 1px solid #bdbdbd;
   background: #fbfbfb;
   border-radius: 8px;
@@ -339,13 +458,15 @@ nav a.on {
 
 /* Simulator source switch and the hub link status */
 .sim-source {
-  display: inline-flex;
-  align-self: flex-start;
+  display: flex;
+  align-self: stretch;
   border: 1px solid #c9c9c4;
   border-radius: 8px;
   overflow: hidden;
 }
 .sim-source button {
+  flex: 1;
+  min-height: 36px;
   padding: 6px 14px;
   border: 0;
   background: transparent;
@@ -376,4 +497,89 @@ nav a.on {
 }
 .sim-link.ok i {
   background: #1f1f20;
+}
+
+/* Phones and other touch screens: every control is a thumb-sized target (44 px). */
+@media (max-width: 719px), (pointer: coarse) {
+  .controls button,
+  .poke button,
+  .sim-panel select,
+  .scenario-tabs button,
+  .sim-source button {
+    min-height: 44px;
+  }
+  .sim-panel select {
+    font-size: 16px; /* iOS zooms into a select with smaller text */
+  }
+  .sim-source button {
+    font-size: 15px;
+  }
+  .sim-steps li button,
+  .timeline li button {
+    padding: 6px 0;
+  }
+  .scrubber input {
+    height: 32px;
+  }
+  .sim-row input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+    accent-color: #ff6a3d;
+  }
+  .sim-row:has(input[type="checkbox"]) {
+    min-height: 44px;
+  }
+  .poke-id {
+    width: 72px;
+  }
+}
+
+/* Boards on a narrower screen: less padding, grids reflow, wide tables scroll inside. */
+@media (max-width: 991px) {
+  .board {
+    padding: 28px 20px 40px;
+  }
+  .board h1 {
+    font-size: 30px;
+    line-height: 34px;
+  }
+  .grid3 {
+    grid-template-columns: repeat(auto-fit, minmax(262px, 1fr));
+    column-gap: 40px;
+  }
+  .timeline {
+    width: 100%;
+  }
+  .scenario-tabs {
+    margin-top: 16px;
+  }
+  .player {
+    margin-top: 16px;
+    gap: 28px;
+  }
+}
+
+/* The ladder is 1340 wide: below that it scrolls sideways inside the page, labels staying put. */
+@media (max-width: 1339px) {
+  .ladder {
+    max-width: 100%;
+    overflow-x: auto;
+    padding-bottom: 8px;
+  }
+  .ladder .rl {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: #e8e8e6;
+  }
+}
+/* Five sizes side by side need 1500: below that the row wraps. */
+@media (max-width: 1499px) {
+  .sizes-row {
+    flex-wrap: wrap;
+    row-gap: 12px;
+  }
+  .sizes-row > .rl {
+    width: 100%;
+  }
 }

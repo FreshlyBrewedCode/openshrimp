@@ -22,7 +22,7 @@ export function Scenarios() {
   );
   const s = useMemo(() => scenario(id), [id]);
   return (
-    <div className="board scenarios" style={{ width: 1900 }}>
+    <div className="board scenarios" style={{ maxWidth: 1900 }}>
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <div className="eyebrow">LAB · SCENARIOS</div>
         <h1>Scenario viewer</h1>

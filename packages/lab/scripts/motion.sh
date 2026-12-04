@@ -25,10 +25,10 @@ env -u LD_LIBRARY_PATH nix shell nixpkgs#chromium nixpkgs#imagemagick -c bash -c
     for play in ${offsets//,/ }; do
       f="$out/frames/$name-$play.png"
       chromium --headless --no-sandbox --hide-scrollbars --force-device-scale-factor=1 \
-        --virtual-time-budget=8000 --window-size=628,614 --screenshot="$f" \
+        --virtual-time-budget=8000 --window-size=628,628 --screenshot="$f" \
         "'"$url"'/?capture&bare#/simulator?id=$id&seek=$seek&play=$play" >/dev/null 2>&1
       # The device without the page margin, labelled with its time in the transition.
-      magick "$f" -crop 580x566+24+24 +repage -resize 50% \
+      magick "$f" -crop 566x580+24+24 +repage -resize 50% \
         -gravity south -background "#e8e8e6" -splice 0x22 \
         -font "'"$font"'" -fill "#4a4a4a" -pointsize 13 -annotate +0+4 "+${play} ms" "$f"
       frames+=("$f")

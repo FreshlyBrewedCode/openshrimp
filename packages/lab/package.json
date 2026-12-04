@@ -11,6 +11,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@openshrimp/os": "workspace:*",
     "@openshrimp/schema": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1",

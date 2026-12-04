@@ -29,6 +29,7 @@
       "name": "@openshrimp/lab",
       "version": "0.0.0",
       "dependencies": {
+        "@openshrimp/os": "workspace:*",
         "@openshrimp/schema": "workspace:*",
         "react": "19.3.1",
         "react-dom": "19.3.1",

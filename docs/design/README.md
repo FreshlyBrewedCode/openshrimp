@@ -84,6 +84,45 @@ show, decided while building `packages/os` and **proposed, not yet confirmed by 
   differ. `R3Stack`'s five-strip accordion doesn't follow one strict rule here.
 - A notice goes quiet (calm surface, calm priority) after five minutes on screen.
 
+### Motion
+
+Lifted from the motion boards (`R2Motion`, `R3Motion`, `R4Motion`), machine-readable as
+`motion` in [`tokens.json`](../../packages/schema/tokens.json); the lab's simulator plays it
+(`packages/lab/src/sim/frame.ts`) and the Rust core will follow the same code.
+
+| Token               | Value                         | From                                                  |
+| ------------------- | ----------------------------- | ----------------------------------------------------- |
+| easing              | cubic-bezier(0.65, 0, 0.2, 1) | every motion board: a slow start, a long soft landing |
+| durations.move      | 960 ms                        | R2Motion (6 % of its 16 s loop)                       |
+| durations.accordion | 1080 ms                       | R3Motion (6 % of 18 s): into, out of, within one      |
+| durations.surface   | 800 ms                        | R4Motion's segment colours                            |
+| durations.content   | 640 ms                        | R4Motion's step texts                                 |
+
+How a scene becomes the next (panes matched by widget id):
+
+- Panes move and resize between their two places; the content re-lays out by the step
+  thresholds, at one of the two end sizes: the start's until the pane reaches the target's
+  step, then the target's. So the label/value position switches once, as one small jump at the
+  threshold, and nothing in between creeps (a pane passing through other steps on the way, a
+  settling peek, keeps the smaller end's layout, so content never overflows). _Proposed._
+- A peek rises from its edge at its own length and settles by moving into its pane of the
+  split over the shrinking focus pane; a peek that leaves sinks back. A pane that grows to focus
+  keeps its surface; the others shrink into the edges they are nearest.
+- A pane that arrives grows from zero length where it will sit (after the pane before it); one
+  that leaves shrinks to zero where it would sit. The first one on an empty screen grows from
+  the bottom edge, the last one shrinks into it. Their content fades with their length, so text
+  is never seen squashed. _Proposed._
+- A surface change cross-fades the colours; a content change in place cross-fades old and new.
+- Changing the stack axis (a horizontal stack folding into the vertical accordion) cross-fades
+  the two scenes: there is no clean tiling in between. _Proposed._
+- A new scene during a transition starts from wherever the panes are drawn.
+- Reduced motion (`prefers-reduced-motion`): cuts, no movement or fades.
+- Pane separators are black (`paneGapColor`), not the boards' track grey: two working panes
+  are both track grey and would merge into one block. _Proposed._ Black still separates every
+  pair of neighbours, since calm panes alternate.
+- "The accordion opens pane by pane" is R3Motion's sequence (each pane opens in turn, by the
+  buttons); the panes of one transition move together, not staggered.
+
 ### Buttons
 
 Proposed, **not yet confirmed by the user**: the simplest mapping that works one-handed.

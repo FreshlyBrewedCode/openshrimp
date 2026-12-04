@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "id": "split-in-motion",
+  "title": "Split in motion",
+  "description": "R2Motion as the OS plays it: a timer makes room for an agent that asks (peek, then a split), the ask is looked at full screen, a door alert makes thirds, and the timer gets the screen back.",
+  "profile": "square-240",
+  "start": "2026-12-04T18:00:00Z",
+  "sceneHint": { "layout": "focus" },
+  "widgets": {
+    "pasta": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "calm" },
+          "children": ["value", "label", "bar", "detail"]
+        },
+        "value": { "type": "Value", "props": { "text": { "$countdown": "2026-12-04T18:12:40Z" } } },
+        "label": { "type": "Label", "props": { "text": "Pasta" } },
+        "bar": {
+          "type": "Bar",
+          "props": {
+            "value": {
+              "$progress": "2026-12-04T17:52:40Z",
+              "to": "2026-12-04T18:12:40Z",
+              "remaining": true
+            }
+          }
+        },
+        "detail": { "type": "Detail", "props": { "text": "of 20 min" } }
+      }
+    },
+    "fix-auth": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "needs-you" },
+          "children": ["question", "name", "choice"]
+        },
+        "question": { "type": "Value", "props": { "text": "Run migration?", "short": "asks" } },
+        "name": { "type": "Label", "props": { "text": "fix-auth" } },
+        "choice": {
+          "type": "Choice",
+          "props": {
+            "options": [
+              { "label": "No", "value": "no" },
+              { "label": "Yes", "value": "yes" }
+            ]
+          }
+        }
+      }
+    },
+    "back-door": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": { "status": "notice" },
+          "children": ["value", "label"]
+        },
+        "value": { "type": "Value", "props": { "text": "open" } },
+        "label": { "type": "Label", "props": { "text": "Back door" } }
+      }
+    }
+  },
+  "timeline": [
+    { "at": 0, "type": "add", "widget": "pasta", "note": "the timer, full screen" },
+    {
+      "at": 3000,
+      "type": "add",
+      "widget": "fix-auth",
+      "note": "fix-auth asks: it rises as a strip over the timer"
+    },
+    {
+      "at": 8000,
+      "type": "button",
+      "button": "middle",
+      "note": "middle: look at the ask, it grows full screen and stays orange"
+    },
+    {
+      "at": 11000,
+      "type": "button",
+      "button": "middle",
+      "note": "middle again: back to the split"
+    },
+    {
+      "at": 14000,
+      "type": "add",
+      "widget": "back-door",
+      "note": "the back door is open: news, a third pane"
+    },
+    {
+      "at": 18000,
+      "type": "input",
+      "widget": "fix-auth",
+      "element": "choice",
+      "event": "choose",
+      "value": "yes",
+      "note": "tap Yes"
+    },
+    { "at": 18500, "type": "dismiss", "widget": "fix-auth", "note": "answered: the ask leaves" },
+    {
+      "at": 22000,
+      "type": "dismiss",
+      "widget": "back-door",
+      "note": "the news was seen: the timer gets the screen back"
+    }
+  ]
+}

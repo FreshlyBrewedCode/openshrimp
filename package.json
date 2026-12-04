@@ -19,7 +19,8 @@
     "test": "bun test --pass-with-no-tests packages && cargo test --workspace",
     "check": "bun run format:check && bun run lint && bun run typecheck && bun run test",
     "lab": "bun run --cwd packages/lab dev",
-    "lab:shots": "packages/lab/scripts/shots.sh"
+    "lab:shots": "packages/lab/scripts/shots.sh",
+    "lab:motion": "packages/lab/scripts/motion.sh"
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",

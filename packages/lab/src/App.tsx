@@ -4,10 +4,15 @@ import { R4Handoff } from "./pages/Handoff.tsx";
 import { R3Ladder } from "./pages/Ladder.tsx";
 import { R4Outcome } from "./pages/Outcomes.tsx";
 import { Scenarios } from "./pages/Scenarios.tsx";
+import { Simulator } from "./pages/Simulator.tsx";
 import { Sizes } from "./pages/Sizes.tsx";
 
-/** Pages by hash route. `?bare` hides the navigation, `?freeze` stops the clock (screenshots). */
+/**
+ * Pages by hash route; the first is the landing page. `?bare` hides the navigation, `?freeze`
+ * stops the clock (screenshots), `?capture` hands the simulator's clocks to a script.
+ */
 export const PAGES: { path: string; title: string; Page: ComponentType }[] = [
+  { path: "simulator", title: "Simulator", Page: Simulator },
   { path: "r3-elements", title: "R3 Elements", Page: R3Elements },
   { path: "r4-elements", title: "R4 Elements", Page: R4Elements },
   { path: "r3-ladder", title: "R3 Ladder", Page: R3Ladder },

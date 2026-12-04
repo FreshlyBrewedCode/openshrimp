@@ -69,6 +69,7 @@ export interface Layout {
   colors: SurfaceColors;
   shown: Shown[];
   draws: Draw[];
+  hits: Hit[];
 }
 
 interface El {
@@ -88,6 +89,22 @@ interface Ctx {
   padY: number;
   /** Offset of the content centre away from a rounded edge. */
   shift: number;
+  /** Touch targets collected while drawing. */
+  hits: Hit[];
+}
+
+/**
+ * A touch target in pane coordinates: touching it reports `event` with `value` for the element
+ * `key` (a Choice button, a Toggle). The device hit-tests the same rectangles.
+ */
+export interface Hit {
+  key: string;
+  event: "choose" | "toggle";
+  value: string | boolean;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 export function normalizeCorners(c: number | Corners | undefined): Corners {
@@ -120,6 +137,7 @@ export function layoutWidget(widget: WidgetSpec, size: Size, opts: LayoutOptions
     // Padding follows the pane's real size, also when a catalog page forces a step.
     padY: metric("Pane", "paddingY", stepFor(size)),
     shift: top && !bottom ? cornerShift : bottom && !top ? -cornerShift : 0,
+    hits: [],
   };
 
   const root = widget.elements[widget.root];
@@ -162,6 +180,7 @@ export function layoutWidget(widget: WidgetSpec, size: Size, opts: LayoutOptions
     colors,
     shown: result.shown.map(({ key, type, form }) => ({ key, type, form })),
     draws,
+    hits: ctx.hits,
   };
 }
 
@@ -726,7 +745,12 @@ function columnBlocks(ctx: Ctx, set: El[], vs: number, ds: number, force = false
       h,
       above: metric("Toggle", "gapAbove"),
       below: 0,
-      render: (y) => toggleDraw(ctx, !!toggle.props.on, x, y),
+      render: (y) => {
+        const on = !!toggle.props.on;
+        const w = metric("Toggle", "width");
+        ctx.hits.push({ key: toggle.key, event: "toggle", value: !on, x, y, w, h });
+        return toggleDraw(ctx, on, x, y);
+      },
     });
   }
 
@@ -820,7 +844,7 @@ function toggleDraw(ctx: Ctx, on: boolean, x: number, y: number): Draw[] {
 
 function choiceDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number): Draw[] {
   const c = ctx.colors;
-  const options = (el.props.options ?? []) as { label: string; phone?: boolean }[];
+  const options = (el.props.options ?? []) as { label: string; value: string; phone?: boolean }[];
   const phoneIndex = options.findIndex((o) => o.phone);
   const primary = phoneIndex >= 0 ? phoneIndex : num(el.props.primary ?? 1);
   const gap = metric("Choice", "gap");
@@ -832,6 +856,7 @@ function choiceDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number
   options.forEach((o, i) => {
     const bx = x + i * (bw + gap);
     const isPrimary = i === primary;
+    ctx.hits.push({ key: el.key, event: "choose", value: o.value, x: bx, y, w: bw, h });
     out.push({
       kind: "rect",
       x: bx,

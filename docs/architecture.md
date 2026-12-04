@@ -36,9 +36,14 @@ A widget is **content**, not layout ([ADR 0002](adr/0002-widget-format.md)):
 
 - **Envelope:** a json-render spec using our **device catalog**: a `Widget` root with a
   **flat, ordered** list of elements from the 18-element catalog
-  ([design/README.md](design/README.md#element-catalog)). Root props: `status`
-  (`calm | working | notice | needs-you`), optional `surface`, and the **keep-order** (which
-  elements survive as the pane shrinks, most important first).
+  ([design/README.md](design/README.md#element-catalog)), plus `schemaVersion`. Root props:
+  `status` (`calm | working | notice | needs-you`) and an optional `surface`.
+- **Keep-order is the order of the root's children**, most important first: as the pane shrinks,
+  the OS fills the space it has from the front of that list and drops the rest. It is not a
+  visual order: the OS places elements by type (label above or left of the value, detail below,
+  …). One list means the two can't drift apart, and the widget can't smuggle layout in
+  (principle 2). Where each element drops out is the profile's **drop table** in
+  `packages/schema/tokens.json`.
 - **Strict rules on top of json-render:** no nesting beyond the root, only device-catalog
   elements, size limits per element (e.g. up to 7 steps, 12 trend bars). Loosening a rule later
   is a schema change, not a format migration.
@@ -46,20 +51,23 @@ A widget is **content**, not layout ([ADR 0002](adr/0002-widget-format.md)):
   (first: `square-240`, 240×240 design units, 46-unit corner radius, rendered at 2× on the
   480×480 panel) defines pane sizes, stacking rules and drop thresholds. A new screen shape is a
   new profile, and existing widgets keep working.
-- **Fallbacks:** each element declares a simpler fallback (e.g. trend → value) for profiles or
+- **Fallbacks:** each element declares a simpler fallback (e.g. steps → bar) for profiles or
   devices that lack it. The device announces its profile and catalog version in `hello`.
+- **Source of truth:** `packages/schema` (Apache-2.0) holds the catalog, `validateWidget()`
+  (errors written for the model to fix), the time-value evaluator, `tokens.json`, the scenario
+  files and JSON Schemas generated from the Zod schemas.
 - Phone screens use a richer, nested phone catalog in the same json-render envelope.
 
 ## Live data
 
 The device evaluates no expressions. Live data comes in four typed forms:
 
-| Kind          | Example                                                 | Mechanism                                                                                                                                                                                                                                                   |
-| ------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Time-driven   | timer, stopwatch, "leave in 12 min", progress over time | A **time binding** sent once (`$countdown` to a timestamp, `$elapsed` since one, progress between two). The device computes it every frame from its own clock; it keeps ticking when the link drops. This fixed, typed set is the only logic on the device. |
-| Pushed values | CPU load, throughput, PR count                          | The hub resolves `$state` bindings and sends **patches** for changed values, rate-limited (e.g. ≤ 2/s per widget). The device animates between values.                                                                                                      |
-| Series        | trend element                                           | The hub appends samples; the device keeps a ring buffer of the last 12.                                                                                                                                                                                     |
-| Local input   | toggle, choice, phone option                            | The device reacts at once and sends an **event**; the hub confirms or corrects.                                                                                                                                                                             |
+| Kind          | Example                                                 | Mechanism                                                                                                                                                                                                                                                      |
+| ------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Time-driven   | timer, stopwatch, "leave in 12 min", progress over time | A **time binding** sent once (`$countdown` to a timestamp, `$elapsed` since one, `$progress` between two). The device computes it every frame from its own clock; it keeps ticking when the link drops. This fixed, typed set is the only logic on the device. |
+| Pushed values | CPU load, throughput, PR count                          | The hub resolves `$state` bindings and sends **patches** for changed values, rate-limited (e.g. ≤ 2/s per widget). The device animates between values.                                                                                                         |
+| Series        | trend element                                           | The hub appends samples; the device keeps a ring buffer of the last 12.                                                                                                                                                                                        |
+| Local input   | toggle, choice, phone option                            | The device reacts at once and sends an **event**; the hub confirms or corrects.                                                                                                                                                                                |
 
 Where a value comes from (a harness via MCP, a saved widget's query, a Home Assistant sensor)
 only matters inside the hub.
@@ -103,8 +111,11 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
   The same core compiles to WebAssembly and draws into a canvas, so the browser shows the
   device's exact pixels. If our rasterizer is too slow on hardware, LVGL can become the backend
   behind the display list without touching layout or collapse logic.
-- **Kept in step by** one shared tokens file (colours, type scale, spacing, pane sizes, drop
-  table) and shared **scenario** files (JSON scenes both renderers play). Later: a check that
+- **Kept in step by** one shared tokens file (`packages/schema/tokens.json`: colours, surfaces,
+  type scale, spacing, pane sizes, drop table, element metrics) and shared **scenario** files
+  (`packages/schema/scenarios/*.json`: widgets, a scene hint and a timeline of the same inputs
+  the OS reducer takes: widget added, updated, status changed, dismissed, button pressed, touch
+  input). Later: a check that
   renders each scenario in both and compares screenshots.
 
 ## Saved widgets (later)

@@ -1,0 +1,313 @@
+import { defineCatalog, defineSchema } from "@json-render/core";
+import { z } from "zod";
+import { devicePrompt } from "./prompt.ts";
+import { Status, SurfaceName, smallestPane, type PaneName } from "./tokens.ts";
+
+/**
+ * The device catalog: the 18 elements a widget may use, plus the `Widget` root. Each element has
+ * Zod props (plain values only; which props take bindings is in `dynamic`), a description for
+ * the LLM, the element it falls back to on a profile that lacks it, and the events it reports.
+ * Where an element drops out comes from the profile's drop table in `tokens.json`.
+ */
+
+/** The version of the widget format and this catalog; stored in each widget as `schemaVersion`. */
+export const SCHEMA_VERSION = 1;
+
+/** Most elements one widget may hold. The fullest boards use four or five. */
+export const MAX_ELEMENTS = 8;
+
+/** What a prop accepts besides a plain value. Every top-level prop also accepts `$state`. */
+export type Dynamic = "text" | "fraction";
+
+export interface ElementDef {
+  props: z.ZodObject;
+  description: string;
+  /** Element to substitute on a profile or device that lacks this one; null = drop it. */
+  fallback: ElementType | null;
+  /** Events the device reports for it. */
+  events: string[];
+  /** Props that take time bindings: `text` = $countdown/$elapsed, `fraction` = $progress. */
+  dynamic: Record<string, Dynamic>;
+  /** How many a widget may hold. */
+  max: number;
+  /** One sentence appended to every error about this element: what to do instead. */
+  hint?: string;
+}
+
+const text = (max: number) => z.string().min(1).max(max);
+
+const ListRow = z.strictObject({
+  text: text(20),
+  state: z.enum(["done", "current", "todo"]),
+});
+
+const ChoiceOption = z.strictObject({
+  label: text(10),
+  /** Sent back in the `choose` event. */
+  value: text(32),
+});
+
+const PhoneChoiceOption = ChoiceOption.extend({ phone: z.boolean().optional() });
+
+export const ELEMENT_TYPES = [
+  "Label",
+  "Value",
+  "Unit",
+  "Detail",
+  "Bar",
+  "EdgeGauge",
+  "Steps",
+  "List",
+  "Toggle",
+  "Choice",
+  "Shrimp",
+  "Trend",
+  "Result",
+  "Celebrate",
+  "ScanCode",
+  "ShortCode",
+  "Handoff",
+  "PhoneOption",
+] as const;
+export type ElementType = (typeof ELEMENT_TYPES)[number];
+
+export const SHRIMP_STATES = ["idle", "working", "asleep", "asks"] as const;
+
+export const ELEMENTS: Record<ElementType, ElementDef> = {
+  Label: {
+    props: z.strictObject({ text: text(24), short: text(12).optional() }),
+    description:
+      "What this is: a name such as a project, room or timer. `short` replaces it in the smallest panes.",
+    fallback: null,
+    events: [],
+    dynamic: {},
+    max: 1,
+  },
+  Value: {
+    props: z.strictObject({ text: z.union([text(40), z.number()]), short: text(10).optional() }),
+    description:
+      "The hero: a number, a time or one word. Never drops, only scales. A question for an ask may be longer (it wraps); give it a one-word `short` for small panes.",
+    fallback: null,
+    events: [],
+    dynamic: { text: "text" },
+    max: 1,
+  },
+  Unit: {
+    props: z.strictObject({ text: text(4) }),
+    description: "A unit that rides on the Value (min, °, %). Needs a Value.",
+    fallback: null,
+    events: [],
+    dynamic: {},
+    max: 1,
+  },
+  Detail: {
+    props: z.strictObject({
+      text: z.union([text(40), z.array(text(32)).min(1).max(3)]),
+    }),
+    description:
+      "One dim line of context. A list of parts is joined with ' · ' (e.g. last tool and elapsed time).",
+    fallback: null,
+    events: [],
+    dynamic: { text: "text" },
+    max: 2,
+    hint: "Keep a Detail to one short line; move anything longer to the phone.",
+  },
+  Bar: {
+    props: z.strictObject({ value: z.number().min(0).max(1) }),
+    description:
+      "A progress bar, value 0 to 1. Thins in small panes and becomes the pane's bottom edge.",
+    fallback: null,
+    events: [],
+    dynamic: { value: "fraction" },
+    max: 1,
+  },
+  EdgeGauge: {
+    props: z.strictObject({ value: z.number().min(0).max(1) }),
+    description:
+      "The screen border as a gauge, value 0 to 1. An occasional touch, not a theme; prefer Bar.",
+    fallback: "Bar",
+    events: [],
+    dynamic: { value: "fraction" },
+    max: 1,
+  },
+  Steps: {
+    props: z.strictObject({
+      count: z.number().int().min(2).max(7),
+      done: z.number().int().min(0).max(7),
+    }),
+    description:
+      "Up to seven segments; `done` of `count` are filled, the next one is highlighted, all done ends in a check.",
+    fallback: "Bar",
+    events: [],
+    dynamic: {},
+    max: 1,
+    hint: "Steps has at most 7 segments; for more, use a Bar.",
+  },
+  List: {
+    props: z.strictObject({ rows: z.array(ListRow).min(1).max(8) }),
+    description:
+      "Checklist rows, each done, current or todo. Four show at full size, two at half, only the current one below.",
+    fallback: "Detail",
+    events: [],
+    dynamic: {},
+    max: 1,
+    hint: "A List holds at most 8 short rows with at most one current row.",
+  },
+  Toggle: {
+    props: z.strictObject({ on: z.boolean() }),
+    description: "An on/off switch the user can flip; name it with a Label. Reports `toggle`.",
+    fallback: "Value",
+    events: ["toggle"],
+    dynamic: {},
+    max: 1,
+  },
+  Choice: {
+    props: z.strictObject({
+      options: z.tuple([ChoiceOption, ChoiceOption]),
+      primary: z.union([z.literal(0), z.literal(1)]).optional(),
+    }),
+    description:
+      "Two buttons, e.g. No / Yes; `primary` (default 1) is the filled one. Reports `choose` with the option's value.",
+    fallback: null,
+    events: ["choose"],
+    dynamic: {},
+    max: 1,
+    hint: "A Choice has exactly two short options (up to 10 characters each).",
+  },
+  Shrimp: {
+    props: z.strictObject({ state: z.enum(SHRIMP_STATES) }),
+    description: "The mascot standing in for an agent: idle, working, asleep or asks.",
+    fallback: null,
+    events: [],
+    dynamic: {},
+    max: 1,
+  },
+  Trend: {
+    props: z.strictObject({
+      values: z.array(z.number()).min(2).max(12),
+      highlight: z.number().int().min(0).max(11).optional(),
+    }),
+    description:
+      "Up to twelve bars, oldest first; the last is drawn bright, `highlight` (an index) in the accent.",
+    fallback: null,
+    events: [],
+    dynamic: {},
+    max: 1,
+    hint: "A Trend shows the last 12 samples at most; send only those.",
+  },
+  Result: {
+    props: z.strictObject({ mark: z.enum(["check", "cross"]) }),
+    description:
+      "What happened: a check or a cross. The surface (status) says how urgent it is, never the colour of the mark.",
+    fallback: null,
+    events: [],
+    dynamic: {},
+    max: 1,
+  },
+  Celebrate: {
+    props: z.strictObject({}),
+    description:
+      "Happy shrimp with confetti. It ends a flow (merged, paired); a background task finishing gets a quiet notice instead.",
+    fallback: "Result",
+    events: [],
+    dynamic: {},
+    max: 1,
+  },
+  ScanCode: {
+    props: z.strictObject({ data: z.string().min(1).max(256) }),
+    description:
+      "A QR code (always black on white) encoding `data`, usually a link; the Label is its caption.",
+    fallback: null,
+    events: [],
+    dynamic: {},
+    max: 1,
+  },
+  ShortCode: {
+    props: z.strictObject({
+      code: z.string().regex(/^[0-9A-Z]{1,6}$/, "a short code is 1 to 6 digits or capital letters"),
+    }),
+    description: "Up to six characters to compare with another screen, e.g. 4815.",
+    fallback: "Value",
+    events: [],
+    dynamic: {},
+    max: 1,
+  },
+  Handoff: {
+    props: z.strictObject({}),
+    description:
+      "Device-to-phone glyph: this step is happening on the phone. Becomes a phone mark in small panes.",
+    fallback: null,
+    events: [],
+    dynamic: {},
+    max: 1,
+  },
+  PhoneOption: {
+    props: z.strictObject({ options: z.tuple([PhoneChoiceOption, PhoneChoiceOption]) }),
+    description:
+      "Like Choice, but the option with `phone: true` sends the step to the phone, e.g. Later / Phone. Reports `choose`.",
+    fallback: "Choice",
+    events: ["choose"],
+    dynamic: {},
+    max: 1,
+    hint: "A PhoneOption has two options and exactly one of them has phone: true.",
+  },
+};
+
+/** Surfaces a widget may ask for; calm2 is only the OS's alternation for calm panes. */
+export const WidgetSurface = SurfaceName.exclude(["calm2"]);
+
+export const WidgetProps = z.strictObject({
+  status: Status,
+  surface: WidgetSurface.optional(),
+});
+
+export const WIDGET_DESCRIPTION =
+  "The root. `status` picks the surface: calm (black), working (dark grey), notice (white, news), needs-you (orange). `surface` overrides it only for a reason, e.g. white behind a ScanCode. Its children are the elements, most important first.";
+
+/** The smallest pane each element shows in (profile `square-240`). */
+export const DROPS_BELOW: Record<ElementType, PaneName | null> = Object.fromEntries(
+  ELEMENT_TYPES.map((t) => [t, smallestPane(t)]),
+) as Record<ElementType, PaneName | null>;
+
+/** json-render schema for device widgets: the flat spec plus `schemaVersion`. */
+export const deviceSchema = defineSchema(
+  (s) => ({
+    spec: s.object({
+      schemaVersion: s.number(),
+      root: s.string(),
+      elements: s.record(
+        s.object({
+          type: s.ref("catalog.components"),
+          props: s.propsOf("catalog.components"),
+          children: { ...s.array(s.string()), optional: true },
+        }),
+      ),
+      state: { ...s.record(s.any()), optional: true },
+    }),
+    catalog: s.object({
+      components: s.map({
+        props: s.zod(),
+        description: s.string(),
+        events: s.array(s.string()),
+      }),
+    }),
+  }),
+  { promptTemplate: devicePrompt },
+);
+
+/** The json-render catalog: use it for `catalog.prompt()`. Validate with `validateWidget()`. */
+export const catalog = defineCatalog(deviceSchema, {
+  components: {
+    Widget: { props: WidgetProps, description: WIDGET_DESCRIPTION, events: [] },
+    ...(Object.fromEntries(
+      ELEMENT_TYPES.map((t) => [
+        t,
+        {
+          props: ELEMENTS[t].props,
+          description: ELEMENTS[t].description,
+          events: ELEMENTS[t].events,
+        },
+      ]),
+    ) as Record<ElementType, { props: z.ZodObject; description: string; events: string[] }>),
+  },
+});

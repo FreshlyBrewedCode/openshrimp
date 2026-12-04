@@ -24,6 +24,9 @@ element per screen.
 
 ### Tokens
 
+The machine-readable source is [`packages/schema/tokens.json`](../../packages/schema/tokens.json)
+(colours, surfaces, type scale, drop table, element metrics); this table is the summary.
+
 | Token        | Value     | Use                                          |
 | ------------ | --------- | -------------------------------------------- |
 | black        | `#000000` | background, calm                             |
@@ -70,6 +73,34 @@ square: **full 240, half 120, third 80, quarter 60, strip ≈ 34**.
 
 - Label and value change position between sizes: label above value at full and half; label
   left, value right at a third and below. One small jump, not a continuous move.
+- **Keep-order is the order of the widget's children**, most important first (the "Keeps …"
+  lines in `R3Ladder.png`). It is not a visual order; the OS places each element by its type.
+  The checklist, for example, lists `List, Value (2/4), Label (Packing)`: a third keeps the
+  current row and the count, a strip (where the list has dropped) keeps the label and the count.
+- **Drop table:** for each element and pane size, the form it takes there or `null` where it
+  drops out (`profiles.square-240.drop` in `tokens.json`); the element catalog below is its
+  prose version. Forms: bar `bar → thin → edge`, list `rows → next`, toggle `switch → words`,
+  result `disc → mark`, handoff `glyph → phone-mark`.
+- **Short forms:** a Label or Value may carry a `short` text for small panes (`Living room` →
+  `Living`, a question → `asks`), as the strips in `R3Ladder.png` and `R3Stack.png` show.
+
+## Type scale
+
+Fonts are baked on the device at exactly these sizes, so the scale is a small fixed set per pane
+size (design units; the OS takes the largest that fits). Lifted from the boards, with near
+duplicates merged (e.g. 64 and 58 → 60, 54 → 60, 38 → 36, 21 → 22) to keep the set of baked
+sizes small.
+
+| Style      | Weight, tracking    | full              | half           | third    | quarter  | strip |
+| ---------- | ------------------- | ----------------- | -------------- | -------- | -------- | ----- |
+| value      | 700, −0.03 em       | 96 72 60 44 36 28 | 60 48 40 32 22 | 28 24 22 | 24 22    | 15 14 |
+| unit       | 700                 | 36 22             | 22             | as value | as value | –     |
+| label      | 600                 | 16                | 15             | 15       | 15       | 14 13 |
+| overline   | 700, +0.08 em, caps | 12                | 12             | –        | –        | –     |
+| detail     | 500                 | 16                | 15             | –        | –        | –     |
+| list row   | 600                 | 20                | 20             | 20       | 17       | –     |
+| button     | 600                 | 17                | 17             | –        | –        | –     |
+| short code | 700, +0.02 em       | 72                | 60             | –        | –        | –     |
 
 ## Element catalog
 
@@ -125,6 +156,14 @@ you are away; the answer comes back as a result.
 - The QR codes in the boards encode placeholders (`OPENSHRIMP://PAIR/7K2-94Q`, `OPENSHRIMP://PR/482`).
 - Render flaw: in `R3Ladder.png` the timer's progress line at quarter and strip size is clipped
   by the rounded corner.
+- The "working" surface: `R2Status` (palette A) and the token table use `#2A2826`, but the
+  working panes in `R3Stack.png` are `#1A1816` (calm 2). `tokens.json` follows palette A.
+- Bar tracks on the white and orange surfaces appear on no board; `tokens.json` has placeholders.
+- The value weight: round 3's ladder uses 600 at full and half, every later board 700;
+  `tokens.json` uses 700.
+- The pale "oops" shrimp (`R4Outcome.png`) is not a shrimp state in the catalog yet (proposed,
+  not confirmed).
+- The four-column stack (values at 26) needs its own type sizes once the OS supports it.
 
 ## Superseded (do not carry forward)
 

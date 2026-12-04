@@ -1,0 +1,62 @@
+# @openshrimp/schema
+
+The widget format, shared by every part of OpenShrimp: the design lab, the hub and (later) the
+Rust core. Apache-2.0 ([LICENSE](LICENSE)), so integrations and other firmware can use it freely.
+
+## Files other languages read
+
+Plain JSON, no comments, no TypeScript-only constructs:
+
+- [`tokens.json`](tokens.json): colours, surfaces, status → surface, and per form-factor profile
+  (`square-240`) the canvas, pane sizes, stack limits, type scale, drop table and element metrics.
+- [`scenarios/*.json`](scenarios/): widgets plus a timeline both renderers play.
+- [`generated/`](generated/): JSON Schemas for widgets, scenarios and tokens, and the LLM prompt
+  (`prompt.md`). Generated from the Zod schemas by `bun run generate`; a test fails when they are
+  stale, so they are always committed and current.
+
+## TypeScript API
+
+Everything is exported from `@openshrimp/schema`:
+
+- `validateWidget`, `formatIssues`: check an LLM-written widget; errors say what to change.
+- `catalog`: the json-render catalog; `catalog.prompt()` is the system prompt.
+- `ELEMENTS`, `ELEMENT_TYPES`, `DROPS_BELOW`: the 18 elements with props, description, fallback,
+  events and limits.
+- `evaluateTime`, `timeDirectives`: `$countdown`, `$elapsed`, `$progress` (reference version).
+- `resolveWidget`: a widget with bindings and time values resolved at a moment (for the lab).
+- `validateScenario`, `applyStep`, `scenarios`: the scenario files, checked and playable.
+- `tokens`, `profile`, `bakedFontSizes`: `tokens.json`, typed.
+- `WidgetSpecSchema`, `ScenarioSchema`, `TokensSchema`, `jsonSchemas`: the Zod schemas and the
+  JSON Schemas generated from them.
+
+## A widget
+
+```json
+{
+  "schemaVersion": 1,
+  "root": "widget",
+  "elements": {
+    "widget": {
+      "type": "Widget",
+      "props": { "status": "working" },
+      "children": ["state", "name", "shrimp", "detail"]
+    },
+    "state": { "type": "Value", "props": { "text": "Working" } },
+    "name": { "type": "Label", "props": { "text": "fix-auth" } },
+    "shrimp": { "type": "Shrimp", "props": { "state": "working" } },
+    "detail": {
+      "type": "Detail",
+      "props": { "text": ["npm test", { "$elapsed": "2026-12-04T09:12:30Z" }] }
+    }
+  }
+}
+```
+
+json-render's flat spec: a `Widget` root whose `children` list every element, **most important
+first**. That order is the keep-order: as the pane shrinks the OS keeps the first elements and
+drops the rest. It says nothing about where things go; the OS places elements by type.
+
+## Scripts
+
+- `bun run generate`: rewrite `generated/`.
+- `bun run prompt`: print the prompt an LLM gets (`catalog.prompt()`).

@@ -41,3 +41,40 @@ Options considered:
   one format across all surfaces.
 - Dependency on a pre-1.0 library: pin it; it's Apache-2.0, so we can fork the core if needed.
 - The hub carries a compile step and the validation rules; the device protocol stays small.
+
+## Amendment 1 (2026-12-04): what building `packages/schema` settled
+
+- **Keep-order is the order of the root's children**, not a separate list. One list can't drift
+  from the elements, and it carries no visual order: the OS places elements by type
+  (principle 2). The root props are only `status` and `surface`.
+- **`schemaVersion` is a top-level field** of the spec, next to json-render's `root`, `elements`
+  and `state` (json-render has no version field of its own).
+- **Elements whose parts form one thing are one element with data props**, still flat: List
+  holds its rows, Choice and PhoneOption their two options, Trend its values, Detail up to three
+  parts joined with " · ". PhoneOption is a Choice variant with one `phone: true` option and
+  falls back to Choice. Label and Value take an optional `short` text for small panes.
+- **Bindings:** any top-level prop may be `{ "$state": "/path" }`; the time bindings are
+  json-render custom directives `$countdown`, `$elapsed` and `$progress` (Value text and Detail
+  parts take the first two, Bar and EdgeGauge values the last), with absolute ISO 8601
+  timestamps. No other json-render expression (`$cond`, `$template`, `$computed`, `$bindState`,
+  `visible`, `repeat`, `on`, `watch`) is allowed on the device.
+- **Validation is `validateWidget()`, not `catalog.validate()`.** json-render's catalog
+  validation can't check per-type props (see below), and its messages aren't written for a model
+  to act on. `validateWidget()` uses json-render's `validateSpec` for the structural checks
+  (root, dangling children) and adds the device rules, each error with a JSON Pointer and a
+  sentence that says what to change.
+- **The prompt is our own `promptTemplate`.** json-render's default template teaches web UI
+  (JSONL patch streams, `repeat`, `visible`, `pushState`, form validation), which the device
+  catalog forbids. `catalog.prompt()` still is the entry point; it formats props from their
+  JSON Schema so the limits (lengths, counts, ranges) are in the prompt.
+
+### Friction with json-render 0.23.2 (for a later look)
+
+- A spec schema built with `s.propsOf("catalog.components")` validates props only when the
+  catalog has exactly one component; with more it falls back to `record<string, unknown>`, so
+  `catalog.validate()` and `catalog.jsonSchema()` say nothing about props. We generate JSON
+  Schema from our own discriminated union instead.
+- `formatZodType` (used by prompt templates) drops all limits and prints tuples as `unknown`.
+- Directive resolvers get no clock in the resolution context; `timeDirectives(now)` binds one.
+- Nothing in the envelope forbids nesting or web-only fields; the strict flat model lives
+  entirely in our validation, as this ADR expected.

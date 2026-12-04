@@ -1,0 +1,387 @@
+{
+  "$id": "https://openshrimp.dev/schema/tokens.schema.json",
+  "title": "OpenShrimp tokens",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "tokensVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "font": {
+      "type": "object",
+      "properties": {
+        "family": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "family"
+      ],
+      "additionalProperties": false
+    },
+    "colors": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^#[0-9A-F]{6}$"
+      }
+    },
+    "surfaces": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "enum": [
+          "black",
+          "calm2",
+          "grey",
+          "white",
+          "orange"
+        ]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "background": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "dim": {
+            "type": "string"
+          },
+          "fill": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          },
+          "accent": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "background",
+          "text",
+          "dim",
+          "fill",
+          "track",
+          "accent"
+        ],
+        "additionalProperties": false
+      },
+      "required": [
+        "black",
+        "calm2",
+        "grey",
+        "white",
+        "orange"
+      ]
+    },
+    "statusSurfaces": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "enum": [
+          "calm",
+          "working",
+          "notice",
+          "needs-you"
+        ]
+      },
+      "additionalProperties": {
+        "type": "string",
+        "enum": [
+          "black",
+          "calm2",
+          "grey",
+          "white",
+          "orange"
+        ]
+      },
+      "required": [
+        "calm",
+        "working",
+        "notice",
+        "needs-you"
+      ]
+    },
+    "calmAlternation": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "black",
+          "calm2",
+          "grey",
+          "white",
+          "orange"
+        ]
+      }
+    },
+    "profiles": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "canvas": {
+            "type": "object",
+            "properties": {
+              "width": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "height": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "cornerRadius": {
+                "type": "number"
+              },
+              "pixelScale": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "width",
+              "height",
+              "cornerRadius",
+              "pixelScale"
+            ],
+            "additionalProperties": false
+          },
+          "padding": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x"
+            ],
+            "additionalProperties": false
+          },
+          "paneGap": {
+            "type": "number"
+          },
+          "panes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "enum": [
+                    "full",
+                    "half",
+                    "third",
+                    "quarter",
+                    "strip"
+                  ]
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "name",
+                "size"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "stack": {
+            "type": "object",
+            "properties": {
+              "directions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "vertical",
+                    "horizontal"
+                  ]
+                }
+              },
+              "maxEqualPanes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "maxStrips": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "maxPanes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "directions",
+              "maxEqualPanes",
+              "maxStrips",
+              "maxPanes"
+            ],
+            "additionalProperties": false
+          },
+          "type": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "weight": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "letterSpacing": {
+                  "type": "number"
+                },
+                "uppercase": {
+                  "type": "boolean"
+                },
+                "sizes": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "enum": [
+                      "full",
+                      "half",
+                      "third",
+                      "quarter",
+                      "strip"
+                    ]
+                  },
+                  "additionalProperties": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  }
+                }
+              },
+              "required": [
+                "weight",
+                "letterSpacing",
+                "uppercase",
+                "sizes"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "drop": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half",
+                  "third",
+                  "quarter",
+                  "strip"
+                ]
+              },
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "required": [
+                "full",
+                "half",
+                "third",
+                "quarter",
+                "strip"
+              ]
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "enum": [
+                        "full",
+                        "half",
+                        "third",
+                        "quarter",
+                        "strip"
+                      ]
+                    },
+                    "additionalProperties": {
+                      "type": "number"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "canvas",
+          "padding",
+          "paneGap",
+          "panes",
+          "stack",
+          "type",
+          "drop",
+          "metrics"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "tokensVersion",
+    "font",
+    "colors",
+    "surfaces",
+    "statusSurfaces",
+    "calmAlternation",
+    "profiles"
+  ],
+  "additionalProperties": false
+}

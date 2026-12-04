@@ -10,7 +10,7 @@
 
 ## 0. TL;DR
 
-- A user asks an LLM for a dashboard or a small app. The LLM **authors** an *app manifest*: a json-render UI spec plus a set of small sandboxed JavaScript functions that call MCP tools (GitHub, Grafana, …) and, optionally, a per-app JSON document store.
+- A user asks an LLM for a dashboard or a small app. The LLM **authors** an _app manifest_: a json-render UI spec plus a set of small sandboxed JavaScript functions that call MCP tools (GitHub, Grafana, …) and, optionally, a per-app JSON document store.
 - The manifest is **stored**. Opening it later **needs no LLM calls**: the host runs the stored functions directly (`experimental_runCodeMode`) and renders the stored spec with live data.
 - **The LLM is the author, not the runtime.** It is called again only to edit the app or repair it when an upstream tool changes.
 - The design is layered. The **core** (live data + UI, which covers dashboards) is small. Storage/CRUD, scheduled triggers and sandboxed client-side logic are **optional layers** that fit the same model without changing it.
@@ -22,7 +22,7 @@
 
 ## 1.1 The idea
 
-Today, generative UI is mostly ephemeral: the model produces an interface for one chat turn, and it's gone. Separately, "agents with MCP tools" can fetch live data but only *during* a conversation.
+Today, generative UI is mostly ephemeral: the model produces an interface for one chat turn, and it's gone. Separately, "agents with MCP tools" can fetch live data but only _during_ a conversation.
 
 Combine them so the output of a generation is a **durable, runnable artifact**:
 
@@ -32,18 +32,19 @@ Combine them so the output of a generation is a **durable, runnable artifact**:
 4. Both are saved together. The saved artifact keeps working, with fresh data on every view, without the model.
 
 Examples:
-- *Dashboard:* "Show me recent PRs in repo X, with how many closed this week and median time-to-merge." → GitHub MCP query function + metrics/table/chart UI.
-- *Ops view:* Grafana MCP queries + charts, mixed with GitHub deploy PRs on the same page.
-- *CRUD app:* "A small tracker for customer feedback items with status and owner." → collections + generated CRUD + forms/tables.
-- *Integration app:* "Triage view: open issues without labels; button to label them." → GitHub read query + an external write mutation.
+
+- _Dashboard:_ "Show me recent PRs in repo X, with how many closed this week and median time-to-merge." → GitHub MCP query function + metrics/table/chart UI.
+- _Ops view:_ Grafana MCP queries + charts, mixed with GitHub deploy PRs on the same page.
+- _CRUD app:_ "A small tracker for customer feedback items with status and owner." → collections + generated CRUD + forms/tables.
+- _Integration app:_ "Triage view: open issues without labels; button to label them." → GitHub read query + an external write mutation.
 
 ## 1.2 Core principles
 
 1. **Generate once, run forever.** All model output is data (a JSON spec, source strings, JSON Schemas) that can be stored, diffed, validated and replayed deterministically.
 2. **Split by responsibility:**
-   - *Functions* own data, integrations and secrets (server side).
-   - *Components* own rendering and interactivity (fixed catalog, one design system).
-   - *The spec* only does layout and wiring (binding data to components, actions to events).
+   - _Functions_ own data, integrations and secrets (server side).
+   - _Components_ own rendering and interactivity (fixed catalog, one design system).
+   - _The spec_ only does layout and wiring (binding data to components, actions to events).
 3. **Give the model freedom where it can be checked, and constrain it where mistakes are costly.** Free: arbitrary composition, arbitrary transformation code. Constrained: what can render (catalog), what code can touch (declared capabilities), what can be written (schema-validated collections).
 4. **Validate when saving, not when viewing.** Saving runs every function, checks its output against a recorded schema, and statically checks the spec's wiring. A broken app should be caught before the user sees it.
 5. **The server never trusts the client.** All authorization lives in server functions and capability checks.
@@ -67,7 +68,7 @@ This layer alone satisfies the original goal: saved dashboards over any MCP serv
 - Load arguments can reference UI state (e.g. a time-range select, a selected repo). When those state values change, the host re-runs the affected loads automatically.
 - Gives interactive dashboards (filters, drill-downs, master/detail) without the model wiring up event plumbing.
 
-### Layer 3: Storage & mutations (= CRUD apps) *(optional)*
+### Layer 3: Storage & mutations (= CRUD apps) _(optional)_
 
 - **Collections:** per-app JSON document collections, each with a JSON Schema. Scoped to the app or per user.
 - **The database is just another tool.** To function code, `db_insert(...)` looks the same as `github_list_pull_requests(...)`. One function can read an integration, compute something and write to a collection.
@@ -75,28 +76,28 @@ This layer alone satisfies the original goal: saved dashboards over any MCP serv
 - **Mutations:** functions that write. Triggered by user actions (button press, form submit).
 - **Automatic invalidation:** the host records which collections each function read and wrote at runtime. After a mutation, every loaded query that read a touched collection re-runs. The model never has to reason about cache invalidation.
 
-### Layer 4: Triggers *(optional)*
+### Layer 4: Triggers _(optional)_
 
 - Functions run on a schedule (cron) or a webhook.
 - Key benefit for dashboards: **history.** MCP sources usually only expose the current state. A daily cron that snapshots metrics into a collection gives the app time series it otherwise couldn't have.
 
-### Layer 5: Client-side logic *(optional)*
+### Layer 5: Client-side logic _(optional)_
 
 - Sandboxed client scripts that **compute but never render**: they read/write UI state and may call server functions, and can never touch the DOM. The catalog remains the only way anything appears on screen.
 - Fills the gap between the spec's small expression language and a server round trip: search-as-you-type over loaded data, dependent form fields, totals, wizards and state machines, optimistic updates.
 
 ### How use cases map to layers
 
-| Use case | Queries (L1) | Reactive params (L2) | Collections + mutations (L3) | Triggers (L4) | Client logic (L5) |
-|---|---|---|---|---|---|
-| Live dashboard | ✓ | optional | – | – | optional |
-| Dashboard with history | ✓ | optional | ✓ (snapshots) | ✓ cron | optional |
-| CRUD app | ✓ (auto CRUD) | ✓ | ✓ | – | optional |
-| Integration app (e.g. triage) | ✓ | ✓ | ✓ incl. external writes | optional webhook | optional |
+| Use case                      | Queries (L1)  | Reactive params (L2) | Collections + mutations (L3) | Triggers (L4)    | Client logic (L5) |
+| ----------------------------- | ------------- | -------------------- | ---------------------------- | ---------------- | ----------------- |
+| Live dashboard                | ✓             | optional             | –                            | –                | optional          |
+| Dashboard with history        | ✓             | optional             | ✓ (snapshots)                | ✓ cron           | optional          |
+| CRUD app                      | ✓ (auto CRUD) | ✓                    | ✓                            | –                | optional          |
+| Integration app (e.g. triage) | ✓             | ✓                    | ✓ incl. external writes      | optional webhook | optional          |
 
 ## 1.4 Lifecycle
 
-1. **Build (LLM).** The model works in a *draft* namespace: explores integrations, defines collections and functions (each one is test-run when defined), writes the UI, seeds data.
+1. **Build (LLM).** The model works in a _draft_ namespace: explores integrations, defines collections and functions (each one is test-run when defined), writes the UI, seeds data.
 2. **Validate (host).** Static and dynamic checks (see §2.8). Errors go back to the model as a list.
 3. **Publish (user).** The user sees and approves the app's **capability list** (like app permissions: "reads PRs from GitHub; writes its own `feedback` collection; can create GitHub issues").
 4. **Run (host, no LLM).** Loads, actions, mutations, triggers.
@@ -104,12 +105,12 @@ This layer alone satisfies the original goal: saved dashboards over any MCP serv
 
 ## 1.5 Trust and security model (concept level)
 
-| Actor | Can do | Cannot do |
-|---|---|---|
-| Server function (sandboxed code) | Call only its declared tools (MCP tools, db operations on declared collections) | Network, filesystem, env, other tools, other apps' data |
-| Client script (Layer 5) | Read/write declared state paths; `call` server functions | Touch the DOM, network, cookies/storage, render anything |
-| UI spec | Use catalog components; bind state; dispatch declared actions | Arbitrary HTML/JS |
-| Viewer | Whatever their own credentials allow | Use the author's credentials |
+| Actor                            | Can do                                                                          | Cannot do                                                |
+| -------------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Server function (sandboxed code) | Call only its declared tools (MCP tools, db operations on declared collections) | Network, filesystem, env, other tools, other apps' data  |
+| Client script (Layer 5)          | Read/write declared state paths; `call` server functions                        | Touch the DOM, network, cookies/storage, render anything |
+| UI spec                          | Use catalog components; bind state; dispatch declared actions                   | Arbitrary HTML/JS                                        |
+| Viewer                           | Whatever their own credentials allow                                            | Use the author's credentials                             |
 
 - Saved functions run with the **viewer's** MCP credentials, so a shared app never leaks the author's private data.
 - Reads (queries, triggers that snapshot) should be restricted to **read-only tools**. External **write** tools are explicit capabilities granted at publish time. The user's click is the intent for a mutation, so no per-call approval prompt is needed inside a saved app.
@@ -126,14 +127,14 @@ This layer alone satisfies the original goal: saved dashboards over any MCP serv
 
 ## 2.1 Technology roles
 
-| Concern | Technology | Role |
-|---|---|---|
-| UI spec, catalog, renderer | **json-render** (`@json-render/core`, `@json-render/react`, optionally `@json-render/shadcn`) | Catalog-constrained JSON specs, rendered natively by registered components |
-| Server functions | **AI SDK code mode** (`@ai-sdk/code-mode`) | `experimental_codeModeTool` at build time; `experimental_runCodeMode` at run time. QuickJS sandbox |
-| Integrations | **AI SDK MCP client** (`@ai-sdk/mcp`) | Turns MCP server tools into AI SDK tools that code mode can call |
-| Build-time agent | **AI SDK** (`generateText`/`streamText` or an agent loop) | Runs the builder tools (§2.7) |
-| Storage | Postgres (JSONB) or SQLite | Manifests, versions, collections, result cache |
-| Client sandbox (L5) | Sandboxed iframe + Worker, or QuickJS-WASM (`quickjs-emscripten`) | Client scripts |
+| Concern                    | Technology                                                                                    | Role                                                                                               |
+| -------------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| UI spec, catalog, renderer | **json-render** (`@json-render/core`, `@json-render/react`, optionally `@json-render/shadcn`) | Catalog-constrained JSON specs, rendered natively by registered components                         |
+| Server functions           | **AI SDK code mode** (`@ai-sdk/code-mode`)                                                    | `experimental_codeModeTool` at build time; `experimental_runCodeMode` at run time. QuickJS sandbox |
+| Integrations               | **AI SDK MCP client** (`@ai-sdk/mcp`)                                                         | Turns MCP server tools into AI SDK tools that code mode can call                                   |
+| Build-time agent           | **AI SDK** (`generateText`/`streamText` or an agent loop)                                     | Runs the builder tools (§2.7)                                                                      |
+| Storage                    | Postgres (JSONB) or SQLite                                                                    | Manifests, versions, collections, result cache                                                     |
+| Client sandbox (L5)        | Sandboxed iframe + Worker, or QuickJS-WASM (`quickjs-emscripten`)                             | Client scripts                                                                                     |
 
 ## 2.2 The app manifest
 
@@ -146,24 +147,27 @@ type DynamicValue = unknown; // json-render prop expression: literal | {$state} 
 interface AppManifest {
   id: string;
   version: number;
-  schemaVersion: 1;                       // manifest format version (libraries are pre-1.0)
+  schemaVersion: 1; // manifest format version (libraries are pre-1.0)
   title: string;
 
   // ── Layer 1/2 ────────────────────────────────────────────
   functions: Record<string, AppFunction>;
   ui: {
-    spec: Spec;                           // json-render spec { root, elements, state? }
+    spec: Spec; // json-render spec { root, elements, state? }
     load: LoadBinding[];
   };
-  toolSnapshot: Record<string, string>;   // "<server>.<tool>" -> hash of the tool definition when saved
+  toolSnapshot: Record<string, string>; // "<server>.<tool>" -> hash of the tool definition when saved
 
   // ── Layer 3 (optional) ──────────────────────────────────
-  collections?: Record<string, {
-    schema: JSONSchema;
-    scope: "app" | "user";               // "user" = rows filtered by ctx.userId automatically
-    indexes?: string[];                   // JSON paths, e.g. "status", "owner"
-    autoCrud?: boolean;                   // default true
-  }>;
+  collections?: Record<
+    string,
+    {
+      schema: JSONSchema;
+      scope: "app" | "user"; // "user" = rows filtered by ctx.userId automatically
+      indexes?: string[]; // JSON paths, e.g. "status", "owner"
+      autoCrud?: boolean; // default true
+    }
+  >;
 
   // ── Layer 4 (optional) ──────────────────────────────────
   triggers?: Array<{ fn: string; cron?: string; webhook?: boolean }>;
@@ -174,31 +178,32 @@ interface AppManifest {
 
 interface AppFunction {
   kind: "query" | "mutation";
-  code: string;                           // code mode program body; `params` and `ctx` are prepended
+  code: string; // code mode program body; `params` and `ctx` are prepended
   params: JSONSchema;
-  returns: JSONSchema;                    // recorded from a test run when saved; checked on every run
-  capabilities: string[];                 // "mcp:github:list_pull_requests", "db:todos:read", "db:todos:write"
-  cacheTtlSec?: number;                   // queries only
-  description?: string;                   // shown to the model when it edits the app later
+  returns: JSONSchema; // recorded from a test run when saved; checked on every run
+  capabilities: string[]; // "mcp:github:list_pull_requests", "db:todos:read", "db:todos:write"
+  cacheTtlSec?: number; // queries only
+  description?: string; // shown to the model when it edits the app later
 }
 
 interface LoadBinding {
-  fn: string;                             // must be a query
-  args?: Record<string, DynamicValue>;    // may use {$state: "/..."} → reactive re-run (Layer 2)
-  into: string;                           // JSON Pointer in UI state, e.g. "/data/prs"
+  fn: string; // must be a query
+  args?: Record<string, DynamicValue>; // may use {$state: "/..."} → reactive re-run (Layer 2)
+  into: string; // JSON Pointer in UI state, e.g. "/data/prs"
   refreshSec?: number;
 }
 
 interface ClientScript {
   code: string;
-  watches: string[];                      // state paths that trigger a re-run
-  reads: string[];                        // state paths it may read
-  writes: string[];                       // state paths it may write (no two scripts may share one)
-  calls?: string[];                       // server functions it may `call`
+  watches: string[]; // state paths that trigger a re-run
+  reads: string[]; // state paths it may read
+  writes: string[]; // state paths it may write (no two scripts may share one)
+  calls?: string[]; // server functions it may `call`
 }
 ```
 
 Conventions:
+
 - UI state namespaces: `/data/*` (load results), `/ui/*` (local UI state such as filters and forms), `/derived/*` (client script outputs), `/error/*`.
 - Auto-CRUD functions are named `<collection>.list|get|create|update|delete`. They are generated by the host, not stored as code.
 
@@ -209,14 +214,19 @@ One code path runs every server function, whether from a load, an action or a tr
 ```ts
 import { experimental_runCodeMode as runCodeMode } from "@ai-sdk/code-mode";
 
-async function runFunction(app: AppManifest, name: string, params: unknown, ctx: { userId: string }) {
+async function runFunction(
+  app: AppManifest,
+  name: string,
+  params: unknown,
+  ctx: { userId: string },
+) {
   const fn = app.functions[name];
-  validate(fn.params, params);                                   // reject bad input before anything runs
+  validate(fn.params, params); // reject bad input before anything runs
 
-  const tracker = new AccessTracker();                           // records collections read/written
+  const tracker = new AccessTracker(); // records collections read/written
   const tools = {
-    ...(await mcpToolsFor(ctx.userId, fn.capabilities)),         // viewer's credentials; allowlist filtered
-    ...dbToolsFor(app.id, ctx, fn.capabilities, tracker),        // db_* tools scoped to app + declared collections
+    ...(await mcpToolsFor(ctx.userId, fn.capabilities)), // viewer's credentials; allowlist filtered
+    ...dbToolsFor(app.id, ctx, fn.capabilities, tracker), // db_* tools scoped to app + declared collections
   };
 
   // code mode has no input parameter: inject params/ctx as a prelude.
@@ -229,12 +239,13 @@ async function runFunction(app: AppManifest, name: string, params: unknown, ctx:
   });
 
   const check = validateAgainst(fn.returns, result);
-  if (!check.ok) throw new ShapeDriftError(name, check.errors);  // UI shows "repair" option
-  return { result, touched: tracker.summary() };                 // touched → invalidation (Layer 3)
+  if (!check.ok) throw new ShapeDriftError(name, check.errors); // UI shows "repair" option
+  return { result, touched: tracker.summary() }; // touched → invalidation (Layer 3)
 }
 ```
 
 Endpoints (sketch):
+
 - `POST /api/apps/:id/fn/:name` with `{ params }` → `{ result, invalidate: string[] }`. The server computes `invalidate` from `touched.writes`.
 - Queries are cached server-side keyed on `(appId, fn, params, userId if any user-scoped tool or collection)`, with `cacheTtlSec`. This matters for rate limits (GitHub).
 
@@ -243,10 +254,12 @@ Concurrency: code mode picks a process-wide worker cap from available memory (ma
 ## 2.4 MCP adapter (required, not optional)
 
 `@ai-sdk/mcp`'s `client.tools()` with the default `schemas: 'automatic'` wraps tools with **no output schema** and returns the **raw MCP `CallToolResult`** (`{ content: [{ type: 'text', text }] , isError? }`). Any `outputSchema` the server declares is not carried over (see §3.2). Consequences:
+
 - Code mode's generated TypeScript signatures show `unknown` as the return type.
 - Generated code has to do `JSON.parse(res.content[0].text)`.
 
 Write a thin adapter that wraps each MCP tool before handing it to code mode:
+
 1. Unwrap: return `structuredContent` if present; else try `JSON.parse` on the first text part; else return the text.
 2. Turn `isError` results into thrown errors (so `try/catch` works in generated code).
 3. Attach `outputSchema` when the MCP server declares one, so code mode shows typed signatures.
@@ -290,7 +303,9 @@ db_delete({ collection, id })
 ## 2.6 Client host (json-render runtime)
 
 ```tsx
-<StateProvider store={appStore}>               {/* external store so the host can write load results */}
+<StateProvider store={appStore}>
+  {" "}
+  {/* external store so the host can write load results */}
   <VisibilityProvider>
     <ActionProvider handlers={{ call: callHandler, runScript: scriptHandler }}>
       <Renderer spec={manifest.ui.spec} registry={registry} />
@@ -302,15 +317,22 @@ db_delete({ collection, id })
 (Exact provider composition per `@json-render/react` docs. `JSONUIProvider` / `createRenderer` are alternatives.)
 
 Responsibilities of the host (json-render does **not** provide these; see §3.3):
+
 1. **Initial load.** On mount, run every `load` entry and write results to `into`. json-render has no "on load" concept.
 2. **Reactive loads (L2).** Collect `$state` paths referenced in each load's `args`. Subscribe to the store and re-run when they change (debounced).
 3. **Refresh timers.** `refreshSec` per load.
 4. **`call` action.** One generic action for all server functions:
    ```json
-   { "action": "call",
-     "params": { "fn": "createTodo", "args": { "title": { "$state": "/ui/form/title" } }, "into": "/ui/lastCreated" },
+   {
+     "action": "call",
+     "params": {
+       "fn": "createTodo",
+       "args": { "title": { "$state": "/ui/form/title" } },
+       "into": "/ui/lastCreated"
+     },
      "onSuccess": { "set": { "/ui/form/title": "" } },
-     "onError":   { "set": { "/error/form": "$error.message" } } }
+     "onError": { "set": { "/error/form": "$error.message" } }
+   }
    ```
    The handler must write results itself (json-render discards handler return values). After success, it re-runs every load whose function read a collection named in the response's `invalidate`.
 5. **Errors/drift.** On `ShapeDriftError`, write to `/error/*` and offer "repair".
@@ -318,6 +340,7 @@ Responsibilities of the host (json-render does **not** provide these; see §3.3)
 Useful json-render built-ins for apps: `setState`, `pushState`, `removeState`; screen navigation with `push`/`pop` (`/currentScreen`, `/navStack`) combined with `visible` conditions; `validateForm`; `confirm` dialogs on any action; `onSuccess`/`onError` chaining; `repeat` over arrays; `$bindState`/`$bindItem` two-way binding; `$cond`, `$template`, `$computed`; directives (`@json-render/directives`: `$format`, `$math`, `$count`, `$join`, …); `watch` for state-change triggers.
 
 **Catalog guidance.** The catalog is the ceiling of what the UI can express, so make components rich and generic, with interactivity built in:
+
 - Layout: `Stack`, `Grid`, `Card`, `Tabs`, `Modal`/`Drawer`, `Screen`
 - Data: `DataTable` (built-in sort/search/paging), `Metric`/`StatTile`, `List`, `Kanban`, `Badge`
 - Input: `Form`, `Input`, `Select`, `DatePicker`, `Switch`, `Checkbox`
@@ -329,17 +352,17 @@ Generate the model's UI prompt with `catalog.prompt({ customRules, directives })
 
 Tools available to the model during a build session:
 
-| Tool | Purpose |
-|---|---|
-| `code_mode` (`experimental_codeModeTool`) | Exploratory programs over adapted MCP tools + db tools in the **draft namespace**. Use `console.log` to learn output shapes. Use `toolDiscovery: 'conversation'` and tool search with `deferLoading` when many MCP tools are connected |
-| `defineCollection(name, schema, scope, indexes)` | L3 |
-| `defineFunction(name, kind, code, params, capabilities, sampleParams)` | Test-runs with `sampleParams`; records `returns` (inferred from the output, then confirmed by the model) |
-| `defineLoads(loads)` | L1/L2 |
-| `setUI(patches)` | json-render JSONL patches (RFC 6902) against the spec |
-| `defineClientScript(...)` | L5 |
-| `seed(collection, docs)` | L3 |
-| `validateApp()` | Returns a list of errors (§2.8) |
-| `publish()` | Shows capability list to the user for approval |
+| Tool                                                                   | Purpose                                                                                                                                                                                                                                |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `code_mode` (`experimental_codeModeTool`)                              | Exploratory programs over adapted MCP tools + db tools in the **draft namespace**. Use `console.log` to learn output shapes. Use `toolDiscovery: 'conversation'` and tool search with `deferLoading` when many MCP tools are connected |
+| `defineCollection(name, schema, scope, indexes)`                       | L3                                                                                                                                                                                                                                     |
+| `defineFunction(name, kind, code, params, capabilities, sampleParams)` | Test-runs with `sampleParams`; records `returns` (inferred from the output, then confirmed by the model)                                                                                                                               |
+| `defineLoads(loads)`                                                   | L1/L2                                                                                                                                                                                                                                  |
+| `setUI(patches)`                                                       | json-render JSONL patches (RFC 6902) against the spec                                                                                                                                                                                  |
+| `defineClientScript(...)`                                              | L5                                                                                                                                                                                                                                     |
+| `seed(collection, docs)`                                               | L3                                                                                                                                                                                                                                     |
+| `validateApp()`                                                        | Returns a list of errors (§2.8)                                                                                                                                                                                                        |
+| `publish()`                                                            | Shows capability list to the user for approval                                                                                                                                                                                         |
 
 System prompt composition: `catalog.prompt()` + generated TypeScript signatures of the app's functions (from `params`/`returns`) + manifest conventions (§2.2) + rules ("filter in source queries / `db_query`, not in JS"; "queries must use read-only tools").
 
@@ -348,6 +371,7 @@ Use json-render's **inline mode** (`catalog.prompt({ mode: "inline" })` + `pipeJ
 ## 2.8 Validation (`validateApp`)
 
 Static:
+
 - Spec passes `validateSpec` (`@json-render/core`) and catalog prop validation.
 - Every `call` names an existing function, and its `args` match that function's `params` schema (literal args checked; `$state` args checked against known state shapes where possible).
 - Every `$state` path the spec reads is produced by a `load.into`, a client script's `writes`, user input (`$bindState`), or the initial `spec.state`. Use `collectStatePaths` from `@json-render/codegen`.
@@ -355,6 +379,7 @@ Static:
 - L5: script `writes` are disjoint; no watch cycles (script writes → watched by itself, directly or indirectly).
 
 Dynamic:
+
 - Run each load with its default args. Check results against `returns`. Check that bound paths resolve to the right type (e.g. `DataTable.data` is an array).
 - For mutations, run against the draft namespace with sample params, where safe (never external write tools).
 
@@ -366,7 +391,10 @@ Dynamic:
 // inside the sandbox
 const todos = state.get("/data/todos");
 const q = (state.get("/ui/filter/query") ?? "").toLowerCase();
-state.set("/derived/visibleTodos", todos.filter(t => t.title.toLowerCase().includes(q)));
+state.set(
+  "/derived/visibleTodos",
+  todos.filter((t) => t.title.toLowerCase().includes(q)),
+);
 // optional: await call("todos.update", { id, patch: { done: true } });  // same server path, same checks
 ```
 
@@ -376,6 +404,7 @@ state.set("/derived/visibleTodos", todos.filter(t => t.title.toLowerCase().inclu
 2. **QuickJS-WASM in the main thread** (`quickjs-emscripten`). Synchronous, with hard memory/time limits, so it can back `$computed` directly. Same engine as server code mode → same semantics on both sides. Add later if synchronous computed values are needed.
 
 **Sandbox (option 1):**
+
 - `<iframe sandbox="allow-scripts">` **without** `allow-same-origin` → opaque origin, no access to app cookies/storage.
 - Serve with CSP `default-src 'none'; script-src 'self'` (or a nonce); `connect-src 'none'` → no exfiltration.
 - Run the script in a Worker inside the iframe so the host can `terminate()` runaway code.
@@ -388,6 +417,7 @@ state.set("/derived/visibleTodos", todos.filter(t => t.title.toLowerCase().inclu
 # Part 3: Library facts this design depends on
 
 Verified from docs and source on 2026-12-03/04.
+
 - json-render: `github.com/vercel-labs/json-render` @ `877b09d`, `@json-render/core` 0.23.2
 - AI SDK: `github.com/vercel/ai` @ `67f696f`, `@ai-sdk/code-mode` 2.0.0, `@ai-sdk/mcp` 2.0.110
 
@@ -438,18 +468,18 @@ Docs index: https://json-render.dev/llms.txt (every page has a `.md` variant). K
 
 ## 4.1 Known risks (and planned mitigations)
 
-| Risk | Mitigation |
-|---|---|
-| MCP results untyped (`unknown`) → model guesses shapes | Explore-then-commit build loop; adapter (§2.4); recorded `returns` |
-| Upstream drift: MCP tool renamed or output shape changed → stored code breaks silently | `toolSnapshot` hashes; check every result against `returns`; surface "repair" (LLM edit) |
-| Spec/function wiring mismatch | `validateApp` static + dynamic checks before publish |
-| Credential misuse in shared apps | Run with the viewer's credentials; capability approval at publish; read-only tools for queries/triggers |
-| Rate limits / cost per view (N functions × M MCP calls) | Server cache with TTL; sensible `refreshSec`; aggregate in source queries |
-| Sandbox compute limits | `db_query` filter language; push aggregation to PromQL/GitHub search etc. |
-| Catalog too limited → model fights the UI | Rich generic components with built-in interactivity; `VegaChart` for arbitrary charts |
-| Logic split across client/server confuses the model (L5) | Strict capabilities per runtime; validation fails loudly |
-| Watch/script cycles (L5) | Static cycle check + runtime depth limit |
-| Library churn (experimental APIs, pre-1.0) | Pin exact versions; `schemaVersion`; re-check Part 3 facts on upgrade |
+| Risk                                                                                   | Mitigation                                                                                              |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| MCP results untyped (`unknown`) → model guesses shapes                                 | Explore-then-commit build loop; adapter (§2.4); recorded `returns`                                      |
+| Upstream drift: MCP tool renamed or output shape changed → stored code breaks silently | `toolSnapshot` hashes; check every result against `returns`; surface "repair" (LLM edit)                |
+| Spec/function wiring mismatch                                                          | `validateApp` static + dynamic checks before publish                                                    |
+| Credential misuse in shared apps                                                       | Run with the viewer's credentials; capability approval at publish; read-only tools for queries/triggers |
+| Rate limits / cost per view (N functions × M MCP calls)                                | Server cache with TTL; sensible `refreshSec`; aggregate in source queries                               |
+| Sandbox compute limits                                                                 | `db_query` filter language; push aggregation to PromQL/GitHub search etc.                               |
+| Catalog too limited → model fights the UI                                              | Rich generic components with built-in interactivity; `VegaChart` for arbitrary charts                   |
+| Logic split across client/server confuses the model (L5)                               | Strict capabilities per runtime; validation fails loudly                                                |
+| Watch/script cycles (L5)                                                               | Static cycle check + runtime depth limit                                                                |
+| Library churn (experimental APIs, pre-1.0)                                             | Pin exact versions; `schemaVersion`; re-check Part 3 facts on upgrade                                   |
 
 ## 4.2 Open questions
 
@@ -480,20 +510,26 @@ Tool names are illustrative; use the real names from the connected server.
 ```js
 // prelude injected by host: const params = {...}; const ctx = {...};
 const prs = await tools.github_list_pull_requests({
-  owner: params.owner, repo: params.repo, state: "closed", per_page: 100,
-});                                        // adapter has already unwrapped JSON
+  owner: params.owner,
+  repo: params.repo,
+  state: "closed",
+  per_page: 100,
+}); // adapter has already unwrapped JSON
 const since = Date.now() - 7 * 864e5;
-const closed = prs.filter(p => Date.parse(p.closed_at) > since);
-const merged = closed.filter(p => p.merged_at);
+const closed = prs.filter((p) => Date.parse(p.closed_at) > since);
+const merged = closed.filter((p) => p.merged_at);
 const hours = merged
-  .map(p => (Date.parse(p.merged_at) - Date.parse(p.created_at)) / 36e5)
+  .map((p) => (Date.parse(p.merged_at) - Date.parse(p.created_at)) / 36e5)
   .sort((a, b) => a - b);
 return {
   closedThisWeek: closed.length,
   mergedThisWeek: merged.length,
   medianHoursToMerge: hours.length ? hours[Math.floor(hours.length / 2)] : null,
-  recent: closed.slice(0, 10).map(p => ({
-    title: p.title, author: p.user.login, url: p.html_url, merged: !!p.merged_at,
+  recent: closed.slice(0, 10).map((p) => ({
+    title: p.title,
+    author: p.user.login,
+    url: p.html_url,
+    merged: !!p.merged_at,
   })),
 };
 ```
@@ -506,25 +542,79 @@ Manifest fragment:
     "prStats": {
       "kind": "query",
       "code": "…as above…",
-      "params": { "type": "object", "properties": { "owner": {"type":"string"}, "repo": {"type":"string"} }, "required": ["owner","repo"] },
-      "returns": { "type": "object", "required": ["closedThisWeek","mergedThisWeek","recent"], "properties": { "...": {} } },
+      "params": {
+        "type": "object",
+        "properties": { "owner": { "type": "string" }, "repo": { "type": "string" } },
+        "required": ["owner", "repo"]
+      },
+      "returns": {
+        "type": "object",
+        "required": ["closedThisWeek", "mergedThisWeek", "recent"],
+        "properties": { "...": {} }
+      },
       "capabilities": ["mcp:github:list_pull_requests"],
       "cacheTtlSec": 300
     }
   },
   "ui": {
-    "load": [{ "fn": "prStats", "args": { "owner": "acme", "repo": { "$state": "/ui/repo" } }, "into": "/data/prStats", "refreshSec": 300 }],
+    "load": [
+      {
+        "fn": "prStats",
+        "args": { "owner": "acme", "repo": { "$state": "/ui/repo" } },
+        "into": "/data/prStats",
+        "refreshSec": 300
+      }
+    ],
     "spec": {
       "root": "page",
       "state": { "ui": { "repo": "web" } },
       "elements": {
-        "page":   { "type": "Stack", "props": { "direction": "vertical", "gap": "md" }, "children": ["repo", "tiles", "table"] },
-        "repo":   { "type": "Select", "props": { "label": "Repo", "value": { "$bindState": "/ui/repo" }, "options": ["web", "api"] } },
-        "tiles":  { "type": "Grid", "props": { "columns": 3 }, "children": ["closed", "merged", "median"] },
-        "closed": { "type": "Metric", "props": { "label": "Closed (7d)", "value": { "$state": "/data/prStats/closedThisWeek" } } },
-        "merged": { "type": "Metric", "props": { "label": "Merged (7d)", "value": { "$state": "/data/prStats/mergedThisWeek" } } },
-        "median": { "type": "Metric", "props": { "label": "Median h to merge", "value": { "$format": "number", "value": { "$state": "/data/prStats/medianHoursToMerge" } } } },
-        "table":  { "type": "DataTable", "props": { "data": { "$state": "/data/prStats/recent" }, "columns": [ { "key": "title", "label": "Title" }, { "key": "author", "label": "Author" } ] } }
+        "page": {
+          "type": "Stack",
+          "props": { "direction": "vertical", "gap": "md" },
+          "children": ["repo", "tiles", "table"]
+        },
+        "repo": {
+          "type": "Select",
+          "props": {
+            "label": "Repo",
+            "value": { "$bindState": "/ui/repo" },
+            "options": ["web", "api"]
+          }
+        },
+        "tiles": {
+          "type": "Grid",
+          "props": { "columns": 3 },
+          "children": ["closed", "merged", "median"]
+        },
+        "closed": {
+          "type": "Metric",
+          "props": { "label": "Closed (7d)", "value": { "$state": "/data/prStats/closedThisWeek" } }
+        },
+        "merged": {
+          "type": "Metric",
+          "props": { "label": "Merged (7d)", "value": { "$state": "/data/prStats/mergedThisWeek" } }
+        },
+        "median": {
+          "type": "Metric",
+          "props": {
+            "label": "Median h to merge",
+            "value": {
+              "$format": "number",
+              "value": { "$state": "/data/prStats/medianHoursToMerge" }
+            }
+          }
+        },
+        "table": {
+          "type": "DataTable",
+          "props": {
+            "data": { "$state": "/data/prStats/recent" },
+            "columns": [
+              { "key": "title", "label": "Title" },
+              { "key": "author", "label": "Author" }
+            ]
+          }
+        }
       }
     }
   }
@@ -540,13 +630,26 @@ Changing the Select writes `/ui/repo`. The host sees that `prStats`'s args refer
   "collections": {
     "feedback": {
       "scope": "app",
-      "schema": { "type": "object", "required": ["title", "status"],
-        "properties": { "title": {"type":"string"}, "status": {"enum":["new","triaged","done"]}, "owner": {"type":"string"} } },
+      "schema": {
+        "type": "object",
+        "required": ["title", "status"],
+        "properties": {
+          "title": { "type": "string" },
+          "status": { "enum": ["new", "triaged", "done"] },
+          "owner": { "type": "string" }
+        }
+      },
       "indexes": ["status"]
     }
   },
   "ui": {
-    "load": [{ "fn": "feedback.list", "args": { "where": { "status": { "$state": "/ui/statusFilter" } } }, "into": "/data/feedback" }]
+    "load": [
+      {
+        "fn": "feedback.list",
+        "args": { "where": { "status": { "$state": "/ui/statusFilter" } } },
+        "into": "/data/feedback"
+      }
+    ]
   }
 }
 ```
@@ -554,12 +657,21 @@ Changing the Select writes `/ui/repo`. The host sees that `prStats`'s args refer
 Add button:
 
 ```json
-{ "type": "Button", "props": { "label": "Add" },
-  "on": { "press": {
-    "action": "call",
-    "params": { "fn": "feedback.create", "args": { "doc": { "title": { "$state": "/ui/form/title" }, "status": "new" } } },
-    "onSuccess": { "set": { "/ui/form/title": "" } },
-    "onError":   { "set": { "/error/form": "$error.message" } } } } }
+{
+  "type": "Button",
+  "props": { "label": "Add" },
+  "on": {
+    "press": {
+      "action": "call",
+      "params": {
+        "fn": "feedback.create",
+        "args": { "doc": { "title": { "$state": "/ui/form/title" }, "status": "new" } }
+      },
+      "onSuccess": { "set": { "/ui/form/title": "" } },
+      "onError": { "set": { "/error/form": "$error.message" } }
+    }
+  }
+}
 ```
 
 `feedback.create` writes `feedback` → the host re-runs `feedback.list` automatically.
@@ -568,8 +680,9 @@ Add button:
 
 ```js
 const items = await tools.db_query({ collection: "feedback", where: { status: "triaged" } });
-const issues = await Promise.all(items.map(i =>
-  tools.github_search_issues({ q: `repo:${params.repo} "${i.title}" in:title` })));
+const issues = await Promise.all(
+  items.map((i) => tools.github_search_issues({ q: `repo:${params.repo} "${i.title}" in:title` })),
+);
 return items.map((i, k) => ({ ...i, linkedIssue: issues[k].items?.[0]?.html_url ?? null }));
 ```
 

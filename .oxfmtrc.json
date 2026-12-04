@@ -1,0 +1,3 @@
+{
+  "ignorePatterns": ["target", "docs/design/rounds", "bun.lock"]
+}

@@ -10,6 +10,7 @@ anything. The design system today is strict (flat, 18 elements), but it will evo
 screen shapes may come (a wide desk bar, a round face, e-ink).
 
 Options considered:
+
 - **Our own flat schema:** smallest and fully ours, but as needs grow (grouping, phone screens,
   bindings, prompt generation, renderers) we would slowly rebuild json-render.
 - **json-render unconstrained:** nested layouts are freedom the LLM would use to lay things out

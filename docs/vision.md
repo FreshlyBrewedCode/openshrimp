@@ -45,7 +45,7 @@ The defaults serve the first group; the escape hatches serve the second.
 ## Where it is going
 
 1. **A desk companion for your agents.** Agent status, approvals, timers and reminders, from
-   the harness you already run. *(Starting here.)*
+   the harness you already run. _(Starting here.)_
 2. **Voice.** Push-to-talk to your agent, with answers as widgets.
 3. **Widgets that grow with you.** Say "keep this" and a one-off answer becomes a reusable
    widget with live data, no code involved. Over time you build up your own collection.

@@ -1,0 +1,30 @@
+{
+  "name": "openshrimp",
+  "private": true,
+  "license": "FSL-1.1-ALv2",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FreshlyBrewedCode/openshrimp.git"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "type": "module",
+  "scripts": {
+    "format": "oxfmt . && cargo fmt --all",
+    "format:check": "oxfmt --check . && cargo fmt --all --check",
+    "lint": "oxlint --no-error-on-unmatched-pattern . && cargo clippy --workspace --all-targets -- -D warnings",
+    "typecheck": "bunx tsc --noEmit -p . && bun scripts/typecheck.ts",
+    "test": "bun test --pass-with-no-tests packages && cargo test --workspace",
+    "check": "bun run format:check && bun run lint && bun run typecheck && bun run test"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.2",
+    "oxfmt": "^0.70.0",
+    "oxlint": "^1.85.0",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "bun": ">=1.4.1"
+  }
+}

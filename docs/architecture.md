@@ -161,8 +161,9 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
   design language and motion quickly. Also hosts the OS simulator and the scenario viewer.
   The simulator draws a `Scene` plus the widget specs it names and animates between scenes
   (`SceneView`); where scenes come from is pluggable: the reducer playing a scenario in the
-  browser now, the hub over the device protocol later (then it is a device: buttons and
-  touches go out as `event`s). Motion is data too: `interpolate(sceneA, sceneB, t)` gives the
+  browser, or the hub over the device protocol (**Hub mode**: the simulator is a device;
+  buttons and touches go out as `event`s, `define`/`patch`/`scene` come in; the hub serves
+  the built lab so `openshrimp serve` is also the simulator's address). Motion is data too: `interpolate(sceneA, sceneB, t)` gives the
   frame to draw, timed by the `motion` tokens, so the device can animate the same way.
 - **Rust core** (`crates/`): the _device truth_. Widget + pane size → layout → **display list**
   (flat draw commands) → rasterizer that draws any rectangle of the screen into a buffer. On the
@@ -195,6 +196,11 @@ json-render + AI SDK code mode; the definition there is now our device catalog).
   (`~/.config/openshrimp/`) and revoked with `openshrimp token revoke`. Refusals are logged.
 - **Wave 1 limitation:** the device WebSocket is unauthenticated (any local process can connect
   as a device). Pairing comes before the hub listens beyond loopback.
+- **Reverse-proxy opt-in (playtest / expert escape hatch):** `--allow-host <name>` (repeatable,
+  env `OPENSHRIMP_ALLOW_HOSTS`) adds an exact host name to the Host and Origin checks, for a
+  proxy on the same machine such as `tailscale serve`. Off by default, the hub still binds
+  127.0.0.1, and it logs a warning at start: until pairing exists, anyone who can reach that name
+  can see the screen and answer asks. Safe by default, open on purpose (principles 5 and 8).
 - Generated code (saved-widget queries, later) runs only on the hub, sandboxed, limited to the
   tools it declared, after the user approved those capabilities.
 - Agent approvals surface as orange "asks" on the device; the harness keeps its own permissions.

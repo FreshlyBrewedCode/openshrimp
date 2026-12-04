@@ -7,13 +7,18 @@ the hub builds the widget (see [the agents API](hub.md#the-agents-api-for-harnes
 so every harness looks the same. Claude can also put widgets on the screen on purpose through the
 hub's MCP tools.
 
-## Set it up (three commands)
+## Set it up (two commands)
 
 ```sh
-nix develop -c bun run hub serve              # 1. the hub, on 127.0.0.1:7970
-nix develop -c bun run hub connect claude-code   # 2. once: token, client file, MCP server, plugin
-nix develop -c bun run lab                    # 3. the simulator, in a browser tab (see lab.md)
+nix develop -c bun run hub connect claude-code   # once: token, client file, MCP server, plugin
+nix develop -c bun run demo                      # builds the lab, starts the hub: open http://127.0.0.1:7970/
 ```
+
+`demo` builds the design lab and starts the hub, which serves the simulator at its own address
+and opens it in **Hub mode**: the simulator connects as a device and shows what your sessions
+report ([lab.md](lab.md#hub-mode-the-simulator-as-a-device)). One tab, one URL. To watch it from
+your phone or another machine on a private network, see
+[hub.md](hub.md#behind-a-reverse-proxy---allow-host) (an explicit opt-in).
 
 Then start `claude` in any project. New sessions only: a session that was already running keeps
 the hooks it started with. `connect` prints what it did, step by step:
@@ -115,8 +120,8 @@ OPENSHRIMP_CONFIG_DIR=$cfg claude -p "Read a.txt and say ok" --model haiku --no-
   --setting-sources project --plugin-dir <repo>/integrations/claude-code
 ```
 
-Watch the agent appear with a device (the simulator) or any WebSocket client on
-`ws://127.0.0.1:7972/device`. To see a needs-you, run `claude` interactively with
+Watch the agent appear in the simulator at `http://127.0.0.1:7972/` (after `bun run lab:build`;
+the hub serves it, in Hub mode), or with any WebSocket client on `ws://127.0.0.1:7972/device`. To see a needs-you, run `claude` interactively with
 `--permission-mode default` and ask for a Bash command: the orange widget appears the moment the
 prompt does. In `-p` mode a permission prompt cannot be answered, but the hook still fires and
 the call is denied. The hook script's mapping is unit-tested without Claude Code

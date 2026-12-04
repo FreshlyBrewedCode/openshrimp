@@ -11,7 +11,7 @@ nix develop -c bun install      # first time
 nix develop -c bun run lab      # Vite on http://127.0.0.1:7971 (7970 is the hub's)
 ```
 
-Pages (hash routes): `#/simulator` (the landing page, below), `#/r3-elements`, `#/r4-elements`, `#/r3-ladder`, `#/r4-outcome`,
+Pages (hash routes): `#/simulator` (the landing page, below; with the hub: [Hub mode](#hub-mode-the-simulator-as-a-device)), `#/r3-elements`, `#/r4-elements`, `#/r3-ladder`, `#/r4-outcome`,
 `#/r4-handoff` (the boards), `#/sizes` (every element at the five sizes) and `#/scenarios` (the
 scenario viewer; `#/scenarios?id=<scenario>` opens one). Query flags: `?bare` hides the
 navigation, `?freeze` stops the clock (time values show the scenario's start). Everything is
@@ -54,7 +54,47 @@ How it is built (`src/sim/`):
   runs (`advance`, `seek`), plus inputs and hand-made widgets (`send`, `put`, `remove`,
   `setStatus`). Tests: `playback.test.ts`. The hub will be another source: it sends `scene`
   and the widget specs; button presses and touches go to it as `event`s instead of `send`.
-- `Device.tsx`: the case and the three buttons; `sandbox.ts`: hand-made agent widgets.
+- `Device.tsx`: the case and the three buttons; `sandbox.ts`: hand-made agent widgets;
+  `parts.tsx`: what both sources share (the source switch, the two screens); `useButtonKeys.ts`.
+
+## Hub mode: the simulator as a device
+
+The simulator's **source switch** has Scenario, Sandbox (both local, above) and **Hub**: it then
+connects to the hub as a device and draws what the hub sends, end to end.
+
+```sh
+nix develop -c bun run demo      # builds the lab, starts the hub; open http://127.0.0.1:7970/
+```
+
+A page served by the hub lands in Hub mode (the hub answers `/health` as one); the dev server
+(`bun run lab`) lands on Scenario, and `#/simulator?source=hub` or `?hub=<url>` opens Hub mode.
+The hub URL is the page's own origin (`ws://…/device`, `wss://` behind https) when a hub served
+it, else `ws://127.0.0.1:7970/device`; `?hub=ws://127.0.0.1:7975/device` (or `127.0.0.1:7975`)
+overrides it. `?bare` shows just the screen.
+
+- **What you can do:** the three buttons and Choice / Toggle touches go to the hub as `event`s,
+  numbered and re-sent after a reconnect until acknowledged; the hub decides what follows. There
+  are no playback controls: nothing is played locally.
+- **Status line** (right side): _Connected to the hub · n widgets_, _Connecting …_, _Lost the hub,
+  reconnecting …_ (the last screen stays, time values keep ticking, retries every 0.5–4 s) or _Hub
+  not running at … Start it with: openshrimp serve_. A hub that refuses the device (version,
+  catalog) ends the retries and says why.
+- **Empty screen:** black. The shrimp fills empty states in the design language, but principle 9
+  says black when calm and the OS's empty scene is exactly that; a drawn "All clear" can come with
+  the device's own idle state.
+- **Clock:** time values (`$elapsed`, `$countdown`, `$progress`) tick on the browser's clock,
+  corrected by the hub's clock from `welcome`.
+
+How it is built (`src/device/`): `state.ts` is the whole device in pure functions (apply
+`welcome` / `define` / `patch` / `scene` / `forget` / `ack` / `error`; number, keep and re-send
+events), `client.ts` is the thin WebSocket shell (hello, backoff, subscriptions; the socket is
+injected), `renderable.ts` turns a compiled widget (what `define` carries: flat, bindings
+resolved, time bindings left) into the spec the renderer draws (a `Widget` root over the
+elements in keep-order; no re-validation), `hub-url.ts` the URL and the status text. Tests:
+`state.test.ts`, `client.test.ts` (fake socket and timers), `renderable.test.ts`,
+`hub-url.test.ts`, and `live.test.ts`: the real client over a real WebSocket against a real hub
+on a free port (MCP `show`, `ask` answered from the device, the agents API, a button, reconnect).
+The client is the reference for the Rust firmware.
 
 ## Screenshots
 

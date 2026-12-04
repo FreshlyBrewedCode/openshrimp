@@ -12,6 +12,19 @@ nix develop -c bun run hub serve                # port 7970
 nix develop -c bun run hub serve --port 7975    # or OPENSHRIMP_PORT=7975
 ```
 
+The hub also **serves the design lab** at `/` once it is built, with the simulator in Hub mode as
+the landing page: one command, one URL.
+
+```sh
+nix develop -c bun run demo            # = bun run lab:build && bun run hub serve; open http://127.0.0.1:7970/
+nix develop -c bun run demo --port 7975
+```
+
+Without a build (`packages/lab/dist`; `OPENSHRIMP_LAB_DIR` points elsewhere) the hub says so at
+start and serves no files. For lab development keep the dev flow: `bun run hub serve` plus
+`bun run lab` (Vite on 7971, whose simulator talks to the hub on 7970, or `?hub=ws://127.0.0.1:7975/device`
+for another port; the hub accepts the page's loopback origin).
+
 It prints its URLs and logs what connects (devices, refused requests, MCP calls). Ctrl+C stops
 it. Ports: see `LOCAL.md` in the main checkout for the ones free on this machine. In tests use
 `--port 0` (any free port) and a temp `--config-dir`.
@@ -107,16 +120,40 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
 
 ## Other endpoints
 
-- `GET /health`: `{ok, version, devices, widgets}`, no token needed (nothing secret in it).
+- `GET /health`: `{ok, service: "openshrimp-hub", version, devices, widgets}`, no token needed
+  (nothing secret in it). The lab uses it to know a hub served the page.
+- `GET /` and `/assets/…`: the built design lab (read-only files, nothing outside its directory).
 - `WS /device`: the device protocol. The first message must be a `hello`; the hub answers with
   the full state. Try it with any WebSocket client: send
   `{"t":"hello","v":1,"device":"probe","profile":"square-240","catalog":1,"touch":true,"audio":false,"buttons":3,"firmware":"cli"}`.
+
+## Behind a reverse proxy (`--allow-host`)
+
+For a playtest from a phone or another machine over a private network (say `tailscale serve`
+forwarding `https://device.example.ts.net` to `127.0.0.1:7970`), the proxy keeps its public name in
+`Host` and `Origin`, which the hub refuses by default. Opt in, by name:
+
+```sh
+nix develop -c bun run demo --allow-host device.example.ts.net      # repeatable
+OPENSHRIMP_ALLOW_HOSTS=device.example.ts.net nix develop -c bun run demo   # comma-separated
+tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy; stop it when done
+```
+
+- The names are exact (no wildcards, no ports, no schemes) and additional to loopback; the hub
+  still binds 127.0.0.1 only, so only the proxy on this machine can reach it. The page the hub
+  serves then connects back to its own origin (`wss://device.example.ts.net/device`).
+- The hub logs a warning at start for every name: **the device endpoint has no authentication
+  yet; anyone who can reach that name can see the screen and answer asks.** MCP and the agents
+  API still need their tokens. Only use it on a network you trust (a tailnet), and stop the proxy
+  and the hub when the playtest is over.
+- It is an escape hatch (principles 5 and 8): off by default, never needed for the normal case.
 
 ## Security model (wave 1)
 
 - Listens on 127.0.0.1 only (not configurable). Every request must name a loopback host
   (`localhost`, `127.0.0.1`, `[::1]`), which stops DNS rebinding, and a request a browser sends
-  must come from a loopback origin (`Origin` header), which stops drive-by web pages.
+  must come from a loopback origin (`Origin` header), which stops drive-by web pages. The one
+  opt-in: `--allow-host <name>` adds exact names for a reverse proxy (see above).
 - MCP and the agents API need a bearer token; refusals are logged.
 - **The device socket has no authentication yet.** Any local process may connect as a device,
   see every widget and answer asks. Acceptable on a single-user machine for wave 1; pairing (QR

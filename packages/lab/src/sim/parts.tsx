@@ -26,7 +26,7 @@ export function SourceSwitch({
     ["hub", "Hub"],
   ];
   return (
-    <div className="sim-source" role="group" aria-label="Source">
+    <div className="sim-source">
       {options.map(([v, title]) => (
         <button
           key={v}

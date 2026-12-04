@@ -70,10 +70,10 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       {screens}
       <div className="sim-panel">
         <SourceSwitch value="hub" onChange={onSource} />
-        <div className={`sim-link ${link.ok ? "ok" : "down"}`} role="status">
+        <output className={`sim-link ${link.ok ? "ok" : "down"}`}>
           <i aria-hidden="true" />
           <span>{link.text}</span>
-        </div>
+        </output>
         <p className="desc">
           The screen shows what the hub sends. Buttons and touches go back to it. Agents, MCP tools
           and the HTTP API change it; see docs/agents/hub.md.

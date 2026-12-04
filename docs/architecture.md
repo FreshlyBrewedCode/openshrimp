@@ -200,4 +200,3 @@ can't do it reliably). Speech-to-text runs on the hub.
 - Push-to-talk audio format and speech-to-text engine.
 - The built-in agent for people without a harness.
 - Reef connectivity across the internet (relay, tailnet, …).
-- Whether `esp-idf-svc` is healthy enough, or the firmware goes pure `esp-hal` (C6 spike).

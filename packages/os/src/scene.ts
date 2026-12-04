@@ -1,0 +1,74 @@
+import { PaneName, PROFILE_IDS, SurfaceName } from "@openshrimp/schema";
+import { z } from "zod";
+
+/**
+ * A scene: what is on screen, as plain JSON. A renderer (the lab's simulator, the device) draws
+ * it without knowing the policy that made it, and animates from one scene to the next by
+ * matching panes (and the peek) by widget id. It becomes the protocol's `scene` message.
+ */
+
+/** A widget instance id, as the hub and the protocol name it. */
+export const WidgetId = z.string().min(1).max(64);
+
+export const Layout = z.enum(["focus", "stack", "accordion"]);
+export type Layout = z.infer<typeof Layout>;
+
+export const Direction = z.enum(["vertical", "horizontal"]);
+export type Direction = z.infer<typeof Direction>;
+
+export const Edge = z.enum(["bottom", "top", "left", "right"]);
+export type Edge = z.infer<typeof Edge>;
+
+export const ScenePane = z.strictObject({
+  widget: WidgetId,
+  /** The size class the widget collapses to (drop table, type scale). */
+  size: PaneName,
+  /** Exact extent along the stack axis in design units (the other axis is the whole canvas). */
+  length: z.number().int().positive(),
+  surface: SurfaceName,
+  /** The open pane of an accordion. */
+  open: z.literal(true).optional(),
+});
+export type ScenePane = z.infer<typeof ScenePane>;
+
+export const ScenePeek = z.strictObject({
+  widget: WidgetId,
+  /** The edge it rises from; it is drawn over the focused pane, which keeps its size. */
+  edge: Edge,
+  size: PaneName,
+  length: z.number().int().positive(),
+  surface: SurfaceName,
+});
+export type ScenePeek = z.infer<typeof ScenePeek>;
+
+export const Scene = z
+  .strictObject({
+    profile: z.enum(PROFILE_IDS),
+    /**
+     * focus: one pane, full screen. stack: up to four equal panes. accordion: one open pane
+     * and the rest folded to strips. No panes at all is the empty screen (the OS's own state).
+     */
+    layout: Layout,
+    /** Stack axis, for stack and accordion only (panes are listed top→bottom or left→right). */
+    direction: Direction.optional(),
+    panes: z.array(ScenePane).max(6),
+    peek: ScenePeek.optional(),
+    /** Widgets that are live but have no room on screen (more than six). */
+    overflow: z.number().int().positive().optional(),
+  })
+  .superRefine((scene, ctx) => {
+    const issue = (message: string) => ctx.addIssue({ code: "custom", message });
+    const n = scene.panes.length;
+    if (scene.layout === "focus" && n > 1) issue("a focus scene has at most one pane");
+    if (scene.layout !== "focus" && n < 2) issue(`a ${scene.layout} scene has two or more panes`);
+    if (scene.layout === "stack" && n > 4) issue("a stack has at most four equal panes");
+    if ((scene.layout === "focus") === (scene.direction !== undefined))
+      issue("direction is set for stack and accordion, and only for them");
+    const opens = scene.panes.filter((p) => p.open).length;
+    if (scene.layout === "accordion" ? opens !== 1 : opens !== 0)
+      issue("an accordion has exactly one open pane; other layouts none");
+    if (scene.peek && scene.layout !== "focus") issue("a peek only rises over a focused pane");
+    const ids = [...scene.panes.map((p) => p.widget), ...(scene.peek ? [scene.peek.widget] : [])];
+    if (new Set(ids).size !== ids.length) issue("a widget appears once per scene");
+  });
+export type Scene = z.infer<typeof Scene>;

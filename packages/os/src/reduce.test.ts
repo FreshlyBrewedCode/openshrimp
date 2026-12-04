@@ -1,0 +1,538 @@
+import { describe, expect, test } from "bun:test";
+import type { Status } from "@openshrimp/schema";
+import {
+  createState,
+  nextDeadline,
+  NOTICE_CALM_MS,
+  PEEK_MS,
+  reduce,
+  Scene,
+  sceneOf,
+  type OsInput,
+  type OsState,
+} from "./index.ts";
+
+/** A tiny driver: apply inputs at a time, read the scene back. */
+function os(init: Parameters<typeof createState>[0] = {}) {
+  let state: OsState = createState(init);
+  let now = 0;
+  const api = {
+    at(t: number) {
+      now = t;
+      return api;
+    },
+    do(input: OsInput) {
+      state = reduce(state, input, now);
+      return api;
+    },
+    add(widget: string, status: Status = "calm") {
+      return api.do({ type: "add", widget, status });
+    },
+    status(widget: string, status: Status) {
+      return api.do({ type: "status", widget, status });
+    },
+    dismiss(widget: string) {
+      return api.do({ type: "dismiss", widget });
+    },
+    press(button: "top" | "middle" | "bottom", press: "short" | "long" = "short") {
+      return api.do({ type: "button", button, press });
+    },
+    tick(t: number) {
+      now = t;
+      return api.do({ type: "tick" });
+    },
+    get state() {
+      return state;
+    },
+    get scene() {
+      return Scene.parse(sceneOf(state));
+    },
+    /** "id:size:surface" per pane, open marked with "*". */
+    get panes() {
+      return sceneOf(state).panes.map(
+        (p) => `${p.widget}:${p.size}:${p.surface}${p.open ? "*" : ""}`,
+      );
+    },
+  };
+  return api;
+}
+
+const many = (n: number, status: Status = "calm") => {
+  const o = os();
+  for (let i = 1; i <= n; i++) o.add(`w${i}`, status);
+  return o;
+};
+
+describe("focus", () => {
+  test("the empty screen has no panes", () => {
+    const s = os().scene;
+    expect(s.layout).toBe("focus");
+    expect(s.panes).toEqual([]);
+  });
+
+  test("one widget is full screen", () => {
+    const s = os().add("pasta").scene;
+    expect(s).toEqual({
+      profile: "square-240",
+      layout: "focus",
+      panes: [{ widget: "pasta", size: "full", length: 240, surface: "black" }],
+    });
+  });
+
+  test("a calm widget joins a lone widget in a stack, without a peek", () => {
+    const o = os().add("pasta").add("web", "working");
+    expect(o.scene.layout).toBe("stack");
+    expect(o.scene.peek).toBeUndefined();
+    expect(o.panes).toEqual(["pasta:half:black", "web:half:grey"]);
+  });
+
+  test("a calm widget waits behind a chosen focus", () => {
+    const o = os({ focus: "pasta" }).add("pasta").add("web", "working");
+    expect(o.scene.layout).toBe("focus");
+    expect(o.panes).toEqual(["pasta:full:black"]);
+  });
+});
+
+describe("peek", () => {
+  test("a widget that needs you rises as a strip over the focused one, then settles into a split", () => {
+    const o = os().add("pasta").at(1000).add("fix-auth", "needs-you");
+    expect(o.scene.layout).toBe("focus");
+    expect(o.panes).toEqual(["pasta:full:black"]);
+    expect(o.scene.peek).toEqual({
+      widget: "fix-auth",
+      edge: "bottom",
+      size: "strip",
+      length: 34,
+      surface: "orange",
+    });
+    expect(nextDeadline(o.state)).toBe(1000 + PEEK_MS);
+    o.tick(1000 + PEEK_MS - 1);
+    expect(o.scene.peek).toBeDefined();
+    o.tick(1000 + PEEK_MS);
+    expect(o.scene.layout).toBe("stack");
+    expect(o.scene.peek).toBeUndefined();
+    expect(o.panes).toEqual(["pasta:half:black", "fix-auth:half:orange"]);
+  });
+
+  test("a notice peeks too; a hidden widget peeks when it starts to need you", () => {
+    const o = os({ focus: "pasta" }).add("pasta").add("api", "working");
+    expect(o.scene.peek).toBeUndefined();
+    o.at(10).status("api", "notice");
+    expect(o.scene.peek?.widget).toBe("api");
+    expect(o.scene.peek?.surface).toBe("white");
+  });
+
+  test("a more urgent newcomer takes over the peek; an equal one waits for the split", () => {
+    const o = os().add("pasta").at(0).add("api", "notice").at(500).add("docs", "needs-you");
+    expect(o.scene.peek?.widget).toBe("docs");
+    o.at(600).add("web", "needs-you");
+    expect(o.scene.peek?.widget).toBe("docs");
+    o.tick(500 + PEEK_MS);
+    expect(o.scene.layout).toBe("accordion");
+    expect(o.panes).toEqual([
+      "pasta:strip:black",
+      "api:strip:white",
+      "docs:half:orange*",
+      "web:strip:orange",
+    ]);
+  });
+
+  test("a peek ends quietly when its widget calms down or goes before it settles", () => {
+    const o = os().add("pasta").at(0).add("docs", "needs-you").at(100).status("docs", "working");
+    expect(o.scene.peek).toBeUndefined();
+    expect(o.panes).toEqual(["pasta:half:black", "docs:half:grey"]);
+    const p = os({ focus: "pasta" }).add("pasta").add("docs", "needs-you").dismiss("docs");
+    expect(p.scene.peek).toBeUndefined();
+    expect(p.panes).toEqual(["pasta:full:black"]);
+  });
+});
+
+describe("stack", () => {
+  test("two, three and four equal panes fill the canvas with the pane gap between", () => {
+    for (const [n, size] of [
+      [2, "half"],
+      [3, "third"],
+      [4, "quarter"],
+    ] as const) {
+      const s = many(n).scene;
+      expect(s.layout).toBe("stack");
+      expect(s.direction).toBe("vertical");
+      expect(s.panes.every((p) => p.size === size)).toBe(true);
+      expect(s.panes.reduce((a, p) => a + p.length, 0) + (n - 1) * 2).toBe(240);
+    }
+  });
+
+  test("a horizontal stack keeps its direction while panes are equal", () => {
+    const o = os({ direction: "horizontal" }).add("a").add("b").add("c").add("d");
+    expect(o.scene.direction).toBe("horizontal");
+    expect(o.scene.panes).toHaveLength(4);
+  });
+
+  test("an accordion is always vertical", () => {
+    const o = os({ direction: "horizontal" }).add("a").add("b").add("c").add("d").add("e");
+    expect(o.scene.layout).toBe("accordion");
+    expect(o.scene.direction).toBe("vertical");
+  });
+
+  test("new widgets join at the end; nothing moves when a status changes", () => {
+    const o = many(4);
+    const order = () => o.scene.panes.map((p) => p.widget);
+    expect(order()).toEqual(["w1", "w2", "w3", "w4"]);
+    o.status("w3", "needs-you").status("w1", "notice").status("w3", "calm");
+    expect(order()).toEqual(["w1", "w2", "w3", "w4"]);
+  });
+
+  test("an update without a status change never changes the state or the scene", () => {
+    const o = many(3).status("w2", "notice");
+    const before = o.state;
+    o.at(5000).do({ type: "update", widget: "w2", status: "notice" });
+    expect(o.state).toBe(before);
+  });
+
+  test("an update can change status and the widget's own surface", () => {
+    const o = os()
+      .add("pair")
+      .do({ type: "update", widget: "pair", status: "calm", surface: "white" });
+    expect(o.panes).toEqual(["pair:full:white"]);
+    o.do({ type: "update", widget: "pair", status: "calm" });
+    expect(o.panes).toEqual(["pair:full:black"]);
+  });
+});
+
+describe("accordion", () => {
+  test("five widgets: one open pane and four strips, the newest open", () => {
+    const s = many(5).scene;
+    expect(s.layout).toBe("accordion");
+    expect(s.panes.map((p) => `${p.widget}:${p.size}:${p.length}${p.open ? "*" : ""}`)).toEqual([
+      "w1:strip:34",
+      "w2:strip:34",
+      "w3:strip:34",
+      "w4:strip:34",
+      "w5:third:96*",
+    ]);
+  });
+
+  test("six widgets: one open pane and five strips, six in total", () => {
+    const s = many(6).scene;
+    expect(s.panes).toHaveLength(6);
+    expect(s.panes.filter((p) => p.size === "strip")).toHaveLength(5);
+    const open = s.panes.find((p) => p.open)!;
+    expect([open.size, open.length]).toEqual(["quarter", 60]);
+    expect(s.panes.reduce((a, p) => a + p.length, 0) + 5 * 2).toBe(240);
+  });
+
+  test("the most urgent widget opens when an accordion forms", () => {
+    const o = os().add("a").add("b").add("c").add("d").status("b", "notice").add("e");
+    expect(o.panes.find((p) => p.endsWith("*"))).toBe("b:third:white*");
+  });
+
+  test("going back to four widgets folds the accordion back into equal panes", () => {
+    const o = many(5).dismiss("w2");
+    expect(o.scene.layout).toBe("stack");
+  });
+});
+
+describe("overflow: a seventh widget", () => {
+  test("a calm seventh widget waits off screen and is counted", () => {
+    const o = many(6).add("w7");
+    expect(o.scene.panes.map((p) => p.widget)).not.toContain("w7");
+    expect(o.scene.overflow).toBe(1);
+  });
+
+  test("a seventh widget that needs you takes the place of the oldest calm one", () => {
+    const o = many(6).add("w7", "needs-you");
+    const ids = o.scene.panes.map((p) => p.widget);
+    expect(ids).toEqual(["w2", "w3", "w4", "w5", "w6", "w7"]);
+    expect(o.scene.overflow).toBe(1);
+    expect(o.panes.at(-1)).toBe("w7:quarter:orange*");
+  });
+
+  test("the open and focused widgets are never pushed off; ties go to the oldest", () => {
+    const o = many(6, "working").press("top"); // w6 is open (by the user)
+    o.add("w7", "notice");
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["w2", "w3", "w4", "w5", "w6", "w7"]);
+  });
+
+  test("a widget that needs you does not push off another that needs you", () => {
+    const o = many(6, "needs-you").add("w7", "needs-you");
+    expect(o.scene.panes.map((p) => p.widget)).not.toContain("w7");
+  });
+
+  test("a parked widget comes back when a place frees up, in its old position", () => {
+    const o = many(6).add("w7", "needs-you").dismiss("w4");
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["w1", "w2", "w3", "w5", "w6", "w7"]);
+    expect(o.scene.overflow).toBeUndefined();
+  });
+
+  test("a parked widget that starts to need you comes on screen", () => {
+    const o = many(6).add("w7").status("w7", "needs-you");
+    expect(o.scene.panes.map((p) => p.widget)).toContain("w7");
+  });
+});
+
+describe("surfaces", () => {
+  test("calm neighbours alternate black and calm 2; status colours stay", () => {
+    expect(many(4).panes).toEqual([
+      "w1:quarter:black",
+      "w2:quarter:calm2",
+      "w3:quarter:black",
+      "w4:quarter:calm2",
+    ]);
+    const o = os().add("pasta").add("api").add("web", "working").add("living");
+    o.status("api", "notice");
+    expect(o.panes).toEqual([
+      "pasta:quarter:black",
+      "api:quarter:white",
+      "web:quarter:grey",
+      "living:quarter:black",
+    ]);
+  });
+
+  test("white and orange are only for notice and needs-you", () => {
+    const o = many(4);
+    for (const status of ["calm", "working", "notice", "needs-you"] as const) {
+      o.status("w2", status);
+      const surface = o.scene.panes[1]!.surface;
+      expect(surface === "white").toBe(status === "notice");
+      expect(surface === "orange").toBe(status === "needs-you");
+    }
+  });
+
+  test("a pane keeps its surface when it opens or grows to full screen", () => {
+    const o = os().add("pasta").add("api").add("web").status("api", "notice");
+    expect(o.panes).toEqual(["pasta:third:black", "api:third:white", "web:third:black"]);
+    o.press("bottom").press("bottom");
+    expect(o.panes[1]).toBe("api:half:white*");
+    o.press("middle");
+    expect(o.panes).toEqual(["api:full:white"]);
+    const p = many(3).press("bottom").press("bottom").press("middle");
+    expect(p.panes).toEqual(["w2:full:calm2"]);
+  });
+
+  test("a notice goes quiet (calm) after a while on screen", () => {
+    const o = os()
+      .add("pasta")
+      .at(1000)
+      .add("api", "notice")
+      .tick(1000 + PEEK_MS);
+    expect(nextDeadline(o.state)).toBe(1000 + NOTICE_CALM_MS);
+    o.tick(1000 + NOTICE_CALM_MS);
+    expect(o.panes).toEqual(["pasta:half:black", "api:half:calm2"]);
+    expect(nextDeadline(o.state)).toBeNull();
+  });
+});
+
+describe("priority", () => {
+  test("an ask opens in a stack of three or four; a notice does not", () => {
+    const o = many(4).status("w2", "notice");
+    expect(o.scene.layout).toBe("stack");
+    o.status("w4", "needs-you");
+    expect(o.scene.layout).toBe("accordion");
+    expect(o.panes).toEqual([
+      "w1:strip:black",
+      "w2:strip:white",
+      "w3:strip:black",
+      "w4:half:orange*",
+    ]);
+  });
+
+  test("an ask in a split of two stays half: room enough", () => {
+    const o = many(2).status("w2", "needs-you");
+    expect(o.panes).toEqual(["w1:half:black", "w2:half:orange"]);
+  });
+
+  test("answering gives the room back; so does dismissing", () => {
+    const o = many(4).status("w4", "needs-you").status("w4", "working");
+    expect(o.scene.layout).toBe("stack");
+    const p = many(4).status("w4", "needs-you").dismiss("w4");
+    expect(p.scene.layout).toBe("stack");
+  });
+
+  test("in an accordion, news takes the open pane from a calm one the user opened; an ask from news", () => {
+    const o = many(5).press("top"); // w4 open by the user
+    expect(o.panes[3]).toEndWith("*");
+    o.status("w1", "notice");
+    expect(o.panes[0]).toBe("w1:third:white*");
+    o.status("w2", "needs-you");
+    expect(o.panes[1]).toBe("w2:third:orange*");
+    o.status("w3", "notice");
+    expect(o.panes[1]).toBe("w2:third:orange*");
+  });
+
+  test("the first ask keeps the open pane against a later one; the later opens when it is answered", () => {
+    const o = many(4).status("w1", "needs-you").status("w3", "needs-you");
+    expect(o.panes[0]).toEndWith("*");
+    o.status("w1", "working");
+    expect(o.panes[2]).toBe("w3:half:orange*");
+    o.dismiss("w3");
+    expect(o.scene.layout).toBe("stack");
+  });
+
+  test("an ask left on screen opens when the open pane is dismissed", () => {
+    const o = many(4).status("w1", "needs-you").status("w3", "needs-you").dismiss("w1");
+    expect(o.panes[1]).toBe("w3:half:orange*");
+  });
+
+  test("a notice in an accordion takes the open pane from a calm one", () => {
+    const o = many(5);
+    o.status("w2", "notice");
+    expect(o.panes[1]).toBe("w2:third:white*");
+  });
+});
+
+describe("dismissing gives the screen back", () => {
+  test("the focus a peek interrupted returns when the screen is quiet again", () => {
+    const o = os({ focus: "pasta" }).add("pasta").add("web", "working");
+    o.at(0).add("fix-auth", "needs-you").tick(PEEK_MS);
+    expect(o.panes).toEqual(["pasta:strip:black", "web:strip:grey", "fix-auth:half:orange*"]);
+    o.at(3000).add("door", "notice");
+    o.dismiss("fix-auth");
+    expect(o.scene.layout).toBe("stack");
+    o.dismiss("door");
+    expect(o.panes).toEqual(["pasta:full:black"]);
+  });
+
+  test("the last widget left is full screen", () => {
+    const o = os().add("pasta").add("fix-auth", "needs-you").tick(PEEK_MS).dismiss("fix-auth");
+    expect(o.panes).toEqual(["pasta:full:black"]);
+  });
+
+  test("dismissing the focused widget shows the stack", () => {
+    const o = many(3).press("middle").dismiss("w1");
+    expect(o.panes).toEqual(["w2:half:black", "w3:half:calm2"]);
+  });
+});
+
+describe("buttons (proposed mapping)", () => {
+  test("bottom opens the first pane and moves down; past the end the stack is equal again", () => {
+    const o = many(3);
+    const open = () => o.scene.panes.findIndex((p) => p.open);
+    o.press("bottom");
+    expect(open()).toBe(0);
+    o.press("bottom");
+    expect(open()).toBe(1);
+    o.press("bottom").press("bottom");
+    expect(o.scene.layout).toBe("stack");
+    o.press("top");
+    expect(open()).toBe(2);
+    o.press("top").press("top").press("top");
+    expect(o.scene.layout).toBe("stack");
+  });
+
+  test("an accordion always keeps a pane open: moving stops at the ends", () => {
+    const o = many(5);
+    for (let i = 0; i < 6; i++) o.press("bottom");
+    expect(o.scene.panes.at(-1)!.open).toBe(true);
+    for (let i = 0; i < 6; i++) o.press("top");
+    expect(o.scene.panes[0]!.open).toBe(true);
+  });
+
+  test("middle focuses the open pane; again goes back to the stack with it open", () => {
+    const o = many(4).press("bottom").press("bottom");
+    o.press("middle");
+    expect(o.panes).toEqual(["w2:full:calm2"]);
+    o.press("middle");
+    expect(o.panes[1]).toBe("w2:half:calm2*");
+  });
+
+  test("middle in an equal stack focuses the most urgent widget", () => {
+    const o = many(3).status("w3", "notice").press("middle");
+    expect(o.panes).toEqual(["w3:full:white"]);
+  });
+
+  test("top and bottom page through widgets in focus", () => {
+    const o = many(3).press("middle");
+    expect(o.panes).toEqual(["w1:full:black"]);
+    o.press("bottom");
+    expect(o.panes).toEqual(["w2:full:calm2"]);
+    o.press("top").press("top");
+    expect(o.panes).toEqual(["w3:full:black"]);
+  });
+
+  test("buttons do nothing with one widget or none", () => {
+    for (const b of ["top", "middle", "bottom"] as const) {
+      const o = os().add("pasta");
+      const before = o.state;
+      o.press(b);
+      expect(o.state).toBe(before);
+    }
+    expect(os().press("middle").scene.panes).toEqual([]);
+  });
+
+  test("long middle dismisses a notice, never an ask or a calm widget", () => {
+    const o = os().add("api", "notice").press("middle", "long");
+    expect(o.scene.panes).toEqual([]);
+    const ask = os().add("docs", "needs-you").press("middle", "long");
+    expect(ask.panes).toEqual(["docs:full:orange"]);
+    const calm = os().add("pasta").press("middle", "long");
+    expect(calm.panes).toEqual(["pasta:full:black"]);
+    const acc = many(4)
+      .status("w2", "notice")
+      .press("bottom")
+      .press("bottom")
+      .press("middle", "long");
+    expect(acc.scene.panes.map((p) => p.widget)).toEqual(["w1", "w3", "w4"]);
+  });
+
+  test("long top and bottom are not assigned", () => {
+    const o = many(3);
+    const before = o.state;
+    o.press("top", "long").press("bottom", "long");
+    expect(o.state).toBe(before);
+  });
+
+  test("during a peek, middle looks at it and top or bottom settle it", () => {
+    const look = os().add("pasta").add("docs", "needs-you").press("middle");
+    expect(look.panes).toEqual(["docs:full:orange"]);
+    expect(look.scene.peek).toBeUndefined();
+    look.status("docs", "working").dismiss("docs");
+    expect(look.panes).toEqual(["pasta:full:black"]);
+    const settle = os().add("pasta").add("docs", "needs-you").press("bottom");
+    expect(settle.panes).toEqual(["pasta:half:black", "docs:half:orange"]);
+  });
+
+  test("long middle during a peek dismisses a peeking notice", () => {
+    const o = os().add("pasta").add("api", "notice").press("middle", "long");
+    expect(o.panes).toEqual(["pasta:full:black"]);
+  });
+});
+
+describe("touch input", () => {
+  test("touching a choice settles a peek; otherwise the answer arrives as a status change", () => {
+    const input: OsInput = {
+      type: "input",
+      widget: "docs",
+      element: "c",
+      event: "choose",
+      value: "run",
+    };
+    const o = os().add("pasta").add("docs", "needs-you").do(input);
+    expect(o.scene.layout).toBe("stack");
+    const before = o.state;
+    o.do(input);
+    expect(o.state).toBe(before);
+  });
+});
+
+describe("purity", () => {
+  test("the state is plain JSON and the reducer never mutates its input", () => {
+    const o = many(5).status("w2", "needs-you");
+    const before = JSON.stringify(o.state);
+    const s = o.state;
+    reduce(s, { type: "dismiss", widget: "w2" }, 10);
+    expect(JSON.stringify(s)).toBe(before);
+    expect(JSON.parse(before)).toEqual(s);
+  });
+
+  test("an unknown widget is ignored", () => {
+    const o = many(2);
+    const before = o.state;
+    o.status("nope", "needs-you").dismiss("nope");
+    expect(o.state).toBe(before);
+  });
+
+  test("adding a widget twice is an update", () => {
+    const o = many(2).add("w1", "notice");
+    expect(o.panes).toEqual(["w1:half:white", "w2:half:black"]);
+  });
+});

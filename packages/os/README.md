@@ -1,0 +1,33 @@
+# @openshrimp/os
+
+The scene policy: what is on screen. A pure reducer (no DOM, no timers, no I/O; time comes in as
+an argument) that the hub runs for each device and the lab's simulator runs in the browser, so
+both behave the same. FSL-1.1-ALv2, like the rest of the project.
+
+```ts
+import { createState, reduce, sceneOf, nextDeadline, playScenario } from "@openshrimp/os";
+
+let state = createState({ profile: "square-240" });
+state = reduce(state, { type: "add", widget: "pasta", status: "calm" }, now);
+state = reduce(state, { type: "add", widget: "fix-auth", status: "needs-you" }, now);
+sceneOf(state); // focus on pasta, fix-auth peeking from the bottom
+// at nextDeadline(state): reduce(state, { type: "tick" }, then) → a split of two halves
+```
+
+- `reduce(state, input, now)`: inputs are the scenario step kinds (`add`, `update`, `status`,
+  `dismiss`, `button`, `input`) plus `tick`. `add` and `update` carry the widget's status and
+  surface override after the change; that is all the OS takes from a widget. Returns the same
+  object when nothing changed (an update without a status change never changes the scene).
+- `sceneOf(state)`: the scene, plain JSON (`Scene`, a Zod schema the protocol reuses).
+- `nextDeadline(state)`: when to tick next (a peek settling, a notice going quiet), or null.
+- `playScenario(scenario)`: a validated `packages/schema` scenario played through the reducer,
+  `[{ at, step?, scene }]`.
+
+A **scene** lists the panes in stack order, each with its widget id, size class (`full` …
+`strip`, which drives collapse), exact length in design units and surface; one may be `open`
+(accordion). A `peek` rises over a focused pane. `overflow` counts widgets with no room. A
+renderer animates from one scene to the next by matching panes by widget id.
+
+The rules, the button mapping and why they are the way they are: [docs/architecture.md, Scene
+policy](../../docs/architecture.md#scene-policy-the-os) and [docs/design/README.md, Presentation
+modes](../../docs/design/README.md#presentation-modes-owned-by-the-os-never-by-a-widget).

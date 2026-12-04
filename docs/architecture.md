@@ -91,13 +91,51 @@ the same schema.
 
 ## Scene policy (the "OS")
 
-Decides what is on screen: focus (one widget full screen), notification-style peek (a strip
-rising from an edge when something needs attention), and parallel stacks. Rules from design
-round 3: one direction at a time, at most four equal panes, beyond that an accordion of one open
-pane plus up to five strips (six in total); calm panes alternate two near-blacks; white and
-orange are reserved for status; a pane keeps its surface when it grows. It lives in the hub as a
-pure TypeScript package, so the simulator and the device behave the same. The device animates
-between the scenes it is sent.
+Decides what is on screen. Built as `packages/os`: a pure reducer, `reduce(state, input, now)`,
+plus `sceneOf(state)`. It runs in the hub per device and in the lab's simulator, so both behave
+the same; the device animates between the scenes it is sent.
+
+**Inputs** are the scenario step kinds: widget added, updated, status changed, dismissed; button
+pressed (short or long); touch input on a widget; plus `tick` for time rules. The OS keeps only
+what the policy needs per widget: its status, its own surface override (white behind a code to
+scan), its insertion order and when its status last changed. Never the content: collapse is the
+renderer's job, driven by the pane's size class.
+
+**The scene** (`Scene` in `packages/os`, reused by the protocol's `scene` message) is plain JSON:
+the profile; the layout (`focus`, `stack`, `accordion`) and, for stacks, the direction; the panes
+in stack order, each with widget id, size class (`full`, `half`, `third`, `quarter`, `strip`),
+exact length in design units and surface, one of them `open` in an accordion; an optional `peek`
+(widget, edge, size, surface); and `overflow`, the count of live widgets with no room. A renderer
+animates by matching panes by widget id. No panes is the empty screen.
+
+**Rules** (each has a test in `packages/os`):
+
+- **Focus:** a lone widget is full screen. The user (middle button) or a hint can focus one of
+  several; widgets that arrive calm or working then wait behind it without a peek.
+- **Peek:** a widget that newly wants attention (notice or needs-you) while another is focused
+  rises as a strip (34) from the bottom edge, over the focused pane. After 2 s it settles into a
+  split (R2Motion: full → peek → half); a more urgent newcomer takes over a peek.
+- **Stack:** up to four equal panes (half, third, quarter) in one direction, new widgets at the
+  end. **Accordion:** one open pane plus strips, always vertical; more than four widgets always
+  form one (six at most: one open plus five strips). Its open pane gets what the strips leave.
+- **Seventh widget** (and beyond): it waits off screen and the scene counts it in `overflow`. A
+  newcomer that needs attention takes the place of the lowest-ranked widget on screen (the oldest
+  among equals; never the focused or open one). A freed place goes to the waiting widget with the
+  highest rank, back in its old position. Six panes is already the limit of glanceable.
+- **Priority** needs-you > notice > working > calm decides who peeks and who takes the open pane
+  when a status changes. An ask (needs-you) opens when the stack has more than two panes (equal
+  panes are then too small for its choice); a notice only opens in an accordion. An equal or
+  lower newcomer never takes the open pane. When the ask is answered or dismissed, the pane the OS
+  opened folds back (an ask still on screen opens instead).
+- **Stability:** widgets keep their position; nothing reorders on a status change; an `update`
+  without a status (or surface) change returns the same state.
+- **Surfaces:** by status (calm black, working grey, notice white, needs-you orange) unless the
+  widget sets its own. A calm pane is black unless the pane before it is black, then calm 2;
+  computed over the stack order in every layout, so a pane keeps its surface when it opens or
+  grows. A notice goes quiet (calm) after five minutes on screen.
+- **Dismissing gives the screen back:** the focus a peek interrupted returns once nothing on
+  screen wants attention; the last widget left is full screen.
+- **Buttons:** see the proposed mapping in [design/README.md](design/README.md#buttons).
 
 ## Rendering
 

@@ -11,6 +11,14 @@
         "typescript": "^7.0.2",
       },
     },
+    "packages/os": {
+      "name": "@openshrimp/os",
+      "version": "0.0.0",
+      "dependencies": {
+        "@openshrimp/schema": "workspace:*",
+        "zod": "4.6.7",
+      },
+    },
     "packages/schema": {
       "name": "@openshrimp/schema",
       "version": "0.0.0",
@@ -22,6 +30,8 @@
   },
   "packages": {
     "@json-render/core": ["@json-render/core@0.23.2", "", { "dependencies": { "zod": "^4.3.6" } }, "sha512-2BRXjS2uWLLmlPnlw9kvtCYJFSmnYqBhUyqf6dx7MheKhedGoz80rf4s0XTdGDVue2MLwnFqpcamcEnHi1HLeQ=="],
+
+    "@openshrimp/os": ["@openshrimp/os@workspace:packages/os"],
 
     "@openshrimp/schema": ["@openshrimp/schema@workspace:packages/schema"],
 

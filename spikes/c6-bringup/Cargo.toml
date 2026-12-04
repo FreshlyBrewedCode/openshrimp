@@ -1,0 +1,30 @@
+[package]
+name = "c6-bringup"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "FSL-1.1-ALv2"
+description = "Spike #9: ESP32-C6 AMOLED bring-up with our own band renderer (never merges)"
+
+[[bin]]
+name = "c6-bringup"
+harness = false
+
+[profile.release]
+opt-level = 3
+debug = false
+codegen-units = 1
+lto = "fat"
+
+[profile.dev]
+opt-level = "s"
+debug = true
+
+[dependencies]
+esp-idf-svc = "=0.54.2"
+log = "0.4"
+anyhow = "1"
+
+[build-dependencies]
+embuild = "0.33"
+fontdue = "0.9"

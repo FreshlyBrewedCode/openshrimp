@@ -12,7 +12,7 @@ on this machine, which ports are free and what must not be touched.
 | Dev shell and the gate | to be written by the tooling task |
 | Run the design lab and simulator | to be written with the design lab |
 | Run the hub and connect Claude Code | to be written with the hub and the integration |
-| Build and flash firmware, back up and restore stock | to be written by the C6 spike |
+| [Build and flash firmware, back up and restore stock](firmware.md) | draft (C6 spike, #9) |
 
 ## Rules that apply everywhere
 

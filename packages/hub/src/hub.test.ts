@@ -332,6 +332,13 @@ describe("agents", () => {
     );
     const spec = hub.get("agent-s2")!.spec;
     expect((spec.elements.name!.props as { text: string }).text).toHaveLength(24);
+    agents.report("s3", { label: "openshrimp-hub · feature/branch-name", state: "done" }, "t");
+    const p3 = hub.get("agent-s3")!.spec.elements.name!.props as { text: string; short?: string };
+    expect(p3.text).toBe("openshrimp-hub · featur…");
+    expect(p3.short).toBeUndefined(); // 14 characters: more than a short label may hold
+    agents.report("s4", { label: "openshrimp · feature/branch-name", state: "done" }, "t");
+    const p4 = hub.get("agent-s4")!.spec.elements.name!.props as { text: string; short?: string };
+    expect(p4).toEqual({ text: "openshrimp · feature/br…", short: "openshrimp" });
     const bad = agents.report("s2", { label: "x", state: "sleeping" }, "t");
     expect(!bad.ok && bad.error).toContain("state");
     expect(agents.report("bad id!", { label: "x", state: "done" }, "t").ok).toBe(false);

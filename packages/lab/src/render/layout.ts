@@ -955,7 +955,12 @@ function layoutRow(ctx: Ctx, all: El[]) {
       : 0;
   const valueText = value ? str(value.props.text) : toggle ? (toggle.props.on ? "on" : "off") : "";
   const valueShort = value ? str(value.props.short) : "";
-  const sizes = typeSizes("value", step);
+  // In a row the value may step down through the row sizes the tokens define, to the strip's:
+  // the label is what tells agents apart, a word like "Working" reads at any of them.
+  const sizes = [
+    ...typeSizes("value", step),
+    ...typeSizes("value", "strip").filter((s) => s < Math.min(...typeSizes("value", step))),
+  ];
 
   // Left side candidates in keep-order: the first text item (label or list row) and the shrimp.
   const leftText = all.find((e) => e.type === "Label" || e.type === "List");
@@ -992,13 +997,15 @@ function layoutRow(ctx: Ctx, all: El[]) {
 
   // How well a text shows: whole (its text or its short form), cut with an ellipsis but keeping
   // enough to recognise it, cut to a stub, or not at all. Plans compare these in keep-order.
-  const WHOLE = 3;
+  const WHOLE = 4;
+  const SHORT = 3; // whole, but in the short form where the full text was preferred
   const CUT = 2;
   const STUB = 1;
   const minChars = metric("Label", "minChars");
   const cutLevel = (full: string, cut: Run) => {
     const kept = [...cut.text].length - 1;
-    return kept >= Math.min(minChars, [...full].length - 1) ? CUT : STUB;
+    // The characters kept break ties inside a level: more of the label wins.
+    return (kept >= Math.min(minChars, [...full].length - 1) ? CUT : STUB) + kept / 1000;
   };
 
   // Keep-order of the left side: the first text item (label or list row) and the shrimp.
@@ -1040,23 +1047,27 @@ function layoutRow(ctx: Ctx, all: El[]) {
           room -= w;
         }
       } else if (open && e.type === "Label") {
-        // The short text first at the strip, else the full text if it fits, else the short;
+        // The short text first at the strip (not for "project · branch" labels: the full text
+        // is what tells them apart, its short form only stands in when it doesn't fit), else the full text if it fits, else the short;
         // a label that fits in neither form is cut with an ellipsis, never dropped for a
         // later element.
-        const preferShort = step === "strip" && !!str(e.props.short);
+        const preferShort =
+          step === "strip" && !!str(e.props.short) && !str(e.props.text).includes(" · ");
         let chosen: Run | undefined;
-        for (const size of labelSizes) {
-          for (const short of preferShort ? [true, false] : [false, true]) {
+        // The preferred form at any size first: the full text at the smaller size beats its
+        // short form at the larger.
+        for (const short of preferShort ? [true, false] : [false, true]) {
+          for (const size of labelSizes) {
             const r = labelRun(size, short);
             if (r && avail >= width(ctx, r)) {
               chosen = r;
+              level = short === preferShort ? WHOLE : SHORT;
               break;
             }
           }
           if (chosen) break;
         }
-        if (chosen) level = WHOLE;
-        else {
+        if (!chosen) {
           const r0 = labelRun(labelSizes[0] ?? 15, false);
           const r = r0 && avail > 0 ? fit(ctx, r0, avail) : undefined;
           if (r0 && r && width(ctx, r) <= avail) {
@@ -1069,7 +1080,7 @@ function layoutRow(ctx: Ctx, all: El[]) {
           room -= width(ctx, chosen);
         }
       }
-      if (level !== WHOLE) open = false;
+      if (level < SHORT) open = false;
       score.push(level);
     }
     return { valueRuns, vs, left, shrimp: useShrimp, score };
@@ -1084,8 +1095,9 @@ function layoutRow(ctx: Ctx, all: El[]) {
   };
 
   // The value shrinks before anything on the left is cut or dropped: its sizes from the
-  // largest, then its short form (at the strip the short form comes first: a question becomes
-  // "asks"). Of the plans, the best in keep-order wins; on a tie, the larger value.
+  // largest to the strip's, then its short form (at the strip the short form comes first: a
+  // question becomes "asks"). Of the plans, the best in keep-order wins: the full label, then
+  // its short form, then the longest cut; on a tie, the larger value.
   let best: Plan | null = null;
   const texts = step === "strip" ? [valueShort, valueText] : [valueText, valueShort];
   for (const text of texts.filter(Boolean)) {

@@ -13,12 +13,14 @@ through ESP-IDF's `esp_lcd` SPI IO, AXP2101 PMIC over I2C, Wi-Fi station and a W
 2. Panel: QSPI on SPI2 (**CS 15**, CLK 0, D0–D3 1–4), 40 MHz, software reset, then the demo's
    init sequence, RGB565.
 3. Boot test pattern: full-screen white (2 s), full-screen orange (2 s), black.
-4. Benchmarks (log lines starting with `NUM|`), then Wi-Fi: start, scan, connect if credentials
-   were baked in, then a WebSocket client to `OPENSHRIMP_WS_URL` (sends `hello`, shows the
-   `detail` text it receives, answers each message with a `drawn` event).
+4. Benchmarks (log lines starting with `NUM|`), then Wi-Fi: start, connect if credentials were
+   baked in (scan and report if not), then a WebSocket client to `OPENSHRIMP_WS_URL` (sends
+   `hello`, shows the `detail` / `pane` text it receives, answers each message with a `drawn` event
+   that carries the board's own receipt-to-flush time and heap).
 5. Buttons: KEY toggles the screen, all three are logged (see Buttons).
 6. Animates: the progress bar advances at ~30 fps; the detail line counts calls once a second
-   until the first server message, then shows the last received text.
+   until the first server message, then shows the last received text. Messages that arrive
+   together are drawn with one redraw (a burst of 20 costs one redraw of the detail line, not 20).
 
 Build-time env (kept out of the repo, never logged): `OPENSHRIMP_WIFI_SSID`,
 `OPENSHRIMP_WIFI_PASS`, `OPENSHRIMP_WS_URL` (e.g. `ws://<lan address>:7979/`). The test server
@@ -55,13 +57,14 @@ display off (0x28), sleep in (0x10); on = sleep out (0x11, 130 ms), full redraw 
 still off, display on (0x29), brightness 0xFF. While the screen is off the loop stops drawing and
 ticks every 250 ms (a WebSocket `detail` that arrives is kept and shown when the screen comes
 back). Off took 19 ms, on 173 ms including the redraw. Power with the screen off was not measured.
-Presses before the demo loop starts (test pattern, benchmarks, the Wi-Fi connect wait: ~35 s after
-boot with credentials) are logged but ignored.
+Presses before the demo loop starts (test pattern, benchmarks, the Wi-Fi connect wait: ~22 s after
+boot with credentials, ~14 s without) are logged but ignored.
 
 Tested: boot, idle levels as above, the demo screen and numbers unchanged, and the off/on path run
 by a self-test (`OPENSHRIMP_SCREEN_SELFTEST=1` at build time injects two fake KEY presses 3 s and
-6 s after the loop starts: the log shows both transitions and frames resume). **Not tested: a real
-press**, and what the panel shows while asleep and after waking (the display is write-only).
+6 s after the loop starts: the log shows both transitions and frames resume). **The user pressed
+KEY on the board and confirmed the screen toggle works.** Not checked: what the panel shows while
+asleep and after waking in detail (the display is write-only, only the user can see it).
 
 ## The dark screen in phase 1 (root cause)
 
@@ -124,30 +127,141 @@ Memory and size:
 | + Wi-Fi started (STA) | 174,568 | 174,212 | 159,744 |
 | + after scans | 174,524 | 171,392 | 155,648 |
 | + WebSocket client running (not connected), animating | 158,176 | 156,476 | n/a |
+| Wi-Fi connected (Wi-Fi 6 station, IP) | 164,352 | 161,512 | 147,456 |
+| + WebSocket open, idle | 152,788 | 150,524 | 135,168 |
+| + steady traffic (2 messages/s, 4 minutes) | ~147,200 (no drift, see below) | 136,444 / 140,756 | n/a |
 
-App image 1.65 MB with Wi-Fi, the WebSocket client (esp-tls, transport) and serde_json (phase 1 without them: 1.44 MB); fonts are 259 KB of it (8-bit alpha, 96
+App image 1.65 MB with Wi-Fi, the WebSocket client (esp-tls, transport) and serde_json (phase 1 without them: 1.44 MB; the demo build without network credentials: 1.53 MB, the linker drops the client); fonts are 259 KB of it (8-bit alpha, 96
 glyphs: 32 px = 32 KB, 88 px = 227 KB). Panel init: 0.9 s (200 ms after the reset, 600 ms after
 sleep-out, as in the demo).
 
-Frame pacing (target 33.3 ms) while Wi-Fi retries its connect every 5 s and the WebSocket
-client retries every 1 s, per 10 s window: interval p50 34.0 ms, p95 35.0 ms, p99 42.4 ms, max
-42.4–48.6 ms; 9–10 of ~293 frames more than 5 ms late (~3 %); render busy 0.8 ms average,
-3.8 ms max. The C6 has one core: Wi-Fi/lwIP tasks preempt the render loop, so late frames are
-scheduling delay, not render cost. With the link up and messages flowing: see below.
+Frame pacing (target 33.3 ms; the loop ticks in whole milliseconds, so p50 is 34.0 ms), phase 2,
+no link, Wi-Fi retrying its connect every 5 s and the WebSocket client every 1 s, per 10 s window:
+p95 35.0 ms, p99 42.4 ms, max 42.4–62 ms, ~3 % of frames more than 5 ms late. With the link up, see
+"Numbers with the link up" below: the figures are better, because the retries are gone.
 
 ## Wi-Fi and WebSocket
 
-- Station start 0.1 s, a scan 2.5 s; 10–20 networks seen.
-- **Not connected yet.** The network in the provided credentials is not visible to the board:
-  neither the full scan nor a targeted active scan for its SSID (all channels, hidden included)
-  finds it. The C6 radio is 2.4 GHz only, so the likely cause is a 5 GHz-only network.
-- **This machine's firewall** accepts only inbound TCP 22 from the LAN, so the board can't reach
-  a test server here even once Wi-Fi works (the server listened on the LAN address; system
-  configuration was not changed).
-- The client side is in place and builds: `esp-idf-svc`'s `EspWebSocketClient` over the
-  `espressif/esp_websocket_client` component (fetched by the component manager, see
-  `components_esp32c6.lock`), auto-reconnect every 1 s, events handed to the render loop over a
-  channel, which redraws only the detail line (2.5 ms) and logs receive-to-drawn time.
+Measured on a 2.4 GHz WPA2 network on the same /24 as the test server (channel 1, RSSI about -18),
+the board's station (the AP negotiated 11n at 20 MHz, no HE), power save at the ESP-IDF
+default (min modem). The server (`ws-test-server.ts`) ran on a VM on the same LAN; TCP port 7979
+was open to the LAN. Two full runs of the same script (run 1: one redraw per message; run 2: one
+redraw per batch, the shipped code) plus eight short boots for the connect time.
+
+### Connect and reconnect
+
+| | Result |
+|---|---|
+| Wi-Fi start / scan | 0.1 s / 2.5 s (scans are skipped when credentials are baked in) |
+| Wi-Fi: connect request to IP | **8.5 s** (8.50–8.58 s over 9 boots); associated at 7.4–7.5 s, DHCP 1.05 s later |
+| Wi-Fi up to WebSocket open | **19–25 ms** (TCP + upgrade) |
+| Boot to socket open | 20.3 s (11.4 s of that is the benchmark and test pattern) |
+| WebSocket open again, after the server was back (4 tries: down 10 s → 0.1 s and 1.3 s; down 3 s → 1.1 s; down 30 s → 1.3 s) | 0.1–1.3 s |
+| Display while the server is down | keeps animating: 293–294 frames per 10 s window, p50 34.0 ms, a 55–65 ms frame about once per 10 s (each failed connect attempt) |
+
+Wi-Fi connect used to take ~46 s. Two causes, both ours: `BlockingWifi::connect` waits 10–15 s per
+attempt before the next one, and each boot ran two scans (5 s) first. Now the scans are gone and
+the connect loop retries at once when the station reports a disconnect (and, as a backstop, every
+4 s without one). What remains is the board's own behaviour, the same on all 9 boots: the first
+attempt is dropped 50 ms after association (reason 2 `AUTH_EXPIRE` on 4 boots, 203
+`ASSOC_FAIL` on 5), the second finds nothing (205 `CONNECTION_FAIL`, RSSI -128), the third
+works. Each attempt takes ~2.4 s. A channel hint (`ClientConfiguration::channel`) changed
+nothing. Cause not found (not looked at: PMF settings, the AP's behaviour, coexistence).
+
+WebSocket reconnect: the client retries 1 s after a failure and each attempt can take 5 s (a connect
+to a closed port on the test VM is not refused, it times out), so the worst case after the server is
+back is about 6 s, not the 1.3 s seen.
+
+Not tested: a Wi-Fi drop and rejoin (the AP cannot be switched from here). The code reacts to the
+disconnect event with an immediate `esp_wifi_connect` and has a 5 s link check as backstop; that
+path ran only at boot.
+
+### Message to redraw, round trip
+
+120 messages per cell at 5 per second, one redraw each, detail line unless noted. "Device" is the
+board's own clock from the receipt in the WebSocket task to the flush of the last band; "round
+trip" is the server's clock from send to the ack arriving back (so it includes both Wi-Fi hops and
+the ack's send).
+
+| | Device rx → flushed | Round trip |
+|---|---|---|
+| Detail line (360×44), Wi-Fi power save default | p50 4.1 ms, p95 4.8, max 10 | p50 **75–77 ms**, p95 125–128, max 180–235 |
+| Detail line, power save off | p50 4.0 ms, p95 4.3, max 7–12 | p50 **9.4 ms**, p95 19–22, max 59–61 |
+| Pane (80-unit, 480×160) | p50 11.1 ms, p95 11.6, max 22 | p50 82–90 ms, p95 131–142, max 187–242 |
+| Soak, 2 per second, 480 messages, every 4th a pane | p50 4.3 ms, p95 11.1, max 14 | p50 82–83 ms, p95 130, max 438–511 |
+| Burst of 20 back to back, one redraw per message (run 1) | p50 59–71 ms, p95 88–112, max 117 | p50 148–182 ms, max 227–321 |
+| Burst of 20 back to back, one redraw per batch (run 2) | p50 21–27 ms, p95 30–36, max 39 | p50 130–159 ms, max 130–160 |
+
+The 4 ms is 1.2 ms of queue and JSON parse plus 2.8 ms of render and wire for the detail line. The
+round trip is dominated by Wi-Fi power save: with the default modem sleep the AP holds frames until
+the next beacon (102 ms interval, DTIM 1), which is the 75 ms median; with power save off it is 9 ms
+(power draw was not measured). The product should keep the radio awake while it is showing a
+conversation and may sleep it when idle.
+
+### Numbers with the link up
+
+Frame pacing per 10 s window (292–294 frames each), run 2 (run 1 is within 0.1 ms and 1 % of it):
+
+| Phase | p50 | p95 | p99 | max | Frames > 5 ms late |
+|---|---|---|---|---|---|
+| Socket open, no messages | 34.0 | 35.0 | 35.0 | 35–40 | 0.2 % |
+| 2 messages/s | 34.0 | 35.0 | 35.0–35.7 | 38 | 0 % |
+| 5 messages/s (detail line) | 34.0 | 35.0 | 36.1 | 42 | 0.8 % |
+| 5 messages/s, power save off | 34.0 | 35.0 | 40.8 | 43 | 2.4 % |
+| 5 messages/s (80-unit pane) | 34.0 | 35.0 | 37.0 | 50 | 1.1 % |
+| Soak, 2 messages/s, 4 minutes | 34.0 | 35.0 | 35.1 | 50 | 0.2 % |
+| Burst of 20, one redraw per message (run 1) | n/a | n/a | n/a | **135–164** | one stall |
+| Burst of 20, one redraw per batch (run 2) | n/a | n/a | n/a | **80–83** | one stall |
+| Server down, client retrying | 34.0 | 35.0 | 35.0 | 55–65 | 0.3 % |
+
+Idle (README phase 2, no link): p99 42.4, max up to 62. With the link up and nothing arriving it is
+better (p99 35.0). Traffic at a realistic rate adds a few late frames, never more than ~17 ms
+(max 50 ms). The animation is at most one stall per burst.
+
+Heap with the socket open: 152.8 KB free at open, 147.2 KB (run 1) and 146.4 KB (run 2) during
+traffic, largest DMA block 135 KB at open. Over the 4-minute soak (480 messages, 20 samples of 10 s)
+free heap moved from 147,248 to 147,216 bytes (run 1) and from 146,416 to 146,412 bytes (run 2),
+min free from 136,444 to 136,444 and from 140,796 to 140,756 bytes: **no drift**. The minimum is
+set by bursts (136.4 KB after five bursts with one redraw per message, 140.8 KB with batching), not
+by time. Total free after Wi-Fi + WebSocket + 115 KB of band buffers is about 147 KB, of 345 KB at
+boot.
+
+### Findings from the link tests
+
+- **A message sent in the same breath as the socket opens reaches the app 10 s late.** The first
+  test server sent its first message in the `open` handler; the board got it exactly 10 s later
+  (every boot). Sending it after the device's `hello` arrives has no delay. Probably the first data
+  sits in the client's handshake buffer until the next poll; not checked in the component. The hub
+  must speak only after the device's `hello` (it will anyway: it needs the profile).
+- Draining a burst message by message stalls the animation (135–164 ms for 20 messages); one redraw
+  per batch halves the stall and the latency. Coalescing belongs in the real firmware's event loop.
+- `esp_websocket_client` logs and retries on its own and its callbacks run on its own task; handing
+  events to the render loop over a channel works without locks.
+
+### Rerun
+
+Needs: the board and this machine on one 2.4 GHz network, TCP 7979 open from the LAN to this machine
+(the user's call, see `docs/agents/firmware.md`), the build env below, and one agent on the serial
+port.
+
+```sh
+cd spikes/c6-bringup
+# build (OPENSHRIMP_WS_URL=ws://<lan address>:7979/; secrets from .local/, never echoed)
+nix develop -c cargo build --release
+# server: the full scripted run (about 7.5 min), summaries as `SUMMARY|...` lines
+nix develop -c env OPENSHRIMP_WS_HOST=<lan address> bun ws-test-server.ts > server.log 2>&1 &
+# flash and capture the board (it resets, then connects; give it 9 min)
+nix develop -c ./flash.sh $PORT 540 monitor.log
+# board side: grep -E 'NUM\|(wifi|ws_|steady|phase_end)' monitor.log
+pkill -f ws-test-server.ts
+```
+
+`OPENSHRIMP_WS_SCENARIO=ticks` skips the script (two messages a second): kill the server, start it
+again after 10 s and read `NUM|ws_reconnect_ms|…` on the board. `OPENSHRIMP_WS_SOAK_S` sets the
+length of the final steady phase (default 240 s). Messages are
+`{"detail"|"pane": text, "ps": "none|min|max", "phase": label, "seq": n}`; the board answers each
+with `{"kind":"drawn","seq":n,"rx_to_drawn_us":…,"redraw_us":…,"free":…,"min_free":…}`.
+For the demo build leave the three `OPENSHRIMP_*` network variables unset.
 
 ## Findings
 

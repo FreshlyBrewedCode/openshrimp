@@ -14,7 +14,7 @@ use esp_idf_svc::{
     nvs::EspDefaultNvsPartition,
     sys,
     io::EspIOError,
-    wifi::{BlockingWifi, ClientConfiguration, Configuration, EspWifi},
+    wifi::{BlockingWifi, ClientConfiguration, Configuration, EspWifi, WifiEvent},
     ws::client::{EspWebSocketClient, EspWebSocketClientConfig, FrameType, WebSocketEvent, WebSocketEventType},
 };
 use std::{sync::mpsc, time::Duration};
@@ -77,6 +77,11 @@ fn log_heap(tag: &str) {
 
 /// The widget-like screen: label, value, progress bar, a detail counter and an orange strip.
 fn scene(progress_permille: i32, detail: &str) -> Vec<Cmd> {
+    scene_p(progress_permille, detail, "docs")
+}
+
+/// The same screen with a custom label in the orange pane (the server can change it).
+fn scene_p(progress_permille: i32, detail: &str, pane: &str) -> Vec<Cmd> {
     let f32_ = &font::MEDIUM_32;
     let f88 = &font::SEMIBOLD_88;
     let fill_w = (BAR.w * progress_permille / 1000).max(BAR.h);
@@ -99,7 +104,7 @@ fn scene(progress_permille: i32, detail: &str) -> Vec<Cmd> {
             text: Str::new("reply"),
         },
         Cmd::RoundRect { rect: PANE, r: 24, color: ORANGE },
-        Cmd::Text { x: PANE.x + 24, y: pane_text_y, font: f32_, color: BG, text: Str::new("docs") },
+        Cmd::Text { x: PANE.x + 24, y: pane_text_y, font: f32_, color: BG, text: Str::new(pane) },
         Cmd::Text {
             x: PANE.x + PANE.w - 24 - f32_.width("asks"),
             y: pane_text_y,
@@ -308,6 +313,14 @@ fn main() -> anyhow::Result<()> {
     // Wi-Fi and the test server: credentials and the server URL are baked from the environment at
     // build time (OPENSHRIMP_WIFI_SSID / OPENSHRIMP_WIFI_PASS / OPENSHRIMP_WS_URL), kept out of the
     // repo and never logged. Without them we only start the station and scan.
+    // Why does a connect attempt end? (reason codes: ESP-IDF's wifi_err_reason_t)
+    let _wifi_sub = sysloop.subscribe::<WifiEvent, _>(|e| {
+        if let WifiEvent::StaDisconnected(d) = e {
+            log::info!("NUM|wifi_disconnected|reason={}|rssi={}", d.reason(), d.rssi());
+            // The station does not rejoin by itself: ask again at once (standard ESP-IDF pattern).
+            unsafe { sys::esp_wifi_connect() };
+        }
+    })?;
     let mut wifi = BlockingWifi::wrap(EspWifi::new(p.modem, sysloop.clone(), Some(nvs))?, sysloop)?;
     let mut cc = ClientConfiguration::default();
     if let (Some(ssid), Some(pass)) = (option_env!("OPENSHRIMP_WIFI_SSID"), option_env!("OPENSHRIMP_WIFI_PASS")) {
@@ -321,7 +334,10 @@ fn main() -> anyhow::Result<()> {
     log::info!("NUM|wifi_start_ms|{}", (now_us() - t) / 1000);
     log_heap("wifi_started");
     let t = now_us();
-    match wifi.scan() {
+    // With credentials baked in the scans only diagnosed a missing network (phase 2): skip them, they
+    // cost 5 s of boot. Without credentials, scan and report.
+    match if has_creds { Ok(Vec::new()) } else { wifi.scan() } {
+        Ok(aps) if has_creds && aps.is_empty() => {}
         Ok(aps) => {
             log::info!("NUM|wifi_scan|aps={}|ms={}", aps.len(), (now_us() - t) / 1000);
             // Never log the SSID itself: only whether ours is visible and how.
@@ -356,12 +372,40 @@ fn main() -> anyhow::Result<()> {
         Err(e) => log::warn!("wifi scan failed: {e}"),
     }
     log_heap("wifi_after_scan");
+    let mut t_wifi_up = None;
     if has_creds {
+        // Own connect loop instead of BlockingWifi::connect (which waits 10 s per attempt): ask for the
+        // association, poll every 50 ms, and ask again if nothing has happened after RETRY_US.
         let t = now_us();
-        match wifi.connect().and_then(|_| wifi.wait_netif_up()) {
-            Ok(()) => log::info!("NUM|wifi_connect_ms|{}", (now_us() - t) / 1000),
-            Err(e) => log::warn!("wifi connect failed: {e}"),
+        let _ = wifi.wifi_mut().connect();
+        let mut t_assoc = None;
+        let mut last_try = t;
+        let mut tries = 1;
+        loop {
+            let now = now_us();
+            if t_assoc.is_none() && wifi.is_connected().unwrap_or(false) {
+                t_assoc = Some(now);
+                log::info!("NUM|wifi_associated_ms|{}|tries={tries}", (now - t) / 1000);
+            }
+            if t_assoc.is_some() && wifi.is_up().unwrap_or(false) {
+                t_wifi_up = Some(now);
+                log::info!("NUM|wifi_connect_ms|{}|tries={tries}", (now - t) / 1000);
+                break;
+            }
+            if now - t > 60_000_000 {
+                log::warn!("wifi connect failed: no link after 60 s");
+                break;
+            }
+            if t_assoc.is_none() && now - last_try >= WIFI_RETRY_US {
+                last_try = now;
+                tries += 1;
+                let _ = wifi.wifi_mut().connect();
+            }
+            FreeRtos::delay_ms(50);
         }
+        let mut ps = sys::wifi_ps_type_t_WIFI_PS_NONE;
+        unsafe { sys::esp_wifi_get_ps(&mut ps) };
+        log::info!("NUM|wifi_power_save|{}", ps_name(ps));
         log_heap("wifi_connected");
     }
 
@@ -418,6 +462,14 @@ fn main() -> anyhow::Result<()> {
     let mut t_wifi_check = now_us();
     let mut t_disconnected: Option<i64> = None;
     let mut ws_state = "down";
+    let mut phase = String::from("idle");
+    let mut pane_label = String::from("docs");
+    let mut first_connect = true;
+    let mut msg_count = 0u32;
+    let mut pending: Vec<(Option<u32>, i64, i64)> = Vec::new();
+    let mut dirty_detail = false;
+    let mut dirty_pane = false;
+    let mut rx_to_drawn: Vec<i64> = Vec::new();
     let mut next_frame = now_us();
     let mut last_frame_start = now_us();
     let t_loop_start = now_us();
@@ -449,8 +501,13 @@ fn main() -> anyhow::Result<()> {
                     ws_state = "open";
                     match t_disconnected.take() {
                         Some(td) => log::info!("NUM|ws_reconnect_ms|{}", (t - td) / 1000),
+                        None if first_connect => log::info!(
+                            "NUM|ws_first_connect_ms|since_wifi_up={}",
+                            t_wifi_up.map_or(-1, |u| (t - u) / 1000)
+                        ),
                         None => log::info!("ws: connected"),
                     }
+                    first_connect = false;
                     log_heap("ws_open");
                     if let Some(c) = ws.as_mut() {
                         if let Err(e) = c.send(FrameType::Text(false), HELLO.as_bytes()) {
@@ -501,28 +558,72 @@ fn main() -> anyhow::Result<()> {
                             continue;
                         }
                     };
-                    let Some(d) = msg.detail else { continue };
-                    let fitted = fit_detail(&d);
-                    let t_parsed = now_us();
-                    let list = scene(progress.min(1000), &fitted);
-                    // Screen off: remember the text, draw it when the screen comes back.
-                    let timing = if screen_on { r.region(&list, DETAIL, MAX_BAND, true) } else { Timing::default() };
-                    let t_drawn = now_us();
-                    detail = Some(fitted);
-                    log::info!(
-                        "NUM|ws_msg|seq={}|rx_to_drawn_us={}|queue_and_parse_us={}|redraw_us={}",
-                        msg.seq.unwrap_or(0),
-                        t_drawn - t_rx,
-                        t_parsed - t_rx,
-                        timing.total
-                    );
-                    if let (Some(c), Some(seq)) = (ws.as_mut(), msg.seq) {
-                        let ack = format!(
-                            "{{\"type\":\"event\",\"kind\":\"drawn\",\"seq\":{seq},\"rx_to_drawn_us\":{}}}",
-                            t_drawn - t_rx
-                        );
-                        let _ = c.send(FrameType::Text(false), ack.as_bytes());
+                    if let Some(ps) = msg.ps.as_deref() {
+                        let mode = match ps {
+                            "none" => sys::wifi_ps_type_t_WIFI_PS_NONE,
+                            "max" => sys::wifi_ps_type_t_WIFI_PS_MAX_MODEM,
+                            _ => sys::wifi_ps_type_t_WIFI_PS_MIN_MODEM,
+                        };
+                        let err = unsafe { sys::esp_wifi_set_ps(mode) };
+                        log::info!("NUM|wifi_power_save_set|{}|err={err}", ps_name(mode));
                     }
+                    if let Some(ph) = msg.phase {
+                        if ph != phase {
+                            log::info!("NUM|phase_end|{phase}|{}|{}", stats.summary(), rx_summary(&mut rx_to_drawn));
+                            stats = FrameStats::default();
+                            phase = ph;
+                        }
+                    }
+                    let pane_msg = msg.pane.is_some();
+                    if let Some(p) = msg.pane {
+                        pane_label = fit_detail(&p).chars().take(10).collect();
+                        dirty_pane = true;
+                    }
+                    if let Some(d) = msg.detail.as_deref() {
+                        detail = Some(fit_detail(d));
+                        dirty_detail = true;
+                    }
+                    if msg.detail.is_some() || pane_msg {
+                        pending.push((msg.seq, t_rx, now_us() - t_rx));
+                    }
+                }
+            }
+        }
+        // One redraw for everything that arrived since the last pass (a burst of N messages costs one
+        // redraw, not N), then one ack per message. Screen off: the state is kept, nothing is drawn.
+        if !pending.is_empty() {
+            let mut redraw_us = 0;
+            if screen_on {
+                let shown = detail.clone().unwrap_or_else(|| counter(calls));
+                let list = scene_p(progress.min(1000), &shown, &pane_label);
+                if dirty_detail {
+                    redraw_us += r.region(&list, DETAIL, MAX_BAND, true).total;
+                }
+                if dirty_pane {
+                    redraw_us += r.region(&list, PANE_80U, MAX_BAND, true).total;
+                }
+            }
+            dirty_detail = false;
+            dirty_pane = false;
+            let t_drawn = now_us();
+            let (free, min, _) = heap();
+            for (seq, t_rx, parse_us) in pending.drain(..) {
+                msg_count += 1;
+                rx_to_drawn.push(t_drawn - t_rx);
+                // Per-message lines would flood the log at 5/s for minutes: keep every 10th.
+                if msg_count % 10 == 1 {
+                    log::info!(
+                        "NUM|ws_msg|seq={}|rx_to_drawn_us={}|queue_and_parse_us={parse_us}|redraw_us={redraw_us}",
+                        seq.unwrap_or(0),
+                        t_drawn - t_rx
+                    );
+                }
+                if let (Some(c), Some(seq)) = (ws.as_mut(), seq) {
+                    let ack = format!(
+                        "{{\"type\":\"event\",\"kind\":\"drawn\",\"seq\":{seq},\"rx_to_drawn_us\":{},\"redraw_us\":{redraw_us},\"free\":{free},\"min_free\":{min}}}",
+                        t_drawn - t_rx
+                    );
+                    let _ = c.send(FrameType::Text(false), ack.as_bytes());
                 }
             }
         }
@@ -557,10 +658,11 @@ fn main() -> anyhow::Result<()> {
         if now_us() - t_log >= 10_000_000 {
             let (free, min, _) = heap();
             log::info!(
-                "NUM|steady|{}|free={free}|min_free={min}|screen={}|wifi={}|ws={ws_state}",
+                "NUM|steady|phase={phase}|{}|free={free}|min_free={min}|screen={}|wifi={}|ws={ws_state}|msgs={msg_count}|{}",
                 stats.summary(),
                 if screen_on { "on" } else { "off" },
                 if !has_creds { "started" } else if wifi.is_connected().unwrap_or(false) { "connected" } else { "down" },
+                rx_summary(&mut rx_to_drawn),
             );
             t_log = now_us();
             stats = FrameStats::default();
@@ -572,6 +674,17 @@ const FRAME_US: i64 = 33_333;
 /// Loop tick while the screen is off.
 const OFF_TICK_US: i64 = 250_000;
 const WS_RECONNECT_MS: u64 = 1000;
+/// Ask Wi-Fi for the association again if nothing happened after this long.
+const WIFI_RETRY_US: i64 = 4_000_000;
+
+fn ps_name(ps: sys::wifi_ps_type_t) -> &'static str {
+    match ps {
+        sys::wifi_ps_type_t_WIFI_PS_NONE => "none",
+        sys::wifi_ps_type_t_WIFI_PS_MIN_MODEM => "min",
+        sys::wifi_ps_type_t_WIFI_PS_MAX_MODEM => "max",
+        _ => "?",
+    }
+}
 
 /// `hello`, shaped like the planned device protocol (docs/architecture.md): a placeholder device
 /// id, the form-factor profile, catalog version and what this firmware can do (nothing yet).
@@ -590,6 +703,23 @@ enum WsEvent {
 struct Incoming {
     detail: Option<String>,
     seq: Option<u32>,
+    /// Label of the test phase this message belongs to; frame stats are cut at every change.
+    phase: Option<String>,
+    /// Text for the orange pane: redraws the 80-unit pane (full width) instead of the detail line.
+    pane: Option<String>,
+    /// Wi-Fi power save: "none", "min" or "max".
+    ps: Option<String>,
+}
+
+/// Message receipt to redrawn-and-flushed, p50 / p95 / max over the window (and clears it).
+fn rx_summary(v: &mut Vec<i64>) -> String {
+    if v.is_empty() {
+        return "rx_n=0".into();
+    }
+    v.sort_unstable();
+    let out = format!("rx_n={}|rx_to_drawn_us_p50={}|p95={}|max={}", v.len(), v[(v.len() - 1) / 2], v[(v.len() - 1) * 95 / 100], v[v.len() - 1]);
+    v.clear();
+    out
 }
 
 /// Frame interval (start to start, target 33.3 ms) and busy time per frame, over a log period.

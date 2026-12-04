@@ -6,8 +6,8 @@
 1. **Glanceable at arm's length.** One hero element per screen. If it can't be read from across
    the desk, it doesn't belong on the device. Detail moves to the phone.
 
-2. **The OS owns layout and motion; widgets own content.** A widget says *what* to show (typed
-   elements, their keep-order, a status). ShrimpOS decides *where and how*: focus, peek, stack,
+2. **The OS owns layout and motion; widgets own content.** A widget says _what_ to show (typed
+   elements, their keep-order, a status). ShrimpOS decides _where and how_: focus, peek, stack,
    collapse, transitions. That is what keeps every widget consistent, and what lets the same
    widget run on a different screen shape.
 

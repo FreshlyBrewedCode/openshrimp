@@ -1,0 +1,10 @@
+{
+  "plugins": ["react", "jsx-a11y"],
+  "ignorePatterns": ["dist", "target", "docs/design/rounds"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "react/react-in-jsx-scope": "off",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "warn"
+  }
+}

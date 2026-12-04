@@ -21,7 +21,7 @@
 - **Device (ShrimpOS):** draws what the controller sends, animates between scenes, handles
   input locally so it feels instant, and reports events. It holds no secrets beyond its pairing
   key and never runs generated code.
-- **Controller:** a *role*, not a server. First a local Bun process (`openshrimp serve`) next
+- **Controller:** a _role_, not a server. First a local Bun process (`openshrimp serve`) next
   to your harness; the same code on a home server; later the phone app ("pocket mode"). A
   friend's shrimp may use your controller ("the reef"). See [ADR 0003](adr/0003-device-protocol-and-controller.md).
 - **Harness:** whatever agent the user already runs. It reaches the screen through the hub's
@@ -54,12 +54,12 @@ A widget is **content**, not layout ([ADR 0002](adr/0002-widget-format.md)):
 
 The device evaluates no expressions. Live data comes in four typed forms:
 
-| Kind | Example | Mechanism |
-|---|---|---|
-| Time-driven | timer, stopwatch, "leave in 12 min", progress over time | A **time binding** sent once (`$countdown` to a timestamp, `$elapsed` since one, progress between two). The device computes it every frame from its own clock; it keeps ticking when the link drops. This fixed, typed set is the only logic on the device. |
-| Pushed values | CPU load, throughput, PR count | The hub resolves `$state` bindings and sends **patches** for changed values, rate-limited (e.g. ≤ 2/s per widget). The device animates between values. |
-| Series | trend element | The hub appends samples; the device keeps a ring buffer of the last 12. |
-| Local input | toggle, choice, phone option | The device reacts at once and sends an **event**; the hub confirms or corrects. |
+| Kind          | Example                                                 | Mechanism                                                                                                                                                                                                                                                   |
+| ------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Time-driven   | timer, stopwatch, "leave in 12 min", progress over time | A **time binding** sent once (`$countdown` to a timestamp, `$elapsed` since one, progress between two). The device computes it every frame from its own clock; it keeps ticking when the link drops. This fixed, typed set is the only logic on the device. |
+| Pushed values | CPU load, throughput, PR count                          | The hub resolves `$state` bindings and sends **patches** for changed values, rate-limited (e.g. ≤ 2/s per widget). The device animates between values.                                                                                                      |
+| Series        | trend element                                           | The hub appends samples; the device keeps a ring buffer of the last 12.                                                                                                                                                                                     |
+| Local input   | toggle, choice, phone option                            | The device reacts at once and sends an **event**; the hub confirms or corrects.                                                                                                                                                                             |
 
 Where a value comes from (a harness via MCP, a saved widget's query, a Home Assistant sensor)
 only matters inside the hub.
@@ -95,9 +95,9 @@ between the scenes it is sent.
 
 Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
 
-- **React design lab** (`packages/lab`): the *design reference* and the place to evolve the
+- **React design lab** (`packages/lab`): the _design reference_ and the place to evolve the
   design language and motion quickly. Also hosts the OS simulator and the scenario viewer.
-- **Rust core** (`crates/`): the *device truth*. Widget + pane size → layout → **display list**
+- **Rust core** (`crates/`): the _device truth_. Widget + pane size → layout → **display list**
   (flat draw commands) → rasterizer that draws any rectangle of the screen into a buffer. On the
   C6 it renders in horizontal bands (no PSRAM); on the S3 it can render full frames from PSRAM.
   The same core compiles to WebAssembly and draws into a canvas, so the browser shows the
@@ -128,14 +128,14 @@ json-render + AI SDK code mode; the definition there is now our device catalog).
 
 ## Hardware
 
-| | ESP32-C6 board (now, bring-up) | ESP32-S3 board (main target, arrives mid-December) |
-|---|---|---|
-| CPU | 1 × RISC-V 160 MHz | 2 × Xtensa 240 MHz, vector instructions |
-| RAM | 512 KB SRAM, no PSRAM possible | 512 KB SRAM + 8 MB PSRAM |
-| Full 480×480 RGB565 frame (450 KB) | doesn't fit: band rendering | fits in PSRAM |
-| Wake word | unverified | ESP-SR WakeNet supported |
-| Radios | Wi-Fi 6, BLE 5, 802.15.4 | Wi-Fi 4, BLE 5 |
-| Rust toolchain | stock (`riscv32imac-esp-espidf`) | Espressif's Xtensa fork (`espup`) |
+|                                    | ESP32-C6 board (now, bring-up)   | ESP32-S3 board (main target, arrives mid-December) |
+| ---------------------------------- | -------------------------------- | -------------------------------------------------- |
+| CPU                                | 1 × RISC-V 160 MHz               | 2 × Xtensa 240 MHz, vector instructions            |
+| RAM                                | 512 KB SRAM, no PSRAM possible   | 512 KB SRAM + 8 MB PSRAM                           |
+| Full 480×480 RGB565 frame (450 KB) | doesn't fit: band rendering      | fits in PSRAM                                      |
+| Wake word                          | unverified                       | ESP-SR WakeNet supported                           |
+| Radios                             | Wi-Fi 6, BLE 5, 802.15.4         | Wi-Fi 4, BLE 5                                     |
+| Rust toolchain                     | stock (`riscv32imac-esp-espidf`) | Espressif's Xtensa fork (`espup`)                  |
 
 Both: Waveshare 2.16" AMOLED, 480×480, CO5300 driver over QSPI, CST9220 touch, ES8311 codec +
 ES7210 ADC with two mics and a speaker, QMI8658 IMU, PCF85063 RTC, AXP2101 PMIC, microSD, three

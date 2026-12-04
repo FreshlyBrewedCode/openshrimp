@@ -43,8 +43,9 @@ main checkout. Never copy anything from it into the repo.
 - Features follow the `playbook` skill: brainstorm, an epic with subtasks, a stack of PRs
   (`gh-stack` skill). Planning lives on GitHub issues, using the `issue-tracker` skill's
   conventions (tracker / epic / task / spike / bug, iterations as milestones).
-- The gate: `bun run check` must pass before every commit and in CI (it doesn't exist yet; the
-  tooling task creates it and updates this line).
+- The gate: `nix develop -c bun run check` (format check, lint, typecheck and tests for TypeScript
+  and Rust; see [docs/agents/dev-shell.md](docs/agents/dev-shell.md)) must pass before every
+  commit and in CI.
 - Visual changes: render them, look at the screenshots yourself, and put them in the PR.
 - Spikes never merge: they live on `spike/<n>-<topic>` and end with a verdict on the issue.
 

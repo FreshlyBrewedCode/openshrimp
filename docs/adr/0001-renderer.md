@@ -10,6 +10,7 @@ ESP32-S3 (8 MB PSRAM). The browser must preview widgets faithfully, and the desi
 still evolving.
 
 Options considered:
+
 - **LVGL (C):** proven on ESP32, fonts, animation, drivers; also compiles to WebAssembly. But it
   brings a large widget set and a flex/grid layout we would fight; our collapse model is ours
   either way; its Rust bindings are immature, so the core would be C or a hand-made bridge.
@@ -27,8 +28,8 @@ Options considered:
   frames on the S3. Same code on both.
 - The core compiles to WebAssembly and draws into a canvas in the browser: the device's exact
   pixels.
-- Alongside it, a **React design lab** is the *design reference* where the design language and
-  motion evolve fast. Rust is the *device truth*. One shared tokens file and shared scenario
+- Alongside it, a **React design lab** is the _design reference_ where the design language and
+  motion evolve fast. Rust is the _device truth_. One shared tokens file and shared scenario
   files keep them in step; later a check compares screenshots of both.
 - React comes first (fastest to useful output); the Rust core starts alongside it.
 

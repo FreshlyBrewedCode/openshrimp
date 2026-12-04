@@ -47,6 +47,13 @@ impl<'d> Pmic<'d> {
                 self.write(reg, (v & 0xe0) | 28)?;
             }
         }
+        // ALDO1..4 feed the panel, touch and the rest of the board: make sure they are on (the
+        // demo relies on the power-on default; the panel's own ALDO3 is pulsed below).
+        let on = self.read(REG_LDO_ONOFF0)?;
+        if on & 0x0f != 0x0f {
+            log::warn!("pmic: LDO on/off 0x{on:02x}, turning ALDO1..4 on");
+            self.write(REG_LDO_ONOFF0, on | 0x0f)?;
+        }
         log::info!("pmic: LDO on/off 0x{:02x}", self.read(REG_LDO_ONOFF0)?);
         Ok(())
     }

@@ -24,7 +24,14 @@ debug = true
 esp-idf-svc = "=0.54.2"
 log = "0.4"
 anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [build-dependencies]
 embuild = "0.33"
 fontdue = "0.9"
+
+# esp-idf-svc's WebSocket client wraps this component (not part of ESP-IDF 5.x itself); the
+# component manager fetches it from the Espressif registry at build time.
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/esp_websocket_client", version = "^1.4" }

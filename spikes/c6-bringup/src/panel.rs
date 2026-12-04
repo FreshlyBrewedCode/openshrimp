@@ -9,7 +9,10 @@ use esp_idf_svc::sys::{self, esp, EspError};
 pub const W: i32 = 480;
 pub const H: i32 = 480;
 
-const PIN_CS: i32 = 5;
+/// CS is GPIO 15. Waveshare's ESP-IDF demo has a stale `BSP_LCD_CS (GPIO_NUM_5)` define in
+/// user_config.h, but its DisplayPort constructor defaults to cs = 15 (and touch INT = 5), as do the
+/// Arduino demos and XiaoZhi's board config. Phase 1 used 5: the panel never saw a command.
+const PIN_CS: i32 = 15;
 const PIN_CLK: i32 = 0;
 const PIN_D: [i32; 4] = [1, 2, 3, 4];
 
@@ -26,6 +29,7 @@ unsafe extern "C" fn on_color_done(
 
 /// Init sequence from Waveshare's ESP-IDF demo for this board: (cmd, params, delay ms after).
 const INIT: &[(u8, &[u8], u32)] = &[
+    (0x01, &[], 200),      // software reset (the panel has no reset GPIO)
     (0x11, &[], 600),      // sleep out
     (0xFE, &[0x20], 0),    // vendor page 0x20
     (0x19, &[0x10], 0),

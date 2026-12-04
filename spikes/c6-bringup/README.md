@@ -1,35 +1,68 @@
-# Spike #9: ESP32-C6 bring-up in Rust (phase 1)
+# Spike #9: ESP32-C6 bring-up in Rust
 
-Never merges. Rust std on ESP-IDF v5.5.2 via `esp-idf-svc` 0.54.2, our own band renderer
-(`src/render.rs`, no LVGL), CO5300 AMOLED over QSPI through ESP-IDF's `esp_lcd` SPI IO, AXP2101
-PMIC over I2C. How to build and flash: [docs/agents/firmware.md](../../docs/agents/firmware.md).
+Never merges (tag `spike/9` before the branch goes). Rust std on ESP-IDF v5.5.2 via
+`esp-idf-svc` 0.54.2, our own band renderer (`src/render.rs`, no LVGL), CO5300 AMOLED over QSPI
+through ESP-IDF's `esp_lcd` SPI IO, AXP2101 PMIC over I2C, Wi-Fi station and a WebSocket client
+(`esp_websocket_client` component through `esp-idf-svc`). How to build and flash:
+[docs/agents/firmware.md](../../docs/agents/firmware.md). The proposed verdict: [VERDICT.md](VERDICT.md).
 
 ## What it does
 
-1. PMIC: checks the AXP2101 (chip id 0x4A), sets DCDC1/ALDO1–4 to 3.3 V if needed and
-   power-cycles ALDO3 (the panel has no reset line), as in Waveshare's ESP-IDF demo.
-2. Panel: QSPI on SPI2 (CS 5, CLK 0, D0–D3 1–4), 40 MHz, the demo's init sequence, RGB565.
-3. Clears to black, benchmarks (lines starting with `NUM|` in the log), starts Wi-Fi in station
-   mode and scans (no credentials yet), then animates: the progress bar advances at ~30 fps and
-   the call counter ticks once a second.
+1. PMIC: checks the AXP2101 (chip id 0x4A), sets DCDC1/ALDO1–4 to 3.3 V and switches ALDO1–4 on
+   if needed, then power-cycles ALDO3 (the panel has no reset line), as in Waveshare's demo.
+2. Panel: QSPI on SPI2 (**CS 15**, CLK 0, D0–D3 1–4), 40 MHz, software reset, then the demo's
+   init sequence, RGB565.
+3. Boot test pattern: full-screen white (2 s), full-screen orange (2 s), black.
+4. Benchmarks (log lines starting with `NUM|`), then Wi-Fi: start, scan, connect if credentials
+   were baked in, then a WebSocket client to `OPENSHRIMP_WS_URL` (sends `hello`, shows the
+   `detail` text it receives, answers each message with a `drawn` event).
+5. Animates: the progress bar advances at ~30 fps; the detail line counts calls once a second
+   until the first server message, then shows the last received text.
 
-The screen (2× design units, 60 px padding): dim `fix-auth` label (Space Grotesk Medium 32 px),
-warm-white `Working` (SemiBold 88 px), a 360×8 progress bar (track #2A2826, warm-white fill), a
-dim `npm test · N calls` line, and an orange (#FF6A3D) rounded strip near the bottom with `docs`
-on the left and `asks` on the right in black.
+Build-time env (kept out of the repo, never logged): `OPENSHRIMP_WIFI_SSID`,
+`OPENSHRIMP_WIFI_PASS`, `OPENSHRIMP_WS_URL` (e.g. `ws://<lan address>:7979/`). The test server
+is [`ws-test-server.ts`](ws-test-server.ts) (Bun, one file).
+
+The screen (2× design units, 60 px padding) on black: dim `fix-auth` label (Space Grotesk
+Medium 32 px), warm-white `Working` (SemiBold 88 px), a 360×8 progress bar (track #2A2826,
+warm-white fill), a dim detail line (`npm test · N calls`, or the received text), a warm-white
+(#F4EFE8) rounded strip with black `notice` / `reply`, and an orange (#FF6A3D) rounded strip with
+black `docs` / `asks`.
+
+## The dark screen in phase 1 (root cause)
+
+Phase 1 drove the panel's chip select on **GPIO 5**, copied from `BSP_LCD_CS` in the
+`user_config.h` of Waveshare's ESP-IDF LVGL demo. That define is stale: the demo's
+`DisplayPort` constructor is called without pin arguments and defaults to **cs = 15** (touch
+INT = 5), and the Arduino demos, Waveshare's XiaoZhi board config and a community Rust firmware
+all use 15. With CS on the touch interrupt pin the panel never saw a command, so it stayed dark
+while every SPI call "succeeded" (the controller clocks data out whether or not anyone listens)
+and the timings looked plausible. Moving CS to 15 lit the panel on the first try; the user saw
+the picture (orientation right, text crisp). Also added, as belt and braces: ALDO1–4 forced on
+and a software reset (0x01) before sleep-out.
+
+Lesson: a clean log and sane timings prove nothing about a write-only display. The boot test
+pattern (white, orange) is there so a glance at the board confirms the link.
+
+Panel register reads (0x0A, 0x0C, 0xDA–DC) still return 0xFF with CS right, in 3- and 4-wire
+mode at 5 MHz. The CO5300's QSPI read framing differs from what `esp_lcd` sends (the vendor
+drivers never read); not pursued.
 
 ## Numbers (40 MHz QSPI, 160 MHz CPU, release build, opt-level 3 + LTO)
+
+Re-measured with CS on the right pin and the extra white strip in the picture (render is ~2 ms
+more per full frame than phase 1's 7.3 ms; the wire times did not change).
 
 Full-screen redraw (480×480), by band height. Serial = render a band, push it, wait. Pipelined =
 two band buffers, render band n+1 while band n is on the wire.
 
 | Band | 2 buffers | Render (all bands) | Transfer | Serial total | Pipelined total | fps |
 |---|---|---|---|---|---|---|
-| 8 | 15 KB | 8.0 ms | 29.9 ms | 38.0 ms | 29.9 ms | 33 |
-| 16 | 30 KB | 7.5 ms | 26.5 ms | 34.1 ms | 26.6 ms | 37 |
-| 32 | 60 KB | 7.4 ms | 24.9 ms | 32.3 ms | 24.9 ms | 40 |
-| 48 | 90 KB | 7.3 ms | 24.5 ms | 31.8 ms | 24.6 ms | 40 |
-| 60 | 113 KB | 7.3 ms | 24.2 ms | 31.6 ms | 24.3 ms | 41 |
+| 8 | 15 KB | 10.2 ms | 29.8 ms | 40.1 ms | 30.0 ms | 33 |
+| 16 | 30 KB | 9.7 ms | 26.4 ms | 36.2 ms | 26.5 ms | 37 |
+| 32 | 60 KB | 9.4 ms | 24.8 ms | 34.2 ms | 24.8 ms | 40 |
+| 48 | 90 KB | 9.4 ms | 24.4 ms | 33.8 ms | 24.5 ms | 40 |
+| 60 | 113 KB | 9.3 ms | 24.1 ms | 33.5 ms | 24.3 ms | 41 |
 
 Theoretical wire time for a full frame at 40 MHz × 4 lines: 23.0 ms.
 
@@ -37,38 +70,70 @@ Partial updates (60-line bands):
 
 | Region | Size | Render | Transfer | Serial | Pipelined |
 |---|---|---|---|---|---|
-| 80-unit pane, full width | 480×160 | 2.8 ms | 8.1 ms | 10.9 ms | 9.0 ms |
-| Strip (40 units) | 360×80 | 2.6 ms | 3.1 ms | 5.7 ms | 5.0 ms |
+| 80-unit pane, full width | 480×160 | 3.5 ms | 8.1 ms | 11.6 ms | 9.7 ms |
+| Strip (40 units) | 360×80 | 2.6 ms | 3.1 ms | 5.8 ms | 5.0 ms |
 | Detail text line | 360×44 | 0.8 ms | 1.7 ms | 2.5 ms | 2.5 ms |
-| Progress bar | 360×8 | 0.2 ms | 0.4 ms | 0.6 ms | 0.6 ms |
+| Progress bar | 360×8 | 0.3 ms | 0.4 ms | 0.7 ms | 0.7 ms |
 
-Small animated regions, as fast as possible: bar 1510 fps, text line 386 fps. Steady state
-(bar every frame at ~30 fps plus the counter): 0.75 ms busy per frame.
+Small animated regions, as fast as possible: bar 1442 fps, text line 386 fps.
 
-At 80 MHz QSPI (timing only, picture not verified): full frame 13.7 ms pipelined (73 fps),
-80-unit pane 5.5 ms.
+80 MHz QSPI: phase 1 measured a 13.7 ms full frame (73 fps), but with CS on the wrong pin, so
+it says nothing about whether the panel takes 80 MHz. Not re-checked (needs eyes on the
+screen); the board stays on 40 MHz.
 
 Memory and size:
 
 | | Free heap | Min free | Largest DMA block |
 |---|---|---|---|
-| Boot | 346,752 | 346,356 | 319,488 |
-| + two 60-line band buffers (115 KB) | 223,320 | 223,128 | 204,800 |
-| + Wi-Fi started (STA) | 176,284 | 175,928 | 159,744 |
-| + after a scan, animating | 175,472 | 172,840 | 159,744 |
+| Boot | 345,232 | 344,836 | 319,488 |
+| + two 60-line band buffers (115 KB) | 221,668 | 221,476 | 204,800 |
+| + Wi-Fi started (STA) | 174,568 | 174,212 | 159,744 |
+| + after scans | 174,524 | 171,392 | 155,648 |
+| + WebSocket client running (not connected), animating | 158,176 | 156,476 | n/a |
 
-App image 1,440,048 bytes (Wi-Fi included); fonts are 259 KB of it (8-bit alpha, 96 glyphs:
-32 px = 32 KB, 88 px = 227 KB). Panel init sequence: 0.7 s (mostly the demo's 600 ms after
-sleep-out).
+App image 1.65 MB with Wi-Fi, the WebSocket client (esp-tls, transport) and serde_json (phase 1 without them: 1.44 MB); fonts are 259 KB of it (8-bit alpha, 96
+glyphs: 32 px = 32 KB, 88 px = 227 KB). Panel init: 0.9 s (200 ms after the reset, 600 ms after
+sleep-out, as in the demo).
 
-## Findings so far
+Frame pacing (target 33.3 ms) while Wi-Fi retries its connect every 5 s and the WebSocket
+client retries every 1 s, per 10 s window: interval p50 34.0 ms, p95 35.0 ms, p99 42.4 ms, max
+42.4–48.6 ms; 9–10 of ~293 frames more than 5 ms late (~3 %); render busy 0.8 ms average,
+3.8 ms max. The C6 has one core: Wi-Fi/lwIP tasks preempt the render loop, so late frames are
+scheduling delay, not render cost. With the link up and messages flowing: see below.
+
+## Wi-Fi and WebSocket
+
+- Station start 0.1 s, a scan 2.5 s; 10–20 networks seen.
+- **Not connected yet.** The network in the provided credentials is not visible to the board:
+  neither the full scan nor a targeted active scan for its SSID (all channels, hidden included)
+  finds it. The C6 radio is 2.4 GHz only, so the likely cause is a 5 GHz-only network.
+- **This machine's firewall** accepts only inbound TCP 22 from the LAN, so the board can't reach
+  a test server here even once Wi-Fi works (the server listened on the LAN address; system
+  configuration was not changed).
+- The client side is in place and builds: `esp-idf-svc`'s `EspWebSocketClient` over the
+  `espressif/esp_websocket_client` component (fetched by the component manager, see
+  `components_esp32c6.lock`), auto-reconnect every 1 s, events handed to the render loop over a
+  channel, which redraws only the detail line (2.5 ms) and logs receive-to-drawn time.
+
+## Findings
 
 - `esp-idf-svc` 0.54.2 / `esp-idf-hal` 0.48 / `esp-idf-sys` 0.39 (released Nov 2026) build and run
-  against ESP-IDF v5.5.2; `esp-idf-sys` also claims basic ESP-IDF 6.0 support. The raw bindings
-  cover `esp_lcd`, so no C component was needed for the panel.
-- Transfer dominates: rendering a full frame costs ~7 ms, the wire ~24 ms. Pipelining hides the
+  against ESP-IDF v5.5.2. The raw bindings cover `esp_lcd`, so no C component was needed for the
+  panel; the WebSocket client is one `extra_components` entry in `Cargo.toml`.
+- Changing `package.metadata.esp-idf-sys` in `Cargo.toml` does not rerun esp-idf-sys's build:
+  `cargo clean -p esp-idf-sys --release` first (the rebuild takes about a minute when warm).
+- Transfer dominates: rendering a full frame costs ~9 ms, the wire ~24 ms. Pipelining hides the
   render almost completely. Band height barely matters beyond 32 lines.
-- Panel register reads (0x0A power mode, 0xDA–DC IDs) return 0xFF on D1 and nothing useful on D0
-  (3-wire), at 40 and 5 MHz. So the panel's state can't be read back; a photo is the check.
+- **Black text on orange looks maroon on the photo.** The renderer is right: fully covered pixels
+  are exactly #000000 and the RGB565 blend is exact per channel (checked on the host: black over
+  #FF6A3D at alpha 0/50/100 % gives the orange, (15,13,3) and (0,0,0)). But at 32 px, Space
+  Grotesk Medium strokes are 3–4 px wide and only ~45 % of a glyph's ink pixels are fully
+  covered; the rest are anti-aliased edges, which over orange are dark orange-browns (50 % ≈
+  RGB 123/52/24). Together with the bright AMOLED orange around thin strokes (halation, on the
+  panel and in the camera) the text reads as tinted. The white strip with black text is on
+  screen to compare (its edges are neutral greys). If it still bothers on the S3, options are
+  stem darkening for dark-on-light text (a coverage curve) or a heavier weight on strips.
 - fontdue only reads the legacy `kern` table; Space Grotesk kerns via GPOS, so no kerning was
   baked. The real baker needs a GPOS-aware tool (e.g. a shaper at bake time).
+- `flash.sh` redacts MAC addresses, IPv4 addresses and the SSID in the saved log (it used to drop
+  whole lines with a MAC, which also dropped the Wi-Fi state lines that carry the AP's BSSID).

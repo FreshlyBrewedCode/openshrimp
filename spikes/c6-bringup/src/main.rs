@@ -12,8 +12,11 @@ use esp_idf_svc::{
     hal::{delay::FreeRtos, i2c, peripherals::Peripherals, units::Hertz},
     nvs::EspDefaultNvsPartition,
     sys,
+    io::EspIOError,
     wifi::{BlockingWifi, ClientConfiguration, Configuration, EspWifi},
+    ws::client::{EspWebSocketClient, EspWebSocketClientConfig, FrameType, WebSocketEvent, WebSocketEventType},
 };
+use std::{sync::mpsc, time::Duration};
 use panel::{Panel, H, W};
 use render::{heapless_str::Str, rgb, Band, Cmd, Rect};
 
@@ -47,6 +50,7 @@ const MAX_BAND: i32 = 60;
 const PAD: i32 = 60;
 const BAR: Rect = Rect::new(PAD, 184, W - 2 * PAD, 8);
 const DETAIL: Rect = Rect::new(PAD, 200, W - 2 * PAD, 44);
+const NOTICE: Rect = Rect::new(PAD, 262, W - 2 * PAD, 56);
 const PANE: Rect = Rect::new(PAD, 336, W - 2 * PAD, 80);
 const PANE_80U: Rect = Rect::new(0, 300, W, 160);
 const FULL: Rect = Rect::new(0, 0, W, H);
@@ -71,20 +75,28 @@ fn log_heap(tag: &str) {
 }
 
 /// The widget-like screen: label, value, progress bar, a detail counter and an orange strip.
-fn scene(progress_permille: i32, calls: u32) -> Vec<Cmd> {
+fn scene(progress_permille: i32, detail: &str) -> Vec<Cmd> {
     let f32_ = &font::MEDIUM_32;
     let f88 = &font::SEMIBOLD_88;
     let fill_w = (BAR.w * progress_permille / 1000).max(BAR.h);
-    let mut s = String::new();
-    use std::fmt::Write;
-    let _ = write!(s, "npm test \u{00B7} {calls} calls");
     let pane_text_y = PANE.y + PANE.h / 2 + 11;
     vec![
         Cmd::Text { x: PAD, y: 84, font: f32_, color: DIM, text: Str::new("fix-auth") },
         Cmd::Text { x: PAD - 3, y: 160, font: f88, color: INK, text: Str::new("Working") },
         Cmd::RoundRect { rect: BAR, r: BAR.h / 2, color: TRACK },
         Cmd::RoundRect { rect: Rect::new(BAR.x, BAR.y, fill_w, BAR.h), r: BAR.h / 2, color: INK },
-        Cmd::Text { x: PAD, y: 232, font: f32_, color: DIM, text: Str::new(&s) },
+        Cmd::Text { x: PAD, y: 232, font: f32_, color: DIM, text: Str::new(detail) },
+        // Warm-white "notice" strip with black text: checks dark-on-light anti-aliasing next to the
+        // orange one (photo: black on orange looked maroon; the blend is exact, see VERDICT.md).
+        Cmd::RoundRect { rect: NOTICE, r: 20, color: INK },
+        Cmd::Text { x: NOTICE.x + 24, y: NOTICE.y + NOTICE.h / 2 + 11, font: f32_, color: BG, text: Str::new("notice") },
+        Cmd::Text {
+            x: NOTICE.x + NOTICE.w - 24 - f32_.width("reply"),
+            y: NOTICE.y + NOTICE.h / 2 + 11,
+            font: f32_,
+            color: BG,
+            text: Str::new("reply"),
+        },
         Cmd::RoundRect { rect: PANE, r: 24, color: ORANGE },
         Cmd::Text { x: PANE.x + 24, y: pane_text_y, font: f32_, color: BG, text: Str::new("docs") },
         Cmd::Text {
@@ -95,6 +107,32 @@ fn scene(progress_permille: i32, calls: u32) -> Vec<Cmd> {
             text: Str::new("asks"),
         },
     ]
+}
+
+/// The phase-1 detail line: a call counter.
+fn counter(calls: u32) -> String {
+    format!("npm test \u{00B7} {calls} calls")
+}
+
+/// Fits received text to the detail line: only baked glyphs (ASCII and the middle dot, anything else
+/// becomes '?'), at most 32 bytes (`Str`), and cut with "..." to the line's width.
+fn fit_detail(text: &str) -> String {
+    let f = &font::MEDIUM_32;
+    let mut out = String::new();
+    for c in text.chars() {
+        let c = if matches!(c, ' '..='~' | '\u{00B7}') { c } else { '?' };
+        let mut next = out.clone();
+        next.push(c);
+        if next.len() > 32 || f.width(&next) > DETAIL.w {
+            while !out.is_empty() && (out.len() + 3 > 32 || f.width(&out) + f.width("...") > DETAIL.w) {
+                out.pop();
+            }
+            out.push_str("...");
+            break;
+        }
+        out = next;
+    }
+    out
 }
 
 #[derive(Default, Clone, Copy)]
@@ -159,7 +197,7 @@ fn ms(us: i64) -> String {
 }
 
 fn bench(r: &mut Renderer) {
-    let list = scene(420, 14);
+    let list = scene(420, &counter(14));
     log::info!("NUM|qspi_clock_hz|{}", r.panel.pclk_hz);
     log::info!("NUM|full|band_h|band_buf_bytes_x2|serial_render_ms|serial_xfer_ms|serial_total_ms|pipelined_total_ms|pipelined_fps");
     for band_h in [8, 16, 32, 48, 60] {
@@ -186,7 +224,7 @@ fn bench(r: &mut Renderer) {
         let t0 = now_us();
         let mut frames = 0i64;
         while now_us() - t0 < 2_000_000 {
-            let l = scene((frames as i32 * 7) % 1000, frames as u32);
+            let l = scene((frames as i32 * 7) % 1000, &counter(frames as u32));
             r.region(&l, area, MAX_BAND, true);
             frames += 1;
         }
@@ -247,14 +285,21 @@ fn main() -> anyhow::Result<()> {
 
     let t = r.region(&[], FULL, MAX_BAND, true);
     log::info!("NUM|clear_black_ms|{}", ms(t.total));
+    // Test pattern for eyes on the board (full brightness): 2 s white, 2 s orange, then black.
+    for (name, color) in [("white", rgb(0xFFFFFF)), ("orange", ORANGE)] {
+        log::info!("testpattern: full screen {name}");
+        r.region(&[Cmd::RoundRect { rect: FULL, r: 0, color }], FULL, MAX_BAND, true);
+        FreeRtos::delay_ms(2000);
+    }
+    r.region(&[], FULL, MAX_BAND, true);
     FreeRtos::delay_ms(300);
 
     bench(&mut r);
     log_heap("after_bench");
 
-    // Wi-Fi: phase 2 connects with credentials baked from the environment at build time
-    // (OPENSHRIMP_WIFI_SSID / OPENSHRIMP_WIFI_PASS, kept out of the repo). Without them we only
-    // start the station and scan, to see the heap with the radio up.
+    // Wi-Fi and the test server: credentials and the server URL are baked from the environment at
+    // build time (OPENSHRIMP_WIFI_SSID / OPENSHRIMP_WIFI_PASS / OPENSHRIMP_WS_URL), kept out of the
+    // repo and never logged. Without them we only start the station and scan.
     let mut wifi = BlockingWifi::wrap(EspWifi::new(p.modem, sysloop.clone(), Some(nvs))?, sysloop)?;
     let mut cc = ClientConfiguration::default();
     if let (Some(ssid), Some(pass)) = (option_env!("OPENSHRIMP_WIFI_SSID"), option_env!("OPENSHRIMP_WIFI_PASS")) {
@@ -269,7 +314,37 @@ fn main() -> anyhow::Result<()> {
     log_heap("wifi_started");
     let t = now_us();
     match wifi.scan() {
-        Ok(aps) => log::info!("NUM|wifi_scan|aps={}|ms={}", aps.len(), (now_us() - t) / 1000),
+        Ok(aps) => {
+            log::info!("NUM|wifi_scan|aps={}|ms={}", aps.len(), (now_us() - t) / 1000);
+            // Never log the SSID itself: only whether ours is visible and how.
+            let ours = option_env!("OPENSHRIMP_WIFI_SSID").unwrap_or("");
+            match aps.iter().find(|a| a.ssid.as_str() == ours) {
+                Some(a) => log::info!(
+                    "wifi: configured network visible: channel {} rssi {} auth {:?}",
+                    a.channel, a.signal_strength, a.auth_method
+                ),
+                None if has_creds => log::warn!("wifi: configured network NOT in the scan (2.4 GHz only on the C6)"),
+                None => {}
+            }
+            if has_creds {
+                // Targeted active scan for our SSID (all channels, hidden too).
+                let sc = esp_idf_svc::wifi::config::ScanConfig {
+                    ssid: ours.try_into().ok(),
+                    show_hidden: true,
+                    ..Default::default()
+                };
+                let found = wifi.wifi_mut().start_scan(&sc, true).and_then(|_| wifi.wifi_mut().get_scan_result());
+                match found {
+                    Ok(v) => {
+                        log::info!("wifi: targeted scan: {} BSS with our SSID", v.len());
+                        for a in &v {
+                            log::info!("wifi:   channel {} rssi {} auth {:?}", a.channel, a.signal_strength, a.auth_method);
+                        }
+                    }
+                    Err(e) => log::warn!("wifi: targeted scan failed: {e}"),
+                }
+            }
+        }
         Err(e) => log::warn!("wifi scan failed: {e}"),
     }
     log_heap("wifi_after_scan");
@@ -282,38 +357,217 @@ fn main() -> anyhow::Result<()> {
         log_heap("wifi_connected");
     }
 
-    // Steady state: the bar advances every frame (~30 fps target), the call counter once a second.
-    let full = scene(0, 0);
+    // WebSocket client (esp-idf-svc over the esp_websocket_client component). Its callback runs on
+    // the client's own task; events reach the render loop over a channel, stamped on arrival.
+    let (tx, rx) = mpsc::channel::<WsEvent>();
+    let ws_url = option_env!("OPENSHRIMP_WS_URL").filter(|_| has_creds);
+    let mut ws = None;
+    if let Some(url) = ws_url {
+        let cfg = EspWebSocketClientConfig {
+            reconnect_timeout_ms: Duration::from_millis(WS_RECONNECT_MS),
+            network_timeout_ms: Duration::from_secs(5),
+            ..Default::default()
+        };
+        let mut partial = Vec::new();
+        let cb = move |ev: &Result<WebSocketEvent, EspIOError>| {
+            let t = now_us();
+            match ev.as_ref().map(|e| &e.event_type) {
+                Ok(WebSocketEventType::Connected) => drop(tx.send(WsEvent::Connected(t))),
+                Ok(WebSocketEventType::Disconnected) | Ok(WebSocketEventType::Closed) => {
+                    drop(tx.send(WsEvent::Disconnected(t)))
+                }
+                Ok(WebSocketEventType::Text(m)) => {
+                    if m.is_first() {
+                        partial.clear();
+                    }
+                    partial.extend_from_slice(m.data());
+                    if m.is_last() {
+                        let s = String::from_utf8_lossy(&partial).into_owned();
+                        drop(tx.send(WsEvent::Text(t, s)));
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => log::warn!("ws: error event {e}"),
+            }
+        };
+        match EspWebSocketClient::new(url, &cfg, Duration::from_secs(5), cb) {
+            Ok(c) => ws = Some(c),
+            Err(e) => log::warn!("ws: client start failed: {e}"),
+        }
+    } else {
+        log::info!("ws: no OPENSHRIMP_WS_URL (or no Wi-Fi credentials) baked in, skipping");
+    }
+
+    // Steady state: the bar advances every frame (~30 fps target). The detail line shows the call
+    // counter until the first message from the server, then the last received `detail` text.
+    let mut detail: Option<String> = None;
+    let mut calls = 14u32;
+    let full = scene(0, &counter(calls));
     r.region(&full, FULL, MAX_BAND, true);
-    let (mut progress, mut calls) = (0i32, 14u32);
-    let (mut frames, mut busy_us) = (0i64, 0i64);
+    let mut progress = 0i32;
+    let mut stats = FrameStats::default();
     let mut t_count = now_us();
     let mut t_log = now_us();
+    let mut t_wifi_check = now_us();
+    let mut t_disconnected: Option<i64> = None;
+    let mut ws_state = "down";
+    let mut next_frame = now_us();
+    let mut last_frame_start = now_us();
     loop {
+        // Wait for the next frame, but wake at once for a message from the server.
+        let wait = (next_frame - now_us()).max(0) as u64;
+        let mut events = Vec::new();
+        if let Ok(e) = rx.recv_timeout(Duration::from_micros(wait)) {
+            events.push(e);
+            while let Ok(e) = rx.try_recv() {
+                events.push(e);
+            }
+        }
+        for e in events {
+            match e {
+                WsEvent::Connected(t) => {
+                    ws_state = "open";
+                    match t_disconnected.take() {
+                        Some(td) => log::info!("NUM|ws_reconnect_ms|{}", (t - td) / 1000),
+                        None => log::info!("ws: connected"),
+                    }
+                    log_heap("ws_open");
+                    if let Some(c) = ws.as_mut() {
+                        if let Err(e) = c.send(FrameType::Text(false), HELLO.as_bytes()) {
+                            log::warn!("ws: hello send failed: {e}");
+                        }
+                    }
+                }
+                WsEvent::Disconnected(t) => {
+                    if ws_state == "open" {
+                        log::info!("ws: disconnected, client reconnects every {WS_RECONNECT_MS} ms");
+                        t_disconnected = Some(t);
+                    }
+                    ws_state = "down";
+                }
+                WsEvent::Text(t_rx, text) => {
+                    let msg: Incoming = match serde_json::from_str(&text) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            log::warn!("ws: bad message ({e})");
+                            continue;
+                        }
+                    };
+                    let Some(d) = msg.detail else { continue };
+                    let fitted = fit_detail(&d);
+                    let t_parsed = now_us();
+                    let list = scene(progress.min(1000), &fitted);
+                    let timing = r.region(&list, DETAIL, MAX_BAND, true);
+                    let t_drawn = now_us();
+                    detail = Some(fitted);
+                    log::info!(
+                        "NUM|ws_msg|seq={}|rx_to_drawn_us={}|queue_and_parse_us={}|redraw_us={}",
+                        msg.seq.unwrap_or(0),
+                        t_drawn - t_rx,
+                        t_parsed - t_rx,
+                        timing.total
+                    );
+                    if let (Some(c), Some(seq)) = (ws.as_mut(), msg.seq) {
+                        let ack = format!(
+                            "{{\"type\":\"event\",\"kind\":\"drawn\",\"seq\":{seq},\"rx_to_drawn_us\":{}}}",
+                            t_drawn - t_rx
+                        );
+                        let _ = c.send(FrameType::Text(false), ack.as_bytes());
+                    }
+                }
+            }
+        }
+        if now_us() < next_frame {
+            continue;
+        }
+
         let t0 = now_us();
+        stats.interval(t0 - last_frame_start);
+        last_frame_start = t0;
+        next_frame = t0 + FRAME_US;
         progress = (progress + 4) % 1004;
-        let mut list = scene(progress.min(1000), calls);
-        r.region(&list, BAR, MAX_BAND, true);
-        if now_us() - t_count >= 1_000_000 {
+        let text = detail.clone().unwrap_or_else(|| counter(calls));
+        r.region(&scene(progress.min(1000), &text), BAR, MAX_BAND, true);
+        if detail.is_none() && now_us() - t_count >= 1_000_000 {
             t_count = now_us();
             calls += 1;
-            list = scene(progress.min(1000), calls);
-            r.region(&list, DETAIL, MAX_BAND, true);
+            r.region(&scene(progress.min(1000), &counter(calls)), DETAIL, MAX_BAND, true);
         }
-        frames += 1;
-        busy_us += now_us() - t0;
+        stats.busy(now_us() - t0);
+
+        if has_creds && now_us() - t_wifi_check >= 5_000_000 {
+            t_wifi_check = now_us();
+            if !wifi.is_connected().unwrap_or(false) {
+                log::warn!("wifi: link down, reconnecting");
+                let _ = wifi.wifi_mut().connect();
+            }
+        }
         if now_us() - t_log >= 10_000_000 {
             let (free, min, _) = heap();
             log::info!(
-                "NUM|steady|frames={frames}|avg_frame_busy_us={}|free={free}|min_free={min}|wifi={}",
-                busy_us / frames.max(1),
-                if has_creds { "connected" } else { "started" }
+                "NUM|steady|{}|free={free}|min_free={min}|wifi={}|ws={ws_state}",
+                stats.summary(),
+                if !has_creds { "started" } else if wifi.is_connected().unwrap_or(false) { "connected" } else { "down" },
             );
             t_log = now_us();
-            frames = 0;
-            busy_us = 0;
+            stats = FrameStats::default();
         }
-        let spent = ((now_us() - t0) / 1000) as u32;
-        FreeRtos::delay_ms(33u32.saturating_sub(spent).max(1));
+    }
+}
+
+const FRAME_US: i64 = 33_333;
+const WS_RECONNECT_MS: u64 = 1000;
+
+/// `hello`, shaped like the planned device protocol (docs/architecture.md): a placeholder device
+/// id, the form-factor profile, catalog version and what this firmware can do (nothing yet).
+const HELLO: &str = r#"{"type":"hello","device":"spike-0000","profile":"square-240","catalog":"0","firmware":"spike-9","capabilities":{"touch":false,"audio":false,"buttons":false}}"#;
+
+enum WsEvent {
+    Connected(i64),
+    Disconnected(i64),
+    Text(i64, String),
+}
+
+/// What the spike understands from the server: `{"detail": "...", "seq": n}`.
+#[derive(serde::Deserialize)]
+struct Incoming {
+    detail: Option<String>,
+    seq: Option<u32>,
+}
+
+/// Frame interval (start to start, target 33.3 ms) and busy time per frame, over a log period.
+#[derive(Default)]
+struct FrameStats {
+    intervals: Vec<i64>,
+    busy_sum: i64,
+    busy_max: i64,
+}
+
+impl FrameStats {
+    fn interval(&mut self, us: i64) {
+        self.intervals.push(us);
+    }
+    fn busy(&mut self, us: i64) {
+        self.busy_sum += us;
+        self.busy_max = self.busy_max.max(us);
+    }
+    fn summary(&mut self) -> String {
+        let v = &mut self.intervals;
+        if v.is_empty() {
+            return "frames=0".into();
+        }
+        v.sort_unstable();
+        let pct = |p: usize| v[(v.len() - 1) * p / 100];
+        let late = v.iter().filter(|&&x| x > FRAME_US + 5_000).count();
+        format!(
+            "frames={}|interval_us_p50={}|p95={}|p99={}|max={}|late_over_38ms={late}|busy_avg_us={}|busy_max_us={}",
+            v.len(),
+            pct(50),
+            pct(95),
+            pct(99),
+            v[v.len() - 1],
+            self.busy_sum / v.len() as i64,
+            self.busy_max
+        )
     }
 }

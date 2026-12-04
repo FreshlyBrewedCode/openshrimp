@@ -138,6 +138,8 @@ dependencies = [
  "esp-idf-svc",
  "fontdue",
  "log",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

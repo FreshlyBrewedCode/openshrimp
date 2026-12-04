@@ -16,7 +16,9 @@
     "lint": "oxlint --no-error-on-unmatched-pattern . && cargo clippy --workspace --all-targets -- -D warnings",
     "typecheck": "bunx tsc --noEmit -p . && bun scripts/typecheck.ts",
     "test": "bun test --pass-with-no-tests packages && cargo test --workspace",
-    "check": "bun run format:check && bun run lint && bun run typecheck && bun run test"
+    "check": "bun run format:check && bun run lint && bun run typecheck && bun run test",
+    "lab": "bun run --cwd packages/lab dev",
+    "lab:shots": "packages/lab/scripts/shots.sh"
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",

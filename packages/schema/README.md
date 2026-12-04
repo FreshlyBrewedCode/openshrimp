@@ -8,7 +8,11 @@ Rust core. Apache-2.0 ([LICENSE](LICENSE)), so integrations and other firmware c
 Plain JSON, no comments, no TypeScript-only constructs:
 
 - [`tokens.json`](tokens.json): colours, surfaces, status → surface, and per form-factor profile
-  (`square-240`) the canvas, pane sizes, stack limits, type scale, drop table and element metrics.
+  (`square-240`) the canvas, pane sizes, stack limits, type scale (sizes, weight, tracking, line
+  height), narrow-pane sizes, drop table and element metrics (sizes, gaps, paddings).
+- [`glyphs.json`](glyphs.json): the shapes lifted from the boards (shrimp and its eyes per
+  state, result disc and marks, handoff glyph, phone mark) as arcs, circles, rects and SVG
+  paths, each painted with a colour role the renderer maps to the surface.
 - [`scenarios/*.json`](scenarios/): widgets plus a timeline both renderers play.
 - [`generated/`](generated/): JSON Schemas for widgets, scenarios and tokens, and the LLM prompt
   (`prompt.md`). Generated from the Zod schemas by `bun run generate`; a test fails when they are
@@ -26,6 +30,7 @@ Everything is exported from `@openshrimp/schema`:
 - `resolveWidget`: a widget with bindings and time values resolved at a moment (for the lab).
 - `validateScenario`, `applyStep`, `scenarios`: the scenario files, checked and playable.
 - `tokens`, `profile`, `bakedFontSizes`: `tokens.json`, typed.
+- `glyphs`, `GlyphsSchema`: `glyphs.json`, typed.
 - `WidgetSpecSchema`, `ScenarioSchema`, `TokensSchema`, `jsonSchemas`: the Zod schemas and the
   JSON Schemas generated from them.
 

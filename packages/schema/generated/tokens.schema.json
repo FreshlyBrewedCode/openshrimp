@@ -62,6 +62,9 @@
           },
           "accent": {
             "type": "string"
+          },
+          "muted": {
+            "type": "string"
           }
         },
         "required": [
@@ -70,7 +73,8 @@
           "dim",
           "fill",
           "track",
-          "accent"
+          "accent",
+          "muted"
         ],
         "additionalProperties": false
       },
@@ -257,6 +261,10 @@
                 "letterSpacing": {
                   "type": "number"
                 },
+                "lineHeight": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
                 "uppercase": {
                   "type": "boolean"
                 },
@@ -286,11 +294,48 @@
               "required": [
                 "weight",
                 "letterSpacing",
+                "lineHeight",
                 "uppercase",
                 "sizes"
               ],
               "additionalProperties": false
             }
+          },
+          "narrow": {
+            "type": "object",
+            "properties": {
+              "maxWidth": {
+                "type": "number"
+              },
+              "value": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "label": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "gap": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "maxWidth",
+              "value",
+              "label",
+              "gap"
+            ],
+            "additionalProperties": false
           },
           "drop": {
             "type": "object",
@@ -354,6 +399,12 @@
                     "additionalProperties": {
                       "type": "number"
                     }
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
                   }
                 ]
               }
@@ -367,6 +418,7 @@
           "panes",
           "stack",
           "type",
+          "narrow",
           "drop",
           "metrics"
         ],

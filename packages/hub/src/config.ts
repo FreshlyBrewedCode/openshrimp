@@ -30,3 +30,34 @@ export function resolvePort(
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`not a port: ${raw}`);
   return port;
 }
+
+/**
+ * Extra host names the hub answers to (`--allow-host`, repeatable, and `OPENSHRIMP_ALLOW_HOSTS`,
+ * comma-separated): an opt-in for a reverse proxy such as `tailscale serve`, which forwards to
+ * 127.0.0.1 but keeps the public name in `Host` and `Origin`. Names only (no scheme, port or
+ * path), exact match, no wildcards. The hub still binds 127.0.0.1.
+ */
+export function allowedHosts(
+  flags: string[] = [],
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  const raw = [...flags, ...(env.OPENSHRIMP_ALLOW_HOSTS ?? "").split(",")]
+    .map((h) => h.trim())
+    .filter(Boolean);
+  const out = new Set<string>();
+  for (const h of raw) {
+    if (
+      !/^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$/.test(
+        h,
+      )
+    )
+      throw new Error(
+        `not a host name: "${h}" (give the name only, e.g. device.example.ts.net: no scheme, port, path or wildcard)`,
+      );
+    out.add(h.toLowerCase());
+  }
+  return [...out];
+}
+
+/** Where the built design lab lives (`bun run lab:build`); `OPENSHRIMP_LAB_DIR` overrides. */
+export const DEFAULT_LAB_DIR = join(import.meta.dir, "..", "..", "lab", "dist");

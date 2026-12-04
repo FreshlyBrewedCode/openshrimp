@@ -16,8 +16,8 @@ How to run it, the HTTP and MCP surface and the security model: [docs/agents/hub
   (Steps → Bar, List → Detail, …), the shape check that decides patch or new `rev`.
 - `agents.ts`: agent reports (`PUT /api/agents/:id`) → the agent widget.
 - `mcp.ts`: the MCP tools `show`, `update`, `ask`, `dismiss` (stateless streamable HTTP).
-- `server.ts`: `Bun.serve` on 127.0.0.1: `/device`, `/mcp`, `/api/agents/:id`, `/health`; host,
-  origin and token checks.
+- `server.ts`: `Bun.serve` on 127.0.0.1: `/device`, `/mcp`, `/api/agents/:id`, `/health`, and the
+  built lab at `/` (`static.ts`); host, origin (plus the opt-in `--allow-host` names) and token checks.
 - `connect.ts`: `openshrimp connect|disconnect claude-code` (token, client file, MCP entry, plugin
   via the `claude` CLI).
 - `tokens.ts`, `config.ts`, `cli.ts`: tokens (hashed, in the config dir), paths, the CLI.

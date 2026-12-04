@@ -3,6 +3,7 @@ import { Agents } from "./agents.ts";
 import { HOST } from "./config.ts";
 import { Hub, systemClock, type Clock, type DeviceHandle, type Log } from "./hub.ts";
 import { handleMcp } from "./mcp.ts";
+import { hasLab, serveStatic } from "./static.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
 
 export const DEVICE_PATH = "/device";
@@ -13,6 +14,7 @@ export const AGENTS_PATH = "/api/agents/";
  * `openshrimp serve`: one HTTP server on 127.0.0.1.
  *
  *   GET  /health            liveness and counts, no auth (nothing secret in it)
+ *   GET  /, /assets/...     the built design lab (the simulator), when `labDir` holds a build
  *   WS   /device            the device protocol (the simulator, later a board on the LAN)
  *   POST /mcp               MCP, streamable HTTP, stateless; bearer token
  *   PUT  /api/agents/:id    agent status from harness hooks; bearer token
@@ -21,23 +23,27 @@ export const AGENTS_PATH = "/api/agents/";
  * Safe by default (principle 5): loopback only; every request must name a loopback host (no DNS
  * rebinding) and, if a browser sent it, come from a loopback origin (no drive-by pages). MCP and
  * the API need a token. The device socket is unauthenticated in wave 1 (see docs/agents/hub.md).
+ *
+ * `allowHosts` is the one opt-in: exact host names (no wildcards) that also pass the Host and
+ * Origin checks, for a reverse proxy on this machine (`tailscale serve`) that forwards to
+ * 127.0.0.1 with its public name in `Host`. The hub still binds loopback only.
  */
 
 const LOOPBACK_NAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-/** `localhost:7970` → true. Requests for any other name are refused. */
-export function isLoopbackHost(host: string | null): boolean {
+/** `localhost:7970` → true; so is a name in `allowed` (exact, lower case). Any other: refused. */
+export function isLoopbackHost(host: string | null, allowed: readonly string[] = []): boolean {
   if (!host) return false;
   const name = host.replace(/:\d+$/, "").toLowerCase();
-  return LOOPBACK_NAMES.has(name);
+  return LOOPBACK_NAMES.has(name) || allowed.includes(name);
 }
 
-/** No Origin (not a browser) or a loopback page's origin, e.g. the design lab's. */
-export function isLoopbackOrigin(origin: string | null): boolean {
+/** No Origin (not a browser) or a page on a loopback (or allowed) host, e.g. the design lab's. */
+export function isLoopbackOrigin(origin: string | null, allowed: readonly string[] = []): boolean {
   if (origin === null) return true;
   try {
     const u = new URL(origin);
-    return (u.protocol === "http:" || u.protocol === "https:") && isLoopbackHost(u.host);
+    return (u.protocol === "http:" || u.protocol === "https:") && isLoopbackHost(u.host, allowed);
   } catch {
     return false;
   }
@@ -49,12 +55,18 @@ export interface ServeOptions {
   log?: Log;
   clock?: Clock;
   version?: string;
+  /** Extra host names to answer to (a reverse proxy); see `allowedHosts` in config.ts. */
+  allowHosts?: string[];
+  /** The built design lab to serve at `/`; nothing is served when it has no `index.html`. */
+  labDir?: string;
 }
 
 export interface Serving {
   hub: Hub;
   port: number;
   url: string;
+  /** The design lab is served at `/`. */
+  labServed: boolean;
   stop(): Promise<void>;
 }
 
@@ -68,6 +80,12 @@ export function serve(opts: ServeOptions): Serving {
   const clock = opts.clock ?? systemClock;
   const hub = new Hub({ clock, log, version: opts.version });
   const agents = new Agents(hub, clock);
+  const allowed = (opts.allowHosts ?? []).map((h) => h.toLowerCase());
+  for (const h of allowed)
+    log(
+      `WARNING: --allow-host ${h}: the device endpoint has no authentication yet: anyone who can reach ${h} can see the screen and answer asks`,
+    );
+  const labDir = opts.labDir && hasLab(opts.labDir) ? opts.labDir : null;
 
   const authenticate = (req: Request, what: string) => {
     const token = bearerToken(req.headers);
@@ -85,10 +103,10 @@ export function serve(opts: ServeOptions): Serving {
     port: opts.port,
     async fetch(req, srv) {
       const url = new URL(req.url);
-      if (!isLoopbackHost(req.headers.get("host")))
+      if (!isLoopbackHost(req.headers.get("host"), allowed))
         return json({ error: "this hub only answers to localhost" }, 403);
       const origin = req.headers.get("origin");
-      if (!isLoopbackOrigin(origin)) {
+      if (!isLoopbackOrigin(origin, allowed)) {
         log(`refused ${url.pathname} from origin ${origin}`);
         return json({ error: "only pages on this machine may talk to the hub" }, 403);
       }
@@ -97,6 +115,7 @@ export function serve(opts: ServeOptions): Serving {
       if (path === "/health" && req.method === "GET")
         return json({
           ok: true,
+          service: "openshrimp-hub",
           version: hub.version,
           devices: hub.connectedDevices().length,
           widgets: hub.ids().length,
@@ -136,6 +155,10 @@ export function serve(opts: ServeOptions): Serving {
         return json({ error: "use PUT or DELETE" }, 405, { Allow: "PUT, POST, DELETE" });
       }
 
+      if (labDir) {
+        const file = serveStatic(labDir, req, path);
+        if (file) return file;
+      }
       return json({ error: "not found" }, 404);
     },
     websocket: {
@@ -161,6 +184,7 @@ export function serve(opts: ServeOptions): Serving {
     hub,
     port,
     url: `http://${HOST}:${port}`,
+    labServed: labDir !== null,
     async stop() {
       agents.close();
       hub.close();

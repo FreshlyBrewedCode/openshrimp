@@ -1,0 +1,260 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { serve } from "./server.ts";
+import { TokenStore } from "./tokens.ts";
+
+// `openshrimp connect|disconnect claude-code` as a user runs it, against a stub `claude` on PATH
+// that records its calls, with a temp config dir. Never the real Claude Code, never the real
+// config dir.
+
+const cli = join(import.meta.dir, "cli.ts");
+const repoRoot = join(import.meta.dir, "../../..");
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+const tempDir = (what = "connect") => {
+  const d = mkdtempSync(join(tmpdir(), `openshrimp-${what}-`));
+  dirs.push(d);
+  return d;
+};
+
+/** A fake `claude`: logs `claude <args>` one JSON line per call; fails the calls `STUB_FAIL` matches. */
+function stubClaude() {
+  const bin = tempDir("stub");
+  const log = join(bin, "calls.jsonl");
+  writeFileSync(
+    join(bin, "claude"),
+    `#!/bin/sh
+printf '%s\\n' "$(printf '%s\\n' "$@" | bun -e 'const l=(await Bun.stdin.text()).split("\\n");l.pop();console.log(JSON.stringify(l))')" >> "${log}"
+case "$*" in
+  *$STUB_FAIL*) [ -n "$STUB_FAIL" ] && { echo "$STUB_FAIL_MSG" >&2; exit 1; } ;;
+esac
+exit 0
+`,
+  );
+  chmodSync(join(bin, "claude"), 0o755);
+  const calls = (): string[][] =>
+    existsSync(log)
+      ? readFileSync(log, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
+      : [];
+  return { bin, calls };
+}
+
+function run(args: string[], env: Record<string, string> = {}, path?: string) {
+  const p = Bun.spawnSync(["bun", cli, ...args], {
+    env: {
+      ...process.env,
+      OPENSHRIMP_CONFIG_DIR: "",
+      OPENSHRIMP_PORT: "",
+      ...(path !== undefined ? { PATH: path } : {}),
+      ...env,
+    },
+  });
+  return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
+}
+const withStub = (bin: string) => `${bin}:${process.env.PATH}`;
+// A PATH without any `claude`: just enough to find bun.
+const noClaudePath = () => {
+  const d = tempDir("nopath");
+  for (const tool of ["bun"]) {
+    const found = Bun.which(tool)!;
+    Bun.spawnSync(["ln", "-s", found, join(d, tool)]);
+  }
+  return d;
+};
+
+describe("connect claude-code", () => {
+  test("creates the token and client file, registers MCP and the plugin", () => {
+    const config = tempDir("config");
+    const { bin, calls } = stubClaude();
+    const r = run(
+      ["connect", "claude-code", "--config-dir", config, "--port", "7975"],
+      {},
+      withStub(bin),
+    );
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+
+    // The client file: mode 0600, URL and a token the hub accepts. The hash store never holds it.
+    const file = join(config, "claude-code.env");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const text = readFileSync(file, "utf8");
+    const token = /^token=(osh_[A-Za-z0-9_-]{43})$/m.exec(text)![1]!;
+    expect(text).toContain("url=http://127.0.0.1:7975\n");
+    const tokens = new TokenStore(config);
+    expect(tokens.verify(token)?.name).toBe("claude-code");
+    expect(readFileSync(join(config, "tokens.json"), "utf8")).not.toContain(token);
+    expect(r.out).not.toContain(token);
+
+    // Claude Code was driven through its CLI: MCP (user scope), marketplace, plugin.
+    const c = calls();
+    expect(c.map((a) => a.slice(0, 3).join(" "))).toEqual([
+      "mcp remove openshrimp",
+      "mcp add-json --scope",
+      "plugin marketplace add",
+      "plugin install openshrimp@openshrimp",
+    ]);
+    const add = c[1]!;
+    expect(add.slice(0, 4)).toEqual(["mcp", "add-json", "--scope", "user"]);
+    expect(c[2]![3]).toBe(repoRoot); // a checkout: the marketplace is this repository
+    expect(c[3]).toEqual(["plugin", "install", "openshrimp@openshrimp", "--scope", "user"]);
+
+    // The MCP entry holds no secret; its helper prints the header from the client file.
+    const entry = JSON.parse(add[5]!);
+    expect(entry).toMatchObject({ type: "http", url: "http://127.0.0.1:7975/mcp" });
+    expect(add[5]).not.toContain(token);
+    const printed = Bun.spawnSync(["sh", "-c", entry.headersHelper]).stdout.toString();
+    expect(JSON.parse(printed)).toEqual({ Authorization: `Bearer ${token}` });
+    expect(r.out).toContain("openshrimp disconnect claude-code");
+  });
+
+  test("running it again replaces the token (one token, the new one works)", () => {
+    const config = tempDir("config");
+    const { bin } = stubClaude();
+    const args = ["connect", "claude-code", "--config-dir", config];
+    run(args, {}, withStub(bin));
+    const first = /^token=(.+)$/m.exec(readFileSync(join(config, "claude-code.env"), "utf8"))![1]!;
+    expect(run(args, {}, withStub(bin)).code).toBe(0);
+    const second = /^token=(.+)$/m.exec(readFileSync(join(config, "claude-code.env"), "utf8"))![1]!;
+    expect(second).not.toBe(first);
+    const tokens = new TokenStore(config);
+    expect(tokens.list().filter((t) => t.name === "claude-code")).toHaveLength(1);
+    expect(tokens.verify(first)).toBeNull();
+    expect(tokens.verify(second)).not.toBeNull();
+  });
+
+  test("--no-mcp and --no-plugin skip their part", () => {
+    const config = tempDir("config");
+    const { bin, calls } = stubClaude();
+    run(["connect", "claude-code", "--config-dir", config, "--no-mcp"], {}, withStub(bin));
+    expect(calls().map((a) => a[0] + " " + a[1])).toEqual(["plugin marketplace", "plugin install"]);
+    const again = stubClaude();
+    run(["connect", "claude-code", "--config-dir", config, "--no-plugin"], {}, withStub(again.bin));
+    expect(again.calls().map((a) => a[0] + " " + a[1])).toEqual(["mcp remove", "mcp add-json"]);
+  });
+
+  test("without claude on PATH: the client file is there, the manual steps are printed, exit 1", () => {
+    const config = tempDir("config");
+    const r = run(["connect", "claude-code", "--config-dir", config], {}, noClaudePath());
+    expect(r.code).toBe(1);
+    expect(existsSync(join(config, "claude-code.env"))).toBe(true);
+    expect(r.out).toContain("not on PATH");
+    expect(r.out).toContain("claude plugin install openshrimp@openshrimp --scope user");
+    expect(r.out).toContain("claude mcp add-json --scope user openshrimp");
+    expect(r.out).not.toMatch(/osh_[A-Za-z0-9_-]{43}/);
+  });
+
+  test("a failing step is reported and the exit code says so", () => {
+    const config = tempDir("config");
+    const { bin } = stubClaude();
+    const r = run(
+      ["connect", "claude-code", "--config-dir", config],
+      { STUB_FAIL: "plugin install", STUB_FAIL_MSG: "plugin exploded" },
+      withStub(bin),
+    );
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/✘ plugin openshrimp@openshrimp installed.*plugin exploded/);
+    expect(r.out).toContain("✔ MCP server");
+  });
+
+  test("a custom config dir is called out (the hooks look in the default one)", () => {
+    const config = tempDir("config");
+    const { bin } = stubClaude();
+    const r = run(["connect", "claude-code", "--config-dir", config], {}, withStub(bin));
+    expect(r.out).toContain(`OPENSHRIMP_CONFIG_DIR=${config}`);
+    const viaEnv = run(
+      ["connect", "claude-code"],
+      { OPENSHRIMP_CONFIG_DIR: config },
+      withStub(bin),
+    );
+    expect(viaEnv.code).toBe(0);
+  });
+
+  test("the hooks work with what connect wrote (end to end with a real hub)", async () => {
+    const config = tempDir("config");
+    const { bin } = stubClaude();
+    const serving = serve({ port: 0, tokens: new TokenStore(config), log: () => {} });
+    try {
+      const port = String(serving.port);
+      expect(
+        run(["connect", "claude-code", "--config-dir", config, "--port", port], {}, withStub(bin))
+          .code,
+      ).toBe(0);
+      const p = Bun.spawn(["sh", join(repoRoot, "integrations/claude-code/hooks/report.sh")], {
+        stdin: new Blob([
+          JSON.stringify({
+            session_id: "e2e-session",
+            cwd: "/work/some-project",
+            hook_event_name: "UserPromptSubmit",
+            prompt: "hi",
+          }),
+        ]),
+        env: { PATH: process.env.PATH!, HOME: tempDir("home"), OPENSHRIMP_CONFIG_DIR: config },
+      });
+      await p.exited;
+      const end = Date.now() + 3000;
+      while (!serving.hub.has("agent-e2e-session") && Date.now() < end) await Bun.sleep(10);
+      expect(serving.hub.has("agent-e2e-session")).toBe(true);
+    } finally {
+      await serving.stop();
+    }
+  });
+});
+
+describe("disconnect claude-code", () => {
+  test("revokes the token, removes the file, the MCP entry and the plugin", () => {
+    const config = tempDir("config");
+    const { bin, calls } = stubClaude();
+    run(["connect", "claude-code", "--config-dir", config], {}, withStub(bin));
+    const before = calls().length;
+    const r = run(["disconnect", "claude-code", "--config-dir", config], {}, withStub(bin));
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(existsSync(join(config, "claude-code.env"))).toBe(false);
+    expect(new TokenStore(config).list()).toEqual([]);
+    expect(calls().slice(before)).toEqual([
+      ["mcp", "remove", "openshrimp", "--scope", "user"],
+      ["plugin", "uninstall", "openshrimp@openshrimp", "--scope", "user"],
+      ["plugin", "marketplace", "remove", "openshrimp"],
+    ]);
+  });
+
+  test("is fine when there is nothing to undo", () => {
+    const config = tempDir("config");
+    const { bin } = stubClaude();
+    const r = run(
+      ["disconnect", "claude-code", "--config-dir", config],
+      { STUB_FAIL: "remove", STUB_FAIL_MSG: 'No MCP server named "openshrimp" in user scope' },
+      withStub(bin),
+    );
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("already revoked");
+    expect(r.out).toContain("nothing to remove");
+  });
+
+  test("without claude on PATH it still revokes and tells what to remove by hand", () => {
+    const config = tempDir("config");
+    const { bin } = stubClaude();
+    run(["connect", "claude-code", "--config-dir", config], {}, withStub(bin));
+    const r = run(["disconnect", "claude-code", "--config-dir", config], {}, noClaudePath());
+    expect(r.code).toBe(1);
+    expect(existsSync(join(config, "claude-code.env"))).toBe(false);
+    expect(new TokenStore(config).list()).toEqual([]);
+    expect(r.out).toContain("claude mcp remove openshrimp --scope user");
+  });
+});

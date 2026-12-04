@@ -27,7 +27,12 @@
   friend's shrimp may use your controller ("the reef"). See [ADR 0003](adr/0003-device-protocol-and-controller.md).
 - **Harness:** whatever agent the user already runs. It reaches the screen through the hub's
   MCP tools; the hub reaches it through ACP for voice. A small built-in agent is the default for
-  people without one (later).
+  people without one (later). Its **status** (working, needs you, done) reaches the screen
+  through a thin integration per harness that only reports to the hub's agents API
+  (`PUT /api/agents/:id`); the hub builds the agent widget, so every harness looks the same.
+  The first is the Claude Code plugin (`integrations/claude-code/`: hooks, one POSIX shell
+  script, no runtime to install; `openshrimp connect claude-code` sets it up). See
+  [agents/claude-code.md](agents/claude-code.md).
 - **Phone:** handoff for anything too fiddly for the device. A PWA served by the hub first; an
   Expo app later for Bluetooth setup, pocket mode and iOS data (calendar, reminders).
 

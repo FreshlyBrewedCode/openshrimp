@@ -1,0 +1,509 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { serve, type Serving } from "./server.ts";
+import { TokenStore } from "./tokens.ts";
+
+// The Claude Code plugin's hook script against a real hub: Claude Code's documented hook input
+// JSON goes in, the agent widget the hub shows comes out. Temp config dir, free port, scratch
+// git repos; never the user's config or projects.
+
+const ROOT = join(import.meta.dir, "../../../integrations/claude-code");
+const SCRIPT = join(ROOT, "hooks/report.sh");
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) await fn();
+});
+const temp = (what: string) => {
+  const d = mkdtempSync(join(tmpdir(), `openshrimp-${what}-`));
+  cleanups.push(() => rmSync(d, { recursive: true, force: true }));
+  return d;
+};
+const sh = (cwd: string, ...cmd: string[]) => {
+  const p = Bun.spawnSync(cmd, {
+    cwd,
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@example.invalid",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.invalid",
+    },
+  });
+  if (p.exitCode !== 0) throw new Error(`${cmd.join(" ")}: ${p.stderr}`);
+  return p.stdout.toString().trim();
+};
+
+function start() {
+  const configDir = temp("config");
+  const tokens = new TokenStore(configDir);
+  const serving: Serving = serve({ port: 0, tokens, log: () => {}, version: "test" });
+  cleanups.push(() => serving.stop());
+  const { token } = tokens.create("claude-code");
+  return { serving, tokens, token, configDir, url: serving.url };
+}
+
+type Seen = { state: string; label: string; detail?: string; status: string };
+function seen(s: Serving, session: string): Seen | null {
+  const w = s.hub.get(`agent-${session}`);
+  if (!w) return null;
+  const el = w.spec.elements as Record<string, { props: Record<string, unknown> }>;
+  const detail = el.detail?.props.text as unknown[] | undefined;
+  return {
+    state: String(el.state!.props.text),
+    label: String(el.name!.props.text),
+    detail: typeof detail?.[0] === "string" ? detail[0] : undefined,
+    status: String((w.spec.elements.widget as { props: { status: string } }).props.status),
+  };
+}
+async function until<T>(
+  fn: () => T | null | undefined | false,
+  what: string,
+  ms = 3000,
+): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await Bun.sleep(5);
+  }
+}
+
+const SID = "11111111-2222-3333-4444-555555555555";
+type Event = Record<string, unknown>;
+const event = (name: string, extra: Event = {}, cwd = "/nowhere"): Event => ({
+  session_id: SID,
+  transcript_path: "/x/transcript.jsonl",
+  cwd,
+  permission_mode: "default",
+  hook_event_name: name,
+  ...extra,
+});
+
+/** Run the hook script the way Claude Code does: JSON on stdin, env from the process. */
+async function hook(
+  input: string | Event,
+  env: Record<string, string>,
+): Promise<{ code: number; out: string; err: string; ms: number }> {
+  const t = performance.now();
+  const p = Bun.spawn(["sh", SCRIPT], {
+    stdin: new Blob([typeof input === "string" ? input : JSON.stringify(input)]),
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { PATH: process.env.PATH!, HOME: temp("home"), ...env },
+  });
+  const [out, err, code] = await Promise.all([
+    new Response(p.stdout).text(),
+    new Response(p.stderr).text(),
+    p.exited,
+  ]);
+  return { code, out, err, ms: performance.now() - t };
+}
+
+/** A project: a git repo on a branch (default `main`) in a directory called `name`. */
+function project(name = "openshrimp", branch = "main") {
+  const dir = join(temp("project"), name);
+  mkdirSync(dir);
+  sh(dir, "git", "init", "-q", "-b", branch);
+  writeFileSync(join(dir, "a.txt"), "hello");
+  sh(dir, "git", "add", ".");
+  sh(dir, "git", "commit", "-q", "-m", "first");
+  return dir;
+}
+
+describe("hook script → hub", () => {
+  async function setup() {
+    const h = start();
+    const dir = project();
+    const env = { OPENSHRIMP_URL: h.url, OPENSHRIMP_TOKEN: h.token, CLAUDE_PROJECT_DIR: dir };
+    const send = async (name: string, extra: Event = {}) => {
+      const r = await hook(event(name, extra, dir), env);
+      expect(r).toMatchObject({ code: 0, out: "", err: "" });
+    };
+    return { ...h, dir, env, send };
+  }
+
+  test("a session's life: prompt, tools, a question, done, gone", async () => {
+    const { serving, send } = await setup();
+    // SessionStart reports nothing: the screen stays calm until the first prompt.
+    await send("SessionStart", { source: "startup" });
+    await Bun.sleep(50);
+    expect(seen(serving, SID)).toBeNull();
+
+    await send("UserPromptSubmit", { prompt: "please read my secret diary" });
+    expect(await until(() => seen(serving, SID), "agent")).toEqual({
+      state: "Working",
+      label: "openshrimp · main",
+      detail: "Thinking",
+      status: "working",
+    });
+
+    await send("PreToolUse", {
+      tool_name: "Bash",
+      tool_input: { command: "bun test --coverage", description: "Run tests" },
+      tool_use_id: "toolu_1",
+    });
+    await until(() => seen(serving, SID)?.detail === "Bash · bun test", "Bash detail");
+    await send("PostToolUse", {
+      tool_name: "Bash",
+      tool_input: { command: "bun test" },
+      tool_response: { stdout: "all green" },
+    });
+    await until(() => seen(serving, SID)?.detail === "Thinking", "thinking again");
+
+    await send("PreToolUse", {
+      tool_name: "Edit",
+      tool_input: { file_path: "/work/src/server.ts", old_string: "a", new_string: "b" },
+    });
+    await until(() => seen(serving, SID)?.detail === "Edit · server.ts", "Edit detail");
+
+    // Claude asks for permission: needs you, at once.
+    await send("PermissionRequest", {
+      tool_name: "Bash",
+      tool_input: { command: "rm -rf node_modules" },
+    });
+    expect(await until(() => seen(serving, SID)?.state === "Needs you", "needs-you")).toBe(true);
+    expect(seen(serving, SID)).toMatchObject({ status: "needs-you", detail: "Allow Bash" });
+    // The notification that follows ~6 s later says no more than that: nothing changes.
+    const before = serving.hub.get(`agent-${SID}`)!;
+    await send("Notification", {
+      notification_type: "permission_prompt",
+      message: "Claude needs your permission",
+    });
+    await Bun.sleep(100);
+    expect(serving.hub.get(`agent-${SID}`)).toEqual(before);
+    // Approved: the tool runs and finishes, Claude is working again.
+    await send("PostToolUse", { tool_name: "Bash", tool_input: { command: "rm x" } });
+    await until(() => seen(serving, SID)?.state === "Working", "working again");
+
+    await send("Stop", { stop_hook_active: false, last_assistant_message: "All done. Bye." });
+    await until(() => seen(serving, SID)?.state === "Done", "done");
+    expect(seen(serving, SID)).toMatchObject({ status: "notice", detail: undefined });
+
+    // 60 s of waiting after a finished turn: still done, not orange.
+    await send("Notification", { notification_type: "idle_prompt", message: "Claude is waiting" });
+    await Bun.sleep(100);
+    expect(seen(serving, SID)?.state).toBe("Done");
+
+    await send("SessionEnd", { reason: "other" });
+    // SessionEnd waits for the hub: the agent is gone when the script returns.
+    expect(seen(serving, SID)).toBeNull();
+  });
+
+  describe("what the detail says (and never says)", () => {
+    const detailOf = async (tool_name: string, tool_input: Event, ev = "PreToolUse") => {
+      const { serving, send } = await setup();
+      await send(ev, { tool_name, tool_input });
+      const got = await until(() => seen(serving, SID), "agent");
+      return got.detail;
+    };
+
+    test("Bash: the program and a known tool's subcommand, nothing else", async () => {
+      expect(await detailOf("Bash", { command: "bun test" })).toBe("Bash · bun test");
+      expect(await detailOf("Bash", { command: "git push origin main --force" })).toBe(
+        "Bash · git push",
+      );
+      expect(await detailOf("Bash", { command: "bun run check" })).toBe("Bash · bun run check");
+      expect(await detailOf("Bash", { command: "cd /home/me/p && cargo test -p x" })).toBe(
+        "Bash · cargo test",
+      );
+      expect(await detailOf("Bash", { command: "FOO=1 /usr/bin/env ls -la" })).toBe("Bash · ls");
+      expect(await detailOf("Bash", { command: "ls" })).toBe("Bash · ls");
+    });
+
+    test("Bash: secrets in the command never leave the session", async () => {
+      for (const command of [
+        "curl -H 'Authorization: Bearer sk-ant-SECRET' https://x.example",
+        "API_KEY=hunter2 ./deploy.sh --token abc",
+        "export TOKEN=sk-ant-SECRET && echo hi",
+        "cat ~/.ssh/id_rsa",
+        "echo 'sk-ant-SECRET' | base64",
+        'psql "postgres://user:pw@host/db"',
+      ]) {
+        const d = await detailOf("Bash", { command });
+        expect(d).toMatch(/^Bash( · [A-Za-z0-9._+-]+)?$/);
+        expect(d).not.toMatch(/SECRET|hunter2|pw|id_rsa|Bearer|postgres/);
+      }
+      // A subcommand-looking second word of an unknown tool is not shown either.
+      expect(await detailOf("Bash", { command: "mytool passwords" })).toBe("Bash · mytool");
+    });
+
+    test("files: the file name, unless it looks secret", async () => {
+      expect(await detailOf("Write", { file_path: "/p/docs/notes.md", content: "SECRET" })).toBe(
+        "Write · notes.md",
+      );
+      expect(await detailOf("Read", { file_path: "/home/me/.env" })).toBe("Read");
+      expect(await detailOf("Read", { file_path: "/home/me/.ssh/id_rsa" })).toBe("Read");
+      expect(await detailOf("Edit", { file_path: "/p/config/secrets.yaml" })).toBe("Edit");
+      expect(await detailOf("NotebookEdit", { notebook_path: "/p/a.ipynb" })).toBe(
+        "NotebookEdit · a.ipynb",
+      );
+      expect(await detailOf("Edit", { file_path: "/p/Name With Spaces.ts" })).toBe(
+        "Edit · Name With Spaces.ts",
+      );
+    });
+
+    test("web, search, agents and MCP tools", async () => {
+      expect(
+        await detailOf("WebFetch", { url: "https://user:pw@docs.example.com:8443/a?token=x#y" }),
+      ).toBe("WebFetch · docs.example.com");
+      expect(await detailOf("WebSearch", { query: "my secret project name" })).toBe("WebSearch");
+      expect(await detailOf("Grep", { pattern: "password", path: "/p" })).toBe("Grep");
+      expect(await detailOf("Agent", { subagent_type: "Explore", prompt: "find SECRET" })).toBe(
+        "Agent · Explore",
+      );
+      expect(await detailOf("mcp__openshrimp__show", { widget: {} })).toBe("openshrimp · show");
+      expect(await detailOf("mcp__plugin_openshrimp_openshrimp__ask", {})).toBe("openshrimp · ask");
+    });
+
+    test("escaped and odd input does not break the call", async () => {
+      expect(await detailOf("Bash", { command: 'echo "a\\"b" \n && ls' })).toBe("Bash · echo");
+      expect(await detailOf("Bash", { command: "" })).toBe("Bash");
+      expect(await detailOf("Bash", { command: "🦐 hi" })).toBe("Bash");
+    });
+  });
+
+  test("questions and plans need you; failures and interrupts are handled", async () => {
+    const { serving, send } = await setup();
+    await send("PreToolUse", { tool_name: "AskUserQuestion", tool_input: { questions: [] } });
+    await until(() => seen(serving, SID)?.detail === "Question", "question");
+    expect(seen(serving, SID)?.status).toBe("needs-you");
+    await send("PostToolUse", { tool_name: "AskUserQuestion", tool_input: {} });
+    await until(() => seen(serving, SID)?.state === "Working", "answered");
+    await send("PreToolUse", { tool_name: "ExitPlanMode", tool_input: { plan: "# SECRET" } });
+    await until(() => seen(serving, SID)?.detail === "Review plan", "plan");
+    await send("PostToolUseFailure", {
+      tool_name: "Bash",
+      tool_input: { command: "x" },
+      error: "Exit code 1",
+      is_interrupt: false,
+    });
+    await until(() => seen(serving, SID)?.state === "Working", "working after a failure");
+    // The user pressed Esc: no Stop is coming, so the interrupt itself ends the turn.
+    await send("PostToolUseFailure", {
+      tool_name: "Bash",
+      tool_input: {},
+      error: "interrupted",
+      is_interrupt: true,
+    });
+    await until(() => seen(serving, SID)?.state === "Done", "interrupted");
+    expect(seen(serving, SID)?.detail).toBe("Interrupted");
+    // An API error ends a turn too.
+    await send("UserPromptSubmit", { prompt: "go" });
+    await until(() => seen(serving, SID)?.state === "Working", "working");
+    await send("StopFailure", { error: "rate_limit", error_details: "429" });
+    await until(() => seen(serving, SID)?.state === "Done", "stop failure");
+    expect(seen(serving, SID)?.detail).toBe("Error · rate limit");
+  });
+
+  test("notifications: questions need you, other types are ignored", async () => {
+    const { serving, send } = await setup();
+    await send("Notification", { notification_type: "elicitation_dialog", message: "Pick one" });
+    await until(() => seen(serving, SID)?.detail === "Question", "elicitation");
+    expect(seen(serving, SID)?.status).toBe("needs-you");
+    await send("Stop");
+    await until(() => seen(serving, SID)?.state === "Done", "done");
+    for (const t of ["auth_success", "elicitation_complete", "plugin_notification"]) {
+      await send("Notification", { notification_type: t, message: "hi" });
+    }
+    await Bun.sleep(100);
+    expect(seen(serving, SID)?.state).toBe("Done");
+    // A permission notification (it never names the tool) from a session that was not asking
+    // yet (a sandboxed command's network request): needs you, with nothing more to say.
+    await send("Notification", {
+      notification_type: "permission_prompt",
+      message: "Claude needs your permission",
+    });
+    await until(() => seen(serving, SID)?.state === "Needs you", "permission");
+    expect(seen(serving, SID)).toMatchObject({ status: "needs-you", detail: undefined });
+    // Events we don't report change nothing.
+    await send("SubagentStop", { agent_id: "a1", agent_type: "Explore" });
+    await send("PreCompact", { trigger: "auto" });
+    await Bun.sleep(100);
+    expect(seen(serving, SID)?.state).toBe("Needs you");
+  });
+
+  test("subagent tool calls carry the session id and show on the same agent", async () => {
+    const { serving, send } = await setup();
+    await send("PreToolUse", {
+      agent_id: "agent-abc",
+      agent_type: "Explore",
+      tool_name: "Grep",
+      tool_input: { pattern: "x" },
+    });
+    expect(await until(() => seen(serving, SID), "agent")).toMatchObject({ detail: "Grep" });
+  });
+
+  test("label: project directory and branch, the main repo's name in a worktree", async () => {
+    const { serving, token } = start();
+    const run = async (dir: string, session: string, cwd = dir) => {
+      const env = { OPENSHRIMP_URL: serving.url, OPENSHRIMP_TOKEN: token, CLAUDE_PROJECT_DIR: dir };
+      await hook({ ...event("UserPromptSubmit", { prompt: "x" }, cwd), session_id: session }, env);
+      return (await until(() => seen(serving, session), "agent")).label;
+    };
+    const main = project("shrimp-app", "main");
+    expect(await run(main, "s-main")).toBe("shrimp-app · main");
+    // A subdirectory is still the project.
+    mkdirSync(join(main, "src/deep"), { recursive: true });
+    expect(await run(join(main, "src/deep"), "s-sub")).toBe("shrimp-app · main");
+    // The directory Claude Code started in wins over where it has cd'd to since.
+    expect(await run(main, "s-cd", join(main, "src/deep"))).toBe("shrimp-app · main");
+    // A worktree: the main repository's name, the worktree's branch.
+    const wt = join(temp("worktree"), "wt-checkout");
+    sh(main, "git", "worktree", "add", "-q", "-b", "feature/x", wt);
+    expect(await run(wt, "s-wt")).toBe("shrimp-app · feature/x");
+    // Detached HEAD: just the name. Not a repository: just the directory name.
+    sh(main, "git", "checkout", "-q", "--detach");
+    expect(await run(main, "s-detached")).toBe("shrimp-app");
+    const plain = join(temp("plain"), "notes");
+    mkdirSync(plain);
+    expect(await run(plain, "s-plain")).toBe("notes");
+    // Long names are shortened so the branch stays readable (the hub shortens at 24).
+    const long = project("a-very-long-project-name-indeed", "feature/branch-name");
+    const label = await run(long, "s-long");
+    expect(label).toBe("a-very-long-pr · feature");
+    expect(label.length).toBeLessThanOrEqual(24);
+  });
+
+  test("never breaks a session: silent and quick when nothing is set up or the hub is away", async () => {
+    const { token, configDir } = start();
+    const quiet = async (input: string | Event, env: Record<string, string>) => {
+      const r = await hook(input, env);
+      expect(r).toMatchObject({ code: 0, out: "", err: "" });
+      return r;
+    };
+    const dir = project();
+    // Nothing configured at all.
+    await quiet(event("UserPromptSubmit"), { OPENSHRIMP_CONFIG_DIR: temp("empty") });
+    // A hub that is not running (a port nothing listens on).
+    const closed = serve({ port: 0, tokens: new TokenStore(temp("c")), log: () => {} });
+    const gone = closed.url;
+    await closed.stop();
+    const down = await quiet(event("UserPromptSubmit"), {
+      OPENSHRIMP_URL: gone,
+      OPENSHRIMP_TOKEN: token,
+      CLAUDE_PROJECT_DIR: dir,
+    });
+    expect(down.ms).toBeLessThan(1500);
+    const downEnd = await quiet(event("SessionEnd"), {
+      OPENSHRIMP_URL: gone,
+      OPENSHRIMP_TOKEN: token,
+    });
+    expect(downEnd.ms).toBeLessThan(1500);
+    // Garbage, empty and truncated input.
+    const ok = { OPENSHRIMP_URL: gone, OPENSHRIMP_TOKEN: token };
+    await quiet("", ok);
+    await quiet("not json at all {{{", ok);
+    await quiet('{"session_id":"abc","hook_event_name":"PreToolUse","tool_input":{"comm', ok);
+    await quiet(JSON.stringify({ ...event("Stop"), session_id: "../../etc/passwd" }), ok);
+    // A client file in the config dir is used, and the env can override it.
+    writeFileSync(
+      join(configDir, "claude-code.env"),
+      `# written by openshrimp connect claude-code\nurl=${gone}\ntoken=${token}\n`,
+    );
+    await quiet(event("Stop"), { OPENSHRIMP_CONFIG_DIR: configDir });
+  });
+
+  test("the token only ever goes to a loopback hub", async () => {
+    const { token } = start();
+    const spy = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (req) => {
+        seenRequests.push(req.headers.get("authorization") ?? "");
+        return new Response(null, { status: 204 });
+      },
+    });
+    const seenRequests: string[] = [];
+    cleanups.push(() => spy.stop(true));
+    const port = spy.port;
+    for (const url of [
+      `http://127.0.0.1.evil.example:${port}`,
+      `http://localhost.evil.example:${port}`,
+      `https://127.0.0.1:${port}`,
+      `http://user@127.0.0.1:${port}`,
+      `http://192.0.2.7:${port}`,
+    ]) {
+      const r = await hook(event("UserPromptSubmit"), {
+        OPENSHRIMP_URL: url,
+        OPENSHRIMP_TOKEN: token,
+      });
+      expect(r).toMatchObject({ code: 0, out: "", err: "" });
+    }
+    await Bun.sleep(200);
+    expect(seenRequests).toEqual([]);
+    // Control: a loopback URL does reach it.
+    await hook(event("UserPromptSubmit"), {
+      OPENSHRIMP_URL: `http://127.0.0.1:${port}`,
+      OPENSHRIMP_TOKEN: token,
+    });
+    await until(() => seenRequests.length === 1, "the loopback call");
+    expect(seenRequests[0]).toBe(`Bearer ${token}`);
+  });
+
+  test("huge hook input (a big tool result) is drained and still reported", async () => {
+    const { serving, env } = await setup();
+    const big = "x".repeat(5_000_000);
+    const r = await hook(
+      event("PostToolUse", {
+        tool_name: "Read",
+        tool_input: { file_path: "/p/a.ts" },
+        tool_response: { content: big },
+      }),
+      env,
+    );
+    expect(r).toMatchObject({ code: 0, out: "", err: "" });
+    expect(r.ms).toBeLessThan(2000);
+    expect((await until(() => seen(serving, SID), "agent")).detail).toBe("Thinking");
+  });
+
+  test("the token never appears in the process list while curl runs", () => {
+    const text = readFileSync(SCRIPT, "utf8");
+    // The config goes to curl on stdin (-K -); no -H or --header argument carries the token.
+    expect(text).toContain("curl -q -K -");
+    expect(text).not.toMatch(/curl[^\n]*(-H|--header)\b/);
+  });
+});
+
+describe("the plugin's files", () => {
+  const json = (p: string) => JSON.parse(readFileSync(join(ROOT, p), "utf8"));
+
+  test("hooks.json runs the script for exactly the events the docs promise", () => {
+    const { hooks } = json("hooks/hooks.json");
+    expect(Object.keys(hooks).sort()).toEqual(
+      [
+        "Notification",
+        "PermissionRequest",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "PreToolUse",
+        "SessionEnd",
+        "Stop",
+        "StopFailure",
+        "UserPromptSubmit",
+      ].sort(),
+    );
+    for (const groups of Object.values(hooks) as { hooks: Record<string, unknown>[] }[][])
+      for (const g of groups)
+        for (const h of g.hooks) {
+          expect(h).toMatchObject({ type: "command", command: "sh" });
+          expect(h.args).toEqual(["${CLAUDE_PLUGIN_ROOT}/hooks/report.sh"]);
+          expect(h.timeout).toBeLessThanOrEqual(5);
+        }
+  });
+
+  test("the marketplace lists the plugin from this folder, names agree", () => {
+    const plugin = json(".claude-plugin/plugin.json");
+    const market = JSON.parse(
+      readFileSync(join(ROOT, "../../.claude-plugin/marketplace.json"), "utf8"),
+    );
+    expect(market.plugins).toHaveLength(1);
+    expect(market.plugins[0]).toMatchObject({
+      name: plugin.name,
+      source: "./integrations/claude-code",
+    });
+  });
+});

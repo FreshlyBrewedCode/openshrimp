@@ -162,6 +162,7 @@ export function serve(opts: ServeOptions): Serving {
     port,
     url: `http://${HOST}:${port}`,
     async stop() {
+      agents.close();
       hub.close();
       await server.stop(true);
     },

@@ -1,6 +1,9 @@
 #!/usr/bin/env bun
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { configDir, DEFAULT_PORT, resolvePort } from "./config.ts";
+import { connect, disconnect, findClaude, MARKETPLACE_REMOTE } from "./connect.ts";
 import { serve } from "./server.ts";
 import { TokenStore } from "./tokens.ts";
 import pkg from "../package.json" with { type: "json" };
@@ -12,10 +15,14 @@ Commands:
   token create [--name <name>]   Create a bearer token for an MCP client or integration (shown once)
   token list                     List tokens (never the secrets)
   token revoke <id|name>         Revoke a token
+  connect claude-code            Set up Claude Code: token, client file, MCP server, plugin
+  disconnect claude-code         Undo all of it
 
 Options:
   --port <n>          Port on 127.0.0.1 (default ${DEFAULT_PORT}, env OPENSHRIMP_PORT; 0 = any free port)
   --config-dir <dir>  Where tokens live (default ~/.config/openshrimp, env OPENSHRIMP_CONFIG_DIR)
+  --no-mcp            connect: skip the MCP server (status hooks only)
+  --no-plugin         connect: skip the plugin (MCP server only)
   -h, --help          This help
 `;
 
@@ -27,6 +34,8 @@ async function main(argv: string[]): Promise<number> {
       port: { type: "string" },
       "config-dir": { type: "string" },
       name: { type: "string" },
+      "no-mcp": { type: "boolean", default: false },
+      "no-plugin": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -67,6 +76,29 @@ async function main(argv: string[]): Promise<number> {
     }
     console.error("usage: openshrimp token create [--name <name>] | list | revoke <id|name>");
     return 1;
+  }
+
+  if ((command === "connect" || command === "disconnect") && action === "claude-code" && !arg) {
+    const dir = configDir(values["config-dir"]);
+    const claude = findClaude();
+    const say = (line: string) => console.log(line);
+    if (command === "disconnect") return disconnect({ configDir: dir, tokens, claude, say });
+    if (port === 0) throw new Error("connect needs the hub's real port (not 0)");
+    // From a checkout the plugin comes straight from it; otherwise from the public repository.
+    const root = join(import.meta.dir, "../../..");
+    return connect({
+      configDir: dir,
+      customConfigDir: dir !== configDir(undefined, { ...process.env, OPENSHRIMP_CONFIG_DIR: "" }),
+      port,
+      tokens,
+      claude,
+      marketplaceSource: existsSync(join(root, ".claude-plugin/marketplace.json"))
+        ? root
+        : MARKETPLACE_REMOTE,
+      mcp: !values["no-mcp"],
+      plugin: !values["no-plugin"],
+      say,
+    });
   }
 
   if (command === "serve" && !action) {

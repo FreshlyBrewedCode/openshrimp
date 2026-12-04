@@ -1,0 +1,11 @@
+{
+  "name": "openshrimp",
+  "displayName": "OpenShrimp",
+  "version": "0.0.0",
+  "description": "Shows what your Claude Code sessions are doing on your OpenShrimp screen: working, needs you, done. Talks only to the OpenShrimp hub on this machine.",
+  "author": { "name": "OpenShrimp" },
+  "homepage": "https://github.com/FreshlyBrewedCode/openshrimp",
+  "repository": "https://github.com/FreshlyBrewedCode/openshrimp",
+  "license": "FSL-1.1-ALv2",
+  "keywords": ["openshrimp", "status", "hooks"]
+}

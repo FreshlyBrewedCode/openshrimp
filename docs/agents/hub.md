@@ -34,11 +34,13 @@ a token into the repo, an issue or a PR.
 ## Connect Claude Code
 
 ```sh
-claude mcp add --transport http --scope user openshrimp http://127.0.0.1:7970/mcp \
-  --header "Authorization: Bearer <token>"
+nix develop -c bun run hub connect claude-code      # undo: … disconnect claude-code
 ```
 
-The tools then show up as `mcp__openshrimp__show` and friends.
+One command: a token, the MCP server, the status plugin. Everything about it, including what is
+reported and what is not: [claude-code.md](claude-code.md). The tools show up as
+`mcp__openshrimp__show` and friends. By hand, for any other MCP client, create a token and add the
+server with `--header "Authorization: Bearer <token>"`.
 
 ## MCP tools
 
@@ -94,9 +96,14 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   - `detail`: the last tool or what it waits for. Shortened to 32 characters.
   - `startedAt`: ISO 8601 or epoch ms for the elapsed time. Default: since the state or the
     detail last changed (so it reads "how long this step has taken").
+  - Leaving out `detail` while the state stays the same keeps the detail the agent has (a second
+    signal for the same thing, e.g. Claude Code's "needs your permission" notification after the
+    hook that named the tool, changes nothing). A new state starts without a detail.
   - Answers `200 {"widget":"agent-<id>"}`, or `400 {"error":…}`. Idempotent: the same report
     again changes nothing on the screen, so hooks may report as often as they like.
 - `DELETE /api/agents/:id`: removes it. Always `204`, also when it was already gone.
+- An agent the hub hasn't heard from (any report, even an unchanged one) for six hours is
+  removed: a session that died without saying goodbye does not stay on the screen for ever.
 
 ## Other endpoints
 

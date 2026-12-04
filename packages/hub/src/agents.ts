@@ -12,8 +12,18 @@ import type { Clock, Hub, Result } from "./hub.ts";
  *   DELETE /api/agents/:id
  *
  * Lenient on purpose (hooks can't fix their input): a too-long label or detail is shortened,
- * unknown fields are ignored. Idempotent: the same report twice changes nothing.
+ * unknown fields are ignored. Idempotent: the same report twice changes nothing. A report that
+ * leaves out the detail while the state stays the same keeps the detail it has ("nothing new
+ * about the detail", e.g. Claude Code's "needs your permission" notification arriving after the
+ * hook that already said which tool).
+ *
+ * A session that dies without saying goodbye (a killed terminal, a crash: no SessionEnd) would
+ * stay on the screen for ever, so an agent the hub has not heard from for {@link AGENT_TTL_MS}
+ * is removed. Every report, even an unchanged one, counts as hearing from it.
  */
+
+/** Silence after which an agent is dropped: long enough for any real tool call or a night. */
+export const AGENT_TTL_MS = 6 * 60 * 60 * 1000;
 
 export const AGENT_STATES = ["working", "needs-you", "done"] as const;
 export type AgentState = (typeof AGENT_STATES)[number];
@@ -77,6 +87,7 @@ export function agentWidget(r: AgentReport, since: number): WidgetSpec {
 /** Agent reports → widgets in the hub. Remembers the last report per agent for `since`. */
 export class Agents {
   private readonly last = new Map<string, { state: AgentState; detail?: string; since: number }>();
+  private readonly expiry = new Map<string, () => void>();
 
   constructor(
     private readonly hub: Hub,
@@ -95,9 +106,12 @@ export class Agents {
       const i = parsed.error.issues[0]!;
       return { ok: false, error: `${i.path.join(".") || "body"}: ${i.message}` };
     }
-    const r = parsed.data;
     const widget = Agents.widgetId(id);
     const prev = this.hub.has(widget) ? this.last.get(id) : undefined;
+    const r =
+      parsed.data.detail === undefined && prev?.state === parsed.data.state && prev.detail
+        ? { ...parsed.data, detail: prev.detail }
+        : parsed.data;
     const since =
       r.startedAt !== undefined
         ? typeof r.startedAt === "number"
@@ -109,14 +123,34 @@ export class Agents {
     this.last.set(id, { state: r.state, detail: r.detail, since });
     const spec = agentWidget(r, since);
     const current = this.hub.get(widget);
-    if (current && JSON.stringify(current.spec) === JSON.stringify(spec))
+    if (current && JSON.stringify(current.spec) === JSON.stringify(spec)) {
+      this.expireLater(id);
       return { ok: true, widget };
+    }
     const shown = this.hub.show(spec, { id: widget, owner });
+    if (shown.ok) this.expireLater(id);
     return shown.ok ? { ok: true, widget } : shown;
   }
 
   remove(id: string): boolean {
     this.last.delete(id);
+    this.expiry.get(id)?.();
+    this.expiry.delete(id);
     return this.hub.dismiss(Agents.widgetId(id));
+  }
+
+  /** Stop the silence timers (the hub is closing). */
+  close() {
+    for (const cancel of this.expiry.values()) cancel();
+    this.expiry.clear();
+  }
+
+  /** (Re)start the silence timer of an agent. */
+  private expireLater(id: string) {
+    this.expiry.get(id)?.();
+    this.expiry.set(
+      id,
+      this.clock.later(AGENT_TTL_MS, () => this.remove(id)),
+    );
   }
 }

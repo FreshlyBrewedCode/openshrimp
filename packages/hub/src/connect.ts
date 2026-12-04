@@ -1,0 +1,210 @@
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { TokenStore } from "./tokens.ts";
+
+/**
+ * `openshrimp connect claude-code` / `disconnect claude-code`: the zero-editing setup for the
+ * Claude Code integration (principle 8), every step an explicit, visible grant (principle 5).
+ *
+ *   1. a token named `claude-code` (a new one each time; the old one is revoked)
+ *   2. a client file `<config dir>/claude-code.env` (mode 0600) with the hub's URL and that
+ *      token: what the plugin's hooks read, and what the MCP server's headers helper reads
+ *   3. the hub's MCP server added to Claude Code at user scope, as `openshrimp`. The entry holds
+ *      no secret: a one-line `headersHelper` reads the token from the client file whenever
+ *      Claude Code connects, so revoking the token (or `disconnect`) cuts it off at once and the
+ *      token is in exactly one file
+ *   4. the plugin (hooks) installed from this repository's marketplace, user scope
+ *
+ * Claude Code is driven through its own CLI (`claude mcp …`, `claude plugin …`), never by
+ * editing its files. `disconnect` undoes all four.
+ */
+
+export const INTEGRATION = "claude-code";
+export const CLIENT_FILE = "claude-code.env";
+export const MCP_NAME = "openshrimp";
+export const PLUGIN_ID = "openshrimp@openshrimp";
+export const MARKETPLACE = "openshrimp";
+/** Where the marketplace comes from when this isn't running from a checkout of the repository. */
+export const MARKETPLACE_REMOTE = "FreshlyBrewedCode/openshrimp";
+
+export interface ClaudeCli {
+  /** Run `claude <args>`; never throws. */
+  run(args: string[]): { code: number; out: string };
+}
+
+/** The `claude` found on PATH, or null. */
+export function findClaude(bin: string | null = Bun.which("claude")): ClaudeCli | null {
+  if (!bin) return null;
+  return {
+    run(args) {
+      try {
+        const p = Bun.spawnSync([bin, ...args], { stdin: "ignore", timeout: 120_000 });
+        return { code: p.exitCode ?? 1, out: `${p.stdout}${p.stderr}`.trim() };
+      } catch (e) {
+        return { code: 1, out: (e as Error).message };
+      }
+    },
+  };
+}
+
+export const clientFilePath = (configDir: string) => join(configDir, CLIENT_FILE);
+
+/** The client file: plain `key=value` lines, which the hook script reads without any parser. */
+export function writeClientFile(configDir: string, url: string, token: string): string {
+  const file = clientFilePath(configDir);
+  mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  const tmp = `${file}.tmp`;
+  writeFileSync(
+    tmp,
+    `# Written by \`openshrimp connect claude-code\`; \`openshrimp disconnect claude-code\` removes it.\n` +
+      `# The Claude Code hooks and the MCP entry read the hub's URL and token from here.\n` +
+      `url=${url}\ntoken=${token}\n`,
+    { mode: 0o600 },
+  );
+  chmodSync(tmp, 0o600);
+  renameSync(tmp, file);
+  return file;
+}
+
+/**
+ * The MCP entry for Claude Code: the hub's URL and a helper command that prints the
+ * `Authorization` header from the client file (one `sed`, no secret in Claude Code's config).
+ */
+export function mcpEntry(url: string, clientFile: string): string {
+  if (/['\n\r\\]/.test(clientFile))
+    throw new Error(`the config dir path may not contain quotes or backslashes: ${clientFile}`);
+  const helper = `sed -n 's/^token=\\(.*\\)$/{"Authorization":"Bearer \\1"}/p' '${clientFile}'`;
+  return JSON.stringify({ type: "http", url: `${url}/mcp`, headersHelper: helper });
+}
+
+export interface ConnectOptions {
+  configDir: string;
+  /** True when the config dir is not the default one (the hooks then need OPENSHRIMP_CONFIG_DIR). */
+  customConfigDir: boolean;
+  port: number;
+  tokens: TokenStore;
+  claude: ClaudeCli | null;
+  /** The marketplace to add: this checkout's root, or the GitHub repository. */
+  marketplaceSource: string;
+  mcp: boolean;
+  plugin: boolean;
+  say: (line: string) => void;
+}
+
+const ok = "  ✔ ";
+const bad = "  ✘ ";
+const first = (out: string) =>
+  out
+    .split("\n")
+    .find((l) => l.trim())
+    ?.trim() ?? "no output";
+
+/** Returns the exit code. */
+export function connect(o: ConnectOptions): number {
+  const url = `http://127.0.0.1:${o.port}`;
+  let failed = false;
+  o.tokens.revoke(INTEGRATION);
+  const { token } = o.tokens.create(INTEGRATION);
+  const file = writeClientFile(o.configDir, url, token);
+  o.say(`Connecting Claude Code to the hub at ${url}`);
+  o.say(`${ok}token "${INTEGRATION}" created (stored hashed in ${o.tokens.file})`);
+  o.say(`${ok}client file ${file} (mode 600): the URL and the token, for the hooks`);
+
+  const step = (what: string, args: string[], tolerate?: RegExp) => {
+    const r = o.claude!.run(args);
+    if (r.code === 0) return o.say(`${ok}${what}`);
+    if (tolerate?.test(r.out)) return;
+    failed = true;
+    o.say(`${bad}${what}: ${first(r.out)}`);
+  };
+
+  if (!o.claude) {
+    o.say(`${bad}Claude Code (\`claude\`) is not on PATH, so nothing was added to it.`);
+    o.say("    Install it, then run this command again; or by hand:");
+    if (o.mcp) o.say(`      claude mcp add-json --scope user ${MCP_NAME} '${mcpEntry(url, file)}'`);
+    if (o.plugin) {
+      o.say(`      claude plugin marketplace add ${o.marketplaceSource}`);
+      o.say(`      claude plugin install ${PLUGIN_ID} --scope user`);
+    }
+    failed = true;
+  } else {
+    if (o.mcp) {
+      o.claude.run(["mcp", "remove", MCP_NAME, "--scope", "user"]); // replace an earlier entry
+      step(`MCP server "${MCP_NAME}" added to Claude Code (user scope; no secret in its entry)`, [
+        "mcp",
+        "add-json",
+        "--scope",
+        "user",
+        MCP_NAME,
+        mcpEntry(url, file),
+      ]);
+    }
+    if (o.plugin) {
+      step(`marketplace "${MARKETPLACE}" added (${o.marketplaceSource})`, [
+        "plugin",
+        "marketplace",
+        "add",
+        o.marketplaceSource,
+      ]);
+      step(`plugin ${PLUGIN_ID} installed (user scope): reports sessions to the hub`, [
+        "plugin",
+        "install",
+        PLUGIN_ID,
+        "--scope",
+        "user",
+      ]);
+    }
+  }
+  if (o.customConfigDir)
+    o.say(
+      `\nNote: the hooks look in the default config dir unless OPENSHRIMP_CONFIG_DIR=${o.configDir} is set where Claude Code starts.`,
+    );
+  o.say(
+    `\n${failed ? "Not everything worked (see above). " : ""}Next: start the hub (openshrimp serve${o.port === 7970 ? "" : ` --port ${o.port}`}), open the simulator, and start Claude Code (new sessions only; running ones keep their old setup).`,
+  );
+  o.say("Undo everything: openshrimp disconnect claude-code");
+  return failed ? 1 : 0;
+}
+
+export interface DisconnectOptions {
+  configDir: string;
+  tokens: TokenStore;
+  claude: ClaudeCli | null;
+  say: (line: string) => void;
+}
+
+export function disconnect(o: DisconnectOptions): number {
+  let failed = false;
+  o.say("Disconnecting Claude Code from OpenShrimp");
+  o.say(
+    o.tokens.revoke(INTEGRATION)
+      ? `${ok}token "${INTEGRATION}" revoked`
+      : `  · no token "${INTEGRATION}" (already revoked)`,
+  );
+  const file = clientFilePath(o.configDir);
+  if (existsSync(file)) {
+    rmSync(file);
+    o.say(`${ok}client file ${file} removed`);
+  } else o.say("  · no client file (already removed)");
+
+  if (!o.claude) {
+    o.say(`${bad}Claude Code (\`claude\`) is not on PATH: remove what was added to it by hand:`);
+    o.say(`      claude mcp remove ${MCP_NAME} --scope user`);
+    o.say(`      claude plugin uninstall ${PLUGIN_ID} --scope user`);
+    o.say(`      claude plugin marketplace remove ${MARKETPLACE}`);
+    return 1;
+  }
+  const step = (what: string, args: string[]) => {
+    const r = o.claude!.run(args);
+    if (r.code === 0) return o.say(`${ok}${what}`);
+    if (/not found|no mcp server|not installed|no such/i.test(r.out))
+      return o.say(`  · ${what}: nothing to remove`);
+    failed = true;
+    o.say(`${bad}${what}: ${first(r.out)}`);
+  };
+  step(`MCP server "${MCP_NAME}" removed`, ["mcp", "remove", MCP_NAME, "--scope", "user"]);
+  step(`plugin ${PLUGIN_ID} uninstalled`, ["plugin", "uninstall", PLUGIN_ID, "--scope", "user"]);
+  step(`marketplace "${MARKETPLACE}" removed`, ["plugin", "marketplace", "remove", MARKETPLACE]);
+  o.say("\nDone. Claude Code sessions that are already running keep their hooks until they end.");
+  return failed ? 1 : 0;
+}

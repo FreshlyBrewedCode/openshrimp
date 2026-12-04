@@ -1,0 +1,315 @@
+{
+  "schemaVersion": 1,
+  "id": "accordion-in-motion",
+  "title": "Accordion in motion",
+  "description": "R3Motion as the OS plays it: four widgets in equal panes; the bottom button opens them one after another, api grows full screen and stays white, docs asks and opens, and its answer folds the stack back to equal panes.",
+  "profile": "square-240",
+  "start": "2026-12-04T18:00:00Z",
+  "sceneHint": {
+    "layout": "stack",
+    "direction": "vertical"
+  },
+  "widgets": {
+    "pasta": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "calm"
+          },
+          "children": ["value", "label", "bar"]
+        },
+        "value": {
+          "type": "Value",
+          "props": {
+            "text": {
+              "$countdown": "2026-12-04T18:12:40Z"
+            }
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Pasta"
+          }
+        },
+        "bar": {
+          "type": "Bar",
+          "props": {
+            "value": {
+              "$progress": "2026-12-04T17:52:40Z",
+              "to": "2026-12-04T18:12:40Z",
+              "remaining": true
+            }
+          }
+        }
+      }
+    },
+    "api-working": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working"
+          },
+          "children": ["state", "name", "detail"]
+        },
+        "state": {
+          "type": "Value",
+          "props": {
+            "text": "Working"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "api"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "cargo test"
+          }
+        }
+      }
+    },
+    "api": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "notice"
+          },
+          "children": ["state", "name", "detail"]
+        },
+        "state": {
+          "type": "Value",
+          "props": {
+            "text": "Done"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "api"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": ["12 files changed", "tests pass"]
+          }
+        }
+      }
+    },
+    "web": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working"
+          },
+          "children": ["state", "name", "shrimp", "detail"]
+        },
+        "state": {
+          "type": "Value",
+          "props": {
+            "text": "Working"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "web"
+          }
+        },
+        "shrimp": {
+          "type": "Shrimp",
+          "props": {
+            "state": "working"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": [
+              "Read",
+              {
+                "$elapsed": "2026-12-04T17:59:40Z"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "docs": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working"
+          },
+          "children": ["state", "name", "shrimp", "detail"]
+        },
+        "state": {
+          "type": "Value",
+          "props": {
+            "text": "Working"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "docs"
+          }
+        },
+        "shrimp": {
+          "type": "Shrimp",
+          "props": {
+            "state": "working"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": [
+              "Write",
+              {
+                "$elapsed": "2026-12-04T17:59:00Z"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "docs-asks": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "needs-you"
+          },
+          "children": ["question", "name", "choice"]
+        },
+        "question": {
+          "type": "Value",
+          "props": {
+            "text": "Run the migration on staging?",
+            "short": "asks"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "docs"
+          }
+        },
+        "choice": {
+          "type": "Choice",
+          "props": {
+            "options": [
+              {
+                "label": "No",
+                "value": "no"
+              },
+              {
+                "label": "Run",
+                "value": "run"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "timeline": [
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "pasta"
+    },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "api",
+      "spec": "api-working"
+    },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "web"
+    },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "docs"
+    },
+    {
+      "at": 0,
+      "type": "update",
+      "widget": "api",
+      "spec": "api",
+      "note": "four equal panes; api has finished (white)"
+    },
+    {
+      "at": 3000,
+      "type": "button",
+      "button": "bottom",
+      "note": "bottom: the timer opens"
+    },
+    {
+      "at": 5500,
+      "type": "button",
+      "button": "bottom",
+      "note": "bottom: api opens, still white"
+    },
+    {
+      "at": 8000,
+      "type": "button",
+      "button": "middle",
+      "note": "middle: api grows full screen, white"
+    },
+    {
+      "at": 10500,
+      "type": "button",
+      "button": "middle",
+      "note": "middle: back, api open"
+    },
+    {
+      "at": 13000,
+      "type": "update",
+      "widget": "docs",
+      "spec": "docs-asks",
+      "note": "docs asks: orange, it takes the open pane"
+    },
+    {
+      "at": 17000,
+      "type": "input",
+      "widget": "docs",
+      "element": "choice",
+      "event": "choose",
+      "value": "run",
+      "note": "tap Run"
+    },
+    {
+      "at": 17500,
+      "type": "update",
+      "widget": "docs",
+      "spec": "docs",
+      "note": "back to work: the pane folds, equal panes again"
+    }
+  ]
+}

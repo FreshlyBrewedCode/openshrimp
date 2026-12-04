@@ -143,6 +143,11 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
 
 - **React design lab** (`packages/lab`): the _design reference_ and the place to evolve the
   design language and motion quickly. Also hosts the OS simulator and the scenario viewer.
+  The simulator draws a `Scene` plus the widget specs it names and animates between scenes
+  (`SceneView`); where scenes come from is pluggable: the reducer playing a scenario in the
+  browser now, the hub over the device protocol later (then it is a device: buttons and
+  touches go out as `event`s). Motion is data too: `interpolate(sceneA, sceneB, t)` gives the
+  frame to draw, timed by the `motion` tokens, so the device can animate the same way.
 - **Rust core** (`crates/`): the _device truth_. Widget + pane size → layout → **display list**
   (flat draw commands) → rasterizer that draws any rectangle of the screen into a buffer. On the
   C6 it renders in horizontal bands (no PSRAM); on the S3 it can render full frames from PSRAM.
@@ -150,7 +155,7 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
   device's exact pixels. If our rasterizer is too slow on hardware, LVGL can become the backend
   behind the display list without touching layout or collapse logic.
 - **Kept in step by** one shared tokens file (`packages/schema/tokens.json`: colours, surfaces,
-  type scale, spacing, pane sizes, drop table, element metrics) and shared **scenario** files
+  type scale, spacing, pane sizes, drop table, element metrics, motion) and shared **scenario** files
   (`packages/schema/scenarios/*.json`: widgets, a scene hint and a timeline of the same inputs
   the OS reducer takes: widget added, updated, status changed, dismissed, button pressed, touch
   input). Later: a check that

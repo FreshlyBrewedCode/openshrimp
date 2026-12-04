@@ -125,7 +125,7 @@ function Player({ s }: { s: Scenario }) {
   );
 }
 
-function describe(t: ScenarioStep): string {
+export function describe(t: ScenarioStep): string {
   switch (t.type) {
     case "add":
       return `add ${t.widget}${t.spec ? ` (${t.spec})` : ""}`;

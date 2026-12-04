@@ -163,6 +163,7 @@ nav a.on {
   align-items: center;
 }
 .clock {
+  white-space: nowrap;
   margin-left: 8px;
   font-variant-numeric: tabular-nums;
 }
@@ -200,4 +201,138 @@ nav a.on {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+/* Simulator */
+.sim {
+  display: flex;
+  gap: 48px;
+  padding: 40px 48px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.sim-bare {
+  display: inline-block;
+  padding: 24px;
+}
+.sim-devices {
+  display: flex;
+  gap: 56px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.sim-devices figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.sim-devices figcaption {
+  max-width: 300px;
+  font-size: 13px;
+  line-height: 18px;
+  color: #5a5a5a;
+}
+.device-case {
+  background: linear-gradient(150deg, #2c2c2e, #141415 60%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.07),
+    0 10px 28px rgba(0, 0, 0, 0.22),
+    0 2px 5px rgba(0, 0, 0, 0.18);
+}
+.device-button {
+  padding: 0;
+  border: 0;
+  background: #1f1f20;
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+  transition: transform 80ms;
+}
+.device-button:active,
+.device-button.down {
+  transform: translateX(-2.5px);
+  background: #2a2a2c;
+}
+.sim-panel {
+  width: 360px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 13px;
+}
+.sim-panel .desc {
+  margin: 0;
+  line-height: 18px;
+  color: #4a4a4a;
+}
+.sim-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.sim-panel select,
+.poke button {
+  border: 1px solid #bdbdbd;
+  background: #fbfbfb;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font: inherit;
+}
+.poke button {
+  font-weight: 600;
+  cursor: pointer;
+}
+.scrubber {
+  position: relative;
+}
+.scrubber input {
+  width: 100%;
+  margin: 0;
+  accent-color: #ff6a3d;
+}
+.scrubber .ticks {
+  position: relative;
+  height: 8px;
+  margin: 0 8px;
+}
+.scrubber .ticks i {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 8px;
+  background: #8a8580;
+}
+.sim-steps {
+  padding-left: 26px;
+  margin: 0;
+  max-height: 280px;
+  overflow: auto;
+}
+.sim-steps li {
+  padding: 3px 0;
+  color: #8a8580;
+}
+.sim-steps li.past {
+  color: #111;
+}
+.sim-steps li button {
+  all: unset;
+  display: block;
+  cursor: pointer;
+}
+.sim-steps li span {
+  color: #5a5a5a;
+}
+.scene-info,
+.poke {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.scene-info span {
+  color: #5a5a5a;
+}
+.poke-id {
+  width: 90px;
 }

@@ -1,0 +1,89 @@
+import { describe, expect, test } from "bun:test";
+import { playScenario } from "@openshrimp/os";
+import { scenarios, validateScenario, type Scenario } from "@openshrimp/schema";
+import { advance, clockOf, put, remove, sceneNow, seek, send, startPlayback } from "./playback.ts";
+import { agentWidget, SANDBOX, statusOf } from "./sandbox.ts";
+
+const scenario = (id: string): Scenario => validateScenario(scenarios[id]).scenario!;
+
+describe("playback", () => {
+  for (const id of Object.keys(scenarios)) {
+    test(`${id}: advancing the clock shows what playScenario plays`, () => {
+      const s = scenario(id);
+      const played = playScenario(s);
+      // The last scene at each moment is what the screen shows then.
+      const at = new Map<number, (typeof played)[0]["scene"]>();
+      for (const p of played) at.set(p.at, p.scene);
+      let pb = startPlayback(s);
+      for (const [t, scene] of at) {
+        pb = advance(pb, t);
+        expect(sceneNow(pb)).toEqual(scene);
+      }
+    });
+  }
+
+  test("the peek settles into the split two seconds after it rose, while the clock runs", () => {
+    let pb = advance(startPlayback(scenario("split-in-motion")), 3000);
+    expect(sceneNow(pb).peek?.widget).toBe("fix-auth");
+    pb = advance(pb, 4999);
+    expect(sceneNow(pb).layout).toBe("focus");
+    pb = advance(pb, 5000);
+    expect(sceneNow(pb).layout).toBe("stack");
+  });
+
+  test("seek starts again: going back shows the earlier scene", () => {
+    const pb = advance(startPlayback(scenario("split-in-motion")), 15000);
+    expect(sceneNow(pb).panes).toHaveLength(3);
+    const back = seek(pb, 4000);
+    expect(back.t).toBe(4000);
+    expect(sceneNow(back).peek?.widget).toBe("fix-auth");
+  });
+
+  test("advance never goes backwards", () => {
+    const pb = advance(startPlayback(scenario("split-in-motion")), 6000);
+    expect(advance(pb, 1000)).toBe(pb);
+  });
+
+  test("button presses go to the reducer at the playback's time", () => {
+    let pb = advance(startPlayback(scenario("accordion-in-motion")), 1000);
+    expect(sceneNow(pb).layout).toBe("stack");
+    pb = send(pb, { type: "button", button: "bottom" });
+    expect(sceneNow(pb).panes[0]).toMatchObject({ widget: "pasta", open: true });
+    // A press that changes nothing returns the same playback.
+    const focused = send(pb, { type: "button", button: "middle" });
+    expect(send(focused, { type: "button", button: "top", press: "long" })).toBe(focused);
+  });
+
+  test("the clock time values show is the scenario's start plus its time", () => {
+    const pb = advance(startPlayback(scenario("split-in-motion")), 1500);
+    expect(new Date(clockOf(pb)).toISOString()).toBe("2026-12-04T18:00:01.500Z");
+  });
+});
+
+describe("sandbox", () => {
+  test("agents in every status validate and declare it", () => {
+    for (const status of ["calm", "working", "notice", "needs-you"] as const)
+      expect(statusOf(agentWidget("api", status, 0))).toBe(status);
+  });
+
+  test("put adds, changes and remove dismisses, through the reducer", () => {
+    let pb = advance(startPlayback(SANDBOX), 0);
+    pb = put(pb, "api", agentWidget("api", "working", 0));
+    expect(sceneNow(pb)).toMatchObject({ layout: "focus", panes: [{ widget: "api" }] });
+    pb = advance(pb, 1000);
+    pb = put(pb, "web", agentWidget("web", "needs-you", 1000));
+    expect(sceneNow(pb).peek).toMatchObject({ widget: "web", surface: "orange" });
+    pb = put(pb, "web", agentWidget("web", "working", 1000));
+    expect(sceneNow(pb).peek).toBeUndefined();
+    pb = remove(pb, "api");
+    expect(sceneNow(pb).panes.map((p) => p.widget)).toEqual(["web"]);
+    expect(remove(pb, "nope")).toBe(pb);
+  });
+
+  test("a notice the OS dismisses (long middle press) leaves the specs too", () => {
+    let pb = put(advance(startPlayback(SANDBOX), 0), "api", agentWidget("api", "notice", 0));
+    pb = send(pb, { type: "button", button: "middle", press: "long" });
+    expect(sceneNow(pb).panes).toEqual([]);
+    expect(pb.widgets).toEqual({});
+  });
+});

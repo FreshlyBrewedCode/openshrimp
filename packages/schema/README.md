@@ -7,7 +7,8 @@ Rust core. Apache-2.0 ([LICENSE](LICENSE)), so integrations and other firmware c
 
 Plain JSON, no comments, no TypeScript-only constructs:
 
-- [`tokens.json`](tokens.json): colours, surfaces, status → surface, and per form-factor profile
+- [`tokens.json`](tokens.json): colours, surfaces, status → surface, motion (easing and
+  durations between scenes), and per form-factor profile
   (`square-240`) the canvas, pane sizes, stack limits, type scale (sizes, weight, tracking, line
   height), narrow-pane sizes, drop table and element metrics (sizes, gaps, paddings).
 - [`glyphs.json`](glyphs.json): the shapes lifted from the boards (shrimp and its eyes per

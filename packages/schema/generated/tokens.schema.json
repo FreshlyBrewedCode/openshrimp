@@ -127,6 +127,68 @@
         ]
       }
     },
+    "motion": {
+      "type": "object",
+      "properties": {
+        "easing": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "items": false,
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "durations": {
+          "type": "object",
+          "properties": {
+            "move": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "accordion": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "surface": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "content": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "move",
+            "accordion",
+            "surface",
+            "content"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "easing",
+        "durations"
+      ],
+      "additionalProperties": false
+    },
     "profiles": {
       "type": "object",
       "propertyNames": {
@@ -179,6 +241,9 @@
           },
           "paneGap": {
             "type": "number"
+          },
+          "paneGapColor": {
+            "type": "string"
           },
           "panes": {
             "type": "array",
@@ -415,6 +480,7 @@
           "canvas",
           "padding",
           "paneGap",
+          "paneGapColor",
           "panes",
           "stack",
           "type",
@@ -433,6 +499,7 @@
     "surfaces",
     "statusSurfaces",
     "calmAlternation",
+    "motion",
     "profiles"
   ],
   "additionalProperties": false

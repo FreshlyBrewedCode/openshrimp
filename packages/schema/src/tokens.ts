@@ -41,6 +41,11 @@ const Profile = z.strictObject({
   }),
   padding: z.strictObject({ x: z.number() }),
   paneGap: z.number(),
+  /**
+   * Colour token of the thin line between stacked panes (R3Stack). Black: it must differ from
+   * every surface two neighbours can share (two working panes are both track grey).
+   */
+  paneGapColor: z.string(),
   panes: z.array(z.strictObject({ name: PaneName, size: z.number().int() })),
   stack: z.strictObject({
     directions: z.array(z.enum(["vertical", "horizontal"])),
@@ -76,6 +81,26 @@ const SurfaceColors = z.strictObject({
   muted: z.string(),
 });
 
+/**
+ * Motion between two scenes, lifted from the motion boards (R2Motion, R3Motion, R4Motion all
+ * use one easing; their transitions take 6 % of a 16 s or 18 s loop). Durations in ms.
+ */
+const Motion = z.strictObject({
+  /** A cubic Bézier (x1, y1, x2, y2), as CSS `cubic-bezier()`: slow start, long soft landing. */
+  easing: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+  durations: z.strictObject({
+    /** Panes resize, a peek rises or settles, a pane grows to focus, panes enter or leave. */
+    move: z.number().int().positive(),
+    /** Any transition into, out of or within an accordion (R3Motion). */
+    accordion: z.number().int().positive(),
+    /** A pane's surface colour cross-fades (R4Motion's segments). */
+    surface: z.number().int().positive(),
+    /** A widget's content changes in place: old and new cross-fade (R4Motion's steps). */
+    content: z.number().int().positive(),
+  }),
+});
+export type Motion = z.infer<typeof Motion>;
+
 export const TokensSchema = z.strictObject({
   tokensVersion: z.literal(1),
   font: z.strictObject({ family: z.string() }),
@@ -83,6 +108,7 @@ export const TokensSchema = z.strictObject({
   surfaces: z.record(SurfaceName, SurfaceColors),
   statusSurfaces: z.record(Status, SurfaceName),
   calmAlternation: z.array(SurfaceName),
+  motion: Motion,
   profiles: z.record(z.string(), Profile),
 });
 export type Tokens = z.infer<typeof TokensSchema>;

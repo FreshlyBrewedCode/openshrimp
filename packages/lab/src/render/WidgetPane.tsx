@@ -8,7 +8,7 @@ import { useMemo, type CSSProperties } from "react";
 import type { Draw, TextDraw } from "./draw.ts";
 import { FONT_FAMILY } from "./fonts.ts";
 import { Glyph } from "./Glyph.tsx";
-import { layoutWidget, normalizeCorners, type Corners, type Size } from "./layout.ts";
+import { layoutWidget, normalizeCorners, type Corners, type Hit, type Size } from "./layout.ts";
 import { canvasMeasure, type Measure } from "./measure.ts";
 import { Qr, qrModules } from "./Qr.tsx";
 
@@ -27,6 +27,8 @@ export interface WidgetPaneProps {
   step?: PaneName;
   measure?: Measure;
   className?: string;
+  /** Touch: called with the target (a Choice button, a Toggle) when one is clicked. */
+  onInput?: (hit: Hit) => void;
 }
 
 /**
@@ -42,6 +44,7 @@ export function WidgetPane({
   step,
   measure = canvasMeasure,
   className,
+  onInput,
 }: WidgetPaneProps) {
   const resolved = useMemo(() => resolveWidget(widget, now), [widget, now]);
   const layout = layoutWidget(resolved, size, { measure, corners, surface, step });
@@ -67,6 +70,29 @@ export function WidgetPane({
       {layout.draws.map((d, i) => (
         <Paint key={i} draw={d} size={size} />
       ))}
+      {onInput &&
+        layout.hits.map((h, i) => (
+          <button
+            key={`hit${i}`}
+            type="button"
+            aria-label={`${h.event} ${String(h.value)}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onInput(h);
+            }}
+            style={{
+              position: "absolute",
+              left: h.x,
+              top: h.y,
+              width: h.w,
+              height: h.h,
+              padding: 0,
+              border: 0,
+              background: "transparent",
+              cursor: "pointer",
+            }}
+          />
+        ))}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import {
+  color,
   validateScenario,
   scenarios,
   type ElementType,
@@ -125,7 +126,8 @@ export interface StackPane {
  */
 export function DeviceStack({
   panes,
-  gapColor = "#2A2826",
+  // The boards draw the line in track (before working became track); the OS uses paneGapColor.
+  gapColor = color("track"),
   gap = P.paneGap,
 }: {
   panes: StackPane[];

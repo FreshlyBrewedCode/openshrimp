@@ -27,15 +27,17 @@ element per screen.
 The machine-readable source is [`packages/schema/tokens.json`](../../packages/schema/tokens.json)
 (colours, surfaces, type scale, drop table, element metrics); this table is the summary.
 
-| Token        | Value     | Use                                          |
-| ------------ | --------- | -------------------------------------------- |
-| black        | `#000000` | background, calm                             |
-| warm white   | `#F4EFE8` | text; the "notice" surface                   |
-| orange       | `#FF6A3D` | the accent; the "needs you" surface          |
-| dim          | `#8A8580` | labels, detail text                          |
-| track        | `#2A2826` | bar and gauge tracks; "working" surface      |
-| calm 2       | `#1A1816` | second near-black for alternating calm panes |
-| dim on white | `#5A5652` | detail text on a white surface               |
+| Token           | Value     | Use                                          |
+| --------------- | --------- | -------------------------------------------- |
+| black           | `#000000` | background, calm                             |
+| warm white      | `#F4EFE8` | text; the "notice" surface                   |
+| orange          | `#FF6A3D` | the accent; the "needs you" surface          |
+| dim             | `#8A8580` | labels, detail text                          |
+| track           | `#2A2826` | bar and gauge tracks; "working" surface      |
+| calm 2          | `#1A1816` | second near-black for alternating calm panes |
+| dim on white    | `#5A5652` | detail text on a white surface               |
+| track on white  | `#DDD7CF` | bar and gauge tracks on the white surface    |
+| track on orange | `#C9502C` | bar and gauge tracks on the orange surface   |
 
 ## Status and surfaces
 
@@ -116,6 +118,34 @@ square: **full 240, half 120, third 80, quarter 60, strip ≈ 34**.
 - **Short forms:** a Label or Value may carry a `short` text for small panes (`Living room` →
   `Living`, a question → `asks`), as the strips in `R3Ladder.png` and `R3Stack.png` show.
 
+### How the OS places elements (settled by the design lab)
+
+The lab's renderer (`packages/lab/src/render/layout.ts`, see
+[agents/lab.md](../agents/lab.md)) turns these rules into code; the Rust core follows the same.
+
+- **Step by threshold:** a pane takes the rules of the largest step it reaches, counting the
+  gaps of a full stack (four panes of 58.5 are quarters). In-between heights (100, 190) use the
+  step below them and centre their content.
+- **Who stays:** the drop table first, then at most three elements at half, then the space
+  left (padding per step in `metrics.Pane`): elements drop from the back of the keep-order;
+  the value never drops. The value takes the largest size of the scale that fits (it may wrap
+  to three lines at full, two at half).
+- **Where, by type:** full and half stack top to bottom: steps, result disc, handoff glyph,
+  shrimp, label, short code, value + unit, bar, details, list, trend, toggle, buttons. At half
+  the shrimp moves beside the label and value, and the result disc sits before the value.
+  Below a half, one row: `[shrimp] label or next list row … [mark] value`, a thin bar or the
+  steps under it, the edge at the bottom.
+- **The label becomes an overline** (caps, 12) next to a list (`PACKING · 2/4`), steps, a short
+  code, a wrapping value or a result disc at full.
+- **Units:** a word unit (`min`) rides smaller in the accent; a symbol (`°`, `%`) at the value's
+  size. In rows the unit takes the text colour.
+- **The bar's edge form** runs along the straight part of the pane's bottom edge, between the
+  corner radii, so a rounded corner never clips it.
+- **Narrow panes** (columns of a horizontal stack, ≤ 100 wide) show only value and label,
+  centred, at their own sizes (`profiles.square-240.narrow`).
+- Glyph geometry (shrimp and its states, disc and marks, handoff glyph, phone mark) is shared
+  data in `packages/schema/glyphs.json`, lifted from the boards.
+
 ## Type scale
 
 Fonts are baked on the device at exactly these sizes, so the scale is a small fixed set per pane
@@ -186,21 +216,26 @@ you are away; the answer comes back as a result.
   - count" at a third, "Packing 2/4" at strip).
 - Choice buttons assume touch (the board has touch; confirm it feels right).
 - The QR codes in the boards encode placeholders (`OPENSHRIMP://PAIR/7K2-94Q`, `OPENSHRIMP://PR/482`).
-- Render flaw: in `R3Ladder.png` the timer's progress line at quarter and strip size is clipped
-  by the rounded corner.
-- The "working" surface: `R2Status` (palette A) and the token table use `#2A2826`, but the
-  working panes in `R3Stack.png` are `#1A1816` (calm 2). `tokens.json` follows palette A.
-- Bar tracks on the white and orange surfaces appear on no board; `tokens.json` has placeholders.
+- Bar tracks on the white and orange surfaces appear on no board; the lab picked track on white
+  and track on orange (above). Check them on the device.
 - The value weight: round 3's ladder uses 600 at full and half, every later board 700;
   `tokens.json` uses 700.
 - The pale "oops" shrimp (`R4Outcome.png`) is not a shrimp state in the catalog yet (proposed,
   not confirmed).
-- The four-column stack (values at 26) needs its own type sizes once the OS supports it.
+- Fixed in the lab: the timer's edge line in `R3Ladder.png` is no longer clipped by the rounded
+  corner (it runs between the corner radii).
+- Decided in the lab: the "working" surface is `#2A2826` (palette A, `R2Status`). The working
+  panes in `R3Stack.png` (`#1A1816`) are superseded: calm 2 is the calm alternation, and a
+  working pane must not look like a calm one.
+- The four-column stack has its own sizes now (value 26 or 22, label 14); the OS still has to
+  use them.
 
 ## Superseded (do not carry forward)
 
 - The 2 × 2 "Quad" frame in `R2Split.png` and the 2 × 2 "four states" tile in `R2Shrimp.png`.
 - The blue in `Signal.png`.
+- The working panes drawn in calm 2 (`#1A1816`) in `R3Stack.png` and
+  `R4Outcome.png`: working is `#2A2826`.
 - Round-1 directions not picked up: `DotMatrix`, `Terminal`, `Instrument`, `Headline`. The
   favourites were Ember (`Main.png`), Signal and Shrimp (`Mascot.png`); `Perimeter` survives only
   as the edge gauge.

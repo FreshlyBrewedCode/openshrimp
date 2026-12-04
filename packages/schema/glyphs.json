@@ -1,0 +1,109 @@
+{
+  "glyphsVersion": 1,
+  "glyphs": {
+    "shrimp": {
+      "viewBox": [0, 0, 100, 100],
+      "parts": [
+        { "arc": [50, 50, 26, 174, 58], "stroke": "body", "width": 22 },
+        { "arc": [50, 50, 26, 236, 34], "stroke": "body", "width": 20 },
+        { "arc": [50, 50, 26, 274, 34], "stroke": "body", "width": 19 },
+        { "arc": [50, 50, 26, 312, 34], "stroke": "body", "width": 17 },
+        { "arc": [50, 50, 26, 350, 32], "stroke": "body", "width": 15 },
+        { "arc": [50, 50, 26, 26, 30], "stroke": "body", "width": 13 },
+        { "arc": [50, 50, 26, 60, 26], "stroke": "body", "width": 11 },
+        { "path": "M50 71L33 64L37 76L32 88L50 81Z", "fill": "body" },
+        {
+          "path": "M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84",
+          "stroke": "body",
+          "width": 2.5,
+          "cap": "round"
+        }
+      ]
+    },
+    "shrimpEyeOpen": {
+      "viewBox": [0, 0, 100, 100],
+      "parts": [{ "circle": [23, 37, 3.2], "fill": "eye" }]
+    },
+    "shrimpEyeAsks": {
+      "viewBox": [0, 0, 100, 100],
+      "parts": [{ "circle": [23, 37, 3.6], "fill": "eye" }]
+    },
+    "shrimpEyeAsleep": {
+      "viewBox": [0, 0, 100, 100],
+      "parts": [{ "path": "M19 38h8", "stroke": "eye", "width": 2.4, "cap": "round" }]
+    },
+    "shrimpEyeHappy": {
+      "viewBox": [0, 0, 100, 100],
+      "parts": [{ "path": "M19 39q4-6 8 0", "stroke": "eye", "width": 2.6, "cap": "round" }]
+    },
+    "disc": {
+      "viewBox": [0, 0, 48, 48],
+      "parts": [{ "circle": [24, 24, 24], "fill": "disc" }]
+    },
+    "discCheck": {
+      "viewBox": [0, 0, 48, 48],
+      "parts": [
+        {
+          "path": "M14 25l7 7 13-15",
+          "stroke": "mark",
+          "width": 5,
+          "cap": "round",
+          "join": "round"
+        }
+      ]
+    },
+    "discCross": {
+      "viewBox": [0, 0, 48, 48],
+      "parts": [
+        { "path": "M16 16l16 16M32 16l-16 16", "stroke": "mark", "width": 5, "cap": "round" }
+      ]
+    },
+    "markCheck": {
+      "viewBox": [0, 0, 24, 24],
+      "parts": [
+        {
+          "path": "M4 13l5 5 11-12",
+          "stroke": "mark",
+          "width": 3.4,
+          "cap": "round",
+          "join": "round"
+        }
+      ]
+    },
+    "markCross": {
+      "viewBox": [0, 0, 24, 24],
+      "parts": [
+        { "path": "M5 5l14 14M19 5l-14 14", "stroke": "mark", "width": 3.4, "cap": "round" }
+      ]
+    },
+    "handoff": {
+      "viewBox": [0, 0, 120, 60],
+      "parts": [
+        { "rect": [4, 14, 34, 34, 9], "stroke": "device", "width": 5 },
+        {
+          "path": "M52 31h20M64 23l8 8-8 8",
+          "stroke": "phone",
+          "width": 5,
+          "cap": "round",
+          "join": "round"
+        },
+        { "rect": [86, 4, 30, 52, 7], "stroke": "phone", "width": 5 },
+        { "path": "M98 47h6", "stroke": "phone", "width": 5, "cap": "round" }
+      ]
+    },
+    "phone": {
+      "viewBox": [0, 0, 24, 24],
+      "parts": [
+        { "rect": [6, 2, 12, 20, 3], "stroke": "phone", "width": 2.6 },
+        { "path": "M11 18h2", "stroke": "phone", "width": 2.6, "cap": "round" }
+      ]
+    }
+  },
+  "shrimpStates": {
+    "idle": { "body": "accent", "eye": "shrimpEyeOpen" },
+    "working": { "body": "text", "eye": "shrimpEyeOpen" },
+    "asleep": { "body": "muted", "eye": "shrimpEyeAsleep" },
+    "asks": { "body": "accent", "eye": "shrimpEyeAsks" },
+    "celebrating": { "body": "accent", "eye": "shrimpEyeHappy" }
+  }
+}

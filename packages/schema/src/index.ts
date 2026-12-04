@@ -11,6 +11,7 @@ export {
   type ElementDef,
   type ElementType,
 } from "./catalog.ts";
+export { Glyph, GlyphPart, glyphs, GlyphsSchema, type Glyphs } from "./glyphs.ts";
 export { jsonSchemas } from "./json-schema.ts";
 export { resolveWidget } from "./resolve.ts";
 export {

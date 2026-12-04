@@ -1,0 +1,203 @@
+/* Page chrome only. Everything inside a pane is placed by the layout and painted inline. */
+body {
+  margin: 0;
+  background: #e8e8e6;
+  font-family: Inter, system-ui, sans-serif;
+  color: #111;
+}
+nav {
+  display: flex;
+  gap: 18px;
+  align-items: baseline;
+  padding: 12px 24px;
+  background: #111;
+  color: #f4efe8;
+  font-size: 14px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+nav a {
+  color: #8a8580;
+  text-decoration: none;
+}
+nav a.on {
+  color: #ff6a3d;
+}
+.board {
+  box-sizing: border-box;
+  padding: 64px;
+  display: flex;
+  flex-direction: column;
+}
+.eyebrow {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #b23a0a;
+}
+.board h1 {
+  margin: 0;
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 40px;
+  line-height: 44px;
+  color: #111;
+}
+.board p {
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
+  color: #4a4a4a;
+}
+.grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 72px;
+}
+.cap {
+  font:
+    600 13px/18px Inter,
+    system-ui,
+    sans-serif;
+  color: #161616;
+}
+.cap span {
+  font-weight: 400;
+  color: #5a5a5a;
+}
+.block {
+  display: block;
+}
+.ladder {
+  display: grid;
+  grid-template-columns: 96px repeat(4, 240px);
+  gap: 20px 40px;
+  align-items: center;
+}
+.rl {
+  font:
+    600 13px/18px Inter,
+    system-ui,
+    sans-serif;
+  color: #161616;
+}
+.rl span {
+  font-weight: 400;
+  color: #5a5a5a;
+}
+.ch {
+  font:
+    600 16px/22px Inter,
+    system-ui,
+    sans-serif;
+  color: #111;
+}
+.ch span {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  color: #5a5a5a;
+}
+.sizes-row {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+}
+.sizes-row > .rl {
+  width: 96px;
+  flex: none;
+}
+.missing {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 30px;
+  color: #8a8580;
+  font:
+    500 14px/20px "Space Grotesk",
+    sans-serif;
+}
+.scenario-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 24px;
+}
+.scenario-tabs button,
+.controls button {
+  border: 1px solid #bdbdbd;
+  background: #fbfbfb;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font:
+    600 13px/18px Inter,
+    system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+.scenario-tabs button span {
+  display: block;
+  font-weight: 400;
+  color: #5a5a5a;
+}
+.scenario-tabs button.on {
+  border-color: #ff6a3d;
+  background: #fff3ee;
+}
+.player {
+  display: flex;
+  gap: 40px;
+  margin-top: 24px;
+  align-items: flex-start;
+}
+.timeline {
+  width: 300px;
+  flex: none;
+  font-size: 13px;
+}
+.controls {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.clock {
+  margin-left: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.timeline .desc {
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+.timeline ol {
+  padding-left: 18px;
+  margin: 0;
+}
+.timeline li {
+  padding: 3px 0;
+  color: #8a8580;
+}
+.timeline li button {
+  all: unset;
+  display: block;
+  cursor: pointer;
+}
+.timeline li.past {
+  color: #4a4a4a;
+}
+.timeline li.on {
+  color: #111;
+  font-weight: 600;
+}
+.live {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.live-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

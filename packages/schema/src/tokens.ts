@@ -22,12 +22,15 @@ const TypeStyle = z.strictObject({
   weight: z.number().int(),
   /** In em, as in CSS letter-spacing. */
   letterSpacing: z.number(),
+  /** Line box height in em; text is centred vertically in it. */
+  lineHeight: z.number().positive(),
   uppercase: z.boolean(),
   /** Candidate sizes per pane, largest first; the OS takes the largest that fits. */
   sizes: perPane(z.array(z.number().int().positive()).min(1)),
 });
 
-const Metric = z.union([z.number(), perPane(z.number())]);
+/** A number, a number per pane, or a list of numbers (e.g. confetti positions). */
+const Metric = z.union([z.number(), perPane(z.number()), z.array(z.number())]);
 
 const Profile = z.strictObject({
   canvas: z.strictObject({
@@ -46,6 +49,16 @@ const Profile = z.strictObject({
     maxPanes: z.number().int(),
   }),
   type: z.record(z.string(), TypeStyle),
+  /**
+   * Narrow panes (columns of a horizontal stack, narrower than `maxWidth`): only the value and
+   * the label show, centred, value over label, at these sizes.
+   */
+  narrow: z.strictObject({
+    maxWidth: z.number(),
+    value: z.array(z.number().int().positive()).min(1),
+    label: z.array(z.number().int().positive()).min(1),
+    gap: z.number(),
+  }),
   /** Per element and pane: the form it takes there, or null where it drops out. */
   drop: z.record(z.string(), z.record(PaneName, z.string().nullable())),
   metrics: z.record(z.string(), z.record(z.string(), Metric)),
@@ -59,6 +72,8 @@ const SurfaceColors = z.strictObject({
   fill: z.string(),
   track: z.string(),
   accent: z.string(),
+  /** Quiet strokes: an open list row, the device square of the handoff glyph. */
+  muted: z.string(),
 });
 
 export const TokensSchema = z.strictObject({

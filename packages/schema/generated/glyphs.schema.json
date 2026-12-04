@@ -1,0 +1,278 @@
+{
+  "$id": "https://openshrimp.dev/schema/glyphs.schema.json",
+  "title": "OpenShrimp glyphs",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "glyphsVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "glyphs": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "viewBox": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "items": false,
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "parts": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "arc": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 5,
+                      "maxItems": 5
+                    },
+                    "stroke": {
+                      "type": "string"
+                    },
+                    "fill": {
+                      "type": "string"
+                    },
+                    "width": {
+                      "type": "number"
+                    },
+                    "cap": {
+                      "type": "string",
+                      "enum": [
+                        "butt",
+                        "round"
+                      ]
+                    },
+                    "join": {
+                      "type": "string",
+                      "enum": [
+                        "miter",
+                        "round"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "arc"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "stroke": {
+                      "type": "string"
+                    },
+                    "fill": {
+                      "type": "string"
+                    },
+                    "width": {
+                      "type": "number"
+                    },
+                    "cap": {
+                      "type": "string",
+                      "enum": [
+                        "butt",
+                        "round"
+                      ]
+                    },
+                    "join": {
+                      "type": "string",
+                      "enum": [
+                        "miter",
+                        "round"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "path"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "circle": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "stroke": {
+                      "type": "string"
+                    },
+                    "fill": {
+                      "type": "string"
+                    },
+                    "width": {
+                      "type": "number"
+                    },
+                    "cap": {
+                      "type": "string",
+                      "enum": [
+                        "butt",
+                        "round"
+                      ]
+                    },
+                    "join": {
+                      "type": "string",
+                      "enum": [
+                        "miter",
+                        "round"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "circle"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "rect": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 5,
+                      "maxItems": 5
+                    },
+                    "stroke": {
+                      "type": "string"
+                    },
+                    "fill": {
+                      "type": "string"
+                    },
+                    "width": {
+                      "type": "number"
+                    },
+                    "cap": {
+                      "type": "string",
+                      "enum": [
+                        "butt",
+                        "round"
+                      ]
+                    },
+                    "join": {
+                      "type": "string",
+                      "enum": [
+                        "miter",
+                        "round"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "rect"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "viewBox",
+          "parts"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "shrimpStates": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "eye": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "body",
+          "eye"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "glyphsVersion",
+    "glyphs",
+    "shrimpStates"
+  ],
+  "additionalProperties": false
+}

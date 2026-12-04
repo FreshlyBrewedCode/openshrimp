@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GlyphsSchema } from "./glyphs.ts";
 import { ScenarioSchema } from "./scenario.ts";
 import { TokensSchema } from "./tokens.ts";
 import { WidgetSpecSchema } from "./widget.ts";
@@ -25,6 +26,11 @@ export function jsonSchemas(): Record<string, object> {
       $id: "https://openshrimp.dev/schema/tokens.schema.json",
       title: "OpenShrimp tokens",
       ...z.toJSONSchema(TokensSchema, opts),
+    },
+    "glyphs.schema.json": {
+      $id: "https://openshrimp.dev/schema/glyphs.schema.json",
+      title: "OpenShrimp glyphs",
+      ...z.toJSONSchema(GlyphsSchema, opts),
     },
   };
 }

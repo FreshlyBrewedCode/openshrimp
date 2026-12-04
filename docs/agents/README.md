@@ -7,12 +7,12 @@ and current (a wrong guide is worse than none).
 Before anything else: `LOCAL.md` in the main checkout (git-ignored) says how to reach the device
 on this machine, which ports are free and what must not be touched.
 
-| Guide                                               | Status                                         |
-| --------------------------------------------------- | ---------------------------------------------- |
-| [Dev shell and the gate](dev-shell.md)              | written                                        |
-| Run the design lab and simulator                    | to be written with the design lab              |
-| Run the hub and connect Claude Code                 | to be written with the hub and the integration |
-| Build and flash firmware, back up and restore stock | to be written by the C6 spike                  |
+| Guide                                                  | Status                                         |
+| ------------------------------------------------------ | ---------------------------------------------- |
+| [Dev shell and the gate](dev-shell.md)                 | written                                        |
+| [Design lab: run, screenshots, add an element](lab.md) | written (the simulator part comes with it)     |
+| Run the hub and connect Claude Code                    | to be written with the hub and the integration |
+| Build and flash firmware, back up and restore stock    | to be written by the C6 spike                  |
 
 ## Rules that apply everywhere
 

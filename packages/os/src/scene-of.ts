@@ -1,0 +1,105 @@
+import { PANE_NAMES, profile, tokens, type PaneName, type SurfaceName } from "@openshrimp/schema";
+import type { Scene, ScenePane } from "./scene.ts";
+import { focusTarget, visible, type OsState, type WidgetEntry } from "./state.ts";
+
+/**
+ * The scene a state shows. Pure and cheap; the renderer animates between consecutive scenes by
+ * widget id.
+ *
+ * Geometry on the 240 square: focus is one 240 pane. A stack splits the canvas into equal panes
+ * (half, third, quarter) with the profile's pane gap between them. An accordion folds every
+ * pane but the open one to a strip (34) and gives the open one the rest; its size class is the
+ * largest that fits. A peek is a strip over the focused pane's edge.
+ */
+export function sceneOf(s: OsState): Scene {
+  const p = profile(s.profile);
+  const canvas = p.canvas.height;
+  const sizes = PANE_NAMES.map((name) => ({
+    name,
+    size: p.panes.find((x) => x.name === name)!.size,
+  }));
+  const strip = sizes.find((x) => x.name === "strip")!.size;
+  const vis = visible(s);
+  const surfaces = surfacesOf(vis);
+  const parked = s.widgets.length - vis.length;
+  const base = { profile: s.profile, ...(parked > 0 ? { overflow: parked } : {}) };
+  const pane = (w: WidgetEntry, size: PaneName, length: number): ScenePane => ({
+    widget: w.id,
+    size,
+    length,
+    surface: surfaces.get(w.id)!,
+  });
+
+  if (vis.length === 0) return { ...base, layout: "focus", panes: [] };
+
+  const target = focusTarget(s);
+  if (target) {
+    const w = vis.find((x) => x.id === target)!;
+    const peeking = s.peek ? vis.find((x) => x.id === s.peek!.widget) : undefined;
+    return {
+      ...base,
+      layout: "focus",
+      panes: [pane(w, "full", canvas)],
+      ...(peeking
+        ? {
+            peek: {
+              widget: peeking.id,
+              edge: "bottom" as const,
+              size: "strip" as const,
+              length: strip,
+              surface: surfaces.get(peeking.id)!,
+            },
+          }
+        : {}),
+    };
+  }
+
+  const n = vis.length;
+  const free = canvas - (n - 1) * p.paneGap;
+  if (s.open) {
+    const openLength = free - (n - 1) * strip;
+    const size = sizes.find((x) => x.size <= openLength)?.name ?? "strip";
+    return {
+      ...base,
+      layout: "accordion",
+      direction: "vertical",
+      panes: vis.map((w) =>
+        w.id === s.open!.widget
+          ? { ...pane(w, size, openLength), open: true as const }
+          : pane(w, "strip", strip),
+      ),
+    };
+  }
+
+  // Equal panes: full, half, third, quarter for 1–4 widgets; rounding spread from the top.
+  const size = PANE_NAMES[n - 1]!;
+  const each = Math.floor(free / n);
+  const extra = free - each * n;
+  return {
+    ...base,
+    layout: "stack",
+    direction: s.direction,
+    panes: vis.map((w, i) => pane(w, size, each + (i < extra ? 1 : 0))),
+  };
+}
+
+/**
+ * Surfaces by status (`tokens.statusSurfaces`), unless the widget asks for its own. Calm panes
+ * alternate black and calm 2 so neighbours stay apart: a calm pane is black unless the pane
+ * before it in the stack order is black. Computed over the whole stack order whatever the
+ * layout, so a pane keeps its surface when it opens or grows to full screen. A quiet notice is
+ * calm.
+ */
+function surfacesOf(vis: WidgetEntry[]): Map<string, SurfaceName> {
+  const [first, second] = tokens.calmAlternation as [SurfaceName, SurfaceName];
+  const out = new Map<string, SurfaceName>();
+  let previous: SurfaceName | null = null;
+  for (const w of vis) {
+    const status = w.status === "notice" && w.quiet ? "calm" : w.status;
+    let surface: SurfaceName = w.surface ?? tokens.statusSurfaces[status]!;
+    if (!w.surface && status === "calm") surface = previous === first ? second : first;
+    out.set(w.id, surface);
+    previous = surface;
+  }
+  return out;
+}

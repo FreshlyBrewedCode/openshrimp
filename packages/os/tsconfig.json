@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Pure policy: no DOM. (Bun's types stay for the tests.)
+    "lib": ["ESNext"],
+    "resolveJsonModule": true
+  },
+  "include": ["src"]
+}

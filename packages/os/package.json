@@ -1,0 +1,15 @@
+{
+  "name": "@openshrimp/os",
+  "version": "0.0.0",
+  "private": true,
+  "description": "ShrimpOS scene policy: a pure reducer that decides what is on screen",
+  "license": "FSL-1.1-ALv2",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@openshrimp/schema": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,111 @@
+import { profile, type ProfileId, type Status, type SurfaceName } from "@openshrimp/schema";
+import type { Direction } from "./scene.ts";
+
+/** The surfaces a widget may ask for itself (calm 2 is the OS's, for alternation only). */
+export type WidgetSurface = Exclude<SurfaceName, "calm2">;
+
+/**
+ * What the OS knows about a widget. Only what the policy needs: the status (priority and
+ * surface), the widget's own surface override (white behind a code to scan), and bookkeeping
+ * for stability and time rules. Never the content: collapse and drawing happen in the renderer.
+ */
+export interface WidgetEntry {
+  id: string;
+  status: Status;
+  surface?: WidgetSurface;
+  /** Insertion counter: ties go by it (older first), and it never changes. */
+  seq: number;
+  /** When the status last changed (ms, the caller's clock). */
+  since: number;
+  /** Live but off screen: more widgets than panes (see `place`). */
+  parked: boolean;
+  /** A notice that has been on screen long enough to go calm (`NOTICE_CALM_MS`). */
+  quiet: boolean;
+}
+
+/**
+ * Who set the focus: the user (middle button), the scenario's or hub's hint, or the OS while a
+ * peek rises over a widget that was alone on screen (dropped again when the peek settles).
+ */
+export type FocusBy = "user" | "hint" | "peek";
+/**
+ * Who opened the accordion pane: the user (top/bottom), a widget that newly needs you, or the
+ * OS because more than four widgets need an accordion anyway.
+ */
+export type OpenBy = "user" | "attention" | "overflow";
+
+/** The OS state: plain JSON, so it can be stored, sent and compared. */
+export interface OsState {
+  profile: ProfileId;
+  /** The preferred stack direction; an accordion is always vertical. */
+  direction: Direction;
+  /** Next insertion counter. */
+  seq: number;
+  /** All live widgets, in stack order (insertion order; never reshuffled). */
+  widgets: WidgetEntry[];
+  focus: { widget: string; by: FocusBy } | null;
+  open: { widget: string; by: OpenBy } | null;
+  peek: { widget: string; since: number } | null;
+  /** The focus a peek interrupted; it comes back when the screen is quiet again. */
+  restoreFocus: string | null;
+}
+
+/** Policy timings (ms). */
+export const PEEK_MS = 2000;
+export const NOTICE_CALM_MS = 5 * 60_000;
+
+/** needs-you > notice > working > calm. A quiet notice ranks as calm. */
+export const PRIORITY: Record<Status, number> = { calm: 0, working: 1, notice: 2, "needs-you": 3 };
+
+export function rank(w: WidgetEntry): number {
+  return w.status === "notice" && w.quiet ? 0 : PRIORITY[w.status];
+}
+
+/** Notice or needs-you (and not yet quiet). */
+export function wantsAttention(w: WidgetEntry): boolean {
+  return rank(w) >= PRIORITY.notice;
+}
+
+export function createState(
+  opts: { profile?: ProfileId; direction?: Direction; focus?: string } = {},
+): OsState {
+  const id = opts.profile ?? "square-240";
+  profile(id);
+  return {
+    profile: id,
+    direction: opts.direction ?? "vertical",
+    seq: 0,
+    widgets: [],
+    focus: opts.focus ? { widget: opts.focus, by: "hint" } : null,
+    open: null,
+    peek: null,
+    restoreFocus: null,
+  };
+}
+
+export function limits(s: OsState) {
+  return profile(s.profile).stack;
+}
+
+export function visible(s: OsState): WidgetEntry[] {
+  return s.widgets.filter((w) => !w.parked);
+}
+
+export function find(s: OsState, id: string | undefined | null): WidgetEntry | undefined {
+  return id == null ? undefined : s.widgets.find((w) => w.id === id);
+}
+
+function isVisible(s: OsState, id: string | undefined | null): boolean {
+  const w = find(s, id);
+  return !!w && !w.parked;
+}
+
+/**
+ * The widget shown full screen, if the layout is focus: the explicit focus, or the only widget
+ * on screen.
+ */
+export function focusTarget(s: OsState): string | null {
+  if (s.focus && isVisible(s, s.focus.widget)) return s.focus.widget;
+  const vis = visible(s);
+  return vis.length === 1 ? vis[0]!.id : null;
+}

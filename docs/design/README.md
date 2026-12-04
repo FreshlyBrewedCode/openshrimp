@@ -65,6 +65,38 @@ The machine-readable source is [`packages/schema/tokens.json`](../../packages/sc
      reserved for status;
    - four columns only for short values.
 
+How the OS applies these (peek timing, who opens, the seventh widget, surfaces) is in
+[architecture.md, Scene policy](../architecture.md#scene-policy-the-os). Rules the boards don't
+show, decided while building `packages/os` and **proposed, not yet confirmed by the user**:
+
+- A peek is a strip (34) over the focused pane's bottom edge and settles into a split after 2 s
+  (R2Motion's peek is taller and pushes the timer; its "Focus" frame, 165/75, is not a pane size
+  and is covered by the accordion and the middle button).
+- An ask opens its pane in a stack of three or more (as in `agents-and-timer`); in a split of two
+  its half is room enough. A notice only opens in an accordion. R2Motion's thirds frame shows an
+  ask staying at a third when a third widget arrives: an ask opens when it arrives, not later.
+- An accordion is always vertical; a horizontal stack folds into a vertical accordion.
+- More than six widgets: the rest wait off screen (`overflow` in the scene, which a renderer may
+  show as a small count); an urgent newcomer takes the place of the oldest calm one.
+- A calm pane is black unless its neighbour above is black (then calm 2), so neighbours always
+  differ. `R3Stack`'s five-strip accordion doesn't follow one strict rule here.
+- A notice goes quiet (calm surface, calm priority) after five minutes on screen.
+
+### Buttons
+
+Proposed, **not yet confirmed by the user**: the simplest mapping that works one-handed.
+
+| Button                | Stack or accordion                                                                                                                              | Focus                       | While a peek rises       |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |
+| top                   | open the pane above (nothing open: the last one); past the first, back to equal panes (an accordion stops at the end, it always keeps one open) | previous widget full screen | settle it into the split |
+| bottom                | open the pane below (nothing open: the first one); past the last, back to equal panes (an accordion stops at the end)                           | next widget full screen     | settle it into the split |
+| middle                | focus the open pane full screen (nothing open: the most urgent one)                                                                             | back to the stack, it open  | look at it (focus)       |
+| long middle           | dismiss the open pane if it is a notice ("seen")                                                                                                | dismiss it if a notice      | dismiss it if a notice   |
+| long top, long bottom | not assigned (kept free, e.g. for push-to-talk)                                                                                                 |                             |                          |
+
+Asks are never dismissed with a button (answer them), nor are calm or working widgets (their
+owner removes them). Touching a choice on a peeking widget settles the peek.
+
 ## Collapse: one layout per widget
 
 A widget is designed **once**. It declares which elements to keep, in order; the system shrinks

@@ -1,0 +1,346 @@
+import type { Status } from "@openshrimp/schema";
+import {
+  find,
+  focusTarget,
+  limits,
+  NOTICE_CALM_MS,
+  PEEK_MS,
+  PRIORITY,
+  rank,
+  visible,
+  wantsAttention,
+  type OsState,
+  type WidgetEntry,
+  type WidgetSurface,
+} from "./state.ts";
+
+/**
+ * The reducer's inputs: the scenario step kinds (packages/schema `ScenarioStep`) as the OS sees
+ * them, plus `tick`. `add` and `update` carry the widget's status and surface override after the
+ * change (the hub knows the spec; the OS needs nothing else from it).
+ */
+export type OsInput =
+  | { type: "add"; widget: string; status: Status; surface?: WidgetSurface }
+  | { type: "update"; widget: string; status: Status; surface?: WidgetSurface }
+  | { type: "status"; widget: string; status: Status }
+  | { type: "dismiss"; widget: string }
+  | { type: "button"; button: "top" | "middle" | "bottom"; press?: "short" | "long" }
+  | {
+      type: "input";
+      widget: string;
+      element: string;
+      event: "choose" | "toggle";
+      value: string | boolean;
+    }
+  | { type: "tick" };
+
+/**
+ * The scene policy. Pure: same state, input and time give the same state; time comes only from
+ * `now` (ms on the caller's clock, never going backwards). Time rules (a peek settling, a notice
+ * going quiet) run first, so any input also advances time. Returns the same object when nothing
+ * changed.
+ */
+export function reduce(state: OsState, input: OsInput, now: number): OsState {
+  const s: Work = { ...clone(state), now };
+  advance(s);
+  switch (input.type) {
+    case "add":
+    case "update":
+      upsert(s, input.widget, input.status, input.surface);
+      break;
+    case "status": {
+      const w = find(s, input.widget);
+      if (w) setStatus(s, w, input.status);
+      break;
+    }
+    case "dismiss":
+      dismiss(s, input.widget);
+      break;
+    case "button":
+      button(s, input.button, input.press ?? "short");
+      break;
+    case "input":
+      // Touching a peeking widget's choice settles the peek; the answer itself comes back from
+      // the hub as a status change.
+      if (s.peek) settlePeek(s);
+      break;
+    case "tick":
+      break;
+  }
+  normalize(s);
+  const { now: _, ...next } = s;
+  return JSON.stringify(next) === JSON.stringify(state) ? state : next;
+}
+
+/** The state while reducing: the time travels with it, but is not part of the state. */
+type Work = OsState & { now: number };
+
+/** When the next time rule fires (ms), or null: the hub or simulator ticks then. */
+export function nextDeadline(s: OsState): number | null {
+  const times: number[] = [];
+  if (s.peek) times.push(s.peek.since + PEEK_MS);
+  for (const w of s.widgets)
+    if (w.status === "notice" && !w.quiet) times.push(w.since + NOTICE_CALM_MS);
+  return times.length ? Math.min(...times) : null;
+}
+
+// --- time ---------------------------------------------------------------------------------
+
+function advance(s: Work) {
+  const now = s.now;
+  if (s.peek && now >= s.peek.since + PEEK_MS) settlePeek(s);
+  let quieted = false;
+  for (const w of s.widgets) {
+    if (w.status === "notice" && !w.quiet && now >= w.since + NOTICE_CALM_MS) {
+      w.quiet = true;
+      quieted = true;
+    }
+  }
+  if (quieted) {
+    normalize(s);
+    reconsider(s);
+  }
+}
+
+/** The peek becomes a split: the stack of everything on screen, the newcomer in its place. */
+function settlePeek(s: Work) {
+  const id = s.peek!.widget;
+  s.peek = null;
+  if (s.focus) {
+    if (s.focus.by !== "peek") s.restoreFocus = s.focus.widget;
+    s.focus = null;
+  }
+  normalize(s);
+  attendOpen(s, id);
+}
+
+// --- widgets ------------------------------------------------------------------------------
+
+/** Add a widget, or (already there: `add` is idempotent, `update` is the same) take its new
+ * status and surface. Content changes without either never reach the OS. */
+function upsert(s: Work, id: string, status: Status, surface?: WidgetSurface) {
+  const existing = find(s, id);
+  if (existing) {
+    if (surface) existing.surface = surface;
+    else delete existing.surface;
+    setStatus(s, existing, status);
+    return;
+  }
+  const target = focusTarget(s);
+  const w: WidgetEntry = { id, status, seq: s.seq++, since: s.now, parked: false, quiet: false };
+  if (surface) w.surface = surface;
+  s.widgets.push(w);
+  place(s, w);
+  if (!w.parked && wantsAttention(w)) onAttention(s, w, target);
+}
+
+function setStatus(s: Work, w: WidgetEntry, status: Status) {
+  if (w.status === status) return;
+  const target = focusTarget(s);
+  const before = rank(w);
+  w.status = status;
+  w.since = s.now;
+  w.quiet = false;
+  const after = rank(w);
+  if (w.parked && after > before) place(s, w);
+  if (after > before && wantsAttention(w)) onAttention(s, w, target);
+  if (after < before) {
+    normalize(s);
+    reconsider(s);
+  }
+}
+
+function dismiss(s: Work, id: string) {
+  const w = find(s, id);
+  if (!w) return;
+  s.widgets = s.widgets.filter((x) => x !== w);
+  if (s.peek?.widget === id) {
+    s.peek = null;
+    if (s.focus?.by === "peek") s.focus = null;
+  }
+  if (s.focus?.widget === id) s.focus = null;
+  if (s.open?.widget === id) s.open = null;
+  if (s.restoreFocus === id) s.restoreFocus = null;
+  unpark(s);
+  normalize(s);
+  // Dismissing gives the screen back: the focus a peek interrupted returns once nothing on
+  // screen wants attention any more.
+  if (s.restoreFocus && !s.focus && !visible(s).some(wantsAttention)) {
+    if (find(s, s.restoreFocus) && !find(s, s.restoreFocus)!.parked)
+      s.focus = { widget: s.restoreFocus, by: "user" };
+    s.restoreFocus = null;
+  }
+  normalize(s);
+  reconsider(s);
+}
+
+/**
+ * A widget newly wants attention (added as, or raised to, notice or needs-you). Over a focused
+ * widget it peeks; in a stack it may open (`attendOpen`).
+ */
+function onAttention(s: Work, w: WidgetEntry, target: string | null) {
+  if (w.parked) return;
+  if (target && target !== w.id) {
+    if (!s.focus) s.focus = { widget: target, by: "peek" };
+    const current = find(s, s.peek?.widget);
+    if (!current || rank(w) > rank(current)) s.peek = { widget: w.id, since: s.now };
+    return;
+  }
+  if (target === w.id) return;
+  attendOpen(s, w.id);
+}
+
+/**
+ * More than two panes: equal panes (or strips) are smaller than half, too small for an ask's
+ * choice, so an ask opens.
+ */
+function askNeedsRoom(n: number): boolean {
+  return n > 2;
+}
+
+/**
+ * In a stack: the widget opens if the stack needs an open pane (more than four widgets) or it
+ * needs you and equal panes are too small for an ask, and it outranks the open pane.
+ */
+function attendOpen(s: Work, id: string) {
+  const w = find(s, id);
+  if (!w || w.parked || focusTarget(s)) return;
+  const n = visible(s).length;
+  const needed =
+    n > limits(s).maxEqualPanes || (rank(w) === PRIORITY["needs-you"] && askNeedsRoom(n));
+  if (!needed) return;
+  const open = find(s, s.open?.widget);
+  if (!open || rank(w) > rank(open)) s.open = { widget: id, by: "attention" };
+}
+
+/** After a dismissal or a status drop: an ask still on screen may take the open pane. */
+function reconsider(s: Work) {
+  const asks = visible(s)
+    .filter((w) => rank(w) === PRIORITY["needs-you"])
+    .sort((a, b) => a.seq - b.seq);
+  if (asks[0]) attendOpen(s, asks[0].id);
+}
+
+/**
+ * At most `maxPanes` widgets are on screen. A newcomer that wants attention takes the place of
+ * the lowest-ranked widget on screen (the oldest among equals), unless that is focused or open;
+ * anything else waits off screen ("overflow") until a place frees up.
+ */
+function place(s: Work, w: WidgetEntry) {
+  const others = visible(s).filter((x) => x !== w);
+  w.parked = false;
+  if (others.length < limits(s).maxPanes) return;
+  const candidates = others
+    .filter((x) => x.id !== s.focus?.widget && x.id !== s.open?.widget && x.id !== s.peek?.widget)
+    .sort((a, b) => rank(a) - rank(b) || a.seq - b.seq);
+  const victim = candidates[0];
+  if (wantsAttention(w) && victim && rank(victim) < rank(w)) victim.parked = true;
+  else w.parked = true;
+}
+
+/** Bring parked widgets back while there is room: highest rank first, then oldest. */
+function unpark(s: Work) {
+  const parked = s.widgets
+    .filter((w) => w.parked)
+    .sort((a, b) => rank(b) - rank(a) || a.seq - b.seq);
+  for (const w of parked) {
+    if (visible(s).length >= limits(s).maxPanes) break;
+    w.parked = false;
+  }
+}
+
+// --- buttons ------------------------------------------------------------------------------
+
+/**
+ * The proposed mapping (docs/design/README.md, not yet confirmed by the user):
+ * - top / bottom: in a stack, move the open pane up / down (from nothing open, bottom opens the
+ *   first pane and top the last; moving past the end closes it again, except in an accordion,
+ *   which always has an open pane). In focus, page to the previous / next widget.
+ * - middle: focus the open pane (or the most urgent one) full screen; again: back to the stack.
+ * - long middle: dismiss a notice ("seen"); never an ask, never a calm or working widget.
+ * - any button while a peek rises: middle looks at it (focus), top / bottom settle it.
+ */
+function button(s: Work, b: "top" | "middle" | "bottom", press: "short" | "long") {
+  if (press === "long") {
+    if (b !== "middle") return;
+    const id = s.peek?.widget ?? focusTarget(s) ?? s.open?.widget;
+    const w = find(s, id);
+    if (w && w.status === "notice") dismiss(s, w.id);
+    return;
+  }
+  if (s.peek) {
+    if (b === "middle") {
+      const previous = s.focus?.widget ?? null;
+      s.focus = { widget: s.peek.widget, by: "user" };
+      s.peek = null;
+      s.restoreFocus = previous;
+    } else settlePeek(s);
+    return;
+  }
+  const vis = visible(s);
+  const n = vis.length;
+  if (n < 2) return;
+  const target = focusTarget(s);
+  const step = b === "bottom" ? 1 : -1;
+  if (target) {
+    if (b === "middle") {
+      s.focus = null;
+      s.restoreFocus = null;
+      s.open = n > 2 ? { widget: target, by: "user" } : null;
+    } else {
+      const i = vis.findIndex((w) => w.id === target);
+      s.focus = { widget: vis[(i + step + n) % n]!.id, by: "user" };
+    }
+    return;
+  }
+  if (b === "middle") {
+    const urgent = [...vis].sort((a, c) => rank(c) - rank(a) || a.seq - c.seq)[0]!;
+    s.focus = { widget: s.open?.widget ?? urgent.id, by: "user" };
+    s.restoreFocus = null;
+    return;
+  }
+  const i = s.open ? vis.findIndex((w) => w.id === s.open!.widget) : step > 0 ? -1 : n;
+  const j = i + step;
+  if (j >= 0 && j < n) s.open = { widget: vis[j]!.id, by: "user" };
+  else if (n <= limits(s).maxEqualPanes) s.open = null;
+}
+
+// --- invariants ---------------------------------------------------------------------------
+
+/** Drop stale references and keep the layout's invariants. Idempotent. */
+function normalize(s: Work) {
+  const ids = new Set(s.widgets.map((w) => w.id));
+  const shown = (id: string) => ids.has(id) && !find(s, id)!.parked;
+  // A hinted focus may name a widget that has not arrived yet; any other stale focus goes.
+  if (s.focus && !shown(s.focus.widget) && !(s.focus.by === "hint" && !ids.has(s.focus.widget)))
+    s.focus = null;
+  if (s.peek) {
+    const w = find(s, s.peek.widget);
+    if (!w || w.parked || !wantsAttention(w)) {
+      s.peek = null;
+      if (s.focus?.by === "peek") s.focus = null;
+    }
+  }
+  if (s.focus?.by === "peek" && !s.peek) s.focus = null;
+  if (s.restoreFocus && !ids.has(s.restoreFocus)) s.restoreFocus = null;
+  const n = visible(s).length;
+  if (s.open && (!shown(s.open.widget) || n < 2)) s.open = null;
+  if (s.open && s.open.by !== "user") {
+    const w = find(s, s.open.widget)!;
+    const overflow = n > limits(s).maxEqualPanes;
+    const ask = rank(w) === PRIORITY["needs-you"] && askNeedsRoom(n);
+    if (!overflow && !ask) s.open = null;
+    else if (!ask && s.open.by === "attention") s.open = { widget: w.id, by: "overflow" };
+  }
+  if (!s.open && n > limits(s).maxEqualPanes) {
+    // An accordion always has an open pane: the most urgent, the newest among equals.
+    const pick = [...visible(s)].sort((a, b) => rank(b) - rank(a) || b.seq - a.seq)[0]!;
+    s.open = { widget: pick.id, by: "overflow" };
+  }
+}
+
+// --- helpers ------------------------------------------------------------------------------
+
+function clone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}

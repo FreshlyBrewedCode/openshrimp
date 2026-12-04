@@ -5,3 +5,5 @@ target/
 result
 .DS_Store
 *.log
+LOCAL.md
+.local/

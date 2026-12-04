@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Round 2 Split and focus</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:24px}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background:#000;color:#F4EFE8;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'Space Grotesk',sans-serif}
+.fill{position:absolute;inset:0;box-sizing:border-box;display:flex;flex-direction:column}
+.pane{box-sizing:border-box;display:flex;flex-direction:column;justify-content:center}
+.lab{font-size:12px;font-weight:700;letter-spacing:0.08em}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{font-weight:400;color:#5a5a5a}
+</style>
+</helmet>
+<div style="width: 992px; height: 1240px; box-sizing: border-box; padding: 64px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 44px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ROUND 2 · LAYOUT</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">Split and focus</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">One widget owns the screen until something else earns a share. Widgets shed detail as they shrink.</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 56px 72px">
+
+<div class="cell"><div class="dev">
+<svg style="position: absolute; left: 0; top: 0" viewBox="0 0 240 240" width="240" height="240" fill="none" stroke-width="10" aria-hidden="true">
+<path d="M120 9H193A38 38 0 0 1 231 47V193A38 38 0 0 1 193 231H47A38 38 0 0 1 9 193V47A38 38 0 0 1 47 9Z" stroke="#2A2826"/>
+<path d="M120 9H193A38 38 0 0 1 231 47V193A38 38 0 0 1 193 231H47A38 38 0 0 1 9 193V47A38 38 0 0 1 47 9Z" pathLength="100" stroke="{{accent}}" stroke-dasharray="62 100" stroke-dashoffset="-38" stroke-linecap="round"/>
+</svg>
+<div class="fill" style="align-items: center; justify-content: center">
+<div style="font-size: 16px; font-weight: 500; color: #8A8580">Pasta</div>
+<div style="font-size: 66px; line-height: 66px; font-weight: 600; letter-spacing: -0.04em">12:40</div>
+</div></div><div class="cap">1 Full <span>· all detail, border gauge</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div class="pane" style="flex: 1; align-items: center; gap: 4px; padding-top: 14px">
+<div style="font-size: 15px; font-weight: 500; color: #8A8580">Pasta</div>
+<div style="font-size: 60px; line-height: 58px; font-weight: 600; letter-spacing: -0.04em">12:40</div>
+<div style="width: 108px; height: 6px; border-radius: 3px; background: #2A2826; margin-top: 8px"><div style="width: 62%; height: 6px; border-radius: 3px; background: #F4EFE8"></div></div>
+</div>
+<div class="pane" style="height: 56px; background: {{accent}}; color: #000; padding: 0 34px 6px; font-size: 18px; font-weight: 700">fix-auth asks</div>
+</div></div><div class="cap">2 Peek <span>· a strip rises, gauge becomes a bar</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div class="pane" style="flex: 1; padding: 16px 30px 0">
+<div class="lab" style="color: #8A8580">PASTA</div>
+<div style="font-size: 50px; line-height: 50px; font-weight: 600; letter-spacing: -0.04em">12:40</div>
+</div>
+<div class="pane" style="flex: 1; background: {{accent}}; color: #000; padding: 0 30px 14px">
+<div class="lab">FIX-AUTH ASKS</div>
+<div style="font-size: 24px; line-height: 28px; font-weight: 700; letter-spacing: -0.02em">Run migration?</div>
+</div>
+</div></div><div class="cap">3 Half <span>· equal share, hero and label only</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div class="pane" style="height: 62px; flex-direction: row; align-items: center; justify-content: space-between; padding: 12px 34px 0">
+<div style="font-size: 16px; font-weight: 500; color: #8A8580">Pasta</div>
+<div style="font-size: 28px; font-weight: 600; letter-spacing: -0.03em">12:40</div>
+</div>
+<div class="pane" style="flex: 1; background: {{accent}}; color: #000; padding: 16px 26px 24px; justify-content: space-between">
+<div><div class="lab">FIX-AUTH ASKS</div>
+<div style="font-size: 22px; line-height: 25px; font-weight: 700; letter-spacing: -0.02em">Run the migration on staging?</div></div>
+<div style="display: flex; gap: 10px">
+<button style="flex: 1; height: 46px; border-radius: 23px; border: 2px solid #000; background: transparent; color: #000; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 17px">No</button>
+<button style="flex: 1; height: 46px; border-radius: 23px; border: 2px solid #000; background: #000; color: #F4EFE8; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 17px">Yes</button>
+</div>
+</div>
+</div></div><div class="cap">4 Focus <span>· tap a pane and it takes two thirds</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div class="pane" style="flex: 1; flex-direction: row; align-items: center; justify-content: space-between; padding: 14px 34px 0">
+<div style="font-size: 16px; font-weight: 500; color: #8A8580">Pasta</div>
+<div style="font-size: 28px; font-weight: 600; letter-spacing: -0.03em">12:40</div>
+</div>
+<div class="pane" style="flex: 1; flex-direction: row; align-items: center; justify-content: space-between; background: {{accent}}; color: #000; padding: 0 30px">
+<div style="font-size: 16px; font-weight: 600">fix-auth</div>
+<div style="font-size: 28px; font-weight: 700; letter-spacing: -0.03em">asks</div>
+</div>
+<div class="pane" style="flex: 1; flex-direction: row; align-items: center; justify-content: space-between; background: #F4EFE8; color: #000; padding: 0 34px 14px">
+<div style="font-size: 16px; font-weight: 600">Back door</div>
+<div style="font-size: 28px; font-weight: 700; letter-spacing: -0.03em">open</div>
+</div>
+</div></div><div class="cap">5 Thirds <span>· label left, one value right</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 2px; background: #2A2826">
+<div class="pane" style="background: #000; align-items: center; padding: 14px 0 0 14px">
+<div style="font-size: 30px; line-height: 32px; font-weight: 600; letter-spacing: -0.03em">12:40</div>
+<div style="font-size: 13px; font-weight: 500; color: #8A8580">Pasta</div>
+</div>
+<div class="pane" style="background: {{accent}}; color: #000; align-items: center; padding: 14px 14px 0 0">
+<div style="font-size: 30px; line-height: 32px; font-weight: 700; letter-spacing: -0.03em">asks</div>
+<div style="font-size: 13px; font-weight: 600">fix-auth</div>
+</div>
+<div class="pane" style="background: #000; align-items: center; padding: 0 0 14px 14px">
+<div style="font-size: 30px; line-height: 32px; font-weight: 600; letter-spacing: -0.03em">21°</div>
+<div style="font-size: 13px; font-weight: 500; color: #8A8580">Living</div>
+</div>
+<div class="pane" style="background: #000; align-items: center; padding: 0 14px 14px 0">
+<div style="font-size: 30px; line-height: 32px; font-weight: 600; letter-spacing: -0.03em">4</div>
+<div style="font-size: 13px; font-weight: 500; color: #8A8580">PRs</div>
+</div>
+</div></div><div class="cap">6 Quad <span>· the limit, a value and a word</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="flex-direction: row; gap: 2px; background: #2A2826">
+<div class="pane" style="flex: 1; background: #000; padding-left: 26px">
+<div style="font-size: 62px; line-height: 60px; font-weight: 600; letter-spacing: -0.05em">21°</div>
+<div style="font-size: 16px; font-weight: 500; color: #8A8580">inside</div>
+</div>
+<div class="pane" style="flex: 1; background: #000; padding-left: 22px">
+<div style="font-size: 62px; line-height: 60px; font-weight: 600; letter-spacing: -0.05em">4°</div>
+<div style="font-size: 16px; font-weight: 500; color: #8A8580">outside</div>
+</div>
+</div></div><div class="cap">7 Columns <span>· pairs of the same kind, no colour</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="flex-direction: row; gap: 2px; background: #2A2826">
+<div class="pane" style="flex: 1; background: #000; padding-left: 30px">
+<div class="lab" style="color: #8A8580">NEXT UP</div>
+<div style="font-size: 62px; line-height: 60px; font-weight: 600; letter-spacing: -0.04em">18<span style="font-size: 20px; letter-spacing: 0; color: {{accent}}"> min</span></div>
+<div style="font-size: 20px; font-weight: 600">Standup</div>
+</div>
+<div style="width: 62px; display: flex; flex-direction: column; gap: 2px; font-size: 14px; font-weight: 700">
+<div class="pane" style="flex: 1; background: #F4EFE8; color: #000; padding: 16px 0 0 12px">api</div>
+<div class="pane" style="flex: 1; background: #1C1A18; padding-left: 12px">web</div>
+<div class="pane" style="flex: 1; background: {{accent}}; color: #000; padding: 0 0 16px 12px">doc</div>
+</div>
+</div></div><div class="cap">8 Rail <span>· one main widget, three status chips</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="padding: 0 30px; justify-content: center">
+<svg viewBox="0 0 100 100" width="80" height="80" fill="none" stroke="{{accent}}" role="img" aria-label="Shrimp, idle">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/>
+</svg>
+<div style="font-size: 68px; line-height: 68px; font-weight: 600; letter-spacing: -0.04em; margin-top: 6px">18:24</div>
+<div style="font-size: 15px; font-weight: 500; color: #8A8580">All clear</div>
+</div></div><div class="cap">9 Calm <span>· everything resolved, back to one</span></div></div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#FF6A3D","options":["#FF6A3D","#FF8FA3","#FFD23F","#7CE0C3"]},"$preview":{"width":992,"height":1240}}'>
+class Component extends DCLogic {
+renderVals() {
+return { accent: this.props.accent ?? '#FF6A3D' };
+}
+}
+</script>
+</body>
+</html>

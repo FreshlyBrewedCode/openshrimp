@@ -1,0 +1,137 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@700;900&amp;family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:24px}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background-color:#000;background-image:radial-gradient(circle,#1D1B19 1.5px,transparent 2px);background-size:10px 10px;color:#F4EFE8;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'Doto',ui-monospace,monospace;font-weight:900}
+.fill{position:absolute;inset:0;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{font-weight:400;color:#5a5a5a}
+</style>
+</head><body>
+
+<div style="width: 992px; height: 1240px; box-sizing: border-box; padding: 64px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 44px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ATLAS 05</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">Dot Matrix</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">Everything is a lit dot on a grid. A departure board for one person, cheap to draw on a microcontroller.</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 56px 72px">
+
+<div class="cell"><div class="dev"><div class="fill" style="gap: 6px">
+<div style="font-size: 20px; color: #8A8580">FRI 04 DEC</div>
+<div style="font-size: 64px; line-height: 64px">07:16</div>
+<svg viewBox="0 0 180 12" width="180" height="12" style="margin-top: 12px" aria-hidden="true">
+<line x1="6" y1="6" x2="174" y2="6" stroke="#3B3632" stroke-width="8" stroke-linecap="round" stroke-dasharray="0 14"/>
+<line x1="6" y1="6" x2="48" y2="6" stroke="#FF6A3D" stroke-width="8" stroke-linecap="round" stroke-dasharray="0 14"/>
+</svg>
+</div></div><div class="cap">Clock <span>· Personal</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="gap: 6px">
+<div style="font-size: 20px; color: #8A8580">PASTA</div>
+<div style="font-size: 64px; line-height: 64px; color: #FF6A3D">12:40</div>
+<svg viewBox="0 0 180 12" width="180" height="12" style="margin-top: 12px" aria-hidden="true">
+<line x1="6" y1="6" x2="174" y2="6" stroke="#3B3632" stroke-width="8" stroke-linecap="round" stroke-dasharray="0 14"/>
+<line x1="6" y1="6" x2="104" y2="6" stroke="#F4EFE8" stroke-width="8" stroke-linecap="round" stroke-dasharray="0 14"/>
+</svg>
+</div></div><div class="cap">Timer <span>· Personal</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="gap: 12px">
+<div style="display: flex; gap: 12px; font-size: 20px"><div>RUNS</div><div style="color: #FF6A3D">17</div></div>
+<svg viewBox="0 0 140 100" width="154" height="110" stroke-width="13" stroke-linecap="round" role="img" aria-label="Habit grid, 17 of 31 days">
+<line x1="10" y1="10" x2="130" y2="10" stroke="#3B3632" stroke-dasharray="0 20"/>
+<line x1="10" y1="30" x2="130" y2="30" stroke="#3B3632" stroke-dasharray="0 20"/>
+<line x1="10" y1="50" x2="130" y2="50" stroke="#3B3632" stroke-dasharray="0 20"/>
+<line x1="10" y1="70" x2="130" y2="70" stroke="#3B3632" stroke-dasharray="0 20"/>
+<line x1="10" y1="90" x2="130" y2="90" stroke="#26231F" stroke-dasharray="0 20"/>
+<line x1="10" y1="10" x2="130" y2="10" stroke="#FF6A3D" stroke-dasharray="0 40 0 20 0 60 0 999"/>
+<line x1="30" y1="30" x2="130" y2="30" stroke="#FF6A3D" stroke-dasharray="0 20 0 40 0 999"/>
+<line x1="10" y1="50" x2="130" y2="50" stroke="#FF6A3D" stroke-dasharray="0 20 0 40 0 40 0 20 0 999"/>
+<line x1="50" y1="70" x2="130" y2="70" stroke="#FF6A3D" stroke-dasharray="0 20 0 20 0 999"/>
+<line x1="10" y1="90" x2="130" y2="90" stroke="#FF6A3D" stroke-dasharray="0 40 0 999"/>
+<line x1="70" y1="90" x2="71" y2="90" stroke="#F4EFE8" stroke-dasharray="0 999"/>
+</svg>
+</div></div><div class="cap">Habit <span>· Personal</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="gap: 4px">
+<div style="font-size: 20px; color: #8A8580">LIVING ROOM</div>
+<div style="font-size: 76px; line-height: 74px">21.5</div>
+<div style="font-size: 20px; color: #FF6A3D">°C  HEAT ON</div>
+</div></div><div class="cap">Temperature <span>· Home</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="gap: 10px">
+<div style="display: flex; align-items: baseline; gap: 10px"><div style="font-size: 44px; line-height: 44px">640</div><div style="font-size: 18px; color: #8A8580">PPM CO2</div></div>
+<svg viewBox="0 0 178 100" width="178" height="100" stroke-width="9" stroke-linecap="round" role="img" aria-label="CO2 over the last eight hours, peaking five hours in">
+<line x1="12" y1="94" x2="12" y2="70" stroke="#F4EFE8" stroke-dasharray="0 12"/>
+<line x1="34" y1="94" x2="34" y2="58" stroke="#F4EFE8" stroke-dasharray="0 12"/>
+<line x1="56" y1="94" x2="56" y2="58" stroke="#F4EFE8" stroke-dasharray="0 12"/>
+<line x1="78" y1="94" x2="78" y2="34" stroke="#F4EFE8" stroke-dasharray="0 12"/>
+<line x1="100" y1="94" x2="100" y2="10" stroke="#FF6A3D" stroke-dasharray="0 12"/>
+<line x1="122" y1="94" x2="122" y2="22" stroke="#FF6A3D" stroke-dasharray="0 12"/>
+<line x1="144" y1="94" x2="144" y2="46" stroke="#F4EFE8" stroke-dasharray="0 12"/>
+<line x1="166" y1="94" x2="166" y2="58" stroke="#F4EFE8" stroke-dasharray="0 12"/>
+</svg>
+</div></div><div class="cap">Air quality <span>· Home</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="gap: 10px">
+<svg viewBox="0 0 180 90" width="180" height="90" stroke-width="8" stroke-linecap="round" role="img" aria-label="Solar output today, a midday hump">
+<line x1="8" y1="84" x2="8" y2="83" stroke="#FF6A3D" stroke-dasharray="0 999"/>
+<line x1="20" y1="84" x2="20" y2="83" stroke="#FF6A3D" stroke-dasharray="0 999"/>
+<line x1="32" y1="84" x2="32" y2="72" stroke="#FF6A3D" stroke-dasharray="0 12"/>
+<line x1="44" y1="84" x2="44" y2="60" stroke="#FF6A3D" stroke-dasharray="0 12"/>
+<line x1="56" y1="84" x2="56" y2="36" stroke="#FF6A3D" stroke-dasharray="0 12"/>
+<line x1="68" y1="84" x2="68" y2="24" stroke="#FF6A3D" stroke-dasharray="0 12"/>
+<line x1="80" y1="84" x2="80" y2="12" stroke="#FF6A3D" stroke-dasharray="0 12"/>
+<line x1="92" y1="84" x2="92" y2="12" stroke="#F4EFE8" stroke-dasharray="0 12"/>
+<line x1="104" y1="84" x2="104" y2="24" stroke="#3B3632" stroke-dasharray="0 12"/>
+<line x1="116" y1="84" x2="116" y2="48" stroke="#3B3632" stroke-dasharray="0 12"/>
+<line x1="128" y1="84" x2="128" y2="60" stroke="#3B3632" stroke-dasharray="0 12"/>
+<line x1="140" y1="84" x2="140" y2="72" stroke="#3B3632" stroke-dasharray="0 12"/>
+<line x1="152" y1="84" x2="152" y2="72" stroke="#3B3632" stroke-dasharray="0 12"/>
+<line x1="164" y1="84" x2="164" y2="83" stroke="#3B3632" stroke-dasharray="0 999"/>
+</svg>
+<div style="display: flex; align-items: baseline; gap: 10px"><div style="font-size: 44px; line-height: 44px">3.2</div><div style="font-size: 18px; color: #8A8580">KW SOLAR</div></div>
+</div></div><div class="cap">Energy <span>· Home</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div style="font-size: 132px; line-height: 118px; color: #FF6A3D">04</div>
+<div style="font-size: 22px">TO REVIEW</div>
+</div></div><div class="cap">Pull requests <span>· Dev</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="gap: 12px">
+<svg viewBox="0 0 181 106" width="181" height="106" stroke-width="9" stroke-linecap="round" role="img" aria-label="Commit heatmap, twelve weeks">
+<line x1="8" y1="8" x2="173" y2="8" stroke="#3B3632" stroke-dasharray="0 15"/>
+<line x1="8" y1="23" x2="173" y2="23" stroke="#3B3632" stroke-dasharray="0 15"/>
+<line x1="8" y1="38" x2="173" y2="38" stroke="#3B3632" stroke-dasharray="0 15"/>
+<line x1="8" y1="53" x2="173" y2="53" stroke="#3B3632" stroke-dasharray="0 15"/>
+<line x1="8" y1="68" x2="173" y2="68" stroke="#3B3632" stroke-dasharray="0 15"/>
+<line x1="8" y1="83" x2="173" y2="83" stroke="#26231F" stroke-dasharray="0 15"/>
+<line x1="8" y1="98" x2="173" y2="98" stroke="#26231F" stroke-dasharray="0 15"/>
+<line x1="23" y1="8" x2="173" y2="8" stroke="#F4EFE8" stroke-dasharray="0 45 0 75 0 999"/>
+<line x1="98" y1="8" x2="99" y2="8" stroke="#FF6A3D" stroke-dasharray="0 999"/>
+<line x1="8" y1="23" x2="173" y2="23" stroke="#F4EFE8" stroke-dasharray="0 30 0 45 0 75 0 999"/>
+<line x1="113" y1="23" x2="173" y2="23" stroke="#FF6A3D" stroke-dasharray="0 15 0 999"/>
+<line x1="53" y1="38" x2="173" y2="38" stroke="#F4EFE8" stroke-dasharray="0 45 0 75 0 999"/>
+<line x1="38" y1="38" x2="39" y2="38" stroke="#FF6A3D" stroke-dasharray="0 999"/>
+<line x1="23" y1="53" x2="173" y2="53" stroke="#F4EFE8" stroke-dasharray="0 60 0 45 0 999"/>
+<line x1="143" y1="53" x2="173" y2="53" stroke="#FF6A3D" stroke-dasharray="0 15 0 999"/>
+<line x1="8" y1="68" x2="173" y2="68" stroke="#F4EFE8" stroke-dasharray="0 60 0 45 0 999"/>
+<line x1="53" y1="68" x2="173" y2="68" stroke="#FF6A3D" stroke-dasharray="0 120 0 999"/>
+<line x1="38" y1="83" x2="173" y2="83" stroke="#F4EFE8" stroke-dasharray="0 105 0 999"/>
+<line x1="98" y1="98" x2="99" y2="98" stroke="#F4EFE8" stroke-dasharray="0 999"/>
+</svg>
+<div style="display: flex; gap: 10px; font-size: 20px"><div>184</div><div style="color: #8A8580">COMMITS</div></div>
+</div></div><div class="cap">Activity <span>· Dev</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="gap: 6px">
+<div style="font-size: 20px; color: #8A8580">MAIN 3M12S</div>
+<div style="font-size: 70px; line-height: 68px">PASS</div>
+<svg viewBox="0 0 180 12" width="180" height="12" style="margin-top: 12px" role="img" aria-label="Last ten runs, one failed">
+<line x1="27" y1="6" x2="153" y2="6" stroke="#F4EFE8" stroke-width="8" stroke-linecap="round" stroke-dasharray="0 14"/>
+<line x1="69" y1="6" x2="70" y2="6" stroke="#FF6A3D" stroke-width="10" stroke-linecap="round" stroke-dasharray="0 999"/>
+</svg>
+</div></div><div class="cap">Build status <span>· Dev</span></div></div>
+
+</div>
+</div>
+</body></html>

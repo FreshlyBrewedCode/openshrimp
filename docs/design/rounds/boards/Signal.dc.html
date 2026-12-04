@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Atlas 03 Signal</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:24px}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background:#000;color:#F4EFE8;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'Space Grotesk',sans-serif}
+.fill{position:absolute;inset:0;box-sizing:border-box;display:flex;flex-direction:column}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{font-weight:400;color:#5a5a5a}
+</style>
+</helmet>
+<div style="width: 992px; height: 1240px; box-sizing: border-box; padding: 64px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 44px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ATLAS 03</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">Signal</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">The whole screen is one flat colour. Black is calm, orange needs you, readable from the doorway.</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 56px 72px">
+
+<div class="cell"><div class="dev" style="background: {{accent}}; color: #000"><div class="fill" style="padding: 0 30px; justify-content: center">
+<div style="font-size: 30px; font-weight: 600; letter-spacing: -0.02em">Leave in</div>
+<div style="font-size: 128px; line-height: 108px; font-weight: 700; letter-spacing: -0.05em">5<span style="font-size: 32px; letter-spacing: 0; font-weight: 600"> min</span></div>
+<div style="font-size: 16px; font-weight: 600; margin-top: 8px">Dentist · 15:30</div>
+</div></div><div class="cap">Departure <span>· Personal</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="align-items: center; justify-content: center; gap: 22px">
+<div style="width: 16px; height: 16px; border-radius: 8px; background: {{accent}}"></div>
+<div style="font-size: 15px; font-weight: 500; color: #8A8580">Focus · 32 min</div>
+</div></div><div class="cap">Focus mode <span>· Personal</span></div></div>
+
+<div class="cell"><div class="dev" style="background: #2447D6; color: #fff"><div class="fill" style="padding: 40px 30px 0; justify-content: space-between">
+<div><div style="font-size: 78px; line-height: 74px; font-weight: 700; letter-spacing: -0.04em">Rain</div>
+<div style="font-size: 17px; font-weight: 500; margin-top: 4px">from 16:00 · 3 hours</div></div>
+<div style="display: flex; align-items: flex-end; gap: 8px; height: 70px">
+<div style="flex: 1; height: 6px; background: #9DB0FF"></div>
+<div style="flex: 1; height: 6px; background: #9DB0FF"></div>
+<div style="flex: 1; height: 34px; background: #9DB0FF"></div>
+<div style="flex: 1; height: 64px; background: #fff"></div>
+<div style="flex: 1; height: 46px; background: #9DB0FF"></div>
+<div style="flex: 1; height: 12px; background: #9DB0FF"></div>
+</div>
+</div></div><div class="cap">Weather <span>· Personal</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div style="height: 92px; box-sizing: border-box; padding: 30px 30px 0; font-size: 56px; line-height: 56px; font-weight: 600; letter-spacing: -0.04em">12:40</div>
+<div style="flex: 1; background: {{accent}}; color: #000; padding: 14px 30px; font-size: 20px; font-weight: 600">Pasta</div>
+</div></div><div class="cap">Timer as fill level <span>· Home</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="flex-direction: row">
+<div style="flex: 1; background: {{accent}}; color: #000; display: flex; flex-direction: column; justify-content: center; padding-left: 24px">
+<div style="font-size: 62px; line-height: 60px; font-weight: 700; letter-spacing: -0.05em">21°</div>
+<div style="font-size: 17px; font-weight: 600">inside</div></div>
+<div style="flex: 1; background: #2447D6; color: #fff; display: flex; flex-direction: column; justify-content: center; padding-left: 20px">
+<div style="font-size: 62px; line-height: 60px; font-weight: 700; letter-spacing: -0.05em">4°</div>
+<div style="font-size: 17px; font-weight: 600">outside</div></div>
+</div></div><div class="cap">Inside and outside <span>· Home</span></div></div>
+
+<div class="cell"><div class="dev" style="background: #F4EFE8; color: #000"><div class="fill" style="padding: 38px 30px 34px; justify-content: space-between">
+<div style="font-size: 50px; line-height: 46px; font-weight: 700; letter-spacing: -0.04em">Back door open</div>
+<div style="font-size: 17px; font-weight: 600">4 min · heating on</div>
+</div></div><div class="cap">Door alert <span>· Home</span></div></div>
+
+<div class="cell"><div class="dev" style="background: {{accent}}; color: #000"><div class="fill" style="padding: 36px 30px 34px; justify-content: space-between">
+<svg viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="#000" stroke-width="3.2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>
+<div><div style="font-size: 54px; line-height: 52px; font-weight: 700; letter-spacing: -0.04em">main</div>
+<div style="font-size: 17px; font-weight: 600">failed · test_auth</div></div>
+</div></div><div class="cap">Build broken <span>· Dev</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="flex-direction: row">
+<div style="flex: 1; background: #F4EFE8; color: #000; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 0 38px 22px">
+<div style="font-size: 22px; font-weight: 700">api</div><div style="font-size: 14px; font-weight: 600">done</div></div>
+<div style="flex: 1; background: #2A2826; color: #F4EFE8; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 0 38px 14px">
+<div style="font-size: 22px; font-weight: 700">web</div><div style="font-size: 14px; font-weight: 600">working</div></div>
+<div style="flex: 1; background: {{accent}}; color: #000; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 0 38px 14px">
+<div style="font-size: 22px; font-weight: 700">docs</div><div style="font-size: 14px; font-weight: 600">asks you</div></div>
+</div></div><div class="cap">Three agents <span>· Dev</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div style="height: 74px; box-sizing: border-box; background: {{accent}}; color: #000; padding: 30px 30px 0; font-size: 18px; font-weight: 700">#482 fix auth</div>
+<div style="height: 58px; box-sizing: border-box; background: #F4EFE8; color: #000; padding: 18px 30px 0; font-size: 18px; font-weight: 600">#479 dot fonts</div>
+<div style="height: 48px; box-sizing: border-box; background: #8A8580; color: #000; padding: 13px 30px 0; font-size: 18px; font-weight: 600">#471 rm legacy</div>
+<div style="flex: 1; background: #2A2826; color: #F4EFE8; padding: 12px 30px 0; font-size: 18px; font-weight: 600">#466 bump deps</div>
+</div></div><div class="cap">Review queue as strata <span>· Dev</span></div></div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#FF6A3D","options":["#FF6A3D","#FF8FA3","#FFD23F","#7CE0C3"]},"$preview":{"width":992,"height":1240}}'>
+class Component extends DCLogic {
+renderVals() {
+return { accent: this.props.accent ?? '#FF6A3D' };
+}
+}
+</script>
+</body>
+</html>

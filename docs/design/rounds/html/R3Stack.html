@@ -1,0 +1,100 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:24px}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background:#000;color:#F4EFE8;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'Space Grotesk',sans-serif}
+.stack{position:absolute;inset:0;display:flex;flex-direction:column;gap:2px;background:#2A2826}
+.pane{box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;padding:0 30px;background:#000}
+.r{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;padding:0 30px;background:#000}
+.k{font-size:15px;font-weight:600}
+.v{font-weight:700;letter-spacing:-0.03em}
+.lab{font-size:12px;font-weight:700;letter-spacing:0.08em}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{font-weight:400;color:#5a5a5a}
+</style>
+</head><body>
+
+<div style="width: 992px; height: 1240px; box-sizing: border-box; padding: 64px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 44px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ROUND 3 · SYSTEM</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">Stack rules</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">One direction at a time. Four equal panes at most, six if five fold to strips. A pane keeps its surface when it grows.</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 56px 72px">
+
+<div class="cell"><div class="dev"><div class="stack">
+<div class="pane" style="flex: 1; padding-top: 16px">
+<div class="lab" style="color: #8A8580">PASTA</div>
+<div class="v" style="font-size: 48px; line-height: 50px">12:40</div>
+</div>
+<div class="pane" style="flex: 1; background: #1A1816; padding-bottom: 14px">
+<div class="lab" style="color: #8A8580">WEB</div>
+<div class="v" style="font-size: 40px; line-height: 46px">Working</div>
+</div>
+</div></div><div class="cap">Two equal <span>· label over value</span></div></div>
+
+<div class="cell"><div class="dev"><div class="stack">
+<div class="r" style="flex: 1; padding-top: 12px"><div class="k" style="color: #8A8580">Pasta</div><div class="v" style="font-size: 28px">12:40</div></div>
+<div class="r" style="flex: 1; background: #1A1816"><div class="k" style="color: #8A8580">web</div><div class="v" style="font-size: 28px">working</div></div>
+<div class="r" style="flex: 1; padding-bottom: 12px"><div class="k" style="color: #8A8580">Living</div><div class="v" style="font-size: 28px">21.5°</div></div>
+</div></div><div class="cap">Three equal <span>· label left, value right</span></div></div>
+
+<div class="cell"><div class="dev"><div class="stack">
+<div class="r" style="flex: 1; padding-top: 10px"><div class="k" style="color: #8A8580">Pasta</div><div class="v" style="font-size: 24px">12:40</div></div>
+<div class="r" style="flex: 1; background: #F4EFE8; color: #000"><div class="k">api</div><div class="v" style="font-size: 24px">done</div></div>
+<div class="r" style="flex: 1; background: #1A1816"><div class="k" style="color: #8A8580">web</div><div class="v" style="font-size: 24px">working</div></div>
+<div class="r" style="flex: 1; background: #FF6A3D; color: #000; padding-bottom: 10px"><div class="k">docs</div><div class="v" style="font-size: 24px">asks</div></div>
+</div></div><div class="cap">Four equal <span>· the maximum</span></div></div>
+
+<div class="cell"><div class="dev"><div class="stack" style="flex-direction: row">
+<div class="pane" style="flex: 1; padding: 0; align-items: center"><div class="v" style="font-size: 26px">21°</div><div style="font-size: 13px; font-weight: 600; color: #8A8580">living</div></div>
+<div class="pane" style="flex: 1; padding: 0; align-items: center; background: #1A1816"><div class="v" style="font-size: 26px">19°</div><div style="font-size: 13px; font-weight: 600; color: #8A8580">office</div></div>
+<div class="pane" style="flex: 1; padding: 0; align-items: center; background: #F4EFE8; color: #000"><div class="v" style="font-size: 26px">26°</div><div style="font-size: 13px; font-weight: 600">bed</div></div>
+<div class="pane" style="flex: 1; padding: 0; align-items: center; background: #1A1816"><div class="v" style="font-size: 26px">20°</div><div style="font-size: 13px; font-weight: 600; color: #8A8580">bath</div></div>
+</div></div><div class="cap">Four columns <span>· only for short values</span></div></div>
+
+<div class="cell"><div class="dev"><div class="stack">
+<div class="r" style="height: 38px; padding-top: 6px"><div style="font-size: 14px; font-weight: 600; color: #8A8580">Pasta</div><div class="v" style="font-size: 15px">12:40</div></div>
+<div class="r" style="height: 34px; background: #F4EFE8; color: #000"><div style="font-size: 14px; font-weight: 600">api</div><div class="v" style="font-size: 15px">done</div></div>
+<div class="r" style="height: 34px; background: #1A1816"><div style="font-size: 14px; font-weight: 600; color: #8A8580">web</div><div class="v" style="font-size: 15px">working</div></div>
+<div class="pane" style="flex: 1; background: #FF6A3D; color: #000; padding-bottom: 10px">
+<div class="lab">DOCS ASKS</div>
+<div style="font-size: 21px; line-height: 25px; font-weight: 700; letter-spacing: -0.02em">Run the migration on staging?</div>
+</div>
+</div></div><div class="cap">One open, three strips <span>· accordion</span></div></div>
+
+<div class="cell"><div class="dev"><div class="stack">
+<div class="r" style="height: 31px; padding: 4px 36px 0"><div style="font-size: 13px; font-weight: 600; color: #8A8580">Pasta</div><div class="v" style="font-size: 14px">12:40</div></div>
+<div class="r" style="height: 27px; background: #F4EFE8; color: #000"><div style="font-size: 13px; font-weight: 600">api</div><div class="v" style="font-size: 14px">done</div></div>
+<div class="r" style="height: 27px; background: #1A1816"><div style="font-size: 13px; font-weight: 600; color: #8A8580">web</div><div class="v" style="font-size: 14px">working</div></div>
+<div class="r" style="flex: 1"><div class="k" style="color: #8A8580">Living room</div><div class="v" style="font-size: 40px">21.5°</div></div>
+<div class="r" style="height: 27px; background: #FF6A3D; color: #000"><div style="font-size: 13px; font-weight: 600">docs</div><div class="v" style="font-size: 14px">asks</div></div>
+<div class="r" style="height: 31px; background: #1A1816; padding: 0 36px 4px"><div style="font-size: 13px; font-weight: 600; color: #8A8580">PRs</div><div class="v" style="font-size: 14px">4</div></div>
+</div></div><div class="cap">One open, five strips <span>· six is the ceiling</span></div></div>
+
+<div class="cell"><div class="dev"><div class="stack">
+<div class="r" style="flex: 1; padding-top: 12px"><div class="k" style="color: #8A8580">Pasta</div><div class="v" style="font-size: 28px">12:40</div></div>
+<div class="r" style="flex: 1; background: #F4EFE8; color: #000"><div class="k">api</div><div class="v" style="font-size: 28px">done</div></div>
+<div class="r" style="flex: 1; background: #1A1816; padding-bottom: 12px"><div class="k" style="color: #8A8580">web</div><div class="v" style="font-size: 28px">working</div></div>
+</div></div><div class="cap">Surface 1 <span>· the white pane has news</span></div></div>
+
+<div class="cell"><div class="dev"><div class="stack">
+<div class="r" style="height: 38px; padding-top: 6px"><div style="font-size: 14px; font-weight: 600; color: #8A8580">Pasta</div><div class="v" style="font-size: 15px">12:40</div></div>
+<div class="pane" style="flex: 1; background: #F4EFE8; color: #000">
+<div class="lab" style="color: #5A5652">API</div>
+<div class="v" style="font-size: 58px; line-height: 58px">Done</div>
+<div style="font-size: 15px; font-weight: 500; color: #5A5652">12 files · tests pass</div>
+</div>
+<div class="r" style="height: 38px; background: #1A1816; padding-bottom: 6px"><div style="font-size: 14px; font-weight: 600; color: #8A8580">web</div><div class="v" style="font-size: 15px">working</div></div>
+</div></div><div class="cap">Surface 2 <span>· it opens, still white</span></div></div>
+
+<div class="cell"><div class="dev" style="background: #F4EFE8; color: #000"><div style="position: absolute; inset: 0; box-sizing: border-box; padding: 0 30px; display: flex; flex-direction: column; justify-content: center">
+<div class="lab" style="color: #5A5652">API</div>
+<div class="v" style="font-size: 88px; line-height: 84px">Done</div>
+<div style="font-size: 16px; line-height: 22px; font-weight: 500; color: #5A5652; margin-top: 6px">12 files changed<br>Tests pass · 3m 12s</div>
+</div></div><div class="cap">Surface 3 <span>· full screen, you know which one</span></div></div>
+
+</div>
+</div>
+</body></html>

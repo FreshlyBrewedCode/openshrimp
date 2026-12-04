@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Renders every board in boards/ to png/ at 2x. Needs node and nix. Usage: ./render.sh
+set -euo pipefail
+cd "$(dirname "$0")"
+rm -rf html png && mkdir -p html png
+node flatten.js boards html
+# LD_LIBRARY_PATH is cleared because an inherited one breaks Nix's Chromium (glibc mismatch).
+env -u LD_LIBRARY_PATH nix shell nixpkgs#chromium -c bash -c '
+  while read -r n w h; do
+    chromium --headless --no-sandbox --hide-scrollbars --force-device-scale-factor=2 --virtual-time-budget=3000 \
+      --window-size="$w,$h" --screenshot="$PWD/png/$n.png" "file://$PWD/html/$n.html" >/dev/null 2>&1
+  done < html/shots.txt'
+echo "$(ls png | wc -l) images in png/"

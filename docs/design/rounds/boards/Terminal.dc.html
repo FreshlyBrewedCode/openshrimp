@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Atlas 06 Terminal</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:24px}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background:#000;color:#F4EFE8;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:16px;line-height:25px;font-weight:500}
+.fill{position:absolute;inset:0;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;padding:0 28px}
+.row{display:flex;justify-content:space-between;white-space:pre}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{font-weight:400;color:#5a5a5a}
+</style>
+</helmet>
+<div style="width: 992px; height: 1240px; box-sizing: border-box; padding: 64px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 44px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ATLAS 06</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">Terminal</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">A tiny status line you can read. Five lines of monospace, a prompt, an orange cursor.</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 56px 72px">
+
+<div class="cell"><div class="dev"><div class="fill">
+<div style="color: #8A8580">~ timer pasta</div>
+<div style="font-size: 56px; line-height: 64px; font-weight: 700; letter-spacing: -0.04em">12:40</div>
+<div style="height: 18px; width: 182px; margin: 6px 0; background: repeating-linear-gradient(90deg, #3B3632 0 11px, transparent 11px 14px)"><div style="height: 18px; width: 112px; background: repeating-linear-gradient(90deg, {{accent}} 0 11px, transparent 11px 14px)"></div></div>
+<div style="color: #8A8580">62% left</div>
+</div></div><div class="cap">Timer <span>· Personal</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div style="color: #8A8580">~ todo packing</div>
+<div style="color: #8A8580; white-space: pre">[x] passport</div>
+<div style="color: #8A8580; white-space: pre">[x] charger</div>
+<div style="white-space: pre"><span style="color: {{accent}}">[ ]</span> keys</div>
+<div style="white-space: pre">[ ] tickets</div>
+<div style="color: #8A8580">2/4 done</div>
+</div></div><div class="cap">Checklist <span>· Personal</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div style="color: #8A8580">~ cal today</div>
+<div class="row" style="color: {{accent}}"><span>10:30 standup</span><span>18m</span></div>
+<div class="row"><span>13:00 lunch ana</span></div>
+<div class="row"><span>15:30 dentist</span></div>
+<div style="color: #8A8580">2h 10m free</div>
+</div></div><div class="cap">Agenda <span>· Personal</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div style="color: #8A8580">~ home temp</div>
+<div class="row"><span style="color: #8A8580">living</span><span>21.5°</span></div>
+<div class="row"><span style="color: #8A8580">bedroom</span><span style="color: {{accent}}">24.5°</span></div>
+<div class="row"><span style="color: #8A8580">office</span><span>20.0°</span></div>
+<div class="row"><span style="color: #8A8580">outside</span><span>4.2°</span></div>
+<div class="row"><span style="color: #8A8580">humid</span><span>46%</span></div>
+</div></div><div class="cap">Sensor table <span>· Home</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div style="color: #8A8580">~ lights</div>
+<div class="row"><span><span style="color: {{accent}}">on </span> desk</span><span>60%</span></div>
+<div class="row"><span><span style="color: {{accent}}">on </span> kitchen</span><span>100%</span></div>
+<div class="row" style="color: #8A8580"><span>off  hall</span></div>
+<div class="row" style="color: #8A8580"><span>off  bedroom</span></div>
+<div style="color: #8A8580">2 on · 38 W</div>
+</div></div><div class="cap">Lights <span>· Home</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div style="color: #8A8580">~ tail doors</div>
+<div style="color: #8A8580; white-space: pre">07:58 front open</div>
+<div style="color: #8A8580; white-space: pre">08:12 front lock</div>
+<div style="white-space: pre; color: {{accent}}">08:40 back open</div>
+<div style="display: flex; align-items: center; gap: 6px; white-space: pre; color: {{accent}}">      still 4m<span style="display: block; width: 10px; height: 19px; background: {{accent}}"></span></div>
+</div></div><div class="cap">Event log <span>· Home</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div style="color: #8A8580">~ gh pr list</div>
+<div class="row"><span>482 fix auth</span><span>ok</span></div>
+<div class="row"><span>479 dot fonts</span><span style="color: #8A8580">run</span></div>
+<div class="row" style="color: {{accent}}"><span>471 rm legacy</span><span>fail</span></div>
+<div class="row"><span>466 bump deps</span><span>ok</span></div>
+<div style="color: #8A8580">4 open · 1 red</div>
+</div></div><div class="cap">Pull requests <span>· Dev</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div style="display: flex; align-items: center; gap: 8px; font-weight: 700; color: {{accent}}">fix-auth<span style="display: block; width: 10px; height: 19px; background: {{accent}}"></span></div>
+<div style="color: #8A8580; white-space: pre">read  auth.ts</div>
+<div style="color: #8A8580; white-space: pre">edit  session.ts</div>
+<div style="white-space: pre">bash  npm test</div>
+<div style="color: #8A8580">14 calls · 4m</div>
+</div></div><div class="cap">Agent tail <span>· Dev</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div style="color: #8A8580">~ ci main</div>
+<div style="display: flex; align-items: baseline; gap: 12px"><span style="font-size: 48px; line-height: 58px; font-weight: 700; letter-spacing: -0.04em">pass</span><span style="color: #8A8580">3m12s</span></div>
+<div style="display: flex; align-items: flex-end; gap: 5px; height: 44px; margin: 4px 0 6px">
+<div style="width: 13px; height: 22px; background: #8A8580"></div>
+<div style="width: 13px; height: 26px; background: #8A8580"></div>
+<div style="width: 13px; height: 20px; background: #8A8580"></div>
+<div style="width: 13px; height: 44px; background: {{accent}}"></div>
+<div style="width: 13px; height: 30px; background: #8A8580"></div>
+<div style="width: 13px; height: 24px; background: #8A8580"></div>
+<div style="width: 13px; height: 22px; background: #8A8580"></div>
+<div style="width: 13px; height: 25px; background: #8A8580"></div>
+<div style="width: 13px; height: 21px; background: #8A8580"></div>
+<div style="width: 13px; height: 23px; background: #F4EFE8"></div>
+</div>
+<div style="color: #8A8580">last 10 runs</div>
+</div></div><div class="cap">Build status <span>· Dev</span></div></div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#FF6A3D","options":["#FF6A3D","#FF8FA3","#FFD23F","#7CE0C3"]},"$preview":{"width":992,"height":1240}}'>
+class Component extends DCLogic {
+renderVals() {
+return { accent: this.props.accent ?? '#FF6A3D' };
+}
+}
+</script>
+</body>
+</html>

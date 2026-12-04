@@ -1,0 +1,83 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:24px}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background:#F3F3F0;color:#111;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'Space Grotesk',sans-serif}
+.fill{position:absolute;inset:0;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;padding:36px 28px 32px}
+.meta{font-size:12px;font-weight:700;letter-spacing:0.08em;color:#5a5a5a}
+.say{font-size:28px;line-height:33px;font-weight:600;letter-spacing:-0.02em}
+.foot{font-size:14px;font-weight:500;color:#5a5a5a}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{font-weight:400;color:#5a5a5a}
+</style>
+</head><body>
+
+<div style="width: 992px; height: 1240px; box-sizing: border-box; padding: 64px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 44px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ATLAS 08</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">Headline</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">No widgets. The model writes one sentence and highlights the part that matters. Light screen.</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 56px 72px">
+
+<div class="cell"><div class="dev"><div class="fill">
+<div class="meta">CALENDAR</div>
+<div class="say">Leave in <span style="background: #FF6A3D; padding: 0 5px; border-radius: 6px">5 min</span> for the dentist.</div>
+<div class="foot">15:30 · 12 min by bike</div>
+</div></div><div class="cap">Departure <span>· Personal</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div class="meta">TIMER</div>
+<div class="say">Pasta is done in <span style="background: #FF6A3D; padding: 0 5px; border-radius: 6px">12:40</span></div>
+<div class="foot">Started 18:02</div>
+</div></div><div class="cap">Timer <span>· Personal</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div class="meta">PACKING · 2 OF 4</div>
+<div class="say">Still to pack: <span style="background: #FF6A3D; padding: 0 5px; border-radius: 6px">keys</span> and tickets.</div>
+<div class="foot">Train leaves 09:14</div>
+</div></div><div class="cap">Checklist <span>· Personal</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div class="meta">LIVING ROOM</div>
+<div class="say">It is <span style="background: #FF6A3D; padding: 0 5px; border-radius: 6px">21.5°</span> inside. Heating is on.</div>
+<div class="foot">4° outside</div>
+</div></div><div class="cap">Temperature <span>· Home</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div class="meta">DOORS</div>
+<div class="say">Back door has been open for <span style="background: #FF6A3D; padding: 0 5px; border-radius: 6px">4 min</span></div>
+<div class="foot">Heating is running</div>
+</div></div><div class="cap">Door alert <span>· Home</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div class="meta">WASHER</div>
+<div class="say">Laundry is <span style="background: #FF6A3D; padding: 0 5px; border-radius: 6px">done</span>. Hang it up before lunch.</div>
+<div class="foot">Finished 11:48</div>
+</div></div><div class="cap">Appliance <span>· Home</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div class="meta">GITHUB</div>
+<div class="say"><span style="background: #FF6A3D; padding: 0 5px; border-radius: 6px">4 PRs</span> wait for your review.</div>
+<div class="foot">Oldest is 3 days old</div>
+</div></div><div class="cap">Pull requests <span>· Dev</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill" style="padding-bottom: 26px">
+<div class="meta">AGENT · FIX-AUTH</div>
+<div class="say" style="font-size: 24px; line-height: 28px">May I run the migration on staging?</div>
+<div style="display: flex; gap: 10px">
+<button style="flex: 1; height: 50px; border-radius: 25px; border: 2px solid #111; background: transparent; color: #111; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 18px">No</button>
+<button style="flex: 1; height: 50px; border-radius: 25px; border: 2px solid #111; background: #111; color: #F3F3F0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 18px">Yes</button>
+</div>
+</div></div><div class="cap">Approval <span>· Dev</span></div></div>
+
+<div class="cell"><div class="dev"><div class="fill">
+<div class="meta">CI</div>
+<div class="say">main is <span style="background: #FF6A3D; padding: 0 5px; border-radius: 6px">green</span> again.</div>
+<div class="foot">Fixed by #482 · 3m 12s</div>
+</div></div><div class="cap">Build status <span>· Dev</span></div></div>
+
+</div>
+</div>
+</body></html>

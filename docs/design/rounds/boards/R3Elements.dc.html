@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Round 3 Element catalog</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:14px}
+.s{width:240px;height:104px;box-sizing:border-box;background:#000;color:#F4EFE8;border-radius:18px;overflow:hidden;position:relative;font-family:'Space Grotesk',sans-serif;padding:0 26px;display:flex;flex-direction:column;justify-content:center}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{display:block;font-weight:400;color:#5a5a5a}
+</style>
+</helmet>
+<div style="width: 992px; height: 1000px; box-sizing: border-box; padding: 64px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 40px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ROUND 3 · CATALOG</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">Element catalog</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">The twelve parts a generated widget may use, each with the size at which it drops out.</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px 72px">
+
+<div class="cell"><div class="s">
+<div style="font-size: 16px; font-weight: 500; color: #8A8580">Pasta</div>
+<div style="font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: #8A8580; margin-top: 8px">PACKING · 2 OF 4</div>
+</div><div class="cap">Label<span>Stays down to the strip</span></div></div>
+
+<div class="cell"><div class="s">
+<div style="font-size: 60px; line-height: 60px; font-weight: 600; letter-spacing: -0.04em">12:40</div>
+</div><div class="cap">Value<span>Number, time or one word. Never drops, only scales</span></div></div>
+
+<div class="cell"><div class="s">
+<div style="font-size: 60px; line-height: 60px; font-weight: 600; letter-spacing: -0.04em">18<span style="font-size: 22px; letter-spacing: 0; color: {{accent}}"> min</span></div>
+</div><div class="cap">Unit<span>Rides on the value, drops at the strip</span></div></div>
+
+<div class="cell"><div class="s">
+<div style="font-size: 16px; line-height: 24px; font-weight: 500; color: #8A8580">Heating to 22°<br>10:30 · Room 4</div>
+</div><div class="cap">Detail<span>One dim line. Full and half only</span></div></div>
+
+<div class="cell"><div class="s">
+<div style="height: 6px; border-radius: 3px; background: #2A2826"><div style="width: 62%; height: 6px; border-radius: 3px; background: #F4EFE8"></div></div>
+</div><div class="cap">Bar<span>Thins at a third, becomes the bottom edge below</span></div></div>
+
+<div class="cell"><div class="s">
+<svg style="position: absolute; left: 0; top: 0" viewBox="0 0 240 104" width="240" height="104" fill="none" stroke-width="8" aria-hidden="true">
+<rect x="4" y="4" width="232" height="96" rx="14" stroke="#2A2826"/>
+<rect x="4" y="4" width="232" height="96" rx="14" pathLength="100" stroke="{{accent}}" stroke-dasharray="62 100" stroke-linecap="round"/>
+</svg>
+</div><div class="cap">Edge gauge<span>The screen border. Full screen only</span></div></div>
+
+<div class="cell"><div class="s">
+<div style="display: flex; gap: 6px">
+<div style="flex: 1; height: 10px; border-radius: 5px; background: #F4EFE8"></div>
+<div style="flex: 1; height: 10px; border-radius: 5px; background: #F4EFE8"></div>
+<div style="flex: 1; height: 10px; border-radius: 5px; background: #F4EFE8"></div>
+<div style="flex: 1; height: 10px; border-radius: 5px; background: {{accent}}"></div>
+<div style="flex: 1; height: 10px; border-radius: 5px; background: #2A2826"></div>
+</div>
+</div><div class="cap">Steps<span>Up to seven segments. Drops below a third</span></div></div>
+
+<div class="cell"><div class="s" style="gap: 10px">
+<div style="display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 600; color: #8A8580"><div style="width: 16px; height: 16px; border-radius: 8px; background: #8A8580"></div>Passport</div>
+<div style="display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 600"><div style="width: 16px; height: 16px; border-radius: 8px; box-sizing: border-box; border: 3px solid {{accent}}"></div>Keys</div>
+</div><div class="cap">List row<span>Four at full, two at half, the next one below</span></div></div>
+
+<div class="cell"><div class="s">
+<button aria-label="Toggle, on" style="width: 96px; height: 54px; border-radius: 27px; border: 0; background: {{accent}}; display: flex; align-items: center; justify-content: flex-end; padding: 5px; box-sizing: border-box"><span style="display: block; width: 44px; height: 44px; border-radius: 22px; background: #000"></span></button>
+</div><div class="cap">Toggle<span>Becomes the words on or off below a half</span></div></div>
+
+<div class="cell"><div class="s">
+<div style="display: flex; gap: 10px">
+<button style="flex: 1; height: 48px; border-radius: 24px; border: 2px solid #F4EFE8; background: transparent; color: #F4EFE8; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 17px">No</button>
+<button style="flex: 1; height: 48px; border-radius: 24px; border: 2px solid {{accent}}; background: {{accent}}; color: #000; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 17px">Yes</button>
+</div>
+</div><div class="cap">Choice<span>Two buttons. Only in a pane of a half or more</span></div></div>
+
+<div class="cell"><div class="s" style="flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px">
+<svg viewBox="0 0 100 100" width="72" height="72" fill="none" stroke="{{accent}}" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/>
+</svg>
+<div style="font-size: 14px; line-height: 20px; font-weight: 500; color: #8A8580">idle · working<br>asleep · asks</div>
+</div><div class="cap">Shrimp<span>Four states. Drops below a third</span></div></div>
+
+<div class="cell"><div class="s">
+<div style="display: flex; align-items: flex-end; gap: 6px; height: 52px">
+<div style="flex: 1; height: 20px; background: #8A8580"></div>
+<div style="flex: 1; height: 26px; background: #8A8580"></div>
+<div style="flex: 1; height: 18px; background: #8A8580"></div>
+<div style="flex: 1; height: 34px; background: #8A8580"></div>
+<div style="flex: 1; height: 52px; background: {{accent}}"></div>
+<div style="flex: 1; height: 40px; background: #8A8580"></div>
+<div style="flex: 1; height: 28px; background: #8A8580"></div>
+<div style="flex: 1; height: 24px; background: #8A8580"></div>
+<div style="flex: 1; height: 30px; background: #F4EFE8"></div>
+</div>
+</div><div class="cap">Trend<span>Up to twelve bars. Full and half only</span></div></div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#FF6A3D","options":["#FF6A3D","#FF8FA3","#FFD23F","#7CE0C3"]},"$preview":{"width":992,"height":1000}}'>
+class Component extends DCLogic {
+renderVals() {
+return { accent: this.props.accent ?? '#FF6A3D' };
+}
+}
+</script>
+</body>
+</html>

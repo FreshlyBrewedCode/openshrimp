@@ -1,0 +1,154 @@
+# Architecture
+
+> Status: agreed at the kickoff brainstorm (2026-12-04), nothing built yet. Decisions are in
+> [docs/adr/](adr/); this document is the map. Update it when the shape changes.
+
+## The parts
+
+```
+ harness (Claude Code, Codex, …)            phone (PWA now, Expo app later)
+     ▲ ACP (voice → agent)  │ MCP (agent → screen)      ▲ handoff links, later Bluetooth
+     │                      ▼                           │
+ ┌──────────────────── controller ("hub") ─────────────────────┐
+ │ device link · scene policy · widget validation · data        │
+ │ bindings · widget library · speech-to-text · pairing, keys   │
+ └──────────────────────────▲──────────────────────────────────┘
+                            │ device protocol (WebSocket over Wi-Fi, later BLE GATT)
+                    ShrimpOS on the device
+       draws scenes · animates · buttons, touch · mic, speaker · clock
+```
+
+- **Device (ShrimpOS):** draws what the controller sends, animates between scenes, handles
+  input locally so it feels instant, and reports events. It holds no secrets beyond its pairing
+  key and never runs generated code.
+- **Controller:** a *role*, not a server. First a local Bun process (`openshrimp serve`) next
+  to your harness; the same code on a home server; later the phone app ("pocket mode"). A
+  friend's shrimp may use your controller ("the reef"). See [ADR 0003](adr/0003-device-protocol-and-controller.md).
+- **Harness:** whatever agent the user already runs. It reaches the screen through the hub's
+  MCP tools; the hub reaches it through ACP for voice. A small built-in agent is the default for
+  people without one (later).
+- **Phone:** handoff for anything too fiddly for the device. A PWA served by the hub first; an
+  Expo app later for Bluetooth setup, pocket mode and iOS data (calendar, reminders).
+
+## Widgets
+
+A widget is **content**, not layout ([ADR 0002](adr/0002-widget-format.md)):
+
+- **Envelope:** a json-render spec using our **device catalog**: a `Widget` root with a
+  **flat, ordered** list of elements from the 18-element catalog
+  ([design/README.md](design/README.md#element-catalog)). Root props: `status`
+  (`calm | working | notice | needs-you`), optional `surface`, and the **keep-order** (which
+  elements survive as the pane shrinks, most important first).
+- **Strict rules on top of json-render:** no nesting beyond the root, only device-catalog
+  elements, size limits per element (e.g. up to 7 steps, 12 trend bars). Loosening a rule later
+  is a schema change, not a format migration.
+- **The OS owns layout.** The widget never says where things go. A **form-factor profile**
+  (first: `square-240`, 240×240 design units, 46-unit corner radius, rendered at 2× on the
+  480×480 panel) defines pane sizes, stacking rules and drop thresholds. A new screen shape is a
+  new profile, and existing widgets keep working.
+- **Fallbacks:** each element declares a simpler fallback (e.g. trend → value) for profiles or
+  devices that lack it. The device announces its profile and catalog version in `hello`.
+- Phone screens use a richer, nested phone catalog in the same json-render envelope.
+
+## Live data
+
+The device evaluates no expressions. Live data comes in four typed forms:
+
+| Kind | Example | Mechanism |
+|---|---|---|
+| Time-driven | timer, stopwatch, "leave in 12 min", progress over time | A **time binding** sent once (`$countdown` to a timestamp, `$elapsed` since one, progress between two). The device computes it every frame from its own clock; it keeps ticking when the link drops. This fixed, typed set is the only logic on the device. |
+| Pushed values | CPU load, throughput, PR count | The hub resolves `$state` bindings and sends **patches** for changed values, rate-limited (e.g. ≤ 2/s per widget). The device animates between values. |
+| Series | trend element | The hub appends samples; the device keeps a ring buffer of the last 12. |
+| Local input | toggle, choice, phone option | The device reacts at once and sends an **event**; the hub confirms or corrects. |
+
+Where a value comes from (a harness via MCP, a saved widget's query, a Home Assistant sensor)
+only matters inside the hub.
+
+## Device protocol
+
+Transport-independent: the same messages over WebSocket (Wi-Fi) now and Bluetooth GATT later.
+Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0.
+
+- `hello` (device → hub): device id, form-factor profile, catalog version, capabilities (touch,
+  audio, buttons), firmware version.
+- `define` (hub → device): a compiled widget (structure, resolved static values, time bindings).
+- `patch` (hub → device): changed values for a defined widget.
+- `scene` (hub → device): which widgets are shown and how (focus, stack direction and order,
+  peek, accordion), as decided by the scene policy.
+- `event` (device → hub): button, touch, choice, toggle, dismissal.
+- Later: audio frames for push-to-talk, pairing messages.
+
+JSON on the wire for now; a compact binary encoding (e.g. CBOR) is a later optimisation behind
+the same schema.
+
+## Scene policy (the "OS")
+
+Decides what is on screen: focus (one widget full screen), notification-style peek (a strip
+rising from an edge when something needs attention), and parallel stacks. Rules from design
+round 3: one direction at a time, at most four equal panes, beyond that an accordion of one open
+pane plus up to five strips (six in total); calm panes alternate two near-blacks; white and
+orange are reserved for status; a pane keeps its surface when it grows. It lives in the hub as a
+pure TypeScript package, so the simulator and the device behave the same. The device animates
+between the scenes it is sent.
+
+## Rendering
+
+Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
+
+- **React design lab** (`packages/lab`): the *design reference* and the place to evolve the
+  design language and motion quickly. Also hosts the OS simulator and the scenario viewer.
+- **Rust core** (`crates/`): the *device truth*. Widget + pane size → layout → **display list**
+  (flat draw commands) → rasterizer that draws any rectangle of the screen into a buffer. On the
+  C6 it renders in horizontal bands (no PSRAM); on the S3 it can render full frames from PSRAM.
+  The same core compiles to WebAssembly and draws into a canvas, so the browser shows the
+  device's exact pixels. If our rasterizer is too slow on hardware, LVGL can become the backend
+  behind the display list without touching layout or collapse logic.
+- **Kept in step by** one shared tokens file (colours, type scale, spacing, pane sizes, drop
+  table) and shared **scenario** files (JSON scenes both renderers play). Later: a check that
+  renders each scenario in both and compares screenshots.
+
+## Saved widgets (later)
+
+"Keep this" turns a one-off widget into a reusable one: the stored definition plus small
+sandboxed queries that fetch its data (run on the hub, with declared capabilities) plus data
+loads. It then works without model calls. The concept is explored in
+[research/generative-apps-design.md](research/generative-apps-design.md) (written for
+json-render + AI SDK code mode; the definition there is now our device catalog).
+
+## Security model
+
+- The device draws validated data only; the hub validates every widget against the catalog
+  and rules before compiling it.
+- Generated code (saved-widget queries, later) runs only on the hub, sandboxed, limited to the
+  tools it declared, after the user approved those capabilities.
+- Agent approvals surface as orange "asks" on the device; the harness keeps its own permissions.
+- Pairing: QR code plus short code compare (design round 4); each device has its own key.
+- Firmware: never burn eFuses during development. Secure Boot and flash encryption are a later,
+  deliberate release decision.
+
+## Hardware
+
+| | ESP32-C6 board (now, bring-up) | ESP32-S3 board (main target, arrives mid-December) |
+|---|---|---|
+| CPU | 1 × RISC-V 160 MHz | 2 × Xtensa 240 MHz, vector instructions |
+| RAM | 512 KB SRAM, no PSRAM possible | 512 KB SRAM + 8 MB PSRAM |
+| Full 480×480 RGB565 frame (450 KB) | doesn't fit: band rendering | fits in PSRAM |
+| Wake word | unverified | ESP-SR WakeNet supported |
+| Radios | Wi-Fi 6, BLE 5, 802.15.4 | Wi-Fi 4, BLE 5 |
+| Rust toolchain | stock (`riscv32imac-esp-espidf`) | Espressif's Xtensa fork (`espup`) |
+
+Both: Waveshare 2.16" AMOLED, 480×480, CO5300 driver over QSPI, CST9220 touch, ES8311 codec +
+ES7210 ADC with two mics and a speaker, QMI8658 IMU, PCF85063 RTC, AXP2101 PMIC, microSD, three
+buttons, USB-C, 1000 mAh battery, 46 × 46 × 22.5 mm case. Docs:
+[C6](https://docs.waveshare.com/ESP32-C6-Touch-AMOLED-2.16),
+[S3](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16).
+
+Input: push-to-talk on a button first (no always-on wake word: battery, privacy, and the C6
+can't do it reliably). Speech-to-text runs on the hub.
+
+## Not decided yet
+
+- Push-to-talk audio format and speech-to-text engine.
+- The built-in agent for people without a harness.
+- Reef connectivity across the internet (relay, tailnet, …).
+- Whether `esp-idf-svc` is healthy enough, or the firmware goes pure `esp-hal` (C6 spike).

@@ -1,0 +1,149 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.s{width:240px;box-sizing:border-box;background:#000;color:#F4EFE8;border-radius:18px;overflow:hidden;position:relative;font-family:'Space Grotesk',sans-serif;padding:0 26px;display:flex;flex-direction:column;justify-content:center}
+.sr{flex-direction:row;align-items:center;justify-content:space-between}
+.k{font-size:15px;font-weight:600;color:#8A8580}
+.v{font-weight:700;letter-spacing:-0.03em}
+.lab{font-size:12px;font-weight:700;letter-spacing:0.08em;color:#8A8580}
+.it{display:flex;align-items:center;gap:10px;font-weight:600}
+.done{width:16px;height:16px;border-radius:8px;background:#8A8580;flex:none}
+.cur{width:16px;height:16px;border-radius:8px;box-sizing:border-box;flex:none}
+.todo{width:16px;height:16px;border-radius:8px;box-sizing:border-box;border:3px solid #5A5652;flex:none}
+.edge{position:absolute;left:0;bottom:0;width:62%;background:#F4EFE8}
+.rl{font:600 13px/18px Inter,sans-serif;color:#161616}
+.rl span{display:block;font-weight:400;color:#5a5a5a}
+.ch{font:600 16px/22px Inter,sans-serif;color:#111}
+.ch span{display:block;font-size:13px;line-height:18px;font-weight:400;color:#5a5a5a}
+</style>
+</head><body>
+
+<div style="width: 1340px; height: 960px; box-sizing: border-box; padding: 62px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 36px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ROUND 3 · WIDGET</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">Collapse ladder</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">A widget is designed once. It declares what to keep, in order; the system shrinks the value and drops the rest.</p>
+</div>
+<div style="display: grid; grid-template-columns: 96px repeat(4, 240px); gap: 20px 40px; align-items: center">
+
+<div></div>
+<div class="ch">Timer<span>Keeps value, label, bar, detail</span></div>
+<div class="ch">Agent<span>Keeps state, name, shrimp, detail</span></div>
+<div class="ch">Checklist<span>Keeps next item, count, label, rest</span></div>
+<div class="ch">Temperature<span>Keeps value, label, detail</span></div>
+
+<div class="rl">Full<span>240 px</span></div>
+<div class="s" style="height: 240px">
+<div style="font-size: 16px; font-weight: 500; color: #8A8580">Pasta</div>
+<div class="v" style="font-size: 70px; line-height: 70px; font-weight: 600">12:40</div>
+<div style="width: 120px; height: 6px; border-radius: 3px; background: #2A2826; margin-top: 10px"><div style="width: 62%; height: 6px; border-radius: 3px; background: #F4EFE8"></div></div>
+<div style="font-size: 15px; font-weight: 500; color: #8A8580; margin-top: 10px">of 20 min</div>
+</div>
+<div class="s" style="height: 240px">
+<svg viewBox="0 0 100 100" width="76" height="76" fill="none" stroke="#F4EFE8" role="img" aria-label="Shrimp, working">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/>
+</svg>
+<div style="font-size: 16px; font-weight: 500; color: #8A8580; margin-top: 4px">fix-auth</div>
+<div class="v" style="font-size: 44px; line-height: 46px; font-weight: 600">Working</div>
+<div style="font-size: 15px; font-weight: 500; color: #8A8580; margin-top: 4px">npm test · 14 calls</div>
+</div>
+<div class="s" style="height: 240px; gap: 11px">
+<div class="lab">PACKING · 2 OF 4</div>
+<div class="it" style="font-size: 20px; color: #8A8580"><div class="done"></div>Passport</div>
+<div class="it" style="font-size: 20px; color: #8A8580"><div class="done"></div>Charger</div>
+<div class="it" style="font-size: 20px"><div class="cur" style="border: 3px solid #FF6A3D"></div>Keys</div>
+<div class="it" style="font-size: 20px"><div class="todo"></div>Tickets</div>
+</div>
+<div class="s" style="height: 240px">
+<div style="font-size: 16px; font-weight: 500; color: #8A8580">Living room</div>
+<div class="v" style="font-size: 96px; line-height: 92px; font-weight: 600; letter-spacing: -0.05em">21<span style="font-size: 38px; letter-spacing: -0.02em; color: #FF6A3D">.5°</span></div>
+<div style="font-size: 15px; font-weight: 500; color: #8A8580; margin-top: 4px">Heating to 22°</div>
+</div>
+
+<div class="rl">Half<span>120 px</span></div>
+<div class="s" style="height: 120px">
+<div class="k">Pasta</div>
+<div class="v" style="font-size: 46px; line-height: 48px; font-weight: 600">12:40</div>
+<div style="width: 120px; height: 6px; border-radius: 3px; background: #2A2826; margin-top: 6px"><div style="width: 62%; height: 6px; border-radius: 3px; background: #F4EFE8"></div></div>
+</div>
+<div class="s sr" style="height: 120px">
+<div><div class="k">fix-auth</div><div class="v" style="font-size: 32px; line-height: 36px; font-weight: 600">Working</div></div>
+<svg viewBox="0 0 100 100" width="54" height="54" fill="none" stroke="#F4EFE8" role="img" aria-label="Shrimp, working">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/>
+</svg>
+</div>
+<div class="s" style="height: 120px; gap: 8px">
+<div class="lab">PACKING · 2 OF 4</div>
+<div class="it" style="font-size: 20px"><div class="cur" style="border: 3px solid #FF6A3D"></div>Keys</div>
+<div class="it" style="font-size: 20px"><div class="todo"></div>Tickets</div>
+</div>
+<div class="s" style="height: 120px">
+<div class="k">Living room</div>
+<div class="v" style="font-size: 52px; line-height: 54px; font-weight: 600">21<span style="color: #FF6A3D">.5°</span></div>
+</div>
+
+<div class="rl">Third<span>80 px</span></div>
+<div class="s" style="height: 80px">
+<div style="display: flex; align-items: baseline; justify-content: space-between"><div class="k">Pasta</div><div class="v" style="font-size: 28px">12:40</div></div>
+<div style="height: 4px; border-radius: 2px; background: #2A2826; margin-top: 6px"><div style="width: 62%; height: 4px; border-radius: 2px; background: #F4EFE8"></div></div>
+</div>
+<div class="s sr" style="height: 80px; padding: 0 22px 0 16px">
+<div style="display: flex; align-items: center; gap: 4px">
+<svg viewBox="0 0 100 100" width="36" height="36" fill="none" stroke="#F4EFE8" role="img" aria-label="Shrimp, working">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/>
+</svg>
+<div class="k">fix-auth</div>
+</div>
+<div class="v" style="font-size: 22px">Working</div>
+</div>
+<div class="s sr" style="height: 80px">
+<div class="it" style="font-size: 20px"><div class="cur" style="border: 3px solid #FF6A3D"></div>Keys</div>
+<div class="v" style="font-size: 24px">2/4</div>
+</div>
+<div class="s sr" style="height: 80px">
+<div class="k">Living room</div><div class="v" style="font-size: 28px">21.5°</div>
+</div>
+
+<div class="rl">Quarter<span>60 px</span></div>
+<div class="s sr" style="height: 60px"><div class="k">Pasta</div><div class="v" style="font-size: 24px">12:40</div><div class="edge" style="height: 3px"></div></div>
+<div class="s sr" style="height: 60px"><div class="k">fix-auth</div><div class="v" style="font-size: 22px">Working</div></div>
+<div class="s sr" style="height: 60px"><div class="it" style="font-size: 17px"><div class="cur" style="border: 3px solid #FF6A3D"></div>Keys</div><div class="v" style="font-size: 22px">2/4</div></div>
+<div class="s sr" style="height: 60px"><div class="k">Living room</div><div class="v" style="font-size: 24px">21.5°</div></div>
+
+<div class="rl">Strip<span>34 px</span></div>
+<div class="s sr" style="height: 34px; border-radius: 12px"><div class="k" style="font-size: 13px">Pasta</div><div class="v" style="font-size: 15px">12:40</div><div class="edge" style="height: 2px"></div></div>
+<div class="s sr" style="height: 34px; border-radius: 12px"><div class="k" style="font-size: 13px">fix-auth</div><div class="v" style="font-size: 15px">Working</div></div>
+<div class="s sr" style="height: 34px; border-radius: 12px"><div class="k" style="font-size: 13px">Packing</div><div class="v" style="font-size: 15px">2/4</div></div>
+<div class="s sr" style="height: 34px; border-radius: 12px"><div class="k" style="font-size: 13px">Living</div><div class="v" style="font-size: 15px">21.5°</div></div>
+
+</div>
+</div>
+</body></html>

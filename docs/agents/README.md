@@ -1,0 +1,23 @@
+# Agent guides
+
+Task-oriented guides for agents working on OpenShrimp. Each guide answers "how do I do X here"
+in a few steps. Add one when you find yourself explaining the same thing twice; keep them short
+and current (a wrong guide is worse than none).
+
+Before anything else: `LOCAL.md` in the main checkout (git-ignored) says how to reach the device
+on this machine, which ports are free and what must not be touched.
+
+| Guide | Status |
+|---|---|
+| Dev shell and the gate | to be written by the tooling task |
+| Run the design lab and simulator | to be written with the design lab |
+| Run the hub and connect Claude Code | to be written with the hub and the integration |
+| Build and flash firmware, back up and restore stock | to be written by the C6 spike |
+
+## Rules that apply everywhere
+
+- Never burn eFuses on a board (no Secure Boot, flash encryption or download-mode changes).
+- One agent at a time on the serial port.
+- Servers on 127.0.0.1, on the ports `LOCAL.md` allows; tests use temp dirs and free ports.
+- Screenshots: look at them yourself before claiming something looks right; the boards in
+  `docs/design/rounds/png/` are the reference.

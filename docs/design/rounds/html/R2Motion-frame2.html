@@ -1,0 +1,65 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.stage{width:408px;height:408px;margin:24px auto 0}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background:#000;color:#F4EFE8;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'Space Grotesk',sans-serif;transform:scale(1.7);transform-origin:0 0}
+.col{position:absolute;inset:0;display:flex;flex-direction:column}
+.p{min-height:0;overflow:hidden;flex-basis:0;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center}
+.an{animation-duration:16s;animation-iteration-count:infinite;animation-timing-function:cubic-bezier(.65,0,.2,1)}
+.pa{flex-grow:0;animation-name:pa}
+.pd{flex-grow:0;animation-name:pd}
+.num{font-size:74px;line-height:1;font-weight:600;letter-spacing:-0.04em;animation-name:num}
+.det{overflow:hidden;animation-name:det}
+.q{overflow:hidden;opacity:0;max-height:0;animation-name:q}
+.btn{overflow:hidden;opacity:0;max-height:0;animation-name:btn}
+.s{color:#666}
+@keyframes pa{0%,12%{flex-grow:0}18%,30%{flex-grow:.3}36%,48%{flex-grow:1}54%,66%{flex-grow:2.2}72%,84%{flex-grow:1}90%,100%{flex-grow:0}}
+@keyframes pd{0%,66%{flex-grow:0}72%,84%{flex-grow:1}90%,100%{flex-grow:0}}
+@keyframes num{0%,12%{font-size:74px}18%,30%{font-size:60px}36%,48%{font-size:48px}54%,84%{font-size:30px}90%,100%{font-size:74px}}
+@keyframes det{0%,30%{opacity:1;max-height:30px}36%,84%{opacity:0;max-height:0}90%,100%{opacity:1;max-height:30px}}
+@keyframes q{0%,30%{opacity:0;max-height:0}36%,84%{opacity:1;max-height:60px}90%,100%{opacity:0;max-height:0}}
+@keyframes btn{0%,48%{opacity:0;max-height:0;margin-top:0}54%,66%{opacity:1;max-height:46px;margin-top:12px}72%,100%{opacity:0;max-height:0;margin-top:0}}
+@keyframes s1{0%,12%{color:#B23A0A}18%,84%{color:#666}90%,100%{color:#B23A0A}}
+@keyframes s2{0%,12%{color:#666}18%,30%{color:#B23A0A}36%,100%{color:#666}}
+@keyframes s3{0%,30%{color:#666}36%,48%{color:#B23A0A}54%,100%{color:#666}}
+@keyframes s4{0%,48%{color:#666}54%,66%{color:#B23A0A}72%,100%{color:#666}}
+@keyframes s5{0%,66%{color:#666}72%,84%{color:#B23A0A}90%,100%{color:#666}}
+@media (prefers-reduced-motion:reduce){.an{animation:none!important}}
+</style>
+<style>.an{animation-delay:-3.84s!important;animation-play-state:paused!important}</style></head><body>
+
+<div style="width: 640px; height: 780px; box-sizing: border-box; padding: 64px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ROUND 2 · MOTION</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">Split in motion</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">A 16 second loop: a timer makes room for an agent, then a door alert, then gets the screen back.</p>
+</div>
+<div class="stage"><div class="dev"><div class="col">
+<div class="p" style="flex-grow: 1; align-items: center">
+<div class="det an" style="font-size: 16px; font-weight: 500; color: #8A8580">Pasta</div>
+<div class="num an">12:40</div>
+<div class="det an"><div style="width: 120px; height: 6px; border-radius: 3px; background: #2A2826; margin-top: 14px"><div style="width: 62%; height: 6px; border-radius: 3px; background: #F4EFE8"></div></div></div>
+</div>
+<div class="p pa an" style="background: #FF6A3D; color: #000; padding: 0 28px">
+<div style="font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: 0.08em; white-space: nowrap">FIX-AUTH ASKS</div>
+<div class="q an" style="font-size: 22px; line-height: 28px; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap">Run migration?</div>
+<div class="btn an" style="display: flex; gap: 10px">
+<button style="flex: 1; height: 46px; border-radius: 23px; border: 2px solid #000; background: transparent; color: #000; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 17px">No</button>
+<button style="flex: 1; height: 46px; border-radius: 23px; border: 2px solid #000; background: #000; color: #F4EFE8; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 17px">Yes</button>
+</div>
+</div>
+<div class="p pd an" style="background: #F4EFE8; color: #000; flex-direction: row; align-items: center; justify-content: space-between; padding: 0 34px">
+<div style="font-size: 16px; font-weight: 600; white-space: nowrap">Back door</div>
+<div style="font-size: 28px; font-weight: 700; letter-spacing: -0.03em">open</div>
+</div>
+</div></div></div>
+<div style="display: flex; justify-content: center; gap: 22px; margin-top: 28px; font-size: 14px; font-weight: 600">
+<span class="s an" style="animation-name: s1">Full</span>
+<span class="s an" style="animation-name: s2">Peek</span>
+<span class="s an" style="animation-name: s3">Half</span>
+<span class="s an" style="animation-name: s4">Focus</span>
+<span class="s an" style="animation-name: s5">Thirds</span>
+</div>
+</div>
+</body></html>

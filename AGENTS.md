@@ -35,7 +35,7 @@ main checkout. Never copy anything from it into the repo.
 - TypeScript on Bun (workspace), React for the design lab and later the PWA; Zod for schemas;
   json-render for the widget envelope (pinned exact version, pre-1.0)
 - Rust for the device core, compiled to WebAssembly for the browser; ESP-IDF via `esp-idf-svc`
-  underneath the firmware (to be confirmed by the C6 spike)
+  underneath the firmware (confirmed by the C6 spike, ADR 0005)
 - Nix flake for the dev shell (NixOS machine: no global toolchains)
 
 ## Ways of working

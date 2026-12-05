@@ -12,8 +12,9 @@ import { stepFor } from "../render/tokens.ts";
  *
  * How a transition moves:
  * - Panes are matched by widget id. A pane in both frames moves and resizes between its two
- *   rectangles; its content re-lays out at every in-between size (the renderer's threshold
- *   logic), so the label/value position switches once, where the size crosses a step.
+ *   rectangles and carries both `ends`, so its content can move between its two layouts on the
+ *   same eased progress (`render/interpolate.ts`); `layout` is the one size snapping content
+ *   uses (it switches once, where the size crosses a step).
  * - A pane that arrives grows from zero length where it will sit in the stack (after the pane
  *   before it); a pane that leaves shrinks to zero where it would sit. On an empty screen the
  *   first pane grows from the bottom edge, and the last one leaving shrinks into it.
@@ -55,6 +56,19 @@ export interface FramePane {
    * motion it is one of the two end sizes (see `layoutSize`), so the content changes once.
    */
   layout?: { w: number; h: number };
+  /**
+   * In motion, a pane in both frames: where it comes from and goes to, and how far it has come
+   * (eased, the same progress as its rectangle). Content that moves smoothly between its two
+   * layouts (cross-fade, morph: `render/interpolate.ts`) lays out at both ends from this;
+   * `layout` is the single size the snapping content uses.
+   */
+  ends?: { from: PaneEnd; to: PaneEnd; k: number };
+}
+
+/** One end of a pane's move: its rectangle and the size its content is laid out at. */
+export interface PaneEnd {
+  rect: Rect;
+  size: { w: number; h: number };
 }
 
 export interface Frame {
@@ -239,6 +253,11 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
     }
     const size = layoutSize(sizeOf(pa), sizeOf(pb), out.rect);
     if (size.w !== out.rect.w || size.h !== out.rect.h) out.layout = size;
+    out.ends = {
+      from: { rect: pa.rect, size: sizeOf(pa) },
+      to: { rect: pb.rect, size: sizeOf(pb) },
+      k,
+    };
     const peek = pb.peek ?? pa.peek;
     if (peek) out.peek = peek;
     const content = lerp(pa.content ?? 1, pb.content ?? 1, k);

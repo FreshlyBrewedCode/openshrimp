@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Frame strips of the simulator's motion, each next to the matching motion-board frames.
 # Needs the lab running (bun run lab) and nix. Usage: scripts/motion.sh <out-dir>
+# CONTENT=snap|fade|morph picks the content motion (default: the simulator's default).
 # Each frame is one page load in capture mode (`?capture`): the simulator seeks to a scenario
 # time at rest, plays a given number of ms in 10 ms steps and stops, so frames are exact.
 set -euo pipefail
@@ -26,7 +27,7 @@ env -u LD_LIBRARY_PATH nix shell nixpkgs#chromium nixpkgs#imagemagick -c bash -c
       f="$out/frames/$name-$play.png"
       chromium --headless --no-sandbox --hide-scrollbars --force-device-scale-factor=1 \
         --virtual-time-budget=8000 --window-size=628,628 --screenshot="$f" \
-        "'"$url"'/?capture&bare#/simulator?id=$id&seek=$seek&play=$play" >/dev/null 2>&1
+        "'"$url"'/?capture&bare#/simulator?id=$id&seek=$seek&play=$play${CONTENT:+&content=$CONTENT}" >/dev/null 2>&1
       # The device without the page margin, labelled with its time in the transition.
       magick "$f" -crop 566x580+24+24 +repage -resize 50% \
         -gravity south -background "#e8e8e6" -splice 0x22 \

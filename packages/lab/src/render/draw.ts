@@ -2,7 +2,16 @@
  * The display list: flat draw commands in pane coordinates (design units, origin top left).
  * `layoutWidget` produces it, `WidgetPane` paints it. It mirrors what the Rust core will emit,
  * so nothing about placement is left to CSS.
+ *
+ * Every draw carries a `key`: the element it belongs to and its part (`value`, `shrimp/body`,
+ * `bar/fill`, `list/row:Tests/dot`), unique within one display list and the same at every pane
+ * size. Motion matches draws by it: the same key in two layouts is the same thing in two places.
  */
+
+/** What every draw has: its stable key (see above). */
+interface Keyed {
+  key?: string;
+}
 
 /** A run of text with one style. Runs on a line share a baseline. */
 export interface Run {
@@ -14,7 +23,7 @@ export interface Run {
   color: string;
 }
 
-export interface TextDraw {
+export interface TextDraw extends Keyed {
   kind: "text";
   x: number;
   /** Top of the first line box. */
@@ -26,7 +35,7 @@ export interface TextDraw {
   lines: Run[][];
 }
 
-export interface RectDraw {
+export interface RectDraw extends Keyed {
   kind: "rect";
   x: number;
   y: number;
@@ -40,7 +49,7 @@ export interface RectDraw {
   rotate?: number;
 }
 
-export interface GlyphDraw {
+export interface GlyphDraw extends Keyed {
   kind: "glyph";
   /** A key of `glyphs.json`. */
   glyph: string;
@@ -53,7 +62,7 @@ export interface GlyphDraw {
   rotate?: number;
 }
 
-export interface QrDraw {
+export interface QrDraw extends Keyed {
   kind: "qr";
   x: number;
   y: number;
@@ -67,7 +76,7 @@ export interface QrDraw {
 }
 
 /** The pane's border as a gauge: a stroke inset by half its width, following the corners. */
-export interface GaugeDraw {
+export interface GaugeDraw extends Keyed {
   kind: "gauge";
   value: number;
   stroke: number;

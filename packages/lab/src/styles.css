@@ -364,6 +364,21 @@ nav a:focus-visible {
   flex: 1;
   min-width: 0;
 }
+.sim-readout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.sim-readout i {
+  font-style: normal;
+  color: #8a8580;
+}
+.sim-readout .hint {
+  color: #8a8580;
+}
 /* Wide and landscape: the device stays in view on the left, the controls scroll on the right. */
 @media (min-width: 720px) and (min-aspect-ratio: 1/1) {
   .sim {

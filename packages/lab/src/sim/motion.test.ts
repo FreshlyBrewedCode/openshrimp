@@ -53,6 +53,22 @@ describe("motion", () => {
     expect(layersAt(m, 2000, true).get("api")).toEqual({ spec: done, mix: 1 });
   });
 
+  test("with hold, a change that came with a transition keeps its spec before until it ends", () => {
+    const done = agentWidget("api", "notice", 0);
+    const m = follow(startMotion(one, { api }, 0), two, { api: done, web }, 2000);
+    const ms = tokens.motion.durations.content;
+    const end = 2000 + m.transition.ms;
+    expect(m.transition.ms).toBeGreaterThan(ms);
+    // Past the content's own fade but inside the move: held with hold, done without.
+    expect(layersAt(m, 2000 + ms + 1).get("api")).toEqual({ spec: done, mix: 1 });
+    expect(layersAt(m, 2000 + ms + 1, false, true).get("api")).toMatchObject({
+      spec: done,
+      previous: api,
+      mix: 1,
+    });
+    expect(layersAt(m, end, false, true).get("api")).toEqual({ spec: done, mix: 1 });
+  });
+
   test("a dismissed widget's spec stays while its pane leaves, then goes", () => {
     let m = startMotion(two, { api, web }, 0);
     m = follow(m, one, { api }, 1000);

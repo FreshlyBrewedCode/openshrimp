@@ -15,8 +15,17 @@ import {
   type Playback,
 } from "../sim/playback.ts";
 import { agentWidget, SANDBOX, statusOf } from "../sim/sandbox.ts";
+import { ease } from "../sim/frame.ts";
 import { follow, frameAt, layersAt, startMotion, type Motion } from "../sim/motion.ts";
-import { Screens, SceneInfo, SourceSwitch, useReducedMotion, type Source } from "../sim/parts.tsx";
+import {
+  ContentMotionPicker,
+  Screens,
+  SceneInfo,
+  SourceSwitch,
+  useContentMotion,
+  useReducedMotion,
+  type Source,
+} from "../sim/parts.tsx";
 import type { WidgetInput } from "../sim/SceneView.tsx";
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
 import { servedByHub } from "../device/served.ts";
@@ -36,9 +45,16 @@ import { describe } from "./Scenarios.tsx";
  * `play` ms in 10 ms steps, the scenario and animation clocks together, and stops; the frame is
  * then exactly the one `play` ms after `seek`. `window.__sim` steps by hand (playwright).
  * scripts/motion.sh renders the frame strips this way.
+ *
+ * Paused, both clocks stand still: `,` and `.` (or the buttons) step one frame (1/30 s, the
+ * device's rate) back and forward, also through a transition a button press started.
  */
 
-const SPEEDS = [0.25, 0.5, 1, 2];
+const SPEEDS = [0.1, 0.25, 0.5, 1, 2];
+/** One frame of the device (30 per second), the unit of stepping. */
+const FRAME_MS = 1000 / 30;
+/** Frames kept for stepping back without a replay (10 s at 30 per second). */
+const TRAIL = 300;
 
 interface Sim {
   pb: Playback;
@@ -51,6 +67,8 @@ interface Sim {
   manual: string[];
   /** What the view remembers to animate (`sim/motion.ts`), moved on with every change. */
   motion: Motion;
+  /** Earlier frames (about 1/30 s apart, newest last), so a step back shows what was drawn. */
+  trail: Omit<Sim, "trail">[];
 }
 
 function scenarioById(id: string): Scenario {
@@ -60,7 +78,7 @@ function scenarioById(id: string): Scenario {
 function initial(id: string, playing: boolean, at = 0): Sim {
   const pb = advance(startPlayback(scenarioById(id)), at);
   const motion = startMotion(sceneNow(pb), pb.widgets, 0);
-  return { pb, t: at, anim: 0, playing, manual: [], motion };
+  return { pb, t: at, anim: 0, playing, manual: [], motion, trail: [] };
 }
 
 /** After any change: the view follows the new scene and specs at the animation clock. */
@@ -69,11 +87,47 @@ function settle(s: Sim, reducedMotion: boolean): Sim {
   return motion === s.motion ? s : { ...s, motion };
 }
 
+/** Both clocks forward; while paused only the animation clock (capture scripts). */
 function tick(s: Sim, dt: number): Sim {
   const anim = s.anim + dt;
   if (!s.playing) return { ...s, anim };
   const t = s.t + dt;
   return { ...s, anim, t, pb: advance(s.pb, t) };
+}
+
+/** Playing: both clocks forward, remembering a frame every 1/30 s. Paused: nothing moves. */
+function run(s: Sim, dt: number): Sim {
+  if (!s.playing) return s;
+  const last = s.trail.at(-1);
+  const trail =
+    !last || s.anim - last.anim >= FRAME_MS - 0.5
+      ? [...s.trail.slice(1 - TRAIL), snap(s)]
+      : s.trail;
+  return { ...tick(s, dt), trail };
+}
+
+function snap(s: Sim): Omit<Sim, "trail"> {
+  const { trail, ...rest } = s;
+  void trail;
+  return rest;
+}
+
+/** One frame forward, both clocks, and stay paused. */
+function stepForward(s: Sim, reducedMotion: boolean): Sim {
+  const next = settle(tick({ ...s, playing: true }, FRAME_MS), reducedMotion);
+  return { ...next, playing: false, trail: [...s.trail.slice(1 - TRAIL), snap(s)] };
+}
+
+/**
+ * One frame back: the frame drawn before, or (past the remembered ones) the scenario replayed
+ * to 1/30 s earlier. A replay drops what was done by hand, as seeking does.
+ */
+function stepBack(s: Sim, reducedMotion: boolean): Sim {
+  const prev = s.trail.at(-1);
+  if (prev) return { ...prev, playing: false, trail: s.trail.slice(0, -1) };
+  const t = Math.max(0, s.t - FRAME_MS);
+  const from = Math.max(0, t - 3000);
+  return { ...captured(s.pb.scenario.id, from, t - from, reducedMotion), playing: false };
 }
 
 /** Restart the scenario, keeping the animation clock (so the view animates to the start). */
@@ -137,6 +191,7 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
       : initial(id, true),
   );
   const [speed, setSpeed] = useState(1);
+  const [contentMotion, setContentMotion] = useContentMotion();
 
   /** Every change goes through here, so the view follows it. */
   const update = (f: (s: Sim) => Sim) => setSim((s) => settle(f(s), reducedMotion));
@@ -156,7 +211,10 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
     update((s) => ({ ...initial(next, !capture), anim: s.anim, motion: s.motion }));
     history.replaceState(null, "", `${location.search}#/simulator?id=${next}`);
   };
-  const seekTo = (t: number) => update((x) => ({ ...x, t, pb: seek(x.pb, t), manual: [] }));
+  const seekTo = (t: number) =>
+    update((x) => ({ ...x, t, pb: seek(x.pb, t), manual: [], trail: [] }));
+  const stepFrame = (dir: 1 | -1) =>
+    setSim((s) => (dir > 0 ? stepForward(s, reducedMotion) : stepBack(s, reducedMotion)));
 
   // Another scenario through the address (a link, the back button).
   useEffect(() => {
@@ -175,19 +233,24 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
     let raf = requestAnimationFrame(function frame(nowMs) {
       const dt = Math.min(250, nowMs - last) * speed;
       last = nowMs;
-      setSim((s) => settle(tick(s, dt), reducedMotion));
+      setSim((s) => settle(run(s, dt), reducedMotion));
       raf = requestAnimationFrame(frame);
     });
     return () => cancelAnimationFrame(raf);
   }, [capture, speed, reducedMotion]);
 
-  // Keyboard: ↑ Enter ↓ are the buttons; space plays and pauses, r restarts.
+  // Keyboard: ↑ Enter ↓ are the buttons; space plays and pauses, r restarts, `,` and `.` step
+  // one frame back and forward (pausing first).
   const pressed = useButtonKeys(onButton, (e) => {
     if (e.target instanceof Element && e.target.closest("input, select, textarea")) return;
     if (e.key === " ") {
       e.preventDefault();
       update((s) => ({ ...s, playing: !s.playing }));
     } else if (e.key === "r") update(restart);
+    else if (e.key === "," || e.key === ".") {
+      e.preventDefault();
+      stepFrame(e.key === "," ? -1 : 1);
+    }
   });
 
   // Capture mode: stepping by hand from a script (playwright).
@@ -201,15 +264,31 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
       },
       /** Scenario time to `ms` (from the start). */
       seek: seekTo,
+      /** `n` frames (1/30 s) forward, or back when negative; pauses. */
+      step: (n: number) => {
+        for (let i = 0; i < Math.abs(n); i++) stepFrame(n > 0 ? 1 : -1);
+      },
       play: () => update((s) => ({ ...s, playing: true })),
       pause: () => update((s) => ({ ...s, playing: false })),
       press: (button: DeviceButton, press: Press = "short") => onButton(button, press),
+      /** Add a hand-made agent in `status` (as Poke does). */
+      add: (status: Status = "working") =>
+        update((s) => {
+          let n = 1;
+          while (s.pb.widgets[`agent-${n}`]) n++;
+          const name = `agent-${n}`;
+          return {
+            ...s,
+            manual: [...s.manual, name],
+            pb: put(s.pb, name, agentWidget(name, status, clockOf(s.pb))),
+          };
+        }),
     };
   });
 
   const scene = useMemo(() => sceneNow(sim.pb), [sim.pb]);
   const frame = frameAt(sim.motion.transition, sim.anim);
-  const layers = layersAt(sim.motion, sim.anim, reducedMotion);
+  const layers = layersAt(sim.motion, sim.anim, reducedMotion, contentMotion !== "snap");
   const now = clockOf(sim.pb);
   const s = sim.pb.scenario;
   const end = Math.max(endOf(s) + 3000, sim.t);
@@ -223,10 +302,14 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
       pressed={pressed}
       onButton={onButton}
       onTouch={onTouch}
+      contentMotion={contentMotion}
       bare={bare}
     />
   );
   if (bare) return <div className="sim-bare">{screens}</div>;
+  const tr = sim.motion.transition;
+  const progress = tr.ms > 0 && sim.anim < tr.start + tr.ms ? (sim.anim - tr.start) / tr.ms : null;
+  const fading = [...layers.values()].find((l) => l.previous);
 
   return (
     <div className="sim">
@@ -253,8 +336,26 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
           <button onClick={() => update((x) => ({ ...x, playing: !x.playing }))}>
             {sim.playing ? "Pause" : "Play"}
           </button>
+          <button
+            onClick={() => stepFrame(-1)}
+            title="One frame back (,)"
+            aria-label="One frame back"
+          >
+            ◀ Frame
+          </button>
+          <button
+            onClick={() => stepFrame(1)}
+            title="One frame forward (.)"
+            aria-label="One frame forward"
+          >
+            Frame ▶
+          </button>
           <button onClick={() => update(restart)}>Restart</button>
-          <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+          <select
+            value={speed}
+            onChange={(e) => setSpeed(Number(e.target.value))}
+            aria-label="Speed"
+          >
             {SPEEDS.map((v) => (
               <option key={v} value={v}>
                 {v}×
@@ -265,13 +366,30 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
             {(sim.t / 1000).toFixed(1)} s · {new Date(now).toISOString().slice(11, 19)}Z
           </span>
         </div>
+        <output className="sim-readout" aria-label="Frame">
+          <span>{Math.round(sim.t)} ms</span>
+          {progress !== null && (
+            <span>
+              transition {progress.toFixed(3)} <i>eased {ease(progress).toFixed(3)}</i>
+            </span>
+          )}
+          {fading && <span>content {fading.mix.toFixed(3)}</span>}
+          {!sim.playing && <span className="hint">paused · , and . step one frame</span>}
+        </output>
+        <ContentMotionPicker value={contentMotion} onChange={setContentMotion} />
         <Scrubber scenario={s} t={sim.t} end={end} onSeek={seekTo} />
         <ol className="sim-steps">
           {s.timeline.map((step, i) => (
             <li key={i} className={i < sim.pb.next ? "past" : ""}>
               <button
                 onClick={() =>
-                  setSim((x) => ({ ...x, t: step.at, pb: seek(x.pb, step.at), manual: [] }))
+                  setSim((x) => ({
+                    ...x,
+                    t: step.at,
+                    pb: seek(x.pb, step.at),
+                    manual: [],
+                    trail: [],
+                  }))
                 }
               >
                 <b>{(step.at / 1000).toFixed(step.at % 1000 ? 1 : 0)}s</b> {describe(step)}

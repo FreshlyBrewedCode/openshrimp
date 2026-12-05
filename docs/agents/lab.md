@@ -30,10 +30,21 @@ the monitor's DPI is what the browser assumes), scenes from `packages/os`, anima
   Space plays and pauses, `r` restarts. Touching a Choice button or a Toggle in a pane sends the
   `input`.
 - **Playback:** pick a scenario (or **Sandbox**: nothing scripted), play / pause / restart,
-  speed 0.25×–2×, the scrubber and the step list (with the steps' notes) seek. Seeking replays
+  speed 0.1×–2×, the scrubber and the step list (with the steps' notes) seek. Seeking replays
   the scenario from the start; things done by hand are dropped. Time values in widgets tick
-  with the scenario clock. Transitions run on their own clock, so they finish while paused;
-  slow the speed down to watch one.
+  with the scenario clock.
+- **Frame stepping:** paused, everything stands still (the scenario and the animation clock).
+  **◀ Frame / Frame ▶** or `,` and `.` (they pause first) step one frame, 1/30 s, the device's
+  rate. Back shows the frames drawn before (the last 10 s are remembered, while playing too);
+  past those it replays the scenario to 1/30 s earlier, which drops things done by hand. Press a
+  device button or poke while paused, then step through the transition it starts. The readout
+  under the controls shows the scenario time in ms and, during a transition, its progress (0…1,
+  linear and eased) and a content cross-fade's.
+- **Content motion:** Morph (default), Cross-fade or Snap: how pane content moves between its
+  two layouts ([design README](../design/README.md#content-motion-what-moves-what-scales-what-fades)).
+  Remembered in the browser; `content=<snap|fade|morph>` in the hash overrides it (screenshots).
+  Hub mode has the same picker and a motion speed (0.1×–1×, the animation clock only); no
+  stepping there.
 - **Poke:** add an agent in a status, change any widget's status, dismiss one. A hand-made
   agent that asks goes back to work when you answer it (the hub's job later).
 - **Reduce motion:** follows `prefers-reduced-motion` (cuts instead of moving); the checkbox
@@ -52,7 +63,11 @@ How it is built (`src/sim/`):
   from.
 - `motion.ts`: what a view remembers to animate (the transition in progress, each widget's
   content with the spec before while it cross-fades): `startMotion`, `follow`, `frameAt`,
-  `layersAt`. Pure, tested (`motion.test.ts`).
+  `layersAt` (`hold`: a change that came with a move keeps its old spec until the move ends).
+  Pure, tested (`motion.test.ts`).
+- A moving pane in a frame carries `ends` (both rectangles, both layout sizes, the eased
+  progress); `SceneView` lays out both ends and draws `interpolateContent`'s items
+  (`render/interpolate.ts`) in Cross-fade and Morph, and `WidgetPane` at rest.
 - `playback.ts`: the local scene source: a scenario played through the reducer as the clock
   runs (`advance`, `seek`), plus inputs and hand-made widgets (`send`, `put`, `remove`,
   `setStatus`). Tests: `playback.test.ts`. The hub will be another source: it sends `scene`
@@ -146,15 +161,38 @@ accordion opening, focus growing, dismissal) frame by frame in capture mode and 
 under the matching motion-board frames (`<motion>-vs-boards.jpg`). Capture mode is
 `?capture&bare#/simulator?id=<scenario>&seek=<ms>&play=<ms>`: the simulator seeks to `seek` at
 rest, plays `play` ms in 10 ms steps and stops, so every frame is exact. With `?capture`,
-`window.__sim` (`advance`, `seek`, `press`, `play`, `pause`, `scene`) steps it from playwright.
+`window.__sim` (`advance`, `seek`, `step`, `press`, `add`, `play`, `pause`) steps it from
+playwright (`step(n)`: n frames of 1/30 s; `add(status)`: a hand-made agent). `CONTENT=snap`
+(or `fade`, `morph`) picks the content motion.
+
+Every frame of one transition, per content motion, as contact sheets:
+
+```sh
+nix develop -c bun run lab:frames /tmp/frames peek split-in-motion 4900 40 "snap fade morph"
+```
+
+`scripts/frames.sh <out> <name> <scenario> <seek-ms> [frames] [modes]` renders frame n at
+`play = n/30 s` (one capture page load each, six at a time) and writes `<name>-<mode>.jpg` with
+the frame number under each frame. Step through them looking for jumps: an element that moves
+or resizes by more than a few units between neighbouring frames while the rest moves smoothly.
+Seeks that show the common moves: `split-in-motion` 4900 (peek settles into the split), 7950
+(focus opens), 13950 (thirds), 18450 (an ask leaves); `accordion-in-motion` 2950 (accordion),
+7950 (focus); `agents-and-timer` 7950 (Working → Done in place, white).
 
 ## Where things live
 
 - `src/render/`: the renderer, separate from the pages.
+  - `interpolate.ts`: a pane's content between two display lists, as data: `interpolateContent(a,
+b, size, k, { mode })` → items (a placed draw, an opacity, for text a scale about an origin).
+    Matching by key, fades, text scaling, colour mixing. Pure, tested (`interpolate.test.ts`:
+    exact ends, continuous and monotonic text, differing text cross-fades). The Rust core will
+    follow it.
   - `layout.ts`: widget + pane size → display list. Picks the step (`stepFor`), applies the drop
     table, the element cap and the space budget, sizes the value, places elements by type.
     Pure; text widths come from an injected `measure`. Tests: `layout.test.ts`.
-  - `draw.ts`: the display list types (text runs, rects, glyphs, QR, edge gauge).
+  - `draw.ts`: the display list types (text runs, rects, glyphs, QR, edge gauge). Every draw has
+    a stable `key` (`<element>/<part>`, e.g. `shrimp/body`, `bar/fill`, `list/row:Tests/dot`),
+    unique in its list and the same at every size; motion matches draws by it.
   - `WidgetPane.tsx`: `<WidgetPane widget size={{w, h}} now />` paints the display list. Also
     takes `corners` (the radii the pane sits in), `surface` (the OS's alternation), `step`
     (catalog pages only) and `onInput` (touch targets: the layout's `hits`, Choice buttons and

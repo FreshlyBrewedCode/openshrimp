@@ -7,6 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import type { ContentMotion } from "../render/interpolate.ts";
 import { P } from "../render/tokens.ts";
 import type { Frame } from "./frame.ts";
 import { DEVICE, Device, unitFor, type DeviceButton, type Press } from "./Device.tsx";
@@ -120,6 +121,7 @@ export function Screens({
   pressed,
   onButton,
   onTouch,
+  contentMotion = "snap",
   captions = true,
   bare = false,
   children,
@@ -127,6 +129,7 @@ export function Screens({
   frame: Frame;
   layers: Map<string, ContentLayer>;
   now: number;
+  contentMotion?: ContentMotion;
   pressed: ReadonlySet<DeviceButton>;
   onButton: (button: DeviceButton, press: Press) => void;
   onTouch: (input: WidgetInput) => void;
@@ -142,7 +145,14 @@ export function Screens({
   const unit = useFit(ref, real ? DEVICE.w * REAL_UNIT + GAP : 0, showCaption ? CAPTION_H : 0);
   const screen = (u: number) => (
     <Device unit={u} pressed={pressed} onButton={onButton}>
-      <FrameView frame={frame} layers={layers} now={now} scale={1} onInput={onTouch} />
+      <FrameView
+        frame={frame}
+        layers={layers}
+        now={now}
+        scale={1}
+        contentMotion={contentMotion}
+        onInput={onTouch}
+      />
     </Device>
   );
   if (bare) return screen(PANEL_UNIT);
@@ -216,5 +226,63 @@ export function SceneInfo({ scene }: { scene: Scene }) {
       )}
       {scene.overflow && <div>+{scene.overflow} waiting off screen</div>}
     </div>
+  );
+}
+
+const CONTENT_KEY = "openshrimp.contentMotion";
+const CONTENT_MOTIONS: [ContentMotion, string][] = [
+  ["morph", "Morph"],
+  ["fade", "Cross-fade"],
+  ["snap", "Snap"],
+];
+/** The default: elements move and scale between their two places. */
+export const DEFAULT_CONTENT_MOTION: ContentMotion = "morph";
+const isContentMotion = (v: unknown): v is ContentMotion => CONTENT_MOTIONS.some(([m]) => m === v);
+
+/**
+ * How pane content moves between layouts (`render/interpolate.ts`), a prototype to compare by
+ * feel: remembered in this browser; `content=<mode>` in the address overrides it (screenshots).
+ */
+export function useContentMotion(): [ContentMotion, (m: ContentMotion) => void] {
+  const [mode, setMode] = useState<ContentMotion>(() => {
+    const q = new URLSearchParams(location.hash.split("?")[1] ?? "").get("content");
+    if (isContentMotion(q)) return q;
+    try {
+      const v = localStorage.getItem(CONTENT_KEY);
+      if (isContentMotion(v)) return v;
+    } catch {
+      // Storage blocked (a private window): the default it is.
+    }
+    return DEFAULT_CONTENT_MOTION;
+  });
+  const set = (m: ContentMotion) => {
+    setMode(m);
+    try {
+      localStorage.setItem(CONTENT_KEY, m);
+    } catch {
+      // Not remembered, still used.
+    }
+  };
+  return [mode, set];
+}
+
+export function ContentMotionPicker({
+  value,
+  onChange,
+}: {
+  value: ContentMotion;
+  onChange: (m: ContentMotion) => void;
+}) {
+  return (
+    <label className="sim-row">
+      <span>Content motion</span>
+      <select value={value} onChange={(e) => onChange(e.target.value as ContentMotion)}>
+        {CONTENT_MOTIONS.map(([m, title]) => (
+          <option key={m} value={m}>
+            {title}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

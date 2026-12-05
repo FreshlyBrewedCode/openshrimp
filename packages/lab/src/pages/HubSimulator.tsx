@@ -93,7 +93,6 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
           The screen shows what the hub sends. Buttons and touches go back to it. Agents, MCP tools
           and the HTTP API change it; see docs/agents/hub.md.
         </p>
-        <ContentMotionPicker value={contentMotion} onChange={setContentMotion} />
         <label className="sim-row">
           <span>Motion speed</span>
           <select
@@ -109,6 +108,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
           </select>
         </label>
         <SceneInfo scene={state.scene} />
+        <ContentMotionPicker value={contentMotion} onChange={setContentMotion} />
       </div>
     </div>
   );

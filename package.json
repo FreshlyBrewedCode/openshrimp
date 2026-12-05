@@ -23,7 +23,8 @@
     "demo": "bun run lab:build && bun run hub serve",
     "lab:shots": "packages/lab/scripts/shots.sh",
     "lab:motion": "packages/lab/scripts/motion.sh",
-    "lab:frames": "packages/lab/scripts/frames.sh"
+    "lab:frames": "packages/lab/scripts/frames.sh",
+    "lab:jumps": "packages/lab/scripts/jumps.sh"
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",

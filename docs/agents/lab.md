@@ -40,11 +40,11 @@ the monitor's DPI is what the browser assumes), scenes from `packages/os`, anima
   device button or poke while paused, then step through the transition it starts. The readout
   under the controls shows the scenario time in ms and, during a transition, its progress (0…1,
   linear and eased) and a content cross-fade's.
-- **Content motion:** Morph (default), Cross-fade or Snap: how pane content moves between its
-  two layouts ([design README](../design/README.md#content-motion-what-moves-what-scales-what-fades)).
-  Remembered in the browser; `content=<snap|fade|morph>` in the hash overrides it (screenshots).
-  Hub mode has the same picker and a motion speed (0.1×–1×, the animation clock only); no
-  stepping there.
+- **Content motion:** Morph, the rule ([design README](../design/README.md#content-motion-what-moves-what-scales-what-fades)).
+  Under **Debug** (the bottom of the panel) Cross-fade and Snap stay to compare; the disclosure
+  opens by itself while one of them is picked. A choice is remembered in the browser;
+  `content=<snap|fade|morph>` in the hash overrides it (screenshots). Hub mode has the same
+  picker and a motion speed (0.1×–1×, the animation clock only); no stepping there.
 - **Poke:** add an agent in a status, change any widget's status, dismiss one. A hand-made
   agent that asks goes back to work when you answer it (the hub's job later).
 - **Reduce motion:** follows `prefers-reduced-motion` (cuts instead of moving); the checkbox
@@ -62,12 +62,23 @@ How it is built (`src/sim/`):
   motion in its own state and draws one frame twice). It knows nothing about where scenes come
   from.
 - `motion.ts`: what a view remembers to animate (the transition in progress, each widget's
-  content with the spec before while it cross-fades): `startMotion`, `follow`, `frameAt`,
-  `layersAt` (`hold`: a change that came with a move keeps its old spec until the move ends).
-  Pure, tested (`motion.test.ts`).
-- A moving pane in a frame carries `ends` (both rectangles, both layout sizes, the eased
-  progress); `SceneView` lays out both ends and draws `interpolateContent`'s items
-  (`render/interpolate.ts`) in Cross-fade and Morph, and `WidgetPane` at rest.
+  content with the spec before while it cross-fades, and when a new scene interrupts a move
+  what each pane showed then): `startMotion`, `follow`, `frameAt`, `layersAt` (`hold`: a change
+  that came with a move keeps its old spec until the move ends; `start`: the snapshot the
+  interrupting move morphs from). Pure, tested (`motion.test.ts`).
+- `content.ts`: what a pane's content draws in one frame, as data (items and touch targets):
+  `restContent` (its layout, laid out for the corners of its end, never of the moving
+  rectangle), `movingContent` (two ends, or a snapshot and an end, interpolated by
+  `render/interpolate.ts`), `paneContent` (either, as `SceneView` decides). Pure, tested
+  (`content.test.ts`).
+- `transitions.test.ts`: every transition of every scenario, Morph and Cross-fade: the first
+  frame of a move is the picture before it (also when it interrupts another move), its last
+  frames are one frame of eased motion from rest, and frame by frame (1/30 s) every element
+  follows a straight line in the move's progress (a jump of more than a unit fails).
+- A moving pane in a frame carries `ends` (both rectangles, both layout sizes and corners, the
+  eased progress); `SceneView` draws `content.ts`'s items in Cross-fade and Morph, and
+  `WidgetPane` at rest. Panes sit at whole units plus a sub-unit `translate`, so at the slow ends
+  of a move they creep smoothly instead of stepping a unit at a time.
 - `playback.ts`: the local scene source: a scenario played through the reducer as the clock
   runs (`advance`, `seek`), plus inputs and hand-made widgets (`send`, `put`, `remove`,
   `setStatus`). Tests: `playback.test.ts`. The hub will be another source: it sends `scene`
@@ -175,6 +186,18 @@ nix develop -c bun run lab:frames /tmp/frames peek split-in-motion 4900 40 "snap
 `play = n/30 s` (one capture page load each, six at a time) and writes `<name>-<mode>.jpg` with
 the frame number under each frame. Step through them looking for jumps: an element that moves
 or resizes by more than a few units between neighbouring frames while the rest moves smoothly.
+Jumps where moves start and end, checked on screenshots:
+
+```sh
+nix develop -c bun run lab:jumps /tmp/jumps outcomes-4s outcomes 4000 960 morph
+```
+
+`scripts/jumps.sh <out> <name> <scenario> <at-ms> [move-ms] [mode] [frames]` renders the rest
+frame before the scene change at `at-ms`, the first and last 4 frames of the move and the rest
+frame after, finds the vertical shift that lines up each neighbouring pair, flags 3 px or more
+(exit 1) and writes `<name>.jpg`: the frames with reference lines and the difference images.
+`LAB_URL` points it at another lab (e.g. a checkout of `main` on 7972) for before/after.
+
 Seeks that show the common moves: `split-in-motion` 4900 (peek settles into the split), 7950
 (focus opens), 13950 (thirds), 18450 (an ask leaves); `accordion-in-motion` 2950 (accordion),
 7950 (focus); `agents-and-timer` 7950 (Working → Done in place, white).

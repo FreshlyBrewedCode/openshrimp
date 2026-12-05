@@ -30,6 +30,17 @@ export interface ContentEnd {
   size: Size;
   /** The pane's size at that end; the layout sits centred in it. */
   pane: Size;
+  /**
+   * A snapshot instead of a layout: what a pane drew mid-move (its items, in pane coordinates
+   * of a pane of `size`), when a new scene interrupts the move. The next move starts from it,
+   * so nothing jumps back to a layout. `draws` are then the items' draws. See `snapshot`.
+   */
+  items?: Item[];
+}
+
+/** An end that is what a pane drew at one moment (`interpolateContent`'s items), at `pane`. */
+export function snapshot(items: Item[], pane: Size): ContentEnd {
+  return { draws: items.map((i) => i.draw), size: pane, pane, items };
 }
 
 export interface Item {
@@ -86,12 +97,12 @@ export function interpolateContent(
   const w = opts.fade ?? FADE;
   const ck = opts.colorK ?? k;
   const out: Item[] = [];
-  const push = (key: string, draw: Draw, opacity: number, scale = 1, origin?: Item["origin"]) => {
-    if (opacity <= 0) return;
-    out.push(origin ? { key, draw, opacity, scale, origin } : { key, draw, opacity, scale });
+  const push = (it: Item) => {
+    if (it.opacity > 0) out.push(it);
   };
+  const ea = a && entriesOf(a);
   // The ends are the two lists as they are, in their own order.
-  if (k <= 0 && a && (ck <= 0 || !b)) return a.draws.map((d) => item(d, offsetIn(a.size, now)));
+  if (k <= 0 && a && (ck <= 0 || !b)) return placeAll(ea!, offsetIn(a.size, now));
   if (k >= 1 && b && (ck >= 1 || !a)) return b.draws.map((d) => item(d, offsetIn(b.size, now)));
   const outA = a ? (k <= 0 ? 1 : k >= 1 ? 0 : fadeOut(k, w)) : 0;
   const inB = b ? (k >= 1 ? 1 : k <= 0 ? 0 : fadeIn(k, w)) : 0;
@@ -100,51 +111,84 @@ export function interpolateContent(
 
   if (opts.mode === "fade" || !a || !b) {
     const tag = b ? "~out" : "";
-    if (a) for (const d of a.draws) push(keyOf(d) + tag, move(d, offNowA!.x, offNowA!.y), outA);
-    if (b) for (const d of b.draws) push(keyOf(d), move(d, offNowB!.x, offNowB!.y), inB);
-    return out;
+    if (ea)
+      for (const e of ea) {
+        const it = shifted(e, offNowA!);
+        push({ ...it, key: e.key + tag, opacity: e.opacity * outA });
+      }
+    if (b) for (const d of b.draws) push(item(d, offNowB!, inB));
+    return unique(out);
   }
 
   const offA = offsetIn(a.size, a.pane);
   const offB = offsetIn(b.size, b.pane);
-  const inA = new Map(a.draws.map((d) => [keyOf(d), d]));
+  const inA = new Map(ea!.map((e) => [e.key, e]));
   const keysB = new Set(b.draws.map(keyOf));
-  const matched = new Map<string, Draw>();
+  const matched = new Map<string, Item>();
   for (const d of b.draws) {
-    const da = inA.get(keyOf(d));
-    if (da && compatible(da, d)) matched.set(keyOf(d), da);
+    const ia = inA.get(keyOf(d));
+    if (ia && compatible(ia.draw, d)) matched.set(keyOf(d), ia);
   }
-  // What only the old layout has, and old texts that read differently: they fade out, under.
-  for (const d of a.draws) {
-    const key = keyOf(d);
-    const tag = keysB.has(key) ? "~out" : "";
-    if (!matched.has(key)) push(key + tag, move(d, offNowA!.x, offNowA!.y), outA);
+  // What only the old end has, and old texts that read differently: they fade out, under.
+  for (const e of ea!) {
+    if (matched.get(e.key) === e) continue;
+    const tag = keysB.has(e.key) ? "~out" : "";
+    push({ ...shifted(e, offNowA!), key: e.key + tag, opacity: e.opacity * outA });
   }
   const later: Item[] = [];
   for (const d of b.draws) {
     const key = keyOf(d);
-    const da = matched.get(key);
-    if (!da) {
-      later.push({ key, draw: move(d, offNowB!.x, offNowB!.y), opacity: inB, scale: 1 });
+    const ia = matched.get(key);
+    if (!ia) {
+      later.push(item(d, offNowB!, inB));
       continue;
     }
-    if (da.kind === "text" && d.kind === "text") {
-      for (const it of morphText(da, offA, d, offB, k, ck, w, opts.measure)) {
-        if (it.opacity < 1) out.push(it);
+    // A snapshot's item that was fading comes up to full on the way.
+    const was = lerp(ia.opacity, 1, k);
+    if (ia.draw.kind === "text" && d.kind === "text") {
+      for (const it of morphText(ia, offA, d, offB, k, ck, w, opts.measure)) {
+        const o = it.opacity * was;
+        if (o < 1) out.push({ ...it, opacity: o });
         else later.push(it);
       }
-    } else push(key, morphShape(da, offA, d, offB, k, ck), 1);
+    } else push({ key, draw: morphShape(ia.draw, offA, d, offB, k, ck), opacity: was, scale: 1 });
   }
   // Fading-out versions first, then the new layout's order (a disc's mark over its disc).
   out.push(...later.filter((i) => i.opacity > 0));
-  return out;
+  return unique(out);
+}
+
+/** An end's draws as items: a layout's as they are, a snapshot's as they were drawn. */
+const entriesOf = (e: ContentEnd): Item[] => e.items ?? e.draws.map((d) => item(d, ZERO));
+const ZERO = { x: 0, y: 0 };
+
+/** An item moved by `off` (its scale origin with it). */
+function shifted(it: Item, off: { x: number; y: number }): Item {
+  if (off.x === 0 && off.y === 0) return it;
+  const draw = moveDraw(it.draw, off.x, off.y);
+  return it.origin
+    ? { ...it, draw, origin: { x: it.origin.x + off.x, y: it.origin.y + off.y } }
+    : { ...it, draw };
+}
+const placeAll = (items: Item[], off: { x: number; y: number }) =>
+  items.filter((i) => i.opacity > 0).map((i) => shifted(i, off));
+
+/** Keys stay unique (a snapshot's fading text and its new version may meet). */
+function unique(items: Item[]): Item[] {
+  const seen = new Set<string>();
+  return items.map((it) => {
+    let key = it.key;
+    while (seen.has(key)) key += "~";
+    seen.add(key);
+    return key === it.key ? it : { ...it, key };
+  });
 }
 
 const keyOf = (d: Draw) => d.key ?? d.kind;
-const item = (d: Draw, off: { x: number; y: number }): Item => ({
+const item = (d: Draw, off: { x: number; y: number }, opacity = 1): Item => ({
   key: keyOf(d),
-  draw: move(d, off.x, off.y),
-  opacity: 1,
+  draw: moveDraw(d, off.x, off.y),
+  opacity,
   scale: 1,
 });
 
@@ -156,7 +200,7 @@ function compatible(a: Draw, b: Draw): boolean {
 }
 
 /** A draw moved by (dx, dy). The gauge follows the pane's edge and does not move. */
-function move(d: Draw, dx: number, dy: number): Draw {
+export function moveDraw(d: Draw, dx: number, dy: number): Draw {
   if (d.kind === "gauge" || (dx === 0 && dy === 0)) return d;
   return { ...d, x: d.x + dx, y: d.y + dy };
 }
@@ -183,7 +227,7 @@ const ALIGN = { left: 0, center: 0.5, right: 1 };
  * box, so the switch does not show. A text that reads differently cross-fades in that box.
  */
 function morphText(
-  a: TextDraw,
+  from: Item,
   offA: { x: number; y: number },
   b: TextDraw,
   offB: { x: number; y: number },
@@ -192,13 +236,19 @@ function morphText(
   w: number,
   m: Measure,
 ): Item[] {
+  const a = from.draw as TextDraw;
   const key = keyOf(b);
   const ia = ink(a, m);
   const ib = ink(b, m);
   const ax = a.align === b.align ? ALIGN[a.align] : 0.5;
+  // Where the anchor is on the draw itself, and where it shows: a snapshot's text may be drawn
+  // scaled about an origin (it was mid-move), and its next move starts from what showed.
   const anchorA = { x: offA.x + ia.x + ax * ia.w, y: offA.y + a.y + a.lineHeight / 2 };
+  const sa = from.scale;
+  const o = from.origin ? { x: from.origin.x + offA.x, y: from.origin.y + offA.y } : anchorA;
+  const shownA = { x: o.x + sa * (anchorA.x - o.x), y: o.y + sa * (anchorA.y - o.y) };
   const anchorB = { x: offB.x + ib.x + ax * ib.w, y: offB.y + b.y + b.lineHeight / 2 };
-  const P = { x: lerp(anchorA.x, anchorB.x, k), y: lerp(anchorA.y, anchorB.y, k) };
+  const P = { x: lerp(shownA.x, anchorB.x, k), y: lerp(shownA.y, anchorB.y, k) };
   const ta = lineText(a);
   const tb = lineText(b);
   const same =
@@ -207,7 +257,7 @@ function morphText(
     (ta.length === 1 || a.align === b.align);
   const fa = a.lines[0]?.[0]?.size ?? 1;
   const fb = b.lines[0]?.[0]?.size ?? 1;
-  const size = lerp(fa, fb, k);
+  const size = lerp(sa * fa, fb, k);
   const place = (d: TextDraw, anchor: { x: number; y: number }, off: { x: number; y: number }) =>
     ({ ...d, x: d.x + off.x + P.x - anchor.x, y: d.y + off.y + P.y - anchor.y }) as TextDraw;
 
@@ -215,7 +265,7 @@ function morphText(
     const fromA = k < 0.5;
     const src = fromA ? a : b;
     const srcInk = fromA ? ia : ib;
-    const width = lerp(ia.w, ib.w, k);
+    const width = lerp(sa * ia.w, ib.w, k);
     const scale = srcInk.w > 0 ? width / srcInk.w : size / (fromA ? fa : fb);
     const draw = place(recolor(src, a, b, ck), fromA ? anchorA : anchorB, fromA ? offA : offB);
     return [{ key, draw, opacity: 1, scale: exact(scale), origin: P }];
@@ -287,8 +337,8 @@ function morphShape(
   k: number,
   ck: number,
 ): Draw {
-  if (k >= 1 && ck >= 1) return move(b, offB.x, offB.y);
-  if (k <= 0 && ck <= 0) return move(a, offA.x, offA.y);
+  if (k >= 1 && ck >= 1) return moveDraw(b, offB.x, offB.y);
+  if (k <= 0 && ck <= 0) return moveDraw(a, offA.x, offA.y);
   const src = k < 0.5 ? a : b;
   const pos = (pa: number, oa: number, pb: number, ob: number) => lerp(pa + oa, pb + ob, k);
   switch (b.kind) {

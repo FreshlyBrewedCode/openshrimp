@@ -376,7 +376,6 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
           {fading && <span>content {fading.mix.toFixed(3)}</span>}
           {!sim.playing && <span className="hint">paused · , and . step one frame</span>}
         </output>
-        <ContentMotionPicker value={contentMotion} onChange={setContentMotion} />
         <Scrubber scenario={s} t={sim.t} end={end} onSeek={seekTo} />
         <ol className="sim-steps">
           {s.timeline.map((step, i) => (
@@ -408,6 +407,7 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
         </label>
         <SceneInfo scene={scene} />
         <Poke sim={sim} update={update} />
+        <ContentMotionPicker value={contentMotion} onChange={setContentMotion} />
       </div>
     </div>
   );

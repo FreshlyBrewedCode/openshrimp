@@ -229,8 +229,38 @@ pub fn split(cmds: &mut Vec<Cmd>, s: u32, filt: Filter, extra: &str) {
 
 // ---- the script -------------------------------------------------------------------------------
 
+/// How a frame is written to the panel (spike #22, tearing). `mhz`: QSPI clock; `up`: bands are
+/// written bottom to top; `dirty`: only the part of each band that differs from the last frame is
+/// sent; `pace_us`: if not 0, the write of a 480-row frame is spread over this long (rows are handed
+/// to the panel at the speed the scan beam would read them; needs 80 MHz); `sweep`: pace_us is swept
+/// by the script (and shown in the caption).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Mode {
+    pub mhz: u32,
+    pub up: bool,
+    pub dirty: bool,
+    pub pace_us: u32,
+    pub sweep: bool,
+}
+pub const PLAIN: Mode = Mode { mhz: 40, up: false, dirty: false, pace_us: 0, sweep: false };
+
+/// What the tearing parts draw: an edge sweeping at constant speed (20 px per 30 fps frame), or
+/// the real two-pane morph without rests.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Content {
+    /// Warm white on the left, black on the right; the edge moves left and right.
+    VEdge,
+    /// Warm white above, black below; the edge moves up and down.
+    EdgeWhite,
+    /// The same in orange.
+    EdgeOrange,
+    Morph,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// The tearing group.
+    Tear(Content),
     /// Fast (700 ms) round trips, twice.
     Fast(Filter),
     /// Slow (4 s) round trip.
@@ -242,19 +272,59 @@ pub struct Part {
     pub name: &'static str,
     pub kind: Kind,
     pub ms: i64,
+    pub mode: Mode,
+    /// Tearing parts: what is drawn (caption line 2). Log tag = the name's first word.
+    pub sub: &'static str,
 }
 
-pub static PARTS: [Part; 10] = [
-    Part { name: "A1 snap (content jumps once)", kind: Kind::Fast(Filter::Snap), ms: 6000 },
-    Part { name: "A2 morph: NN from larger", kind: Kind::Fast(Filter::NnLarger), ms: 6000 },
-    Part { name: "A3 morph: bilinear, larger", kind: Kind::Fast(Filter::BilinLarger), ms: 6000 },
-    Part { name: "A4 morph: bilinear, nearest", kind: Kind::Fast(Filter::BilinNearest), ms: 6000 },
-    Part { name: "A5 morph: blend of 2 sizes", kind: Kind::Fast(Filter::Blend), ms: 6000 },
-    Part { name: "B1 slow 4 s: bilinear, larger", kind: Kind::Slow(Filter::BilinLarger), ms: 11000 },
-    Part { name: "B2 slow 4 s: bilinear, nearest", kind: Kind::Slow(Filter::BilinNearest), ms: 11000 },
-    Part { name: "B3 slow 4 s: blend of 2 sizes", kind: Kind::Slow(Filter::Blend), ms: 11000 },
-    Part { name: "B4 slow 4 s: NN from larger", kind: Kind::Slow(Filter::NnLarger), ms: 11000 },
-    Part { name: "C still: 72 px vs baked 56/88", kind: Kind::Still, ms: 8000 },
+/// Frame period of a part in µs: 30 fps, except the paced morph, which the C6 can only render and
+/// spread in time at 20 fps (exactly three panel refreshes).
+pub fn frame_us(part: &Part) -> i64 {
+    if matches!(part.kind, Kind::Tear(Content::Morph)) && part.mode.pace_us > 0 { 50_000 } else { 33_333 }
+}
+
+/// The first N_TEAR parts are the tearing group; the original ten parts follow.
+pub const N_TEAR: usize = 28;
+
+pub static PARTS: [Part; 38] = [
+    Part { name: "T0 plain, 40 MHz (as today)", kind: Kind::Tear(Content::VEdge), ms: 6000, mode: PLAIN, sub: "white edge left-right" },
+    Part { name: "T0r plain, written bottom to top", kind: Kind::Tear(Content::VEdge), ms: 6000, mode: Mode { up: true, ..PLAIN }, sub: "white edge left-right" },
+    Part { name: "T2 changed parts only, 40 MHz", kind: Kind::Tear(Content::VEdge), ms: 6000, mode: Mode { dirty: true, ..PLAIN }, sub: "white edge left-right" },
+    Part { name: "T3 80 MHz, whole frame", kind: Kind::Tear(Content::VEdge), ms: 6000, mode: Mode { mhz: 80, ..PLAIN }, sub: "white edge left-right" },
+    Part { name: "T4 80 MHz, changed parts only", kind: Kind::Tear(Content::VEdge), ms: 6000, mode: Mode { mhz: 80, dirty: true, ..PLAIN }, sub: "white edge left-right" },
+    Part { name: "T5 80 MHz, paced to 15.8 ms", kind: Kind::Tear(Content::VEdge), ms: 6000, mode: Mode { mhz: 80, pace_us: 15800, ..PLAIN }, sub: "white edge left-right" },
+    Part { name: "T6 paced sweep", kind: Kind::Tear(Content::VEdge), ms: 17000, mode: Mode { mhz: 80, pace_us: 16000, sweep: true, ..PLAIN }, sub: "white edge left-right" },
+    Part { name: "T0 plain, 40 MHz (as today)", kind: Kind::Tear(Content::EdgeWhite), ms: 6000, mode: PLAIN, sub: "white edge up-down" },
+    Part { name: "T0r plain, written bottom to top", kind: Kind::Tear(Content::EdgeWhite), ms: 6000, mode: Mode { up: true, ..PLAIN }, sub: "white edge up-down" },
+    Part { name: "T2 changed parts only, 40 MHz", kind: Kind::Tear(Content::EdgeWhite), ms: 6000, mode: Mode { dirty: true, ..PLAIN }, sub: "white edge up-down" },
+    Part { name: "T3 80 MHz, whole frame", kind: Kind::Tear(Content::EdgeWhite), ms: 6000, mode: Mode { mhz: 80, ..PLAIN }, sub: "white edge up-down" },
+    Part { name: "T4 80 MHz, changed parts only", kind: Kind::Tear(Content::EdgeWhite), ms: 6000, mode: Mode { mhz: 80, dirty: true, ..PLAIN }, sub: "white edge up-down" },
+    Part { name: "T5 80 MHz, paced to 15.8 ms", kind: Kind::Tear(Content::EdgeWhite), ms: 6000, mode: Mode { mhz: 80, pace_us: 15800, ..PLAIN }, sub: "white edge up-down" },
+    Part { name: "T6 paced sweep", kind: Kind::Tear(Content::EdgeWhite), ms: 17000, mode: Mode { mhz: 80, pace_us: 16000, sweep: true, ..PLAIN }, sub: "white edge up-down" },
+    Part { name: "T0 plain, 40 MHz (as today)", kind: Kind::Tear(Content::EdgeOrange), ms: 6000, mode: PLAIN, sub: "orange edge up-down" },
+    Part { name: "T0r plain, written bottom to top", kind: Kind::Tear(Content::EdgeOrange), ms: 6000, mode: Mode { up: true, ..PLAIN }, sub: "orange edge up-down" },
+    Part { name: "T2 changed parts only, 40 MHz", kind: Kind::Tear(Content::EdgeOrange), ms: 6000, mode: Mode { dirty: true, ..PLAIN }, sub: "orange edge up-down" },
+    Part { name: "T3 80 MHz, whole frame", kind: Kind::Tear(Content::EdgeOrange), ms: 6000, mode: Mode { mhz: 80, ..PLAIN }, sub: "orange edge up-down" },
+    Part { name: "T4 80 MHz, changed parts only", kind: Kind::Tear(Content::EdgeOrange), ms: 6000, mode: Mode { mhz: 80, dirty: true, ..PLAIN }, sub: "orange edge up-down" },
+    Part { name: "T5 80 MHz, paced to 15.8 ms", kind: Kind::Tear(Content::EdgeOrange), ms: 6000, mode: Mode { mhz: 80, pace_us: 15800, ..PLAIN }, sub: "orange edge up-down" },
+    Part { name: "T6 paced sweep", kind: Kind::Tear(Content::EdgeOrange), ms: 17000, mode: Mode { mhz: 80, pace_us: 16000, sweep: true, ..PLAIN }, sub: "orange edge up-down" },
+    Part { name: "T0 plain, 40 MHz (as today)", kind: Kind::Tear(Content::Morph), ms: 6000, mode: PLAIN, sub: "the real morph (A3)" },
+    Part { name: "T0r plain, written bottom to top", kind: Kind::Tear(Content::Morph), ms: 6000, mode: Mode { up: true, ..PLAIN }, sub: "the real morph (A3)" },
+    Part { name: "T2 changed parts only, 40 MHz", kind: Kind::Tear(Content::Morph), ms: 6000, mode: Mode { dirty: true, ..PLAIN }, sub: "the real morph (A3)" },
+    Part { name: "T3 80 MHz, whole frame", kind: Kind::Tear(Content::Morph), ms: 6000, mode: Mode { mhz: 80, ..PLAIN }, sub: "the real morph (A3)" },
+    Part { name: "T4 80 MHz, changed parts only", kind: Kind::Tear(Content::Morph), ms: 6000, mode: Mode { mhz: 80, dirty: true, ..PLAIN }, sub: "the real morph (A3)" },
+    Part { name: "T5 80 MHz, paced to 15.8 ms", kind: Kind::Tear(Content::Morph), ms: 6000, mode: Mode { mhz: 80, pace_us: 15800, ..PLAIN }, sub: "real morph (A3), 20 fps" },
+    Part { name: "T6 paced sweep", kind: Kind::Tear(Content::Morph), ms: 17000, mode: Mode { mhz: 80, pace_us: 16000, sweep: true, ..PLAIN }, sub: "real morph (A3), 20 fps" },
+    Part { name: "A1 snap (content jumps once)", kind: Kind::Fast(Filter::Snap), ms: 6000, mode: PLAIN, sub: "" },
+    Part { name: "A2 morph: NN from larger", kind: Kind::Fast(Filter::NnLarger), ms: 6000, mode: PLAIN, sub: "" },
+    Part { name: "A3 morph: bilinear, larger", kind: Kind::Fast(Filter::BilinLarger), ms: 6000, mode: PLAIN, sub: "" },
+    Part { name: "A4 morph: bilinear, nearest", kind: Kind::Fast(Filter::BilinNearest), ms: 6000, mode: PLAIN, sub: "" },
+    Part { name: "A5 morph: blend of 2 sizes", kind: Kind::Fast(Filter::Blend), ms: 6000, mode: PLAIN, sub: "" },
+    Part { name: "B1 slow 4 s: bilinear, larger", kind: Kind::Slow(Filter::BilinLarger), ms: 11000, mode: PLAIN, sub: "" },
+    Part { name: "B2 slow 4 s: bilinear, nearest", kind: Kind::Slow(Filter::BilinNearest), ms: 11000, mode: PLAIN, sub: "" },
+    Part { name: "B3 slow 4 s: blend of 2 sizes", kind: Kind::Slow(Filter::Blend), ms: 11000, mode: PLAIN, sub: "" },
+    Part { name: "B4 slow 4 s: NN from larger", kind: Kind::Slow(Filter::NnLarger), ms: 11000, mode: PLAIN, sub: "" },
+    Part { name: "C still: 72 px vs baked 56/88", kind: Kind::Still, ms: 8000, mode: PLAIN, sub: "" },
 ];
 
 /// What is on screen `t_ms` into a part. `s` is the eased split position (0..=65536), `moving`
@@ -264,6 +334,8 @@ pub struct View {
     pub filter: Filter,
     pub s: u32,
     pub moving: bool,
+    /// Tearing parts: the paced write time for a 480-row frame in µs (0 = not paced).
+    pub pace_us: u32,
 }
 
 fn ease(p_num: i64, p_den: i64) -> u32 {
@@ -275,9 +347,29 @@ fn ease(p_num: i64, p_den: i64) -> u32 {
     (a as i64 + ((b as i64 - a as i64) * f as i64 >> 8)) as u32
 }
 
+/// 0..=65536..0 at constant speed over `period_ms`.
+fn tri(t_ms: i64, period_ms: i64) -> u32 {
+    let t = t_ms % period_ms;
+    let h = period_ms / 2;
+    let x = if t < h { t } else { period_ms - t };
+    ((x * 65536) / h) as u32
+}
+
 pub fn view(part: &Part, t_ms: i64) -> View {
     match part.kind {
-        Kind::Still => View { filter: Filter::Snap, s: 0, moving: false },
+        Kind::Tear(c) => {
+            // Edges: 400 px in 667 ms = 20 px per 30 fps frame. The morph: 700 ms each way, no rests.
+            let s = match c {
+                Content::Morph => {
+                    let t = t_ms % 1400;
+                    if t < 700 { ease(t, 700) } else { 65536 - ease(t - 700, 700) }
+                }
+                _ => tri(t_ms, 1334),
+            };
+            let pace_us = if part.mode.sweep { 14000 + (6000 * tri(t_ms, 16000) as u64 / 65536) as u32 } else { part.mode.pace_us };
+            View { filter: Filter::BilinLarger, s, moving: true, pace_us }
+        }
+        Kind::Still => View { filter: Filter::Snap, s: 0, moving: false, pace_us: 0 },
         Kind::Fast(f) => {
             let t = t_ms % 3000;
             let (s, moving) = match t {
@@ -287,7 +379,7 @@ pub fn view(part: &Part, t_ms: i64) -> View {
                 1800..=2499 => (65536 - ease(t - 1800, 700), true),
                 _ => (0, false),
             };
-            View { filter: f, s, moving }
+            View { filter: f, s, moving, pace_us: 0 }
         }
         Kind::Slow(f) => {
             let (s, moving) = match t_ms {
@@ -297,7 +389,7 @@ pub fn view(part: &Part, t_ms: i64) -> View {
                 6000..=9999 => (65536 - ease(t_ms - 6000, 4000), true),
                 _ => (0, false),
             };
-            View { filter: f, s, moving }
+            View { filter: f, s, moving, pace_us: 0 }
         }
     }
 }
@@ -333,8 +425,18 @@ fn compare(cmds: &mut Vec<Cmd>) {
     }
 }
 
-pub fn caption(cmds: &mut Vec<Cmd>, idx: usize, paused: bool) {
+pub fn caption(cmds: &mut Vec<Cmd>, idx: usize, paused: bool, pace_us: u32) {
     cmds.push(Cmd::RoundRect { rect: Rect::new(0, 0, 480, TOP), r: 0, color: BG });
+    if let Kind::Tear(_) = PARTS[idx].kind {
+        let p = &PARTS[idx];
+        let name = if p.mode.sweep { format!("T6 paced: {}.{} ms", pace_us / 1000, (pace_us % 1000) / 100) } else { p.name.to_string() };
+        cmds.push(Cmd::Text { x: 12, y: 26, font: &font::MEDIUM_24, color: INK, text: Str::new(&name) });
+        cmds.push(Cmd::Text { x: 12, y: 48, font: &font::MEDIUM_20, color: ORANGE, text: Str::new(p.sub) });
+        if paused {
+            cmds.push(Cmd::Text { x: 412, y: 48, font: &font::MEDIUM_20, color: INK, text: Str::new("HOLD") });
+        }
+        return;
+    }
     cmds.push(Cmd::Text { x: 12, y: 26, font: &font::MEDIUM_24, color: INK, text: Str::new(PARTS[idx].name) });
     cmds.push(Cmd::Text {
         x: 12,
@@ -351,9 +453,19 @@ pub fn caption(cmds: &mut Vec<Cmd>, idx: usize, paused: bool) {
 /// The whole screen for a part at a view (caption included).
 pub fn screen(idx: usize, v: &View, paused: bool, extra: &str) -> Vec<Cmd> {
     let mut cmds = Vec::new();
-    caption(&mut cmds, idx, paused);
+    caption(&mut cmds, idx, paused, v.pace_us);
     match PARTS[idx].kind {
         Kind::Still => compare(&mut cmds),
+        Kind::Tear(Content::Morph) => split(&mut cmds, v.s, v.filter, extra),
+        Kind::Tear(Content::VEdge) => {
+            let x = 40 + ((400 * v.s as i32) >> 16);
+            cmds.push(Cmd::RoundRect { rect: Rect::new(0, TOP, x, 480 - TOP), r: 0, color: INK });
+        }
+        Kind::Tear(c) => {
+            let y = TOP + 40 + (((480 - TOP - 80) * v.s as i32) >> 16);
+            let color = if c == Content::EdgeOrange { ORANGE } else { INK };
+            cmds.push(Cmd::RoundRect { rect: Rect::new(0, TOP, 480, y - TOP), r: 0, color });
+        }
         _ => split(&mut cmds, v.s, v.filter, extra),
     }
     cmds

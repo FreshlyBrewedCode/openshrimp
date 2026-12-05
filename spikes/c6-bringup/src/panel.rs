@@ -111,6 +111,43 @@ impl Panel {
         })
     }
 
+    /// Register read the way the CO5300 datasheet draws it (p. 28): instruction 0x03, 24-bit address
+    /// {0, cmd, 0}, `dummy` extra clocks, then the data back on SIO0 (3-wire half duplex on D0).
+    /// Done on a raw SPI device, because esp_lcd cannot insert dummy clocks. The esp_lcd panel IO is
+    /// deleted for the duration and re-created afterwards (same clock). Up to 4 bytes.
+    pub fn raw_read(&mut self, reg: u8, dummy: u8, hz: i32, out: &mut [u8]) -> Result<(), EspError> {
+        self.wait_idle();
+        esp!(unsafe { sys::esp_lcd_panel_io_del(self.io) })?;
+        let mut dev_cfg: sys::spi_device_interface_config_t = Default::default();
+        dev_cfg.command_bits = 8;
+        dev_cfg.address_bits = 24;
+        dev_cfg.dummy_bits = dummy;
+        dev_cfg.mode = 0;
+        dev_cfg.clock_speed_hz = hz;
+        dev_cfg.spics_io_num = PIN_CS;
+        dev_cfg.queue_size = 1;
+        dev_cfg.flags = sys::SPI_DEVICE_HALFDUPLEX | sys::SPI_DEVICE_3WIRE;
+        let mut dev: sys::spi_device_handle_t = ptr::null_mut();
+        let r = (|| -> Result<(), EspError> {
+            esp!(unsafe { sys::spi_bus_add_device(sys::spi_host_device_t_SPI2_HOST, &dev_cfg, &mut dev) })?;
+            let mut t: sys::spi_transaction_t = unsafe { core::mem::zeroed() };
+            t.flags = sys::SPI_TRANS_USE_RXDATA;
+            t.cmd = 0x03;
+            t.addr = (reg as u64) << 8;
+            t.length = 0;
+            t.rxlength = out.len() * 8;
+            esp!(unsafe { sys::spi_device_polling_transmit(dev, &mut t) })?;
+            let rx = unsafe { t.__bindgen_anon_2.rx_data };
+            out.copy_from_slice(&rx[..out.len()]);
+            Ok(())
+        })();
+        if !dev.is_null() {
+            unsafe { sys::spi_bus_remove_device(dev) };
+        }
+        self.io = Self::open(self.pclk_hz, false)?;
+        r
+    }
+
     pub fn init(&mut self) -> Result<(), EspError> {
         for (c, p, d) in INIT {
             self.cmd(*c, p)?;
@@ -152,18 +189,48 @@ impl Panel {
     /// `cmd` (the next window) blocks until it has. The buffer must stay untouched until then.
     /// The CO5300 wants even window starts and sizes.
     pub fn push(&mut self, x: i32, y: i32, w: i32, h: i32, px: &[u16]) -> Result<(), EspError> {
+        self.window(x, y, w, h)?;
+        self.color(0x2C, px)
+    }
+
+    /// Sets the write window (column and row address).
+    pub fn window(&mut self, x: i32, y: i32, w: i32, h: i32) -> Result<(), EspError> {
         let (x1, y1) = (x + w - 1, y + h - 1);
         self.cmd(0x2A, &[(x >> 8) as u8, x as u8, (x1 >> 8) as u8, x1 as u8])?;
-        self.cmd(0x2B, &[(y >> 8) as u8, y as u8, (y1 >> 8) as u8, y1 as u8])?;
+        self.cmd(0x2B, &[(y >> 8) as u8, y as u8, (y1 >> 8) as u8, y1 as u8])
+    }
+
+    /// Queues pixel data for the current window: `cmd` 0x2C (memory write, starts at the window's
+    /// first pixel) or 0x3C (memory continuous write: carries on after the last pixel written; the
+    /// CO5300 datasheet lists it, and Waveshare's SH8601 sibling driver uses it for chunked
+    /// writes). With 0x3C a window can be filled by several pushes without a new window command in
+    /// between, and without the wait for the previous DMA that a command forces.
+    pub fn color(&mut self, cmd: u8, px: &[u16]) -> Result<(), EspError> {
         self.queued = self.queued.wrapping_add(1);
         esp!(unsafe {
             sys::esp_lcd_panel_io_tx_color(
                 self.io,
-                (0x32 << 24) | (0x2C << 8),
+                (0x32 << 24) | ((cmd as i32) << 8),
                 px.as_ptr() as *const c_void,
-                (w * h) as usize * 2,
+                px.len() * 2,
             )
         })
+    }
+
+    /// Changes the QSPI clock (re-creates the panel IO; the panel keeps its state).
+    pub fn set_clock(&mut self, hz: u32) -> Result<(), EspError> {
+        self.reopen(false, hz)?;
+        self.pclk_hz = hz;
+        Ok(())
+    }
+
+    /// Pixel pushes queued so far, and finished so far (a push is on the wire until the second
+    /// catches up with the first).
+    pub fn queued_count(&self) -> u32 {
+        self.queued
+    }
+    pub fn done_count(&self) -> u32 {
+        DONE.load(Ordering::Acquire)
     }
 
     /// Wait until every queued pixel push has left the wire.

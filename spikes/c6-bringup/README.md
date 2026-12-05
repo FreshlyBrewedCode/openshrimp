@@ -115,8 +115,9 @@ Partial updates (60-line bands):
 Small animated regions, as fast as possible: bar 1442 fps, text line 386 fps.
 
 80 MHz QSPI: phase 1 measured a 13.7 ms full frame (73 fps), but with CS on the wrong pin, so
-it says nothing about whether the panel takes 80 MHz. Not re-checked (needs eyes on the
-screen); the board stays on 40 MHz.
+it says nothing about whether the panel takes 80 MHz. Spike #22 measured it with the right pin:
+424 rows in 11.2 ms (see "Tearing" below); whether the picture is intact needs eyes on the
+screen. The default of the demo's ordinary parts stays 40 MHz.
 
 Memory and size:
 
@@ -316,8 +317,9 @@ raw numbers, pacing lists and host renders: [results-22/](results-22/).
 
 ## The demo (what the user judges)
 
-Self-running; after the 0.8 s white / orange test pattern it cycles through ten parts for as long as
-the board is on. The caption on top names the part. Two panes (a working one with label, value, shrimp,
+Self-running; after the 0.8 s white / orange test pattern it cycles through 38 parts for as long as
+the board is on: first the 28 parts of the **tearing group** (see "Tearing" below), then the ten morph
+parts described here. The caption on top names the part. Two panes (a working one with label, value, shrimp,
 bar and a detail line; an ask with label, value and a second line that fades out) resize 50/50 and
 75/25 and back, with the content morphing between two layouts on the same easing curve as the boxes
 (cubic-bezier(0.65, 0, 0.2, 1)), 30 fps.
@@ -332,7 +334,8 @@ bar and a detail line; an ask with label, value and a second line that fades out
 | B1-B4 | the same morph in slow motion (4 s each way): bilinear larger, bilinear nearest, blend, NN |
 | C | still: "Done" at 72 px by each filter, next to baked 56 and 88 |
 
-Buttons: **KEY short press = next part**, **BOOT = pause / resume** (pausing mid-move holds the
+Buttons: **KEY short press = next part**, **BOOT = pause / resume** (in the tearing group: hold / release,
+see below) (pausing mid-move holds the
 in-between frame, to look at the softness), **KEY held 0.7 s = screen off / on** (as before). The part is
 logged on serial (`demo: part n/10: ...`). BOOT is the strapping pin: it is only an ordinary input once
 the board is running (never hold it while pressing reset).
@@ -370,3 +373,119 @@ loop shows the received `detail` text in the working pane (`ticks` sends one eve
 Limits of this demo: pane edges and the bar are drawn at whole pixels (only text and the shrimp move
 at sub-pixel positions); no kerning in the scaled path (the baked font has none anyway); the host
 renders show what the code draws, not what the panel shows.
+
+---
+
+## Tearing (follow-up on #22)
+
+The user saw visible frame tearing on moving high-contrast edges between the two panes. Question:
+can it be removed, or made invisible, on this board? The proposed write-up: [VERDICT-22.md](VERDICT-22.md),
+section "Tearing". Raw numbers: [results-22/tearing/](results-22/tearing/).
+
+### Facts, and where they come from
+
+| Fact | Source |
+|---|---|
+| The panel refreshes at **60 Hz** (16.7 ms), typical value | CO5300 datasheet V0.01 (Chipone, hosted by Waveshare): TE timing "Frame Rate = 60 Hz", DSI timing table `VFR` 60 Hz; module spec H0216F002AMT004 (the 2.16" module): frame frequency typ. 60 Hz. **Not measured here** (no TE signal, see below). |
+| Scan order | Datasheet: the first scan line is the first line of V-sync, line 0; nothing says whether MADCTL (0x36, our init sends 0x30, bits the datasheet table does not name) turns the scan around. Not determinable from the documents: the demo's T0 / T0r pair is the test, by eye. |
+| **TE is not wired to a GPIO.** The panel's TE output exists (module FPC pin 21; our init already enables it with 0x35 0x00), but on the board it goes to FPC J4 pin 3 `LCD_TE` and from there only to **test point TP20** | Waveshare schematic ESP32-C6-Touch-AMOLED-2.16, sheet 1 (display connector J4 and the GPIO table: no `LCD_TE` entry). The S3 board's schematic (ESP32-S3-Touch-AMOLED-2.16) has the same: `LCD_TE` ends at a test point. |
+| TE commands | Datasheet 5.3 and 7.5: 0x34 TE off; 0x35 TE on (M=0: V-blank pulse; M=1: V and H blanking); 0x44 set tear scan line N (a one-line pulse when scanning reaches line N; N=0 equals 0x35 M=0; takes effect from the next frame); 0x45 get scan line (returns the current line, readable in every state but sleep). TE is high in the vertical blanking, low while the panel reads its frame memory. |
+| Reading the scan line over the bus does not work here | `OPENSHRIMP_READPROBE=1` build: the datasheet's read (instruction 0x03, address {0, cmd, 0}, data back on SIO0, 3-wire on D0) with 0 to 16 dummy clocks at 2 and 5 MHz on six registers (0x0C, 0x0E, 0x0A, 0x04, 0xDA, 0x45): 203 reads, all 0xFF ([results-22/tearing/readprobe.txt](results-22/tearing/readprobe.txt)); spike #9's reads gave the same. Cause not found (the module's data-out may simply not be connected; the "SPI mode control" register 0xC4 was not varied, see below). So no scan-phase feedback by polling 0x45. |
+| The refresh rate cannot be changed with documented commands | The datasheet documents only the user command page. Timing and frame-rate settings live on the vendor pages behind 0xFE and are not described there. Not touched (rule: no commands whose effect cannot be explained). The datasheet says the MTP (the panel's permanent settings) needs 8 V on a dedicated pin that must stay open in normal use. |
+| 80 MHz is outside the datasheet | AC characteristics: write clock cycle min 20 ns (50 MHz); note 3: max 50 MHz for 4-wire QSPI. The ESP32-C6 divides 80 MHz, so the choices are 40 or 80 MHz. |
+
+### Why it tears (the reading checked)
+
+The panel scans its frame memory out at 60 Hz (16.7 ms, top to bottom if nothing is turned around),
+independent of our writes. We write a frame in 21 to 24 ms (40 MHz, 424 rows; measured), rows
+top to bottom. A write slower than a scan is overtaken by the scan beam in about half of all start
+phases: the beam then shows new rows above the crossing and old rows below it, for one refresh. This
+is about write and scan timing, not about the MCU's RAM; a full frame buffer on a bigger chip tears
+the same way if the write is not synchronised. (Memory matters indirectly: with bands of 60 rows
+rendering and writing overlap, so the write front moves at the pace of the slower of the two; with
+a full frame buffer the write would run at wire speed.)
+
+A **horizontal edge moving up and down hardly shows a tear** (the crossing only puts the edge at an
+intermediate height); a **vertical edge moving sideways shows it as a kink** and so do text and the
+shrimp. That is why the demo has both.
+
+Model used for "can the scan cross the write" ([analyze_tearing.py](analyze_tearing.py)): the beam reads
+480 rows top to bottom in 95 % of a refresh (the blanking is not in the documents: an assumption), the
+write front moves at constant speed over the measured write time, the start phase is uniform. A
+write started at the top of the scan is crossed by the beam never, if it takes about as long as the
+scan (the front and the beam then run side by side, so each scan sees all old or all new rows).
+For the 424 rows written here the matching time is 14.0 ms (the beam needs 15.8 ms for 480 rows):
+write time 14 ms: torn in 0 % of the start phases; 13 or 15 ms: 6 %; 11 ms: 16 %; 16 ms: 12 %;
+18 ms: 24 %; 21 ms: 44 %; 24 ms: 60 %. Bottom to top against a top-to-bottom beam: always. These are **calculations**, not measurements: the panel cannot
+be read.
+
+### What was added
+
+- `src/panel.rs`: `set_clock` (QSPI 40 / 80 MHz at run time), `window` / `color` (so a write can use
+  0x3C, memory continuous write, listed in the datasheet and used by the SH8601 sibling driver, to
+  fill one window with several pushes), `raw_read` (the read probe).
+- `src/main.rs`, `Renderer::frame`: one frame of the tearing group. Bands of 60 rows (20 when
+  paced) go through a ring of 20-row slots in one 230 KB DMA block. Modes: bottom-up order;
+  **changed parts only** (a hash of every 32-px chunk of every row of the last frame; each band
+  sends only the bounding window of what differs, even-aligned; a wide window goes out at full width,
+  a narrow one is repacked); **paced** (band k is pushed at t0 + rows_before * pace / 480; t0 comes
+  from the CPU time the previous frames needed per band, limited by what the ring can hold; at 80 MHz
+  only, because at 40 MHz the wire is slower than the beam). `TearStats` computes percentiles on the
+  board. The Wi-Fi driver is no longer created without credentials (its 70 KB of heap is needed for
+  the ring).
+- `src/demo.rs`: the tearing group (`Content`, `Mode`, `N_TEAR`), `frame_us`.
+- `analyze_tearing.py`: the tables below from a serial log, plus the crossing model.
+
+### The demo: the tearing group (the cycle starts with it)
+
+28 parts: four contents times seven modes, 6 s each (T6: 17 s). The caption names the mode, the
+second caption line the content. **KEY** = next part (the modes of one content follow each other, so
+a few presses compare modes on the same picture), **BOOT** = hold (the part keeps running and does not
+advance; BOOT again releases), **KEY held 0.7 s** = screen off / on, as before. Contents, in order:
+white edge left-right (vertical edge: shows tearing best), white edge up-down, orange edge up-down,
+the real morph (A3). Edges move at 20 px per frame (400 px in 0.67 s), the morph is the A3 move
+without rests.
+
+| Mode | What it does |
+|---|---|
+| **T0** plain, 40 MHz (as today) | whole frame (424 rows), top to bottom, 40 MHz |
+| **T0r** written bottom to top | the same, bands in the opposite order: direction test (against a top-to-bottom beam it tears always) |
+| **T2** changed parts only, 40 MHz | only the window that differs from the last frame |
+| **T3** 80 MHz, whole frame | wire time halves (outside the datasheet's 50 MHz: check that the picture is intact) |
+| **T4** 80 MHz, changed parts only | both |
+| **T5** 80 MHz, paced to 15.8 ms | rows handed over at the speed of one scan; the morph can only do this at 20 fps |
+| **T6** paced sweep | the pace sweeps 14 to 20 ms and back over 16 s, shown in the caption |
+
+The TE-synchronised modes (T1, "TE full frame" and "TE + changed rows") are **not built**: TE is not
+reachable from the C6 (above). The lower-refresh mode is not built: no documented command.
+
+### Build, flash, rerun the numbers
+
+```sh
+cd spikes/c6-bringup
+# The demo, starts in the tearing group (no network settings: Wi-Fi is not created)
+nix develop -c cargo build --release
+nix develop -c ./flash.sh $PORT 60 monitor.log
+
+# The numbers: every tearing part for 1,050 frames, one summary line each (about 19 minutes)
+OPENSHRIMP_TEARBENCH=1 nix develop -c cargo build --release
+nix develop -c ./flash.sh $PORT 1220 results-22/tearing/bench-raw.log
+python3 analyze_tearing.py results-22/tearing/bench-raw.log      # markdown table and crossing model
+# (*.log is git-ignored; results-22/tearing/bench-summary.txt is the committed copy of its NUM lines,
+#  tearing-table.md the table made from it)
+# (OPENSHRIMP_START_PART=26 starts at a later part, 0-based, for quick reruns of one)
+
+# The read probe (log lines `NUM|readprobe|...`)
+OPENSHRIMP_READPROBE=1 nix develop -c cargo build --release
+```
+
+`flash.sh` leaves a monitor running until its timeout: wait for it to end (or stop `espflash`)
+before the next flash, or the port is busy.
+
+### Limits
+
+No TE measurement, no read-back, nothing sees the panel: every statement about what is visible
+needs the user's eyes. The model's 95 % active scan is an assumption. The paced modes assume a
+constant beam speed and a front that runs at the pace (the morph's front does not: pushes run up to
+10 ms late). Frame pacing numbers are intervals between frame starts at 1 ms resolution of the loop
+(p50 33.0 ms is exactly 30 fps); "late" is more than 5 ms over the target period.

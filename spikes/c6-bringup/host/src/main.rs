@@ -103,13 +103,14 @@ fn main() {
     // Stills: rest states and mid-morph for each filter, and the comparison page.
     for (i, p) in demo::PARTS.iter().enumerate() {
         let mid = match p.kind {
-            demo::Kind::Still => demo::View { filter: scaled::Filter::Snap, s: 0, moving: false },
-            demo::Kind::Fast(f) | demo::Kind::Slow(f) => demo::View { filter: f, s: 40000, moving: true },
+            demo::Kind::Still => demo::View { filter: scaled::Filter::Snap, s: 0, moving: false, pace_us: 0 },
+            demo::Kind::Fast(f) | demo::Kind::Slow(f) => demo::View { filter: f, s: 40000, moving: true, pace_us: 0 },
+            demo::Kind::Tear(_) => demo::view(p, 250),
         };
         render_png(&format!("{out}/part{i}_mid.png"), &demo::screen(i, &mid, false, "npm test"), full);
     }
     for (n, s) in [("rest0", 0u32), ("rest1", 65536), ("q", 20000), ("late", 58000)] {
-        let v = demo::View { filter: scaled::Filter::BilinLarger, s, moving: s != 0 && s != 65536 };
-        render_png(&format!("{out}/bl_{n}.png"), &demo::screen(2, &v, false, "npm test"), full);
+        let v = demo::View { filter: scaled::Filter::BilinLarger, s, moving: s != 0 && s != 65536, pace_us: 0 };
+        render_png(&format!("{out}/bl_{n}.png"), &demo::screen(demo::N_TEAR + 2, &v, false, "npm test"), full);
     }
 }

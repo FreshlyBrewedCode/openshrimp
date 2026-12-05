@@ -101,10 +101,44 @@ struct Timing {
     total: i64,
 }
 
+/// The band memory: one DMA-capable block of NSLOTS slots of SLOT_ROWS rows. Plain (as fast as
+/// possible) frames use bands of 60 rows = 3 slots; paced frames use bands of 20 rows = 1 slot and
+/// render ahead into the ring (see `Renderer::frame`).
+const SLOT_ROWS: i32 = 20;
+const NSLOTS: usize = 12;
+const SLOT_PX: usize = 480 * SLOT_ROWS as usize;
+/// Dirty tracking: a hash per row and 32-px chunk of the last frame sent.
+const NC: usize = 15;
+
 struct Renderer {
     panel: Panel,
     bufs: [*mut u16; 2],
     flip: usize,
+    big: *mut u16,
+    hashes: Vec<u32>,
+    hash_valid: bool,
+    /// Paced frames: CPU µs per band in recent frames (decaying maximum) and the cost of one push.
+    prof: Vec<i64>,
+    push_avg_us: i64,
+}
+
+/// What one tearing-group frame cost, all in µs (times are from the start of the frame).
+#[derive(Default, Clone, Copy)]
+struct FrameStat {
+    render: i64,
+    hash: i64,
+    /// First pixel push started / the last one left the wire: the time the panel's frame memory was
+    /// being changed.
+    w_start: i64,
+    w_end: i64,
+    rows: i32,
+    bytes: usize,
+    /// Paced writes: bands that started more than 300 µs after their slot in the schedule, and the
+    /// largest such delay.
+    late_bands: i32,
+    max_late: i64,
+    /// CPU time spent in push calls.
+    push: i64,
 }
 
 impl Renderer {
@@ -137,6 +171,178 @@ impl Renderer {
         self.panel.wait_idle();
         t.total = now_us() - t_start;
         t
+    }
+
+    /// Hash the rows of a rendered band against the last frame sent; returns the window (x, y, w, h)
+    /// to send (even-aligned, 32-px columns) or None if nothing changed. `force`: send all of it.
+    fn diff_band(&mut self, y: i32, h: i32, px: &[u16], force: bool) -> Option<(i32, i32, i32, i32)> {
+        let words = unsafe { core::slice::from_raw_parts(px.as_ptr() as *const u32, px.len() / 2) };
+        let (mut r0, mut r1, mut c0, mut c1) = (i32::MAX, -1i32, NC as i32, -1i32);
+        for r in 0..h {
+            let row = &words[(r * 240) as usize..((r + 1) * 240) as usize];
+            let base = (y + r) as usize * NC;
+            let mut changed = false;
+            for c in 0..NC {
+                let mut hh = 0x811C_9DC5u32;
+                for &w in &row[c * 16..c * 16 + 16] {
+                    hh = (hh.rotate_left(5) ^ w).wrapping_mul(0x9E37_79B1);
+                }
+                if self.hashes[base + c] != hh {
+                    self.hashes[base + c] = hh;
+                    c0 = c0.min(c as i32);
+                    c1 = c1.max(c as i32);
+                    changed = true;
+                }
+            }
+            if changed {
+                r0 = r0.min(r);
+                r1 = r;
+            }
+        }
+        if force {
+            return Some((0, y, 480, h));
+        }
+        if r1 < 0 {
+            return None;
+        }
+        let r0 = r0 & !1;
+        let rows = ((r1 - r0 + 2) & !1).min(h - r0);
+        Some((c0 * 32, y + r0, (c1 - c0 + 1) * 32, rows))
+    }
+
+    /// One frame of the tearing group. Bands (60 rows, or 20 when paced) are rendered into the slot
+    /// ring and pushed in the mode's order; `dirty` pushes only the window that differs from the
+    /// last frame; `pace_us` > 0 hands rows to the panel at the speed one scan would read 480 rows
+    /// in that time: band k is pushed at t_w0 + (rows before it) * pace_us / 480. t_w0 is chosen
+    /// from the CPU time the previous frames needed per band (render, diff, pushes) so that the
+    /// schedule is never ahead of what the CPU can deliver.
+    fn frame(&mut self, list: &[Cmd], area: Rect, m: &demo::Mode, pace_us: u32, force: bool) -> FrameStat {
+        let t_start = now_us();
+        let mut st = FrameStat { w_start: -1, ..Default::default() };
+        let tracked = m.dirty && area.x == 0 && area.w == 480;
+        let force = force || (tracked && !self.hash_valid);
+        self.hash_valid = tracked;
+        let paced = pace_us > 0 && !m.up;
+        let (bh, spb) = if paced { (SLOT_ROWS, 1usize) } else { (MAX_BAND, 3usize) };
+        let ring = NSLOTS / spb;
+        let n = ((area.h + bh - 1) / bh) as usize;
+        let geom = |k: usize| {
+            let i = (if m.up { n - 1 - k } else { k }) as i32;
+            let y = area.y + i * bh;
+            (y, bh.min(area.y + area.h - y))
+        };
+        let rho_ns = pace_us as i64 * 1000 / 480;
+        if self.prof.len() != n {
+            self.prof = vec![0; n];
+        }
+        let lead = if paced {
+            let (mut cum, mut need) = (0i64, 0i64);
+            for k in 0..n {
+                cum += self.prof[k];
+                need = need.max(cum + self.push_avg_us * k as i64 - rho_ns * (k as i64 * bh as i64) / 1000);
+            }
+            // The ring holds `ring` bands: rendering cannot run further ahead of the pushes than
+            // that, so a longer lead would only stall the CPU (the frame is then late instead).
+            let cap: i64 = self.prof.iter().take(ring - 1).sum();
+            need.min(cap) + 400
+        } else {
+            0
+        };
+        let t_w0 = t_start + lead;
+        // Paced whole-area frames: one window for the area, then every band is a continuous write.
+        let cont = paced && !tracked;
+        let mut seq = vec![0u32; n];
+        // Window to push per band (x, y, w, h) and where its pixels start in the slot.
+        let mut rect: Vec<Option<(i32, i32, i32, i32, usize)>> = vec![None; n];
+        let mut cur = vec![0i64; n];
+        let (mut kr, mut kp) = (0usize, 0usize);
+        let mut pushes = 0i64;
+        while kp < n {
+            let now = now_us();
+            let due = if paced { t_w0 + rho_ns * (kp as i64 * bh as i64) / 1000 } else { 0 };
+            if kp < kr && now >= due {
+                if let Some((x, y, w, h, off)) = rect[kp] {
+                    let ptr = unsafe { self.big.add((kp % ring) * spb * SLOT_PX + off) };
+                    if st.w_start < 0 {
+                        st.w_start = now - t_start;
+                    }
+                    if paced && now - due > 300 {
+                        st.late_bands += 1;
+                    }
+                    if paced {
+                        st.max_late = st.max_late.max(now - due);
+                    }
+                    let px = unsafe { core::slice::from_raw_parts(ptr, (w * h) as usize) };
+                    if cont {
+                        if pushes == 0 {
+                            self.panel.window(area.x, area.y, area.w, area.h).expect("window");
+                        }
+                        self.panel.color(if pushes == 0 { 0x2C } else { 0x3C }, px).expect("push");
+                    } else {
+                        self.panel.push(x, y, w, h, px).expect("push");
+                    }
+                    seq[kp] = self.panel.queued_count();
+                    st.rows += h;
+                    st.bytes += (w * h * 2) as usize;
+                    let d = now_us() - now;
+                    st.push += d;
+                    pushes += 1;
+                }
+                kp += 1;
+                continue;
+            }
+            if kr < n && (kr < ring || (kp > kr - ring && self.panel.done_count() >= seq[kr - ring])) {
+                let (y, h) = geom(kr);
+                let ptr = unsafe { self.big.add((kr % ring) * spb * SLOT_PX) };
+                let px = unsafe { core::slice::from_raw_parts_mut(ptr, (area.w * h) as usize) };
+                let t0 = now_us();
+                let mut band = Band { area: Rect::new(area.x, y, area.w, h), px };
+                band.clear(BG);
+                band.draw(list);
+                let t1 = now_us();
+                st.render += t1 - t0;
+                rect[kr] = if tracked {
+                    let r = self.diff_band(y, h, band.px, force);
+                    r.map(|(x, y0, w, hh)| {
+                        // A wide window goes out at full width straight from the slot; only a
+                        // narrow one is repacked (rows moved to the start of the slot).
+                        if w >= 320 {
+                            (0, y0, 480, hh, ((y0 - y) * 480) as usize)
+                        } else {
+                            let src = ((y0 - y) * 480 + x) as usize;
+                            for row in 0..hh as usize {
+                                unsafe { core::ptr::copy(ptr.add(src + row * 480), ptr.add(row * w as usize), w as usize) };
+                            }
+                            (x, y0, w, hh, 0)
+                        }
+                    })
+                } else {
+                    Some((area.x, y, area.w, h, 0))
+                };
+                let t2 = now_us();
+                if tracked {
+                    st.hash += t2 - t1;
+                }
+                cur[kr] = t2 - t0;
+                kr += 1;
+                continue;
+            }
+            core::hint::spin_loop();
+        }
+        self.panel.wait_idle();
+        st.w_end = now_us() - t_start;
+        if st.w_start < 0 {
+            st.w_start = st.w_end;
+        }
+        // Remember the per-band CPU cost (decaying maximum, so one cheap frame does not hide an
+        // expensive one) and what a push costs.
+        for k in 0..n {
+            self.prof[k] = cur[k].max(self.prof[k] - self.prof[k] / 16);
+        }
+        if pushes > 0 {
+            self.push_avg_us = (self.push_avg_us * 7 + st.push / pushes) / 8;
+        }
+        st
     }
 
     fn avg(&mut self, list: &[Cmd], area: Rect, band_h: i32, pipelined: bool, runs: i64) -> Timing {
@@ -245,8 +451,8 @@ fn bench(r: &mut Renderer) {
             if s == 0 && name != "snap" {
                 continue;
             }
-            let v = demo::View { filter: f, s, moving: s != 0 };
-            let l = demo::screen(2, &v, false, "npm test");
+            let v = demo::View { filter: f, s, moving: s != 0, pace_us: 0 };
+            let l = demo::screen(demo::N_TEAR + 2, &v, false, "npm test");
             bench_row(r, &format!("demo_frame_{tag}"), name, &l, demo::PANES_AREA, 5);
         }
     }
@@ -254,6 +460,22 @@ fn bench(r: &mut Renderer) {
     for (name, f) in FILTERS {
         let l = [Cmd::Icon { x: 100 << 8, y: 100 << 8, size16: 70 * 16, fam: Family::Icon(&font::SHRIMP), filter: f, color: demo::ORANGE, op: 256 }];
         bench_row(r, "icon_70px", name, &l, Rect::new(90, 90, 100, 100), 20);
+    }
+}
+
+/// Spike #22: can the panel's registers be read at all (the scan line, 0x45, would give the scan
+/// phase without the TE pin)? Sweeps the number of dummy clocks on registers whose value we know.
+fn read_probe(panel: &mut Panel) {
+    for (reg, name) in [(0x0Cu8, "RDDCOLMOD(want 55)"), (0x0E, "RDDSM(TE on: want 80)"), (0x0A, "RDDPM"), (0x04, "RDDID"), (0xDA, "RDID1"), (0x45, "GSL")] {
+        for hz in [2_000_000, 5_000_000] {
+            for dummy in 0..=16u8 {
+                let mut b = [0u8; 4];
+                match panel.raw_read(reg, dummy, hz, &mut b) {
+                    Ok(()) => log::info!("NUM|readprobe|{name}|hz={hz}|dummy={dummy}|{:02X} {:02X} {:02X} {:02X}", b[0], b[1], b[2], b[3]),
+                    Err(e) => log::warn!("readprobe: {name} dummy {dummy}: {e}"),
+                }
+            }
+        }
     }
 }
 
@@ -300,12 +522,19 @@ fn main() -> anyhow::Result<()> {
     read_all(&mut panel, "after_init", true);
     read_all(&mut panel, "after_init", false);
 
-    let bufs = [0, 1].map(|_| unsafe {
-        sys::heap_caps_malloc(max_bytes, sys::MALLOC_CAP_DMA | sys::MALLOC_CAP_INTERNAL) as *mut u16
-    });
-    assert!(!bufs[0].is_null() && !bufs[1].is_null(), "band buffers");
+    if option_env!("OPENSHRIMP_READPROBE").is_some() {
+        read_probe(&mut panel);
+    }
+
+    // One block for all band memory: 12 slots of 20 rows (230 KB). The plain 60-row bands use slots
+    // 0-2 and 3-5; the paced frames use the whole ring.
+    let big = unsafe {
+        sys::heap_caps_malloc(NSLOTS * SLOT_PX * 2, sys::MALLOC_CAP_DMA | sys::MALLOC_CAP_INTERNAL) as *mut u16
+    };
+    assert!(!big.is_null(), "band memory");
+    let bufs = [big, unsafe { big.add(3 * SLOT_PX) }];
     log_heap("after_band_buffers");
-    let mut r = Renderer { panel, bufs, flip: 0 };
+    let mut r = Renderer { panel, bufs, flip: 0, big, hashes: vec![0u32; 480 * NC], hash_valid: false, prof: Vec::new(), push_avg_us: 150 };
 
     // Buttons: every press is logged from the start; KEY presses reach the render loop below
     // through the same channel as the WebSocket events.
@@ -341,19 +570,25 @@ fn main() -> anyhow::Result<()> {
             unsafe { sys::esp_wifi_connect() };
         }
     })?;
-    let mut wifi = BlockingWifi::wrap(EspWifi::new(p.modem, sysloop.clone(), Some(nvs))?, sysloop)?;
+    // The Wi-Fi driver (about 70 KB of heap) is only created when credentials are baked in: the
+    // tearing demo needs the heap for its band ring.
     let mut cc = ClientConfiguration::default();
     if let (Some(ssid), Some(pass)) = (option_env!("OPENSHRIMP_WIFI_SSID"), option_env!("OPENSHRIMP_WIFI_PASS")) {
         cc.ssid = ssid.try_into().unwrap_or_default();
         cc.password = pass.try_into().unwrap_or_default();
     }
     let has_creds = !cc.ssid.is_empty();
+    let mut wifi: Option<BlockingWifi<EspWifi<'static>>> = if has_creds {
+        Some(BlockingWifi::wrap(EspWifi::new(p.modem, sysloop.clone(), Some(nvs))?, sysloop)?)
+    } else {
+        None
+    };
     let mut t_wifi_up = None;
     // Without baked credentials the radio is never started: the demo does not need the link.
     if has_creds {
-        wifi.set_configuration(&Configuration::Client(cc))?;
+        wifi.as_mut().unwrap().set_configuration(&Configuration::Client(cc))?;
         let t = now_us();
-        wifi.start()?;
+        wifi.as_mut().unwrap().start()?;
         log::info!("NUM|wifi_start_ms|{}", (now_us() - t) / 1000);
         log_heap("wifi_started");
     }
@@ -361,17 +596,17 @@ fn main() -> anyhow::Result<()> {
         // Own connect loop instead of BlockingWifi::connect (which waits 10 s per attempt): ask for the
         // association, poll every 50 ms, and ask again if nothing has happened after RETRY_US.
         let t = now_us();
-        let _ = wifi.wifi_mut().connect();
+        let _ = wifi.as_mut().unwrap().wifi_mut().connect();
         let mut t_assoc = None;
         let mut last_try = t;
         let mut tries = 1;
         loop {
             let now = now_us();
-            if t_assoc.is_none() && wifi.is_connected().unwrap_or(false) {
+            if t_assoc.is_none() && wifi.as_mut().unwrap().is_connected().unwrap_or(false) {
                 t_assoc = Some(now);
                 log::info!("NUM|wifi_associated_ms|{}|tries={tries}", (now - t) / 1000);
             }
-            if t_assoc.is_some() && wifi.is_up().unwrap_or(false) {
+            if t_assoc.is_some() && wifi.as_mut().unwrap().is_up().unwrap_or(false) {
                 t_wifi_up = Some(now);
                 log::info!("NUM|wifi_connect_ms|{}|tries={tries}", (now - t) / 1000);
                 break;
@@ -383,7 +618,7 @@ fn main() -> anyhow::Result<()> {
             if t_assoc.is_none() && now - last_try >= WIFI_RETRY_US {
                 last_try = now;
                 tries += 1;
-                let _ = wifi.wifi_mut().connect();
+                let _ = wifi.as_mut().unwrap().wifi_mut().connect();
             }
             FreeRtos::delay_ms(50);
         }
@@ -437,7 +672,8 @@ fn main() -> anyhow::Result<()> {
     // BOOT = pause / resume, KEY long = screen off / on. Frames are drawn only when the picture
     // changes (a move, a message, a button), at 30 fps while something moves.
     let mut detail: Option<String> = None;
-    let mut part = 0usize;
+    // OPENSHRIMP_START_PART=n (build time): begin the cycle at part n (0-based), for quick reruns.
+    let mut part = match option_env!("OPENSHRIMP_START_PART") { Some(s) => parse_u32(s) as usize, None => 0 };
     let mut part_t0 = now_us();
     let mut frozen_since: Option<i64> = None;
     let mut paused = false;
@@ -447,6 +683,11 @@ fn main() -> anyhow::Result<()> {
     let mut last_view: Option<demo::View> = None;
     let mut prev_moving_start: Option<i64> = None;
     let mut mstats = MorphStats::default();
+    let mut tstats = TearStats::new();
+    // HOLD (BOOT in the tearing group): the part keeps running but does not advance.
+    let mut held = false;
+    // Build with OPENSHRIMP_TEARBENCH=1: every tearing part runs for 1,050 frames, then a summary line.
+    let tear_bench = option_env!("OPENSHRIMP_TEARBENCH").is_some();
     let mut t_log = now_us();
     let mut t_wifi_check = now_us();
     let mut t_disconnected: Option<i64> = None;
@@ -457,7 +698,7 @@ fn main() -> anyhow::Result<()> {
     let mut rx_to_drawn: Vec<i64> = Vec::new();
     let mut next_frame = now_us();
     let t_loop_start = now_us();
-    log::info!("demo: part 1/{}: {}", demo::PARTS.len(), demo::PARTS[0].name);
+    log::info!("demo: part {}/{}: {}", part + 1, demo::PARTS.len(), demo::PARTS[part].name);
     // Test aid (build with OPENSHRIMP_DEMO_SELFTEST=1): fake presses, so the button paths run without
     // anybody touching the board: pause at 40 s, resume at 46 s, next part at 50 s, screen off/on at 54/57 s.
     if option_env!("OPENSHRIMP_DEMO_SELFTEST").is_some() {
@@ -514,7 +755,9 @@ fn main() -> anyhow::Result<()> {
                     }
                     match b {
                         ButtonEvent::KeyShort if screen_on => {
-                            mstats.flush(demo::PARTS[part].name);
+                            end_part(part, &mut mstats, &mut tstats);
+                            held = false;
+                            prev_moving_start = None;
                             part = (part + 1) % demo::PARTS.len();
                             part_t0 = now_us();
                             if paused {
@@ -523,6 +766,11 @@ fn main() -> anyhow::Result<()> {
                             last_view = None;
                             dirty_full = true;
                             log::info!("demo: part {}/{}: {}", part + 1, demo::PARTS.len(), demo::PARTS[part].name);
+                        }
+                        ButtonEvent::Boot if screen_on && part < demo::N_TEAR => {
+                            held = !held;
+                            dirty_full = true;
+                            log::info!("demo: {}", if held { "hold" } else { "cycling again" });
                         }
                         ButtonEvent::Boot if screen_on => {
                             paused = !paused;
@@ -587,7 +835,7 @@ fn main() -> anyhow::Result<()> {
         let t0 = now_us();
         // Absolute schedule (the wait rounds up to whole milliseconds; a fixed offset from the wake-up
         // would drift to ~35 ms), resynchronised when a frame ran long.
-        next_frame = (next_frame + FRAME_US).max(t0);
+        next_frame = (next_frame + demo::frame_us(&demo::PARTS[part])).max(t0);
 
         // The demo clock: stopped while paused or while the screen is off.
         let frozen = paused || !screen_on;
@@ -600,8 +848,13 @@ fn main() -> anyhow::Result<()> {
             _ => {}
         }
         let mut el_ms = (frozen_since.unwrap_or(t0) - part_t0) / 1000;
-        if !frozen && el_ms >= demo::PARTS[part].ms {
-            mstats.flush(demo::PARTS[part].name);
+        let over = if tear_bench && part < demo::N_TEAR { tstats.n() >= 1050 } else { el_ms >= demo::PARTS[part].ms };
+        if !frozen && !held && over {
+            end_part(part, &mut mstats, &mut tstats);
+            if tear_bench && part + 1 == demo::N_TEAR {
+                log::info!("NUM|tear_bench_done");
+            }
+            prev_moving_start = None;
             part = (part + 1) % demo::PARTS.len();
             part_t0 = t0;
             el_ms = 0;
@@ -612,14 +865,35 @@ fn main() -> anyhow::Result<()> {
         let mut redraw_us = 0;
         if screen_on && (dirty || dirty_full || last_view != Some(v)) {
             let text = detail.clone().unwrap_or_else(|| counter(14));
-            let list = demo::screen(part, &v, paused, &text);
-            let area = if dirty_full { FULL } else { demo::PANES_AREA };
-            r.region(&list, area, MAX_BAND, true);
+            let list = demo::screen(part, &v, paused || held, &text);
+            let tear = part < demo::N_TEAR;
+            let pm = demo::PARTS[part].mode;
+            let want_hz = pm.mhz * 1_000_000;
+            if r.panel.pclk_hz != want_hz {
+                match r.panel.set_clock(want_hz) {
+                    Ok(()) => log::info!("panel: QSPI clock now {} MHz", pm.mhz),
+                    Err(e) => log::warn!("panel: clock change failed: {e}"),
+                }
+                dirty_full = true;
+            }
+            let mut fst = FrameStat::default();
+            if tear {
+                let full = dirty_full || (pm.dirty && !r.hash_valid);
+                fst = r.frame(&list, if full { FULL } else { demo::PANES_AREA }, &pm, v.pace_us, full);
+            } else {
+                r.hash_valid = false;
+                let area = if dirty_full { FULL } else { demo::PANES_AREA };
+                r.region(&list, area, MAX_BAND, true);
+            }
             let t1 = now_us();
             redraw_us = t1 - t0;
             if v.moving {
                 if let Some(prev) = prev_moving_start {
-                    mstats.frame(t0 - prev, redraw_us);
+                    if tear {
+                        tstats.frame(t0 - prev, redraw_us, &fst);
+                    } else {
+                        mstats.frame(t0 - prev, redraw_us);
+                    }
                 }
                 prev_moving_start = Some(t0);
             } else {
@@ -655,9 +929,9 @@ fn main() -> anyhow::Result<()> {
 
         if has_creds && now_us() - t_wifi_check >= 5_000_000 {
             t_wifi_check = now_us();
-            if !wifi.is_connected().unwrap_or(false) {
+            if !wifi.as_mut().unwrap().is_connected().unwrap_or(false) {
                 log::warn!("wifi: link down, reconnecting");
-                let _ = wifi.wifi_mut().connect();
+                let _ = wifi.as_mut().unwrap().wifi_mut().connect();
             }
         }
         if now_us() - t_log >= 10_000_000 {
@@ -666,7 +940,7 @@ fn main() -> anyhow::Result<()> {
                 "NUM|steady|part={}|free={free}|min_free={min}|screen={}|paused={paused}|wifi={}|ws={ws_state}|msgs={msg_count}|{}",
                 part + 1,
                 if screen_on { "on" } else { "off" },
-                if !has_creds { "off" } else if wifi.is_connected().unwrap_or(false) { "connected" } else { "down" },
+                if !has_creds { "off" } else if wifi.as_mut().unwrap().is_connected().unwrap_or(false) { "connected" } else { "down" },
                 rx_summary(&mut rx_to_drawn),
             );
             t_log = now_us();
@@ -700,6 +974,102 @@ impl MorphStats {
         }
         self.intervals.clear();
         self.busy.clear();
+    }
+}
+
+/// Per-frame numbers of one tearing-group part; `summary` logs one line of percentiles (computed
+/// here, no raw lists) at the end of the part.
+struct TearStats {
+    iv: Vec<i32>,
+    busy: Vec<i32>,
+    render: Vec<i32>,
+    hash: Vec<i32>,
+    w_start: Vec<i32>,
+    w_end: Vec<i32>,
+    rows: Vec<i32>,
+    kb: Vec<i32>,
+    late_bands: i64,
+    max_late: i64,
+    push: Vec<i32>,
+}
+
+fn pcts(v: &mut Vec<i32>) -> String {
+    if v.is_empty() {
+        return "-".into();
+    }
+    v.sort_unstable();
+    let p = |q: usize| v[(v.len() - 1) * q / 100];
+    format!("{}/{}/{}", p(50), p(99), v[v.len() - 1])
+}
+
+impl TearStats {
+    /// Room for 1,100 frames of every list up front (the heap is small and must not fragment).
+    fn new() -> Self {
+        let v = || Vec::with_capacity(1100);
+        Self { iv: v(), busy: v(), render: v(), hash: v(), w_start: v(), w_end: v(), rows: v(), kb: v(), late_bands: 0, max_late: 0, push: v() }
+    }
+    fn n(&self) -> usize {
+        self.iv.len()
+    }
+    fn frame(&mut self, iv: i64, busy: i64, st: &FrameStat) {
+        if self.n() >= 1100 {
+            return;
+        }
+        self.iv.push(iv as i32);
+        self.busy.push(busy as i32);
+        self.render.push(st.render as i32);
+        self.hash.push(st.hash as i32);
+        self.w_start.push(st.w_start as i32);
+        self.w_end.push(st.w_end as i32);
+        self.rows.push(st.rows);
+        self.kb.push(st.bytes as i32 / 1024);
+        self.late_bands += st.late_bands as i64;
+        self.max_late = self.max_late.max(st.max_late);
+        self.push.push(st.push as i32);
+    }
+    /// Intervals, busy time and so on as p50/p99/max in µs; late = interval more than 5 ms over 33.3 ms.
+    fn summary(&mut self, tag: &str, period_us: i64) {
+        if self.n() == 0 {
+            return;
+        }
+        let late = self.iv.iter().filter(|&&x| x as i64 > period_us + 5000).count();
+        let avg = |v: &Vec<i32>| v.iter().map(|&x| x as i64).sum::<i64>() / v.len() as i64;
+        let mut span: Vec<i32> = self.w_end.iter().zip(&self.w_start).map(|(e, s)| e - s).collect();
+        span.sort_unstable();
+        log::info!(
+            "NUM|tear|{tag}|frames={}|iv_us={}|late5_pct={:.2}|busy_us={}|render_us={}|hash_us={}|push_us={}|wstart_us={}|wend_us={}|span_us_p50={}|rows_avg={}|kb_avg={}|late_bands={}|max_late_us={}",
+            self.n(),
+            pcts(&mut self.iv),
+            100.0 * late as f64 / self.n() as f64,
+            pcts(&mut self.busy),
+            pcts(&mut self.render),
+            pcts(&mut self.hash),
+            pcts(&mut self.push),
+            pcts(&mut self.w_start),
+            pcts(&mut self.w_end),
+            span[(span.len() - 1) / 2],
+            avg(&self.rows),
+            avg(&self.kb),
+            self.late_bands,
+            self.max_late,
+        );
+        *self = TearStats::new();
+    }
+}
+
+/// Ends a part's statistics: tearing parts log one summary line, the original parts their raw lists.
+fn end_part(part: usize, mstats: &mut MorphStats, tstats: &mut TearStats) {
+    if part < demo::N_TEAR {
+        let p = &demo::PARTS[part];
+        let c = match p.kind {
+            demo::Kind::Tear(demo::Content::VEdge) => "vedge",
+            demo::Kind::Tear(demo::Content::EdgeWhite) => "edge-white",
+            demo::Kind::Tear(demo::Content::EdgeOrange) => "edge-orange",
+            _ => "morph",
+        };
+        tstats.summary(&format!("{c}|{}", p.name.split_whitespace().next().unwrap_or("?")), demo::frame_us(p));
+    } else {
+        mstats.flush(demo::PARTS[part].name);
     }
 }
 

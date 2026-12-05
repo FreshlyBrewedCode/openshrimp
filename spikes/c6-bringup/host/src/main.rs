@@ -105,7 +105,7 @@ fn main() {
         let mid = match p.kind {
             demo::Kind::Still => demo::View { filter: scaled::Filter::Snap, s: 0, moving: false, pace_us: 0 },
             demo::Kind::Fast(f) | demo::Kind::Slow(f) => demo::View { filter: f, s: 40000, moving: true, pace_us: 0 },
-            demo::Kind::Tear(_) => demo::view(p, 250),
+            demo::Kind::Tear(_) | demo::Kind::Geo(_) => demo::view(p, 250),
         };
         render_png(&format!("{out}/part{i}_mid.png"), &demo::screen(i, &mid, false, "npm test"), full);
     }

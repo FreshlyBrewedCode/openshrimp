@@ -45,6 +45,8 @@ const fn parse_u32(s: &str) -> u32 {
     v
 }
 const MAX_BAND: i32 = 60;
+/// Width of the morph's column strips in the edge group (see `Renderer::morph_frame`).
+const MORPH_STRIP: i32 = 96;
 
 /// Width available to the received detail text (it is drawn at 24 px in a pane).
 const DETAIL_W: i32 = 360;
@@ -120,6 +122,10 @@ struct Renderer {
     /// Paced frames: CPU µs per band in recent frames (decaying maximum) and the cost of one push.
     prof: Vec<i64>,
     push_avg_us: i64,
+    /// Edge writer: where the edge was drawn last (1/256 px) and with what ramp length; the morph:
+    /// the split position last drawn. None = the picture on the panel is not known (redraw fully).
+    edge_prev: Option<(i32, i32)>,
+    prev_s: Option<u32>,
 }
 
 /// What one tearing-group frame cost, all in µs (times are from the start of the frame).
@@ -345,6 +351,220 @@ impl Renderer {
         st
     }
 
+
+    /// Edge contents (spike #22, follow-up 2): only the zone around the edge's old and new place is
+    /// rewritten. The zone is cut into pieces in `e.order` (row bands, or column strips), all drawn
+    /// into the band memory first (a hard or ramped edge is a fill per row or column), then pushed;
+    /// with `e.pace_us` the pieces are handed over at the speed of a scan of 480 px in that time,
+    /// counted from the first piece. A zone of up to 120 rows is one push (the "burst").
+    fn edge_frame(&mut self, c: demo::Content, e: &demo::EMode, s: u32, period_us: i64) -> FrameStat {
+        let t_start = now_us();
+        let mut st = FrameStat { w_start: -1, ..Default::default() };
+        let vert = c == demo::Content::VEdge;
+        let len = demo::disp256(c, period_us) * e.ramp_x2 as i32 / 2;
+        let mut p = demo::edge_pos256(c, s);
+        if len == 0 {
+            p &= !0xFF;
+        }
+        let (pp, plen) = self.edge_prev.unwrap_or((p, 0));
+        let lo = ((p - len / 2).min(pp - plen / 2) >> 8) - 2;
+        let hi = (((p + len / 2).max(pp + plen / 2) + 255) >> 8) + 2;
+        let (amin, amax) = if vert { (0, 480) } else { (demo::TOP, 480) };
+        let (lo, hi) = (lo.max(amin) & !1, (hi.min(amax) + 1) & !1);
+        let zone = if vert { Rect::new(lo, demo::TOP, hi - lo, 480 - demo::TOP) } else { Rect::new(0, lo, 480, hi - lo) };
+        let fg = if c == demo::Content::EdgeOrange { ORANGE } else { demo::INK };
+
+        let mut pieces: Vec<Rect> = Vec::with_capacity(16);
+        match e.order {
+            demo::Order::Rows | demo::Order::RowsUp => {
+                let step = if vert { 60 } else { 120 };
+                let mut y = zone.y;
+                while y < zone.y + zone.h {
+                    let h = step.min(zone.y + zone.h - y);
+                    pieces.push(Rect::new(zone.x, y, zone.w, h));
+                    y += h;
+                }
+                if e.order == demo::Order::RowsUp {
+                    pieces.reverse();
+                }
+            }
+            demo::Order::ColsLtr | demo::Order::ColsRtl => {
+                let step = if vert { 8 } else { 32 };
+                let mut x = zone.x;
+                while x < zone.x + zone.w {
+                    let w = step.min(zone.x + zone.w - x);
+                    pieces.push(Rect::new(x, zone.y, w, zone.h));
+                    x += w;
+                }
+                if e.order == demo::Order::ColsRtl {
+                    pieces.reverse();
+                }
+            }
+        }
+        // Draw every piece into the band memory, one after the other.
+        let mut offs = Vec::with_capacity(pieces.len());
+        let mut at = 0usize;
+        for r in &pieces {
+            let n = (r.w * r.h) as usize;
+            let px = unsafe { core::slice::from_raw_parts_mut(self.big.add(at), n) };
+            fill_edge(px, *r, vert, p, len, fg);
+            offs.push(at);
+            at += n;
+        }
+        st.render = now_us() - t_start;
+        let t_w0 = now_us();
+        for (k, r) in pieces.iter().enumerate() {
+            if e.pace_us > 0 {
+                let off = match e.order {
+                    demo::Order::ColsLtr | demo::Order::ColsRtl => (r.x - pieces[0].x).abs(),
+                    _ => (r.y - pieces[0].y).abs(),
+                } as i64;
+                let due = t_w0 + e.pace_us as i64 * off / 480;
+                while now_us() < due {
+                    core::hint::spin_loop();
+                }
+                st.max_late = st.max_late.max(now_us() - due);
+                if now_us() - due > 300 {
+                    st.late_bands += 1;
+                }
+            }
+            let now = now_us();
+            if st.w_start < 0 {
+                st.w_start = now - t_start;
+            }
+            let px = unsafe { core::slice::from_raw_parts(self.big.add(offs[k]), (r.w * r.h) as usize) };
+            self.panel.push(r.x, r.y, r.w, r.h, px).expect("push");
+            st.rows += r.h;
+            st.bytes += (r.w * r.h * 2) as usize;
+            st.push += now_us() - now;
+        }
+        self.panel.wait_idle();
+        st.w_end = now_us() - t_start;
+        self.edge_prev = Some((p, len));
+        st
+    }
+
+    /// The morph in pieces of the pane area (`demo::PANES_AREA`): row bands with the rows around the
+    /// two pane edges first, last or in order, or column strips left to right / right to left. Render
+    /// of piece n+1 overlaps the wire time of piece n.
+    fn morph_frame(&mut self, list: &[Cmd], e: &demo::EMode, s: u32) -> FrameStat {
+        let t_start = now_us();
+        let mut st = FrameStat { w_start: -1, ..Default::default() };
+        let area = demo::PANES_AREA;
+        let bands = |y0: i32, y1: i32| -> Vec<Rect> {
+            let mut v = Vec::new();
+            let mut y = y0;
+            while y < y1 {
+                let h = MAX_BAND.min(y1 - y);
+                v.push(Rect::new(0, y, 480, h));
+                y += h;
+            }
+            v
+        };
+        let mut pieces: Vec<Rect> = Vec::new();
+        match e.order {
+            demo::Order::Rows | demo::Order::RowsUp => {
+                let (zlo, zhi) = demo::morph_zone(self.prev_s.unwrap_or(s), s);
+                let (zlo, zhi) = (zlo.max(area.y), zhi.min(area.y + area.h));
+                let (zone, above, below) = (bands(zlo, zhi), bands(area.y, zlo), bands(zhi, area.y + area.h));
+                match e.zone {
+                    1 => [zone, above, below].concat(),
+                    2 => [above, below, zone].concat(),
+                    _ => [above, zone, below].concat(),
+                }
+                .into_iter()
+                .for_each(|r| pieces.push(r));
+            }
+            demo::Order::ColsLtr | demo::Order::ColsRtl => {
+                // Wide strips: a glyph is rendered once per strip it touches, so narrow strips cost
+                // more render time than the C6 has (32 px: 55 ms a frame, measured).
+                let mut x = 0;
+                while x < 480 {
+                    pieces.push(Rect::new(x, area.y, MORPH_STRIP, area.h));
+                    x += MORPH_STRIP;
+                }
+                if e.order == demo::Order::ColsRtl {
+                    pieces.reverse();
+                }
+            }
+        }
+        // Two buffers of 57,600 px (a 96 x 424 strip is 40,700 px) in the band memory.
+        let halves = [self.big, unsafe { self.big.add(57_600) }];
+        for r in pieces {
+            let n = (r.w * r.h) as usize;
+            let px = unsafe { core::slice::from_raw_parts_mut(halves[self.flip], n) };
+            self.flip ^= 1;
+            let t0 = now_us();
+            let mut band = Band { area: r, px };
+            band.clear(BG);
+            band.draw(list);
+            st.render += now_us() - t0;
+            let now = now_us();
+            if st.w_start < 0 {
+                st.w_start = now - t_start;
+            }
+            self.panel.push(r.x, r.y, r.w, r.h, band.px).expect("push");
+            st.rows += r.h;
+            st.bytes += n * 2;
+            st.push += now_us() - now;
+        }
+        self.panel.wait_idle();
+        st.w_end = now_us() - t_start;
+        self.prev_s = Some(s);
+        st
+    }
+
+    /// Geometry test: the pane area changes to one flat colour as a wipe in `order` that takes
+    /// `demo::WIPE_US` from the first piece to the last (row bands of 20 rows, column strips of 16).
+    fn wipe(&mut self, order: demo::Order, white: bool) -> FrameStat {
+        let t_start = now_us();
+        let mut st = FrameStat { w_start: -1, ..Default::default() };
+        let color = if white { demo::INK } else { BG };
+        let area = demo::PANES_AREA;
+        let buf = unsafe { core::slice::from_raw_parts_mut(self.bufs[0], 480 * 20) };
+        buf.fill(color.to_be());
+        let mut pieces: Vec<Rect> = Vec::new();
+        let cols = matches!(order, demo::Order::ColsLtr | demo::Order::ColsRtl);
+        if cols {
+            for i in 0..30 {
+                pieces.push(Rect::new(i * 16, area.y, 16, area.h));
+            }
+        } else {
+            let mut y = area.y;
+            while y < area.y + area.h {
+                let h = 20.min(area.y + area.h - y);
+                pieces.push(Rect::new(0, y, 480, h));
+                y += h;
+            }
+        }
+        if matches!(order, demo::Order::ColsRtl | demo::Order::RowsUp) {
+            pieces.reverse();
+        }
+        st.render = now_us() - t_start;
+        let extent = if cols { 480 } else { area.h } as i64;
+        let t_w0 = now_us();
+        let mut acc = 0i64;
+        for r in &pieces {
+            let off = acc;
+            acc += if cols { r.w } else { r.h } as i64;
+            let due = t_w0 + demo::WIPE_US * off / extent;
+            while now_us() < due {
+                core::hint::spin_loop();
+            }
+            let now = now_us();
+            if st.w_start < 0 {
+                st.w_start = now - t_start;
+            }
+            let px = unsafe { core::slice::from_raw_parts(self.bufs[0], (r.w * r.h) as usize) };
+            self.panel.push(r.x, r.y, r.w, r.h, px).expect("push");
+            st.rows += r.h;
+            st.bytes += (r.w * r.h * 2) as usize;
+        }
+        self.panel.wait_idle();
+        st.w_end = now_us() - t_start;
+        st
+    }
+
     fn avg(&mut self, list: &[Cmd], area: Rect, band_h: i32, pipelined: bool, runs: i64) -> Timing {
         let mut s = Timing::default();
         for _ in 0..runs {
@@ -354,6 +574,35 @@ impl Renderer {
             s.total += t.total;
         }
         Timing { render: s.render / runs, xfer: s.xfer / runs, total: s.total / runs }
+    }
+}
+
+/// Fills a piece of the edge zone: each row (up-down edges) or each column (left-right edge) gets
+/// the colour for its coverage, which is a hard edge at `p` or a ramp of `len` (1/256 px).
+fn fill_edge(px: &mut [u16], r: Rect, vert: bool, p: i32, len: i32, fg: u16) {
+    let bg_be = BG.to_be();
+    let mix = |cov: u32| -> u16 {
+        if cov >= 256 {
+            fg.to_be()
+        } else if cov == 0 {
+            bg_be
+        } else {
+            render::blend(bg_be, fg, cov)
+        }
+    };
+    let w = r.w as usize;
+    if vert {
+        let (first, rest) = px.split_at_mut(w);
+        for (i, v) in first.iter_mut().enumerate() {
+            *v = mix(demo::coverage(r.x + i as i32, p, len));
+        }
+        for row in rest.chunks_mut(w) {
+            row.copy_from_slice(first);
+        }
+    } else {
+        for (j, row) in px.chunks_mut(w).enumerate() {
+            row.fill(mix(demo::coverage(r.y + j as i32, p, len)));
+        }
     }
 }
 
@@ -495,7 +744,7 @@ fn main() -> anyhow::Result<()> {
     let mut pmic = pmic::Pmic::new(i2c::I2cDriver::new(p.i2c0, p.pins.gpio8, p.pins.gpio7, &i2c_cfg)?);
     pmic.init()?;
 
-    let max_bytes = (W * MAX_BAND * 2) as usize;
+    let max_bytes = (W * 120 * 2) as usize; // the edge writer sends up to 120 rows in one push
     let mut panel = Panel::new(PCLK_HZ, max_bytes)?;
     pmic.panel_power_cycle()?;
     // Read-back check: the power-mode register should go from "sleep in" (0x08) after the power
@@ -534,7 +783,7 @@ fn main() -> anyhow::Result<()> {
     assert!(!big.is_null(), "band memory");
     let bufs = [big, unsafe { big.add(3 * SLOT_PX) }];
     log_heap("after_band_buffers");
-    let mut r = Renderer { panel, bufs, flip: 0, big, hashes: vec![0u32; 480 * NC], hash_valid: false, prof: Vec::new(), push_avg_us: 150 };
+    let mut r = Renderer { panel, bufs, flip: 0, big, hashes: vec![0u32; 480 * NC], hash_valid: false, prof: Vec::new(), push_avg_us: 150, edge_prev: None, prev_s: None };
 
     // Buttons: every press is logged from the start; KEY presses reach the render loop below
     // through the same channel as the WebSocket events.
@@ -793,6 +1042,8 @@ fn main() -> anyhow::Result<()> {
                                     r.panel.wake_end()
                                 });
                                 screen_on = true;
+                                r.edge_prev = None;
+                                r.prev_s = None;
                                 last_view = Some(v);
                                 next_frame = now_us();
                                 match res {
@@ -848,7 +1099,8 @@ fn main() -> anyhow::Result<()> {
             _ => {}
         }
         let mut el_ms = (frozen_since.unwrap_or(t0) - part_t0) / 1000;
-        let over = if tear_bench && part < demo::N_TEAR { tstats.n() >= 1050 } else { el_ms >= demo::PARTS[part].ms };
+        let is_geo = matches!(demo::PARTS[part].kind, demo::Kind::Geo(_));
+        let over = if tear_bench && part < demo::N_TEAR && !is_geo { tstats.n() >= 1050 } else { el_ms >= demo::PARTS[part].ms };
         if !frozen && !held && over {
             end_part(part, &mut mstats, &mut tstats);
             if tear_bench && part + 1 == demo::N_TEAR {
@@ -878,9 +1130,25 @@ fn main() -> anyhow::Result<()> {
             }
             let mut fst = FrameStat::default();
             if tear {
-                let full = dirty_full || (pm.dirty && !r.hash_valid);
-                fst = r.frame(&list, if full { FULL } else { demo::PANES_AREA }, &pm, v.pace_us, full);
+                let pp = &demo::PARTS[part];
+                let full = dirty_full || (pm.dirty && !r.hash_valid) || (pp.e.is_some() && r.edge_prev.is_none() && r.prev_s.is_none());
+                match (pp.kind, pp.e) {
+                    (demo::Kind::Tear(demo::Content::Morph), Some(e)) if !full => fst = r.morph_frame(&list, &e, v.s),
+                    (demo::Kind::Tear(c), Some(e)) if !full => fst = r.edge_frame(c, &e, v.s, demo::frame_us(pp)),
+                    (demo::Kind::Geo(demo::Geo::Wipe(o)), _) if !full => fst = r.wipe(o, v.s == 0),
+                    _ => {
+                        fst = r.frame(&list, if full { FULL } else { demo::PANES_AREA }, &pm, v.pace_us, full);
+                        // What is on the panel now: the plain picture of this view.
+                        r.edge_prev = match pp.kind {
+                            demo::Kind::Tear(c) if c != demo::Content::Morph => Some((demo::edge_pos256(c, v.s) & !0xFF, 0)),
+                            _ => None,
+                        };
+                        r.prev_s = Some(v.s);
+                    }
+                }
             } else {
+                r.edge_prev = None;
+                r.prev_s = None;
                 r.hash_valid = false;
                 let area = if dirty_full { FULL } else { demo::PANES_AREA };
                 r.region(&list, area, MAX_BAND, true);
@@ -1035,9 +1303,8 @@ impl TearStats {
         let late = self.iv.iter().filter(|&&x| x as i64 > period_us + 5000).count();
         let avg = |v: &Vec<i32>| v.iter().map(|&x| x as i64).sum::<i64>() / v.len() as i64;
         let mut span: Vec<i32> = self.w_end.iter().zip(&self.w_start).map(|(e, s)| e - s).collect();
-        span.sort_unstable();
         log::info!(
-            "NUM|tear|{tag}|frames={}|iv_us={}|late5_pct={:.2}|busy_us={}|render_us={}|hash_us={}|push_us={}|wstart_us={}|wend_us={}|span_us_p50={}|rows_avg={}|kb_avg={}|late_bands={}|max_late_us={}",
+            "NUM|tear|{tag}|frames={}|iv_us={}|late5_pct={:.2}|busy_us={}|render_us={}|hash_us={}|push_us={}|wstart_us={}|wend_us={}|span_us={}|rows_avg={}|kb_avg={}|late_bands={}|max_late_us={}",
             self.n(),
             pcts(&mut self.iv),
             100.0 * late as f64 / self.n() as f64,
@@ -1047,7 +1314,7 @@ impl TearStats {
             pcts(&mut self.push),
             pcts(&mut self.w_start),
             pcts(&mut self.w_end),
-            span[(span.len() - 1) / 2],
+            pcts(&mut span),
             avg(&self.rows),
             avg(&self.kb),
             self.late_bands,
@@ -1065,9 +1332,10 @@ fn end_part(part: usize, mstats: &mut MorphStats, tstats: &mut TearStats) {
             demo::Kind::Tear(demo::Content::VEdge) => "vedge",
             demo::Kind::Tear(demo::Content::EdgeWhite) => "edge-white",
             demo::Kind::Tear(demo::Content::EdgeOrange) => "edge-orange",
+            demo::Kind::Geo(_) => "geo",
             _ => "morph",
         };
-        tstats.summary(&format!("{c}|{}", p.name.split_whitespace().next().unwrap_or("?")), demo::frame_us(p));
+        tstats.summary(&format!("{c}|{}", p.tag), demo::frame_us(p));
     } else {
         mstats.flush(demo::PARTS[part].name);
     }

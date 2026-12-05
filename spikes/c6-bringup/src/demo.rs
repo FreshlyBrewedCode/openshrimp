@@ -257,10 +257,51 @@ pub enum Content {
     Morph,
 }
 
+/// The order a frame's pieces go to the panel (spike #22, follow-up 2).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    /// Row bands, top to bottom.
+    Rows,
+    /// Narrow full-height (or zone-high) column strips, left to right.
+    ColsLtr,
+    /// The same, right to left.
+    ColsRtl,
+    /// Row bands, bottom to top.
+    RowsUp,
+}
+
+/// How the edge writer (not the old `frame`) sends a frame. Edge contents: only the zone around the
+/// edge's old and new place is rewritten, as pieces in `order`. Morph: the whole pane area, as pieces.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct EMode {
+    pub order: Order,
+    /// Ramp length (edge contents) in half steps of the edge's displacement per frame:
+    /// 0 = hard edge, 2 = one step, 4 = two steps, 8 = four steps.
+    pub ramp_x2: u32,
+    /// Frames per second (30 or 60).
+    pub fps: u32,
+    /// Pieces are handed over at the speed of a scan of 480 px in this long (0 = as fast as possible).
+    pub pace_us: u32,
+    /// Morph: the rows around the two pane edges go 1 = first, 2 = last, 0 = in order with the rest.
+    pub zone: u8,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Geo {
+    /// A full-width wipe from black to warm white and back, written in this order over 40 ms.
+    Wipe(Order),
+    /// Static full white (to film the panel's own emission pattern).
+    White,
+    /// Static mid grey.
+    Grey,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     /// The tearing group.
     Tear(Content),
+    /// The scan geometry tests.
+    Geo(Geo),
     /// Fast (700 ms) round trips, twice.
     Fast(Filter),
     /// Slow (4 s) round trip.
@@ -270,61 +311,124 @@ pub enum Kind {
 
 pub struct Part {
     pub name: &'static str,
+    /// Short unique tag for the log (T0, E1, E2r, ...).
+    pub tag: &'static str,
     pub kind: Kind,
     pub ms: i64,
     pub mode: Mode,
     /// Tearing parts: what is drawn (caption line 2). Log tag = the name's first word.
     pub sub: &'static str,
+    /// Some = drawn by the edge writer.
+    pub e: Option<EMode>,
 }
 
 /// Frame period of a part in µs: 30 fps, except the paced morph, which the C6 can only render and
-/// spread in time at 20 fps (exactly three panel refreshes).
+/// spread in time at 20 fps (exactly three panel refreshes), and the 60 fps edge modes.
 pub fn frame_us(part: &Part) -> i64 {
+    if let Some(e) = part.e {
+        return if e.fps == 60 { 16_667 } else { 33_333 };
+    }
     if matches!(part.kind, Kind::Tear(Content::Morph)) && part.mode.pace_us > 0 { 50_000 } else { 33_333 }
 }
 
-/// The first N_TEAR parts are the tearing group; the original ten parts follow.
-pub const N_TEAR: usize = 28;
+/// The length of one wipe in µs (the geometry tests).
+pub const WIPE_US: i64 = 40_000;
 
-pub static PARTS: [Part; 38] = [
-    Part { name: "T0 plain, 40 MHz (as today)", kind: Kind::Tear(Content::VEdge), ms: 6000, mode: PLAIN, sub: "white edge left-right" },
-    Part { name: "T0r plain, written bottom to top", kind: Kind::Tear(Content::VEdge), ms: 6000, mode: Mode { up: true, ..PLAIN }, sub: "white edge left-right" },
-    Part { name: "T2 changed parts only, 40 MHz", kind: Kind::Tear(Content::VEdge), ms: 6000, mode: Mode { dirty: true, ..PLAIN }, sub: "white edge left-right" },
-    Part { name: "T3 80 MHz, whole frame", kind: Kind::Tear(Content::VEdge), ms: 6000, mode: Mode { mhz: 80, ..PLAIN }, sub: "white edge left-right" },
-    Part { name: "T4 80 MHz, changed parts only", kind: Kind::Tear(Content::VEdge), ms: 6000, mode: Mode { mhz: 80, dirty: true, ..PLAIN }, sub: "white edge left-right" },
-    Part { name: "T5 80 MHz, paced to 15.8 ms", kind: Kind::Tear(Content::VEdge), ms: 6000, mode: Mode { mhz: 80, pace_us: 15800, ..PLAIN }, sub: "white edge left-right" },
-    Part { name: "T6 paced sweep", kind: Kind::Tear(Content::VEdge), ms: 17000, mode: Mode { mhz: 80, pace_us: 16000, sweep: true, ..PLAIN }, sub: "white edge left-right" },
-    Part { name: "T0 plain, 40 MHz (as today)", kind: Kind::Tear(Content::EdgeWhite), ms: 6000, mode: PLAIN, sub: "white edge up-down" },
-    Part { name: "T0r plain, written bottom to top", kind: Kind::Tear(Content::EdgeWhite), ms: 6000, mode: Mode { up: true, ..PLAIN }, sub: "white edge up-down" },
-    Part { name: "T2 changed parts only, 40 MHz", kind: Kind::Tear(Content::EdgeWhite), ms: 6000, mode: Mode { dirty: true, ..PLAIN }, sub: "white edge up-down" },
-    Part { name: "T3 80 MHz, whole frame", kind: Kind::Tear(Content::EdgeWhite), ms: 6000, mode: Mode { mhz: 80, ..PLAIN }, sub: "white edge up-down" },
-    Part { name: "T4 80 MHz, changed parts only", kind: Kind::Tear(Content::EdgeWhite), ms: 6000, mode: Mode { mhz: 80, dirty: true, ..PLAIN }, sub: "white edge up-down" },
-    Part { name: "T5 80 MHz, paced to 15.8 ms", kind: Kind::Tear(Content::EdgeWhite), ms: 6000, mode: Mode { mhz: 80, pace_us: 15800, ..PLAIN }, sub: "white edge up-down" },
-    Part { name: "T6 paced sweep", kind: Kind::Tear(Content::EdgeWhite), ms: 17000, mode: Mode { mhz: 80, pace_us: 16000, sweep: true, ..PLAIN }, sub: "white edge up-down" },
-    Part { name: "T0 plain, 40 MHz (as today)", kind: Kind::Tear(Content::EdgeOrange), ms: 6000, mode: PLAIN, sub: "orange edge up-down" },
-    Part { name: "T0r plain, written bottom to top", kind: Kind::Tear(Content::EdgeOrange), ms: 6000, mode: Mode { up: true, ..PLAIN }, sub: "orange edge up-down" },
-    Part { name: "T2 changed parts only, 40 MHz", kind: Kind::Tear(Content::EdgeOrange), ms: 6000, mode: Mode { dirty: true, ..PLAIN }, sub: "orange edge up-down" },
-    Part { name: "T3 80 MHz, whole frame", kind: Kind::Tear(Content::EdgeOrange), ms: 6000, mode: Mode { mhz: 80, ..PLAIN }, sub: "orange edge up-down" },
-    Part { name: "T4 80 MHz, changed parts only", kind: Kind::Tear(Content::EdgeOrange), ms: 6000, mode: Mode { mhz: 80, dirty: true, ..PLAIN }, sub: "orange edge up-down" },
-    Part { name: "T5 80 MHz, paced to 15.8 ms", kind: Kind::Tear(Content::EdgeOrange), ms: 6000, mode: Mode { mhz: 80, pace_us: 15800, ..PLAIN }, sub: "orange edge up-down" },
-    Part { name: "T6 paced sweep", kind: Kind::Tear(Content::EdgeOrange), ms: 17000, mode: Mode { mhz: 80, pace_us: 16000, sweep: true, ..PLAIN }, sub: "orange edge up-down" },
-    Part { name: "T0 plain, 40 MHz (as today)", kind: Kind::Tear(Content::Morph), ms: 6000, mode: PLAIN, sub: "the real morph (A3)" },
-    Part { name: "T0r plain, written bottom to top", kind: Kind::Tear(Content::Morph), ms: 6000, mode: Mode { up: true, ..PLAIN }, sub: "the real morph (A3)" },
-    Part { name: "T2 changed parts only, 40 MHz", kind: Kind::Tear(Content::Morph), ms: 6000, mode: Mode { dirty: true, ..PLAIN }, sub: "the real morph (A3)" },
-    Part { name: "T3 80 MHz, whole frame", kind: Kind::Tear(Content::Morph), ms: 6000, mode: Mode { mhz: 80, ..PLAIN }, sub: "the real morph (A3)" },
-    Part { name: "T4 80 MHz, changed parts only", kind: Kind::Tear(Content::Morph), ms: 6000, mode: Mode { mhz: 80, dirty: true, ..PLAIN }, sub: "the real morph (A3)" },
-    Part { name: "T5 80 MHz, paced to 15.8 ms", kind: Kind::Tear(Content::Morph), ms: 6000, mode: Mode { mhz: 80, pace_us: 15800, ..PLAIN }, sub: "real morph (A3), 20 fps" },
-    Part { name: "T6 paced sweep", kind: Kind::Tear(Content::Morph), ms: 17000, mode: Mode { mhz: 80, pace_us: 16000, sweep: true, ..PLAIN }, sub: "real morph (A3), 20 fps" },
-    Part { name: "A1 snap (content jumps once)", kind: Kind::Fast(Filter::Snap), ms: 6000, mode: PLAIN, sub: "" },
-    Part { name: "A2 morph: NN from larger", kind: Kind::Fast(Filter::NnLarger), ms: 6000, mode: PLAIN, sub: "" },
-    Part { name: "A3 morph: bilinear, larger", kind: Kind::Fast(Filter::BilinLarger), ms: 6000, mode: PLAIN, sub: "" },
-    Part { name: "A4 morph: bilinear, nearest", kind: Kind::Fast(Filter::BilinNearest), ms: 6000, mode: PLAIN, sub: "" },
-    Part { name: "A5 morph: blend of 2 sizes", kind: Kind::Fast(Filter::Blend), ms: 6000, mode: PLAIN, sub: "" },
-    Part { name: "B1 slow 4 s: bilinear, larger", kind: Kind::Slow(Filter::BilinLarger), ms: 11000, mode: PLAIN, sub: "" },
-    Part { name: "B2 slow 4 s: bilinear, nearest", kind: Kind::Slow(Filter::BilinNearest), ms: 11000, mode: PLAIN, sub: "" },
-    Part { name: "B3 slow 4 s: blend of 2 sizes", kind: Kind::Slow(Filter::Blend), ms: 11000, mode: PLAIN, sub: "" },
-    Part { name: "B4 slow 4 s: NN from larger", kind: Kind::Slow(Filter::NnLarger), ms: 11000, mode: PLAIN, sub: "" },
-    Part { name: "C still: 72 px vs baked 56/88", kind: Kind::Still, ms: 8000, mode: PLAIN, sub: "" },
+/// The first N_TEAR parts are the edge group and the geometry tests; the original ten parts follow.
+pub const N_TEAR: usize = 34;
+/// The geometry tests are the last six of them.
+pub const N_EDGE: usize = 28;
+
+const M40: Mode = PLAIN;
+const M80: Mode = Mode { mhz: 80, ..PLAIN };
+const T5: Mode = Mode { mhz: 80, pace_us: 15800, ..PLAIN };
+const SCAN_US: u32 = 16_700;
+
+const fn em(order: Order, ramp_x2: u32, fps: u32, pace_us: u32, zone: u8) -> Option<EMode> {
+    Some(EMode { order, ramp_x2, fps, pace_us, zone })
+}
+const E1: Option<EMode> = em(Order::Rows, 0, 30, 0, 0);
+const E2: Option<EMode> = em(Order::ColsLtr, 0, 30, SCAN_US, 0);
+const E2R: Option<EMode> = em(Order::ColsRtl, 0, 30, SCAN_US, 0);
+const E3A: Option<EMode> = em(Order::Rows, 2, 30, 0, 0);
+const E3B: Option<EMode> = em(Order::Rows, 4, 30, 0, 0);
+const E3C: Option<EMode> = em(Order::Rows, 8, 30, 0, 0);
+const E4: Option<EMode> = em(Order::Rows, 0, 60, 0, 0);
+const E34: Option<EMode> = em(Order::Rows, 4, 60, 0, 0);
+// The morph: it cannot keep up with a scan, so its column strips are not paced.
+const M1F: Option<EMode> = em(Order::Rows, 0, 30, 0, 1);
+const M1L: Option<EMode> = em(Order::Rows, 0, 30, 0, 2);
+const M2: Option<EMode> = em(Order::ColsLtr, 0, 30, 0, 0);
+const M2R: Option<EMode> = em(Order::ColsRtl, 0, 30, 0, 0);
+
+macro_rules! tp {
+    ($name:expr, $tag:expr, $c:expr, $mode:expr, $sub:expr, $e:expr) => {
+        Part { name: $name, tag: $tag, kind: Kind::Tear($c), ms: 6000, mode: $mode, sub: $sub, e: $e }
+    };
+}
+macro_rules! gp {
+    ($name:expr, $tag:expr, $g:expr, $sub:expr) => {
+        Part { name: $name, tag: $tag, kind: Kind::Geo($g), ms: 8000, mode: M40, sub: $sub, e: None }
+    };
+}
+macro_rules! op {
+    ($name:expr, $kind:expr, $ms:expr) => {
+        Part { name: $name, tag: "", kind: $kind, ms: $ms, mode: PLAIN, sub: "", e: None }
+    };
+}
+
+use Content::{EdgeOrange as CO, EdgeWhite as CW, Morph as CM, VEdge as CV};
+
+pub static PARTS: [Part; 44] = [
+    // ---- the edge group: white edge moving up and down (the same set of modes on four contents)
+    tp!("T0 as today: whole frame, 40 MHz", "T0", CW, M40, "white edge up-down", None),
+    tp!("T5 rows paced to the scan, 80 MHz", "T5", CW, T5, "white edge up-down", None),
+    tp!("E1 burst: changed rows in one go", "E1", CW, M40, "white edge up-down", E1),
+    tp!("E1 burst, 80 MHz (over spec)", "E1h", CW, M80, "white edge up-down", E1),
+    tp!("E2 columns left to right, paced", "E2", CW, M40, "white edge up-down", E2),
+    tp!("E2 columns right to left, paced", "E2r", CW, M40, "white edge up-down", E2R),
+    tp!("E3 soft edge: ramp = 1 step", "E3a", CW, M40, "white edge up-down", E3A),
+    tp!("E3 soft edge: ramp = 2 steps", "E3b", CW, M40, "white edge up-down", E3B),
+    tp!("E3 soft edge: ramp = 4 steps", "E3c", CW, M40, "white edge up-down", E3C),
+    tp!("E4 burst at 60 fps (half steps)", "E4", CW, M40, "white edge up-down", E4),
+    tp!("E3+E4 60 fps, ramp = 2 steps", "E34", CW, M40, "white edge up-down", E34),
+    // ---- orange edge
+    tp!("T0 as today: whole frame, 40 MHz", "T0", CO, M40, "orange edge up-down", None),
+    tp!("E1 burst: changed rows in one go", "E1", CO, M40, "orange edge up-down", E1),
+    tp!("E2 columns left to right, paced", "E2", CO, M40, "orange edge up-down", E2),
+    tp!("E2 columns right to left, paced", "E2r", CO, M40, "orange edge up-down", E2R),
+    tp!("E3 soft edge: ramp = 2 steps", "E3b", CO, M40, "orange edge up-down", E3B),
+    tp!("E4 burst at 60 fps (half steps)", "E4", CO, M40, "orange edge up-down", E4),
+    // ---- white edge moving left and right
+    tp!("T0 as today: whole frame, 40 MHz", "T0", CV, M40, "white edge left-right", None),
+    tp!("E1 burst: changed columns in one go", "E1", CV, M40, "white edge left-right", E1),
+    tp!("E2 columns left to right, paced", "E2", CV, M40, "white edge left-right", E2),
+    tp!("E2 columns right to left, paced", "E2r", CV, M40, "white edge left-right", E2R),
+    tp!("E3 soft edge: ramp = 2 steps", "E3b", CV, M40, "white edge left-right", E3B),
+    // ---- the real morph
+    tp!("T0 as today: whole frame, 40 MHz", "T0", CM, M40, "the real morph (A3)", None),
+    tp!("T5 rows paced to the scan, 80 MHz", "T5", CM, T5, "real morph (A3), 20 fps", None),
+    tp!("E1 edge rows first, then the rest", "E1f", CM, M40, "the real morph (A3)", M1F),
+    tp!("E1 edge rows last, after the rest", "E1l", CM, M40, "the real morph (A3)", M1L),
+    tp!("E2 columns left to right", "E2", CM, M40, "the real morph (A3)", M2),
+    tp!("E2 columns right to left", "E2r", CM, M40, "the real morph (A3)", M2R),
+    // ---- scan geometry: look at the boundary of each wipe (film it in slow motion)
+    gp!("G1 wipe top to bottom, 40 ms", "G1", Geo::Wipe(Order::Rows), "level or tilted? (see README)"),
+    gp!("G2 wipe bottom to top, 40 ms", "G2", Geo::Wipe(Order::RowsUp), "level or tilted? (see README)"),
+    gp!("G3 wipe left to right, 40 ms", "G3", Geo::Wipe(Order::ColsLtr), "upright or tilted? (see README)"),
+    gp!("G4 wipe right to left, 40 ms", "G4", Geo::Wipe(Order::ColsRtl), "upright or tilted? (see README)"),
+    gp!("G5 static white (film 240 fps)", "G5", Geo::White, "emission bands: which way?"),
+    gp!("G6 static grey (film 240 fps)", "G6", Geo::Grey, "emission bands: which way?"),
+    op!("A1 snap (content jumps once)", Kind::Fast(Filter::Snap), 6000),
+    op!("A2 morph: NN from larger", Kind::Fast(Filter::NnLarger), 6000),
+    op!("A3 morph: bilinear, larger", Kind::Fast(Filter::BilinLarger), 6000),
+    op!("A4 morph: bilinear, nearest", Kind::Fast(Filter::BilinNearest), 6000),
+    op!("A5 morph: blend of 2 sizes", Kind::Fast(Filter::Blend), 6000),
+    op!("B1 slow 4 s: bilinear, larger", Kind::Slow(Filter::BilinLarger), 11000),
+    op!("B2 slow 4 s: bilinear, nearest", Kind::Slow(Filter::BilinNearest), 11000),
+    op!("B3 slow 4 s: blend of 2 sizes", Kind::Slow(Filter::Blend), 11000),
+    op!("B4 slow 4 s: NN from larger", Kind::Slow(Filter::NnLarger), 11000),
+    op!("C still: 72 px vs baked 56/88", Kind::Still, 8000),
 ];
 
 /// What is on screen `t_ms` into a part. `s` is the eased split position (0..=65536), `moving`
@@ -369,6 +473,15 @@ pub fn view(part: &Part, t_ms: i64) -> View {
             let pace_us = if part.mode.sweep { 14000 + (6000 * tri(t_ms, 16000) as u64 / 65536) as u32 } else { part.mode.pace_us };
             View { filter: Filter::BilinLarger, s, moving: true, pace_us }
         }
+        Kind::Geo(g) => {
+            // Wipes: warm white for 800 ms, black for 800 ms (1.25 changes a second, well under the
+            // 3 Hz flash limit); the static parts never change.
+            let s = match g {
+                Geo::Wipe(_) => if t_ms % 1600 < 800 { 0 } else { 65536 },
+                _ => 0,
+            };
+            View { filter: Filter::Snap, s, moving: matches!(g, Geo::Wipe(_)), pace_us: WIPE_US as u32 }
+        }
         Kind::Still => View { filter: Filter::Snap, s: 0, moving: false, pace_us: 0 },
         Kind::Fast(f) => {
             let t = t_ms % 3000;
@@ -392,6 +505,53 @@ pub fn view(part: &Part, t_ms: i64) -> View {
             View { filter: f, s, moving, pace_us: 0 }
         }
     }
+}
+
+
+// ---- edges for the edge writer ------------------------------------------------------------------
+
+/// The edge's place in 1/256 px (rows for the up-down edges, columns for the left-right one), the
+/// same place `screen` draws it at when rounded down.
+pub fn edge_pos256(c: Content, s: u32) -> i32 {
+    match c {
+        Content::VEdge => (40 << 8) + ((400i64 * 256 * s as i64) >> 16) as i32,
+        _ => ((TOP + 40) << 8) + (((480 - TOP - 80) as i64 * 256 * s as i64) >> 16) as i32,
+    }
+}
+
+/// How far the edge moves in one frame of `period_us`, in 1/256 px (the sweep takes 667 ms one way).
+pub fn disp256(c: Content, period_us: i64) -> i32 {
+    let span = match c {
+        Content::VEdge => 400i64,
+        _ => (480 - TOP - 80) as i64,
+    };
+    (span * 256 * period_us / 667_000) as i32
+}
+
+/// How much of pixel `i` (centre at i + 0.5) is warm white / orange, 0..=256, when everything before
+/// the edge is the colour: a hard edge at `p` or, with `len` > 0, a linear ramp of that length
+/// centred on `p` (all in 1/256 px).
+pub fn coverage(i: i32, p: i32, len: i32) -> u32 {
+    let centre = (i << 8) + 128;
+    if len <= 0 {
+        return if centre < p { 256 } else { 0 };
+    }
+    let (lo, hi) = (p - len / 2, p + len / 2);
+    if centre <= lo {
+        256
+    } else if centre >= hi {
+        0
+    } else {
+        (((hi - centre) as i64 * 256) / len as i64) as u32
+    }
+}
+
+/// The rows around the two pane edges of the morph at positions `s0` and `s1`: (first, one past
+/// the last), including the gap between the panes and a little margin for the rounded corners.
+pub fn morph_zone(s0: u32, s1: u32) -> (i32, i32) {
+    let h = |s: u32| 208 + ((104 * s as i32) >> 16);
+    let (a, b) = (h(s0).min(h(s1)), h(s0).max(h(s1)));
+    ((TOP + a - 2) & !1, (TOP + b + GAP + 2 + 1) & !1)
 }
 
 /// Still comparison: the same word at 72 px by each filter, next to the baked 56 and 88.
@@ -427,7 +587,7 @@ fn compare(cmds: &mut Vec<Cmd>) {
 
 pub fn caption(cmds: &mut Vec<Cmd>, idx: usize, paused: bool, pace_us: u32) {
     cmds.push(Cmd::RoundRect { rect: Rect::new(0, 0, 480, TOP), r: 0, color: BG });
-    if let Kind::Tear(_) = PARTS[idx].kind {
+    if matches!(PARTS[idx].kind, Kind::Tear(_) | Kind::Geo(_)) {
         let p = &PARTS[idx];
         let name = if p.mode.sweep { format!("T6 paced: {}.{} ms", pace_us / 1000, (pace_us % 1000) / 100) } else { p.name.to_string() };
         cmds.push(Cmd::Text { x: 12, y: 26, font: &font::MEDIUM_24, color: INK, text: Str::new(&name) });
@@ -456,6 +616,16 @@ pub fn screen(idx: usize, v: &View, paused: bool, extra: &str) -> Vec<Cmd> {
     caption(&mut cmds, idx, paused, v.pace_us);
     match PARTS[idx].kind {
         Kind::Still => compare(&mut cmds),
+        Kind::Geo(g) => {
+            let color = match g {
+                Geo::Grey => rgb(0x808080),
+                _ => INK,
+            };
+            // Wipes: s = 0 is the warm-white state, s = 65536 the black one.
+            if !matches!(g, Geo::Wipe(_)) || v.s == 0 {
+                cmds.push(Cmd::RoundRect { rect: PANES_AREA, r: 0, color });
+            }
+        }
         Kind::Tear(Content::Morph) => split(&mut cmds, v.s, v.filter, extra),
         Kind::Tear(Content::VEdge) => {
             let x = 40 + ((400 * v.s as i32) >> 16);

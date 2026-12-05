@@ -1,4 +1,4 @@
-## Verdict: yes, the C6 can morph text: draw in-between sizes by bilinear scaling from the nearest larger baked size, snap at rest. The tearing the user saw is write-versus-scan timing: it cannot be synchronised away on this board (the panel's TE signal is not wired to a pin), partial writes hide it on some content, and a write paced to the scan speed may remove it (the user's eyes decide).
+## Verdict: yes, the C6 can morph text: draw in-between sizes by bilinear scaling from the nearest larger baked size, snap at rest. The tearing the user saw is write-versus-scan timing, and the video says the panel scans along our x axis (columns, probably right to left), not down the rows as first assumed: moving edges tear because every frame leaves one old/new boundary across them, one frame of motion high. It cannot be removed without the panel's TE signal (not wired to a pin); a one-burst write of only the changed rows makes it cheap (19 KB, 1.2 ms instead of 397 KB, 21 ms), a write that follows the scan, soft edges in motion and 60 fps for edge-only moves may make it small (the user's eyes decide).
 
 (Proposed final comment for #22, to be posted after the user has looked at the board. Code and raw numbers: [`spikes/c6-bringup/`](https://github.com/FreshlyBrewedCode/openshrimp/tree/spike/22-scaled-glyphs/spikes/c6-bringup) on `spike/22-scaled-glyphs`, never merges; demo, rerun recipe and limits in its README.)
 
@@ -71,72 +71,80 @@ This says nothing about how soft the result looks, only that bilinear removes th
 
 ## Tearing
 
-**What the user saw.** Visible tearing on moving high-contrast edges between the two panes, assumed to come from the C6's limited frame buffer.
+### What the user saw
 
-**Cause: write against scan timing, not the C6's RAM.** The panel (CO5300) has its own frame memory and scans it out by itself, 60 Hz typical (CO5300 datasheet and the module spec; this is the typical value, not a measurement: the panel cannot be read). We write a frame over the wire in 21 to 24 ms, top to bottom, and nothing ties the two together. Whenever the scan beam overtakes the write part-way through a refresh, that refresh shows new rows above the crossing and old rows below it. A bigger chip with a full frame buffer would tear the same way if its write were not synchronised. (RAM does matter indirectly: with 60-row bands, rendering and writing overlap, so the write front only moves as fast as the slower of the two; the real morph is render-bound at 22 ms.) A horizontal edge moving up and down hardly shows a tear (the crossing just puts the edge at an in-between height); a vertical edge moving sideways shows it as a kink, as do text and the shrimp.
+On the board, with the first set of modes (T0 to T6): tearing is visible in **every** mode, the modes differ only subtly, T5 (80 MHz, rows paced to the scan) was perhaps the most acceptable, and 30 against 20 fps made no noticeable difference. Tearing on text is largely unnoticeable; it stands out on **high-contrast straight edges**, above all the boundary between two panes while a split moves. In the better modes there is "one clear place where the edge has a diagonal cut, with about four more rows of pixels on the other side": the tear looks big, the two sides differ by a lot. In the realistic UI example it is visible but probably fine in day-to-day use. Soldering a wire to the panel's TE test point is off for now.
 
-**Can it be synchronised to the panel? Not on this board as it is.**
+### Where the panel scans: probably along our x axis, right to left (finding; how sure)
 
-- The panel has a tearing-effect (TE) output (module pin 21; our init already enables it, 0x35), but on the board it goes to the display connector pin 3 and from there **only to a test point (TP20), not to any ESP32-C6 pin**. Source: the Waveshare schematic, sheet 1. The S3 board's schematic is the same (LCD_TE ends at a test point).
-- Reading the scan line (command 0x45) over the bus would also give the phase. It does not work: 203 reads (datasheet framing, 0 to 16 dummy clocks, 2 and 5 MHz, six registers) all returned 0xFF, as in spike #9. Cause not found.
-- The panel's refresh rate cannot be lowered with documented commands (the datasheet describes only the user command page; timing is on vendor pages it does not document). Not touched.
-- So no TE period or jitter was measured, and the TE-synchronised modes (T1) were **not built**. Without any feedback there is no way to lock the write to the scan from the C6's side.
+I had assumed the panel reads its frame memory top to bottom, so a horizontal edge moving up and down "hardly tears". The user's report and a 30 fps phone video of the first round (the white edge moving up and down; 1,023 frames) say otherwise, and the video decides more than I expected:
 
-**What was tried.** One mode per row; the demo shows each on four contents (a white edge moving left and right, a white and an orange edge moving up and down at 20 px per frame, the real morph). All numbers: 1,050 frames per row, 40 MHz unless stated, release build; "busy" is render plus wire for one frame, "write" is from the first pixel push to the last byte on the wire, times after the start of the frame; pacing is the interval between frame starts (target 33.3 ms, 50 ms for the paced morph); "late" is more than 5 ms over target. "Scan crosses the write" is a **calculation** (60 Hz, beam reads the rows in 95 % of a refresh, constant-speed write front, start phase uniform): the share of start phases in which some refresh would show part old, part new rows.
+- In 543 of the 1,023 frames the moving horizontal edge is shown at **two heights in the same rows**: the left part of the edge at one height, the right part at another. The step is **17.7 rows** at the median, which is one frame of the edge's motion (17 rows at 30 fps). A scan that reads rows can make at most one or two rows of such a step (the row it crosses), never 17; a scan that reads columns makes exactly this.
+- The boundary between the two heights is on one side a sharp vertical line and on the other a **diagonal**. I measured the diagonals' slope on all frames: **0.73 rows per column** (quartiles 0.65 and 0.80; 228 diagonals). The calculation for a column scan: the write advances 50 µs per row (21.4 ms for 424 rows, measured), the scan one column per 34.7 µs (16.7 ms for 480, the datasheet's 60 Hz): 34.7 / 50 = **0.69 rows per column**. The measured slope matches the calculated one without any fitting.
+- The direction fits a scan that runs **right to left** in our x (right columns are seen first, left later): the diagonal's lean agrees with the in-band row order, and most diagonals (161 of 228) lean the same way.
+- The cut's position along x drifts smoothly from frame to frame (5 to 25 columns per frame): the panel's refresh and our 33.3 ms frame clock are close to, but not exactly, 2:1.
+- The video cannot say that this is the panel and not the camera's own readout. Evidence against the camera: the edge's slight tilt has the same sign whether the edge moves up or down, while a column-wise rolling shutter would flip it, and the scan of 16.7 ms across the width is exactly what the panel should do. I do not call it proven.
+- **Unexplained:** the sharp vertical side of each patch (I expected one gradual diagonal), and frames with two boundaries; the left/right pattern is not "new on the left" in every frame (65 against 61 cuts in the first round's T0r). The wipe test below is built to settle the geometry cleanly.
+- **MADCTL (0x36):** the datasheet defines only MY (row address increment), MX (column address increment) and RGB for it. Our init sends 0x30, whose bits 5 and 4 are "don't care" in the table, so the init has no hidden rotation, and nothing in the documents turns the physical scan. The panel module is simply mounted so that its fast scan axis is our x. (Not tested: MX / MY may reverse the scan; not tried, because the picture would have to be mirrored to match.)
 
-*Vertical white edge (the clearest tear):*
+**How sure:** I'd bet on "scan along columns, right to left, 60 Hz" (quantitative match of the slope and the step size, plus the user's observation that edges moving up and down tear hardest). Not proven. The **wipe test** (G1 to G4) separates it from the row-scan idea by eye and in a camera clip, and E2 against E2r (below) is a second test the user can do without any filming.
 
-| Mode | Busy p50 (render + wire) | Write span (starts to ends) | Rows / KB sent | Frame pacing p50 / p99 / max, late | Scan crosses the write |
-|---|---|---|---|---|---|
-| T0 plain (as today) | 22.1 ms (4.3 + 21) | 21.4 ms (0.6 to 22.0) | 424 / 397 | 33.0 / 34.0 / 68.0 ms, 0.19 % | 44 % |
-| T0r bottom to top | 22.0 ms | 21.8 ms | 424 / 397 | 33.0 / 35.0 / 68.0, 0.29 % | 100 % |
-| T2 changed parts only | 11.8 ms (4.3 + 6.7 to find the change) | 10.2 ms | 424 / 41 | 33.0 / 35.0 / 67.0, 0.29 % | 22 % |
-| T3 80 MHz | 11.9 ms | 11.2 ms (0.6 to 11.8) | 424 / 397 | 33.0 / 34.0 / 67.0, 0.29 % | 17 % |
-| T4 80 MHz, changed only | 11.6 ms | 10.0 ms | 424 / 41 | 33.0 / 34.0 / 67.0, 0.19 % | 24 % |
-| T5 80 MHz, paced 15.8 ms | 14.6 ms | 13.9 ms (0.7 to 14.6) | 424 / 397 | 33.0 / 34.0 / 44.3, 0.10 % | 1 % |
-| T6 paced, sweeping 14 to 20 ms | 15.5 ms | 14.7 ms | 424 / 397 | 33.0 / 34.0 / 41.2, 0.10 % | 4 % (at its median pace) |
+What follows from it: **a write is never invisible**. Whenever the panel's memory changes while a pass is running (it always is, 30 times a second), the columns scanned before the change show the old picture and those after it the new one, so every frame has one old/new boundary across the moving edge. Its height is what the edge moved since the last frame, and its slant is the time the write took, in columns: 21 ms of writing is more than a whole pass; a one-millisecond burst makes a 34-column slant. Only a write that follows the scan (same direction, same speed) or a write in the vertical blanking removes it; the second needs TE.
 
-*White and orange edge moving up and down (identical numbers for the two colours):* T0 22.5 ms busy, write 21.4 ms, 44 %; T0r 21.5 ms, 100 %; **T2 and T4: 17 rows and 15 KB per frame instead of 424 rows and 397 KB, write 2.4 ms, busy 8.7 ms** (4.2 ms of it finding what changed); T3 12.3 ms busy, write 11.2 ms, 17 %; T5 14.8 ms, write 13.9 ms, 0 %; T6 15.6 ms. Pacing p50 33.0 ms and p99 34 ms in every row; late 0.1 to 0.4 % (one or two single skipped frames of 65 to 68 ms per 1,050; cause not looked into).
+### The wipe test (G1 to G4) and what to film
 
-*The real morph (A3 without rests):*
+G1 to G4 change the lower 424 rows from black to warm white and back (800 ms each, so 1.25 changes a second, under the 3 Hz flash limit), written as a wipe in a known order over 40 ms: G1 rows top to bottom, G2 bottom to top, G3 columns left to right, G4 right to left. G5 and G6 are static white and mid grey.
 
-| Mode | Busy p50 (render + wire) | Write span (starts to ends) | Rows / KB sent | Frame pacing p50 / p99 / max, late | Scan crosses the write |
-|---|---|---|---|---|---|
-| T0 plain (as today) | 28.2 ms (22.1 + tail) | 23.9 ms (3.8 to 27.7) | 424 / 397 | 33.0 / 35.0 / 58.8 ms, 0.10 % | 59 % |
-| T0r bottom to top | 28.0 ms | 26.9 ms | 424 / 397 | 33.0 / 34.0 / 55.3, 0.10 % | 100 % |
-| T2 changed parts only | 29.4 ms (22.1 + 5.1 to find the change) | 24.5 ms | 300 / 239 | 33.0 / 34.0 / 56.4, 0.10 % | 62 % |
-| T3 80 MHz | 25.1 ms | 20.9 ms (3.8 to 24.7) | 424 / 397 | 33.0 / 34.0 / 52.1, 0.10 % | 41 % |
-| T4 80 MHz, changed only | 29.4 ms | 24.4 ms | 300 / 239 | 33.0 / 34.0 / 52.1, 0.10 % | 62 % |
-| T5 80 MHz, paced, **20 fps** | 34.7 ms (24.7 render) | 16.0 ms (17.4 to 34.2) | 424 / 397 | 50.0 / 51.0 / 51.0, 0.00 % | 12 % |
-| T6 paced sweep, **20 fps** | 35.0 ms | 16.7 ms | 424 / 397 | 50.0 / 51.0 / 51.0, 0.00 % | 16 % (at its median pace) |
+| If the panel scans columns, right to left (my bet) | If it scans rows, top to bottom |
+|---|---|
+| G1: the boundary of the wipe is **tilted** (about 20 degrees from level): higher on the right, lower on the left | G1, G2: level |
+| G2: tilted the other way (higher on the left) | G3: tilted (about 23 degrees from vertical), left-top to right-bottom |
+| G3, G4: upright | G4: tilted the other way |
 
-**What the numbers say.**
+Film at the highest slow-motion rate of the phone (240 fps if there is one), straight on, board filling the frame, dim room, phone held still, **about 4 s per part** (three to five wipes): G1, G2, G3, G4 (the BOOT button holds a part as long as you like), then **G1 and G3 once more with the phone turned 90 degrees** (portrait against landscape), which separates the camera's own readout direction from the panel's: a tilt that stays fixed to the board is the panel's, one that stays fixed to the camera is the camera's. G5 and G6 about 3 s each at 240 fps: if the panel's emission is scanned, dark bands crawl across the white in one direction.
 
-- **A write the scan can never cross has to take about as long as the scan.** Calculated: if the write front runs at the speed of the beam (14.0 ms for the 424 rows written here), every refresh sees either all old or all new rows, at any start phase, with no synchronisation at all. 11 ms (T3) is crossed in 16 % of the phases, 21 ms (T0) in 44 %, 24 ms in 60 %; always when written bottom to top against a top-to-bottom beam. This is the one no-TE idea that could work; it needs a fast wire (so 80 MHz) and a renderer that keeps up. It is **not proven**: it needs the user's eyes and a panel refresh rate that is really close to 60 Hz.
-- **80 MHz** halves the wire time: 424 rows in 11.2 ms measured (10.2 ms on the wire by calculation), and the ESP32 side runs it without error (the panel cannot acknowledge anything, so this says nothing about whether it reads the data right). It is outside the datasheet (write clock at least 20 ns = 50 MHz at most), so whether the picture stays intact is for the user's eyes. For the morph it helps little (25 against 28 ms busy), because the morph is render-bound.
-- **Changed parts only** (hash per 32-px chunk of every row; a real renderer would take the dirty region from its display list instead, so the 4 to 7 ms of finding the change here is a measuring device, not a cost to expect) shrinks a moving edge to 17 rows: the part of the picture that can tear is then 17 rows, which is invisible by reasoning (the user to confirm). A moving vertical edge still touches every row (41 KB in a narrow strip, write 10 ms), so it still tears. The morph changes 300 of 424 rows: no gain, and 1.2 ms more.
-- **Paced** (T5, T6): the rows are handed to the panel at a set speed (20-row bands, one window and then memory-continuous-write pushes). The edge content keeps to the schedule within 0.4 ms. The real morph cannot: the CPU needs 25 ms to render it plus pushes, the ring of band buffers holds 240 rows, so the front lags (write 16 ms instead of 14, pushes up to 10 ms late) and the frame rate has to drop to 20 fps (exactly three refreshes). Calculated 12 % rather than 0, and that assumes a straight front it does not have.
-- **30 fps against 60 Hz:** each frame sits exactly two refreshes after the last only if the two clocks agree; they are unrelated, so the phase (and with it where a tear shows) wanders. Without TE nothing can be locked.
-- **If TE were available (calculated, not built):** starting the write 1.9 to 11.2 ms after the scan passes row 0 (a window about 9 ms wide) makes the 21 ms write of the edge frame never crossed at 40 MHz (T1); for the morph the window is 1.9 to 8.7 ms; at 80 MHz it is 0 to 1.8 and 4.6 to 16.6 ms for the edge. With TE the pulse can also be moved to a chosen line with command 0x44.
+### What was built and measured (the edge group)
 
-**What rests on numbers or calculation, and what needs the user's eyes.** Numbers (measured): every time, row count, frame interval above; that the ESP-IDF SPI driver runs the 80 MHz writes; that no panic or reset occurred in 28 parts, 29,400 frames. Calculation: every "scan crosses the write" figure, the 60 Hz, the TE windows. **Eyes needed:**
+The demo's first 28 parts show the same moving edges with the modes below (white and black up and down, orange and black up and down, white left and right, and the real morph), 6 s each. All numbers: 1,050 frames per part, release build, **40 MHz unless stated**, [results-22/tearing/edge-table.md](results-22/tearing/edge-table.md). "Write span" is from the first byte of the first push to the last byte on the wire; "pacing" is the interval between frame starts (target 33.3 ms, 16.7 for 60 fps).
 
-1. **Is the picture intact at 80 MHz** (T3 to T6): no sparkle, wrong colours, shifted or garbled bands? If not, 80 MHz and everything paced are out.
-2. **Direction.** Vertical edge, T0 against T0r. We assume the scan runs top to bottom, so T0r should look clearly worse. If T0r looks better, the scan runs the other way and every top-to-bottom statement above flips.
-3. **Changed parts only (T2)** on the up-and-down edges: is the tearing gone? On the vertical edge: still there?
-4. **Paced (T5)** on the vertical edge: tear-free, or less than T0 and T3? In T6 the caption shows the pace (14 to 20 ms): at which values does the tear disappear?
-5. **The real morph:** T0 against T3 against T5. Is T5 at 20 fps better than the tear, or is the lower rate worse?
-6. Does the tear in T0 show all the time, or come and go as the phase wanders?
+| Mode (white edge, up and down) | What it does | Pacing p50 / p99 / max, late | Busy (render + wire) p50 | **Write span p50 / p99 / max** | KB per frame | Chance per frame that the boundary shows (calculated), columns scan | rows scan |
+|---|---|---|---|---|---|---|---|
+| **T0** as today | whole 424 rows, top to bottom | 33.0 / 34.0 / 67.0 ms, 0.1 % | 22.6 ms | 21.4 / 21.4 / 21.4 ms | 397 | > 95 %, slanted across more than the whole screen | 44 % |
+| **T5** rows paced, 80 MHz | the same, handed over at the speed of a row scan | 33.0 / 34.0 / 68.0, 0.2 % | 14.8 ms | 13.95 / 13.96 / 13.97 ms | 397 | > 95 % | about 0 % |
+| **E1** burst | only the 22 rows around the edge's old and new place, one push | 33.0 / 34.0 / 67.0, 0.2 % | **1.5 ms** | **1.17 / 1.26 / 1.79 ms** | 19 | about 100 %, slanted over 34 columns | 11 % |
+| **E1h** burst, 80 MHz (over spec) | the same at 80 MHz | 33.0 / 34.0 / 67.0, 0.2 % | 1.0 ms | 0.64 / 0.69 / 0.76 ms | 19 | about 100 %, slant 18 columns | 8 % |
+| **E2** columns left to right, paced | the zone as 32-column strips, one every 1.1 ms (the scan's speed), starting at the left | 33.0 / 34.0 / 67.0, 0.4 % | 16.2 ms | 15.8 ms | 19 | about 100 % if the scan runs right to left (the strips run against it); 7 % if it runs left to right | 99 % |
+| **E2r** columns right to left, paced | the same, starting at the right | 33.0 / 34.0 / 67.0, 0.2 % | 16.2 ms | 15.8 ms | 19 | **7 %** if the scan runs right to left; about 100 % if left to right | 99 % |
+| **E3a, E3b, E3c** soft edge | E1, drawn as a ramp 1, 2, 4 steps long (a step is the 17 rows the edge moves per frame) | 33.0 / 34.0 / 68.0, 0.2 to 0.4 % | 2.6 / 3.7 / 5.8 ms | 2.05 / 2.92 / 4.57 ms | 36 / 53 / 85 | about 100 %; the cut is a luminance step of at most 100 % / 50 % / 25 % of the contrast instead of a 17-row notch (see the ramp maths) | 20 / 29 / 46 % |
+| **E4** burst at 60 fps | E1 every 16.7 ms: the step halves to 8.6 rows | 17.0 / 18.0 / 51.3, 0.1 % | 1.0 ms | 0.78 / 0.88 / 1.58 ms | 12 | about 100 % at twice the rate, half the size | 7 % |
+| **E34** 60 fps with a 2-step ramp | E3b at 60 fps | 17.0 / 17.0 / 49.9, 0.1 % | 2.1 ms | 1.65 / 1.65 / 1.97 ms | 29 | about 100 %, cut at most 50 % of the contrast over a ramp of 17 rows | 16 % |
 
-## For the Rust renderer in wave 2: tearing
+(The orange edge gave the same numbers within 0.1 ms. The 0.1 to 0.4 % "late" frames are single skipped frames of 67 ms per 1,050; also in the old modes; the first moving frame after a redraw is among them. Cause not looked into.)
 
-- **Plan for TE.** Without it the tearing cannot be fixed, only hidden. The renderer needs a "frame start" hook (an interrupt on the TE pin that wakes the render task) and should start the write right after it, top to bottom, with the write finishing within one to two refreshes. With TE the safe start window for a 21 ms write is about 9 ms wide; for writes under one refresh it is wider.
-- **Write top to bottom, never bottom to top**, unless the eyes test (2) says the panel is the other way up.
-- **Send only what changed.** Take the dirty region from the display list (old and new boxes of the elements that moved). A move of an edge or a pane is a few rows; the tear region shrinks to them. Where nearly everything moves (the morph), this does not help.
-- **Keep render and wire decoupled where RAM allows**, so the write runs at wire speed: a full frame buffer (the S3 can hold one in PSRAM) makes the write time independent of rendering. That alone does not remove tearing; it makes TE sync possible and a rate-matched write feasible.
-- **Fallback without TE: a rate-matched write**, only if the eyes test (4) says it works and the panel really is at 60 Hz: 80 MHz, bands of about 20 rows, 0x3C continuous writes, the first band started once enough bands are rendered ahead. Needs ring memory for about (render time minus write time) of band data (about 180 rows on the C6 for the morph, which it does not have).
-- **Frame period = whole number of refreshes** (30 or 20 fps for a 60 Hz panel).
-- **Do not count on a lower panel refresh** (no documented command) or on reading the panel back.
+White edge moving left and right (a vertical edge; zone = 24 to 53 columns, full height): T0 22.1 ms busy, 21.4 ms write; **E1 2.3 ms busy, write 2.0 ms, 19 KB; E2 and E2r 1.4 ms write, 2.0 ms busy** (the strips are the zone's column pieces of 8 columns; they cannot be paced to the scan in a useful way because the zone is only 24 columns wide); E3b 4.5 ms busy, 3.7 ms write. By the column-scan calculation the boundary shows in 17 % of the frames for E1 (the scan is inside the 24-column zone while it is written) and 13 % for E2 and E2r; a vertical edge was not the bad case for the user.
+
+The real morph (it rewrites everything, so there is no burst to speak of; the pane edges' rows go first, last or in order): T0 28.2 ms busy, write 23.9 ms; **E1f edge rows first** 29.3 ms busy, write 27.6 ms; **E1l edge rows last** 28.8 / 24.6 ms; **E2 and E2r column strips, 96 columns wide** (five strips; with 32 columns a glyph is rendered once per strip it touches and a frame took 55 ms), render 30.5 ms, frame interval 36.1 ms p50 (27.7 fps, 27 to 30 % of frames more than 5 ms late); T5 paced rows at 20 fps as before. The morph cannot follow the scan: the frame is render-bound at 22 to 30 ms. All morph modes cross the scan in every frame by the calculation.
+
+**The ramp maths (E3).** An edge moves d rows per frame and is drawn as a linear ramp of L rows. At a given pixel the old and the new picture then differ by at most min(1, d / L) of the full contrast. A ramp of 1 step (L = d) does **not** reduce the worst-case step at all (it only spreads it); a ramp shorter than a step (0.5) leaves the worst-case step at 100 % too. That is why the demo has 1, 2 and 4 steps instead of 1 and 0.5 (1 is there to show that it does not help): from 2 steps on the cut becomes a luminance step of 50 %, from 4 steps 25 %. Cost: the edge is blurred over L rows (35 rows for 2 steps at 30 fps, 17 rows at 60 fps), and the zone to write is bigger (53 KB, 2.9 ms for 2 steps).
+
+**Chances are calculated, not measured.** They assume 60 Hz, a scan pass of 16.7 ms, a uniform start phase and, for the column scan, one boundary per write that lands in a pass. What they say: bursts shrink the slant (34 columns instead of 615) and the data (19 KB instead of 397 KB) but do **not** remove the old/new boundary; only a write that follows the scan does (E2r, if the scan really runs right to left); soft edges and smaller steps only make the boundary smaller.
+
+### Recommendation for the wave-2 renderer
+
+1. **Write only what changed, as one burst (E1).** It is right whichever way the panel scans: 19 KB and 1.5 ms of busy time per frame instead of 397 KB and 22.6 ms. It frees the CPU for rendering and shrinks the write-versus-scan overlap from 21 ms to 1.2 ms (0.64 ms at 80 MHz). The renderer's dirty region (old and new box of every moved element) is the input; the hash search used here for T2 is a measuring device, not a design.
+2. **Write the burst in the scan's direction (E2r) once the wipe test confirms a right-to-left column scan.** That is the only no-TE mode that can make the boundary mostly disappear (calculated 7 % of frames, strip-granular; a 16-column strip would halve that). It needs timed pushes (a spin wait or a timer: 1.1 ms per 32 columns), and the panel's real refresh period within about 1 %. The eyes decide.
+3. **Soft edges in motion (E3) as a design-language rule** — "while an edge moves, draw it as a ramp at least twice as long as its per-frame displacement, crisp at rest" — only if the user sees E3b or E3c as better than E1 without minding the blur; the cost is renderer work (coverage per row, a bigger dirty zone) and a visible softness while moving. Until then keep it out of the design language.
+4. **Frame rate:** 60 fps is affordable for an edge-only move (busy 1.0 ms, write 0.8 ms) and halves the step, so halves the visible notch: use it when a pane edge moves and the content is otherwise still. It does not apply to the real morph (render-bound).
+5. **TE is the real fix.** With TE on a GPIO the write starts in the vertical blanking, so no pass sees a half-written zone: no boundary at all, for every content. Route it to a GPIO on the S3 board (or wire the test point) and repeat this group. Without it, items 1 to 4 reduce the tear, none removes it.
+6. Keep **render and wire decoupled** (a ring of bands, or a full frame buffer on the S3 in PSRAM) so a burst can be started at a chosen moment.
+7. The earlier advice (write top to bottom, never bottom to top; pace rows at the scan's speed) was based on a row scan and is **superseded**: the order that matters is along x, in the scan's direction.
+
+### What rests on what
+
+- **Measured:** every time in the table, the video's step (17.7 rows) and slope (0.73 rows per column), that the 80 MHz writes and the timed strip pushes run (no panic or reset in 34 parts, about 30,000 frames; one task-watchdog warning series in the morph's 32-column strips, which overran the frame, fixed by 96-column strips and not seen again).
+- **Calculated:** the 60 Hz, the per-frame chances, the ramp maths, the tilt angles of the wipes.
+- **Needs the user's eyes (and one clip):** whether E1 / E2r / E3 / E4 look better than T0; whether E2r is clearly cleaner than E2 (that alone tells the scan direction); whether 80 MHz stays intact (E1h); the wipe test (G1 to G4, G5, G6) in slow motion.
+- **Not determined:** why every cut has a sharp vertical side; the true refresh period (60 Hz typical, never measured: no TE, no read-back); whether MX / MY reverse the physical scan.
 
 ## For the S3 board
 

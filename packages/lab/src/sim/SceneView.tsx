@@ -1,24 +1,14 @@
 import type { Scene } from "@openshrimp/os";
-import {
-  color,
-  resolveWidget,
-  tokens,
-  type SurfaceName,
-  type WidgetSpec,
-} from "@openshrimp/schema";
+import { color, tokens, type SurfaceName, type WidgetSpec } from "@openshrimp/schema";
 import { useState } from "react";
 import { FONT_FAMILY } from "../render/fonts.ts";
-import {
-  interpolateContent,
-  type ContentEnd,
-  type ContentMotion,
-  type Item,
-} from "../render/interpolate.ts";
-import { layoutWidget, type Hit, type Size } from "../render/layout.ts";
+import type { ContentMotion, Item } from "../render/interpolate.ts";
+import type { Hit, Size } from "../render/layout.ts";
 import { canvasMeasure } from "../render/measure.ts";
 import { P, surfaceColors } from "../render/tokens.ts";
-import { Paint, WidgetPane } from "../render/WidgetPane.tsx";
-import { cornersOf, separatorsOf, type Frame, type FramePane, type Rect } from "./frame.ts";
+import { HitButton, Paint, WidgetPane } from "../render/WidgetPane.tsx";
+import { drawsItems, movingContent } from "./content.ts";
+import { cornersOf, separatorsOf, type Frame, type FramePane } from "./frame.ts";
 import {
   follow,
   frameAt,
@@ -45,7 +35,7 @@ export interface SceneViewProps {
   reducedMotion?: boolean;
   /** Design units → CSS px. Default 2: the panel's 480 × 480 pixels. */
   scale?: number;
-  /** How pane content moves between layouts (`render/interpolate.ts`). Default `snap`. */
+  /** How pane content moves between layouts (`render/interpolate.ts`). Default `morph`. */
   contentMotion?: ContentMotion;
   onInput?: (input: WidgetInput) => void;
 }
@@ -66,7 +56,7 @@ export function SceneView({
   time,
   reducedMotion = false,
   scale,
-  contentMotion = "snap",
+  contentMotion = "morph",
   onInput,
 }: SceneViewProps) {
   const motion = useMotion(scene, widgets, time, reducedMotion);
@@ -104,7 +94,7 @@ export function FrameView({
   layers,
   now,
   scale = P.canvas.pixelScale,
-  contentMotion = "snap",
+  contentMotion = "morph",
   onInput,
 }: {
   frame: Frame;
@@ -175,9 +165,19 @@ function PaneView({
 }) {
   const { x, y, w, h } = p.rect;
   if (!layer || w < 0.5 || h < 0.5) return null;
-  if (contentMotion !== "snap" && inMotion(p, layer))
-    return <MovingPaneView pane={p} layer={layer} now={now} mode={contentMotion} />;
+  if (drawsItems(p, layer, contentMotion))
+    return (
+      <MovingPaneView
+        pane={p}
+        layer={layer}
+        now={now}
+        mode={contentMotion as "fade" | "morph"}
+        onInput={onInput}
+      />
+    );
   const corners = cornersOf(p.rect);
+  // The content keeps the corners it is laid out for (its end's), the pane clips to its own.
+  const contentCorners = p.corners ?? corners;
   const size = p.layout ?? { w, h };
   const fadingSurface = p.from !== undefined && p.mix < 1;
   const fadingContent = layer.previous !== undefined;
@@ -187,7 +187,7 @@ function PaneView({
       widget={spec}
       size={size}
       now={now}
-      corners={corners}
+      corners={contentCorners}
       surface={surface}
       onInput={
         input && onInput
@@ -202,8 +202,7 @@ function PaneView({
       data-widget={p.widget}
       style={{
         position: "absolute",
-        left: x,
-        top: y,
+        ...at(x, y),
         width: w,
         height: h,
         opacity: p.opacity,
@@ -215,8 +214,7 @@ function PaneView({
       <div
         style={{
           position: "absolute",
-          left: (w - size.w) / 2,
-          top: (h - size.h) / 2,
+          ...at((w - size.w) / 2, (h - size.h) / 2),
           width: size.w,
           height: size.h,
           opacity: p.content ?? 1,
@@ -235,69 +233,28 @@ function PaneView({
   );
 }
 
-const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
-
-/** A pane whose content is between two layouts: it moves, changes in place, or changes colour. */
-function inMotion(p: FramePane, layer: ContentLayer): boolean {
-  const moving =
-    p.ends !== undefined &&
-    !(
-      sameRect(p.ends.from.rect, p.ends.to.rect) &&
-      p.ends.from.size.w === p.ends.to.size.w &&
-      p.ends.from.size.h === p.ends.to.size.h
-    );
-  return moving || layer.previous !== undefined || (p.from !== undefined && p.mix < 1);
-}
-
 /**
- * A pane in motion drawn as items (`interpolateContent`): its content laid out at both ends and
- * cross-faded or morphed between them. At the end of the move the items are exactly the target
- * layout, and the pane goes back to `WidgetPane` at rest.
+ * A pane in motion drawn as items (`movingContent`): its content laid out at both ends and
+ * cross-faded or morphed between them, with touch targets that travel with it. At the end of
+ * the move the items are exactly the target layout, and the pane goes back to `WidgetPane`.
  */
 function MovingPaneView({
   pane: p,
   layer,
   now,
   mode,
+  onInput,
 }: {
   pane: FramePane;
   layer: ContentLayer;
   now: number;
   mode: "fade" | "morph";
+  onInput?: (input: WidgetInput) => void;
 }) {
   const { x, y, w, h } = p.rect;
   const fadingSurface = p.from !== undefined && p.mix < 1;
-  const fromSurface = fadingSurface ? p.from! : p.surface;
   const here: Size = { w, h };
-  const moving = p.ends && inMotion({ ...p, from: undefined }, { ...layer, previous: undefined });
-  const end = (spec: WidgetSpec, size: Size, rect: Rect, surface: SurfaceName): ContentEnd => ({
-    draws: layoutWidget(resolveWidget(spec, now), size, {
-      measure: canvasMeasure,
-      corners: cornersOf(rect),
-      surface,
-    }).draws,
-    size,
-    pane: { w: rect.w, h: rect.h },
-  });
-  let a: ContentEnd;
-  let b: ContentEnd;
-  let k: number;
-  if (moving && p.ends) {
-    a = end(layer.previous ?? layer.spec, p.ends.from.size, p.ends.from.rect, fromSurface);
-    b = end(layer.spec, p.ends.to.size, p.ends.to.rect, p.surface);
-    k = p.ends.k;
-  } else {
-    const size = p.layout ?? here;
-    a = end(layer.previous ?? layer.spec, size, p.rect, fromSurface);
-    b = end(layer.spec, size, p.rect, p.surface);
-    a.pane = b.pane = here;
-    k = layer.previous ? layer.mix : 1;
-  }
-  const items = interpolateContent(a, b, here, k, {
-    mode,
-    measure: canvasMeasure,
-    colorK: fadingSurface ? p.mix : k,
-  });
+  const { items, hits } = movingContent(p, layer, now, mode, canvasMeasure);
   const corners = cornersOf(p.rect);
   return (
     <div
@@ -305,14 +262,15 @@ function MovingPaneView({
       data-motion={mode}
       style={{
         position: "absolute",
-        left: x,
-        top: y,
+        ...at(x, y),
         width: w,
         height: h,
         opacity: p.opacity,
         overflow: "hidden",
         borderRadius: `${corners.tl}px ${corners.tr}px ${corners.br}px ${corners.bl}px`,
-        background: surfaceColors(fromSurface).background,
+        background: fadingSurface
+          ? (p.fromBackground ?? surfaceColors(p.from!).background)
+          : surfaceColors(p.surface).background,
         fontFamily: `"${FONT_FAMILY}", sans-serif`,
       }}
     >
@@ -331,8 +289,36 @@ function MovingPaneView({
           <ItemView key={it.key} item={it} size={here} />
         ))}
       </div>
+      {onInput &&
+        hits.map((hit) => (
+          <HitButton
+            key={`${hit.key}|${String(hit.value)}`}
+            hit={hit}
+            onHit={() =>
+              onInput({ widget: p.widget, element: hit.key, event: hit.event, value: hit.value })
+            }
+          />
+        ))}
     </div>
   );
+}
+/**
+ * Where a pane (or its content) sits: the whole units by `left` and `top`, the rest by a
+ * translation. The browser snaps `left` and `top` to whole CSS pixels before the screen's
+ * scale, so a pane creeping by fractions of a unit at the slow ends of a move would step by a
+ * whole unit (2 panel pixels) at once; the translation moves it smoothly. At rest every place
+ * is whole and nothing changes.
+ */
+function at(x: number, y: number) {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  return {
+    left: ix,
+    top: iy,
+    ...(fx || fy ? { transform: `translate(${fx}px, ${fy}px)` } : {}),
+  };
 }
 
 /** One item: its draw, at its opacity, text scaled about its origin. */

@@ -1,6 +1,6 @@
 import type { Scene } from "@openshrimp/os";
 import { tokens, type WidgetSpec } from "@openshrimp/schema";
-import { ease, frameOf, interpolate, transitionMs, type Frame } from "./frame.ts";
+import { ease, frameOf, interpolate, transitionMs, type Frame, type FramePane } from "./frame.ts";
 
 /**
  * What a view remembers between scenes so it can animate: the transition in progress and each
@@ -21,6 +21,22 @@ export interface Transition {
   /** Animation clock at its start (ms). */
   start: number;
   ms: number;
+  /**
+   * It interrupted another transition (a new scene mid-move): when the first of that chain
+   * started. Content changes that came with it are still carried by the move (`layersAt`).
+   */
+  chain?: number;
+  /**
+   * It interrupted another transition: what each pane showed at that moment (its frame pane
+   * and its content), so its content moves on from that picture, not from a layout.
+   */
+  drawn?: Record<string, Drawn>;
+}
+
+/** What a pane showed at one moment: enough to draw it again (`content.ts` `paneContent`). */
+export interface Drawn {
+  pane: FramePane;
+  layer: ContentLayer;
 }
 
 export interface ContentEntry {
@@ -35,6 +51,11 @@ export interface ContentLayer {
   previous?: WidgetSpec;
   /** Cross-fade progress from `previous` to `spec` (eased, 0…1). */
   mix: number;
+  /**
+   * While a transition that interrupted another runs: what the pane showed when it began. Its
+   * content moves from that picture (the morph's old end is that snapshot).
+   */
+  start?: Drawn;
 }
 
 export function startMotion(
@@ -66,7 +87,13 @@ export function follow(
   if (key !== transition.key) {
     const from = frameAt(transition, time);
     const to = frameOf(scene);
-    transition = { key, from, to, start: time, ms: reducedMotion ? 0 : transitionMs(from, to) };
+    const ms = reducedMotion ? 0 : transitionMs(from, to);
+    const moving = transition.ms > 0 && time < transition.start + transition.ms;
+    transition = { key, from, to, start: time, ms };
+    if (moving && ms > 0) {
+      transition.chain = m.transition.chain ?? m.transition.start;
+      transition.drawn = drawnAt(m, from, time);
+    }
   }
   for (const [id, spec] of Object.entries(widgets)) {
     const e = content[id];
@@ -86,6 +113,27 @@ export function follow(
   return transition === m.transition && content === m.content ? m : { transition, content };
 }
 
+/**
+ * What every pane of `frame` shows at `time` (a frame in motion), for the transition that
+ * interrupts it. A pane that itself started from a snapshot keeps it, one level deep: older
+ * pictures are gone from the screen by then.
+ */
+function drawnAt(m: Motion, frame: Frame, time: number): Record<string, Drawn> {
+  const layers = layersAt(m, time, false, true);
+  const out: Record<string, Drawn> = {};
+  for (const pane of frame.panes) {
+    const layer = layers.get(pane.widget);
+    if (!layer) continue;
+    let start = layer.start;
+    if (start?.layer.start) {
+      const { start: _, ...older } = start.layer;
+      start = { ...start, layer: older };
+    }
+    out[pane.widget] = { pane, layer: start ? { ...layer, start } : layer };
+  }
+  return out;
+}
+
 /** The frame a transition draws at `time`. */
 export function frameAt(tr: Transition, time: number): Frame {
   if (tr.ms <= 0 || time >= tr.start + tr.ms) return tr.to;
@@ -95,8 +143,9 @@ export function frameAt(tr: Transition, time: number): Frame {
 /**
  * Each widget's content at `time`, cross-fading over `motion.durations.content`. With `hold`
  * (the content motions that move between two layouts), a change that came with a transition
- * (at or after its start) keeps its spec before until the transition ends too: the pane's move
- * then carries the change, and its old end stays what it was.
+ * (at or after its start, or the start of the transitions it interrupted) keeps its spec before
+ * until the transition ends too: the pane's move then carries the change, and its old end stays
+ * what it was.
  */
 export function layersAt(
   m: Motion,
@@ -110,13 +159,18 @@ export function layersAt(
   for (const [id, e] of Object.entries(m.content)) {
     const t = ms <= 0 ? 1 : (time - e.since) / ms;
     const held =
-      hold && !reducedMotion && tr.ms > 0 && e.since >= tr.start && time < tr.start + tr.ms;
-    out.set(
-      id,
+      hold &&
+      !reducedMotion &&
+      tr.ms > 0 &&
+      e.since >= (tr.chain ?? tr.start) &&
+      time < tr.start + tr.ms;
+    const layer: ContentLayer =
       (t >= 1 && !held) || !e.previous
         ? { spec: e.spec, mix: 1 }
-        : { spec: e.spec, previous: e.previous, mix: ease(Math.min(1, Math.max(0, t))) },
-    );
+        : { spec: e.spec, previous: e.previous, mix: ease(Math.min(1, Math.max(0, t))) };
+    const start = tr.drawn?.[id];
+    if (start && hold && !reducedMotion && time < tr.start + tr.ms) layer.start = start;
+    out.set(id, layer);
   }
   return out;
 }

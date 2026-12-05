@@ -364,6 +364,14 @@ nav a:focus-visible {
   flex: 1;
   min-width: 0;
 }
+.sim-debug summary {
+  cursor: pointer;
+  color: #8a8580;
+  min-height: 24px;
+}
+.sim-debug[open] summary {
+  margin-bottom: 8px;
+}
 .sim-readout {
   display: flex;
   flex-wrap: wrap;

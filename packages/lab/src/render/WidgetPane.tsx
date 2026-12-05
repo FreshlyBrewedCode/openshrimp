@@ -71,29 +71,33 @@ export function WidgetPane({
         <Paint key={i} draw={d} size={size} />
       ))}
       {onInput &&
-        layout.hits.map((h, i) => (
-          <button
-            key={`hit${i}`}
-            type="button"
-            aria-label={`${h.event} ${String(h.value)}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              onInput(h);
-            }}
-            style={{
-              position: "absolute",
-              left: h.x,
-              top: h.y,
-              width: h.w,
-              height: h.h,
-              padding: 0,
-              border: 0,
-              background: "transparent",
-              cursor: "pointer",
-            }}
-          />
-        ))}
+        layout.hits.map((h, i) => <HitButton key={`hit${i}`} hit={h} onHit={() => onInput(h)} />)}
     </div>
+  );
+}
+
+/** A touch target (a Choice button, a Toggle): a transparent button over its rectangle. */
+export function HitButton({ hit: h, onHit }: { hit: Hit; onHit: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={`${h.event} ${String(h.value)}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onHit();
+      }}
+      style={{
+        position: "absolute",
+        left: h.x,
+        top: h.y,
+        width: h.w,
+        height: h.h,
+        padding: 0,
+        border: 0,
+        background: "transparent",
+        cursor: "pointer",
+      }}
+    />
   );
 }
 

@@ -291,8 +291,8 @@ describe("pane ends in motion", () => {
     const pa = a.panes.find((x) => x.widget === "pasta")!;
     const pb = b.panes.find((x) => x.widget === "pasta")!;
     expect(p.ends).toEqual({
-      from: { rect: pa.rect, size: { w: pa.rect.w, h: pa.rect.h } },
-      to: { rect: pb.rect, size: { w: pb.rect.w, h: pb.rect.h } },
+      from: { rect: pa.rect, size: { w: pa.rect.w, h: pa.rect.h }, corners: cornersOf(pa.rect) },
+      to: { rect: pb.rect, size: { w: pb.rect.w, h: pb.rect.h }, corners: cornersOf(pb.rect) },
       k: ease(0.4),
     });
     expect(p.rect.h).toBeCloseTo(pa.rect.h + (pb.rect.h - pa.rect.h) * p.ends!.k, 9);

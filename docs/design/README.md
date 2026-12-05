@@ -112,7 +112,8 @@ How a scene becomes the next (panes matched by widget id):
 - A surface change cross-fades the colours (over `durations.surface`, inside the move).
 - Changing the stack axis (a horizontal stack folding into the vertical accordion) cross-fades
   the two scenes: there is no clean tiling in between. _Proposed._
-- A new scene during a transition starts from wherever the panes are drawn.
+- A new scene during a transition starts from wherever the panes are drawn (and the content
+  from what it showed, see below).
 - Reduced motion (`prefers-reduced-motion`): cuts, no movement or fades.
 - Pane separators are black (`paneGapColor`), not the boards' track grey: two working panes
   are both track grey and would merge into one block. _Proposed._ Black still separates every
@@ -122,50 +123,62 @@ How a scene becomes the next (panes matched by widget id):
 
 #### Content motion: what moves, what scales, what fades
 
-_Proposed, pending the user's playtest._ The simulator has a **Content motion** picker to compare
-three ways by feel; **Morph** is the default.
+**Decided: morph.** The user played the three ways in the simulator and chose morph ("it looks
+much nicer and smoother"), and the C6 spike (#22) confirmed it on the panel: scaling text
+bilinearly from the nearest larger baked size holds 30 fps, and the scaling methods were hard to
+tell apart on the device. The rules:
 
-- **Snap** (what the lab did first): the content lays out at one of the pane's two end sizes, the
-  start's until the pane reaches the target's step, then the target's (while it passes through
-  other steps, the smaller end's, so nothing overflows). Text size, positions and the shrimp
-  change once, at the threshold: a visible jump.
-- **Cross-fade:** the old layout (at the start size) fades out over the first 55 % of the eased
-  move, the new one (at the end size) fades in over the last 55 %, each centred in the moving
-  pane. No jumps, but mid-move the pane is nearly empty (both layers under a third).
-- **Morph:** the two end layouts are display lists, and a draw with the same **key** in both
-  (the label, the value with its unit, the shrimp's body, a disc, the bar's track and fill, a
-  list row) is one thing in two places:
+- **What persists moves and scales.** The two end layouts are display lists, and a draw with
+  the same **key** in both (the label, the value with its unit, the shrimp's body, a disc, the
+  bar's track and fill, a list row) is one thing in two places:
   - it moves and resizes from its old box to its new one on the pane's eased progress, so it
     lands with the pane; colours mix (sRGB) where they differ (on the surface's clock);
   - **text scales:** the line's anchor (its aligned side, the middle of its first line) travels
     in a straight line and the glyphs scale with the line's width, so the size changes
     continuously and monotonically; the glyphs come from the old layout's run until halfway,
-    then from the new one's, both scaled to the same box (the switch does not show);
-  - a text that **reads differently** at the two ends (a short form, another string, other line
-    breaks, an ellipsis elsewhere) cross-fades in place inside that moving box, both versions at
-    the same in-between size: two texts that mostly agree ("12 files changed · tests…" and
-    "… · tes…") swap quickly around the middle, so shared glyphs neither dim nor thicken; two
-    that differ take turns (out over the first 55 %, in over the last 55 %), so they never read
-    as a double image;
-  - a draw only one end has fades out (the first 55 %) or in (the last 55 %), at its own end
-    layout centred in the moving pane;
-  - surfaces keep their cross-fade.
+    then from the new one's, both scaled to the same box (the switch does not show).
+- **What changes cross-fades in place.** A text that **reads differently** at the two ends (a
+  short form, another string, other line breaks, an ellipsis elsewhere) cross-fades inside that
+  moving box, both versions at the same in-between size: two texts that mostly agree ("12 files
+  changed · tests…" and "… · tes…") swap quickly around the middle, so shared glyphs neither dim
+  nor thicken; two that differ take turns (out over the first 55 %, in over the last 55 %), so
+  they never read as a double image. Surfaces cross-fade.
+- **What exists at one end fades:** out over the first 55 % or in over the last 55 %, at its own
+  end layout centred in the moving pane.
 - **Which transitions:** every pane in both scenes (split, stack resizes, peek settling, focus
-  opening and closing, accordion). A pane arriving or leaving keeps one layout (its end's) and
-  fades with its length; a peek rising or sinking slides at its own size. The axis change stays
-  a cross-fade of the two scenes.
-- **A content update in a pane that does not move** (Working → Done): in Morph it runs the same
+  opening and closing, accordion). A pane arriving or leaving keeps one layout (its end's,
+  with its end's corners) and fades with its length; a peek rising or sinking slides at its own
+  size. The axis change stays a cross-fade of the two scenes.
+- **A content update in a pane that does not move** (Working → Done) runs the same
   interpolation at one size over `durations.content`: what did not change (the label, a shrimp
   in the same state) stays put and crisp, what changed cross-fades in place, and a value whose
-  text changes keeps its aligned side (a row's right edge). Snap keeps the whole pane's
-  overlapping cross-fade; Cross-fade lets old and new take turns. It never cuts (except with
-  reduced motion). When the update comes with a
-  move (an ask that opens its pane), the move carries it.
-- **At rest** nothing changes: every pane draws exactly its layout (checked pixel for pixel).
+  text changes keeps its aligned side (a row's right edge). A new surface alone moves the
+  colours on the surface's clock. It never cuts (except with reduced motion). When the update
+  comes with a move (an ask that opens its pane), the move carries it.
+- **Content is laid out for its end, never for the moving rectangle.** A layout depends on the
+  pane's corners (content in a pane rounded at one end only sits 6 units away from it), so
+  each end is laid out with the corners of its pane at rest. A focus pane a fraction short of
+  the screen while it leaves is still laid out as the focus pane, not as a strip rounded at the
+  top (that was a 6-unit jump two frames into every focus widget arriving or leaving).
+- **A new scene mid-move** starts from what is on screen: the panes from where they are drawn,
+  the content from what each pane drew at that moment (its items, a snapshot), morphing on to
+  the new end. The pane colour starts from its mix. Touch targets travel with their elements
+  (a button both ends have moves with it; one only an end has is there while that end shows
+  more), so a pane can be touched all through its move.
+- **At rest** nothing changes: every pane draws exactly its layout (checked pixel for pixel),
+  and the first and last frames of every move are one frame of eased motion away from rest
+  (`packages/lab/src/sim/transitions.test.ts` checks every transition of every scenario).
 - Known limits: elements whose paths cross (the shrimp moving from above the value to beside
   it, an overline label dropping beside its value) overlap for a few frames; a text that
   changes travels with its box (an ask's "asks" at the strip's right becomes the question at the
-  left). A new scene mid-move restarts the content from the snap layout of where the pane is.
+  left). A content update that interrupts another content update (not a move) still restarts
+  from the spec before; a snapshot reaches back one interrupted move, older ones start from
+  their layout.
+
+The simulator keeps the two other ways under **Debug**, only to compare: **Snap** (the content
+lays out at one of the pane's two end sizes, switching once at a step threshold: a visible jump)
+and **Cross-fade** (the old layout fades out over the first 55 % of the move, the new one in over
+the last 55 %, each centred in the moving pane; mid-move the pane is nearly empty).
 
 #### How the device does this
 
@@ -175,9 +188,10 @@ end sizes), match draws by key, and emit a flat list of items: a rectangle, a gl
 text run with its position, **a scale and an origin**, and an opacity.
 
 - **Fonts:** the device bakes Space Grotesk at the sizes the type scale uses. In motion a text
-  item draws the run's baked size (the old end's until halfway, then the new end's) scaled by the
-  item's factor, sampled with the scale (nearest or bilinear) into the band. At rest every scale
-  is 1, so the crisp baked size is what shows; the last frame of a move is the rest frame.
+  item draws from the nearest larger baked size, scaled down bilinearly to the item's size into
+  the band (the C6 spike, #22: 30 fps; nearest and bilinear were hard to tell apart on the
+  panel). At rest every scale is 1, so the crisp baked size is what shows; the last frame of a
+  move is the rest frame.
 - **Opacity:** a fade is alpha over the pane's surface; colours mix in sRGB (RGB565 on the
   panel). Text that cross-fades draws twice for those frames only.
 - **Cost:** the C6 spike measured a full 480 × 480 redraw at 24 ms (about 9 ms of it rendering,
@@ -189,7 +203,9 @@ text run with its position, **a scale and an origin**, and an opacity.
   count, so it stays smooth, only coarser), or redraws only the panes in motion. To be measured
   on the S3.
 - **Fades** (55 %, the quick swap of texts that mostly agree) are lab constants for now; they
-  become `motion` tokens once the playtest settles them.
+  become `motion` tokens when the Rust core takes them over.
+- **A new scene mid-move:** the device keeps what it drew last (the items of each pane) as the
+  old end of the next move, as the lab does (`ContentLayer.start` in `packages/lab/src/sim/`).
 
 ### Buttons
 

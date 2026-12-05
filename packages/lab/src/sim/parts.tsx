@@ -121,7 +121,7 @@ export function Screens({
   pressed,
   onButton,
   onTouch,
-  contentMotion = "snap",
+  contentMotion = "morph",
   captions = true,
   bare = false,
   children,
@@ -235,13 +235,17 @@ const CONTENT_MOTIONS: [ContentMotion, string][] = [
   ["fade", "Cross-fade"],
   ["snap", "Snap"],
 ];
-/** The default: elements move and scale between their two places. */
+/**
+ * The rule: what persists moves and scales, what changes cross-fades in place, what one end
+ * has fades (design README, "Content motion"). Snap and Cross-fade stay only to compare.
+ */
 export const DEFAULT_CONTENT_MOTION: ContentMotion = "morph";
 const isContentMotion = (v: unknown): v is ContentMotion => CONTENT_MOTIONS.some(([m]) => m === v);
 
 /**
- * How pane content moves between layouts (`render/interpolate.ts`), a prototype to compare by
- * feel: remembered in this browser; `content=<mode>` in the address overrides it (screenshots).
+ * How pane content moves between layouts (`render/interpolate.ts`): Morph, unless another
+ * mode was picked to compare (remembered in this browser; `content=<mode>` in the address
+ * overrides it, for screenshots).
  */
 export function useContentMotion(): [ContentMotion, (m: ContentMotion) => void] {
   const [mode, setMode] = useState<ContentMotion>(() => {
@@ -266,6 +270,10 @@ export function useContentMotion(): [ContentMotion, (m: ContentMotion) => void] 
   return [mode, set];
 }
 
+/**
+ * The content motion, under "Debug": Morph is the rule, the other two are there to compare.
+ * Open by itself while one of them is picked, so a forgotten choice does not hide.
+ */
 export function ContentMotionPicker({
   value,
   onChange,
@@ -274,15 +282,18 @@ export function ContentMotionPicker({
   onChange: (m: ContentMotion) => void;
 }) {
   return (
-    <label className="sim-row">
-      <span>Content motion</span>
-      <select value={value} onChange={(e) => onChange(e.target.value as ContentMotion)}>
-        {CONTENT_MOTIONS.map(([m, title]) => (
-          <option key={m} value={m}>
-            {title}
-          </option>
-        ))}
-      </select>
-    </label>
+    <details className="sim-debug" open={value !== DEFAULT_CONTENT_MOTION || undefined}>
+      <summary>Debug</summary>
+      <label className="sim-row">
+        <span>Content motion</span>
+        <select value={value} onChange={(e) => onChange(e.target.value as ContentMotion)}>
+          {CONTENT_MOTIONS.map(([m, title]) => (
+            <option key={m} value={m}>
+              {m === DEFAULT_CONTENT_MOTION ? `${title} (the rule)` : `${title} (compare)`}
+            </option>
+          ))}
+        </select>
+      </label>
+    </details>
   );
 }

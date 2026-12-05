@@ -1,7 +1,8 @@
 import type { Direction, Edge, Layout, Scene } from "@openshrimp/os";
 import { profile, tokens, type ProfileId, type SurfaceName } from "@openshrimp/schema";
 import type { Corners } from "../render/layout.ts";
-import { stepFor } from "../render/tokens.ts";
+import { mixColor } from "../render/interpolate.ts";
+import { stepFor, surfaceColors } from "../render/tokens.ts";
 
 /**
  * Motion between scenes, as data. A scene says what is on screen; a **frame** says where every
@@ -38,6 +39,11 @@ export interface FramePane {
   surface: SurfaceName;
   /** The surface it cross-fades from, drawn under it; absent when there is none. */
   from?: SurfaceName;
+  /**
+   * The colour it cross-fades from, when that was itself a mix (a new scene came mid-fade): the
+   * background then starts from what showed. `from` stays the surface content is laid out on.
+   */
+  fromBackground?: string;
   /** How far the cross-fade from `from` to `surface` has come (0…1); 1 when there is none. */
   mix: number;
   /** Drawn over the other panes (a peek, also while it rises, settles or sinks). */
@@ -57,18 +63,37 @@ export interface FramePane {
    */
   layout?: { w: number; h: number };
   /**
+   * The corners the content is laid out for, when they differ from the pane's own
+   * (`cornersOf(rect)`): a pane that arrives or leaves keeps its rest end's, snapping content
+   * the end's whose size it has. The layout depends on them (content in a pane rounded at one
+   * end only sits a little away from it), so content in motion takes its end's corners, never
+   * the moving rectangle's: a focus pane a fraction short of the screen is not a strip.
+   */
+  corners?: Corners;
+  /**
    * In motion, a pane in both frames: where it comes from and goes to, and how far it has come
    * (eased, the same progress as its rectangle). Content that moves smoothly between its two
    * layouts (cross-fade, morph: `render/interpolate.ts`) lays out at both ends from this;
    * `layout` is the single size the snapping content uses.
    */
-  ends?: { from: PaneEnd; to: PaneEnd; k: number };
+  ends?: Ends;
 }
 
-/** One end of a pane's move: its rectangle and the size its content is laid out at. */
+export interface Ends {
+  from: PaneEnd;
+  to: PaneEnd;
+  /** Eased progress, 0…1. */
+  k: number;
+}
+
+/**
+ * One end of a pane's move: its rectangle, and the size and corners its content is laid out
+ * for (centred in the rectangle).
+ */
 export interface PaneEnd {
   rect: Rect;
   size: { w: number; h: number };
+  corners: Corners;
 }
 
 export interface Frame {
@@ -186,6 +211,13 @@ const lerpRect = (a: Rect, b: Rect, t: number): Rect => ({
   h: lerp(a.h, b.h, t),
 });
 
+/** The background colour a pane shows (mid-fade: the mix of its two). */
+export function backgroundOf(p: FramePane): string {
+  const to = surfaceColors(p.surface).background;
+  if (p.from === undefined || p.mix >= 1) return to;
+  return mixColor(p.fromBackground ?? surfaceColors(p.from).background, to, p.mix);
+}
+
 /** The surface a pane shows now, for starting a new transition from a frame in motion. */
 const shown = (p: FramePane): SurfaceName =>
   p.from !== undefined && p.mix < 0.5 ? p.from : p.surface;
@@ -247,17 +279,19 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
       mix: 1,
       opacity: lerp(pa.opacity, pb.opacity, k),
     };
-    if (from !== pb.surface) {
+    const midFade = pa.from !== undefined && pa.mix < 1;
+    if (from !== pb.surface || midFade) {
       out.from = from;
       out.mix = sk;
+      if (midFade) out.fromBackground = backgroundOf(pa);
     }
-    const size = layoutSize(sizeOf(pa), sizeOf(pb), out.rect);
+    const start: PaneEnd = { rect: pa.rect, size: sizeOf(pa), corners: cornersIn(pa, a) };
+    const end: PaneEnd = { rect: pb.rect, size: sizeOf(pb), corners: cornersIn(pb, b) };
+    const size = layoutSize(start.size, end.size, out.rect);
     if (size.w !== out.rect.w || size.h !== out.rect.h) out.layout = size;
-    out.ends = {
-      from: { rect: pa.rect, size: sizeOf(pa) },
-      to: { rect: pb.rect, size: sizeOf(pb) },
-      k,
-    };
+    const corners = size === end.size ? end.corners : start.corners;
+    if (!sameCorners(corners, cornersOf(out.rect, b.profile))) out.corners = corners;
+    out.ends = { from: start, to: end, k };
     const peek = pb.peek ?? pa.peek;
     if (peek) out.peek = peek;
     const content = lerp(pa.content ?? 1, pb.content ?? 1, k);
@@ -273,6 +307,7 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
         ...pb,
         rect: lerpRect(entryRect(pb, b, a), pb.rect, k),
         layout: sizeOf(pb),
+        corners: cornersIn(pb, b),
         ...(pb.peek ? {} : { content: k * (pb.content ?? 1) }),
       });
   }
@@ -281,6 +316,7 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
     const leaving: FramePane = { ...pa, rect: lerpRect(pa.rect, entryRect(pa, a, b), k) };
     if (!pa.peek) leaving.content = (1 - k) * (pa.content ?? 1);
     leaving.layout = sizeOf(pa);
+    leaving.corners = cornersIn(pa, a);
     delete leaving.open;
     // Keep stack order: after the pane it followed in `a`.
     const i = a.panes.indexOf(pa);
@@ -293,6 +329,13 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
 }
 
 const sizeOf = (p: FramePane) => p.layout ?? { w: p.rect.w, h: p.rect.h };
+
+/** The corners a pane's content is laid out for (`FramePane.corners`). */
+export const cornersIn = (p: FramePane, f: Pick<Frame, "profile">): Corners =>
+  p.corners ?? cornersOf(p.rect, f.profile);
+
+const sameCorners = (a: Corners, b: Corners) =>
+  a.tl === b.tl && a.tr === b.tr && a.br === b.br && a.bl === b.bl;
 
 /**
  * The size a moving pane's content is laid out at: one of its two end sizes, whichever's step

@@ -27,9 +27,20 @@ struct Button {
 const DEBOUNCE_SAMPLES: u8 = 4;
 const POLL_MS: u32 = 5;
 
-/// Starts the polling thread. `on_key` is called (on the button thread) for every debounced KEY
+/// Starts the polling thread. `on_key` is called (on the button thread) for every button event
 /// press with the time in microseconds; it should only hand the event on.
-pub fn spawn<F: Fn(i64) + Send + 'static>(on_key: F) {
+pub enum ButtonEvent {
+    /// KEY released before the long-press time.
+    KeyShort,
+    /// KEY held for `LONG_MS` (fires while still held).
+    KeyLong,
+    /// BOOT pressed (on the press).
+    Boot,
+}
+
+const LONG_MS: i64 = 700;
+
+pub fn spawn<F: Fn(ButtonEvent, i64) + Send + 'static>(on_key: F) {
     let mut buttons = [
         Button { name: "boot", gpio: 9, pressed_level: 0, pressed: false, candidate: false, stable_samples: 0 },
         Button { name: "key", gpio: 10, pressed_level: 0, pressed: false, candidate: false, stable_samples: 0 },
@@ -54,7 +65,16 @@ pub fn spawn<F: Fn(i64) + Send + 'static>(on_key: F) {
                 "buttons: idle levels (raw GPIO) {} (expected boot=1 key=1 pwr=0; pressed is boot=0 key=0 pwr=1)",
                 idle.join(" ")
             );
+            let mut key_down_at: Option<i64> = None;
+            let mut long_fired = false;
             loop {
+                if let Some(t0) = key_down_at {
+                    let now = unsafe { sys::esp_timer_get_time() };
+                    if !long_fired && now - t0 >= LONG_MS * 1000 {
+                        long_fired = true;
+                        on_key(ButtonEvent::KeyLong, now);
+                    }
+                }
                 for b in buttons.iter_mut() {
                     let now = unsafe { sys::gpio_get_level(b.gpio) } == b.pressed_level;
                     if now == b.pressed {
@@ -71,8 +91,19 @@ pub fn spawn<F: Fn(i64) + Send + 'static>(on_key: F) {
                         b.pressed = now;
                         b.stable_samples = 0;
                         log::info!("button: {} {}", b.name, if now { "down" } else { "up" });
-                        if now && b.name == "key" {
-                            on_key(unsafe { sys::esp_timer_get_time() });
+                        let t = unsafe { sys::esp_timer_get_time() };
+                        if b.name == "key" {
+                            if now {
+                                key_down_at = Some(t);
+                                long_fired = false;
+                            } else {
+                                if key_down_at.is_some() && !long_fired {
+                                    on_key(ButtonEvent::KeyShort, t);
+                                }
+                                key_down_at = None;
+                            }
+                        } else if now && b.name == "boot" {
+                            on_key(ButtonEvent::Boot, t);
                         }
                     }
                 }

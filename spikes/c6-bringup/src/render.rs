@@ -4,6 +4,7 @@
 //! wants them on the wire, so no extra pass is needed before a transfer.
 
 use crate::font::Font;
+use crate::scaled::{Family, Filter};
 
 /// RGB565 from 0xRRGGBB.
 pub const fn rgb(hex: u32) -> u16 {
@@ -38,6 +39,10 @@ pub enum Cmd {
     RoundRect { rect: Rect, r: i32, color: u16 },
     /// Text with its baseline at `y`, left edge at `x`.
     Text { x: i32, y: i32, font: &'static Font, color: u16, text: heapless_str::Str },
+    /// Scaled text run (spike #22): position in 1/256 px, size in 1/16 px, opacity 0..=256.
+    Run { x: i32, y: i32, size16: i32, fam: Family, filter: Filter, color: u16, op: u32, text: heapless_str::Str },
+    /// Scaled alpha icon, top-left at (x, y) in 1/256 px.
+    Icon { x: i32, y: i32, size16: i32, fam: Family, filter: Filter, color: u16, op: u32 },
 }
 
 /// Small owned string without pulling in a crate (text changes at runtime: counters).
@@ -67,7 +72,7 @@ pub struct Band<'a> {
 }
 
 #[inline(always)]
-fn blend(dst_be: u16, src: u16, a: u32) -> u16 {
+pub(crate) fn blend(dst_be: u16, src: u16, a: u32) -> u16 {
     // a in 0..=256
     let d = u16::from_be(dst_be) as u32;
     let s = src as u32;
@@ -215,6 +220,10 @@ impl Band<'_> {
             match c {
                 Cmd::RoundRect { rect, r, color } => self.round_rect(*rect, *r, *color),
                 Cmd::Text { x, y, font, color, text } => self.text(*x, *y, font, *color, text.as_str()),
+                Cmd::Run { x, y, size16, fam, filter, color, op, text } => {
+                    self.run(*x, *y, *size16, *fam, *filter, *color, *op, text.as_str())
+                }
+                Cmd::Icon { x, y, size16, fam, filter, color, op } => self.icon(*x, *y, *size16, *fam, *filter, *color, *op),
             }
         }
     }

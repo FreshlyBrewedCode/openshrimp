@@ -1,12 +1,15 @@
-//! Spike #9: ESP32-C6 bring-up. Powers the panel, inits the CO5300 over QSPI, draws a widget-like
-//! Ember screen with our own band renderer, measures, then keeps animating. Numbers are logged on
-//! lines starting with `NUM|` (grep them out of the serial log).
+//! Spike #22 on top of #9: scaled glyphs in motion. Boots as before (panel, test pattern), runs the
+//! scaled-blit benchmarks if built with OPENSHRIMP_BENCH=1, connects to the test server if the
+//! OPENSHRIMP_* variables were baked in, then cycles the morph demo (`demo.rs`) for as long as the
+//! board is on. Numbers are logged on lines starting with `NUM|` (grep them out of the serial log).
 
 mod buttons;
+mod demo;
 mod font;
 mod panel;
 mod pmic;
 mod render;
+mod scaled;
 
 use esp_idf_svc::{
     eventloop::EspSystemEventLoop,
@@ -19,14 +22,10 @@ use esp_idf_svc::{
 };
 use std::{sync::mpsc, time::Duration};
 use panel::{Panel, H, W};
+use buttons::ButtonEvent;
+use demo::{BG, FULL, ORANGE};
 use render::{heapless_str::Str, rgb, Band, Cmd, Rect};
-
-// Ember tokens (docs/design/README.md).
-const BG: u16 = rgb(0x000000);
-const DIM: u16 = rgb(0x8A8580);
-const INK: u16 = rgb(0xF4EFE8);
-const TRACK: u16 = rgb(0x2A2826);
-const ORANGE: u16 = rgb(0xFF6A3D);
+use scaled::{Family, Filter};
 
 /// QSPI clock: Waveshare's demo value. The pins go through the GPIO matrix (not the IOMUX pins).
 /// Override at build time with OPENSHRIMP_PCLK_MHZ (timing experiments only).
@@ -47,14 +46,8 @@ const fn parse_u32(s: &str) -> u32 {
 }
 const MAX_BAND: i32 = 60;
 
-// Layout at 2x design units: 30u content padding = 60 px.
-const PAD: i32 = 60;
-const BAR: Rect = Rect::new(PAD, 184, W - 2 * PAD, 8);
-const DETAIL: Rect = Rect::new(PAD, 200, W - 2 * PAD, 44);
-const NOTICE: Rect = Rect::new(PAD, 262, W - 2 * PAD, 56);
-const PANE: Rect = Rect::new(PAD, 336, W - 2 * PAD, 80);
-const PANE_80U: Rect = Rect::new(0, 300, W, 160);
-const FULL: Rect = Rect::new(0, 0, W, H);
+/// Width available to the received detail text (it is drawn at 24 px in a pane).
+const DETAIL_W: i32 = 360;
 
 fn now_us() -> i64 {
     unsafe { sys::esp_timer_get_time() }
@@ -75,46 +68,6 @@ fn log_heap(tag: &str) {
     log::info!("NUM|heap|{tag}|free={free}|min_free={min}|largest_dma_block={largest}");
 }
 
-/// The widget-like screen: label, value, progress bar, a detail counter and an orange strip.
-fn scene(progress_permille: i32, detail: &str) -> Vec<Cmd> {
-    scene_p(progress_permille, detail, "docs")
-}
-
-/// The same screen with a custom label in the orange pane (the server can change it).
-fn scene_p(progress_permille: i32, detail: &str, pane: &str) -> Vec<Cmd> {
-    let f32_ = &font::MEDIUM_32;
-    let f88 = &font::SEMIBOLD_88;
-    let fill_w = (BAR.w * progress_permille / 1000).max(BAR.h);
-    let pane_text_y = PANE.y + PANE.h / 2 + 11;
-    vec![
-        Cmd::Text { x: PAD, y: 84, font: f32_, color: DIM, text: Str::new("fix-auth") },
-        Cmd::Text { x: PAD - 3, y: 160, font: f88, color: INK, text: Str::new("Working") },
-        Cmd::RoundRect { rect: BAR, r: BAR.h / 2, color: TRACK },
-        Cmd::RoundRect { rect: Rect::new(BAR.x, BAR.y, fill_w, BAR.h), r: BAR.h / 2, color: INK },
-        Cmd::Text { x: PAD, y: 232, font: f32_, color: DIM, text: Str::new(detail) },
-        // Warm-white "notice" strip with black text: checks dark-on-light anti-aliasing next to the
-        // orange one (photo: black on orange looked maroon; the blend is exact, see VERDICT.md).
-        Cmd::RoundRect { rect: NOTICE, r: 20, color: INK },
-        Cmd::Text { x: NOTICE.x + 24, y: NOTICE.y + NOTICE.h / 2 + 11, font: f32_, color: BG, text: Str::new("notice") },
-        Cmd::Text {
-            x: NOTICE.x + NOTICE.w - 24 - f32_.width("reply"),
-            y: NOTICE.y + NOTICE.h / 2 + 11,
-            font: f32_,
-            color: BG,
-            text: Str::new("reply"),
-        },
-        Cmd::RoundRect { rect: PANE, r: 24, color: ORANGE },
-        Cmd::Text { x: PANE.x + 24, y: pane_text_y, font: f32_, color: BG, text: Str::new(pane) },
-        Cmd::Text {
-            x: PANE.x + PANE.w - 24 - f32_.width("asks"),
-            y: pane_text_y,
-            font: f32_,
-            color: BG,
-            text: Str::new("asks"),
-        },
-    ]
-}
-
 /// The phase-1 detail line: a call counter.
 fn counter(calls: u32) -> String {
     format!("npm test \u{00B7} {calls} calls")
@@ -129,8 +82,8 @@ fn fit_detail(text: &str) -> String {
         let c = if matches!(c, ' '..='~' | '\u{00B7}') { c } else { '?' };
         let mut next = out.clone();
         next.push(c);
-        if next.len() > 32 || f.width(&next) > DETAIL.w {
-            while !out.is_empty() && (out.len() + 3 > 32 || f.width(&out) + f.width("...") > DETAIL.w) {
+        if next.len() > 32 || f.width(&next) > DETAIL_W {
+            while !out.is_empty() && (out.len() + 3 > 32 || f.width(&out) + f.width("...") > DETAIL_W) {
                 out.pop();
             }
             out.push_str("...");
@@ -202,40 +155,105 @@ fn ms(us: i64) -> String {
     format!("{}.{:02}", us / 1000, (us % 1000) / 10)
 }
 
+const FILTERS: [(&str, Filter); 4] = [
+    ("nn_larger", Filter::NnLarger),
+    ("bilin_larger", Filter::BilinLarger),
+    ("bilin_nearest", Filter::BilinNearest),
+    ("blend", Filter::Blend),
+];
+
+fn bench_row(r: &mut Renderer, what: &str, filt: &str, list: &[Cmd], area: Rect, runs: i64) {
+    let s = r.avg(list, area, MAX_BAND, false, runs);
+    let p = r.avg(list, area, MAX_BAND, true, runs);
+    log::info!(
+        "NUM|scaled|{what}|{filt}|{}x{}|render_ms={}|serial_total_ms={}|pipelined_ms={}",
+        area.w, area.h, ms(s.render), ms(s.total), ms(p.total)
+    );
+}
+
+/// Scaled-blit costs: a text line, a big value, an 80-unit pane, four panes (the full screen) and the
+/// demo's own frame; each crisp (at rest, baked sizes) against every filter mid-morph.
 fn bench(r: &mut Renderer) {
-    let list = scene(420, &counter(14));
     log::info!("NUM|qspi_clock_hz|{}", r.panel.pclk_hz);
-    log::info!("NUM|full|band_h|band_buf_bytes_x2|serial_render_ms|serial_xfer_ms|serial_total_ms|pipelined_total_ms|pipelined_fps");
-    for band_h in [8, 16, 32, 48, 60] {
-        let s = r.avg(&list, FULL, band_h, false, 3);
-        let p = r.avg(&list, FULL, band_h, true, 3);
-        log::info!(
-            "NUM|full|{band_h}|{}|{}|{}|{}|{}|{}",
-            2 * W * band_h * 2,
-            ms(s.render),
-            ms(s.xfer),
-            ms(s.total),
-            ms(p.total),
-            1_000_000 / p.total.max(1)
-        );
+    let mut total = 0;
+    for (name, f) in [
+        ("MEDIUM_20", &font::MEDIUM_20), ("MEDIUM_24", &font::MEDIUM_24), ("MEDIUM_32", &font::MEDIUM_32),
+        ("SEMIBOLD_40", &font::SEMIBOLD_40), ("SEMIBOLD_56", &font::SEMIBOLD_56), ("SEMIBOLD_88", &font::SEMIBOLD_88),
+    ] {
+        log::info!("NUM|font_bytes|{name}|{}", f.bitmap.len());
+        total += f.bitmap.len();
     }
-    log::info!("NUM|partial|region|w|h|serial_render_ms|serial_xfer_ms|serial_total_ms|pipelined_total_ms");
-    for (name, area) in [("pane_80u_fullwidth", PANE_80U), ("pane_strip", PANE), ("detail_text", DETAIL), ("bar", BAR)] {
-        let s = r.avg(&list, area, MAX_BAND, false, 5);
-        let p = r.avg(&list, area, MAX_BAND, true, 5);
-        log::info!("NUM|partial|{name}|{}|{}|{}|{}|{}|{}", area.w, area.h, ms(s.render), ms(s.xfer), ms(s.total), ms(p.total));
+    for (name, i) in [("SHRIMP_48", &font::SHRIMP_48), ("SHRIMP_96", &font::SHRIMP_96)] {
+        log::info!("NUM|font_bytes|{name}|{}", i.bitmap.len());
+        total += i.bitmap.len();
     }
-    // Animated small region: the progress bar, as fast as it goes for 2 s.
-    for (name, area) in [("bar", BAR), ("detail_text", DETAIL)] {
-        let t0 = now_us();
-        let mut frames = 0i64;
-        while now_us() - t0 < 2_000_000 {
-            let l = scene((frames as i32 * 7) % 1000, &counter(frames as u32));
-            r.region(&l, area, MAX_BAND, true);
-            frames += 1;
+    log::info!("NUM|font_bytes|total|{total}");
+
+    // Text line, 360x44: "npm test · 14 calls", crisp 32 px against 27.3 px at a sub-pixel position
+    // (and 32 px at a sub-pixel position, which isolates the cost of the scaled path itself).
+    let line_area = Rect::new(60, 200, 360, 44);
+    let txt = "npm test \u{00B7} 14 calls";
+    let crisp = [Cmd::Text { x: 60, y: 232, font: &font::MEDIUM_32, color: demo::INK, text: Str::new(txt) }];
+    bench_row(r, "line", "crisp", &crisp, line_area, 20);
+    for (name, f) in FILTERS {
+        for (tag, size16) in [("27.3px", 27 * 16 + 5), ("32px_subpixel", 32 * 16)] {
+            let l = [Cmd::Run { x: (60 << 8) + 100, y: (232 << 8) + 77, size16, fam: Family::Text(&font::MEDIUM), filter: f, color: demo::INK, op: 256, text: Str::new(txt) }];
+            bench_row(r, &format!("line_{tag}"), name, &l, line_area, 20);
         }
-        let dt = now_us() - t0;
-        log::info!("NUM|anim|{name}|frames={frames}|fps={}|us_per_frame={}", frames * 1_000_000 / dt, dt / frames);
+    }
+    // Faded line (opacity 50 %), bilinear larger.
+    let l = [Cmd::Run { x: (60 << 8) + 100, y: (232 << 8) + 77, size16: 27 * 16 + 5, fam: Family::Text(&font::MEDIUM), filter: Filter::BilinLarger, color: demo::INK, op: 128, text: Str::new(txt) }];
+    bench_row(r, "line_27.3px_fade50", "bilin_larger", &l, line_area, 20);
+
+    // Big value, 400x110: "Working" crisp 88 px against 72.4 px.
+    let val_area = Rect::new(40, 80, 400, 110);
+    let crisp = [Cmd::Text { x: 40, y: 170, font: &font::SEMIBOLD_88, color: demo::INK, text: Str::new("Working") }];
+    bench_row(r, "value", "crisp", &crisp, val_area, 10);
+    for (name, f) in FILTERS {
+        let l = [Cmd::Run { x: (40 << 8) + 90, y: (170 << 8) + 50, size16: 72 * 16 + 6, fam: Family::Text(&font::SEMIBOLD), filter: f, color: demo::INK, op: 256, text: Str::new("Working") }];
+        bench_row(r, "value_72.4px", name, &l, val_area, 10);
+    }
+
+    // Pane of 80 units (480x160): label, value, shrimp, bar, extra line, all morphing.
+    let pane_area = Rect::new(0, 300, 480, 160);
+    for (tag, t) in [("rest", 0u32), ("e0.5", 32768), ("e0.9", 58982)] {
+        let mut l = Vec::new();
+        demo::pane(&mut l, pane_area, &demo::BENCH_160, t, Filter::BilinLarger, "");
+        if t == 0 {
+            bench_row(r, "pane80", "crisp", &l, pane_area, 10);
+            continue;
+        }
+        for (name, f) in FILTERS {
+            let mut l = Vec::new();
+            demo::pane(&mut l, pane_area, &demo::BENCH_160, t, f, "");
+            bench_row(r, &format!("pane80_{tag}"), name, &l, pane_area, 10);
+        }
+    }
+    // Four panes of 120 px, all morphing, the whole screen.
+    for (tag, t) in [("rest", 0u32), ("e0.5", 32768), ("e0.9", 58982)] {
+        for (name, f) in if t == 0 { &FILTERS[1..2] } else { &FILTERS[..] } {
+            let mut l = Vec::new();
+            for i in 0..4 {
+                demo::pane(&mut l, Rect::new(0, i * 120, 480, 120), &demo::BENCH_120, t, *f, "");
+            }
+            bench_row(r, &format!("full4_{tag}"), if t == 0 { "crisp" } else { name }, &l, FULL, 5);
+        }
+    }
+    // The demo's own frame (two panes + caption, 480x424 region), mid-move and at rest.
+    for (tag, s) in [("rest", 0u32), ("s0.5", 32768), ("s0.9", 58982)] {
+        for (name, f) in [("snap", Filter::Snap), ("nn_larger", Filter::NnLarger), ("bilin_larger", Filter::BilinLarger), ("bilin_nearest", Filter::BilinNearest), ("blend", Filter::Blend)] {
+            if s == 0 && name != "snap" {
+                continue;
+            }
+            let v = demo::View { filter: f, s, moving: s != 0 };
+            let l = demo::screen(2, &v, false, "npm test");
+            bench_row(r, &format!("demo_frame_{tag}"), name, &l, demo::PANES_AREA, 5);
+        }
+    }
+    // Throughput check of the scaled path in isolation: shrimp 96 -> 70 px, as fast as it goes.
+    for (name, f) in FILTERS {
+        let l = [Cmd::Icon { x: 100 << 8, y: 100 << 8, size16: 70 * 16, fam: Family::Icon(&font::SHRIMP), filter: f, color: demo::ORANGE, op: 256 }];
+        bench_row(r, "icon_70px", name, &l, Rect::new(90, 90, 100, 100), 20);
     }
 }
 
@@ -294,7 +312,7 @@ fn main() -> anyhow::Result<()> {
     let (tx, rx) = mpsc::channel::<WsEvent>();
     let tx_key = tx.clone();
     let tx_test = tx.clone();
-    buttons::spawn(move |t| drop(tx_key.send(WsEvent::Key(t))));
+    buttons::spawn(move |e, t| drop(tx_key.send(WsEvent::Btn(e, t))));
 
     let t = r.region(&[], FULL, MAX_BAND, true);
     log::info!("NUM|clear_black_ms|{}", ms(t.total));
@@ -302,13 +320,15 @@ fn main() -> anyhow::Result<()> {
     for (name, color) in [("white", rgb(0xFFFFFF)), ("orange", ORANGE)] {
         log::info!("testpattern: full screen {name}");
         r.region(&[Cmd::RoundRect { rect: FULL, r: 0, color }], FULL, MAX_BAND, true);
-        FreeRtos::delay_ms(2000);
+        FreeRtos::delay_ms(800);
     }
     r.region(&[], FULL, MAX_BAND, true);
     FreeRtos::delay_ms(300);
 
-    bench(&mut r);
-    log_heap("after_bench");
+    if option_env!("OPENSHRIMP_BENCH").is_some() {
+        bench(&mut r);
+        log_heap("after_bench");
+    }
 
     // Wi-Fi and the test server: credentials and the server URL are baked from the environment at
     // build time (OPENSHRIMP_WIFI_SSID / OPENSHRIMP_WIFI_PASS / OPENSHRIMP_WS_URL), kept out of the
@@ -328,51 +348,15 @@ fn main() -> anyhow::Result<()> {
         cc.password = pass.try_into().unwrap_or_default();
     }
     let has_creds = !cc.ssid.is_empty();
-    wifi.set_configuration(&Configuration::Client(cc))?;
-    let t = now_us();
-    wifi.start()?;
-    log::info!("NUM|wifi_start_ms|{}", (now_us() - t) / 1000);
-    log_heap("wifi_started");
-    let t = now_us();
-    // With credentials baked in the scans only diagnosed a missing network (phase 2): skip them, they
-    // cost 5 s of boot. Without credentials, scan and report.
-    match if has_creds { Ok(Vec::new()) } else { wifi.scan() } {
-        Ok(aps) if has_creds && aps.is_empty() => {}
-        Ok(aps) => {
-            log::info!("NUM|wifi_scan|aps={}|ms={}", aps.len(), (now_us() - t) / 1000);
-            // Never log the SSID itself: only whether ours is visible and how.
-            let ours = option_env!("OPENSHRIMP_WIFI_SSID").unwrap_or("");
-            match aps.iter().find(|a| a.ssid.as_str() == ours) {
-                Some(a) => log::info!(
-                    "wifi: configured network visible: channel {} rssi {} auth {:?}",
-                    a.channel, a.signal_strength, a.auth_method
-                ),
-                None if has_creds => log::warn!("wifi: configured network NOT in the scan (2.4 GHz only on the C6)"),
-                None => {}
-            }
-            if has_creds {
-                // Targeted active scan for our SSID (all channels, hidden too).
-                let sc = esp_idf_svc::wifi::config::ScanConfig {
-                    ssid: ours.try_into().ok(),
-                    show_hidden: true,
-                    ..Default::default()
-                };
-                let found = wifi.wifi_mut().start_scan(&sc, true).and_then(|_| wifi.wifi_mut().get_scan_result());
-                match found {
-                    Ok(v) => {
-                        log::info!("wifi: targeted scan: {} BSS with our SSID", v.len());
-                        for a in &v {
-                            log::info!("wifi:   channel {} rssi {} auth {:?}", a.channel, a.signal_strength, a.auth_method);
-                        }
-                    }
-                    Err(e) => log::warn!("wifi: targeted scan failed: {e}"),
-                }
-            }
-        }
-        Err(e) => log::warn!("wifi scan failed: {e}"),
-    }
-    log_heap("wifi_after_scan");
     let mut t_wifi_up = None;
+    // Without baked credentials the radio is never started: the demo does not need the link.
+    if has_creds {
+        wifi.set_configuration(&Configuration::Client(cc))?;
+        let t = now_us();
+        wifi.start()?;
+        log::info!("NUM|wifi_start_ms|{}", (now_us() - t) / 1000);
+        log_heap("wifi_started");
+    }
     if has_creds {
         // Own connect loop instead of BlockingWifi::connect (which waits 10 s per attempt): ask for the
         // association, poll every 50 ms, and ask again if nothing has happened after RETRY_US.
@@ -449,44 +433,44 @@ fn main() -> anyhow::Result<()> {
         log::info!("ws: no OPENSHRIMP_WS_URL (or no Wi-Fi credentials) baked in, skipping");
     }
 
-    // Steady state: the bar advances every frame (~30 fps target). The detail line shows the call
-    // counter until the first message from the server, then the last received `detail` text.
+    // The demo: cycles through demo::PARTS for as long as the board is on. KEY short = next part,
+    // BOOT = pause / resume, KEY long = screen off / on. Frames are drawn only when the picture
+    // changes (a move, a message, a button), at 30 fps while something moves.
     let mut detail: Option<String> = None;
-    let mut calls = 14u32;
-    let full = scene(0, &counter(calls));
-    r.region(&full, FULL, MAX_BAND, true);
-    let mut progress = 0i32;
-    let mut stats = FrameStats::default();
-    let mut t_count = now_us();
+    let mut part = 0usize;
+    let mut part_t0 = now_us();
+    let mut frozen_since: Option<i64> = None;
+    let mut paused = false;
+    let mut screen_on = true;
+    let mut dirty_full = true;
+    let mut dirty = true;
+    let mut last_view: Option<demo::View> = None;
+    let mut prev_moving_start: Option<i64> = None;
+    let mut mstats = MorphStats::default();
     let mut t_log = now_us();
     let mut t_wifi_check = now_us();
     let mut t_disconnected: Option<i64> = None;
     let mut ws_state = "down";
-    let mut phase = String::from("idle");
-    let mut pane_label = String::from("docs");
     let mut first_connect = true;
     let mut msg_count = 0u32;
     let mut pending: Vec<(Option<u32>, i64, i64)> = Vec::new();
-    let mut dirty_detail = false;
-    let mut dirty_pane = false;
     let mut rx_to_drawn: Vec<i64> = Vec::new();
     let mut next_frame = now_us();
-    let mut last_frame_start = now_us();
     let t_loop_start = now_us();
-    let mut screen_on = true;
-    // Test aid (build with OPENSHRIMP_SCREEN_SELFTEST=1): fake two KEY presses 3 s and 6 s after the
-    // loop starts, so the screen goes dark for 3 s without anybody touching the board.
-    if option_env!("OPENSHRIMP_SCREEN_SELFTEST").is_some() {
+    log::info!("demo: part 1/{}: {}", demo::PARTS.len(), demo::PARTS[0].name);
+    // Test aid (build with OPENSHRIMP_DEMO_SELFTEST=1): fake presses, so the button paths run without
+    // anybody touching the board: pause at 40 s, resume at 46 s, next part at 50 s, screen off/on at 54/57 s.
+    if option_env!("OPENSHRIMP_DEMO_SELFTEST").is_some() {
         std::thread::spawn(move || {
-            for _ in 0..2 {
-                std::thread::sleep(Duration::from_secs(3));
-                log::info!("selftest: injecting a KEY press");
-                drop(tx_test.send(WsEvent::Key(now_us())));
+            for (wait, ev) in [(40, ButtonEvent::Boot), (6, ButtonEvent::Boot), (4, ButtonEvent::KeyShort), (4, ButtonEvent::KeyLong), (3, ButtonEvent::KeyLong)] {
+                std::thread::sleep(Duration::from_secs(wait));
+                log::info!("selftest: injecting a button event");
+                drop(tx_test.send(WsEvent::Btn(ev, now_us())));
             }
         });
     }
     loop {
-        // Wait for the next frame, but wake at once for a message from the server.
+        // Wait for the next frame, but wake at once for a message or a button.
         let wait = (next_frame - now_us()).max(0) as u64;
         let mut events = Vec::new();
         if let Ok(e) = rx.recv_timeout(Duration::from_micros(wait)) {
@@ -522,32 +506,54 @@ fn main() -> anyhow::Result<()> {
                     }
                     ws_state = "down";
                 }
-                WsEvent::Key(t) => {
+                WsEvent::Btn(b, t) => {
                     // A press during boot (test pattern, benchmarks, Wi-Fi) is stale by now.
                     if t < t_loop_start {
-                        log::info!("screen: KEY pressed before the demo loop started, ignored");
+                        log::info!("buttons: pressed before the demo loop started, ignored");
                         continue;
                     }
-                    let t0 = now_us();
-                    if screen_on {
-                        screen_on = false;
-                        match r.panel.sleep() {
-                            Ok(()) => log::info!("screen: off (brightness 0, display off, sleep in) in {} ms", (now_us() - t0) / 1000),
-                            Err(e) => log::warn!("screen: sleep failed: {e}"),
+                    match b {
+                        ButtonEvent::KeyShort if screen_on => {
+                            mstats.flush(demo::PARTS[part].name);
+                            part = (part + 1) % demo::PARTS.len();
+                            part_t0 = now_us();
+                            if paused {
+                                frozen_since = Some(part_t0);
+                            }
+                            last_view = None;
+                            dirty_full = true;
+                            log::info!("demo: part {}/{}: {}", part + 1, demo::PARTS.len(), demo::PARTS[part].name);
                         }
-                    } else {
-                        let text = detail.clone().unwrap_or_else(|| counter(calls));
-                        let res = r.panel.wake_begin().and_then(|_| {
-                            // Redraw while the display is still off, then show it: no stale frame.
-                            r.region(&scene(progress.min(1000), &text), FULL, MAX_BAND, true);
-                            r.panel.wake_end()
-                        });
-                        screen_on = true;
-                        next_frame = now_us();
-                        match res {
-                            Ok(()) => log::info!("screen: on (sleep out, redraw, display on, brightness) in {} ms", (now_us() - t0) / 1000),
-                            Err(e) => log::warn!("screen: wake failed: {e}"),
+                        ButtonEvent::Boot if screen_on => {
+                            paused = !paused;
+                            dirty_full = true;
+                            log::info!("demo: {}", if paused { "paused" } else { "resumed" });
                         }
+                        ButtonEvent::KeyLong => {
+                            let t0 = now_us();
+                            if screen_on {
+                                screen_on = false;
+                                match r.panel.sleep() {
+                                    Ok(()) => log::info!("screen: off in {} ms", (now_us() - t0) / 1000),
+                                    Err(e) => log::warn!("screen: sleep failed: {e}"),
+                                }
+                            } else {
+                                let v = demo::view(&demo::PARTS[part], (frozen_since.unwrap_or(t0) - part_t0) / 1000);
+                                let text = detail.clone().unwrap_or_else(|| counter(14));
+                                let res = r.panel.wake_begin().and_then(|_| {
+                                    r.region(&demo::screen(part, &v, paused, &text), FULL, MAX_BAND, true);
+                                    r.panel.wake_end()
+                                });
+                                screen_on = true;
+                                last_view = Some(v);
+                                next_frame = now_us();
+                                match res {
+                                    Ok(()) => log::info!("screen: on in {} ms", (now_us() - t0) / 1000),
+                                    Err(e) => log::warn!("screen: wake failed: {e}"),
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 WsEvent::Text(t_rx, text) => {
@@ -567,50 +573,69 @@ fn main() -> anyhow::Result<()> {
                         let err = unsafe { sys::esp_wifi_set_ps(mode) };
                         log::info!("NUM|wifi_power_save_set|{}|err={err}", ps_name(mode));
                     }
-                    if let Some(ph) = msg.phase {
-                        if ph != phase {
-                            log::info!("NUM|phase_end|{phase}|{}|{}", stats.summary(), rx_summary(&mut rx_to_drawn));
-                            stats = FrameStats::default();
-                            phase = ph;
-                        }
-                    }
-                    let pane_msg = msg.pane.is_some();
-                    if let Some(p) = msg.pane {
-                        pane_label = fit_detail(&p).chars().take(10).collect();
-                        dirty_pane = true;
-                    }
                     if let Some(d) = msg.detail.as_deref() {
                         detail = Some(fit_detail(d));
-                        dirty_detail = true;
-                    }
-                    if msg.detail.is_some() || pane_msg {
+                        dirty = true;
                         pending.push((msg.seq, t_rx, now_us() - t_rx));
                     }
                 }
             }
         }
-        // One redraw for everything that arrived since the last pass (a burst of N messages costs one
-        // redraw, not N), then one ack per message. Screen off: the state is kept, nothing is drawn.
-        if !pending.is_empty() {
-            let mut redraw_us = 0;
-            if screen_on {
-                let shown = detail.clone().unwrap_or_else(|| counter(calls));
-                let list = scene_p(progress.min(1000), &shown, &pane_label);
-                if dirty_detail {
-                    redraw_us += r.region(&list, DETAIL, MAX_BAND, true).total;
-                }
-                if dirty_pane {
-                    redraw_us += r.region(&list, PANE_80U, MAX_BAND, true).total;
-                }
+        if now_us() < next_frame {
+            continue;
+        }
+        let t0 = now_us();
+        // Absolute schedule (the wait rounds up to whole milliseconds; a fixed offset from the wake-up
+        // would drift to ~35 ms), resynchronised when a frame ran long.
+        next_frame = (next_frame + FRAME_US).max(t0);
+
+        // The demo clock: stopped while paused or while the screen is off.
+        let frozen = paused || !screen_on;
+        match (frozen, frozen_since) {
+            (true, None) => frozen_since = Some(t0),
+            (false, Some(f)) => {
+                part_t0 += t0 - f;
+                frozen_since = None;
             }
-            dirty_detail = false;
-            dirty_pane = false;
+            _ => {}
+        }
+        let mut el_ms = (frozen_since.unwrap_or(t0) - part_t0) / 1000;
+        if !frozen && el_ms >= demo::PARTS[part].ms {
+            mstats.flush(demo::PARTS[part].name);
+            part = (part + 1) % demo::PARTS.len();
+            part_t0 = t0;
+            el_ms = 0;
+            dirty_full = true;
+            log::info!("demo: part {}/{}: {}", part + 1, demo::PARTS.len(), demo::PARTS[part].name);
+        }
+        let v = demo::view(&demo::PARTS[part], el_ms);
+        let mut redraw_us = 0;
+        if screen_on && (dirty || dirty_full || last_view != Some(v)) {
+            let text = detail.clone().unwrap_or_else(|| counter(14));
+            let list = demo::screen(part, &v, paused, &text);
+            let area = if dirty_full { FULL } else { demo::PANES_AREA };
+            r.region(&list, area, MAX_BAND, true);
+            let t1 = now_us();
+            redraw_us = t1 - t0;
+            if v.moving {
+                if let Some(prev) = prev_moving_start {
+                    mstats.frame(t0 - prev, redraw_us);
+                }
+                prev_moving_start = Some(t0);
+            } else {
+                prev_moving_start = None;
+            }
+            last_view = Some(v);
+            dirty = false;
+            dirty_full = false;
+        }
+        // One ack per message, after the redraw that shows it.
+        if !pending.is_empty() {
             let t_drawn = now_us();
             let (free, min, _) = heap();
             for (seq, t_rx, parse_us) in pending.drain(..) {
                 msg_count += 1;
                 rx_to_drawn.push(t_drawn - t_rx);
-                // Per-message lines would flood the log at 5/s for minutes: keep every 10th.
                 if msg_count % 10 == 1 {
                     log::info!(
                         "NUM|ws_msg|seq={}|rx_to_drawn_us={}|queue_and_parse_us={parse_us}|redraw_us={redraw_us}",
@@ -627,26 +652,6 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         }
-        if now_us() < next_frame {
-            continue;
-        }
-
-        let t0 = now_us();
-        stats.interval(t0 - last_frame_start);
-        last_frame_start = t0;
-        // Screen off: no drawing (the panel is asleep), just a slow tick for Wi-Fi and the logs.
-        next_frame = t0 + if screen_on { FRAME_US } else { OFF_TICK_US };
-        if screen_on {
-            progress = (progress + 4) % 1004;
-            let text = detail.clone().unwrap_or_else(|| counter(calls));
-            r.region(&scene(progress.min(1000), &text), BAR, MAX_BAND, true);
-            if detail.is_none() && now_us() - t_count >= 1_000_000 {
-                t_count = now_us();
-                calls += 1;
-                r.region(&scene(progress.min(1000), &counter(calls)), DETAIL, MAX_BAND, true);
-            }
-        }
-        stats.busy(now_us() - t0);
 
         if has_creds && now_us() - t_wifi_check >= 5_000_000 {
             t_wifi_check = now_us();
@@ -658,21 +663,47 @@ fn main() -> anyhow::Result<()> {
         if now_us() - t_log >= 10_000_000 {
             let (free, min, _) = heap();
             log::info!(
-                "NUM|steady|phase={phase}|{}|free={free}|min_free={min}|screen={}|wifi={}|ws={ws_state}|msgs={msg_count}|{}",
-                stats.summary(),
+                "NUM|steady|part={}|free={free}|min_free={min}|screen={}|paused={paused}|wifi={}|ws={ws_state}|msgs={msg_count}|{}",
+                part + 1,
                 if screen_on { "on" } else { "off" },
-                if !has_creds { "started" } else if wifi.is_connected().unwrap_or(false) { "connected" } else { "down" },
+                if !has_creds { "off" } else if wifi.is_connected().unwrap_or(false) { "connected" } else { "down" },
                 rx_summary(&mut rx_to_drawn),
             );
             t_log = now_us();
-            stats = FrameStats::default();
         }
     }
 }
 
+/// Frame intervals (start to start, target 33.3 ms) and busy times (render + wire) of the frames of
+/// one part that were drawn while something moved. Logged raw at the end of the part (in chunks, so
+/// the log lines stay short); percentiles are computed from them afterwards.
+#[derive(Default)]
+struct MorphStats {
+    intervals: Vec<i64>,
+    busy: Vec<i64>,
+}
+
+impl MorphStats {
+    fn frame(&mut self, interval_us: i64, busy_us: i64) {
+        self.intervals.push(interval_us);
+        self.busy.push(busy_us);
+    }
+    fn flush(&mut self, name: &str) {
+        for (tag, v) in [("iv", &self.intervals), ("busy", &self.busy)] {
+            for chunk in v.chunks(24) {
+                let s: Vec<String> = chunk.iter().map(|x| x.to_string()).collect();
+                log::info!("NUM|morph_{tag}_us|{}|{}", name.split_whitespace().next().unwrap_or("?"), s.join(","));
+            }
+        }
+        if !self.intervals.is_empty() {
+            log::info!("NUM|morph_end|{}|frames={}", name.split_whitespace().next().unwrap_or("?"), self.intervals.len());
+        }
+        self.intervals.clear();
+        self.busy.clear();
+    }
+}
+
 const FRAME_US: i64 = 33_333;
-/// Loop tick while the screen is off.
-const OFF_TICK_US: i64 = 250_000;
 const WS_RECONNECT_MS: u64 = 1000;
 /// Ask Wi-Fi for the association again if nothing happened after this long.
 const WIFI_RETRY_US: i64 = 4_000_000;
@@ -694,8 +725,8 @@ enum WsEvent {
     Connected(i64),
     Disconnected(i64),
     Text(i64, String),
-    /// A debounced KEY (GPIO 10) press, with its time: toggles the screen.
-    Key(i64),
+    /// A button event (KEY short / long, BOOT) with its time.
+    Btn(ButtonEvent, i64),
 }
 
 /// What the spike understands from the server: `{"detail": "...", "seq": n}`.
@@ -722,39 +753,3 @@ fn rx_summary(v: &mut Vec<i64>) -> String {
     out
 }
 
-/// Frame interval (start to start, target 33.3 ms) and busy time per frame, over a log period.
-#[derive(Default)]
-struct FrameStats {
-    intervals: Vec<i64>,
-    busy_sum: i64,
-    busy_max: i64,
-}
-
-impl FrameStats {
-    fn interval(&mut self, us: i64) {
-        self.intervals.push(us);
-    }
-    fn busy(&mut self, us: i64) {
-        self.busy_sum += us;
-        self.busy_max = self.busy_max.max(us);
-    }
-    fn summary(&mut self) -> String {
-        let v = &mut self.intervals;
-        if v.is_empty() {
-            return "frames=0".into();
-        }
-        v.sort_unstable();
-        let pct = |p: usize| v[(v.len() - 1) * p / 100];
-        let late = v.iter().filter(|&&x| x > FRAME_US + 5_000).count();
-        format!(
-            "frames={}|interval_us_p50={}|p95={}|p99={}|max={}|late_over_38ms={late}|busy_avg_us={}|busy_max_us={}",
-            v.len(),
-            pct(50),
-            pct(95),
-            pct(99),
-            v[v.len() - 1],
-            self.busy_sum / v.len() as i64,
-            self.busy_max
-        )
-    }
-}

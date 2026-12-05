@@ -285,3 +285,88 @@ For the demo build leave the three `OPENSHRIMP_*` network variables unset.
   baked. The real baker needs a GPOS-aware tool (e.g. a shaper at bake time).
 - `flash.sh` redacts MAC addresses, IPv4 addresses and the SSID in the saved log (it used to drop
   whole lines with a MAC, which also dropped the Wi-Fi state lines that carry the AP's BSSID).
+
+---
+
+# Spike #22: scaled glyphs in motion
+
+Follow-up on the branch `spike/22-scaled-glyphs` (never merges). Question: can the C6 draw a baked
+glyph run at in-between sizes while a pane morphs, fast enough and good-looking enough, and snap to
+the crisp baked size at rest? The proposed verdict with all numbers: [VERDICT-22.md](VERDICT-22.md);
+raw numbers, pacing lists and host renders: [results-22/](results-22/).
+
+## What was added
+
+- `src/scaled.rs`: the scaled blit. Text runs and alpha icons at any size (1/16 px), at sub-pixel
+  positions (1/256 px), with opacity 0..=256, fixed-point only (16.16 source coordinates, no float,
+  no heap). Filters: `NnLarger` (nearest neighbour from the nearest larger baked size),
+  `BilinLarger`, `BilinNearest` (bilinear from the geometrically nearest baked size, up or down),
+  `Blend` (bilinear from both neighbouring baked sizes, mixed by position) and `Snap` (no scaling:
+  the lab's current rule). Bilinear is separable: one vertical blend per destination row into a u8
+  row, then a 2-tap horizontal pass straight into the band. At exactly a baked size and a whole-pixel
+  position the run takes the old crisp path.
+- `src/font.rs`, `build.rs`: more baked sizes (Medium 20/24/32, SemiBold 40/56/88), the shrimp glyph
+  baked at 48 and 96 px from the geometry in `packages/schema/glyphs.json` (6x6 supersampling, eye cut
+  out), and the motion easing as a 257-entry table.
+- `src/demo.rs`: the demo content and script (pure code, no ESP-IDF).
+- `src/buttons.rs`: KEY short / long press, BOOT press.
+- `host/`: a host crate that includes the same drawing code and renders frames to PNG
+  (`host <dir>`), plus `host stats` (brightness steadiness per filter) and `host zoom <dir>`.
+- `analyze_pacing.py`: frame pacing tables from a serial log.
+
+## The demo (what the user judges)
+
+Self-running; after the 0.8 s white / orange test pattern it cycles through ten parts for as long as
+the board is on. The caption on top names the part. Two panes (a working one with label, value, shrimp,
+bar and a detail line; an ask with label, value and a second line that fades out) resize 50/50 and
+75/25 and back, with the content morphing between two layouts on the same easing curve as the boxes
+(cubic-bezier(0.65, 0, 0.2, 1)), 30 fps.
+
+| Part | Shows |
+|---|---|
+| A1 | snap: boxes move continuously, the content jumps once at the middle (the lab's rule today); 2 round trips of 0.7 s |
+| A2 | morph, nearest neighbour from the larger size |
+| A3 | morph, bilinear from the larger size (the proposal) |
+| A4 | morph, bilinear from the nearest size |
+| A5 | morph, blend of the two neighbouring sizes |
+| B1-B4 | the same morph in slow motion (4 s each way): bilinear larger, bilinear nearest, blend, NN |
+| C | still: "Done" at 72 px by each filter, next to baked 56 and 88 |
+
+Buttons: **KEY short press = next part**, **BOOT = pause / resume** (pausing mid-move holds the
+in-between frame, to look at the softness), **KEY held 0.7 s = screen off / on** (as before). The part is
+logged on serial (`demo: part n/10: ...`). BOOT is the strapping pin: it is only an ordinary input once
+the board is running (never hold it while pressing reset).
+
+## Build, flash, rerun the numbers
+
+```sh
+cd spikes/c6-bringup
+# The demo (no network settings baked in: Wi-Fi is not even started)
+nix develop -c cargo build --release
+nix develop -c ./flash.sh $PORT 60 monitor.log
+
+# Benchmarks (log lines `NUM|scaled|...`, `NUM|font_bytes|...`; about 20 s after boot)
+OPENSHRIMP_BENCH=1 nix develop -c cargo build --release
+nix develop -c ./flash.sh $PORT 40 monitor.log
+grep -E 'NUM\|(scaled|font_bytes)' monitor.log
+
+# Frame pacing with the link up: build with the OPENSHRIMP_* network variables (see Rerun above),
+# run the test server with OPENSHRIMP_WS_SCENARIO=ticks (2 messages/s), capture 400 s:
+nix develop -c ./flash.sh $PORT 400 monitor-link.log
+python3 analyze_pacing.py monitor-link.log     # per part: frames, p50/p95/p99/max, late, busy time
+
+# Button paths without touching the board (fake presses at 40 / 46 / 50 / 54 / 57 s)
+OPENSHRIMP_DEMO_SELFTEST=1 nix develop -c cargo build --release
+
+# Host renders (PNG of the same drawing code, no board)
+nix develop -c bash -c 'cd host && cargo build --release && ./target/x86_64-unknown-linux-gnu/release/host ../out'
+```
+
+`OPENSHRIMP_BENCH` and `OPENSHRIMP_DEMO_SELFTEST` are build-time switches (`option_env!`); an ordinary
+build has neither. The pacing parts log their raw frame intervals and busy times
+(`NUM|morph_iv_us|<part>|...`), the tables are computed from those. With `OPENSHRIMP_WS_URL` set the
+loop shows the received `detail` text in the working pane (`ticks` sends one every 500 ms).
+
+Limits of this demo: pane edges and the bar are drawn at whole pixels (only text and the shrimp move
+at sub-pixel positions); no kerning in the scaled path (the baked font has none anyway); the host
+renders show what the code draws, not what the panel shows.

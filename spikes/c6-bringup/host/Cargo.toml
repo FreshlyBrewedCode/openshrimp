@@ -1,0 +1,18 @@
+[package]
+name = "host"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "host"
+path = "src/main.rs"
+
+[dependencies]
+png = "0.17"
+
+[build-dependencies]
+embuild = { version = "0.33", features = ["espidf"] }
+fontdue = "0.9"
+
+[workspace]

@@ -1,0 +1,4 @@
+nn_larger: ink/size^2 56..88 px: range 4.0 % of mean, largest step between 0.5 px sizes 2.53 %; sub-pixel sweep at 72 px: spread 2.29 %
+bilin_larger: ink/size^2 56..88 px: range 1.0 % of mean, largest step between 0.5 px sizes 0.74 %; sub-pixel sweep at 72 px: spread 0.43 %
+bilin_nearest: ink/size^2 56..88 px: range 1.5 % of mean, largest step between 0.5 px sizes 1.06 %; sub-pixel sweep at 72 px: spread 0.43 %
+blend: ink/size^2 56..88 px: range 1.6 % of mean, largest step between 0.5 px sizes 1.17 %; sub-pixel sweep at 72 px: spread 0.32 %

@@ -52,3 +52,14 @@ impl Font {
 }
 
 include!(concat!(env!("OUT_DIR"), "/fonts.rs"));
+
+/// A baked alpha-only icon (square bitmap), e.g. the shrimp.
+pub struct Icon {
+    pub px: u16,
+    pub bitmap: &'static [u8],
+}
+
+// Baked size sets, ascending. Label: Medium 20/24/32, value: SemiBold 40/56/88, shrimp 48/96.
+pub static MEDIUM: [&Font; 3] = [&MEDIUM_20, &MEDIUM_24, &MEDIUM_32];
+pub static SEMIBOLD: [&Font; 3] = [&SEMIBOLD_40, &SEMIBOLD_56, &SEMIBOLD_88];
+pub static SHRIMP: [&Icon; 2] = [&SHRIMP_48, &SHRIMP_96];

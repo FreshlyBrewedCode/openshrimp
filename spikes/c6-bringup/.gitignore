@@ -2,3 +2,6 @@
 /.embuild
 /sdkconfig
 monitor.log
+monitor*.log
+server.log
+/host/target

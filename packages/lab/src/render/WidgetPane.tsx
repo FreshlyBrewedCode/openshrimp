@@ -97,7 +97,8 @@ export function WidgetPane({
   );
 }
 
-function Paint({ draw: d, size }: { draw: Draw; size: Size }) {
+/** Paints one draw of a display list (`size`: the pane's, for the edge gauge). */
+export function Paint({ draw: d, size }: { draw: Draw; size: Size }) {
   switch (d.kind) {
     case "text":
       return <Text draw={d} />;

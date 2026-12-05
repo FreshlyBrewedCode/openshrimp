@@ -100,11 +100,8 @@ Lifted from the motion boards (`R2Motion`, `R3Motion`, `R4Motion`), machine-read
 
 How a scene becomes the next (panes matched by widget id):
 
-- Panes move and resize between their two places; the content re-lays out by the step
-  thresholds, at one of the two end sizes: the start's until the pane reaches the target's
-  step, then the target's. So the label/value position switches once, as one small jump at the
-  threshold, and nothing in between creeps (a pane passing through other steps on the way, a
-  settling peek, keeps the smaller end's layout, so content never overflows). _Proposed._
+- Panes move and resize between their two places, and their content moves with them by the
+  **content motion** below (pane rectangles and content share one easing and one duration).
 - A peek rises from its edge at its own length and settles by moving into its pane of the
   split over the shrinking focus pane; a peek that leaves sinks back. A pane that grows to focus
   keeps its surface; the others shrink into the edges they are nearest.
@@ -112,7 +109,7 @@ How a scene becomes the next (panes matched by widget id):
   that leaves shrinks to zero where it would sit. The first one on an empty screen grows from
   the bottom edge, the last one shrinks into it. Their content fades with their length, so text
   is never seen squashed. _Proposed._
-- A surface change cross-fades the colours; a content change in place cross-fades old and new.
+- A surface change cross-fades the colours (over `durations.surface`, inside the move).
 - Changing the stack axis (a horizontal stack folding into the vertical accordion) cross-fades
   the two scenes: there is no clean tiling in between. _Proposed._
 - A new scene during a transition starts from wherever the panes are drawn.
@@ -122,6 +119,77 @@ How a scene becomes the next (panes matched by widget id):
   pair of neighbours, since calm panes alternate.
 - "The accordion opens pane by pane" is R3Motion's sequence (each pane opens in turn, by the
   buttons); the panes of one transition move together, not staggered.
+
+#### Content motion: what moves, what scales, what fades
+
+_Proposed, pending the user's playtest._ The simulator has a **Content motion** picker to compare
+three ways by feel; **Morph** is the default.
+
+- **Snap** (what the lab did first): the content lays out at one of the pane's two end sizes, the
+  start's until the pane reaches the target's step, then the target's (while it passes through
+  other steps, the smaller end's, so nothing overflows). Text size, positions and the shrimp
+  change once, at the threshold: a visible jump.
+- **Cross-fade:** the old layout (at the start size) fades out over the first 55 % of the eased
+  move, the new one (at the end size) fades in over the last 55 %, each centred in the moving
+  pane. No jumps, but mid-move the pane is nearly empty (both layers under a third).
+- **Morph:** the two end layouts are display lists, and a draw with the same **key** in both
+  (the label, the value with its unit, the shrimp's body, a disc, the bar's track and fill, a
+  list row) is one thing in two places:
+  - it moves and resizes from its old box to its new one on the pane's eased progress, so it
+    lands with the pane; colours mix (sRGB) where they differ (on the surface's clock);
+  - **text scales:** the line's anchor (its aligned side, the middle of its first line) travels
+    in a straight line and the glyphs scale with the line's width, so the size changes
+    continuously and monotonically; the glyphs come from the old layout's run until halfway,
+    then from the new one's, both scaled to the same box (the switch does not show);
+  - a text that **reads differently** at the two ends (a short form, another string, other line
+    breaks, an ellipsis elsewhere) cross-fades in place inside that moving box, both versions at
+    the same in-between size: two texts that mostly agree ("12 files changed · tests…" and
+    "… · tes…") swap quickly around the middle, so shared glyphs neither dim nor thicken; two
+    that differ take turns (out over the first 55 %, in over the last 55 %), so they never read
+    as a double image;
+  - a draw only one end has fades out (the first 55 %) or in (the last 55 %), at its own end
+    layout centred in the moving pane;
+  - surfaces keep their cross-fade.
+- **Which transitions:** every pane in both scenes (split, stack resizes, peek settling, focus
+  opening and closing, accordion). A pane arriving or leaving keeps one layout (its end's) and
+  fades with its length; a peek rising or sinking slides at its own size. The axis change stays
+  a cross-fade of the two scenes.
+- **A content update in a pane that does not move** (Working → Done): in Morph it runs the same
+  interpolation at one size over `durations.content`: what did not change (the label, a shrimp
+  in the same state) stays put and crisp, what changed cross-fades in place, and a value whose
+  text changes keeps its aligned side (a row's right edge). Snap keeps the whole pane's
+  overlapping cross-fade; Cross-fade lets old and new take turns. It never cuts (except with
+  reduced motion). When the update comes with a
+  move (an ask that opens its pane), the move carries it.
+- **At rest** nothing changes: every pane draws exactly its layout (checked pixel for pixel).
+- Known limits: elements whose paths cross (the shrimp moving from above the value to beside
+  it, an overline label dropping beside its value) overlap for a few frames; a text that
+  changes travels with its box (an ask's "asks" at the strip's right becomes the question at the
+  left). A new scene mid-move restarts the content from the snap layout of where the pane is.
+
+#### How the device does this
+
+The morph is data, so the Rust core can follow `packages/lab/src/render/interpolate.ts` line by
+line: per frame and pane, lay out the two ends (cached: they only change with the widget or the
+end sizes), match draws by key, and emit a flat list of items: a rectangle, a glyph box, or a
+text run with its position, **a scale and an origin**, and an opacity.
+
+- **Fonts:** the device bakes Space Grotesk at the sizes the type scale uses. In motion a text
+  item draws the run's baked size (the old end's until halfway, then the new end's) scaled by the
+  item's factor, sampled with the scale (nearest or bilinear) into the band. At rest every scale
+  is 1, so the crisp baked size is what shows; the last frame of a move is the rest frame.
+- **Opacity:** a fade is alpha over the pane's surface; colours mix in sRGB (RGB565 on the
+  panel). Text that cross-fades draws twice for those frames only.
+- **Cost:** the C6 spike measured a full 480 × 480 redraw at 24 ms (about 9 ms of it rendering,
+  the rest getting the pixels to the panel) and a text line at 2.5 ms. A morph frame draws about
+  the items of a rest frame plus the few that fade, and a scaled glyph costs about what a baked
+  one does (one lookup per pixel), so the budget is the redraw itself: a move that touches the
+  whole screen fits 30 fps on those numbers only just (24 of 33 ms). Where it does not, the
+  device draws every second frame of the same timeline (positions come from time, not frame
+  count, so it stays smooth, only coarser), or redraws only the panes in motion. To be measured
+  on the S3.
+- **Fades** (55 %, the quick swap of texts that mostly agree) are lab constants for now; they
+  become `motion` tokens once the playtest settles them.
 
 ### Buttons
 

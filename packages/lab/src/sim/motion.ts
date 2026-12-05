@@ -92,21 +92,30 @@ export function frameAt(tr: Transition, time: number): Frame {
   return interpolate(tr.from, tr.to, Math.max(0, time - tr.start) / tr.ms, tr.ms);
 }
 
-/** Each widget's content at `time`, cross-fading over `motion.durations.content`. */
+/**
+ * Each widget's content at `time`, cross-fading over `motion.durations.content`. With `hold`
+ * (the content motions that move between two layouts), a change that came with a transition
+ * (at or after its start) keeps its spec before until the transition ends too: the pane's move
+ * then carries the change, and its old end stays what it was.
+ */
 export function layersAt(
   m: Motion,
   time: number,
   reducedMotion = false,
+  hold = false,
 ): Map<string, ContentLayer> {
   const ms = reducedMotion ? 0 : tokens.motion.durations.content;
+  const tr = m.transition;
   const out = new Map<string, ContentLayer>();
   for (const [id, e] of Object.entries(m.content)) {
     const t = ms <= 0 ? 1 : (time - e.since) / ms;
+    const held =
+      hold && !reducedMotion && tr.ms > 0 && e.since >= tr.start && time < tr.start + tr.ms;
     out.set(
       id,
-      t >= 1 || !e.previous
+      (t >= 1 && !held) || !e.previous
         ? { spec: e.spec, mix: 1 }
-        : { spec: e.spec, previous: e.previous, mix: ease(Math.max(0, t)) },
+        : { spec: e.spec, previous: e.previous, mix: ease(Math.min(1, Math.max(0, t))) },
     );
   }
   return out;

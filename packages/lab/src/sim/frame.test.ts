@@ -283,6 +283,23 @@ describe("content fade", () => {
   });
 });
 
+describe("pane ends in motion", () => {
+  test("a pane in both frames carries both ends and the eased progress of its rectangle", () => {
+    const a = frameOf(focus("pasta"));
+    const b = frameOf(split);
+    const p = interpolate(a, b, 0.4).panes.find((x) => x.widget === "pasta")!;
+    const pa = a.panes.find((x) => x.widget === "pasta")!;
+    const pb = b.panes.find((x) => x.widget === "pasta")!;
+    expect(p.ends).toEqual({
+      from: { rect: pa.rect, size: { w: pa.rect.w, h: pa.rect.h } },
+      to: { rect: pb.rect, size: { w: pb.rect.w, h: pb.rect.h } },
+      k: ease(0.4),
+    });
+    expect(p.rect.h).toBeCloseTo(pa.rect.h + (pb.rect.h - pa.rect.h) * p.ends!.k, 9);
+    expect(interpolate(a, b, 1).panes.every((x) => x.ends === undefined)).toBe(true);
+  });
+});
+
 describe("layout size in motion", () => {
   test("content keeps the start's layout until the pane reaches the target's step, then jumps once", () => {
     const a = frameOf(split);

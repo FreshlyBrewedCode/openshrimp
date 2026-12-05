@@ -167,6 +167,7 @@ export function layoutWidget(widget: WidgetSpec, size: Size, opts: LayoutOptions
   if (gauge) {
     draws.push({
       kind: "gauge",
+      key: gauge.key,
       value: num(gauge.props.value),
       stroke: metric("EdgeGauge", "stroke"),
       radius: Math.max(corners.tl, corners.tr, corners.br, corners.bl),
@@ -180,9 +181,30 @@ export function layoutWidget(widget: WidgetSpec, size: Size, opts: LayoutOptions
     surface,
     colors,
     shown: result.shown.map(({ key, type, form }) => ({ key, type, form })),
-    draws,
+    draws: uniqueKeys(draws),
     hits: ctx.hits,
   };
+}
+
+/**
+ * Tags draws with the element they belong to: a draw's own part key (`body`, `fill`) becomes
+ * `<element>/<part>`, a draw without one gets the element's key. Mutates and returns `draws`.
+ */
+function own(key: string, draws: Draw[]): Draw[] {
+  for (const d of draws) d.key = d.key ? `${key}/${d.key}` : key;
+  return draws;
+}
+
+/** Every draw has a key and no two share one (a repeat gets `#2`, `#3` in draw order). */
+function uniqueKeys(draws: Draw[]): Draw[] {
+  const seen = new Map<string, number>();
+  for (const d of draws) {
+    const k = d.key ?? d.kind;
+    const n = (seen.get(k) ?? 0) + 1;
+    seen.set(k, n);
+    d.key = n === 1 ? k : `${k}#${n}`;
+  }
+  return draws;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -270,8 +292,17 @@ function shrimpDraw(state: string, x: number, y: number, size: number, c: Surfac
   const s = glyphs.shrimpStates[state] ?? glyphs.shrimpStates.idle!;
   const body = c[s.body as keyof SurfaceColors] ?? c.text;
   return [
-    { kind: "glyph", glyph: "shrimp", x, y, w: size, h: size, colors: { body } },
-    { kind: "glyph", glyph: s.eye, x, y, w: size, h: size, colors: { eye: c.background } },
+    { kind: "glyph", key: "body", glyph: "shrimp", x, y, w: size, h: size, colors: { body } },
+    {
+      kind: "glyph",
+      key: s.eye,
+      glyph: s.eye,
+      x,
+      y,
+      w: size,
+      h: size,
+      colors: { eye: c.background },
+    },
   ];
 }
 
@@ -280,6 +311,7 @@ function discDraw(mark: string, x: number, y: number, size: number, c: SurfaceCo
   return [
     {
       kind: "glyph",
+      key: "disc",
       glyph: "disc",
       x,
       y,
@@ -289,6 +321,7 @@ function discDraw(mark: string, x: number, y: number, size: number, c: SurfaceCo
     },
     {
       kind: "glyph",
+      key: check ? "discCheck" : "discCross",
       glyph: check ? "discCheck" : "discCross",
       x,
       y,
@@ -303,6 +336,7 @@ function markDraw(mark: string, x: number, y: number, size: number, c: SurfaceCo
   const check = mark === "check";
   return {
     kind: "glyph",
+    key: check ? "markCheck" : "markCross",
     glyph: check ? "markCheck" : "markCross",
     x,
     y,
@@ -313,7 +347,16 @@ function markDraw(mark: string, x: number, y: number, size: number, c: SurfaceCo
 }
 
 function phoneDraw(x: number, y: number, size: number, color: string): Draw {
-  return { kind: "glyph", glyph: "phone", x, y, w: size, h: size, colors: { phone: color } };
+  return {
+    kind: "glyph",
+    key: "phone",
+    glyph: "phone",
+    x,
+    y,
+    w: size,
+    h: size,
+    colors: { phone: color },
+  };
 }
 
 function stepsDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number): Draw[] {
@@ -330,6 +373,7 @@ function stepsDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number)
     const fill = i < done ? c.fill : i === done ? c.accent : c.track;
     out.push({
       kind: "rect",
+      key: `segment${i}`,
       x: x + i * (segW + gap),
       y: y + (rowH - h) / 2,
       w: segW,
@@ -341,9 +385,19 @@ function stepsDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number)
   if (check) {
     const cx = x + count * (segW + gap);
     out.push(
-      { kind: "glyph", glyph: "disc", x: cx, y, w: check, h: check, colors: { disc: c.fill } },
       {
         kind: "glyph",
+        key: "disc",
+        glyph: "disc",
+        x: cx,
+        y,
+        w: check,
+        h: check,
+        colors: { disc: c.fill },
+      },
+      {
+        kind: "glyph",
+        key: "discCheck",
         glyph: "discCheck",
         x: cx,
         y,
@@ -358,9 +412,20 @@ function stepsDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number)
 
 function barDraw(ctx: Ctx, value: number, x: number, y: number, w: number, h: number): Draw[] {
   const v = Math.min(1, Math.max(0, value));
-  const out: Draw[] = [{ kind: "rect", x, y, w, h, r: h / 2, fill: ctx.colors.track }];
+  const out: Draw[] = [
+    { kind: "rect", key: "track", x, y, w, h, r: h / 2, fill: ctx.colors.track },
+  ];
   if (v > 0)
-    out.push({ kind: "rect", x, y, w: Math.max(h, w * v), h, r: h / 2, fill: ctx.colors.fill });
+    out.push({
+      kind: "rect",
+      key: "fill",
+      x,
+      y,
+      w: Math.max(h, w * v),
+      h,
+      r: h / 2,
+      fill: ctx.colors.fill,
+    });
   return out;
 }
 
@@ -373,7 +438,7 @@ function edgeDraw(ctx: Ctx, value: number): Draw {
   const { bl, br } = ctx.corners;
   const v = Math.min(1, Math.max(0, value));
   const w = (ctx.size.w - bl - br) * v;
-  return { kind: "rect", x: bl, y: ctx.size.h - h, w, h, r: 0, fill: ctx.colors.fill };
+  return { kind: "rect", key: "edge", x: bl, y: ctx.size.h - h, w, h, r: 0, fill: ctx.colors.fill };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -575,7 +640,7 @@ function columnBlocks(
       h: rowH,
       above: 0,
       below: metric("Steps", "gapBelow"),
-      render: (y) => stepsDraw(ctx, steps, x, y, contentW, h),
+      render: (y) => own(steps.key, stepsDraw(ctx, steps, x, y, contentW, h)),
     });
   }
 
@@ -588,12 +653,14 @@ function columnBlocks(
       above: 0,
       below: metric("Result", "gapBelow"),
       render: (y) => {
-        const out = discDraw(str(result.props.mark), x, y, ds, c);
+        const out = own(result.key, discDraw(str(result.props.mark), x, y, ds, c));
         if (label && overline) {
           const lh = lineHeight("overline", overlineSize);
           const lx = x + ds + metric("Result", "inlineGap");
           const r = fit(ctx, overlineRun(str(label.props.text)), contentW - (lx - x));
-          out.push(textDraw(lx, y + (ds - lh) / 2, contentW - (lx - x), lh, [[r]]));
+          out.push(
+            ...own(label.key, [textDraw(lx, y + (ds - lh) / 2, contentW - (lx - x), lh, [[r]])]),
+          );
         }
         return out;
       },
@@ -610,6 +677,7 @@ function columnBlocks(
       render: (y) => [
         {
           kind: "glyph",
+          key: handoff.key,
           glyph: "handoff",
           x,
           y,
@@ -627,7 +695,7 @@ function columnBlocks(
       h: ds,
       above: 0,
       below: metric("Result", "gapBelow"),
-      render: (y) => discDraw(str(result.props.mark), x, y, ds, c),
+      render: (y) => own(result.key, discDraw(str(result.props.mark), x, y, ds, c)),
     });
   }
 
@@ -636,7 +704,7 @@ function columnBlocks(
       h: shrimpSize,
       above: 0,
       below: metric("Shrimp", "gapBelow"),
-      render: (y) => shrimpDraw(str(shrimp.props.state), x, y, shrimpSize, c),
+      render: (y) => own(shrimp.key, shrimpDraw(str(shrimp.props.state), x, y, shrimpSize, c)),
     });
   }
 
@@ -672,11 +740,13 @@ function columnBlocks(
     const out: Draw[] = [];
     let vx = x;
     if (discInline && result) {
-      out.push(...discDraw(str(result.props.mark), x, y + (valueBlockH - ds) / 2, ds, c));
+      out.push(
+        ...own(result.key, discDraw(str(result.props.mark), x, y + (valueBlockH - ds) / 2, ds, c)),
+      );
       vx += ds + metric("Result", "inlineGap");
     }
     const vy = y + (valueBlockH - valueLines.length * valueLH) / 2;
-    out.push(textDraw(vx, vy, valueW - (vx - x), valueLH, valueLines));
+    out.push(...own(value!.key, [textDraw(vx, vy, valueW - (vx - x), valueLH, valueLines)]));
     return out;
   };
 
@@ -696,22 +766,25 @@ function columnBlocks(
       render: (y) => {
         const ty = y + (h - textH) / 2;
         const out: Draw[] = [];
-        if (lb) out.push(textDraw(x, ty, textW, lb.lh, [[lb.run]]));
+        if (lb && label) out.push(...own(label.key, [textDraw(x, ty, textW, lb.lh, [[lb.run]])]));
         out.push(...renderValue(ty + (lb?.h ?? 0)));
         out.push(
-          ...shrimpDraw(str(shrimp.props.state), x + contentW - shrimpSize, sy(y), shrimpSize, c),
+          ...own(
+            shrimp.key,
+            shrimpDraw(str(shrimp.props.state), x + contentW - shrimpSize, sy(y), shrimpSize, c),
+          ),
         );
         return out;
       },
     });
   } else {
-    if (labelBlock) {
+    if (labelBlock && label) {
       const lb = labelBlock;
       blocks.push({
         h: lb.h,
         above: metric("Label", "gapAbove"),
         below: overline ? metric("Overline", "gapBelow") : 0,
-        render: (y) => [textDraw(x, y, textW, lb.lh, [[lb.run]])],
+        render: (y) => own(label.key, [textDraw(x, y, textW, lb.lh, [[lb.run]])]),
       });
     }
     if (shortCode) {
@@ -726,7 +799,10 @@ function columnBlocks(
         h: lh,
         above: 0,
         below: 0,
-        render: (y) => [textDraw(x, y, contentW, lh, [[run("shortCode", size, c.text, code)]])],
+        render: (y) =>
+          own(shortCode.key, [
+            textDraw(x, y, contentW, lh, [[run("shortCode", size, c.text, code)]]),
+          ]),
       });
     }
     if (valueLines.length) blocks.push({ h: valueBlockH, above: 0, below: 0, render: renderValue });
@@ -739,7 +815,7 @@ function columnBlocks(
       h,
       above: metric("Bar", "gapAbove", step),
       below: metric("Bar", "gapBelow"),
-      render: (y) => barDraw(ctx, num(bar.props.value), x, y, w, h),
+      render: (y) => own(bar.key, barDraw(ctx, num(bar.props.value), x, y, w, h)),
     });
   }
 
@@ -751,7 +827,7 @@ function columnBlocks(
       h: lh,
       above: metric("Detail", "gapAbove"),
       below: 0,
-      render: (y) => [textDraw(x, y, contentW, lh, [[r]])],
+      render: (y) => own(d.key, [textDraw(x, y, contentW, lh, [[r]])]),
     });
   }
 
@@ -773,7 +849,12 @@ function columnBlocks(
       above: overline ? gap : metric("List", "gapAbove", step),
       below: 0,
       render: (y) =>
-        shownRows.flatMap((row, i) => listRowDraw(ctx, row, x, y + i * (lh + gap), contentW, size)),
+        own(
+          list.key,
+          shownRows.flatMap((row, i) =>
+            listRowDraw(ctx, row, x, y + i * (lh + gap), contentW, size),
+          ),
+        ),
     });
   }
 
@@ -783,7 +864,7 @@ function columnBlocks(
       h,
       above: metric("Trend", "gapAbove"),
       below: 0,
-      render: (y) => trendDraw(ctx, trend, x, y, contentW, h),
+      render: (y) => own(trend.key, trendDraw(ctx, trend, x, y, contentW, h)),
     });
   }
 
@@ -797,7 +878,7 @@ function columnBlocks(
         const on = !!toggle.props.on;
         const w = metric("Toggle", "width");
         ctx.hits.push({ key: toggle.key, event: "toggle", value: !on, x, y, w, h });
-        return toggleDraw(ctx, on, x, y);
+        return own(toggle.key, toggleDraw(ctx, on, x, y));
       },
     });
   }
@@ -808,7 +889,7 @@ function columnBlocks(
       h,
       above: metric("Choice", "gapAbove", step),
       below: 0,
-      render: (y) => choiceDraw(ctx, choice, x, y, contentW, h),
+      render: (y) => own(choice.key, choiceDraw(ctx, choice, x, y, contentW, h)),
     });
   }
 
@@ -829,11 +910,13 @@ function listRowDraw(
   const lh = lineHeight("listRow", size);
   const dy = y + (lh - dot) / 2;
   const done = row.state === "done";
+  const part = `row:${row.text}`;
   const out: Draw[] = [
     done
-      ? { kind: "rect", x, y: dy, w: dot, h: dot, r: dot / 2, fill: c.dim }
+      ? { kind: "rect", key: `${part}/dot`, x, y: dy, w: dot, h: dot, r: dot / 2, fill: c.dim }
       : {
           kind: "rect",
+          key: `${part}/dot`,
           x,
           y: dy,
           w: dot,
@@ -845,7 +928,7 @@ function listRowDraw(
   ];
   const tx = x + dot + metric("List", "dotGap");
   const r = fit(ctx, run("listRow", size, done ? c.dim : c.text, row.text), w - (tx - x));
-  out.push(textDraw(tx, y, w - (tx - x), lh, [[r]]));
+  out.push({ ...textDraw(tx, y, w - (tx - x), lh, [[r]]), key: `${part}/text` });
   return out;
 }
 
@@ -866,7 +949,16 @@ function trendDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number)
   return values.map((v, i) => {
     const bh = Math.max(2, ((v - min) / (max - min)) * h);
     const fill = i === hi ? c.accent : i === values.length - 1 ? c.fill : c.dim;
-    return { kind: "rect", x: x + i * (bw + gap), y: y + h - bh, w: bw, h: bh, r: 0, fill };
+    return {
+      kind: "rect",
+      key: `bar${i}`,
+      x: x + i * (bw + gap),
+      y: y + h - bh,
+      w: bw,
+      h: bh,
+      r: 0,
+      fill,
+    };
   });
 }
 
@@ -877,9 +969,10 @@ function toggleDraw(ctx: Ctx, on: boolean, x: number, y: number): Draw[] {
   const knob = metric("Toggle", "knob");
   const inset = metric("Toggle", "inset");
   return [
-    { kind: "rect", x, y, w, h, r: h / 2, fill: on ? c.accent : c.track },
+    { kind: "rect", key: "track", x, y, w, h, r: h / 2, fill: on ? c.accent : c.track },
     {
       kind: "rect",
+      key: "knob",
       x: on ? x + w - inset - knob : x + inset,
       y: y + inset,
       w: knob,
@@ -907,6 +1000,7 @@ function choiceDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number
     ctx.hits.push({ key: el.key, event: "choose", value: o.value, x: bx, y, w: bw, h });
     out.push({
       kind: "rect",
+      key: `option${i}/button`,
       x: bx,
       y,
       w: bw,
@@ -923,9 +1017,16 @@ function choiceDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number
       const ig = metric("Choice", "iconGap");
       const tw = width(ctx, r);
       const gx = bx + (bw - (icon + ig + tw)) / 2;
-      out.push(phoneDraw(gx, y + (h - icon) / 2, icon, color));
-      out.push(textDraw(gx + icon + ig, y + (h - lh) / 2, tw + 1, lh, [[r]]));
-    } else out.push(textDraw(bx, y + (h - lh) / 2, bw, lh, [[r]], "center"));
+      out.push({ ...phoneDraw(gx, y + (h - icon) / 2, icon, color), key: `option${i}/phone` });
+      out.push({
+        ...textDraw(gx + icon + ig, y + (h - lh) / 2, tw + 1, lh, [[r]]),
+        key: `option${i}/text`,
+      });
+    } else
+      out.push({
+        ...textDraw(bx, y + (h - lh) / 2, bw, lh, [[r]], "center"),
+        key: `option${i}/text`,
+      });
   });
   return out;
 }
@@ -1140,37 +1241,56 @@ function layoutRow(ctx: Ctx, all: El[]) {
   const order = all.filter((e) => (e === shrimp && best.shrimp) || (e === leftText && best.left));
   for (const e of order) {
     if (e === shrimp) {
-      draws.push(...shrimpDraw(str(e.props.state), lx, cy - shrimpSize / 2, shrimpSize, c));
+      draws.push(
+        ...own(e.key, shrimpDraw(str(e.props.state), lx, cy - shrimpSize / 2, shrimpSize, c)),
+      );
       lx += shrimpSize + metric("Shrimp", "gapSide");
     }
   }
-  if (best.left?.kind === "label") {
+  if (best.left?.kind === "label" && leftText) {
     const r = best.left.run;
-    draws.push(textDraw(lx, cy - leftLH / 2, width(ctx, r) + 1, leftLH, [[r]]));
-  } else if (best.left?.kind === "list" && nextRow) {
-    draws.push(...listRowDraw(ctx, nextRow, lx, cy - leftLH / 2, best.left.w, best.left.size));
+    draws.push(
+      ...own(leftText.key, [textDraw(lx, cy - leftLH / 2, width(ctx, r) + 1, leftLH, [[r]])]),
+    );
+  } else if (best.left?.kind === "list" && nextRow && leftText) {
+    draws.push(
+      ...own(
+        leftText.key,
+        listRowDraw(ctx, nextRow, lx, cy - leftLH / 2, best.left.w, best.left.size),
+      ),
+    );
   }
 
   const right = padX + W;
   if (best.valueRuns.length) {
     const vw = best.valueRuns.reduce((s, r) => s + width(ctx, r), 0);
+    const valueKey = (value ?? toggle)?.key ?? "value";
     draws.push(
-      textDraw(right - vw - 1, cy - valueLH / 2, vw + 1, valueLH, [best.valueRuns], "right"),
+      ...own(valueKey, [
+        textDraw(right - vw - 1, cy - valueLH / 2, vw + 1, valueLH, [best.valueRuns], "right"),
+      ]),
     );
     if (markSize) {
       const mx = right - vw - markGap - markSize;
-      if (result) draws.push(markDraw(str(result.props.mark), mx, cy - markSize / 2, markSize, c));
-      else draws.push(phoneDraw(mx, cy - markSize / 2, markSize, c.accent));
+      if (result)
+        draws.push(
+          ...own(result.key, [
+            markDraw(str(result.props.mark), mx, cy - markSize / 2, markSize, c),
+          ]),
+        );
+      else if (handoff)
+        draws.push(...own(handoff.key, [phoneDraw(mx, cy - markSize / 2, markSize, c.accent)]));
     }
   }
 
   if (below) {
     const by = y0 + rowH + belowGap;
     if (below.type === "Bar")
-      draws.push(...barDraw(ctx, num(below.props.value), padX, by, W, belowH));
-    else draws.push(...stepsDraw(ctx, below, padX, by, W, belowH));
+      draws.push(...own(below.key, barDraw(ctx, num(below.props.value), padX, by, W, belowH)));
+    else draws.push(...own(below.key, stepsDraw(ctx, below, padX, by, W, belowH)));
   }
-  if (bar && bar.form === "edge") draws.push(edgeDraw(ctx, num(bar.props.value)));
+  if (bar && bar.form === "edge")
+    draws.push(...own(bar.key, [edgeDraw(ctx, num(bar.props.value))]));
 
   for (const e of all) {
     const keep =
@@ -1227,8 +1347,10 @@ function layoutNarrow(ctx: Ctx, all: El[]) {
   const lh = lr ? lineHeight("label", lr.size) : 0;
   const h = vh + (lr ? P.narrow.gap + lh : 0);
   const y = (ctx.size.h - h) / 2 + ctx.shift;
-  if (runs.length) draws.push(textDraw(0, y, w, vh, [runs], "center"));
-  if (lr) draws.push(textDraw(0, y + vh + P.narrow.gap, w, lh, [[lr]], "center"));
+  if (runs.length && value)
+    draws.push(...own(value.key, [textDraw(0, y, w, vh, [runs], "center")]));
+  if (lr && label)
+    draws.push(...own(label.key, [textDraw(0, y + vh + P.narrow.gap, w, lh, [[lr]], "center")]));
   return { arrangement: "narrow" as const, shown, draws };
 }
 
@@ -1254,6 +1376,7 @@ function layoutCelebrate(ctx: Ctx, all: El[]) {
     const s = ss[i] ?? 8;
     draws.push({
       kind: "rect",
+      key: `${cel.key}/confetti${i}`,
       x: cx * sx,
       y: (ys[i] ?? 0) * sy,
       w: s,
@@ -1273,6 +1396,7 @@ function layoutCelebrate(ctx: Ctx, all: El[]) {
   draws.push(
     {
       kind: "glyph",
+      key: `${cel.key}/body`,
       glyph: "shrimp",
       x: shrimpX,
       y: shrimpY,
@@ -1283,6 +1407,7 @@ function layoutCelebrate(ctx: Ctx, all: El[]) {
     },
     {
       kind: "glyph",
+      key: `${cel.key}/${s.eye}`,
       glyph: s.eye,
       x: shrimpX,
       y: shrimpY,
@@ -1298,8 +1423,17 @@ function layoutCelebrate(ctx: Ctx, all: El[]) {
   const bx = shrimpX + (metric("Celebrate", "badgeX") - metric("Celebrate", "shrimpX")) * k;
   const by = shrimpY + (metric("Celebrate", "badgeY") - metric("Celebrate", "shrimpY")) * k;
   const ring = badge * (5 / 58);
-  draws.push({ kind: "rect", x: bx, y: by, w: badge, h: badge, r: badge / 2, fill: c.background });
-  draws.push(...discDraw("check", bx + ring, by + ring, badge - 2 * ring, c));
+  draws.push({
+    kind: "rect",
+    key: `${cel.key}/badge`,
+    x: bx,
+    y: by,
+    w: badge,
+    h: badge,
+    r: badge / 2,
+    fill: c.background,
+  });
+  draws.push(...own(cel.key, discDraw("check", bx + ring, by + ring, badge - 2 * ring, c)));
 
   const shown: El[] = [cel];
   let ty = metric("Celebrate", "textY") * sy;
@@ -1311,7 +1445,7 @@ function layoutCelebrate(ctx: Ctx, all: El[]) {
       { ...run("value", vs, c.text, str(value.props.text)), letterSpacing: -0.02 },
       w - 2 * ctx.padX,
     );
-    draws.push(textDraw(0, ty, w, lh, [[r]], "center"));
+    draws.push(...own(value.key, [textDraw(0, ty, w, lh, [[r]], "center")]));
     ty += lh;
     shown.unshift(value);
   }
@@ -1319,7 +1453,7 @@ function layoutCelebrate(ctx: Ctx, all: El[]) {
     const ds = metric("Celebrate", "detail");
     const lh = lineHeight("detail", ds);
     const r = fit(ctx, run("detail", ds, c.dim, str(detail.props.text)), w - 2 * ctx.padX);
-    draws.push(textDraw(0, ty, w, lh, [[r]], "center"));
+    draws.push(...own(detail.key, [textDraw(0, ty, w, lh, [[r]], "center")]));
     shown.push(detail);
   }
   return { arrangement: "celebrate" as const, shown, draws };
@@ -1340,10 +1474,11 @@ function layoutScan(ctx: Ctx, all: El[]) {
   const quiet = onWhite ? 0 : metric("ScanCode", "quiet");
   const draws: Draw[] = [];
   const shown: El[] = [code];
-  const lines: { run: Run; lh: number }[] = [];
+  const lines: { key: string; run: Run; lh: number }[] = [];
   if (value) {
     const vs = typeSizes("value", "full").at(-1) ?? 28;
     lines.push({
+      key: value.key,
       run: run("value", vs, c.text, str(value.props.text)),
       lh: lineHeight("value", vs),
     });
@@ -1353,6 +1488,7 @@ function layoutScan(ctx: Ctx, all: El[]) {
     const ls = typeSizes("label", "full")[0] ?? 16;
     const color = value ? c.dim : c.text;
     lines.push({
+      key: label.key,
       run: run("label", ls, color, str(label.props.text)),
       lh: lineHeight("label", ls),
     });
@@ -1367,6 +1503,7 @@ function layoutScan(ctx: Ctx, all: El[]) {
     const x0 = ctx.padX;
     draws.push({
       kind: "qr",
+      key: code.key,
       x: x0,
       y: (h - size) / 2,
       size,
@@ -1377,7 +1514,7 @@ function layoutScan(ctx: Ctx, all: El[]) {
     });
     let y = (h - textH) / 2;
     for (const l of lines) {
-      draws.push(textDraw(x0 + size + gap + 6, y, textW + 1, l.lh, [[l.run]]));
+      draws.push(...own(l.key, [textDraw(x0 + size + gap + 6, y, textW + 1, l.lh, [[l.run]])]));
       y += l.lh;
     }
   } else {
@@ -1389,6 +1526,7 @@ function layoutScan(ctx: Ctx, all: El[]) {
     let y = (h - total) / 2;
     draws.push({
       kind: "qr",
+      key: code.key,
       x: (w - size) / 2,
       y,
       size,
@@ -1399,7 +1537,9 @@ function layoutScan(ctx: Ctx, all: El[]) {
     });
     y += size + gap;
     for (const l of lines) {
-      draws.push(textDraw(0, y, w, l.lh, [[fit(ctx, l.run, w - 2 * ctx.padX)]], "center"));
+      draws.push(
+        ...own(l.key, [textDraw(0, y, w, l.lh, [[fit(ctx, l.run, w - 2 * ctx.padX)]], "center")]),
+      );
       y += l.lh;
     }
   }

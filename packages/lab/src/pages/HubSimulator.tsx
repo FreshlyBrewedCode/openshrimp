@@ -4,7 +4,15 @@ import { servedByHub } from "../device/served.ts";
 import { useDevice } from "../device/useDevice.ts";
 import { type DeviceButton, type Press } from "../sim/Device.tsx";
 import { frameAt, layersAt } from "../sim/motion.ts";
-import { SceneInfo, Screens, SourceSwitch, useReducedMotion, type Source } from "../sim/parts.tsx";
+import {
+  ContentMotionPicker,
+  SceneInfo,
+  Screens,
+  SourceSwitch,
+  useContentMotion,
+  useReducedMotion,
+  type Source,
+} from "../sim/parts.tsx";
 import { useMotion, type WidgetInput } from "../sim/SceneView.tsx";
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
 
@@ -28,15 +36,21 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   const { client, state } = useDevice(url);
   const reduced = useReducedMotion();
 
-  // The animation clock: always running, so transitions move and time values tick.
+  const [contentMotion, setContentMotion] = useContentMotion();
+  // The animation clock: always running, so transitions move and time values tick; slower to
+  // watch a transition (the hub's clock and time values are not slowed).
+  const [speed, setSpeed] = useState(1);
   const [anim, setAnim] = useState(0);
   useEffect(() => {
+    let last = performance.now();
     let raf = requestAnimationFrame(function frame(t) {
-      setAnim(t);
+      const dt = Math.min(250, t - last) * speed;
+      last = t;
+      setAnim((a) => a + dt);
       raf = requestAnimationFrame(frame);
     });
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [speed]);
 
   const widgets = useMemo(
     () => Object.fromEntries(Object.entries(state.widgets).map(([id, w]) => [id, w.spec])),
@@ -54,11 +68,12 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   const screens = (
     <Screens
       frame={frameAt(motion.transition, anim)}
-      layers={layersAt(motion, anim, reduced)}
+      layers={layersAt(motion, anim, reduced, contentMotion !== "snap")}
       now={client.now()}
       pressed={pressed}
       onButton={onButton}
       onTouch={onTouch}
+      contentMotion={contentMotion}
       bare={bare}
     />
   );
@@ -78,6 +93,21 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
           The screen shows what the hub sends. Buttons and touches go back to it. Agents, MCP tools
           and the HTTP API change it; see docs/agents/hub.md.
         </p>
+        <ContentMotionPicker value={contentMotion} onChange={setContentMotion} />
+        <label className="sim-row">
+          <span>Motion speed</span>
+          <select
+            value={speed}
+            onChange={(e) => setSpeed(Number(e.target.value))}
+            aria-label="Motion speed"
+          >
+            {[0.1, 0.25, 0.5, 1].map((v) => (
+              <option key={v} value={v}>
+                {v}×
+              </option>
+            ))}
+          </select>
+        </label>
         <SceneInfo scene={state.scene} />
       </div>
     </div>

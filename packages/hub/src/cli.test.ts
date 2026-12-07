@@ -22,7 +22,11 @@ function run(...args: string[]) {
   const p = Bun.spawnSync(["bun", cli, ...args], {
     env: { ...process.env, OPENSHRIMP_CONFIG_DIR: "" },
   });
-  return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
+  return {
+    code: p.exitCode,
+    out: p.stdout.toString(),
+    err: p.stderr.toString(),
+  };
 }
 
 test("token create, list, revoke", async () => {
@@ -54,7 +58,9 @@ test("serve listens on 127.0.0.1 and stops on SIGTERM", async () => {
     out += new TextDecoder().decode(value);
   }
   const url = /on (http:\/\/127\.0\.0\.1:\d+)/.exec(out)![1]!;
-  expect(await (await fetch(`${url}/health`)).json()).toMatchObject({ ok: true });
+  expect(await (await fetch(`${url}/health`)).json()).toMatchObject({
+    ok: true,
+  });
   p.kill("SIGTERM");
   expect(await p.exited).toBe(0);
 });
@@ -86,6 +92,18 @@ test("device add, list, remove (keys only, fingerprints shown)", () => {
   expect(gone.code).toBe(1);
   expect(gone.err).toContain('no paired device named "desk"');
   expect(run("device", "frob", "--config-dir", dir).code).toBe(1);
+});
+
+test("device add/remove accept a key or name that starts with a dash (and -- still works)", () => {
+  const dir = tempDir();
+  let k = deviceKey();
+  while (!k.key.startsWith("-")) k = deviceKey();
+  expect(run("device", "add", "dash", k.key, "--config-dir", dir).code).toBe(0);
+  expect(run("device", "list", "--config-dir", dir).out).toContain(k.key);
+  expect(run("device", "remove", "dash", "--config-dir", dir).code).toBe(0);
+  const k2 = deviceKey();
+  expect(run("device", "add", "dd", "--config-dir", dir, "--", k2.key).code).toBe(0);
+  expect(run("device", "remove", "-odd", "--config-dir", dir).err).toContain('"-odd"');
 });
 
 test("serve --lan: says where, that only paired devices get in, and that it isn't encrypted", async () => {

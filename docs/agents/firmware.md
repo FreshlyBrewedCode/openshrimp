@@ -45,7 +45,7 @@ shows "No hub, refused: <code>"; the board keeps retrying with the backoff.
 the HTTP upgrade answer in its own buffer, and the client polls only the socket, so a frame the
 hub sends right after the upgrade (the `challenge`) waits until more data comes in: 10 s later,
 with the client's own ping (spike #9 saw this as "the first message is 10 s late"). The firmware
-sends a WebSocket ping as soon as the socket opens; the hub's pong releases the challenge (it arrives 50 to 400 ms after the socket opens).
+sends a WebSocket ping as soon as the socket opens; the hub's pong releases the challenge (it arrives 5 to 410 ms after the socket opens).
 
 **Screens:**
 

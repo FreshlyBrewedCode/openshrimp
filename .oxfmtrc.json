@@ -4,6 +4,7 @@
     "docs/design/rounds",
     "bun.lock",
     "packages/*/generated",
-    "crates/*/tests/fixtures"
+    "crates/*/tests/fixtures",
+    "crates/shrimp-firmware/.embuild"
   ]
 }

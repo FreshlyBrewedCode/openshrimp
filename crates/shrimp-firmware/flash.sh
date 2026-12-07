@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Flash the release build and capture a redacted serial log. Inside `nix develop`, from this
+# directory, with the secrets loaded (the SSID is needed to redact it):
+#   ./with-env.sh ./flash.sh PORT [seconds] [logfile]     flash, then log for `seconds` (60)
+#   ./with-env.sh ./flash.sh --monitor PORT [seconds] [logfile]   log only (resets the board)
+# Logs go to logs/ (git-ignored) unless a path is given.
+set -euo pipefail
+monitor_only=0
+if [ "${1:-}" = "--monitor" ]; then monitor_only=1; shift; fi
+port=$1; secs=${2:-60}; log=${3:-logs/monitor-$(date +%Y%m%d-%H%M%S).log}
+mkdir -p "$(dirname "$log")"
+out=target/riscv32imac-esp-espidf/release
+if [ "$monitor_only" = 0 ]; then
+  bl=$(ls -t $out/build/esp-idf-sys/*/out/build/bootloader/bootloader.bin | head -1)
+  cfg=$(ls -t $out/build/esp-idf-sys/*/out/sdkconfig | head -1)
+  # Never flash anything that burns eFuses: secure boot and flash encryption must be off.
+  # (Exact options: the *_SUPPORTED and *_PREFERRED lines only say what the chip could do.)
+  if grep -E '^CONFIG_(SECURE_BOOT|SECURE_FLASH_ENC_ENABLED|SECURE_SIGNED_APPS_NO_SECURE_BOOT|SECURE_SIGNED_ON_BOOT|SECURE_SIGNED_ON_UPDATE|SECURE_DISABLE_ROM_DL_MODE|SECURE_ENABLE_SECURE_ROM_DL_MODE|SECURE_BOOT_ALLOW_JTAG)=y' "$cfg"; then
+    echo "flash.sh: $cfg turns on secure boot or flash encryption; refusing to flash" >&2
+    exit 1
+  fi
+  espflash flash --port "$port" --non-interactive --bootloader "$bl" --partition-table partitions.csv \
+    "$out/shrimp-firmware" 2>&1 | sed -E 's/([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/<mac>/g'
+  [ "${PIPESTATUS[0]}" = 0 ] || { echo "flash.sh: espflash failed" >&2; exit 1; }
+  sleep 2
+fi
+timeout "$secs" espflash monitor --port "$port" --non-interactive > "$log" 2>&1 || true
+# espflash and ESP-IDF print the chip's MAC address, and the station logs its IP address and the
+# network name: redact all three, so logs can be shared.
+sed -i -E 's/\x1b\[[0-9;]*m//g; s/([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/<mac>/g; s/\b([0-9]{1,3}\.){3}[0-9]{1,3}\b/<ip>/g' "$log"
+if [ -n "${OPENSHRIMP_WIFI_SSID:-}" ]; then
+  python3 -c 'import os,sys; p=sys.argv[1]; s=open(p,errors="replace").read(); open(p,"w").write(s.replace(os.environ["OPENSHRIMP_WIFI_SSID"],"<ssid>"))' "$log"
+fi
+echo "log: $log"

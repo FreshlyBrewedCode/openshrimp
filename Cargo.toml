@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
+# The firmware builds only for the ESP32 with its own nightly and ESP-IDF (its own flake):
+# see docs/agents/firmware.md. The root gate stays on stable Rust.
+exclude = ["crates/shrimp-firmware"]
 
 [workspace.package]
 version = "0.0.0"

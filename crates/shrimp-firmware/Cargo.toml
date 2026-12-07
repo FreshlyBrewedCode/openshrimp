@@ -28,12 +28,7 @@ debug = true
 esp-idf-svc = "=0.54.2"
 log = "0.4"
 anyhow = "1"
-shrimp-core = { path = "../shrimp-core" }
-
-[features]
-# TEMPORARY: draw with the core's rasterizer (#32) once it is in shrimp-core; without it the
-# firmware draws each strip in one colour (src/raster_stub.rs).
-raster = []
+shrimp-core = { path = "../shrimp-core", features = ["raster"] }
 
 [build-dependencies]
 embuild = "0.33"

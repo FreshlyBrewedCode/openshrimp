@@ -11,8 +11,6 @@ mod hub;
 mod net;
 mod panel;
 mod pmic;
-#[cfg(not(feature = "raster"))]
-mod raster_stub;
 mod screen;
 mod screens;
 
@@ -201,6 +199,8 @@ fn main() -> anyhow::Result<()> {
     let mut redraws = 0u32;
     // Redraws for a time value alone (not logged one by one).
     let mut ticks = 0u32;
+    // The costliest tick redraw since the last steady line: µs to flush, strips drawn.
+    let mut tick_max = (0i64, 0u32);
 
     loop {
         let now = now_us();
@@ -398,6 +398,9 @@ fn main() -> anyhow::Result<()> {
                 );
             } else if ticked {
                 ticks += 1;
+                if d.total_us > tick_max.0 {
+                    tick_max = (d.total_us, d.strips);
+                }
             } else {
                 log::info!(
                     "NUM|redraw|compose_us={}|render_us={}|draw_us={}|strips={}",
@@ -413,11 +416,14 @@ fn main() -> anyhow::Result<()> {
             t_steady = now;
             let (free, min) = heap();
             log::info!(
-                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}",
+                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}",
                 (now - t_boot) / 1_000_000,
                 net.as_ref().is_some_and(|n| n.wifi_up()),
-                hub.widgets.len()
+                hub.widgets.len(),
+                tick_max.0,
+                tick_max.1
             );
+            tick_max = (0, 0);
         }
     }
 }

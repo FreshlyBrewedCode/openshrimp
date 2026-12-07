@@ -6,11 +6,8 @@
 //! touch it, compared one by one) has the same pixels, so it is skipped. A clock that ticks
 //! redraws only the strips its text touches.
 
-#[cfg(not(feature = "raster"))]
-use crate::raster_stub::{self as raster, Area, Options};
 use esp_idf_svc::sys;
-use shrimp_core::display::{DisplayList, PxRect};
-#[cfg(feature = "raster")]
+use shrimp_core::display::{Cmd, DisplayList, PxRect};
 use shrimp_core::raster::{self, Area, Options};
 
 use crate::panel::{Panel, H};
@@ -19,9 +16,32 @@ use crate::panel::{Panel, H};
 /// more render time (a glyph is drawn once per strip it touches), wider ones more RAM.
 pub const STRIP_W: i32 = 48;
 const STRIP_PX: usize = (STRIP_W * H) as usize;
-/// How far (px) the rasterizer's anti-aliasing may reach past a command's bounds; a strip's
-/// commands are compared over the strip grown by this much.
-const BLEED: i32 = 2;
+/// How far (1/16 px) a command may draw past its bounds, as the rasterizer culls: anti-aliased
+/// edges 2 px, glyph ink up to a third of the font size plus 2 px (`raster::draw`).
+fn reach(c: &Cmd) -> i32 {
+    match c {
+        Cmd::Text(t) => t.size / 3 + 2 * 16,
+        _ => 2 * 16,
+    }
+}
+
+/// The commands that can change the pixels of `strip` (1/16 px), clip markers included.
+fn near<'a>(list: &'a DisplayList, strip: &'a PxRect) -> impl Iterator<Item = &'a Cmd> + 'a {
+    list.cmds.iter().filter(move |c| match c.bounds() {
+        None => true, // Unclip
+        Some(_) if matches!(c, Cmd::Clip { .. }) => true,
+        Some(b) => {
+            let m = reach(c);
+            let grown = PxRect {
+                x: b.x - m,
+                y: b.y - m,
+                w: b.w + 2 * m,
+                h: b.h + 2 * m,
+            };
+            grown.intersects(strip)
+        }
+    })
+}
 
 pub struct Screen {
     panel: Panel,
@@ -70,13 +90,13 @@ impl Screen {
         let mut flip = 0;
         for area in Area::screen().columns(STRIP_W) {
             if let Some(old) = &self.shown {
-                let near = PxRect {
-                    x: (area.x - BLEED) * 16,
-                    y: (area.y - BLEED) * 16,
-                    w: (area.w + 2 * BLEED) * 16,
-                    h: (area.h + 2 * BLEED) * 16,
+                let strip = PxRect {
+                    x: area.x * 16,
+                    y: area.y * 16,
+                    w: area.w * 16,
+                    h: area.h * 16,
                 };
-                if old.touching(&near).eq(list.touching(&near)) {
+                if near(old, &strip).eq(near(&list, &strip)) {
                     continue;
                 }
             }

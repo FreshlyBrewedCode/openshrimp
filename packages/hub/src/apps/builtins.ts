@@ -23,8 +23,8 @@ export interface BuiltinApp {
 export const BUILTIN_APPS: readonly BuiltinApp[] = [
   {
     id: "reminders",
-    release: 1,
-    sha256: "9a6f5b213a5941957ed5e9a286102aa440c97de860579c4e55e1b8c8430a121f",
+    release: 2,
+    sha256: "378de06403e7ade31ce56e3a58af857b05a544f7080e7c1a9eb763a81e9c9c6f",
     manifest: reminders,
   },
 ];
@@ -46,6 +46,9 @@ export async function installBuiltins(
       log(
         `app ${b.id}: built-in release ${b.release} ${have === undefined ? "installed" : `installed over release ${have}`}`,
       );
-    else log(`app ${b.id}: the built-in app was not installed (a bug in the hub): ${r.error}`);
+    else
+      log(
+        `ERROR: the built-in app ${b.id} release ${b.release} was not installed, a bug in the hub: ${r.error}${have === undefined && apps.has(b.id) ? ". The kept version stays as it is, with the user's store." : ""}`,
+      );
   }
 }

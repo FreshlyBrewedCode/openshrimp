@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ANSWERED_MS } from "@openshrimp/os";
@@ -8,7 +8,9 @@ import { Hub } from "../hub.ts";
 import { FakeDevice, hello, ManualClock } from "../test-kit.ts";
 import { BUILTIN_APPS, installBuiltins, manifestHash } from "./builtins.ts";
 import reminders from "./builtin/reminders.json" with { type: "json" };
+import { createQuickJsRunner } from "./quickjs.ts";
 import { AppRuntime } from "./runtime.ts";
+import { Draft } from "./validate.ts";
 
 // Reminders, the first built-in app: its manifest checked like any app's, its behaviour through
 // its actions, and how built-in apps are installed, upgraded and protected.
@@ -25,13 +27,14 @@ afterEach(() => {
 function world(
   dir = mkdtempSync(join(tmpdir(), "openshrimp-builtins-")),
   clock = new ManualClock(START),
+  builtins: string[] = [],
 ) {
   if (!dirs.includes(dir)) dirs.push(dir);
   const logs: string[] = [];
   const log = (l: string) => logs.push(l);
   const hub = new Hub({ clock, log });
   const data = openData(dir, { clock, log, timeZone: "Europe/Berlin" });
-  const apps = new AppRuntime({ hub, data, clock, log });
+  const apps = new AppRuntime({ hub, data, clock, log, builtins });
   apps.start();
   data.schedules.start();
   const device = new FakeDevice(hub);
@@ -57,7 +60,7 @@ function world(
     async advance(ms: number) {
       const end = clock.now() + ms;
       while (clock.now() < end) {
-        const next = data.schedules.list().find((e) => e.next > clock.now())?.next ?? Infinity;
+        const next = clock.nextTimer() ?? Infinity;
         clock.advance(Math.max(0, Math.min(next, end) - clock.now()));
         await settle();
       }
@@ -194,27 +197,27 @@ describe("built-in apps", () => {
     let w = world(dir, clock);
     const lines: string[] = [];
     await installBuiltins(w.apps, (l) => lines.push(l));
-    expect(lines).toEqual(["app reminders: built-in release 1 installed"]);
+    expect(lines).toEqual(["app reminders: built-in release 2 installed"]);
     await w.add({ text: "Trash", at: "19:00" });
     await installBuiltins(w.apps, (l) => lines.push(l));
     expect(lines).toHaveLength(1); // same release: nothing
     await w.stop();
 
-    // A newer hub carries release 2: installed over release 1; the item and its schedule stay.
+    // A newer hub carries release 3: installed over release 2; the item and its schedule stay.
     w = world(dir, clock);
-    const v2 = { ...reminders, description: "Reminders, release two." };
+    const v3 = { ...reminders, description: "Reminders, release three." };
     await installBuiltins(w.apps, (l) => lines.push(l), [
-      { id: "reminders", release: 2, sha256: manifestHash(v2), manifest: v2 },
+      { id: "reminders", release: 3, sha256: manifestHash(v3), manifest: v3 },
     ]);
-    expect(lines.at(-1)).toBe("app reminders: built-in release 2 installed over release 1");
+    expect(lines.at(-1)).toBe("app reminders: built-in release 3 installed over release 2");
     const app = w.apps.get("reminders")!;
     expect(app.version).toBe(2);
-    expect(app.manifest.description).toBe("Reminders, release two.");
+    expect(app.manifest.description).toBe("Reminders, release three.");
     expect((app.store.items as { text: string }[]).map((i) => i.text)).toEqual(["Trash"]);
     expect(w.data.schedules.get("app:reminders", "r1")).toBeDefined();
     await w.stop();
 
-    // An older hub (release 1 again) leaves release 2 alone.
+    // An older hub (release 2 again) leaves release 3 alone.
     w = world(dir, clock);
     await installBuiltins(w.apps, (l) => lines.push(l));
     expect(w.apps.get("reminders")!.version).toBe(2);
@@ -230,5 +233,82 @@ describe("built-in apps", () => {
     expect(!removed.ok && removed.error).toContain("can be paused (and resumed), not removed");
     expect(await w.apps.pause("reminders")).toEqual({ ok: true });
     expect(w.apps.list()[0]).toMatchObject({ id: "reminders", builtIn: true, paused: true });
+  });
+});
+
+describe("hardening (#55)", () => {
+  test("Reminders' fire, answer and clear are idempotent: a second run with the same params changes nothing", async () => {
+    const w = world();
+    const m = (await w.apps.validate(reminders)).manifest!;
+    const store = {
+      items: [
+        { id: "r1", text: "Trash" },
+        { id: "r2", text: "Standup", at: "09:30", repeat: "weekdays" },
+      ],
+      next: 3,
+    };
+    const deps = { scheduler: w.data.schedules, runner: createQuickJsRunner(), clock: w.clock };
+    const cases: [string, Record<string, unknown>][] = [
+      ["fire", { id: "r1" }],
+      ["fire", { id: "r2" }],
+      ["fire", { id: "gone" }],
+      ["answer", { key: "r1", template: "due", answer: "later" }],
+      ["answer", { key: "r1", template: "due", answer: "done" }],
+      ["answer", { key: "r2", template: "due", answer: "done" }],
+      ["clear", { key: "r1" }],
+    ];
+    for (const [fn, params] of cases) {
+      const d = new Draft(m, deps, structuredClone(store));
+      expect((await d.run(fn, params as never)).ok).toBe(true);
+      const once = d.fingerprint();
+      const again = await d.run(fn, params as never);
+      expect({ fn, params, ok: again.ok }).toEqual({ fn, params, ok: true });
+      expect({ fn, params, after: d.fingerprint() }).toEqual({ fn, params, after: once });
+    }
+  });
+
+  test("built-in ids are reserved from the start: nobody keeps reminders before the installer has run", async () => {
+    const w = world(undefined, undefined, ["reminders"]);
+    const early = await w.apps.keep({ ...reminders, title: "Mine" });
+    expect(!early.ok && early.error).toContain('"reminders" is built into the hub');
+    expect(w.apps.has("reminders")).toBe(false);
+    expect(w.data.apps.versions("reminders")).toEqual([]);
+    expect(w.data.stores.has("reminders")).toBe(false);
+    await installBuiltins(w.apps, () => {});
+    expect(w.apps.list()[0]).toMatchObject({ id: "reminders", builtIn: true, title: "Reminders" });
+  });
+
+  test("a built-in that does not check after an upgrade is a hub bug: logged loudly, the store kept, the hub's release reinstalled over it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "openshrimp-builtins-"));
+    const clock = new ManualClock(START);
+    let w = world(dir, clock, ["reminders"]);
+    await installBuiltins(w.apps, () => {});
+    await w.add({ text: "Trash", at: "19:00" });
+    await w.stop();
+    const file = join(dir, "apps", "reminders", "1.json");
+    const v1 = JSON.parse(readFileSync(file, "utf8"));
+    v1.widgets.due.elements.widget.props.status = "shouting";
+    writeFileSync(file, JSON.stringify(v1));
+
+    w = world(dir, clock, ["reminders"]);
+    expect(
+      w.logs.some((l) =>
+        l.startsWith(
+          "ERROR: the built-in app reminders (version 1) does not check, a bug in the hub",
+        ),
+      ),
+    ).toBe(true);
+    expect(w.apps.list()[0]).toMatchObject({ id: "reminders", state: "broken", builtIn: true });
+    const kept = await w.apps.keep({ ...reminders, title: "Mine" });
+    expect(!kept.ok && kept.error).toContain("built into the hub");
+    expect(!(await w.apps.remove("reminders")).ok).toBe(true);
+    const lines: string[] = [];
+    await installBuiltins(w.apps, (l) => lines.push(l));
+    expect(lines).toEqual(["app reminders: built-in release 2 installed"]);
+    expect(w.apps.list()[0]).toMatchObject({ state: "running", version: 2, builtIn: true });
+    expect(w.apps.get("reminders")!.store.items).toMatchObject([{ id: "r1", text: "Trash" }]);
+    await w.advance(60 * MIN);
+    expect(w.hub.has("reminders.due.r1")).toBe(true);
+    await w.stop();
   });
 });

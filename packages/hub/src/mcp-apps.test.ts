@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -38,7 +38,26 @@ async function setup() {
       const r = (await callTool(hub, name, args, { ...by, apps: tools })) as CallToolResult;
       return { ...r, text: (r.content[0] as { text: string }).text };
     };
+  /** Another hub on the same data dir, as after a restart (the first one is left as it is). */
+  const reopen = async () => {
+    const data2 = openData(dir, { clock, timeZone: "Europe/Berlin" });
+    const apps2 = new AppRuntime({ hub, data: data2, clock });
+    apps2.start();
+    const tools2 = new AppTools(apps2, hub, clock);
+    const call2 = async (name: string, args: Record<string, unknown> = {}) => {
+      const r = (await callTool(hub, name, args, {
+        owner: "token:alice",
+        compose: true,
+        apps: tools2,
+      })) as CallToolResult;
+      return { ...r, text: (r.content[0] as { text: string }).text };
+    };
+    return { data: data2, apps: apps2, tools: tools2, call: call2 };
+  };
   return {
+    dir,
+    data,
+    reopen,
     hub,
     apps,
     tools,
@@ -319,5 +338,85 @@ describe("building apps", () => {
     expect(listed.lastError).toContain(
       'set: Error: tools.schedule.once failed: at is epoch ms, an ISO time, "+30m" or "19:00", not "7pm" (line 3',
     );
+  });
+});
+
+describe("#55", () => {
+  const says = (id: string, action: string, word: string) => ({
+    manifestVersion: 1,
+    id,
+    title: id,
+    description: `The ${id} app.`,
+    actions: { [action]: { description: `Says ${word}.`, code: `return "${word}";` } },
+  });
+
+  test("an action tool name means one action: a clashing keep is refused; older clashing data resolves the same in the list and the call", async () => {
+    const { apps, data, reopen } = await setup();
+    expect(await apps.keep(says("a-b", "c", "from a-b"))).toMatchObject({ ok: true });
+    const clash = await apps.keep(says("a", "b_c", "from a"));
+    expect(clash.ok).toBe(false);
+    expect(!clash.ok && clash.error).toBe(
+      '/actions/b_c: its tool name would be "a_b_c", which the app "a-b"\'s action "c" already has. Rename the action, or give the app another id.',
+    );
+    expect(apps.has("a")).toBe(false);
+    // Data from before the check: both kept. The list and the call agree on who "a_b_c" is.
+    data.apps.save("a", { ...says("a", "b_c", "from a"), grants: [] });
+    const after = await reopen();
+    const listed = after.tools.actionTools(COMPOSE_TOOLS).filter((t) => t.name === "a_b_c");
+    expect(listed.map((t) => `${t.app}.${t.action}`)).toEqual(["a.b_c"]);
+    expect((await after.call("a_b_c")).text).toBe('"from a"');
+    // The other one is still reached through app_call.
+    expect((await after.call("app_call", { app: "a-b", action: "c" })).text).toBe('"from a-b"');
+  });
+
+  test("app_list shows a broken app with what to fix, and missed firings", async () => {
+    const { apps, data, dir, reopen } = await setup();
+    expect(await apps.keep(countdownApp())).toMatchObject({ ok: true });
+    expect(await apps.keep(says("tidy", "go", "ok"))).toMatchObject({ ok: true });
+    // The countdown's latest version no longer checks (rules tightened, say).
+    const file = join(dir, "apps", "countdown", "1.json");
+    const m = JSON.parse(readFileSync(file, "utf8"));
+    m.title = "x".repeat(80);
+    writeFileSync(file, JSON.stringify(m));
+    // A tidy firing that gave up.
+    data.schedules.add({ owner: "app:tidy", id: "t1", target: "go", at: "+1h" });
+    const owner = join(dir, "schedules", "app.tidy.json");
+    const doc = JSON.parse(readFileSync(owner, "utf8"));
+    doc.entries[0] = {
+      ...doc.entries[0],
+      parked: true,
+      missed: {
+        due: doc.entries[0].next,
+        at: doc.entries[0].next + 150_000,
+        tries: 3,
+        error: "ran longer than 5000 ms",
+      },
+    };
+    writeFileSync(owner, JSON.stringify(doc));
+
+    const after = await reopen();
+    const list = JSON.parse((await after.call("app_list")).text) as {
+      apps: Record<string, unknown>[];
+    };
+    const countdown = list.apps.find((a) => a.id === "countdown")!;
+    expect(countdown.broken).toMatch(
+      /^\/title: .*It does not run; repair it with app_edit \(its store and schedules are kept\)$/,
+    );
+    expect(countdown.actions).toEqual({});
+    const tidy = list.apps.find((a) => a.id === "tidy")!;
+    expect(tidy.missed).toEqual([
+      "go (schedule t1, due 2026-12-07T18:00:00.000Z) failed 3 times: ran longer than 5000 ms; parked: it fires again when the app is changed",
+    ]);
+    // The broken app's actions are refused with the way out; app_edit repairs it.
+    const refused = await after.call("app_call", {
+      app: "countdown",
+      action: "set",
+      params: { to: "+1h", label: "Tea" },
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("is broken and does not run");
+    const fixed = await after.call("app_edit", { id: "countdown", patch: { title: "Countdown" } });
+    expect(fixed.isError).toBeUndefined();
+    expect(after.apps.list().find((a) => a.id === "countdown")!.state).toBe("running");
   });
 });

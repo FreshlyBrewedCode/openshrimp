@@ -21,13 +21,14 @@ export {
 export {
   MANIFEST_VERSIONS_KEPT,
   MAX_MANIFEST_BYTES,
-  MAX_SCHEDULES_BYTES,
   MAX_STORE_BYTES,
   openData,
   type Data,
 } from "./data.ts";
 export {
+  MAX_OWNER_BYTES,
   Scheduler,
+  type FireOutcome,
   type Firing,
   type ScheduleEntry,
   type ScheduleHandler,

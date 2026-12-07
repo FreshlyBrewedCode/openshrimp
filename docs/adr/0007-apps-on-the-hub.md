@@ -118,6 +118,16 @@ at: "19:00" })`. `add` stores the item and calls `schedule.at(at, "fire", { id }
 > `openshrimp app approve`. A built-in app (Reminders) is installed and upgraded by the hub and
 > can be paused, not removed or overwritten. Details: [agents/apps.md](../agents/apps.md).
 
+> **Amended 2026-12-07 (#55):** reliability between apps, after a security review. Each app's
+> schedules live in a file of their own with their own budget (one app cannot fill another's).
+> A scheduled function fires **at least once**, not at most once: the entry is settled only after
+> its run succeeds, a run cut short fires again at start, a failed one is retried twice, then
+> the firing is missed and shown, never dropped. So scheduled functions must be idempotent;
+> validation warns when one is not. One-offs fire at least a second after they are scheduled and
+> an app runs at most 60 scheduled functions a minute. An app whose manifest no longer checks at
+> start is listed as broken and repaired through the model (`app_edit`), as this ADR says of
+> repair; its data is kept. Details: [agents/apps.md](../agents/apps.md).
+
 ## Consequences
 
 - Principles 3 and 4 hold: generated code runs only on the hub, and the model writes apps but

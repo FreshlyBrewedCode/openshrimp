@@ -108,7 +108,8 @@ keep going and that no app does yet, and keep it only when the user wants it kep
 
 ## Functions
 code is the body of async function (params, ctx, tools): plain JavaScript, await the tools.
-ctx: { now (epoch ms; Date.now() and new Date() return it), timeZone, app, via, schedule? }.
+ctx: { now (epoch ms; Date.now() and new Date() return it), timeZone, app, via,
+schedule?: { id, due, late, retry } }.
 Date's local methods (getHours ...) use the hub's zone. No network, files, timers or fetch.
 A run is all or nothing: if it throws, nothing it did happened. Return JSON.
 - tools.store.get(path?) / set(path, value) / patch(path, mergePatch): JSON Pointers
@@ -122,6 +123,17 @@ A run is all or nothing: if it throws, nothing it did happened. Return JSON.
   so it can be cancelled or replaced.
 - tools.call(fn, params?): run another function of the app in the same run.
 Limits per run: 5 s, 50 ms of CPU, 50 tool calls.
+
+## Schedules fire at least once
+A scheduled function can run twice for the same firing: after a hub restart in the middle of
+its run, or when a failed run is tried again (after 30 s, then 2 min; ctx.schedule.retry is
+true). So make it idempotent: a second run with the same params must do nothing new (look up the
+item and return if it is gone or already handled; show and schedule with fixed keys and ids, not
+new ones). app_define runs each scheduled function twice and warns when the second run changes
+something. After three failed tries a firing is missed: app_list shows it, and a one-off waits
+until the app is changed (app_edit) or scheduled again. A one-off fires at least 1 s after it was
+scheduled, every is at least 10 s, and an app runs at most 60 scheduled functions a minute (more
+wait).
 
 ## The screen
 Few words: a widget is read from arm's length. needs-you (orange) only for what waits for the

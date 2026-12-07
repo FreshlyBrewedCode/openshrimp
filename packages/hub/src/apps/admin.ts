@@ -10,8 +10,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { APP_GRANTS, type AppGrant } from "@openshrimp/schema";
+import { APP_GRANTS, checkManifest, type AppGrant } from "@openshrimp/schema";
 import type { Log } from "../hub.ts";
+import { readSchedules } from "../schedule.ts";
 import { AUTO_GRANTS, type AppRuntime } from "./runtime.ts";
 
 /**
@@ -204,16 +205,26 @@ export interface KeptApp {
   pending: string[];
   /** Widgets it shows: template and key. */
   showing: { template: string; key: string }[];
-  schedules: { id: string; target: string; next: number; repeat?: string; every?: number }[];
+  schedules: {
+    id: string;
+    target: string;
+    next: number;
+    repeat?: string;
+    every?: number;
+    /** It gave up after its tries: when it was due, why; `parked`: it no longer fires. */
+    missed?: { due: number; error: string; tries: number };
+    parked?: boolean;
+  }[];
   storeBytes: number;
+  /** Its latest version no longer passes the static check: the hub keeps it but does not run it. */
+  broken?: string[];
 }
 
 /** Every kept app in a data dir, by id. Unreadable apps are skipped. */
 export function readApps(dataDir: string): KeptApp[] {
   const appsDir = join(dataDir, "apps");
   if (!existsSync(appsDir)) return [];
-  const schedules = ((readJson(join(dataDir, "schedules.json")) as { entries?: unknown[] })
-    ?.entries ?? []) as KeptApp["schedules"][number][] & { owner: string }[];
+  const schedules = readSchedules(dataDir);
   const out: KeptApp[] = [];
   for (const id of readdirSync(appsDir).sort()) {
     const dir = join(appsDir, id);
@@ -229,7 +240,31 @@ export function readApps(dataDir: string): KeptApp[] {
         break;
       }
     }
-    if (!manifest) continue;
+    if (!manifest) {
+      out.push({
+        id,
+        version: versions.at(-1) ?? 0,
+        versions,
+        manifest: {},
+        paused: false,
+        builtIn: false,
+        approved: [],
+        pending: [],
+        showing: [],
+        schedules: [],
+        storeBytes: 0,
+        broken: ["/: no version of the manifest can be read"],
+      });
+      continue;
+    }
+    const checked = checkManifest(manifest);
+    const broken = checked.ok
+      ? checked.manifest?.id === id
+        ? undefined
+        : [`/id: is "${String(checked.manifest?.id)}", but the app is "${id}"`]
+      : checked.issues
+          .filter((i) => i.severity === "error")
+          .map((i) => `${i.path || "/"}: ${i.message}`);
     const record = (readJson(join(dataDir, "runtime", `${id}.json`)) ?? {}) as {
       paused?: boolean;
       approved?: string[];
@@ -251,17 +286,21 @@ export function readApps(dataDir: string): KeptApp[] {
       approved: [...approved].sort(),
       pending: (manifest.grants ?? []).filter((g) => !approved.has(g)),
       showing: Object.values(record.showing ?? {}).map(({ template, key }) => ({ template, key })),
-      schedules: (schedules as (KeptApp["schedules"][number] & { owner?: string })[])
+      schedules: schedules
         .filter((e) => e.owner === `app:${id}`)
-        .map(({ id: sid, target, next, repeat, every }) => ({
+        .map(({ id: sid, target, next, repeat, every, missed, parked }) => ({
           id: sid,
           target,
           next,
           ...(repeat ? { repeat } : {}),
           ...(every !== undefined ? { every } : {}),
-        }))
-        .sort((a, b) => a.next - b.next),
+          ...(missed
+            ? { missed: { due: missed.due, error: missed.error, tries: missed.tries } }
+            : {}),
+          ...(parked ? { parked } : {}),
+        })),
       storeBytes: existsSync(store) ? statSync(store).size : 0,
+      ...(broken ? { broken } : {}),
     });
   }
   return out;

@@ -125,7 +125,8 @@ test("openData lays out apps, stores and schedules, and creates nothing until wr
   data.apps.save("reminders", { id: "reminders" });
   data.stores.set("reminders", { items: [] });
   data.schedules.add({ owner: "app:reminders", target: "fire", at: "+1h" });
-  expect(readdirSync(dir).sort()).toEqual(["apps", "schedules.json", "stores"]);
+  expect(readdirSync(dir).sort()).toEqual(["apps", "schedules", "stores"]);
+  expect(readdirSync(join(dir, "schedules"))).toEqual(["app.reminders.json"]);
   expect(existsSync(join(dir, "apps", "reminders", "1.json"))).toBe(true);
   expect(existsSync(join(dir, "stores", "reminders.json"))).toBe(true);
   const reopened = openData(dir, { clock: new ManualClock(), timeZone: "UTC" });

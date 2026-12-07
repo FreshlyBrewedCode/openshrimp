@@ -9,7 +9,14 @@ import {
 import { z } from "zod";
 import { MAX_STORE_BYTES, type Data } from "../data.ts";
 import { systemClock, type Clock, type Hub, type Log, type WidgetEvent } from "../hub.ts";
-import type { Firing, ScheduleEntry, ScheduleOp } from "../schedule.ts";
+import {
+  MAX_RUNS_PER_MINUTE,
+  type FireOutcome,
+  type Firing,
+  type ScheduleEntry,
+  type ScheduleNotice,
+  type ScheduleOp,
+} from "../schedule.ts";
 import { mergePatch, setAt } from "./pointer.ts";
 import { createQuickJsRunner } from "./quickjs.ts";
 import {
@@ -53,6 +60,10 @@ import {
  *
  * Runs of one app take turns (a queue per app), so a function sees its store as it left it.
  * Runs of different apps interleave on the event loop, one sandbox slice at a time.
+ *
+ * An app whose latest version no longer passes the static check when the hub starts (a corrupt
+ * file, rules a hub upgrade tightened) is **broken**: listed with its errors, its store, widgets
+ * and schedules kept but nothing runs, until `edit` (or `keep`) repairs it.
  */
 
 /** Run records kept per app (in memory), newest last. */
@@ -67,7 +78,26 @@ export interface RunRecord {
   result?: Json;
   error?: RunError;
   logs: string[];
+  /** Not a run: what the scheduler did about one (a missed firing, firings that wait). */
+  note?: string;
 }
+
+/** A firing that gave up after `MAX_TRIES` (see schedule.ts). */
+export interface MissedFiring {
+  /** The schedule's id. */
+  id: string;
+  fn: string;
+  /** When it was due, and when it gave up (epoch ms). */
+  due: number;
+  at: number;
+  tries: number;
+  error: string;
+  /** A one-off: kept, but it no longer fires until the app is changed or it is scheduled again. */
+  parked: boolean;
+}
+
+/** running; paused; waiting for grants to be approved; broken (its manifest no longer checks). */
+export type AppState = "running" | "paused" | "waiting" | "broken";
 
 /** One app in the list. */
 export interface AppInfo {
@@ -86,6 +116,11 @@ export interface AppInfo {
   showing: number;
   schedules: number;
   lastRun?: RunRecord;
+  state: AppState;
+  /** Why a broken app does not run, one line each (`<path>: <what to change>`). */
+  errors?: string[];
+  /** Firings that gave up, still on record (parked one-offs, a repeating one's last miss). */
+  missed: MissedFiring[];
 }
 
 export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -137,6 +172,16 @@ const RuntimeDoc = z.object({
   ),
 });
 
+/** An app whose latest version does not check: kept on disk, listed, not run. */
+interface BrokenApp {
+  id: string;
+  version: number;
+  /** The latest version as stored (what `edit` patches); undefined when none is readable. */
+  raw: unknown;
+  errors: string[];
+  record: z.infer<typeof RuntimeDoc>;
+}
+
 interface App {
   id: string;
   manifest: AppManifest;
@@ -162,6 +207,11 @@ export interface AppRuntimeOptions {
   limits?: Partial<Limits>;
   /** Grants approved at keep without asking (tests narrow it); `AUTO_GRANTS` by default. */
   autoApprove?: readonly AppGrant[];
+  /**
+   * The ids of the built-in apps this hub installs (`BUILTIN_APPS`): reserved from the start,
+   * so nobody keeps an app with one of them before the installer has run.
+   */
+  builtins?: readonly string[];
 }
 
 export class AppRuntime {
@@ -173,6 +223,8 @@ export class AppRuntime {
   private readonly limits?: Partial<Limits>;
   private readonly autoApprove: readonly AppGrant[];
   private readonly apps = new Map<string, App>();
+  private readonly broken = new Map<string, BrokenApp>();
+  private readonly reserved: ReadonlySet<string>;
   private readonly offEvents: () => void;
 
   constructor(opts: AppRuntimeOptions) {
@@ -183,6 +235,7 @@ export class AppRuntime {
     this.runner = opts.runner ?? createQuickJsRunner();
     this.limits = opts.limits;
     this.autoApprove = opts.autoApprove ?? AUTO_GRANTS;
+    this.reserved = new Set(opts.builtins ?? []);
     this.offEvents = this.hub.onWidgetEvent((e) => this.widgetEvent(e));
   }
 
@@ -196,17 +249,21 @@ export class AppRuntime {
   start(): void {
     for (const id of this.data.apps.names()) {
       const latest = this.data.apps.latest(id);
-      if (!latest) continue;
-      const checked = checkManifest(latest.value);
-      if (!checked.ok || !checked.manifest || checked.manifest.id !== id) {
-        this.log(`app ${id}: version ${latest.version} does not check any more; not started`);
-        continue;
-      }
-      const m = checked.manifest;
       const doc = RuntimeDoc.safeParse(this.data.runtime.get(id));
       const record = doc.success ? doc.data : { version: 1 as const, paused: false, showing: {} };
       if (!doc.success && this.data.runtime.has(id))
         this.data.runtime.setAside(id, "is not an app runtime record");
+      const checked = latest ? checkManifest(latest.value) : undefined;
+      if (!latest || !checked?.ok || !checked.manifest || checked.manifest.id !== id) {
+        const errors = !latest
+          ? ["/: no version of the manifest can be read"]
+          : checked!.issues.filter((i) => i.severity === "error").map(issueLine);
+        if (latest && checked?.manifest && checked.manifest.id !== id)
+          errors.push(`/id: is "${checked.manifest.id}", but the app is "${id}"`);
+        this.markBroken({ id, version: latest?.version ?? 0, raw: latest?.value, errors, record });
+        continue;
+      }
+      const m = checked.manifest;
       const app: App = {
         id,
         manifest: m,
@@ -225,6 +282,20 @@ export class AppRuntime {
       this.autoApproveGrants(app);
       if (this.running(app)) this.activate(app);
     }
+  }
+
+  /** An app that does not check: kept as it is (store, schedules, widgets), listed, not run. */
+  private markBroken(b: BrokenApp) {
+    this.broken.set(b.id, b);
+    const why = b.errors.slice(0, 5).join("; ");
+    if (b.record.builtin !== undefined || this.reserved.has(b.id))
+      this.log(
+        `ERROR: the built-in app ${b.id} (version ${b.version}) does not check, a bug in the hub: ${why}. It does not run; the user's store is kept.`,
+      );
+    else
+      this.log(
+        `app ${b.id}: version ${b.version} does not check any more, so it does not run until it is repaired (app_edit); its store and schedules are kept: ${why}`,
+      );
   }
 
   /** Stop handling schedules and events, and wait for running functions. */
@@ -252,7 +323,11 @@ export class AppRuntime {
   async validate(manifest: unknown): Promise<Validation> {
     const id = (manifest as { id?: unknown } | null)?.id;
     const kept = typeof id === "string" ? this.apps.get(id) : undefined;
-    return validate(manifest, this.deps(), kept?.store);
+    // A broken app's test runs start from the user's store, as its repair will.
+    const store =
+      kept?.store ??
+      (typeof id === "string" && this.broken.has(id) ? this.storeOnDisk(id) : undefined);
+    return validate(manifest, this.deps(), store);
   }
 
   /**
@@ -268,7 +343,7 @@ export class AppRuntime {
     let draft: Draft;
     if (typeof target === "string") {
       const app = this.apps.get(target);
-      if (!app) return this.unknown(target);
+      if (!app) return this.broken.has(target) ? this.brokenError(target) : this.unknown(target);
       draft = new Draft(app.manifest, this.deps(), structuredClone(app.store), {
         screen: app.showing,
         schedules: this.data.schedules.list(owner(app.id)),
@@ -300,32 +375,37 @@ export class AppRuntime {
    */
   async keep(manifest: unknown, opts: { builtin?: number } = {}): Promise<KeepResult> {
     const id = (manifest as { id?: unknown } | null)?.id;
-    const kept = typeof id === "string" ? this.apps.get(id) : undefined;
-    if (kept?.builtin !== undefined && opts.builtin === undefined)
+    if (typeof id === "string" && this.isBuiltin(id) && opts.builtin === undefined)
       return {
         ok: false,
-        error: `"${kept.id}" is built into the hub and cannot be changed; use its actions, or build an app with another id.`,
+        error: `"${id}" is built into the hub and cannot be changed; use its actions, or build an app with another id.`,
         validation: { ok: false, errors: [], warnings: [], testRuns: [] },
       };
     const validation = await this.validate(manifest);
     if (!validation.ok || !validation.manifest)
       return { ok: false, error: validation.errors.join("\n"), validation };
     const m = validation.manifest;
+    const clash = this.toolClash(m);
+    if (clash) return { ok: false, error: clash, validation };
     const existing = this.apps.get(m.id);
+    const broken = this.broken.get(m.id);
     const work = async () => {
       // Schedules first: when they cannot be saved (the schedule store is full), nothing changes.
       this.syncSchedules(m.id, existing?.manifest, m);
       const version = this.data.apps.save(m.id, m);
+      const record = broken?.record;
       const app: App = existing ?? {
         id: m.id,
         manifest: m,
         version,
-        paused: false,
-        approved: new Set<string>(),
-        // A store on disk without an app in memory: its manifest did not check at start (a
-        // corrupt file, or rules that changed in a hub upgrade). The data is the user's: keep it.
+        paused: record?.paused ?? false,
+        approved: new Set<string>(record?.approved ?? []),
+        ...(record?.builtin !== undefined ? { builtin: record.builtin } : {}),
+        // A store on disk without an app in memory: a broken app (its manifest did not check at
+        // start: a corrupt file, or rules that changed in a hub upgrade) or an interrupted
+        // install. The data is the user's: keep it.
         store: this.storeOnDisk(m.id) ?? structuredClone((m.state ?? {}) as Store),
-        showing: new Map(),
+        showing: new Map(Object.entries(record?.showing ?? {})),
         queue: Promise.resolve(),
         runs: [],
         unhandle: null,
@@ -333,6 +413,7 @@ export class AppRuntime {
       };
       app.manifest = m;
       app.version = version;
+      this.broken.delete(m.id);
       if (opts.builtin !== undefined) app.builtin = opts.builtin;
       app.store = mergeMissing(app.store, (m.state ?? {}) as Store);
       this.autoApproveGrants(app);
@@ -343,8 +424,11 @@ export class AppRuntime {
       this.log(
         `app ${app.id}: kept version ${version}${existing ? "" : " (new)"}${pending.length ? `; waiting for approval of ${pending.join(", ")}` : ""}`,
       );
+      // A changed app gets another chance at the firings it missed.
+      const unparked = this.data.schedules.unpark(owner(app.id));
+      if (unparked) this.log(`app ${app.id}: ${unparked} missed firing(s) fire again`);
       if (this.running(app)) {
-        if (existing) this.redraw(app);
+        if (existing || broken) this.redraw(app);
         this.activate(app);
       } else if (app.unhandle) this.deactivate(app);
       return version;
@@ -372,7 +456,7 @@ export class AppRuntime {
    */
   async approve(id: string): Promise<Outcome<{ grants: AppGrant[] }>> {
     const app = this.apps.get(id);
-    if (!app) return this.unknown(id);
+    if (!app) return this.broken.has(id) ? this.brokenError(id) : this.unknown(id);
     return this.enqueue(app, async () => {
       const wasRunning = this.running(app);
       for (const g of app.manifest.grants ?? []) app.approved.add(g);
@@ -386,13 +470,16 @@ export class AppRuntime {
   /** Change a kept app with a JSON merge patch on its latest manifest (null removes a key), then keep it. */
   async edit(id: string, patch: unknown): Promise<KeepResult> {
     const app = this.apps.get(id);
-    if (!app)
+    const broken = this.broken.get(id);
+    if (!app && !broken)
       return {
         ok: false,
         error: `There is no app "${id}".`,
         validation: { ok: false, errors: [], warnings: [], testRuns: [] },
       };
-    const next = mergePatch(structuredClone(app.manifest), patch) as { id?: unknown };
+    // A broken app is repaired from its latest version as stored.
+    const base = app ? app.manifest : isObject(broken!.raw) ? broken!.raw : { id };
+    const next = mergePatch(structuredClone(base), patch) as { id?: unknown };
     if (next.id !== id)
       return {
         ok: false,
@@ -405,7 +492,7 @@ export class AppRuntime {
   /** Pause: its widgets leave the screen (and come back on resume), schedules wait, actions are refused. */
   async pause(id: string): Promise<Outcome> {
     const app = this.apps.get(id);
-    if (!app) return this.unknown(id);
+    if (!app) return this.broken.has(id) ? this.brokenError(id) : this.unknown(id);
     return this.enqueue(app, async () => {
       if (app.paused) return { ok: true };
       app.paused = true;
@@ -419,7 +506,7 @@ export class AppRuntime {
   /** Resume: widgets come back, missed schedules fire once (late), loads run. */
   async resume(id: string): Promise<Outcome> {
     const app = this.apps.get(id);
-    if (!app) return this.unknown(id);
+    if (!app) return this.broken.has(id) ? this.brokenError(id) : this.unknown(id);
     return this.enqueue(app, async () => {
       if (!app.paused) return { ok: true };
       app.paused = false;
@@ -433,12 +520,22 @@ export class AppRuntime {
   /** Remove an app for good: widgets, schedules, store, versions. */
   async remove(id: string): Promise<Outcome> {
     const app = this.apps.get(id);
-    if (!app) return this.unknown(id);
-    if (app.builtin !== undefined)
+    const broken = this.broken.get(id);
+    if (!app && !broken) return this.unknown(id);
+    if (this.isBuiltin(id))
       return {
         ok: false,
         error: `"${id}" is built into the hub: it can be paused (and resumed), not removed.`,
       };
+    if (!app) {
+      this.data.schedules.cancelAll(owner(id));
+      this.data.stores.delete(id);
+      this.data.runtime.delete(id);
+      this.data.apps.remove(id);
+      this.broken.delete(id);
+      this.log(`app ${id}: removed (it was broken)`);
+      return { ok: true };
+    }
     return this.enqueue(app, async () => {
       this.deactivate(app);
       this.data.schedules.cancelAll(owner(id));
@@ -453,26 +550,65 @@ export class AppRuntime {
 
   /** Every kept app, with its actions as tools (JSON Schema for their params). */
   list(): AppInfo[] {
-    return [...this.apps.values()]
-      .sort((a, b) => a.id.localeCompare(b.id))
-      .map((app) => ({
-        id: app.id,
-        title: app.manifest.title,
-        description: app.manifest.description,
-        version: app.version,
-        paused: app.paused,
-        builtIn: app.builtin !== undefined,
-        grants: app.manifest.grants ?? [],
-        pending: this.pending(app),
-        actions: Object.entries(app.manifest.actions ?? {}).map(([name, a]) => ({
-          name,
-          description: a.description,
-          inputSchema: paramsJsonSchema(a.params ?? {}),
-        })),
-        showing: app.showing.size,
-        schedules: this.data.schedules.list(owner(app.id)).length,
-        ...(app.runs.length ? { lastRun: app.runs.at(-1) } : {}),
-      }));
+    const ok = [...this.apps.values()].map((app): AppInfo => ({
+      id: app.id,
+      title: app.manifest.title,
+      description: app.manifest.description,
+      version: app.version,
+      paused: app.paused,
+      builtIn: app.builtin !== undefined,
+      grants: app.manifest.grants ?? [],
+      pending: this.pending(app),
+      actions: Object.entries(app.manifest.actions ?? {}).map(([name, a]) => ({
+        name,
+        description: a.description,
+        inputSchema: paramsJsonSchema(a.params ?? {}),
+      })),
+      showing: app.showing.size,
+      schedules: this.data.schedules.list(owner(app.id)).length,
+      ...(app.runs.length ? { lastRun: app.runs.at(-1) } : {}),
+      state: app.paused ? "paused" : this.pending(app).length ? "waiting" : "running",
+      missed: this.missed(app.id),
+    }));
+    const broken = [...this.broken.values()].map((b): AppInfo => {
+      const raw = isObject(b.raw) ? b.raw : {};
+      return {
+        id: b.id,
+        title: typeof raw.title === "string" ? raw.title : b.id,
+        description: typeof raw.description === "string" ? raw.description : "",
+        version: b.version,
+        paused: b.record.paused,
+        builtIn: b.record.builtin !== undefined || this.reserved.has(b.id),
+        grants: [],
+        pending: [],
+        actions: [],
+        showing: 0,
+        schedules: this.data.schedules.list(owner(b.id)).length,
+        state: "broken",
+        errors: b.errors,
+        missed: this.missed(b.id),
+      };
+    });
+    return [...ok, ...broken].sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  /** The app's firings that gave up and are still on record. */
+  private missed(id: string): MissedFiring[] {
+    return this.data.schedules.list(owner(id)).flatMap((e) =>
+      e.missed
+        ? [
+            {
+              id: e.id,
+              fn: e.target,
+              due: e.missed.due,
+              at: e.missed.at,
+              tries: e.missed.tries,
+              error: e.missed.error,
+              parked: e.parked === true,
+            },
+          ]
+        : [],
+    );
   }
 
   /** One app in full: manifest, store, widgets, schedules, recent runs. */
@@ -508,14 +644,26 @@ export class AppRuntime {
     });
   }
 
-  /** The release of a built-in app that is installed (undefined: not installed, or not built in). */
+  /**
+   * The release of a built-in app that is installed and runs (undefined: not installed, not
+   * built in, or broken: then the installer keeps the hub's release over it, the store stays).
+   */
   builtinRelease(id: string): number | undefined {
     return this.apps.get(id)?.builtin;
   }
 
-  /** Whether an app with this id is kept. */
+  /** A built-in app's id (installed or not yet): it cannot be kept, edited or removed. */
+  isBuiltin(id: string): boolean {
+    return (
+      this.reserved.has(id) ||
+      this.apps.get(id)?.builtin !== undefined ||
+      this.broken.get(id)?.record.builtin !== undefined
+    );
+  }
+
+  /** Whether an app with this id is kept (broken ones included). */
   has(id: string): boolean {
-    return this.apps.has(id);
+    return this.apps.has(id) || this.broken.has(id);
   }
 
   /** The app's recent runs, newest last (what happened, errors with lines, logs). */
@@ -530,7 +678,7 @@ export class AppRuntime {
     params: unknown = {},
   ): Promise<Outcome<{ result: Json; logs: string[] }>> {
     const app = this.apps.get(id);
-    if (!app) return this.unknown(id);
+    if (!app) return this.broken.has(id) ? this.brokenError(id) : this.unknown(id);
     const actions = app.manifest.actions ?? {};
     const def = Object.hasOwn(actions, action) ? actions[action] : undefined;
     if (!def)
@@ -568,6 +716,35 @@ export class AppRuntime {
 
   private unknown(id: string): { ok: false; error: string } {
     return { ok: false, error: `There is no app "${id}".` };
+  }
+
+  private brokenError(id: string): { ok: false; error: string } {
+    const b = this.broken.get(id)!;
+    return {
+      ok: false,
+      error: `The app "${id}" is broken and does not run: its latest version no longer passes validation (${b.errors.slice(0, 5).join("; ")}). ${this.isBuiltin(id) ? "It is built into the hub: the next hub release repairs it." : `Repair it with app_edit {"id":"${id}","patch":…} (or app_keep a whole manifest); its store and schedules are kept.`}`,
+    };
+  }
+
+  /**
+   * An action whose tool name another kept app's action already has (`a-b` + `c` and `a` +
+   * `b_c` are both `a_b_c`): refused, so a tool name always means one action.
+   */
+  private toolClash(m: AppManifest): string | undefined {
+    const theirs = new Map<string, string>();
+    for (const app of this.apps.values())
+      if (app.id !== m.id)
+        for (const action of Object.keys(app.manifest.actions ?? {})) {
+          const name = actionToolName(app.id, action);
+          if (name) theirs.set(name, `the app "${app.id}"'s action "${action}"`);
+        }
+    for (const action of Object.keys(m.actions ?? {})) {
+      const name = actionToolName(m.id, action);
+      const other = name ? theirs.get(name) : undefined;
+      if (other)
+        return `/actions/${action}: its tool name would be "${name}", which ${other} already has. Rename the action, or give the app another id.`;
+    }
+    return undefined;
   }
 
   /** Grants the latest version uses that are not approved. */
@@ -627,8 +804,31 @@ export class AppRuntime {
     };
   }
 
-  /** Run a function for real (in the app's queue): on success, the store and effects are applied. */
+  /**
+   * Run a function for real (in the app's queue): on success, the store and effects are applied.
+   * Never throws: a failure of the hub's own (outside the sandbox) is a failed run too, recorded
+   * in the run log and logged, not lost in a queue.
+   */
   private async invoke(app: App, inv: Invocation, into?: string): Promise<RunReport> {
+    try {
+      return await this.invokeUnsafe(app, inv, into);
+    } catch (e) {
+      const r: RunReport = {
+        ok: false,
+        error: {
+          kind: "runtime",
+          message: `the hub failed running it: ${(e as Error)?.message ?? String(e)}`,
+        },
+        stats: { ms: 0, cpuMs: 0, toolCalls: 0 },
+        logs: [],
+        effects: [],
+      };
+      this.record(app, inv, r);
+      return r;
+    }
+  }
+
+  private async invokeUnsafe(app: App, inv: Invocation, into?: string): Promise<RunReport> {
     const tx = new Tx(structuredClone(app.store));
     let r = await execute(this.env(app), tx, inv);
     if (r.ok && into !== undefined) {
@@ -759,8 +959,10 @@ export class AppRuntime {
   /** Handle its schedules, put its widgets back, run its loads once. */
   private activate(app: App) {
     app.unhandle?.();
-    app.unhandle = this.data.schedules.handle(owner(app.id), (entry, fire) =>
-      this.fire(app, entry, fire),
+    app.unhandle = this.data.schedules.handle(
+      owner(app.id),
+      (entry, fire) => this.fire(app, entry, fire),
+      (n) => this.noted(app, n),
     );
     let changed = false;
     for (const [id, shown] of [...app.showing])
@@ -815,22 +1017,51 @@ export class AppRuntime {
     this.data.schedules.batch(ops);
   }
 
-  /** A schedule entry came due: run its function in the app's queue (the scheduler does not wait). */
-  private fire(app: App, entry: ScheduleEntry, fire: Firing) {
+  /**
+   * A schedule entry came due: run its function in the app's queue. The scheduler does not wait
+   * for it to start other entries, but it removes (or moves on) the entry only once the run has
+   * succeeded; a failed one is tried again (schedule.ts).
+   */
+  private async fire(app: App, entry: ScheduleEntry, fire: Firing): Promise<FireOutcome> {
     const load = /^load\.(\d+)$/.exec(entry.id);
     const into = load ? app.manifest.loads?.[Number(load[1])]?.into : undefined;
-    void this.enqueue(app, () =>
+    const r = await this.enqueue(app, () =>
       this.invoke(
         app,
         {
           fn: entry.target,
           params: (entry.params ?? {}) as Json,
           via: load ? "load" : "schedule",
-          ctx: { schedule: { id: entry.id, due: fire.due, late: fire.late } },
+          ctx: {
+            schedule: { id: entry.id, due: fire.due, late: fire.late, retry: fire.retry },
+          },
         },
         into,
       ),
     );
+    return r.ok ? { ok: true } : { ok: false, error: formatRunError(r.error) };
+  }
+
+  /** What the scheduler did about the app's firings, for its run log and the hub's log. */
+  private noted(app: App, n: ScheduleNotice) {
+    if (n.kind === "retry") return; // the failed run is in the run log already; the scheduler logs the retry
+    const note =
+      n.kind === "missed"
+        ? `${n.entry.target} (schedule ${n.entry.id}) missed its firing: it failed ${n.tries} times (last: ${n.error})${n.parked ? "; it is kept but no longer fires until the app is changed or it is scheduled again" : "; it fires again at its next time"}`
+        : `more than ${MAX_RUNS_PER_MINUTE} scheduled runs within a minute: the next ones wait (none are dropped)`;
+    const rec: RunRecord = {
+      at: this.clock.now(),
+      fn: n.kind === "missed" ? n.entry.target : "",
+      via: "schedule",
+      ok: n.kind !== "missed",
+      ms: 0,
+      ...(n.kind === "missed" ? { error: { kind: "runtime" as const, message: note } } : {}),
+      logs: [],
+      note,
+    };
+    app.runs.push(rec);
+    if (app.runs.length > RUNS_KEPT) app.runs.splice(0, app.runs.length - RUNS_KEPT);
+    this.log(`app ${app.id}: ${note}`);
   }
 
   /** Device events on an app's widgets run its `on` functions; widgets that go are forgotten. */
@@ -866,3 +1097,17 @@ export class AppRuntime {
 }
 
 const owner = (id: string) => `app:${id}`;
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const issueLine = (i: { path: string; message: string }) => `${i.path || "/"}: ${i.message}`;
+
+/**
+ * The MCP tool name of an app's action, `<app id with - as _>_<action>`, or null when that is not
+ * a valid tool name. Two kept apps' actions never share one (`keep` refuses the second).
+ */
+export function actionToolName(app: string, action: string): string | null {
+  const name = `${app.replaceAll("-", "_")}_${action}`;
+  return /^[A-Za-z0-9_-]{1,64}$/.test(name) ? name : null;
+}

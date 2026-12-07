@@ -1,7 +1,7 @@
 import type { Server, ServerWebSocket } from "bun";
 import { Agents } from "./agents.ts";
 import { watchRequests } from "./apps/admin.ts";
-import { installBuiltins } from "./apps/builtins.ts";
+import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
 import { AppRuntime } from "./apps/runtime.ts";
 import { HOST } from "./config.ts";
 import { openData, type Data } from "./data.ts";
@@ -105,7 +105,9 @@ export function serve(opts: ServeOptions): Serving {
     : null;
   // Apps come back first (their schedule handlers too), then the scheduler fires what is due,
   // including what came due while the hub was down (once, late).
-  const apps = data ? new AppRuntime({ hub, data, clock, log }) : null;
+  // Built-in ids are reserved from the start: no app can take "reminders" before it installs.
+  const builtins = opts.builtins !== false ? BUILTIN_APPS.map((b) => b.id) : [];
+  const apps = data ? new AppRuntime({ hub, data, clock, log, builtins }) : null;
   apps?.start();
   data?.schedules.start();
   const appTools = apps ? new AppTools(apps, hub, clock) : null;

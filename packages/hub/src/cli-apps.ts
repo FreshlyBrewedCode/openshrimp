@@ -37,9 +37,14 @@ export async function appCommand(
         `No apps kept in ${dataDir}. The hub installs Reminders the first time it starts with this data dir.`,
       );
     for (const a of apps) {
+      const missed = a.schedules.filter((s) => s.missed).length;
       say(
-        `${a.id}  ${a.manifest.title ?? ""}${a.builtIn ? " (built in)" : ""}  v${a.version}  ${stateOf(a)}  ${a.schedules.length} schedule${a.schedules.length === 1 ? "" : "s"}, ${a.showing.length} on screen`,
+        `${a.id}  ${a.manifest.title ?? ""}${a.builtIn ? " (built in)" : ""}  v${a.version}  ${stateOf(a)}  ${a.schedules.length} schedule${a.schedules.length === 1 ? "" : "s"}, ${a.showing.length} on screen${missed ? `, ${missed} missed firing${missed === 1 ? "" : "s"} (app show ${a.id})` : ""}`,
       );
+      if (a.broken)
+        say(
+          `  broken: ${a.broken.slice(0, 3).join("; ")}${a.builtIn ? " (a bug in the hub)" : " (repair it with app_edit)"}`,
+        );
       say(`  may ${grantWords(grantsOf(a.approved))}`);
       const actions = Object.keys(a.manifest.actions ?? {});
       if (actions.length) say(`  actions: ${actions.join(", ")}`);
@@ -57,6 +62,7 @@ export async function appCommand(
     );
     if (m.description) say(`  ${m.description}`);
     say(`  state      ${stateOf(a)}`);
+    for (const e of a.broken ?? []) say(`  broken     ${e}`);
     say(
       `  may        ${grantWords(grantsOf(a.approved))} (grants: ${a.approved.join(", ") || "none"})`,
     );
@@ -74,8 +80,15 @@ export async function appCommand(
       );
     for (const s of a.schedules)
       say(
-        `  schedule   ${s.id} → ${s.target} next ${localTime(s.next)}${s.repeat ? ` (${s.repeat})` : ""}${s.every !== undefined ? ` (every ${s.every} s)` : ""}`,
+        s.parked
+          ? `  schedule   ${s.id} → ${s.target} parked: it no longer fires until the app is changed`
+          : `  schedule   ${s.id} → ${s.target} next ${localTime(s.next)}${s.repeat ? ` (${s.repeat})` : ""}${s.every !== undefined ? ` (every ${s.every} s)` : ""}`,
       );
+    for (const s of a.schedules)
+      if (s.missed)
+        say(
+          `  missed     ${s.id} → ${s.target} due ${localTime(s.missed.due)}: failed ${s.missed.tries} times: ${s.missed.error}`,
+        );
     for (const w of a.showing) say(`  on screen  ${w.template} ${w.key}`);
     say(`  store      ${a.storeBytes} bytes (${join(dataDir, "stores", `${a.id}.json`)})`);
     say(`  versions   ${join(dataDir, "apps", a.id)}`);
@@ -110,6 +123,7 @@ export async function appCommand(
 }
 
 function stateOf(a: KeptApp): string {
+  if (a.broken) return "broken";
   if (a.paused) return "paused";
   if (a.pending.length) return `waiting for approval (${a.pending.join(", ")})`;
   return "running";

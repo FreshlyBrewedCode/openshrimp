@@ -392,6 +392,9 @@ function scheduleView(e: ScheduleEntry): Json {
     ...(e.repeat ? { at: e.at as string, repeat: e.repeat } : {}),
     ...(e.every !== undefined ? { every: e.every } : {}),
     ...(e.params !== undefined ? { params: e.params as Json } : {}),
+    // It failed MAX_TRIES times: a one-off is parked (kept, no longer firing).
+    ...(e.missed ? { missed: { due: e.missed.due, error: e.missed.error } } : {}),
+    ...(e.parked ? { parked: true } : {}),
   };
 }
 

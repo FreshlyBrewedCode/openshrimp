@@ -81,6 +81,9 @@ export interface ScheduleInput {
   every?: number | string;
 }
 
+/** One change in a `batch`. */
+export type ScheduleOp = { add: ScheduleInput } | { cancel: string; owner: Owner };
+
 /** A stored entry, normalized: once (`at` is epoch ms), wall-clock repeat (`at` "hh:mm"), or `every` (seconds). */
 const Entry = z.object({
   id: z.string().regex(ID),
@@ -89,7 +92,7 @@ const Entry = z.object({
   params: z.unknown().optional(),
   at: z.union([z.number(), z.string().regex(HHMM)]).optional(),
   repeat: z.enum(["daily", "weekdays"]).optional(),
-  every: z.number().optional(),
+  every: z.number().int().min(MIN_EVERY_S).optional(),
   /** When it fires next (epoch ms). */
   next: z.number(),
   created: z.number(),
@@ -181,6 +184,30 @@ export class Scheduler {
     this.entries = next;
     this.kick();
     return entry;
+  }
+
+  /**
+   * Add and cancel several entries in order, saved once: all of them or (it throws a readable
+   * error) none. An app's run and a new version of an app change their schedules this way.
+   */
+  batch(ops: readonly ScheduleOp[]): void {
+    if (ops.length === 0) return;
+    const now = this.clock.now();
+    const next = new Map(this.entries);
+    for (const op of ops) {
+      if ("cancel" in op) {
+        next.delete(keyOf(op.owner, op.cancel));
+        continue;
+      }
+      const entry = this.normalize(op.add, now);
+      const key = keyOf(entry.owner, entry.id);
+      if (!next.has(key) && countOf(next, entry.owner) >= MAX_ENTRIES_PER_OWNER)
+        throw new Error(`${entry.owner} has ${MAX_ENTRIES_PER_OWNER} schedules, the most allowed`);
+      next.set(key, entry);
+    }
+    this.save(next);
+    this.entries = next;
+    this.kick();
   }
 
   /** Check an entry without storing it: the normalized entry, or a readable error (thrown). */
@@ -396,6 +423,12 @@ export class Scheduler {
       this.kick();
     });
   }
+}
+
+function countOf(entries: Map<string, ScheduleEntry>, owner: Owner): number {
+  let n = 0;
+  for (const e of entries.values()) if (e.owner === owner) n++;
+  return n;
 }
 
 /** `every` as seconds. */

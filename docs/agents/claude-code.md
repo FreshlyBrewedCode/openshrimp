@@ -4,13 +4,27 @@ Your real Claude Code sessions show up on the OpenShrimp screen: one agent widge
 working (grey), needs you (orange, peeks in), done (a quiet white "Done"). The plugin in
 [`integrations/claude-code/`](../../integrations/claude-code/) reports each session to the hub;
 the hub builds the widget (see [the agents API](hub.md#the-agents-api-for-harness-integrations)),
-so every harness looks the same. Claude can also put widgets on the screen on purpose through the
-hub's MCP tools.
+so every harness looks the same. As the **shrimp assistant**, Claude can also compose the screen on
+purpose through the hub's MCP tools ([ADR 0006](../adr/0006-assistant-and-agent-roles.md)).
+
+## Two roles
+
+`connect` asks which role Claude Code gets (or take it from `--role`, for scripts):
+
+- **assistant** (the shrimp assistant): the token gets the compose grant and Claude Code gets the
+  MCP server: `show`, `update`, `ask`, `dismiss`, `list` in every session (the `show` tool alone
+  carries about 1,500 tokens of design rules). Sessions still report their status.
+- **watched**: the hooks only. The token has no grants and no MCP server is added (one left from an
+  earlier assistant setup is removed), so nothing lands in Claude's context and no session can
+  compose the screen. The usual choice for coding sessions.
+
+Change the role by running `connect` again with the other one. Without `--role` and without a
+terminal to ask on, `connect` stops and asks for the flag.
 
 ## Set it up (two commands)
 
 ```sh
-nix develop -c bun run hub connect claude-code   # once: token, client file, MCP server, plugin
+nix develop -c bun run hub connect claude-code   # once: asks the role; token, client file, plugin, (assistant) MCP server
 nix develop -c bun run demo                      # builds the lab, starts the hub: open http://127.0.0.1:7970/
 ```
 
@@ -25,20 +39,26 @@ the hooks it started with. `/reload-plugins` in a running session picks up the p
 (status reports start), but not the MCP server `connect` added at user scope: the `openshrimp`
 tools only appear in a new session. `connect` prints what it did, step by step:
 
-1. creates a token named `claude-code` (hashed in `tokens.json`; running it again replaces it);
+1. creates a token named `claude-code` with the role's grants (hashed in `tokens.json`; running
+   it again replaces it);
 2. writes `~/.config/openshrimp/claude-code.env` (mode 600; `url=` and `token=`), which the hooks
    and the MCP entry read;
-3. adds the hub's MCP server to Claude Code, user scope, as `openshrimp` (via `claude mcp
-add-json`). The entry holds no secret: a one-line helper reads the token from the client file;
+3. assistant: adds the hub's MCP server to Claude Code, user scope, as `openshrimp` (via `claude mcp
+add-json`). The entry holds no secret: a one-line helper reads the token from the client file.
+   Watched: removes that entry if an earlier setup added it;
 4. adds this repository as a plugin marketplace and installs the plugin `openshrimp@openshrimp`
    (user scope; from a checkout Claude Code reads the plugin straight from it, so `git pull` updates it).
 
-Options: `--port <n>` (the hub's port, default 7970), `--config-dir <dir>`, `--no-mcp` (status only),
-`--no-plugin` (MCP only). A custom config dir needs `OPENSHRIMP_CONFIG_DIR` set where Claude Code
+Options: `--role assistant|watched`, `--port <n>` (the hub's port, default 7970), `--config-dir <dir>`,
+`--no-mcp` (leave the MCP entry alone), `--no-plugin` (MCP only). A custom config dir needs `OPENSHRIMP_CONFIG_DIR` set where Claude Code
 starts, because the hooks look in the default one otherwise (connect says so). The hub does not
 have to be running while you connect; connect asks `/health` on that port and either says the
 hub is already running there or how to start it. Without `claude` on PATH, connect still creates the token and
 the file and prints the manual commands.
+
+**Upgrading from before roles:** the `claude-code` token an earlier `connect` made has no grants,
+so it now counts as watched: the hooks keep working, the MCP tools disappear (an empty tool
+list). Run `connect claude-code` again and pick the role.
 
 **Undo everything:** `openshrimp disconnect claude-code` revokes the token, deletes the client file,
 removes the MCP entry, uninstalls the plugin and removes the marketplace. Nothing else is left.
@@ -115,7 +135,7 @@ Never point test sessions at real projects. In a temp dir, with a throw-away con
 free port from `LOCAL.md`:
 
 ```sh
-cfg=$(mktemp -d); nix develop -c bun run hub token create --name claude-code --config-dir $cfg   # note the token
+cfg=$(mktemp -d); nix develop -c bun run hub token create --name claude-code --config-dir $cfg   # watched; note the token
 printf 'url=http://127.0.0.1:7972\ntoken=osh_…\n' > $cfg/claude-code.env
 nix develop -c bun run hub serve --port 7972 --config-dir $cfg &
 mkdir /tmp/shrimp-scratch && cd /tmp/shrimp-scratch && git init -q -b main && echo hi > a.txt
@@ -141,4 +161,6 @@ the call is denied. The hook script's mapping is unit-tested without Claude Code
 - Reports are fire-and-forget: if the hub is restarted mid-session, an agent shows up again with
   its next event, not before.
 - MCP tools add their descriptions to Claude's context (the `show` tool carries the design rules);
-  `connect --no-mcp` skips them. The plugin itself adds nothing to Claude's context.
+  the watched role adds none. The plugin itself adds nothing to Claude's context.
+- The role is per machine (one `claude-code` token, user scope): every session is the assistant,
+  or none is. A watched agent cannot yet leave a note on its own widget (ADR 0006: a spike first).

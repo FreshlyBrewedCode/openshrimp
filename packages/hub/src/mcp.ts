@@ -7,13 +7,20 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { catalog, jsonSchemas, SCHEMA_VERSION } from "@openshrimp/schema";
 import { z } from "zod";
-import type { Hub } from "./hub.ts";
+import { compile } from "./compile.ts";
+import type { Actor, Hub, Snapshot } from "./hub.ts";
 
 /** Claude Code shows the tools as `mcp__openshrimp__<tool>`. */
 export const MCP_SERVER_NAME = "openshrimp";
 
 /** Sent as the MCP `instructions`; the design rules ride on the `show` tool's description. */
-export const MCP_INSTRUCTIONS = `OpenShrimp is a small square screen on the user's desk, read from arm's length. show a widget when there is something worth a glance (a timer, a result, progress); update it as it changes; ask when you need a quick two-way decision; dismiss it when it no longer matters. One widget per thing, few words. Anything long belongs in your answer, not on the screen.`;
+export const MCP_INSTRUCTIONS = `OpenShrimp is a small square screen on the user's desk, read from arm's length. show a widget when there is something worth a glance (a timer, a result, progress); update it as it changes; ask when you need a quick two-way decision; dismiss it when it no longer matters; list what is on the screen when you need ids or want to see what is there. One widget per thing, few words. Anything long belongs in your answer, not on the screen.`;
+
+/** The instructions for a token without the compose grant (a watched agent). */
+export const WATCHED_INSTRUCTIONS = `OpenShrimp is a small square screen on the user's desk. This connection is a watched agent: its status reaches the screen through the OpenShrimp hooks, and it has no tools here. Composing the screen needs a token with the compose grant (openshrimp token create --role assistant, or openshrimp connect claude-code --role assistant).`;
+
+/** The tools that need the compose grant: today, all of them. */
+export const COMPOSE_TOOLS = ["show", "update", "ask", "dismiss", "list"] as const;
 
 export const ASK_DEFAULT_SECONDS = 120;
 export const ASK_MAX_SECONDS = 600;
@@ -56,6 +63,14 @@ const AskArgs = z.strictObject({
     .describe(`How long to wait for the answer (default ${ASK_DEFAULT_SECONDS}).`),
 });
 const DismissArgs = z.object({ id: WidgetIdArg });
+const ListArgs = z.strictObject({
+  id: z
+    .string()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe("A widget's id: returns that widget's whole spec and state instead (to update it)."),
+});
 
 type Json = Record<string, unknown>;
 
@@ -70,8 +85,13 @@ function argsSchema(schema: z.ZodType): Json {
   return rest;
 }
 
-/** The tools as `tools/list` returns them. Few, with tight descriptions. */
-export function toolList() {
+/** The tools as `tools/list` returns them for a caller with or without the compose grant. */
+export function toolList(compose = true) {
+  return compose ? composeTools() : [];
+}
+
+/** The compose tools. Few, with tight descriptions. */
+function composeTools() {
   const widget = { ...widgetSchema(), description: "The widget spec (see the rules above)." };
   return [
     {
@@ -112,7 +132,62 @@ export function toolList() {
       description: "Remove a widget from the screen when it no longer matters.",
       inputSchema: { ...argsSchema(DismissArgs), type: "object" as const },
     },
+    {
+      name: "list",
+      description:
+        "Read the screen: every live widget (id, owner, status, its elements as shown) and the scene (layout, panes with size class and surface; `waiting`: live widgets not on screen now). Owners: token:<name> (an MCP client; yours is your own), agents (agent status), app:<id>, hub. Pass an id for one widget's whole spec and state.",
+      inputSchema: { ...argsSchema(ListArgs), type: "object" as const },
+    },
   ];
+}
+
+/** An element as the `list` tool shows it: its key, type and resolved props. */
+type ListedElement = { key: string; type: string } & Record<string, unknown>;
+
+/**
+ * The `list` answer: small, for a model's context. Elements are compiled for a device that has
+ * every element (state bindings resolved, keep-order); time values stay directives.
+ */
+export function listing(snap: Snapshot) {
+  const { scene } = snap;
+  const shown = new Set([...scene.panes.map((p) => p.widget), scene.peek?.widget]);
+  return {
+    scene: {
+      layout: scene.layout,
+      ...(scene.direction ? { direction: scene.direction } : {}),
+      panes: scene.panes.map((p) => ({
+        widget: p.widget,
+        size: p.size,
+        surface: p.surface,
+        ...(p.open ? { open: true } : {}),
+      })),
+      ...(scene.peek
+        ? {
+            peek: {
+              widget: scene.peek.widget,
+              size: scene.peek.size,
+              surface: scene.peek.surface,
+            },
+          }
+        : {}),
+      waiting: snap.widgets.filter((w) => !shown.has(w.id)).map((w) => w.id),
+    },
+    widgets: snap.widgets.map((w) => {
+      const c = compile(w.spec, w.state);
+      return {
+        id: w.id,
+        owner: w.owner,
+        status: c.status,
+        ...(w.quiet ? { quiet: true } : {}),
+        ...(c.surface ? { surface: c.surface } : {}),
+        elements: c.elements.map((e): ListedElement => ({
+          key: e.key,
+          type: e.type,
+          ...(e.props as object),
+        })),
+      };
+    }),
+  };
 }
 
 const text = (t: string, isError = false): CallToolResult => ({
@@ -127,19 +202,33 @@ function badArgs(error: z.ZodError): CallToolResult {
   );
 }
 
-/** Run one tool call. `owner` names the token, `signal` ends a waiting ask. */
+/** Who calls: the token's owner string (`token:<name>`) and its grants. */
+export interface McpContext extends Actor {
+  signal?: AbortSignal;
+  log?: (line: string) => void;
+}
+
+/** Run one tool call. `signal` ends a waiting ask. */
 export async function callTool(
   hub: Hub,
   name: string,
   args: unknown,
-  ctx: { owner: string; signal?: AbortSignal; log?: (line: string) => void },
+  ctx: McpContext,
 ): Promise<CallToolResult> {
+  const by: Actor = { owner: ctx.owner, compose: ctx.compose };
+  if (!ctx.compose && (COMPOSE_TOOLS as readonly string[]).includes(name)) {
+    ctx.log?.(`refused mcp ${name} by ${ctx.owner}: no compose grant`);
+    return text(
+      `"${name}" needs the compose grant, and this token is watched (it reports status only). A token with the grant: openshrimp token create --role assistant (or openshrimp connect claude-code --role assistant).`,
+      true,
+    );
+  }
   ctx.log?.(`mcp ${name} by ${ctx.owner}`);
   switch (name) {
     case "show": {
       const a = ShowArgs.safeParse(args);
       if (!a.success) return badArgs(a.error);
-      const r = hub.show(a.data.widget, { owner: ctx.owner });
+      const r = hub.show(a.data.widget, by);
       if (!r.ok) return text(`The widget was not shown.\n${r.error}`, true);
       return text(
         `Shown as "${r.id}". Pass this id to update or dismiss.${r.warnings ? `\n${r.warnings}` : ""}`,
@@ -150,7 +239,7 @@ export async function callTool(
       if (!a.success) return badArgs(a.error);
       if (a.data.widget === undefined && a.data.state === undefined)
         return text("Pass a new `widget`, new `state` values, or both.", true);
-      const r = hub.update(a.data.id, { widget: a.data.widget, state: a.data.state });
+      const r = hub.update(a.data.id, { widget: a.data.widget, state: a.data.state }, by);
       if (!r.ok) return text(`The widget was not changed.\n${r.error}`, true);
       return text(`Updated "${a.data.id}".${r.warnings ? `\n${r.warnings}` : ""}`);
     }
@@ -176,11 +265,11 @@ export async function callTool(
           shrimp: { type: "Shrimp", props: { state: "asks" } },
         },
       };
-      const shown = hub.show(spec, { owner: ctx.owner });
+      const shown = hub.show(spec, by);
       if (!shown.ok) return text(`The question was not shown.\n${shown.error}`, true);
       const seconds = q.timeout_seconds ?? ASK_DEFAULT_SECONDS;
       const outcome = await hub.waitForChoice(shown.id, seconds * 1000, ctx.signal);
-      hub.dismiss(shown.id);
+      hub.dismiss(shown.id, by);
       switch (outcome.kind) {
         case "chosen":
           return {
@@ -199,12 +288,28 @@ export async function callTool(
     case "dismiss": {
       const a = DismissArgs.safeParse(args);
       if (!a.success) return badArgs(a.error);
-      return hub.dismiss(a.data.id)
-        ? text(`Dismissed "${a.data.id}".`)
-        : text(`No widget "${a.data.id}" is on the screen (already dismissed?).`);
+      const r = hub.dismiss(a.data.id, by);
+      if (r.ok) return text(`Dismissed "${a.data.id}".`);
+      // Already gone is not an error for the caller: the screen is as it wanted.
+      return hub.has(a.data.id) ? text(r.error, true) : text(r.error);
+    }
+    case "list": {
+      const a = ListArgs.safeParse(args);
+      if (!a.success) return badArgs(a.error);
+      if (a.data.id !== undefined) {
+        const w = hub.get(a.data.id);
+        if (!w) return text(`No widget "${a.data.id}" is live.`, true);
+        const one = {
+          id: a.data.id,
+          owner: w.owner,
+          widget: { ...w.spec, ...(Object.keys(w.state).length ? { state: w.state } : {}) },
+        };
+        return text(JSON.stringify(one));
+      }
+      return text(JSON.stringify(listing(hub.snapshot())));
     }
   }
-  return text(`Unknown tool "${name}". The tools are show, update, ask and dismiss.`, true);
+  return text(`Unknown tool "${name}". The tools are ${COMPOSE_TOOLS.join(", ")}.`, true);
 }
 
 /**
@@ -215,7 +320,7 @@ export async function callTool(
 export async function handleMcp(
   hub: Hub,
   request: Request,
-  ctx: { owner: string; log?: (line: string) => void },
+  ctx: Omit<McpContext, "signal">,
 ): Promise<Response> {
   if (request.method !== "POST")
     return Response.json(
@@ -228,9 +333,12 @@ export async function handleMcp(
     );
   const server = new Server(
     { name: MCP_SERVER_NAME, version: hub.version },
-    { capabilities: { tools: { listChanged: false } }, instructions: MCP_INSTRUCTIONS },
+    {
+      capabilities: { tools: { listChanged: false } },
+      instructions: ctx.compose ? MCP_INSTRUCTIONS : WATCHED_INSTRUCTIONS,
+    },
   );
-  const tools = toolList();
+  const tools = toolList(ctx.compose);
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, (req, extra) =>
     callTool(hub, req.params.name, req.params.arguments ?? {}, {

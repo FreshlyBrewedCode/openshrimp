@@ -224,6 +224,9 @@ agents domain is the first built-in one.
   and, if a browser sent it, come from a loopback origin (no drive-by pages). MCP and the
   integration API need a bearer token per client; tokens are stored hashed outside the repo
   (`~/.config/openshrimp/`) and revoked with `openshrimp token revoke`. Refusals are logged.
+- Composing the screen is a grant on the token (`compose`: the assistant role,
+  [ADR 0006](adr/0006-assistant-and-agent-roles.md)). A token without it (a watched agent; also
+  every token from before grants) sees no MCP tools and reports through the agents API only.
 - **Devices sign in** ([ADR 0009](adr/0009-device-identity-and-pairing.md)): each has its own
   Ed25519 key pair and signs a fresh per-connection challenge bound to this hub's id, the protocol
   version and its own key, under a fixed domain separator (byte-exact in
@@ -250,7 +253,9 @@ agents domain is the first built-in one.
 - Generated code (app functions) runs only on the hub, sandboxed, limited to the tools it
   declared, after the user approved those grants. Integration credentials are encrypted at rest;
   grants per client and per app are the real fence.
-- Widgets have owners: `update` and `dismiss` work for the owner and for the compose grant.
+- Widgets have owners (`token:<name>`, `agents`, later `app:<id>`; hub state, never sent to a
+  device): `update` and `dismiss` work for the owner and for the compose grant. The assistant
+  reads the screen with the `list` tool; a watched agent cannot.
 - Agent approvals surface as orange "asks" on the device; the harness keeps its own permissions.
 - Pairing (step 2): QR code plus short code compare (design round 4), for the same keys and the
   same sign-in.

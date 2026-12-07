@@ -2,7 +2,7 @@ import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { Agents } from "./agents.ts";
 import { HOST, type LanListen } from "./config.ts";
 import type { DeviceDirectory } from "./device-auth.ts";
-import { Hub, systemClock, type Clock, type Log } from "./hub.ts";
+import { Hub, systemClock, tokenOwner, type Clock, type Log } from "./hub.ts";
 import { handleMcp } from "./mcp.ts";
 import { listenLan, type DeviceSocketData } from "./lan.ts";
 import { hasLab, serveStatic } from "./static.ts";
@@ -18,7 +18,8 @@ export const AGENTS_PATH = "/api/agents/";
  *   GET  /health            liveness and counts, no auth (nothing secret in it)
  *   GET  /, /assets/...     the built design lab (the simulator), when `labDir` holds a build
  *   WS   /device            the device protocol (the simulator; a board signs in)
- *   POST /mcp               MCP, streamable HTTP, stateless; bearer token
+ *   POST /mcp               MCP, streamable HTTP, stateless; bearer token (the compose tools
+ *                           need the token's compose grant; a watched token sees none)
  *   PUT  /api/agents/:id    agent status from harness hooks; bearer token
  *   DELETE /api/agents/:id
  *
@@ -172,7 +173,11 @@ export function serve(opts: ServeOptions): Serving {
         const record = authenticate(req, "mcp");
         if (!record) return unauthorized();
         srv.timeout(req, 0); // an `ask` waits for the user
-        return handleMcp(hub, req, { owner: record.name, log });
+        return handleMcp(hub, req, {
+          owner: tokenOwner(record.name),
+          compose: record.grants.includes("compose"),
+          log,
+        });
       }
 
       if (path.startsWith(AGENTS_PATH)) {
@@ -186,7 +191,7 @@ export function serve(opts: ServeOptions): Serving {
           } catch {
             return json({ error: "the body is not JSON" }, 400);
           }
-          const r = agents.report(id, body, record.name);
+          const r = agents.report(id, body);
           return r.ok ? json({ widget: r.widget }) : json({ error: r.error }, 400);
         }
         if (req.method === "DELETE") {

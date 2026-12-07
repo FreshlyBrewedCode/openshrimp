@@ -5,6 +5,7 @@ import {
   reduce,
   sceneOf,
   type OsInput,
+  type Scene,
   type OsState,
 } from "@openshrimp/os";
 import {
@@ -94,8 +95,45 @@ export type Outcome =
   | { kind: "dismissed" }
   | { kind: "aborted" };
 
-/** Who made a widget: an MCP client (by token name) or an integration. For logs and later rules. */
+/**
+ * Who made a widget, as a plain string (ADR 0006):
+ *
+ *   token:<name>  an MCP client, by its token's name (`token:claude-code`)
+ *   agents        the agents API (every agent widget, whichever token reported it)
+ *   app:<id>      an app on the hub (ADR 0007; later)
+ *   hub           the hub itself (the default for code that names no owner)
+ *
+ * Owners are hub state: they are never sent to devices.
+ */
 export type Owner = string;
+
+/** Who asks to change a widget: its owner string and whether it holds the compose grant. */
+export interface Actor {
+  owner: Owner;
+  compose: boolean;
+}
+
+/** The owner of an MCP client's widgets. */
+export const tokenOwner = (name: string): Owner => `token:${name}`;
+
+/** `update` and `dismiss` work for the widget's owner and for any actor with the compose grant. */
+export function mayChange(owner: Owner, by: Actor): boolean {
+  return by.compose || by.owner === owner;
+}
+
+/** What the `list` tool reads: the live widgets and the current scene. */
+export interface Snapshot {
+  scene: Scene;
+  /** Live widgets in stack order. */
+  widgets: {
+    id: string;
+    owner: Owner;
+    spec: WidgetSpec;
+    state: Record<string, unknown>;
+    /** A notice the OS has let go quiet (drawn calm). */
+    quiet: boolean;
+  }[];
+}
 
 /**
  * A live widget. The store is an in-memory map for now; everything in here is plain JSON except
@@ -196,21 +234,50 @@ export class Hub {
     return this.widgets.has(id);
   }
 
-  /** The spec and state of a widget (a copy). */
-  get(id: string): { spec: WidgetSpec; state: Record<string, unknown>; rev: number } | null {
+  /** The spec, state and owner of a widget (a copy). */
+  get(
+    id: string,
+  ): { spec: WidgetSpec; state: Record<string, unknown>; rev: number; owner: Owner } | null {
     const w = this.widgets.get(id);
-    return w ? structuredClone({ spec: w.spec, state: w.state, rev: w.rev }) : null;
+    return w ? structuredClone({ spec: w.spec, state: w.state, rev: w.rev, owner: w.owner }) : null;
+  }
+
+  /** The live widgets and the current scene (copies), for the `list` tool. */
+  snapshot(): Snapshot {
+    const quiet = new Set(this.os.widgets.filter((w) => w.quiet).map((w) => w.id));
+    const widgets: Snapshot["widgets"] = [];
+    for (const id of this.ids()) {
+      const w = this.widgets.get(id);
+      if (w)
+        widgets.push(
+          structuredClone({
+            id,
+            owner: w.owner,
+            spec: w.spec,
+            state: w.state,
+            quiet: quiet.has(id),
+          }),
+        );
+    }
+    return { scene: sceneOf(this.os), widgets };
   }
 
   /**
    * Show a widget: validate, store, send its `define` to every device and add it to the scene.
-   * With an `id` that is live, it replaces that widget instead (the same as `update`), and one
-   * that was dismissed but is still held a moment after its answer stays.
+   * With an `id` that is live, it replaces that widget instead (the same as `update`, with the
+   * same owner rule); the widget keeps its owner. One that was dismissed but is still held a
+   * moment after its answer stays.
    */
   show(
     input: unknown,
-    opts: { id?: string; owner?: Owner } = {},
+    opts: { id?: string; owner?: Owner; compose?: boolean } = {},
   ): Result<{ id: string; warnings: string }> {
+    const owner = opts.owner ?? "hub";
+    const live = opts.id !== undefined ? this.widgets.get(opts.id) : undefined;
+    if (live) {
+      const denied = this.denied(live, { owner, compose: opts.compose ?? false });
+      if (denied) return denied;
+    }
     const checked = this.check(input, undefined);
     if (!checked.ok) return checked;
     const id = opts.id ?? this.newId();
@@ -231,7 +298,7 @@ export class Hub {
       state,
       rev: 0,
       shape: shapeOf(spec),
-      owner: opts.owner ?? "hub",
+      owner,
       lastFlush: -Infinity,
       timer: null,
     };
@@ -245,10 +312,13 @@ export class Hub {
   /**
    * Change a widget: a new spec (its `state` merges into the current one), new state values
    * (top-level keys replace), or both. Value-only changes go out as rate-limited patches.
+   * With `by`, only the widget's owner or an actor with the compose grant may change it; without,
+   * the caller is the hub itself.
    */
   update(
     id: string,
     change: { widget?: unknown; state?: Record<string, unknown> },
+    by?: Actor,
   ): Result<{ warnings: string }> {
     const w = this.widgets.get(id);
     if (!w)
@@ -256,6 +326,8 @@ export class Hub {
         ok: false,
         error: `No widget "${id}" is live (it may have been dismissed); show it again.`,
       };
+    const denied = by && this.denied(w, by);
+    if (denied) return denied;
     const seed = (change.widget as { state?: Record<string, unknown> } | undefined)?.state;
     const checked = this.check(change.widget ?? w.spec, { ...w.state, ...seed, ...change.state });
     if (!checked.ok) return checked;
@@ -263,11 +335,26 @@ export class Hub {
     return r.ok ? { ok: true, warnings: checked.warnings } : r;
   }
 
-  /** Take a widget off the screen for good. False when it isn't live. */
-  dismiss(id: string): boolean {
-    if (!this.widgets.has(id)) return false;
+  /**
+   * Take a widget off the screen for good. With `by`, only its owner or an actor with the
+   * compose grant may; without, the caller is the hub itself.
+   */
+  dismiss(id: string, by?: Actor): Result<object> {
+    const w = this.widgets.get(id);
+    if (!w) return { ok: false, error: `No widget "${id}" is on the screen (already dismissed?).` };
+    const denied = by && this.denied(w, by);
+    if (denied) return denied;
     this.input({ type: "dismiss", widget: id });
-    return true;
+    return { ok: true };
+  }
+
+  /** The refusal when `by` may not change `w`, else null. */
+  private denied(w: Live, by: Actor): { ok: false; error: string } | null {
+    if (mayChange(w.owner, by)) return null;
+    return {
+      ok: false,
+      error: `Widget "${w.id}" belongs to ${w.owner}; only its owner or a token with the compose grant may change it.`,
+    };
   }
 
   /**

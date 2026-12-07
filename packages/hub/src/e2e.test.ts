@@ -25,7 +25,7 @@ function start() {
   const lines: string[] = [];
   const serving: Serving = serve({ port: 0, tokens, log: (l) => lines.push(l), version: "test" });
   cleanups.push(() => serving.stop());
-  const { token } = tokens.create("test");
+  const { token } = tokens.create("test", { grants: ["compose"] });
   return { serving, tokens, token, lines, url: serving.url };
 }
 
@@ -109,7 +109,7 @@ describe("hub end to end", () => {
     await device.next("welcome");
     const client = await mcp(url, token);
     const tools = await client.listTools();
-    expect(tools.tools.map((t) => t.name)).toEqual(["show", "update", "ask", "dismiss"]);
+    expect(tools.tools.map((t) => t.name)).toEqual(["show", "update", "ask", "dismiss", "list"]);
     expect(tools.tools[0]!.description).toContain("keep-order");
 
     const r = await client.callTool({ name: "show", arguments: { widget: agentSpec() } });
@@ -144,7 +144,7 @@ describe("hub end to end", () => {
     expect((await device.next("scene")).scene.panes).toEqual([]);
     expect(await device.next("forget")).toEqual({ t: "forget", id });
     expect(lines.some((l) => l.startsWith("device test-device (unsigned) connected"))).toBe(true);
-    expect(lines).toContain("mcp show by test");
+    expect(lines).toContain("mcp show by token:test");
   });
 
   test("ask: a choose on the device resolves the tool call; no answer times out", async () => {
@@ -245,6 +245,47 @@ describe("hub end to end", () => {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(again.status).toBe(204);
+  });
+
+  test("a watched token sees no tools, and a compose call is refused", async () => {
+    const { url, tokens, serving, lines } = start();
+    const { token } = tokens.create("watcher");
+    const client = await mcp(url, token);
+    expect((await client.listTools()).tools).toEqual([]);
+    expect(client.getInstructions()).toContain("watched agent");
+    const r = (await client.callTool({
+      name: "show",
+      arguments: { widget: agentSpec() },
+    })) as CallToolResult;
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("needs the compose grant");
+    expect(textOf(r)).toContain("--role assistant");
+    expect(serving.hub.ids()).toEqual([]);
+    expect(lines).toContain("refused mcp show by token:watcher: no compose grant");
+    // The agents API is the same for a watched token.
+    const put = await fetch(`${url}/api/agents/w1`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ label: "x", state: "working" }),
+    });
+    expect(put.status).toBe(200);
+    expect(serving.hub.get("agent-w1")?.owner).toBe("agents");
+  });
+
+  test("owners: widgets record their token; an assistant may change any of them", async () => {
+    const { url, token, tokens, serving } = start();
+    const client = await mcp(url, token);
+    const shown = textOf(
+      await client.callTool({ name: "show", arguments: { widget: agentSpec() } }),
+    );
+    const id = /"(w-[0-9a-f]+)"/.exec(shown)![1]!;
+    expect(serving.hub.get(id)?.owner).toBe("token:test");
+    const other = await mcp(url, tokens.create("other", { grants: ["compose"] }).token);
+    const listed = JSON.parse(textOf(await other.callTool({ name: "list", arguments: {} })));
+    expect(listed.widgets[0]).toMatchObject({ id, owner: "token:test", status: "working" });
+    expect(textOf(await other.callTool({ name: "dismiss", arguments: { id } }))).toBe(
+      `Dismissed "${id}".`,
+    );
   });
 
   test("auth: no token, a wrong token or a revoked one get 401", async () => {

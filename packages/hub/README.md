@@ -10,12 +10,13 @@ How to run it, the HTTP and MCP surface and the security model: [docs/agents/hub
 ## Inside
 
 - `hub.ts`: the core, transport-free. Widget store (in memory; each entry is plain JSON so it
-  can be persisted later), validate → compile → `define`/`patch` per device, the OS reducer and
+  can be persisted later), widget owners and the rule who may change a widget, validate → compile → `define`/`patch` per device, the OS reducer and
   its ticks, device sessions and events, waits for answers (`ask`).
 - `compile.ts`: spec + state → the `define` for a device: `$state` resolved, fallbacks applied
   (Steps → Bar, List → Detail, …), the shape check that decides patch or new `rev`.
 - `agents.ts`: agent reports (`PUT /api/agents/:id`) → the agent widget.
-- `mcp.ts`: the MCP tools `show`, `update`, `ask`, `dismiss` (stateless streamable HTTP).
+- `mcp.ts`: the MCP tools `show`, `update`, `ask`, `dismiss`, `list` (stateless streamable HTTP),
+  all behind the token's compose grant; `list`'s compact answer.
 - `server.ts`: `Bun.serve` on 127.0.0.1 (plus the LAN listener, when asked): `/device`, `/mcp`, `/api/agents/:id`, `/health`, and the
   built lab at `/` (`static.ts`); host, origin (plus the opt-in `--allow-host` names) and token checks.
 - `device-auth.ts`: the sign-in, transport-free: the challenge, the signature check, paired or
@@ -25,4 +26,5 @@ How to run it, the HTTP and MCP surface and the security model: [docs/agents/hub
 - `lan.ts`: the opt-in LAN listener (`--lan`): `/device` only, no browsers.
 - `connect.ts`: `openshrimp connect|disconnect claude-code` (token, client file, MCP entry, plugin
   via the `claude` CLI).
-- `tokens.ts`, `config.ts`, `cli.ts`: tokens (hashed, in the config dir), paths, the CLI.
+- `tokens.ts`, `config.ts`, `cli.ts`: tokens (hashed, in the config dir, with their grants and
+  roles), paths, the CLI.

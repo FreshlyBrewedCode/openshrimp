@@ -533,6 +533,22 @@ describe("lifecycle", () => {
     await w.stop();
   });
 
+  test("an app whose manifest no longer checks at start keeps its store when it is kept again", async () => {
+    let w = world();
+    expect((await w.apps.keep(remindersApp())).ok).toBe(true);
+    expect((await w.apps.call("reminders", "add", { text: "Trash", at: "19:00" })).ok).toBe(true);
+    await w.stop();
+    // Corrupt, or written under rules a hub upgrade has since tightened: not started.
+    writeFileSync(join(w.dir, "apps", "reminders", "1.json"), JSON.stringify({ id: "reminders" }));
+    w = world(w.dir, w.clock);
+    expect(w.apps.has("reminders")).toBe(false);
+    expect(w.logs).toContain("app reminders: version 1 does not check any more; not started");
+    // Kept again (the built-in installer does this on every start): the user's items stay.
+    expect((await w.apps.keep(remindersApp())).ok).toBe(true);
+    expect(w.apps.get("reminders")?.store.items).toMatchObject([{ id: "r1", text: "Trash" }]);
+    await w.stop();
+  });
+
   test("list shows each app with its actions as tools", async () => {
     const w = world();
     await w.apps.keep(remindersApp());

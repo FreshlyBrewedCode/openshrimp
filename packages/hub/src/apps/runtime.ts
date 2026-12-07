@@ -1,4 +1,5 @@
 import {
+  APP_GRANTS,
   checkManifest,
   checkParams,
   paramsJsonSchema,
@@ -75,7 +76,11 @@ export interface AppInfo {
   description: string;
   version: number;
   paused: boolean;
+  /** Ships with the hub (Reminders): it can be paused, not removed or overwritten. */
+  builtIn: boolean;
   grants: AppGrant[];
+  /** Grants it uses that are not approved yet: until they are, it does not run. */
+  pending: AppGrant[];
   actions: { name: string; description: string; inputSchema: Record<string, unknown> }[];
   /** Widgets on the screen now. */
   showing: number;
@@ -85,9 +90,47 @@ export interface AppInfo {
 
 export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
+/**
+ * Grants approved without asking when an app is kept (wave 1): an app that only shows its own
+ * widgets, keeps its own store and schedules itself. Every other grant (none exists yet; `mcp`
+ * comes with ADR 0008) waits for `openshrimp app approve <id>`.
+ */
+export const AUTO_GRANTS: readonly AppGrant[] = ["screen", "store", "schedule"];
+
+/** What each grant lets an app do, in words for the user. */
+export const GRANT_WORDS: Record<AppGrant, string> = {
+  screen: "show its own widgets on the screen",
+  store: "keep its own small store of data",
+  schedule: "run its functions at times it sets",
+};
+
+/** The grants in one sentence: "show its own widgets …, keep … and run …". */
+export function grantWords(grants: readonly AppGrant[]): string {
+  const words = APP_GRANTS.filter((g) => grants.includes(g)).map((g) => GRANT_WORDS[g]);
+  if (words.length === 0) return "nothing beyond running its own code when called";
+  return words.length === 1 ? words[0]! : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/** The result of `keep` and `edit`. */
+export type KeepResult =
+  | {
+      ok: true;
+      id: string;
+      version: number;
+      validation: Validation;
+      grants: AppGrant[];
+      /** Grants waiting for approval; the app does not run until they are approved. */
+      pending: AppGrant[];
+    }
+  | { ok: false; error: string; validation: Validation };
+
 const RuntimeDoc = z.object({
   version: z.literal(1),
   paused: z.boolean(),
+  /** Grants the user (or the wave-1 rule) approved; missing in records from before approval. */
+  approved: z.array(z.string()).optional(),
+  /** A built-in app: the release of it that was installed. */
+  builtin: z.number().int().optional(),
   showing: z.record(
     z.string(),
     z.object({ template: z.string(), key: z.string(), state: z.record(z.string(), z.unknown()) }),
@@ -99,6 +142,8 @@ interface App {
   manifest: AppManifest;
   version: number;
   paused: boolean;
+  approved: Set<string>;
+  builtin?: number;
   store: Store;
   showing: Map<string, Shown>;
   queue: Promise<unknown>;
@@ -115,6 +160,8 @@ export interface AppRuntimeOptions {
   log?: Log;
   runner?: Runner;
   limits?: Partial<Limits>;
+  /** Grants approved at keep without asking (tests narrow it); `AUTO_GRANTS` by default. */
+  autoApprove?: readonly AppGrant[];
 }
 
 export class AppRuntime {
@@ -124,6 +171,7 @@ export class AppRuntime {
   private readonly log: Log;
   private readonly runner: Runner;
   private readonly limits?: Partial<Limits>;
+  private readonly autoApprove: readonly AppGrant[];
   private readonly apps = new Map<string, App>();
   private readonly offEvents: () => void;
 
@@ -134,6 +182,7 @@ export class AppRuntime {
     this.log = opts.log ?? (() => {});
     this.runner = opts.runner ?? createQuickJsRunner();
     this.limits = opts.limits;
+    this.autoApprove = opts.autoApprove ?? AUTO_GRANTS;
     this.offEvents = this.hub.onWidgetEvent((e) => this.widgetEvent(e));
   }
 
@@ -163,6 +212,8 @@ export class AppRuntime {
         manifest: m,
         version: latest.version,
         paused: record.paused,
+        approved: new Set(record.approved ?? []),
+        ...(record.builtin !== undefined ? { builtin: record.builtin } : {}),
         store: this.loadStore(id, m),
         showing: new Map(Object.entries(record.showing)),
         queue: Promise.resolve(),
@@ -171,7 +222,8 @@ export class AppRuntime {
         hiding: false,
       };
       this.apps.set(id, app);
-      if (!app.paused) this.activate(app);
+      this.autoApproveGrants(app);
+      if (this.running(app)) this.activate(app);
     }
   }
 
@@ -246,12 +298,15 @@ export class AppRuntime {
    * (kept across versions; top-level keys a new version's state adds are added), its triggers
    * and loads, and its widgets re-drawn with the new templates. A paused app stays paused.
    */
-  async keep(
-    manifest: unknown,
-  ): Promise<
-    | { ok: true; id: string; version: number; validation: Validation }
-    | { ok: false; error: string; validation: Validation }
-  > {
+  async keep(manifest: unknown, opts: { builtin?: number } = {}): Promise<KeepResult> {
+    const id = (manifest as { id?: unknown } | null)?.id;
+    const kept = typeof id === "string" ? this.apps.get(id) : undefined;
+    if (kept?.builtin !== undefined && opts.builtin === undefined)
+      return {
+        ok: false,
+        error: `"${kept.id}" is built into the hub and cannot be changed; use its actions, or build an app with another id.`,
+        validation: { ok: false, errors: [], warnings: [], testRuns: [] },
+      };
     const validation = await this.validate(manifest);
     if (!validation.ok || !validation.manifest)
       return { ok: false, error: validation.errors.join("\n"), validation };
@@ -264,6 +319,7 @@ export class AppRuntime {
         manifest: m,
         version,
         paused: false,
+        approved: new Set<string>(),
         store: structuredClone((m.state ?? {}) as Store),
         showing: new Map(),
         queue: Promise.resolve(),
@@ -274,24 +330,54 @@ export class AppRuntime {
       const before = existing?.manifest;
       app.manifest = m;
       app.version = version;
+      if (opts.builtin !== undefined) app.builtin = opts.builtin;
       app.store = mergeMissing(app.store, (m.state ?? {}) as Store);
+      this.autoApproveGrants(app);
       this.data.stores.set(app.id, app.store);
       this.apps.set(app.id, app);
       this.saveRecord(app);
       this.syncSchedules(app, before);
-      this.log(`app ${app.id}: kept version ${version}${existing ? "" : " (new)"}`);
-      if (!app.paused) {
+      const pending = this.pending(app);
+      this.log(
+        `app ${app.id}: kept version ${version}${existing ? "" : " (new)"}${pending.length ? `; waiting for approval of ${pending.join(", ")}` : ""}`,
+      );
+      if (this.running(app)) {
         if (existing) this.redraw(app);
         this.activate(app);
-      }
+      } else if (app.unhandle) this.deactivate(app);
       return version;
     };
     const version = await (existing ? this.enqueue(existing, work) : work());
-    return { ok: true, id: m.id, version, validation };
+    const app = this.apps.get(m.id)!;
+    return {
+      ok: true,
+      id: m.id,
+      version,
+      validation,
+      grants: m.grants ?? [],
+      pending: this.pending(app),
+    };
+  }
+
+  /**
+   * Approve every grant the app's latest version uses; it starts if it is not paused. Grants
+   * outside `AUTO_GRANTS` are approved only here (the CLI: `openshrimp app approve <id>`).
+   */
+  async approve(id: string): Promise<Outcome<{ grants: AppGrant[] }>> {
+    const app = this.apps.get(id);
+    if (!app) return this.unknown(id);
+    return this.enqueue(app, async () => {
+      const wasRunning = this.running(app);
+      for (const g of app.manifest.grants ?? []) app.approved.add(g);
+      this.saveRecord(app);
+      if (!wasRunning && this.running(app)) this.activate(app);
+      this.log(`app ${id}: approved ${(app.manifest.grants ?? []).join(", ") || "no grants"}`);
+      return { ok: true, grants: app.manifest.grants ?? [] };
+    });
   }
 
   /** Change a kept app with a JSON merge patch on its latest manifest (null removes a key), then keep it. */
-  async edit(id: string, patch: unknown): ReturnType<AppRuntime["keep"]> {
+  async edit(id: string, patch: unknown): Promise<KeepResult> {
     const app = this.apps.get(id);
     if (!app)
       return {
@@ -331,7 +417,7 @@ export class AppRuntime {
       if (!app.paused) return { ok: true };
       app.paused = false;
       this.saveRecord(app);
-      this.activate(app);
+      if (this.running(app)) this.activate(app);
       this.log(`app ${id}: resumed`);
       return { ok: true };
     });
@@ -341,6 +427,11 @@ export class AppRuntime {
   async remove(id: string): Promise<Outcome> {
     const app = this.apps.get(id);
     if (!app) return this.unknown(id);
+    if (app.builtin !== undefined)
+      return {
+        ok: false,
+        error: `"${id}" is built into the hub: it can be paused (and resumed), not removed.`,
+      };
     return this.enqueue(app, async () => {
       this.deactivate(app);
       this.data.schedules.cancelAll(owner(id));
@@ -363,7 +454,9 @@ export class AppRuntime {
         description: app.manifest.description,
         version: app.version,
         paused: app.paused,
+        builtIn: app.builtin !== undefined,
         grants: app.manifest.grants ?? [],
+        pending: this.pending(app),
         actions: Object.entries(app.manifest.actions ?? {}).map(([name, a]) => ({
           name,
           description: a.description,
@@ -382,6 +475,9 @@ export class AppRuntime {
         version: number;
         versions: number[];
         paused: boolean;
+        builtIn: boolean;
+        approved: string[];
+        pending: AppGrant[];
         store: Store;
         showing: (Shown & { id: string })[];
         schedules: ScheduleEntry[];
@@ -395,11 +491,24 @@ export class AppRuntime {
       version: app.version,
       versions: this.data.apps.versions(id),
       paused: app.paused,
+      builtIn: app.builtin !== undefined,
+      approved: [...app.approved].sort(),
+      pending: this.pending(app),
       store: app.store,
       showing: [...app.showing].map(([wid, s]) => ({ id: wid, ...s })),
       schedules: this.data.schedules.list(owner(id)),
       runs: app.runs,
     });
+  }
+
+  /** The release of a built-in app that is installed (undefined: not installed, or not built in). */
+  builtinRelease(id: string): number | undefined {
+    return this.apps.get(id)?.builtin;
+  }
+
+  /** Whether an app with this id is kept. */
+  has(id: string): boolean {
+    return this.apps.has(id);
   }
 
   /** The app's recent runs, newest last (what happened, errors with lines, logs). */
@@ -422,6 +531,12 @@ export class AppRuntime {
         error: `The app "${id}" has no action "${action}" (it has ${Object.keys(app.manifest.actions ?? {}).join(", ") || "none"}).`,
       };
     if (app.paused) return { ok: false, error: `The app "${id}" is paused; resume it first.` };
+    const pending = this.pending(app);
+    if (pending.length)
+      return {
+        ok: false,
+        error: `The app "${id}" waits for the user to approve what it may do (${pending.join(", ")}): openshrimp app approve ${id}.`,
+      };
     const errors = checkParams(def.params ?? {}, params ?? {});
     if (errors.length) return { ok: false, error: `${action}: ${errors.join(" ")}` };
     const r = await this.enqueue(app, () =>
@@ -445,6 +560,22 @@ export class AppRuntime {
 
   private unknown(id: string): { ok: false; error: string } {
     return { ok: false, error: `There is no app "${id}".` };
+  }
+
+  /** Grants the latest version uses that are not approved. */
+  private pending(app: App): AppGrant[] {
+    return (app.manifest.grants ?? []).filter((g) => !app.approved.has(g));
+  }
+
+  /** Not paused and nothing waiting for approval: its schedules, events and loads run. */
+  private running(app: App): boolean {
+    return !app.paused && this.pending(app).length === 0;
+  }
+
+  /** The wave-1 rule: grants in `autoApprove` are approved when the app is kept or loaded. */
+  private autoApproveGrants(app: App) {
+    for (const g of app.manifest.grants ?? [])
+      if (this.autoApprove.includes(g)) app.approved.add(g);
   }
 
   /** The app's store: the file, or (missing or corrupt) the manifest's initial state again. */
@@ -475,6 +606,7 @@ export class AppRuntime {
       showing: () => app.showing,
       schedule: (sid) => this.data.schedules.get(owner(app.id), sid),
       scheduleCount: () => this.data.schedules.list(owner(app.id)).length,
+      scheduleList: () => this.data.schedules.list(owner(app.id)),
       checkSchedule: (input) => this.data.schedules.check(input),
     };
   }
@@ -592,6 +724,8 @@ export class AppRuntime {
       this.data.runtime.set(app.id, {
         version: 1,
         paused: app.paused,
+        approved: [...app.approved].sort(),
+        ...(app.builtin !== undefined ? { builtin: app.builtin } : {}),
         showing: Object.fromEntries(app.showing),
       });
     } catch (e) {
@@ -693,7 +827,7 @@ export class AppRuntime {
       this.saveRecord(app);
     }
     const fn = app.manifest.on?.[`${shown.template}.${e.kind}`];
-    if (!fn || app.paused) return;
+    if (!fn || !this.running(app)) return;
     const params: Json = {
       key: shown.key,
       template: shown.template,

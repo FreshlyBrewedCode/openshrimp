@@ -111,6 +111,13 @@ at: "19:00" })`. `add` stores the item and calls `schedule.at(at, "fire", { id }
 > `tools.call` runs the app's own functions; `grants` are derived from the code; and a run is all
 > or nothing (the store and its screen and schedule calls are applied only when it succeeds).
 
+> **Amended 2026-12-07 (#40):** "agents can call actions as tools" is built as both: running
+> apps' actions are MCP tools of their own (`reminders_add`) up to a small budget (token cost),
+> and `app_list` / `app_call` reach every action. Grants are approved at keep without asking when
+> they are only `screen`, `store` and `schedule` (wave 1); anything else waits for
+> `openshrimp app approve`. A built-in app (Reminders) is installed and upgraded by the hub and
+> can be paused, not removed or overwritten. Details: [agents/apps.md](../agents/apps.md).
+
 ## Consequences
 
 - Principles 3 and 4 hold: generated code runs only on the hub, and the model writes apps but

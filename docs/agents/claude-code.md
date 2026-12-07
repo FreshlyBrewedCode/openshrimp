@@ -12,8 +12,12 @@ purpose through the hub's MCP tools ([ADR 0006](../adr/0006-assistant-and-agent-
 `connect` asks which role Claude Code gets (or take it from `--role`, for scripts):
 
 - **assistant** (the shrimp assistant): the token gets the compose grant and Claude Code gets the
-  MCP server: `show`, `update`, `ask`, `dismiss`, `list` in every session (the `show` tool alone
-  carries about 1,500 tokens of design rules). Sessions still report their status.
+  MCP server in every session: instructions that make it the shrimp assistant, the screen tools
+  `show`, `update`, `ask`, `dismiss`, `list` (the `show` tool alone carries the design rules), and
+  the apps: Reminders' actions (`reminders_add`, …), `app_list` / `app_call` and the tools to build
+  and keep apps ([apps.md](apps.md#the-mcp-tools), with their token sizes: about 1,400 for the
+  apps part). "Remind me at 7 to take out the trash" is one `reminders_add`. Sessions still
+  report their status.
 - **watched**: the hooks only. The token has no grants and no MCP server is added (one left from an
   earlier assistant setup is removed), so nothing lands in Claude's context and no session can
   compose the screen. The usual choice for coding sessions.

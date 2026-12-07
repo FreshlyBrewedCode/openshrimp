@@ -74,6 +74,8 @@ export interface Env {
   schedule(id: string): ScheduleEntry | undefined;
   /** How many schedule entries this app has. */
   scheduleCount(): number;
+  /** Every schedule entry of this app. */
+  scheduleList(): ScheduleEntry[];
   /** Check a schedule entry without storing it (throws a readable error). */
   checkSchedule(input: ScheduleInput): ScheduleEntry;
   limits?: Partial<Limits>;
@@ -323,9 +325,36 @@ function makeTools(env: Env, tx: Tx, call: (fn: string, params: Json) => Promise
         tx.effects.push({ kind: "cancel", id });
         return pending || env.schedule(id) !== undefined;
       },
+      get: async (id) => {
+        if (typeof id !== "string") throw new Error("get takes the schedule's id");
+        const e = currentSchedules(env, tx).find((x) => x.id === id);
+        return e ? scheduleView(e) : null;
+      },
+      list: async () => currentSchedules(env, tx).map(scheduleView),
     };
   }
   return tree;
+}
+
+/** The app's schedules as they will be once this run's schedule and cancel calls apply, soonest first. */
+function currentSchedules(env: Env, tx: Tx): ScheduleEntry[] {
+  const all = new Map(env.scheduleList().map((e) => [e.id, e]));
+  for (const e of tx.effects)
+    if (e.kind === "schedule") all.set(e.input.id, env.checkSchedule(e.input));
+    else if (e.kind === "cancel") all.delete(e.id);
+  return [...all.values()].sort((a, b) => a.next - b.next || a.id.localeCompare(b.id));
+}
+
+/** A schedule entry as `tools.schedule.get/list` return it. */
+function scheduleView(e: ScheduleEntry): Json {
+  return {
+    id: e.id,
+    fn: e.target,
+    next: e.next,
+    ...(e.repeat ? { at: e.at as string, repeat: e.repeat } : {}),
+    ...(e.every !== undefined ? { every: e.every } : {}),
+    ...(e.params !== undefined ? { params: e.params as Json } : {}),
+  };
 }
 
 /** What the screen will hold once the effects so far are applied (for counting). */

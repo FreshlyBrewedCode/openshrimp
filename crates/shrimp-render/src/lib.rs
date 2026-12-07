@@ -11,12 +11,13 @@
 //! - `scripts/core-vs-lab.sh`: the core's PNGs next to the lab's screenshots of the same scenes.
 
 use serde_json::Value;
-use shrimp_core::display::{compose, DisplayList};
+use shrimp_core::display::{compose_answered, DisplayList};
 use shrimp_core::font::FontMeasure;
 use shrimp_core::frame::{frame_of, interpolate, transition_ms, Frame};
+use shrimp_core::layout::Answer;
 use shrimp_core::protocol::{HubMessage, Scene};
 use shrimp_core::raster::{draw, from_wire, Area, Options};
-use shrimp_core::widget::Widget;
+use shrimp_core::widget::{Kind, Widget};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -49,13 +50,16 @@ pub struct Step {
     pub now: i64,
     pub frame: Frame,
     pub widgets: BTreeMap<String, Widget>,
+    /// The answers the device shows (an answered Choice during its "got it"), by widget.
+    pub answers: BTreeMap<String, Answer>,
 }
 
 impl Step {
     pub fn list(&self) -> DisplayList {
-        compose(
+        compose_answered(
             &self.frame,
             &|id| self.widgets.get(id),
+            &|id| self.answers.get(id).copied(),
             self.now,
             &FontMeasure,
         )
@@ -72,11 +76,8 @@ pub fn scenario(id: &str) -> Vec<Step> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|sc| Step {
-            at: sc["at"].as_i64().unwrap(),
-            now: sc["now"].as_i64().unwrap(),
-            frame: frame_of(&Scene::parse(&sc["scene"].to_string()).unwrap()),
-            widgets: sc["defines"]
+        .map(|sc| {
+            let widgets: BTreeMap<String, Widget> = sc["defines"]
                 .as_object()
                 .unwrap()
                 .iter()
@@ -84,17 +85,51 @@ pub fn scenario(id: &str) -> Vec<Step> {
                     HubMessage::Define(w) => (id.clone(), w),
                     other => panic!("not a define: {other:?}"),
                 })
-                .collect(),
+                .collect();
+            let answers = sc["panes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|p| {
+                    let id = p["widget"].as_str()?;
+                    Some((
+                        id.to_string(),
+                        answer(widgets.get(id)?, p["chosen"].as_str()?)?,
+                    ))
+                })
+                .collect();
+            Step {
+                at: sc["at"].as_i64().unwrap(),
+                now: sc["now"].as_i64().unwrap(),
+                frame: frame_of(&Scene::parse(&sc["scene"].to_string()).unwrap()),
+                widgets,
+                answers,
+            }
         })
         .collect()
+}
+
+/// The answer `value` on the widget's Choice, as the device holds it.
+fn answer(w: &Widget, value: &str) -> Option<Answer> {
+    w.elements
+        .iter()
+        .enumerate()
+        .find_map(|(i, e)| match &e.kind {
+            Kind::Choice { options, .. } => Some(Answer {
+                element: i as u8,
+                option: options.iter().position(|o| o.value == value)? as u8,
+            }),
+            _ => None,
+        })
 }
 
 /// The frame `t` (0…1, linear) of the way from step `a` to `b`, with both steps' widgets.
 pub fn between(a: &Step, b: &Step, t: f32) -> DisplayList {
     let mid = interpolate(&a.frame, &b.frame, t, transition_ms(&a.frame, &b.frame));
-    compose(
+    compose_answered(
         &mid,
         &|id| b.widgets.get(id).or_else(|| a.widgets.get(id)),
+        &|id| b.answers.get(id).or_else(|| a.answers.get(id)).copied(),
         b.now,
         &FontMeasure,
     )

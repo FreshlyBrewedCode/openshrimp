@@ -105,8 +105,8 @@ nix develop -c bun run lab &                                                    
 nix develop -c crates/shrimp-render/scripts/core-vs-lab.sh /tmp/core-vs-lab [scenario…]  # side by side
 ```
 
-`shrimp-render` plays a scenario's fixture (the compiled widgets and the scene of every step,
-`tests/fixtures/`) through `compose` and draws each frame strip by strip (`--columns N`, default
+`shrimp-render` plays a scenario's fixture (the compiled widgets, the scene of every step and
+the answer a device shows on a Choice, `tests/fixtures/`) through `compose` and draws each frame strip by strip (`--columns N`, default
 32, or `--bands N`; `--nearest`). `core-vs-lab.sh` shoots the lab's simulator at the same moment
 (`?capture#/simulator?id=…&seek=…`) and puts lab and core side by side per scene
 (`<scenario>.jpg` per scenario). The lab shows a scenario at rest at a time, so of steps that

@@ -3,10 +3,16 @@
 # directory, with the secrets loaded (the SSID is needed to redact it):
 #   ./with-env.sh ./flash.sh PORT [seconds] [logfile]     flash, then log for `seconds` (60)
 #   ./with-env.sh ./flash.sh --monitor PORT [seconds] [logfile]   log only (resets the board)
-# Logs go to logs/ (git-ignored) unless a path is given.
+#   ./with-env.sh ./flash.sh --send COMMAND PORT [seconds] [logfile]
+#       send a serial command (forget-hub, key) and log for `seconds` (no reset)
+# Logs go to logs/ (git-ignored) unless a path is given. At the end it prints the
+# `openshrimp device add <name> <key>` line for the board's key (name: $OPENSHRIMP_DEVICE_NAME,
+# default desk); the log keeps only the key's fingerprint.
 set -euo pipefail
 monitor_only=0
+send=
 if [ "${1:-}" = "--monitor" ]; then monitor_only=1; shift; fi
+if [ "${1:-}" = "--send" ]; then monitor_only=1; send=$2; shift 2; fi
 port=$1; secs=${2:-60}; log=${3:-logs/monitor-$(date +%Y%m%d-%H%M%S).log}
 mkdir -p "$(dirname "$log")"
 out=target/riscv32imac-esp-espidf/release
@@ -24,7 +30,15 @@ if [ "$monitor_only" = 0 ]; then
   [ "${PIPESTATUS[0]}" = 0 ] || { echo "flash.sh: espflash failed" >&2; exit 1; }
   sleep 2
 fi
-timeout "$secs" espflash monitor --port "$port" --non-interactive > "$log" 2>&1 || true
+if [ -n "$send" ]; then
+  timeout "$((secs + 5))" python3 "$(dirname "$0")/serial.py" "$port" "$secs" "$send" > "$log" 2>&1 || true
+else
+  timeout "$secs" espflash monitor --port "$port" --non-interactive > "$log" 2>&1 || true
+fi
+# The board prints its public key once per boot (`KEY|<key>|fingerprint=<fp>`): print the
+# command that pairs it with a hub, then keep only the fingerprint in the log.
+key=$(grep -aoE 'KEY\|[A-Za-z0-9_-]{43}\|' "$log" | tail -1 | cut -d'|' -f2 || true)
+sed -i -E 's/KEY\|[A-Za-z0-9_-]{43}\|/KEY|<key>|/g' "$log"
 # espflash and ESP-IDF print the chip's MAC address, and the station logs its IP address and the
 # network name: redact all three, so logs can be shared.
 sed -i -E 's/\x1b\[[0-9;]*m//g; s/([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/<mac>/g; s/\b([0-9]{1,3}\.){3}[0-9]{1,3}\b/<ip>/g' "$log"
@@ -32,3 +46,11 @@ if [ -n "${OPENSHRIMP_WIFI_SSID:-}" ]; then
   python3 -c 'import os,sys; p=sys.argv[1]; s=open(p,errors="replace").read(); open(p,"w").write(s.replace(os.environ["OPENSHRIMP_WIFI_SSID"],"<ssid>"))' "$log"
 fi
 echo "log: $log"
+if [ -n "$key" ]; then
+  fp=$(grep -aoE 'KEY\|<key>\|fingerprint=[0-9a-f-]{14}' "$log" | tail -1 | sed 's/.*=//')
+  echo "board key (fingerprint $fp); pair it with your hub:"
+  echo "  openshrimp device add ${OPENSHRIMP_DEVICE_NAME:-desk} $key"
+  echo "  (from the repo: nix develop -c bun run hub device add ${OPENSHRIMP_DEVICE_NAME:-desk} $key)"
+else
+  echo "no KEY| line in the log (the board prints it once per boot; send 'key' on the serial port)"
+fi

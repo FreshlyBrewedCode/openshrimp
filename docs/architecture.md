@@ -327,7 +327,9 @@ pinned nightly, outside the root workspace): joins Wi-Fi, connects to the hub's 
 (`--lan`) as a device, and draws the hub's scenes with the core in 48-column strips, right to
 left, skipping strips whose commands did not change. One loop on the main task takes the
 network's events from a channel and redraws at most once per batch, plus once a second for a
-ticking time. Its own screens (boot, "no hub") are widgets drawn by the same core. Wi-Fi
+ticking time. It signs in with its own Ed25519 key (drawn at first boot, kept in NVS, paired by
+hand) and signs only for the first hub that let it in. Its own screens (boot, "no hub", "not
+paired" with the key's fingerprint) are widgets drawn by the same core. Wi-Fi
 credentials and the hub URL are baked in at build time from `.local/`. Guide:
 [agents/firmware.md](agents/firmware.md).
 

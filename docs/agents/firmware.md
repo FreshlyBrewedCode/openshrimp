@@ -4,7 +4,7 @@ ShrimpOS on the Waveshare ESP32-C6-Touch-AMOLED-2.16 lives in `crates/shrimp-fir
 on ESP-IDF (`esp-idf-svc`), with the Rust core (`crates/shrimp-core`) for layout, display lists
 and pixels. It joins Wi-Fi, connects to the hub's LAN listener and draws the hub's scenes. The
 serial port and other machine facts are in `LOCAL.md` (main checkout); `$PORT` below means that
-port.
+port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 
 ## Rules first
 
@@ -20,6 +20,9 @@ port.
   redacted log `flash.sh` writes.
 - Secrets (Wi-Fi credentials, the hub URL) are baked in at build time and live only in
   `.local/`. A built image contains them: don't copy images out of `target/`.
+- The board's **public key** is not a secret, but it identifies a real board: it goes into
+  `.local/` and the `device add` command, never into the repo, an issue or a PR (use its
+  fingerprint there). The private seed never leaves the board's NVS; nothing logs it.
 - You cannot see the screen. A clean log and sane timings prove nothing about a write-only
   display: the firmware boots with an unmistakable screen (below); ask the user what they see.
 
@@ -30,16 +33,20 @@ port.
 | `main.rs`             | The loop: network events in over one channel, at most one redraw per batch, a redraw a second for a ticking time value |
 | `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2, 4 s)       |
 | `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene, the hub's clock (`welcome.now`)                   |
-| `screens.rs`          | The device's own screens, made of the same widgets: boot and "no hub"                                                  |
+| `keys.rs`             | The device key (Ed25519 seed in NVS) and the hub it is bound to                                                        |
+| `console.rs`          | Serial commands from the USB port: `forget-hub`, `key`                                                                 |
+| `screens.rs`          | The device's own screens, made of the same widgets: boot, "no hub", "not paired", "sign-in failed", "other hub"        |
 | `screen.rs`           | Draws a display list in column strips, right to left; skips strips whose commands did not change                       |
 | `panel.rs`, `pmic.rs` | The CO5300 over QSPI, the AXP2101's rails and the panel's power-cycle reset                                            |
 
-**The connection** (protocol version 2, `packages/protocol/README.md`): the hub sends
-`challenge` when the socket opens; the board answers `hello` (profile `square-240`, the seven
-elements the core draws, `buttons: 3`, `touch: false`), unsigned until #36 adds the key. If no
-challenge arrives within 1.5 s it sends `hello` anyway (and logs it). `welcome` sets the clock
-and drops every widget; the hub then resends every `define` and the `scene`. A fatal `error`
-shows "No hub, refused: <code>"; the board keeps retrying with the backoff.
+**The connection** (protocol version 2, `packages/protocol/README.md`, "Sign-in"): the hub
+sends `challenge` when the socket opens; the board signs it and answers `hello` (profile
+`square-240`, the seven elements the core draws, `buttons: 3`, `touch: false`, `key`, `sig`).
+**No challenge, no hello:** without one the board waits (it logs once after 3 s) and the hub
+closes the connection. `welcome` sets the clock and drops every widget; the hub then resends
+every `define` and the `scene`. A fatal `error` shows on the "no hub" screen (below); the board
+keeps retrying with the backoff, so a key added on the hub gets in at the next try (within
+about 5 s).
 
 **The stuck first frame:** ESP-IDF 5.5.2's WebSocket transport keeps the bytes that arrive with
 the HTTP upgrade answer in its own buffer, and the client polls only the socket, so a frame the
@@ -55,8 +62,71 @@ sends a WebSocket ping as soon as the socket opens; the hub's pong releases the 
   "joining Wi-Fi", "hub not answering", "refused: <code>" (a fatal `error`), or "Not set up / no
   Wi-Fi in this build". The hub's last picture stays for 3 s after a drop, so a quick hub restart
   does not flash it.
+- **The sign-in's screens**, black like "no hub", shown at once (no grace) and kept while the
+  hub keeps answering the same way:
+  - **Not paired** (the hub's `not-paired`): the shrimp asks (orange), "key 21fe-31df-a154"
+    (the key's fingerprint), "Not paired", "add it on the hub".
+  - **Sign-in failed** (the hub's `sign-in`: it did not accept the signature): "key …",
+    "Sign-in failed", "hub refused the key".
+  - **Other hub** (the board's own refusal, below): "ShrimpOS", "Other hub", "hold KEY at
+    boot".
 - **The hub's scene** at rest (no motion yet, #35), redrawn when a message changes something on
   screen, and once a second while a time value ticks.
+
+## Keys and pairing by hand
+
+ADR 0009, step 1. The hub side (`openshrimp device add/list/remove`, `--lan`) is in
+[hub.md](hub.md); the wire format and its test vector in `packages/protocol/README.md`
+("Sign-in"; `shrimp-core`'s `sign_in` module passes the vector in the root gate).
+
+- **The key:** at the first boot the board draws a 32-byte Ed25519 seed from the hardware RNG
+  and stores it in NVS (namespace `shrimp`, key `seed`). It draws **after Wi-Fi has started**:
+  the C6's RNG is a true RNG only while the radio runs (or the ADC entropy source is on, which
+  the firmware switches on around the draw in a build without Wi-Fi). A seed is refused and
+  drawn again when it is constant (all zeros, all `0xff`), its public key is a small-order point,
+  or a test signature does not verify; a stored seed that fails these checks is replaced. Pure
+  Rust (`ed25519-dalek` with the precomputed tables, in `shrimp-core`): about 150 KB of code,
+  67 ms to draw and store, **28 ms to sign** at 160 MHz.
+- **Not protected:** no flash encryption, no eFuses, so anyone with the board and a USB cable
+  can read the seed: ADR 0009 accepts that (a login, not a vault). Revoke a lost board with
+  `device remove`. Erasing NVS (`espflash erase-region 0x9000 0x6000`) gives the board a new key
+  at its next boot, so it has to be paired again.
+- **The log:** every boot prints the fingerprint (`keys: fingerprint 21fe-31df-a154, hub …`) and
+  one line with the whole public key, `KEY|<43 characters>|fingerprint=…`. `flash.sh` turns
+  that line into the pairing command and writes `KEY|<key>|…` to the redacted log; it is the only
+  place the whole key appears.
+- **Pair by hand:** flash (or `--monitor`, or `--send key`), and `flash.sh` ends with
+
+  ```
+  board key (fingerprint 21fe-31df-a154); pair it with your hub:
+    openshrimp device add desk <public key>
+  ```
+
+  (`OPENSHRIMP_DEVICE_NAME` names it; default `desk`). Run that against the hub (from the repo:
+  `nix develop -c bun run hub device add desk <key>`, with the hub's `--config-dir` if it has
+  one). The board shows "Not paired" with the same fingerprint until then, and comes in at its
+  next try. `device remove` closes its connection within about a second (the hub's poll) and
+  the board shows "Not paired" again.
+
+- **One hub per board:** the board remembers the hub id of the first hub that lets it in (NVS
+  key `hub_id`, logged as the first 4 bytes in hex, `keys: bound to hub a0a1a2a3`) and signs for
+  no other: a challenge with another hub id gets no `hello`, the log says `OTHER HUB`, the
+  screen "Other hub". This stops a hub the board happens to reach from making it sign in
+  elsewhere (protocol README). A hub that loses its config dir gets a new id and counts as
+  another hub.
+- **Forget the hub** (to pair the board with another hub, or a hub with a new config dir), the
+  key stays:
+  - hold **KEY** (the middle button, GPIO 10) while the board boots, for 3 s (the boot screen
+    stays meanwhile), or
+  - the serial command `forget-hub`: `./with-env.sh ./flash.sh --send forget-hub $PORT 10`.
+
+  The next hub that lets the board in becomes its hub.
+
+**Serial commands:** `console.rs` reads lines from the USB serial port (the USB-Serial-JTAG
+driver, next to ESP-IDF's console, which still writes the log): `forget-hub`, and `key` (prints
+the `KEY|` line again). `flash.sh --send <command> $PORT [seconds]` sends one with `serial.py`
+(Python stdlib, no reset: it opens the port without touching DTR/RTS, unlike `espflash monitor`)
+and logs the answer, redacted, like the monitor.
 
 **Drawing:** 48-pixel column strips, right to left (the panel scans along x from right to left,
 spike #22), two strip buffers of 46 KB in internal RAM, one rendering while the other is on the
@@ -117,6 +187,7 @@ nix develop -c ./with-env.sh cargo build --release
 nix develop -c ./with-env.sh cargo clippy --release -- -D warnings   # the check for this crate
 nix develop -c ./with-env.sh ./flash.sh $PORT 60              # flash, then 60 s of redacted log in logs/
 nix develop -c ./with-env.sh ./flash.sh --monitor $PORT 600   # log only (the monitor resets the board)
+nix develop -c ./with-env.sh ./flash.sh --send key $PORT 10   # a serial command, then 10 s of log (no reset)
 ```
 
 **Build-time secrets:** `with-env.sh` runs a command with `OPENSHRIMP_WIFI_SSID`,
@@ -127,8 +198,10 @@ nothing. Without them the firmware builds and boots, and shows "Not set up".
 
 `flash.sh` checks the sdkconfig (above), flashes with the bootloader ESP-IDF just built and the
 crate's `partitions.csv`, then runs `espflash monitor` (which resets the board, so the log
-starts at boot) under `timeout`, strips colour codes and redacts MAC addresses, IPv4 addresses
-and the SSID. Agent shells are not interactive: `flash.sh` passes `--non-interactive`. The
+starts at boot) under `timeout`, strips colour codes and redacts MAC addresses, IPv4 addresses,
+the SSID and the public key (it prints the `device add` line for the key instead). Note that
+espflash resets the board after a flash or an erase too: the boot the monitor shows is the
+second one (a new key is drawn, unlogged, on the first). Agent shells are not interactive: `flash.sh` passes `--non-interactive`. The
 USB-serial port re-enumerates on reset: if it is briefly missing, wait a few seconds and retry
 before concluding the passthrough is down.
 
@@ -138,12 +211,13 @@ touches it or `shrimp-core`.
 
 ## Run a hub for the board
 
-The board connects out to the hub's LAN listener (`--lan`, see [hub.md](hub.md)). Until the
-firmware signs in (#36) it needs the temporary `--lan-allow-unsigned` switch:
+The board connects out to the hub's LAN listener (`--lan`, see [hub.md](hub.md)) and signs in;
+pair it first (above). No `--lan-allow-unsigned`: the firmware no longer sends an unsigned
+`hello`.
 
 ```sh
-bun run hub serve --port 7978 --lan <this machine's LAN address>:7979 --lan-allow-unsigned \
-  --config-dir <a temp dir>
+bun run hub serve --port 7978 --lan <this machine's LAN address>:7979 --config-dir <a temp dir>
+bun run hub device add desk <public key> --config-dir <the same dir>     # flash.sh prints it
 bun run hub token create --name feeder --config-dir <the same dir>      # for the agents API
 curl -s -X PUT http://127.0.0.1:7978/api/agents/demo -H "Authorization: Bearer $TOKEN" \
   -d '{"label":"openshrimp · main","state":"working","detail":"cargo build"}'
@@ -152,8 +226,9 @@ curl -s -X PUT http://127.0.0.1:7978/api/agents/demo -H "Authorization: Bearer $
 - Ports: the ones `LOCAL.md` lists as free; `OPENSHRIMP_WS_URL` names the LAN one.
 - The machine's firewall must accept the LAN port: NixOS drops all inbound ports except the ones
   in `networking.firewall.allowedTCPPorts`. Changing that is the user's call, not an agent's.
-- Listen only for the duration of the test, and stop the hub afterwards; never leave
-  `--lan-allow-unsigned` on.
+- Listen only for the duration of the test, and stop the hub afterwards.
+- A board paired with a test hub is **bound** to that hub's id: `forget-hub` before you hand it
+  back (or it shows "Other hub" at the user's hub).
 - What the board shows is what the simulator shows in Hub mode for the same hub (`bun run demo`
   on the same port, then open it), at rest.
 
@@ -161,16 +236,19 @@ curl -s -X PUT http://127.0.0.1:7978/api/agents/demo -H "Authorization: Bearer $
 
 Lines starting with `NUM|` carry the numbers (grep them out of the redacted log):
 
-| Line                                            | Says                                                                                                           |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `NUM\|heap\|<when>\|free=…\|min_free=…`         | free heap at boot, after the screen, Wi-Fi up, socket open                                                     |
-| `NUM\|boot_screen\|…`                           | compose, render and draw time of the boot screen                                                               |
-| `NUM\|wifi_up_ms\|since_boot=…`                 | Wi-Fi joined (and `wifi_up_again` after a drop); `wifi_disconnected` with the reason code                      |
-| `NUM\|ws_open\|…`, `NUM\|challenge_ms\|…`       | socket open, and how long the hub's challenge took to arrive                                                   |
-| `NUM\|first_welcome\|…`, `NUM\|reconnect_ms\|…` | in at the hub; after a drop, from the drop to `welcome`                                                        |
-| `NUM\|msg_to_flush_us\|…`                       | from a hub message's arrival to the last strip on the wire, with compose / render / draw time and strips drawn |
-| `NUM\|redraw\|…`                                | a redraw without a message (screen change)                                                                     |
-| `NUM\|steady\|…`                                | every minute: uptime, heap, link, widgets, messages, redraws, ticks                                            |
+| Line                                             | Says                                                                                                           |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `NUM\|heap\|<when>\|free=…\|min_free=…`          | free heap at boot, after the screen, Wi-Fi up, socket open                                                     |
+| `NUM\|boot_screen\|…`                            | compose, render and draw time of the boot screen                                                               |
+| `NUM\|wifi_up_ms\|since_boot=…`                  | Wi-Fi joined (and `wifi_up_again` after a drop); `wifi_disconnected` with the reason code                      |
+| `NUM\|ws_open\|…`, `NUM\|challenge_ms\|…`        | socket open, and how long the hub's challenge took to arrive                                                   |
+| `NUM\|signed_hello\|…`                           | the challenge signed and `hello` sent: `sign_us` (Ed25519), `total_us` (with encoding and send)                |
+| `NUM\|first_welcome\|…`, `NUM\|reconnect_ms\|…`  | in at the hub; after a drop, from the drop to `welcome`                                                        |
+| `NUM\|msg_to_flush_us\|…`                        | from a hub message's arrival to the last strip on the wire, with compose / render / draw time and strips drawn |
+| `NUM\|redraw\|…`                                 | a redraw without a message (screen change)                                                                     |
+| `NUM\|steady\|…`                                 | every minute: uptime, heap, link, widgets, messages, redraws, ticks                                            |
+| `KEY\|<key>\|fingerprint=…`, `keys: …`           | the public key (redacted to `<key>` by `flash.sh`), the fingerprint, the hub the board is bound to             |
+| `hub: NOT PAIRED`, `SIGN-IN FAILED`, `OTHER HUB` | why the board is not in, with the fingerprint or the two hub ids                                               |
 
 ## Board facts (ESP32-C6-Touch-AMOLED-2.16)
 
@@ -187,7 +265,9 @@ Lines starting with `NUM|` carry the numbers (grep them out of the redacted log)
   on).
 - **Radio:** Wi-Fi 6 on **2.4 GHz only**. A 5 GHz-only network never shows up in a scan.
 - **Buttons:** BOOT = GPIO 9 (0 = pressed), KEY = GPIO 10 (0 = pressed), PWR = the PMIC's PWRON
-  inverted onto GPIO 18 (1 = pressed). No reset button. Not read yet (#35); spike #9 has the code.
+  inverted onto GPIO 18 (1 = pressed). No reset button. Only KEY is read, and only at boot (held
+  3 s: forget the hub; the pin is reset afterwards); the rest is #35, spike #9 has the code.
+  Don't hold BOOT while the board powers up: GPIO 9 is a strapping pin (download mode).
 
 ## The spikes
 

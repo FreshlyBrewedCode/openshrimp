@@ -376,6 +376,43 @@ describe("runs", () => {
     await w.stop();
   });
 
+  test("tools.call runs share one CPU budget and take turns, so calls cannot multiply a run's limit", async () => {
+    const w = world();
+    const app = {
+      manifestVersion: 1,
+      id: "fan",
+      title: "Fan",
+      description: "Calls a busy function many times at once.",
+      state: { n: 0 },
+      functions: {
+        hog: { code: "if (params.spin) for (;;) {}\nreturn 1;" },
+        bump: { code: `await tools.store.set("/n", (await tools.store.get("/n")) + 1);` },
+        run: {
+          code: `return await Promise.all(Array.from({ length: 10 }, () => tools.call("hog", { spin: true }).then(() => "ok", (e) => e.message)));`,
+        },
+        pair: { code: `await Promise.all([tools.call("bump"), tools.call("bump")]);` },
+        early: {
+          code: `const p = tools.call("bump");\nawait tools.store.get("/n");\nawait tools.store.set("/n", 10);\nawait p;`,
+        },
+      },
+    };
+    const t0 = performance.now();
+    const r = await w.apps.testRun(app, "run");
+    // Ten busy calls used to compute 50 ms each: half a second for one run.
+    expect(performance.now() - t0).toBeLessThan(300);
+    const spins = (r.ok && r.run.ok ? r.run.result : []) as string[];
+    const cut = spins.filter((m) => /computed for more than \d+ ms in all/.test(m));
+    expect(cut.length).toBeGreaterThanOrEqual(8);
+    // Two calls at once both count: the second starts from the store the first left.
+    const pair = await w.apps.testRun(app, "pair");
+    expect(pair.ok && pair.store.n).toBe(2);
+    // Writing the store while a call runs would be undone when the call ends: refused.
+    const early = await w.apps.testRun(app, "early");
+    expect(early.ok && early.run.ok).toBe(false);
+    expect(early.ok && !early.run.ok && early.run.error.message).toContain("await the call first");
+    await w.stop();
+  });
+
   test("an app shows at most 8 widgets", async () => {
     const w = world();
     const app = remindersApp();

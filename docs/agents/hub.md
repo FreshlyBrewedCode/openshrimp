@@ -67,7 +67,7 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
 
 ```
 <data dir>/
-  schedules.json          every schedule entry
+  schedules/app.<id>.json each app's schedule entries (an old schedules.json is moved in here)
   apps/<id>/<n>.json      app manifests, one file per version (the newest 10 kept)
   stores/<id>.json        each app's store, one JSON document (≤ 64 KiB)
   runtime/<id>.json       the apps runtime's record per app: paused, approved grants, the widgets it shows
@@ -76,9 +76,14 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
 
 - **Writes are atomic** (temp file, fsync, rename): a crash leaves the old document or the new
   one. A temp file left by a crash is removed on the next start.
-- **Caps:** an app store 64 KiB, a manifest version 256 KiB, all schedules 1 MiB, 500 schedules
-  per app, 4 KiB of params per schedule. Over a cap the write is refused and the old document
-  stays.
+- **Caps:** an app store 64 KiB, a manifest version 256 KiB, each app's schedules 256 KiB and
+  500 entries (its own file, so one app cannot fill another's), 4 KiB of params per schedule.
+  Over a cap the write is refused and the old document stays.
+- **Migration:** a `schedules.json` from before #55 (every app's entries in one file) is moved
+  into `schedules/` when the hub opens the data dir, without losing an entry: the owner files are
+  written first, then the old file is renamed to `schedules.json.migrated-<time>` and kept. A
+  migration cut short runs again at the next start; what it wrote already wins. An app whose
+  moved entries are over its new budget keeps them all and may then only shrink.
 - **A corrupt file** (not JSON, or not the expected shape) is logged and renamed to
   `<file>.corrupt-<time>`, kept for a human to look at; the hub starts without it. A corrupt
   newest manifest version falls back to the one before.
@@ -108,11 +113,17 @@ owner's (the same id again replaces the entry).
   entry keeps "19:00", so it follows DST. Over a DST change it still fires once that day: a time
   in the skipped hour moves forward by the gap (02:30 → 03:30), a time in the repeated hour
   fires at the first of the two. `every` is plain elapsed time.
-- **Firing:** the apps runtime registers one handler per owner (`app:<id>`); each due entry is
-  handed to it, one at a time, and the runtime queues a run of the entry's function (it does not
-  hold up the other apps' entries). The entry is advanced (a one-off removed, a repeating one moved on) and saved
-  _before_ the handler runs: at most once per due time, even if the hub dies mid-run. An entry
-  whose owner has no handler (an app not loaded yet) stays stored and fires when one appears.
+- **Firing, at least once:** the apps runtime registers one handler per owner (`app:<id>`);
+  each due entry is handed to it and the runtime queues a run of the entry's function (it does
+  not hold up the other apps' entries). The entry is marked as firing and saved _before_ the
+  handler runs, and removed (a one-off) or moved on (a repeating one) only once the run has
+  succeeded. A run the hub died in fires again at the next start (`late`, `retry`); a failed run
+  is retried after 30 s and 2 min, then missed: a one-off is parked (kept, not firing), a
+  repeating one goes on; both are shown ([apps.md](apps.md#schedules-fire-at-least-once)). An
+  entry whose owner has no handler (an app not loaded yet, paused or broken) stays stored and
+  fires when one appears.
+- **Rate:** a one-off fires at least 1 s after it was added; one owner starts at most 60 firings
+  a minute, the rest wait (none dropped).
 - **After a restart:** what came due while the hub was down fires **once, late**; a repeating
   entry then continues from now (three missed evenings of "daily 19:00" fire once).
 - **One timer** for the next due entry, re-checked at least every minute (a changed system clock

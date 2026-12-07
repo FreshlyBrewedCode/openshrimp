@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DocStore } from "../store.ts";
 import { Scheduler } from "../schedule.ts";
 import { ManualClock } from "../test-kit.ts";
 import { getAt, mergePatch, setAt } from "./pointer.ts";
@@ -20,7 +19,7 @@ function deps() {
   dirs.push(dir);
   const clock = new ManualClock(Date.UTC(2026, 11, 7, 17, 0));
   const scheduler = new Scheduler({
-    docs: new DocStore(dir, { maxBytes: 1 << 20 }),
+    dir,
     clock,
     timeZone: "Europe/Berlin",
   });
@@ -107,6 +106,71 @@ describe("validate", () => {
     expect(v.errors[0]).toContain(
       `/functions/fire: the test run with params {"id":"r1"} failed: Error: tools.screen.show failed: Error at /elements/text/props/text: "text" (Value): text is 54 characters; the limit is 40.`,
     );
+  });
+});
+
+describe("validate: #55", () => {
+  test("a trigger at a time that has passed is a warning", async () => {
+    const app = lampApp();
+    const v = await validate(
+      { ...app, triggers: [{ run: "nudge", at: "2026-12-01T09:00" }, ...(app.triggers ?? [])] },
+      deps(),
+    );
+    expect(v.ok).toBe(true);
+    expect(v.warnings).toContain(
+      '/triggers/0: at "2026-12-01T09:00" has passed: it fires once, right after the app is kept, and never again. Give a time to come, or "hh:mm" with repeat.',
+    );
+    // A time to come, "+30m" and "hh:mm" are not.
+    const ok = await validate(
+      {
+        ...app,
+        triggers: [
+          { run: "nudge", at: "2026-12-24T09:00" },
+          { run: "nudge", at: "+30m" },
+          { run: "nudge", at: "07:00" },
+        ],
+      },
+      deps(),
+    );
+    expect(ok.warnings.filter((w) => w.includes("has passed"))).toEqual([]);
+  });
+
+  test("each scheduled function runs twice with the same params: one that does something again is a warning", async () => {
+    // The lamp's nudge counts each run: a firing run twice counts twice.
+    const lamp = await validate(lampApp(), deps());
+    expect(lamp.ok).toBe(true);
+    expect(lamp.warnings).toContain(
+      "/functions/nudge: run a second time with params {} it changed the store, the screen or the schedules again. A schedule can fire twice with the same params (after a restart, or when a failed run is tried again): make a second run do nothing new, e.g. check whether the item was handled already.",
+    );
+    // A function that fails the second time, and one that schedules anew (a generated id) each time.
+    const app = remindersApp();
+    const bad = await validate(
+      {
+        ...app,
+        functions: {
+          ...app.functions,
+          // Fails when run again.
+          fire: {
+            ...app.functions.fire,
+            code: `if (await tools.store.get("/fired")) throw new Error("fired already");\nawait tools.store.set("/fired", true);\n${app.functions.fire.code}`,
+          },
+          // Schedules something new each time (no id: a generated one).
+          clear: { code: 'await tools.schedule.once("+1h", "answer", { key: "x" });' },
+        },
+      },
+      deps(),
+    );
+    expect(bad.warnings.filter((w) => w.includes("run a second time"))).toEqual([
+      expect.stringMatching(
+        /^\/functions\/fire: run a second time with params \{"id":"r1"\} it failed: Error: fired already/,
+      ),
+      expect.stringMatching(
+        /^\/functions\/clear: run a second time with params .* changed the store, the screen or the schedules again/,
+      ),
+    ]);
+    // Idempotent ones are quiet.
+    const good = await validate(remindersApp(), deps());
+    expect(good.warnings.filter((w) => w.includes("run a second time"))).toEqual([]);
   });
 });
 

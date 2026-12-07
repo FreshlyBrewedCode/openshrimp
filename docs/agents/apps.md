@@ -111,8 +111,9 @@ them into an MCP tool's `inputSchema`.
   run starts (for a firing: the time it actually fires); `Date.now()` and `new Date()` return it
   and do not move. `Date`'s local-time methods (`getHours()`, …) use the hub's zone (`timeZone`,
   with DST); `toISOString()` is UTC. `via` is `action`, `schedule`, `event`, `load`, `call` or
-  `test`. A run from a schedule has `schedule: { id, due, late }` (`late`: a minute or more after
-  `due`, e.g. after a restart).
+  `test`. A run from a schedule has `schedule: { id, due, late, retry }` (`late`: a minute or
+  more after `due`, e.g. after a restart; `retry`: this firing ran before and did not finish,
+  [below](#schedules-fire-at-least-once)).
 - `console.log` (and `info`, `warn`, `error`) is collected, 50 lines per run: in a test run's
   result and in `runs(id)`. Nothing is printed.
 - No network, file system, timers, `fetch`, `process` or host globals. Return JSON (or nothing).
@@ -120,8 +121,8 @@ them into an MCP tool's `inputSchema`.
 **A run is all or nothing.** The function works on a copy of the store; `screen` and `schedule`
 calls are checked when made (an error points at that line) but only recorded. When it returns,
 its schedule changes are saved (one write), then the store (one write), then its widgets are shown
-and dismissed in order. When it throws, a limit hits, or its schedules cannot be saved (the
-schedule store is full), nothing happened. A crash between the two writes leaves a schedule whose
+and dismissed in order. When it throws, a limit hits, or its schedules cannot be saved (the app's
+own schedules are full), nothing happened. A crash between the two writes leaves a schedule whose
 item is gone (the function finds nothing), never an item without its schedule. Runs of one app take turns, so each sees the store as the last one left
 it.
 
@@ -146,6 +147,41 @@ The schedule forms and rules (time zone, DST, firing after a restart) are the hu
 replace it without storing anything; ids starting with `trigger.` or `load.` belong to the
 manifest's own triggers and loads. A function has only the tool namespaces the app was granted;
 `tools.call` needs no grant.
+
+### Schedules fire at least once
+
+A firing is not lost when its run does not finish (#55):
+
+- **Marked, then settled.** Before a scheduled run starts, its entry is marked as firing in the
+  app's schedule file (`attempt: { due, tries, firing: true }`). Only when the run has succeeded
+  is a one-off removed and a repeating entry moved to its next time. A run that replaced or
+  cancelled its own entry (a snooze, a self-schedule) leaves it as it left it.
+- **A kill or a crash** during the run: at the next start the entry is still marked, so it fires
+  again, with `ctx.schedule.late` and `ctx.schedule.retry` true.
+- **A failed run** (it throws, hits a limit, its writes are refused, or the hub fails outside
+  the sandbox) is tried again after **30 s**, then after **2 min**: **3 tries** in all, the
+  first due time kept (`ctx.schedule.due`). Each failure is in the run log and the hub log.
+- **Then it is missed, never dropped.** A one-off is **parked**: kept with `parked` and
+  `missed: { due, at, tries, error }`, it no longer fires. A repeating entry records `missed` and
+  goes on at its next time. A missed firing shows in `app_list` (`missed`), `app list` / `app
+show`, `AppRuntime.list()[i].missed`, `tools.schedule.get/list` (`missed`, `parked`), and as a
+  note in the run log (`note`, with `ok: false`). A run that the hub was killed in three times
+  is given up the same way ("the hub stopped during its run 3 times").
+- **A change brings it back:** `keep` or `edit` (a new version, repair through the model) gives
+  every parked firing of the app another chance: it fires right away, `late`, with fresh tries.
+  Scheduling the same id again or cancelling it also clears it.
+- **So scheduled functions must be idempotent:** a second run with the same params must do
+  nothing new (look the item up and return when it is gone or handled; show and schedule with
+  fixed keys and ids). Validation runs each scheduled function twice ([below](#validation-at-save))
+  and the guide tells the model. Reminders' `fire`, `answer` and `clear` are (a test runs each
+  twice). Device events and action calls are not retried: they are answered once.
+
+**No tight loops.** A one-off fires at least **1 s** after it was scheduled (`MIN_ONCE_MS`;
+`schedule.once("+0s", …)` from the function it runs is once a second, not ~110 times), and each
+app starts at most **60 scheduled runs a minute** (`MAX_RUNS_PER_MINUTE`): the rest wait, none
+are dropped, and the app's run log and the hub log get one line ("more than 60 scheduled runs
+within a minute: the next ones wait"), again only after all its due firings have run. `every`
+keeps its 10 s floor. Device events and action calls are not counted.
 
 ### Widgets from templates
 
@@ -177,8 +213,10 @@ Per run (`sandbox.ts`, `DEFAULT_LIMITS`), each enforced and tested:
 | tool I/O        | 256 KB  | a tool call's arguments or result are larger than …                       |
 | stuck           | —       | awaited something that can never finish                                   |
 
-Elsewhere: the store 64 KiB, a manifest version 256 KiB, 8 widgets, 500 schedules per app, 4 KiB
-of params per schedule, `tools.call` 3 deep and 20 per run (one at a time, sharing one 50 ms CPU budget), 40 functions and actions, 16,000
+Elsewhere: the store 64 KiB, a manifest version 256 KiB, 8 widgets, 500 schedules per app and
+256 KiB of them (its own file: one app that fills its schedules gets "could not save: the
+schedules of app:<id> are full (… bytes, at most 262144); cancel some first" in its run, and no
+other app notices), 4 KiB of params per schedule, 60 scheduled runs a minute per app, `tools.call` 3 deep and 20 per run (one at a time, sharing one 50 ms CPU budget), 40 functions and actions, 16,000
 characters of code per function, 12 templates, 20 triggers, 10 loads.
 
 A tool call the function did not `await` still finishes before the run ends; if it fails, the run
@@ -195,7 +233,8 @@ fails ("… (in a promise the function did not await)").
    a Toggle, `dismiss` a notice), `loads[].into` has a parent in `state`; action samples fit their
    params; tools used exist (`tools.http` does not; `tools[name]` is refused so grants can be
    read). Warnings: a Choice no `on` answers, hand-written grants, `arrangement`.
-2. Sizes, and every trigger's and load's time form (the scheduler's own check).
+2. Sizes, and every trigger's and load's time form (the scheduler's own check). A trigger whose
+   one-off `at` has passed is a warning (it would fire once, right after the keep).
 3. Every function parsed: `/functions/fire/code: SyntaxError: … (line 2, column 11).`
 4. **Test runs** on a draft (a copy of the store, a pretend screen and scheduler; nothing real is
    touched): each action with its `sample`; then, depth first, what it led to: a scheduled
@@ -205,6 +244,10 @@ fails ("… (in a promise the function did not await)").
    `/functions/fire: the test run with params {"id":"r1"} failed: TypeError: … (line 3, column 14). Fix the code, or give it a "sample" with params it can take.`
    A `screen.show` is checked against the template there and then, so a show with too long a
    text fails at save, not at 19:00.
+5. **Twice:** each function a schedule runs (scheduled by a test run, or a trigger's or load's
+   `run`) runs a second time with the same params on a copy of the draft. A second run that
+   fails, or changes the store, the screen or the schedules again, is a **warning** (not an
+   error): `/functions/nudge: run a second time with params {} it changed the store, the screen or the schedules again. A schedule can fire twice …`.
 
 For a kept app, test runs start from its current store (with the new version's added keys);
 otherwise from the manifest's `state`.
@@ -223,13 +266,26 @@ otherwise from the manifest's `state`.
   **Resume:** the widgets come back, what came due meanwhile fires once (late), the loads run.
 - **Remove:** widgets, schedules, store, runtime record and every version go.
 - **Restart:** apps come back from the data dir before the scheduler starts, so what came due
-  while the hub was down fires once, late (`ctx.schedule.late`). A store that is missing or
+  while the hub was down fires once, late (`ctx.schedule.late`), and a run the hub died in fires
+  again ([above](#schedules-fire-at-least-once)).
+- **Broken:** an app whose latest version no longer passes the static check at start (a corrupt
+  file, rules a hub upgrade tightened, such as a new catalog) is **not dropped**. It stays in
+  `list()` / `app_list` / `app list` with `state: "broken"` and its errors (`<path>: <what to
+change>`); its store, widget record and schedules are kept, and nothing runs: no schedules fire
+  (they wait, as for a paused app), actions, test runs, pause and resume answer that it is broken
+  and how to repair it. `app_edit` repairs it (a merge patch on the stored version, validated
+  like any edit) or `app_keep` a whole manifest; the store stays, its widgets come back, what came
+  due fires late. `app_remove` removes it. A broken **built-in** is a hub bug: the hub logs
+  `ERROR: the built-in app reminders (version n) does not check, a bug in the hub …`, keeps the
+  user's store and installs its own release over it at start (the installer treats a broken
+  built-in as not installed); if the hub's own release does not check either, it logs `ERROR: …
+was not installed` and the app stays broken with the store untouched. A store that is missing or
   corrupt (set aside as `*.corrupt-<time>`) starts again from the manifest's `state`, and the hub
   logs `app <id>: no readable store; it starts again from the manifest's initial state`.
 
-Per app the data dir holds `apps/<id>/<n>.json` (versions), `stores/<id>.json` (the store) and
-`runtime/<id>.json` (`paused`, the approved grants, the built-in release, and the widgets it
-shows: template, key, state). `requests/` holds what the CLI asked a hub to do ([The CLI](#the-cli)).
+Per app the data dir holds `apps/<id>/<n>.json` (versions), `stores/<id>.json` (the store),
+`schedules/app.<id>.json` (its schedule entries) and `runtime/<id>.json` (`paused`, the approved
+grants, the built-in release, and the widgets it shows: template, key, state). `requests/` holds what the CLI asked a hub to do ([The CLI](#the-cli)).
 
 ## Debug a run
 
@@ -238,11 +294,15 @@ shows: template, key, state). `requests/` holds what the CLI asked a hub to do (
   line, its `console.log` lines, what it would have shown, dismissed, scheduled or cancelled, and
   the store after. Put `console.log(JSON.stringify(item))` in the code to learn a data shape.
 - **Recent runs:** `runs(id)` (also `get(id).runs`, `list()[i].lastRun`): the last 20 per app,
-  `{ at, fn, via, ok, ms, result | error, logs }`, in memory.
+  `{ at, fn, via, ok, ms, result | error, logs, note? }`, in memory. A `note` is not a run but
+  what the scheduler did: a missed firing, firings that wait for the rate budget. A failure of
+  the hub's own outside the sandbox is a failed run too ("the hub failed running it: …"),
+  recorded and logged.
 - **The hub log** prints every failed run (`app reminders: fire (schedule) failed: TypeError: …
 (line 3)`), keeps, pauses, removes, and widgets it could not show.
-- **The files:** `stores/<id>.json` is the store as JSON; `schedules.json` lists the entries
-  (`owner: "app:<id>"`).
+- **The files:** `stores/<id>.json` is the store as JSON; `schedules/app.<id>.json` lists the
+  app's entries, with `attempt` (a firing under way or waiting for a retry), `missed` and
+  `parked`.
 
 ## The MCP tools
 
@@ -251,23 +311,23 @@ none of them. With a data dir the hub adds them after the screen tools. As a mod
 (sizes: JSON of the tool definition; tokens counted with `@anthropic-ai/tokenizer`, the legacy
 Claude tokenizer, so they are relative, not exact for today's models):
 
-| Tool                        | Arguments                               | Does                                                                                                                                                    | Tokens |
-| --------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -----: |
-| `app_list`                  |                                         | the kept apps: what each does, its actions with params (`(text: string ≤40, at: string, …) …`), paused, the last error                                  |     64 |
-| `app_call`                  | `app`, `action`, `params?`              | call any action of a running app; its answer, or an error to fix                                                                                        |    145 |
-| `app_define`                | `manifest`                              | validate and test-run; nothing kept. Errors as `<path>: <what to change>`, with code lines                                                              |     85 |
-| `app_test`                  | `app`, `function`, `params?`, `show?`   | run one function of the caller's draft (or a kept app) on a scratch copy: result, logs, effects, store; `show` previews its widgets as the caller's own |    141 |
-| `app_keep`                  | `id` (the caller's draft) or `manifest` | keep it (a new version); the answer says what it may do and how to call its actions                                                                     |    105 |
-| `app_edit`                  | `id`, `patch`                           | a JSON merge patch on the latest manifest, kept as a new version                                                                                        |    103 |
-| `app_pause`                 | `id`, `resume?`                         | pause or resume                                                                                                                                         |     72 |
-| `app_remove`                | `id`                                    | remove it with its data                                                                                                                                 |     62 |
-| `reminders_add`             | `text` (≤ 40), `at`, `repeat?`          | Reminders' `add` ([below](#reminders))                                                                                                                  |    195 |
-| `reminders_remove`, `_list` | `id` / none                             | Reminders' `remove` and `list`                                                                                                                          | 64, 57 |
+| Tool                        | Arguments                               | Does                                                                                                                                                         | Tokens |
+| --------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -----: |
+| `app_list`                  |                                         | the kept apps: what each does, its actions with params (`(text: string ≤40, at: string, …) …`), paused, broken (what to fix), missed firings, the last error |     64 |
+| `app_call`                  | `app`, `action`, `params?`              | call any action of a running app; its answer, or an error to fix                                                                                             |    145 |
+| `app_define`                | `manifest`                              | validate and test-run; nothing kept. Errors as `<path>: <what to change>`, with code lines                                                                   |     85 |
+| `app_test`                  | `app`, `function`, `params?`, `show?`   | run one function of the caller's draft (or a kept app) on a scratch copy: result, logs, effects, store; `show` previews its widgets as the caller's own      |    141 |
+| `app_keep`                  | `id` (the caller's draft) or `manifest` | keep it (a new version); the answer says what it may do and how to call its actions                                                                          |    105 |
+| `app_edit`                  | `id`, `patch`                           | a JSON merge patch on the latest manifest, kept as a new version                                                                                             |    103 |
+| `app_pause`                 | `id`, `resume?`                         | pause or resume                                                                                                                                              |     72 |
+| `app_remove`                | `id`                                    | remove it with its data                                                                                                                                      |     62 |
+| `reminders_add`             | `text` (≤ 40), `at`, `repeat?`          | Reminders' `add` ([below](#reminders))                                                                                                                       |    195 |
+| `reminders_remove`, `_list` | `id` / none                             | Reminders' `remove` and `list`                                                                                                                               | 64, 57 |
 
 The manifest format is `guide {"topic": "app"}`'s answer (the screen tool `guide`,
 [hub.md](hub.md#mcp-tools); `app_guide`, its old name, is still answered): the manifest, the
-tools, an example ([guide.ts](../../packages/hub/src/apps/guide.ts)), about 1,600 tokens, only
-when called.
+tools, an example ([guide.ts](../../packages/hub/src/apps/guide.ts)), about 1,800 tokens
+(estimated; #55 added the part on schedules), only when called.
 
 The eight app tools come to about 780 tokens, Reminders' three action tools to about 320, the
 instructions to about 200: some 1,300 tokens in every assistant session. The whole session,
@@ -293,7 +353,12 @@ instructions to about 200: some 1,300 tokens in every assistant session. The who
 
 Tool names are `<app id with - as _>_<action>`; a name that would shadow another tool or is
 longer than 64 characters gets no tool of its own (`app_call` still reaches it). A paused app, or
-one waiting for approval, has no action tools.
+one waiting for approval, has no action tools. Two apps' actions never share a name: `keep`
+refuses an action whose tool name another kept app's action has (`a-b` + `c` and `a` + `b_c` are
+both `a_b_c`): `/actions/b_c: its tool name would be "a_b_c", which the app "a-b"'s action "c"
+already has. Rename the action, or give the app another id.` Data from before that check is
+settled the same way in the tool list and in a call: running apps first, built-in apps first,
+then by id; the first takes the name, the other is reached with `app_call`.
 
 **Drafts:** `app_define` remembers a valid manifest for the calling token (in memory, six hours,
 twenty in all), so `app_keep {"id"}` does not resend it. Another token cannot keep your draft.
@@ -310,11 +375,11 @@ The first built-in app, a manifest in the repo
 ([`builtin/reminders.json`](../../packages/hub/src/apps/builtin/reminders.json), validated in a
 test with the same `validate` as any app). One app for every reminder.
 
-| Action   | Params                                                                                                                                                                        | Answers                                                                                             |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `add`    | `text` (≤ 40, the Value's limit), `at`: `"19:00"` (today, or tomorrow if past; `"7:00"` works), `"+30m"`, ISO 8601; `repeat?`: `daily` or `weekdays` (with `at` as `"hh:mm"`) | `{ id, text, fires: "today at 19:00 (in 60 minutes)", repeats?: "every day at 19:00" }`             |
-| `remove` | `id`                                                                                                                                                                          | `{ removed, text }`: off the screen, its schedules cancelled; an unknown id is an error             |
-| `list`   |                                                                                                                                                                               | `{ now: "Monday 18:00", reminders: [{ id, text, next?: "tomorrow at 09:30", repeats?, status? }] }` |
+| Action   | Params                                                                                                                                                                        | Answers                                                                                                                                  |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `add`    | `text` (≤ 40, the Value's limit), `at`: `"19:00"` (today, or tomorrow if past; `"7:00"` works), `"+30m"`, ISO 8601; `repeat?`: `daily` or `weekdays` (with `at` as `"hh:mm"`) | `{ id, text, fires: "today at 19:00 (in 60 minutes)", repeats?: "every day at 19:00" }`                                                  |
+| `remove` | `id`                                                                                                                                                                          | `{ removed, text }`: off the screen, its schedules cancelled; an unknown id is an error                                                  |
+| `list`   |                                                                                                                                                                               | `{ now: "Monday 18:00", reminders: [{ id, text, next?: "tomorrow at 09:30", repeats?, status? }] }` (`status`: on the screen, or missed) |
 
 - **When it fires** (no model running): an orange needs-you card, Value = the text (`short`
   "due"), Choice Later / Done, Label "Reminder". Two due at once are two cards.
@@ -326,12 +391,16 @@ test with the same `validate` as any app). One app for every reminder.
   at 17:00", "Thursday 24 Dec at 09:00", with "(in N minutes)" when it is within two hours. A
   time that has passed, `repeat` without `"hh:mm"`, an empty text and more than 100 reminders are
   refused with a sentence.
-- Everything survives a restart: the store, the schedules, an open card or check.
+- Everything survives a restart: the store, the schedules, an open card or check. A reminder
+  whose `fire` did not finish (a kill, a failed run) fires again; one that failed three times is
+  listed with `status: "missed: …"` (release 2).
 
 **Built-in apps** (`builtins.ts`) are installed when the hub first starts with a data dir and
 upgraded when the hub carries a newer `release`: the upgrade is a new version, so the user's
-items stay. They can be paused, never removed, and `keep` / `edit` refuse their id (the
-assistant can always count on them). Changing `reminders.json` means bumping its `release` and
+items stay. They can be paused, never removed, and `keep` / `edit` / `app_define` refuse their id (the
+assistant can always count on them). The ids are reserved from the moment the runtime starts
+(`AppRuntimeOptions.builtins`), so nothing can be kept under `reminders` in the first start's
+window before the installer has run. Changing `reminders.json` means bumping its `release` and
 `sha256` in `builtins.ts`; a test fails until both are updated.
 
 ## Grants
@@ -360,7 +429,9 @@ nix develop -c bun run hub app remove <id>                  # built-in apps: ref
 nix develop -c bun run hub app approve <id>                 # approve every grant its latest version uses
 ```
 
-- **Reading** (`list`, `show`) looks at the data dir's files; no hub needed.
+- **Reading** (`list`, `show`) looks at the data dir's files; no hub needed. `list` shows a
+  broken app as `broken` with its first errors, and counts missed firings; `show` lists each
+  error, parked schedules and missed firings (due time, tries, error).
 - **Changing** goes through the hub, so its memory and its files never disagree: the CLI drops a
   request into `<data dir>/requests/`, a running hub picks it up within half a second, applies it
   with the same `AppRuntime` calls as the MCP tools and writes the result, which the CLI prints
@@ -403,6 +474,18 @@ and `nix develop -c bun run hub app list --data-dir $D/data`. With Claude Code a
 (`connect claude-code --role assistant`) the same happens by asking: "remind me at 7 to take out
 the trash", "always show me a countdown to Friday 17:00". Stop the hub and delete `$D` when done.
 
+## Known limits
+
+- **The approval channel is not the user's alone yet:** `openshrimp app approve` works through
+  request files in `<data dir>/requests/`, which any process of the user's account can write,
+  the agent's own shell included; moot while every grant is approved automatically (wave 1), it
+  needs the PWA's approval ([ADR 0008](../adr/0008-integrations-plugins-and-secrets.md)) before a
+  grant that matters exists.
+- **Runtime records are trusted at start:** a hand-edited `runtime/<id>.json` can put widgets
+  under any id with the app as their owner. The data dir is the user's own.
+- A run's wall time includes waiting for its turn on the event loop, so under sustained load a
+  well-behaved run can still hit the 5 s limit (a failed scheduled run is retried).
+
 ## The API (`AppRuntime`, for the MCP tools)
 
 ```ts
@@ -417,7 +500,7 @@ await apps.call(id, action, params); // { ok, result, logs } | { ok: false, erro
 await apps.pause(id);
 await apps.resume(id);
 await apps.remove(id);
-apps.list(); // [{ id, title, description, version, paused, builtIn, grants, pending, actions: [{ name, description, inputSchema }], showing, schedules, lastRun }]
+apps.list(); // [{ id, title, description, version, state, paused, builtIn, grants, pending, actions: [{ name, description, inputSchema }], showing, schedules, missed, errors?, lastRun }]
 apps.get(id); // manifest, versions, paused, builtIn, approved, pending, store, showing, schedules, runs
 apps.runs(id);
 ```

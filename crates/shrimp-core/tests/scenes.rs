@@ -121,6 +121,7 @@ fn a_ticking_value_keeps_its_layout_for_the_whole_range() {
             corners: p.content_corners(),
             surface: Some(p.surface),
             step: None,
+            answer: None,
         };
         let geometry = |now: i64| {
             let l = layout(w, &pane, now, &FontMeasure);
@@ -130,9 +131,10 @@ fn a_ticking_value_keeps_its_layout_for_the_whole_range() {
                 // A progress bar's fill moves with time, as it should.
                 .filter(|d| d.key.part != Part::Fill)
                 .map(|d| match &d.draw {
-                    // Ticking text keeps its place and size; its text and width tick.
-                    Draw::Text(t) if t.tabular => {
-                        format!("{:?} {} {} {} {}", d.key, t.x, t.y, t.size, t.line_height)
+                    // Text keeps its line and size; a time's digits (its text, width and,
+                    // aligned right or centred, its x) tick. Everything else stays put.
+                    Draw::Text(t) => {
+                        format!("{:?} {} {} {}", d.key, t.y, t.size, t.line_height)
                     }
                     other => format!("{:?} {other:?}", d.key),
                 })

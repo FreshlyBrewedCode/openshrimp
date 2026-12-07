@@ -55,6 +55,19 @@ impl Corners {
     }
 }
 
+/// The option a person chose on a widget's Choice, on this device: device-local state (the
+/// firmware sets it when a button answers; the scene carries no answer). The Choice is then
+/// drawn confirmed: the chosen button filled with a check, the other dimmed, no touch targets
+/// (the "got it" while the OS holds the widget a moment before it goes; the lab's
+/// `render/answered.ts`). A [`Hit`] gives both numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Answer {
+    /// The Choice: its index in the widget's keep-order.
+    pub element: u8,
+    /// The chosen option's index.
+    pub option: u8,
+}
+
 /// The pane a widget is laid out in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pane {
@@ -64,6 +77,8 @@ pub struct Pane {
     pub surface: Option<Surface>,
     /// Apply this step's rules whatever the size (catalog pages); default: from the size.
     pub step: Option<Step>,
+    /// The answer chosen on this device, if any.
+    pub answer: Option<Answer>,
 }
 
 impl Pane {
@@ -73,6 +88,7 @@ impl Pane {
             corners: Corners::default(),
             surface: None,
             step: None,
+            answer: None,
         }
     }
 }
@@ -105,9 +121,10 @@ pub enum Part {
     Track,
     Fill,
     Edge,
-    /// A choice button and its text.
+    /// A choice button, its text, and the check on the chosen one.
     Button(u8),
     ButtonText(u8),
+    ButtonCheck(u8),
 }
 
 /// The element (index in the widget's keep-order) and the part.
@@ -130,8 +147,6 @@ pub struct TextLine {
     pub weight: u16,
     /// In em.
     pub letter_spacing: f32,
-    /// Digits in equal cells: a ticking time.
-    pub tabular: bool,
     pub color: Color,
     /// As drawn (upper-cased where the style says so).
     pub text: String,
@@ -188,6 +203,8 @@ pub struct Keyed {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
     pub element: u8,
+    /// The option's index (for [`Answer`]) and its value (for the `input` event).
+    pub option: u8,
     pub value: String,
     pub x: f32,
     pub y: f32,
@@ -234,6 +251,7 @@ pub(crate) struct Ctx<'a> {
     pub pad_y: f32,
     /// Offset of the content centre away from a rounded edge.
     pub shift: f32,
+    pub answer: Option<Answer>,
 }
 
 pub(crate) struct Arranged {
@@ -243,8 +261,9 @@ pub(crate) struct Arranged {
     pub hits: Vec<Hit>,
 }
 
-/// Lays out `widget` in `pane` at `now` (time values are evaluated at `now`, but sized for
-/// their widest form: the result's geometry is the same every second of a range).
+/// Lays out `widget` in `pane` at `now`. Time values show their digits at `now` but are measured
+/// in their widest form, so sizes, cuts and boxes hold every second until the time's shape
+/// grows; only the time's own text (and, aligned right or centred, its x) ticks.
 pub fn layout(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> PaneLayout {
     let size = pane.size;
     let real_step = Step::for_size(size.w, size.h);
@@ -272,6 +291,7 @@ pub fn layout(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> P
         } else {
             0.0
         },
+        answer: pane.answer,
     };
 
     let els: Vec<El> = widget

@@ -81,7 +81,7 @@ pub(crate) fn column(ctx: &Ctx, all: &[El]) -> Arranged {
     let words = set
         .iter()
         .find_map(|e| match e.kind {
-            Kind::Value { text, .. } => Some(Str::of(text, ctx.now).sizing()),
+            Kind::Value { text, .. } => Some(Str::of(text, ctx.now).shown()),
             _ => None,
         })
         .map_or(0, |t| t.split_whitespace().count());
@@ -510,8 +510,12 @@ fn blocks(
         };
         let h = metrics::CHOICE.height;
         let mut hits = Vec::new();
+        let chosen = ctx
+            .answer
+            .filter(|a| a.element == c.index)
+            .map(|a| a.option as usize);
         let draws = parts::choice(
-            ctx, c.index, options, *primary, x, 0.0, content_w, h, &mut hits,
+            ctx, c.index, options, *primary, chosen, x, 0.0, content_w, h, &mut hits,
         );
         let mut b = Block::new(h, metrics::CHOICE.gap_above.get(step), 0.0, draws);
         b.hits = hits;

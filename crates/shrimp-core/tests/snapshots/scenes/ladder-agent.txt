@@ -7,7 +7,7 @@ clip 0,0 480x480 r92
     glyph shrimpEyeOpen 60,70 152x152 #2A2826
     text 60,230 lh40 w125+4/16 32@600 #8A8580 "fix-auth"
     text 60,270 lh92 w332+2/16 88@700 #F4EFE8 "Working"
-    text 60,370 lh40 w276+12/16 32@500 tab #8A8580 "npm test · 1m 30s"
+    text 60,370 lh40 w268+13/16 32@500 #8A8580 "npm test · 1m 30s"
   unclip
 unclip
 == scene 1 at 20000 ms
@@ -19,7 +19,7 @@ clip 0,0 480x480 r92
     glyph shrimpEyeOpen 60,70 152x152 #2A2826
     text 60,230 lh40 w125+4/16 32@600 #8A8580 "fix-auth"
     text 60,270 lh92 w332+2/16 88@700 #F4EFE8 "Working"
-    text 60,370 lh40 w240+2/16 32@500 tab #8A8580 "Edit auth.ts · 0s"
+    text 60,370 lh40 w240+2/16 32@500 #8A8580 "Edit auth.ts · 0s"
   unclip
 unclip
 == scene 2 at 45000 ms
@@ -55,7 +55,7 @@ clip 0,0 480x480 r92
     glyph shrimpEyeOpen 60,70 152x152 #FF6A3D
     text 60,230 lh40 w125+4/16 32@600 #000000 "fix-auth"
     text 60,270 lh92 w332+2/16 88@700 #000000 "Working"
-    text 60,370 lh40 w188+6/16 32@500 tab #000000 "git push · 0s"
+    text 60,370 lh40 w188+6/16 32@500 #000000 "git push · 0s"
   unclip
 unclip
 == scene 5 at 75000 ms
@@ -67,7 +67,7 @@ clip 0,0 480x480 r92
     glyph shrimpEyeOpen 60,70 152x152 #2A2826
     text 60,230 lh40 w125+4/16 32@600 #8A8580 "fix-auth"
     text 60,270 lh92 w332+2/16 88@700 #F4EFE8 "Working"
-    text 60,370 lh40 w188+6/16 32@500 tab #8A8580 "git push · 0s"
+    text 60,370 lh40 w188+6/16 32@500 #8A8580 "git push · 0s"
   unclip
 unclip
 == scene 6 at 120000 ms

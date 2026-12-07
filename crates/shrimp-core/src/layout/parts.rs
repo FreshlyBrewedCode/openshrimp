@@ -145,12 +145,16 @@ pub fn edge(ctx: &Ctx, el: u8, value: f32) -> Keyed {
 }
 
 /// Two buttons side by side; the primary one filled in the accent. Adds their touch targets.
+/// Answered (`chosen`, an option index), the chosen one is drawn confirmed, filled with a check
+/// before its label, the other one dimmed, and neither takes touches any more (the lab's
+/// `choiceDraw`).
 #[allow(clippy::too_many_arguments)]
 pub fn choice(
     ctx: &Ctx,
     el: u8,
     options: &[ChoiceOption],
     primary: usize,
+    chosen: Option<usize>,
     x: f32,
     y: f32,
     w: f32,
@@ -161,19 +165,32 @@ pub fn choice(
     let bw = (w - m.gap) / 2.0;
     let size = type_scale::BUTTON.first(ctx.step, 17.0);
     let lh = type_scale::BUTTON.line_box(size);
+    let chosen = chosen.filter(|&i| i < options.len());
+    let primary = chosen.unwrap_or(primary);
     let mut out = Vec::new();
     for (i, o) in options.iter().enumerate().take(2) {
         let bx = x + i as f32 * (bw + m.gap);
         let is_primary = i == primary;
-        hits.push(Hit {
-            element: el,
-            value: o.value.clone(),
-            x: bx,
-            y,
-            w: bw,
-            h,
-        });
+        let dimmed = chosen.is_some() && !is_primary;
+        if chosen.is_none() {
+            hits.push(Hit {
+                element: el,
+                option: i as u8,
+                value: o.value.clone(),
+                x: bx,
+                y,
+                w: bw,
+                h,
+            });
+        }
         let accent = ctx.color(ColorRole::Accent);
+        let role = if is_primary {
+            ColorRole::Background
+        } else if dimmed {
+            ColorRole::Dim
+        } else {
+            ColorRole::Text
+        };
         out.push(Keyed {
             key: key(el, Part::Button(i as u8)),
             draw: Draw::Rect {
@@ -183,26 +200,33 @@ pub fn choice(
                 h,
                 r: h / 2.0,
                 fill: is_primary.then_some(accent),
-                stroke: Some((
-                    if is_primary {
-                        accent
-                    } else {
-                        ctx.color(ColorRole::Text)
-                    },
-                    m.border,
-                )),
+                stroke: Some((if is_primary { accent } else { ctx.color(role) }, m.border)),
             },
         });
-        let color = ctx.color(if is_primary {
-            ColorRole::Background
-        } else {
-            ColorRole::Text
-        });
+        let color = ctx.color(role);
         let r = Run::new(type_scale::BUTTON, size, color, Str::plain(&o.label));
-        out.push(Keyed {
-            key: key(el, Part::ButtonText(i as u8)),
-            draw: ctx.line(&r, bx, y + (h - lh) / 2.0, bw, lh, 0.5),
-        });
+        let ty = y + (h - lh) / 2.0;
+        if chosen == Some(i) {
+            let tw = ctx.width(&r);
+            let gx = bx + (bw - (m.icon + m.icon_gap + tw)) / 2.0;
+            out.push(glyph(
+                key(el, Part::ButtonCheck(i as u8)),
+                GlyphId::MarkCheck,
+                gx,
+                y + (h - m.icon) / 2.0,
+                m.icon,
+                color,
+            ));
+            out.push(Keyed {
+                key: key(el, Part::ButtonText(i as u8)),
+                draw: ctx.line(&r, gx + m.icon + m.icon_gap, ty, tw + 1.0, lh, 0.0),
+            });
+        } else {
+            out.push(Keyed {
+                key: key(el, Part::ButtonText(i as u8)),
+                draw: ctx.line(&r, bx, ty, bw, lh, 0.5),
+            });
+        }
     }
     out
 }

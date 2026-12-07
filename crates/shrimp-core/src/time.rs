@@ -2,11 +2,11 @@
 //! `$progress`, sent once with absolute timestamps and evaluated from the device's own clock.
 //! The reference is `packages/schema/src/time.ts`.
 //!
-//! A ticking text is **sized once for its widest form** ([`TimeText::widest`]): every digit of
-//! the format's current range at its widest (a tabular cell), so the layout picks the same size
-//! and makes the same cuts every second of that range, and the text never jumps (#26). The
-//! range changes rarely (a countdown passing an hour, an elapsed time passing a minute), and
-//! only then does the layout change.
+//! A ticking text is **measured in its widest form** ([`time_shape`]): its shape with every digit
+//! place at the font's widest digit, so the layout picks the same size and makes the same cuts
+//! every second, and the text never flips between cut and whole (#26). The shape grows only when
+//! the leading number gains a digit or the unit changes (at 10 s, 1 min, 10 min, 1 h, …). The
+//! digits are still drawn at their own widths; only the measuring is fixed.
 
 use alloc::format;
 use alloc::string::String;
@@ -58,33 +58,10 @@ impl TimeText {
         format_seconds(self.seconds(now), self.format())
     }
 
-    /// The widest form of the text in the range `now` is in: its shape with every digit as a
-    /// digit cell (`0`), and each field at the most digits it reaches in that range. Measured
-    /// with tabular digits, it is as wide as the widest text of the range.
-    pub fn widest(&self, now: Ms) -> String {
-        let s = self.seconds(now);
-        let digits = |n: i64| format!("{n}").len();
-        let zeros = |n: usize| "0".repeat(n);
-        match self.format() {
-            TimeFormat::Clock => {
-                if s < 3600 {
-                    String::from("00:00")
-                } else {
-                    format!("{}:00:00", zeros(digits(s / 3600)))
-                }
-            }
-            TimeFormat::Short => {
-                if s < 60 {
-                    String::from("00s")
-                } else if s < 3600 {
-                    String::from("00m 00s")
-                } else if s < 86400 {
-                    String::from("00h 00m")
-                } else {
-                    format!("{}d 00h", zeros(digits(s / 86400)))
-                }
-            }
-        }
+    /// The text's shape at `now` ([`time_shape`]): what the layout measures instead of this
+    /// second's digits.
+    pub fn shape(&self, now: Ms) -> String {
+        time_shape(&self.text(now))
     }
 
     /// When the text next changes after `now` (ms), so a renderer knows when to redraw.
@@ -150,6 +127,33 @@ pub fn format_seconds(seconds: i64, format: TimeFormat) -> String {
             }
         }
     }
+}
+
+/// The widest form of a formatted time, as a shape: `#` for each digit place (`timeShape` in
+/// `packages/schema/src/time.ts`). Every number after the first counts as two digits (`3m 5s` is
+/// `#m ##s`: the seconds reach two digits within the minute); the first keeps its own count.
+/// `12:40` is `##:##`, `1:02:03` is `#:##:##`.
+pub fn time_shape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut first = true;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if !c.is_ascii_digit() {
+            out.push(c);
+            continue;
+        }
+        let mut n = 1;
+        while chars.peek().is_some_and(char::is_ascii_digit) {
+            chars.next();
+            n += 1;
+        }
+        let places = if first { n } else { n.max(2) };
+        first = false;
+        for _ in 0..places {
+            out.push('#');
+        }
+    }
+    out
 }
 
 /// Parses an ISO 8601 date-time with a zone (`2026-12-04T09:20:00Z`, `…T09:20:00.5+01:00`)
@@ -301,28 +305,37 @@ mod tests {
     }
 
     #[test]
-    fn the_widest_form_holds_for_a_whole_range() {
+    fn shapes_like_the_schema() {
+        assert_eq!(time_shape("3m 5s"), "#m ##s");
+        assert_eq!(time_shape("12:40"), "##:##");
+        assert_eq!(time_shape("1:02:03"), "#:##:##");
+        assert_eq!(time_shape("45s"), "##s");
+        assert_eq!(time_shape("2d 3h"), "#d ##h");
+        assert_eq!(time_shape("0:05"), "#:##");
+    }
+
+    #[test]
+    fn the_shape_holds_until_the_leading_number_grows() {
         let el = TimeText::Elapsed {
             since: T0,
             format: TimeFormat::Short,
         };
-        // Every second from one minute to an hour has the same widest form.
-        let w = el.widest(T0 + 60_000);
-        assert_eq!(w, "00m 00s");
-        for s in [60, 69, 70, 599, 600, 3599] {
-            assert_eq!(el.widest(T0 + s * 1000), w, "{s}");
-            assert!(el.text(T0 + s * 1000).len() <= w.len());
+        // From one to ten minutes: `#m ##s`, every second.
+        let w = el.shape(T0 + 60_000);
+        assert_eq!(w, "#m ##s");
+        for s in 60..600 {
+            assert_eq!(el.shape(T0 + s * 1000), w, "{s}");
         }
-        assert_eq!(el.widest(T0 + 5_000), "00s");
-        assert_eq!(el.widest(T0 + 7_200_000), "00h 00m");
-        assert_eq!(el.widest(T0 + 86_400_000 * 12), "00d 00h");
+        assert_eq!(el.shape(T0 + 600_000), "##m ##s");
+        assert_eq!(el.shape(T0 + 5_000), "#s");
+        assert_eq!(el.shape(T0 + 7_200_000), "#h ##m");
         let cd = TimeText::Countdown {
             at: T0 + 7_200_000,
             format: TimeFormat::Clock,
         };
-        assert_eq!(cd.widest(T0), "0:00:00");
-        assert_eq!(cd.widest(T0 + 3_600_000), "0:00:00");
-        assert_eq!(cd.widest(T0 + 3_601_000), "00:00");
+        assert_eq!(cd.shape(T0), "#:##:##");
+        assert_eq!(cd.shape(T0 + 3_601_000), "##:##");
+        assert_eq!(cd.shape(T0 + 6_601_000), "#:##");
     }
 
     #[test]

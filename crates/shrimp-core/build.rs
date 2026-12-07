@@ -723,11 +723,6 @@ fn gen_face(weight: u16, data: &[u8]) -> String {
         .find(|(c, _)| *c == '?')
         .map(|(_, g)| advance(*g))
         .unwrap_or(500);
-    let digits = ('0'..='9')
-        .filter_map(|d| chars.iter().find(|(c, _)| *c == d))
-        .map(|(_, g)| advance(*g))
-        .max()
-        .unwrap_or(fallback);
     let mut s = String::new();
     // Characters as u16 (the faces are a Latin subset): 4 bytes per advance, 6 per pair.
     let code = |c: char| u16::try_from(c as u32).expect("a character beyond U+FFFF");
@@ -741,7 +736,7 @@ fn gen_face(weight: u16, data: &[u8]) -> String {
         .collect();
     writeln!(
         s,
-        "/// Space Grotesk {weight}: {} characters, {} kerning pairs.\npub static FACE_{weight}: FaceMetrics = FaceMetrics {{ weight: {weight}, units_per_em: {}, ascent: {}, descent: {}, fallback_advance: {fallback}, digit_advance: {digits}, advances: &[{}], kerning: &[{}] }};",
+        "/// Space Grotesk {weight}: {} characters, {} kerning pairs.\npub static FACE_{weight}: FaceMetrics = FaceMetrics {{ weight: {weight}, units_per_em: {}, ascent: {}, descent: {}, fallback_advance: {fallback}, advances: &[{}], kerning: &[{}] }};",
         chars.len(),
         kern.len(),
         face.units_per_em(),

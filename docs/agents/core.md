@@ -11,7 +11,7 @@ ESP32-C6 and, later, as WebAssembly in the lab. No pixels yet (the rasterizer is
 | ----------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------ |
 | `tokens`                      | Colours, surfaces, statuses, motion, the `square-240` profile, generated from the schema files   | `render/tokens.ts`                   |
 | `font`                        | Space Grotesk advances and pair kerning per weight; `Measure`, `FontMeasure`, `EstimateMeasure`  | `render/measure.ts`                  |
-| `time`                        | `$countdown`, `$elapsed`, `$progress`; ISO timestamps; the widest form of a ticking text         | `packages/schema/src/time.ts`        |
+| `time`                        | `$countdown`, `$elapsed`, `$progress`; ISO timestamps; `time_shape` (a time's widest form)       | `packages/schema/src/time.ts`        |
 | `protocol`, `widget`          | Hub messages parsed from JSON (`define`, `patch`, `scene`, …), `hello` and events written        | `packages/protocol`                  |
 | `layout` (`column`, `row`, …) | Widget + pane → which elements show, in which form, where (design units, keyed per element part) | `render/layout.ts`                   |
 | `frame`                       | `frame_of(scene)`, `interpolate(a, b, t, ms)`, easing, corners, separators                       | `sim/frame.ts`                       |
@@ -40,8 +40,8 @@ token that is renamed or removed, which then fails to compile. Shapes map like t
 
 The fonts are the lab's own faces (`packages/lab/fonts/*.woff2`, Latin subset, OFL), decompressed
 to TTF (`woff2_decompress` from `nixpkgs#woff2`) so the build can read them. Widths are kept in
-font units and scale with the size, like the browser's; ticking times use tabular digits (each
-digit in the widest digit's cell). Which sizes get baked into bitmaps is #32's business
+font units and scale with the size, like the browser's; digits are proportional, also in a time.
+Which sizes get baked into bitmaps is #32's business
 (`bakedFontSizes()` in `packages/schema` lists them).
 
 ## Add an element
@@ -83,5 +83,16 @@ into the build and hide a float method `core` lacks.
 - `no_std + alloc` only; float helpers `core` lacks are in `num.rs`.
 - Every size, gap and rule from the tokens. A rule the lab hard-codes that round 5 might change
   goes into `tokens.json` and both renderers read it.
-- A ticking text is sized for its widest form (#26): its layout is the same every second.
+- **Time values follow the lab's rule** (`docs/design/README.md`, "Time values are fitted in
+  their widest form"): a time is measured as its shape (`time_shape`: `3m 5s` is `#m ##s`) with
+  every digit place at the style's widest digit, so its size, its cut and the box it is placed in
+  hold every second; the shape grows only at 10 s, 1 min, 10 min, 1 h, …. It is **drawn with its
+  own digits** (proportional, no tabular cells). A time is one word (it never wraps), and a text
+  ending in one is cut before it, keeping the separator (`Bash · git pu… · 3m 30s`). A
+  right-aligned time (a row's value) keeps its right edge and the mark beside it stays put; a
+  left-aligned one keeps its left edge.
+- **An answered Choice** (`Pane::answer`, or `compose_answered` for a whole frame): the device
+  sets it when a button answers (device-local; the scene carries no answer). The chosen button is
+  filled with a check, the other dimmed, and the Choice has no touch targets. A `Hit` carries the
+  option's index for it.
 - Keep the display list small: a full screen is tens of commands, a few kilobytes.

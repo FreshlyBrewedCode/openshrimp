@@ -296,7 +296,9 @@ pub(crate) fn row(ctx: &Ctx, all: &[El]) -> Arranged {
 
     let right = ctx.pad_x + w_all;
     if let (Some(r), Some(v)) = (best.value.first(), value) {
-        let vw = ctx.shown_width(r);
+        // The value's box is its widest form, so the mark beside it stays put while it ticks;
+        // the text is right-aligned in it at its drawn width (the lab's `textDraw`, "right").
+        let vw = ctx.width(r);
         draws.push(Keyed {
             key: key(v.index, Part::Line(0)),
             draw: ctx.line(

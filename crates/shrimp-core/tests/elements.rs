@@ -5,10 +5,12 @@ mod common;
 
 use common::*;
 use shrimp_core::font::FontMeasure;
-use shrimp_core::layout::{layout, Arrangement, Corners, Draw, Pane, PaneLayout, Part, Size};
+use shrimp_core::layout::{
+    layout, Answer, Arrangement, Corners, Draw, Pane, PaneLayout, Part, Size,
+};
 use shrimp_core::protocol::HubMessage;
 use shrimp_core::time::parse_timestamp;
-use shrimp_core::tokens::{Form, Step};
+use shrimp_core::tokens::{Form, GlyphId, Step};
 use shrimp_core::widget::Widget;
 
 fn widget(json: &str) -> Widget {
@@ -33,6 +35,7 @@ fn panes() -> Vec<(&'static str, Pane)> {
         corners,
         surface: None,
         step: None,
+        answer: None,
     };
     let top = Corners {
         tl: r,
@@ -294,4 +297,80 @@ fn the_choice_reports_its_options() {
         })
         .collect();
     assert_eq!(fills, [false, true]);
+    assert_eq!(l.hits.iter().map(|h| h.option).collect::<Vec<_>>(), [0, 1]);
+}
+
+#[test]
+fn an_answered_choice_shows_the_answer_and_takes_no_touches() {
+    let ws = widgets();
+    let ask = &ws.iter().find(|(n, _)| *n == "ask-short").unwrap().1;
+    let choice = ask
+        .elements
+        .iter()
+        .position(|e| e.kind.type_name() == "Choice")
+        .unwrap() as u8;
+    // "later" (option 0, not the primary) chosen on the device.
+    let pane = Pane {
+        answer: Some(Answer {
+            element: choice,
+            option: 0,
+        }),
+        ..panes()[0].1
+    };
+    let l = lay(ask, &pane);
+    assert!(l.hits.is_empty(), "no touches once answered");
+    let c = l.colors;
+    let buttons: Vec<(Option<u32>, u32)> = l
+        .draws
+        .iter()
+        .filter_map(|d| match (&d.key.part, &d.draw) {
+            (Part::Button(_), Draw::Rect { fill, stroke, .. }) => {
+                Some((fill.map(|f| f.0), stroke.unwrap().0 .0))
+            }
+            _ => None,
+        })
+        .collect();
+    // The chosen one filled in the accent, the other dimmed.
+    assert_eq!(
+        buttons,
+        [(Some(c.accent.0), c.accent.0), (None, c.dim.0)],
+        "{buttons:?}"
+    );
+    let check: Vec<_> = l
+        .draws
+        .iter()
+        .filter(|d| d.key.part == Part::ButtonCheck(0))
+        .collect();
+    assert_eq!(check.len(), 1);
+    let Draw::Glyph {
+        glyph, x, colors, ..
+    } = &check[0].draw
+    else {
+        panic!("the check is a glyph");
+    };
+    assert_eq!(*glyph, GlyphId::MarkCheck);
+    assert_eq!(colors[0], c.background);
+    // The label follows the check, and the two are centred in the button together.
+    let text = |i: u8| {
+        l.draws
+            .iter()
+            .find_map(|d| match (&d.key.part, &d.draw) {
+                (Part::ButtonText(j), Draw::Text(t)) if *j == i => Some(t.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let later = text(0);
+    assert!(later.x > *x);
+    assert_eq!(later.color, c.background);
+    assert_eq!(text(1).color, c.dim);
+    // Another element's answer, or none, leaves the choice open.
+    let other = Pane {
+        answer: Some(Answer {
+            element: choice + 1,
+            option: 0,
+        }),
+        ..pane
+    };
+    assert_eq!(lay(ask, &other).hits.len(), 2);
 }

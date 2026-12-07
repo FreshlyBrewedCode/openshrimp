@@ -17,8 +17,6 @@ pub struct FaceMetrics {
     pub descent: i16,
     /// Advance of a character the face lacks (that of `?`).
     pub fallback_advance: u16,
-    /// The widest digit: the cell of a digit in tabular text.
-    pub digit_advance: u16,
     /// (character, advance) sorted by character.
     pub advances: &'static [(u16, u16)],
     /// (left, right, adjustment) sorted by the pair.
@@ -69,15 +67,13 @@ impl FaceMetrics {
 
     /// Places `text` at `size` (any unit; the result is in the same unit): calls `glyph` with
     /// each character and the x of its origin, returns the run's advance width. Letter spacing
-    /// (in em) follows every character, the last one included, as CSS does. With `tabular`,
-    /// every digit takes the widest digit's cell (centred in it) and is not kerned, so a ticking
-    /// time keeps its width whatever its digits.
+    /// (in em) follows every character, the last one included, as CSS does. Digits are
+    /// proportional, as the lab draws them (a time is only *measured* in its widest form).
     pub fn place(
         &self,
         text: &str,
         size: f32,
         letter_spacing: f32,
-        tabular: bool,
         mut glyph: impl FnMut(char, f32),
     ) -> f32 {
         let unit = size / self.units_per_em as f32;
@@ -86,21 +82,11 @@ impl FaceMetrics {
         let mut count = 0.0;
         let mut prev: Option<char> = None;
         for c in text.chars() {
-            let digit = tabular && c.is_ascii_digit();
             if let Some(p) = prev {
-                if !(tabular && (p.is_ascii_digit() || digit)) {
-                    pen += self.kern(p, c) as i32;
-                }
+                pen += self.kern(p, c) as i32;
             }
-            let adv = self.advance(c) as i32;
-            let cell = if digit {
-                self.digit_advance as i32
-            } else {
-                adv
-            };
-            let inset = (cell - adv) as f32 / 2.0;
-            glyph(c, (pen as f32 + inset) * unit + track * count);
-            pen += cell;
+            glyph(c, pen as f32 * unit + track * count);
+            pen += self.advance(c) as i32;
             count += 1.0;
             prev = Some(c);
         }
@@ -124,8 +110,6 @@ pub struct TextStyle {
     pub weight: u16,
     /// In em.
     pub letter_spacing: f32,
-    /// Digits in equal cells (time values).
-    pub tabular: bool,
 }
 
 /// Text measuring for the layout. Injected, so tests can compare the layout with the lab's
@@ -141,7 +125,7 @@ pub struct FontMeasure;
 
 impl Measure for FontMeasure {
     fn width(&self, text: &str, s: &TextStyle) -> f32 {
-        face(s.weight).place(text, s.size, s.letter_spacing, s.tabular, |_, _| {})
+        face(s.weight).place(text, s.size, s.letter_spacing, |_, _| {})
     }
 }
 
@@ -174,12 +158,11 @@ impl Measure for EstimateMeasure {
 mod tests {
     use super::*;
 
-    fn style(size: f32, weight: u16, tabular: bool) -> TextStyle {
+    fn style(size: f32, weight: u16) -> TextStyle {
         TextStyle {
             size,
             weight,
             letter_spacing: 0.0,
-            tabular,
         }
     }
 
@@ -204,18 +187,18 @@ mod tests {
     #[test]
     fn widths_scale_with_the_size_and_add_letter_spacing() {
         let m = FontMeasure;
-        let a = m.width("Working", &style(16.0, 700, false));
-        let b = m.width("Working", &style(32.0, 700, false));
+        let a = m.width("Working", &style(16.0, 700));
+        let b = m.width("Working", &style(32.0, 700));
         assert!((b - 2.0 * a).abs() < 1e-3);
         let spaced = m.width(
             "Working",
             &TextStyle {
                 letter_spacing: -0.03,
-                ..style(16.0, 700, false)
+                ..style(16.0, 700)
             },
         );
         assert!((a - spaced - 0.03 * 16.0 * 7.0).abs() < 1e-3);
-        assert!(m.width("Working", &style(16.0, 500, false)) < a);
+        assert!(m.width("Working", &style(16.0, 500)) < a);
     }
 
     #[test]
@@ -229,20 +212,15 @@ mod tests {
         );
         let pair: alloc::string::String = [a, b].iter().collect();
         let plain = (f.advance(a) as i32 + f.advance(b) as i32) as f32;
-        let w = f.place(&pair, 1000.0, 0.0, false, |_, _| {});
+        let w = f.place(&pair, 1000.0, 0.0, |_, _| {});
         assert_eq!(w, plain + k as f32);
     }
 
     #[test]
-    fn tabular_digits_keep_their_width() {
+    fn digits_are_proportional() {
+        // The reason a time is measured in its widest form: its digits differ in width.
         let m = FontMeasure;
-        let s = style(36.0, 700, true);
-        let w = m.width("10:11", &s);
-        for t in ["88:88", "00:00", "47:59", "11:11"] {
-            assert_eq!(m.width(t, &s), w, "{t}");
-        }
-        // Proportional digits differ: the reason time values are tabular.
-        let p = style(36.0, 700, false);
+        let p = style(36.0, 700);
         assert!(m.width("11:11", &p) < m.width("00:00", &p));
     }
 
@@ -250,7 +228,7 @@ mod tests {
     fn places_glyphs_on_the_measured_pen() {
         let f = face(600);
         let mut xs = alloc::vec::Vec::new();
-        let w = f.place("Ab", 20.0, 0.0, false, |c, x| xs.push((c, x)));
+        let w = f.place("Ab", 20.0, 0.0, |c, x| xs.push((c, x)));
         assert_eq!(xs[0], ('A', 0.0));
         assert!(xs[1].1 > 0.0 && xs[1].1 < w);
         // Baseline: ascent and descent centred in the line box.

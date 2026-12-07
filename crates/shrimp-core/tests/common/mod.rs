@@ -63,6 +63,7 @@ pub fn lab_key(w: &Widget, k: &Key) -> String {
         Part::Edge => format!("{el}/edge"),
         Part::Button(i) => format!("{el}/option{i}/button"),
         Part::ButtonText(i) => format!("{el}/option{i}/text@0"),
+        Part::ButtonCheck(i) => format!("{el}/option{i}/check"),
     }
 }
 
@@ -100,14 +101,13 @@ pub fn describe(w: &Widget, l: &PaneLayout) -> String {
         match &d.draw {
             Draw::Text(t) => writeln!(
                 s,
-                "  {key}: text {},{} w{} lh{} {}@{}{} #{:06X} {:?}",
+                "  {key}: text {},{} w{} lh{} {}@{} #{:06X} {:?}",
                 n(t.x),
                 n(t.y),
                 n(t.w),
                 n(t.line_height),
                 n(t.size),
                 t.weight,
-                if t.tabular { " tab" } else { "" },
                 t.color.0,
                 t.text
             ),

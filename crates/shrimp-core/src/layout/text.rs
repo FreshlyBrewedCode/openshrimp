@@ -1,31 +1,35 @@
 //! Text for the layout: runs, measuring, word wrap and cutting with an ellipsis.
 //!
-//! A text is a list of pieces. A ticking time is a piece with a **sizing** form (its widest
-//! form, `TimeText::widest`): every decision (which size, whether it fits, where to cut) is
-//! made on the sizing forms, drawn with tabular digits, so the layout of a ticking value is the
-//! same every second. The drawn text is the shown form.
+//! A text is a list of pieces. A ticking time is a piece that also carries its **shape**
+//! (`time_shape`: `3m 5s` is `#m ##s`). Every decision (which size, whether it fits, where to
+//! cut) measures the shape with each `#` at the style's widest digit, so a ticking value keeps
+//! its size and its cut every second (#26), as the lab's `widest` does. The drawn text is the
+//! shown form, its digits at their own widths. A time is one word (it never wraps), and a text
+//! that ends with one is cut before it, the time whole (`… 3m 12s`).
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Ctx, Draw, TextLine};
 use crate::font::TextStyle;
-use crate::time::Ms;
+use crate::time::{time_shape, Ms};
 use crate::tokens::{Color, TypeStyle};
 use crate::widget::Text;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PieceKind {
-    Text,
-    Sep,
-    Time,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 struct Piece {
-    kind: PieceKind,
     shown: String,
-    sizing: Option<String>,
+    /// A time's shape: `#` per digit place.
+    shape: Option<String>,
+}
+
+impl Piece {
+    fn plain(s: String) -> Piece {
+        Piece {
+            shown: s,
+            shape: None,
+        }
+    }
 }
 
 /// A text as the layout handles it (see the module).
@@ -40,11 +44,7 @@ const ELLIPSIS: char = '…';
 impl Str {
     pub fn plain(s: &str) -> Str {
         Str {
-            pieces: alloc::vec![Piece {
-                kind: PieceKind::Text,
-                shown: s.into(),
-                sizing: None,
-            }],
+            pieces: alloc::vec![Piece::plain(s.into())],
         }
     }
 
@@ -57,23 +57,17 @@ impl Str {
         let mut pieces = Vec::new();
         for (i, p) in parts.iter().enumerate() {
             if i > 0 {
-                pieces.push(Piece {
-                    kind: PieceKind::Sep,
-                    shown: SEP.into(),
-                    sizing: None,
-                });
+                pieces.push(Piece::plain(SEP.into()));
             }
             pieces.push(match p {
-                Text::Plain(s) => Piece {
-                    kind: PieceKind::Text,
-                    shown: s.clone(),
-                    sizing: None,
-                },
-                Text::Time(t) => Piece {
-                    kind: PieceKind::Time,
-                    shown: t.text(now),
-                    sizing: Some(t.widest(now)),
-                },
+                Text::Plain(s) => Piece::plain(s.clone()),
+                Text::Time(t) => {
+                    let shown = t.text(now);
+                    Piece {
+                        shape: Some(time_shape(&shown)),
+                        shown,
+                    }
+                }
             });
         }
         Str { pieces }
@@ -84,21 +78,29 @@ impl Str {
         self.pieces.iter().map(|p| p.shown.as_str()).collect()
     }
 
-    /// The text as measured: ticking pieces in their widest form.
-    pub fn sizing(&self) -> String {
-        self.pieces
-            .iter()
-            .map(|p| p.sizing.as_deref().unwrap_or(&p.shown))
-            .collect()
+    /// The text as measured: each time as its shape with every digit place at `digit`.
+    fn sizing(&self, digit: char) -> String {
+        let mut out = String::new();
+        for p in &self.pieces {
+            match &p.shape {
+                Some(shape) => out.extend(shape.chars().map(|c| if c == '#' { digit } else { c })),
+                None => out.push_str(&p.shown),
+            }
+        }
+        out
     }
 
-    /// Whether a piece ticks (then digits are tabular).
+    /// Whether a piece is a time value (measured in its widest form).
     pub fn ticks(&self) -> bool {
-        self.pieces.iter().any(|p| p.kind == PieceKind::Time)
+        self.pieces.iter().any(|p| p.shape.is_some())
     }
 
     pub fn is_empty(&self) -> bool {
         self.pieces.iter().all(|p| p.shown.is_empty())
+    }
+
+    fn len(&self) -> usize {
+        self.pieces.iter().map(|p| p.shown.chars().count()).sum()
     }
 
     fn map(&self, f: impl Fn(&str) -> String) -> Str {
@@ -107,56 +109,91 @@ impl Str {
                 .pieces
                 .iter()
                 .map(|p| Piece {
-                    kind: p.kind,
                     shown: f(&p.shown),
-                    sizing: p.sizing.as_deref().map(&f),
+                    shape: p.shape.as_deref().map(&f),
                 })
                 .collect(),
         }
     }
 
-    /// The words of a one-piece text, each with its sizing form.
+    /// Appends a piece, merging plain text into plain text.
+    fn push(&mut self, p: Piece) {
+        if p.shown.is_empty() {
+            return;
+        }
+        if p.shape.is_none() {
+            if let Some(last) = self.pieces.last_mut() {
+                if last.shape.is_none() {
+                    last.shown.push_str(&p.shown);
+                    return;
+                }
+            }
+        }
+        self.pieces.push(p);
+    }
+
+    /// The first `n` characters: whole pieces keep their kind, a time cut into becomes text
+    /// (its digits measured as they are, as the lab does).
+    fn prefix(&self, n: usize) -> Str {
+        let mut out = Str::default();
+        let mut left = n;
+        for p in &self.pieces {
+            if left == 0 {
+                break;
+            }
+            let len = p.shown.chars().count();
+            if len <= left {
+                out.push(p.clone());
+                left -= len;
+            } else {
+                out.push(Piece::plain(p.shown.chars().take(left).collect()));
+                left = 0;
+            }
+        }
+        out
+    }
+
+    /// Without trailing whitespace, then with an ellipsis.
+    fn ellipsis(mut self) -> Str {
+        while let Some(last) = self.pieces.last_mut() {
+            if last.shape.is_some() {
+                break;
+            }
+            let t = last.shown.trim_end().len();
+            last.shown.truncate(t);
+            if !last.shown.is_empty() {
+                break;
+            }
+            self.pieces.pop();
+        }
+        self.push(Piece::plain(ELLIPSIS.into()));
+        self
+    }
+
+    /// The words: plain text split at whitespace, a time one word (`3m 30s` never breaks).
     fn words(&self) -> Vec<Str> {
-        let shown = self.shown();
-        let sizing = self.sizing();
-        let a: Vec<&str> = shown.split_whitespace().collect();
-        let b: Vec<&str> = sizing.split_whitespace().collect();
-        let ticks = self.ticks();
-        a.iter()
-            .enumerate()
-            .map(|(i, w)| Str {
-                pieces: alloc::vec![Piece {
-                    kind: if ticks {
-                        PieceKind::Time
-                    } else {
-                        PieceKind::Text
-                    },
-                    shown: (*w).into(),
-                    sizing: if ticks && a.len() == b.len() {
-                        Some(b[i].into())
-                    } else {
-                        None
-                    },
-                }],
-            })
-            .collect()
+        let mut out = Vec::new();
+        for p in &self.pieces {
+            if p.shape.is_some() {
+                out.push(Str {
+                    pieces: alloc::vec![p.clone()],
+                });
+            } else {
+                for w in p.shown.split_whitespace() {
+                    out.push(Str::plain(w));
+                }
+            }
+        }
+        out
     }
 
     fn join_word(&self, word: &Str) -> Str {
         let mut out = self.clone();
-        if out.pieces.is_empty() {
-            return word.clone();
+        if !out.pieces.is_empty() {
+            out.push(Piece::plain(" ".into()));
         }
-        let last = out.pieces.last_mut().unwrap();
-        let w = &word.pieces[0];
-        last.shown.push(' ');
-        last.shown.push_str(&w.shown);
-        if let Some(s) = &mut last.sizing {
-            s.push(' ');
-            s.push_str(w.sizing.as_deref().unwrap_or(&w.shown));
-        }
-        if last.kind != PieceKind::Time {
-            last.kind = w.kind;
+        for p in &word.pieces {
+            out.push(p.clone());
         }
         out
     }
@@ -198,7 +235,6 @@ impl Run {
             size: self.size,
             weight: self.style.weight,
             letter_spacing: self.style.letter_spacing,
-            tabular: self.text.ticks(),
         }
     }
 
@@ -208,9 +244,28 @@ impl Run {
 }
 
 impl Ctx<'_> {
-    /// The width the layout decides with (ticking pieces at their widest).
+    /// The width the layout decides with: each time in its widest form.
     pub fn width(&self, r: &Run) -> f32 {
-        self.measure.width(&r.text.sizing(), &r.text_style())
+        let digit = if r.text.ticks() {
+            self.widest_digit(r)
+        } else {
+            '0'
+        };
+        self.measure.width(&r.text.sizing(digit), &r.text_style())
+    }
+
+    /// The digit with the largest advance in this run's style (proportional figures differ).
+    fn widest_digit(&self, r: &Run) -> char {
+        let style = r.text_style();
+        let mut best = ('0', -1.0);
+        for d in '0'..='9' {
+            let mut buf = [0u8; 4];
+            let w = self.measure.width(d.encode_utf8(&mut buf), &style);
+            if w > best.1 {
+                best = (d, w);
+            }
+        }
+        best.0
     }
 
     /// The width of the text as drawn.
@@ -218,8 +273,8 @@ impl Ctx<'_> {
         self.measure.width(&r.text.shown(), &r.text_style())
     }
 
-    /// Greedy word wrap of a one-piece text; None when a word is wider than the line or it
-    /// needs more than `max_lines` lines.
+    /// Greedy word wrap; None when a word is wider than the line or it needs more than
+    /// `max_lines` lines. A time is one word.
     pub fn wrap(&self, proto: &Run, max_w: f32, max_lines: usize) -> Option<Vec<Str>> {
         let mut lines: Vec<Str> = Vec::new();
         let mut line: Option<Str> = None;
@@ -244,70 +299,55 @@ impl Ctx<'_> {
         (lines.len() <= max_lines).then_some(lines)
     }
 
-    /// Shortens a text with an ellipsis until it fits. A text with a ticking piece is cut in
-    /// its words before the time, never in the time (#26); else from its end, as the lab does.
+    /// Shortens a text with an ellipsis until it fits. A time at the end stays whole and the text
+    /// before it is cut, keeping the separator (`Bash · git pu… · 3m 30s`, `Waiting… 3m 12s`), as
+    /// long as some of that text still shows; else the text is cut from its end (the lab's
+    /// `fit`).
     pub fn fit(&self, r: &Run, max_w: f32) -> Run {
         if self.width(r) <= max_w {
             return r.clone();
         }
-        if r.text.ticks() {
-            if let Some(cut) = self.fit_before_time(r, max_w) {
-                return cut;
-            }
+        if let Some(cut) = self.fit_before_time(r, max_w) {
+            return cut;
         }
-        let full: Vec<char> = r.text.shown().chars().collect();
-        let mut n = full.len();
-        let plain = |n: usize| -> Run {
-            let mut t: String = full[..n].iter().collect();
-            t.push(ELLIPSIS);
-            r.with(Str::plain(&t))
-        };
-        while n > 1 && self.width(&plain(n)) > max_w {
+        let mut n = r.text.len();
+        while n > 1 && self.width(&r.with(r.text.prefix(n).ellipsis())) > max_w {
             n -= 1;
         }
-        let mut t: String = full[..n].iter().collect::<String>().trim_end().into();
-        t.push(ELLIPSIS);
-        Run {
-            text: Str::plain(&t),
-            ..r.clone()
-        }
+        r.with(r.text.prefix(n).ellipsis())
     }
 
     fn fit_before_time(&self, r: &Run, max_w: f32) -> Option<Run> {
-        let mut text = r.text.clone();
-        loop {
-            // The last text piece is cut first: the one nearest the time.
-            let i = text
-                .pieces
-                .iter()
-                .rposition(|p| p.kind == PieceKind::Text)?;
-            let piece = &mut text.pieces[i];
-            let mut chars: Vec<char> = piece.shown.chars().collect();
-            if chars.last() == Some(&ELLIPSIS) {
-                chars.pop();
-            }
-            chars.pop();
-            let kept: String = chars.iter().collect::<String>().trim_end().into();
-            if kept.is_empty() {
-                // Nothing left of it: the piece and its separator go.
-                text.pieces.remove(i);
-                if i < text.pieces.len() && text.pieces[i].kind == PieceKind::Sep {
-                    text.pieces.remove(i);
-                } else if i > 0 && text.pieces[i - 1].kind == PieceKind::Sep {
-                    text.pieces.remove(i - 1);
-                }
-            } else {
-                piece.shown = kept;
-                piece.shown.push(ELLIPSIS);
-            }
-            let run = r.with(text.clone());
-            if self.width(&run) <= max_w {
-                return Some(run);
-            }
+        let (time, before) = r.text.pieces.split_last()?;
+        if time.shape.is_none() || before.is_empty() {
+            return None;
         }
+        let before: String = before.iter().map(|p| p.shown.as_str()).collect();
+        let sep = if before.ends_with(SEP) {
+            SEP
+        } else if before.ends_with(' ') {
+            " "
+        } else {
+            ""
+        };
+        let head: Vec<char> = before[..before.len() - sep.len()].chars().collect();
+        let cut = |n: usize| -> Run {
+            let mut t: String = head[..n].iter().collect::<String>().trim_end().into();
+            t.push(ELLIPSIS);
+            t.push_str(sep);
+            let mut text = Str::plain(&t);
+            text.push(time.clone());
+            r.with(text)
+        };
+        let mut n = head.len();
+        while n > 1 && self.width(&cut(n)) > max_w {
+            n -= 1;
+        }
+        (n > 1 || self.width(&cut(n)) <= max_w).then(|| cut(n))
     }
 
-    /// One line of a run in a box: `align` 0 left, 0.5 centre, 1 right.
+    /// One line of a run in a box: `align` 0 left, 0.5 centre, 1 right. The text is placed by
+    /// its drawn width, so a right-aligned time keeps its right edge while its digits change.
     pub fn line(&self, r: &Run, box_x: f32, y: f32, box_w: f32, lh: f32, align: f32) -> Draw {
         let w = self.shown_width(r);
         Draw::Text(TextLine {
@@ -318,7 +358,6 @@ impl Ctx<'_> {
             size: r.size,
             weight: r.style.weight,
             letter_spacing: r.style.letter_spacing,
-            tabular: r.text.ticks(),
             color: r.color,
             text: r.text.shown(),
         })
@@ -344,6 +383,7 @@ mod tests {
             pad_x: 30.0,
             pad_y: 30.0,
             shift: 0.0,
+            answer: None,
         }
     }
 
@@ -388,6 +428,25 @@ mod tests {
         // Every second of the minute is cut the same way.
         assert_eq!(seen.len(), 1, "{seen:?}");
         assert!(seen.iter().next().unwrap().contains('…'));
+    }
+
+    #[test]
+    fn a_time_is_measured_in_its_widest_form_and_never_wraps() {
+        let m = FontMeasure;
+        let c = ctx(&m);
+        let t = Text::Time(TimeText::Elapsed {
+            since: 0,
+            format: TimeFormat::Short,
+        });
+        let r = |s: i64| Run::new(type_scale::VALUE, 40.0, Color(0), Str::of(&t, s * 1000));
+        // 3m 11s and 3m 58s: drawn at their own widths, measured alike (`#m ##s`).
+        let (a, b) = (r(191), r(238));
+        assert!(c.shown_width(&a) < c.shown_width(&b));
+        assert_eq!(c.width(&a), c.width(&b));
+        assert!(c.width(&a) >= c.shown_width(&b));
+        // Too narrow for "3m 11s" on one line: it does not break into "3m" / "11s".
+        assert!(c.wrap(&a, c.width(&a) - 1.0, 3).is_none());
+        assert_eq!(c.wrap(&a, c.width(&a), 1).unwrap().len(), 1);
     }
 
     #[test]

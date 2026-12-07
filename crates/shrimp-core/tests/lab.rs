@@ -2,9 +2,6 @@
 //! pane's layout) and the frames in motion between them must match what the lab computes
 //! (`packages/lab/src/core-fixtures.ts`), with the lab's estimate measure on both sides, so
 //! this checks the layout logic, not the fonts.
-//!
-//! One difference is on purpose: ticking texts are sized for their widest form in the core
-//! (#26), so their text, width and x are not compared.
 
 mod common;
 
@@ -12,19 +9,15 @@ use common::*;
 use serde_json::Value;
 use shrimp_core::font::EstimateMeasure;
 use shrimp_core::frame::{frame_of, interpolate, Frame};
-use shrimp_core::layout::{layout, Corners, Draw, Pane, Size};
+use shrimp_core::layout::{layout, Answer, Corners, Draw, Pane, Size};
 use shrimp_core::tokens::Surface;
+use shrimp_core::widget::Kind;
 
 const EPS: f64 = 0.01;
 
 /// Panes where the core differs from the lab on purpose: (scenario, scene, widget, why). The
 /// test fails when one of them matches again, so the list stays true.
-const KNOWN: &[(&str, usize, &str, &str)] = &[(
-    "split-in-motion",
-    8,
-    "pasta",
-    "#26: the lab sizes the countdown 12:18 by its own digits (96), the core by its widest form 00:00 (72)",
-)];
+const KNOWN: &[(&str, usize, &str, &str)] = &[];
 
 fn close(a: f64, b: &Value) -> bool {
     (a - b.as_f64().unwrap()).abs() <= EPS
@@ -119,6 +112,22 @@ fn scenes_and_layouts_match_the_lab() {
                     },
                     surface: Surface::from_name(want["surface"].as_str().unwrap()),
                     step: None,
+                    // The answer the device shows on its Choice (the lab's `chosen`).
+                    answer: want["chosen"].as_str().map(|v| {
+                        let (element, options) = w
+                            .elements
+                            .iter()
+                            .enumerate()
+                            .find_map(|(i, e)| match &e.kind {
+                                Kind::Choice { options, .. } => Some((i as u8, options)),
+                                _ => None,
+                            })
+                            .expect("an answer to a Choice");
+                        Answer {
+                            element,
+                            option: options.iter().position(|o| o.value == v).unwrap() as u8,
+                        }
+                    }),
                 };
                 let l = layout(w, &pane, now, &EstimateMeasure);
                 let head = format!("{} {:?}", l.step.name(), l.arrangement).to_lowercase();
@@ -163,15 +172,13 @@ fn scenes_and_layouts_match_the_lab() {
                     let key = lab_key(w, &d.key);
                     let ok = match &d.draw {
                         Draw::Text(t) => {
-                            let ticking = t.tabular;
                             close(t.y as f64, &wd["y"])
                                 && close(t.line_height as f64, &wd["lh"])
                                 && close(t.size as f64, &wd["size"])
                                 && Some(t.color.0) == color(&wd["color"])
-                                && (ticking
-                                    || (close(t.x as f64, &wd["x"])
-                                        && close(t.w as f64, &wd["w"])
-                                        && t.text == wd["text"].as_str().unwrap()))
+                                && close(t.x as f64, &wd["x"])
+                                && close(t.w as f64, &wd["w"])
+                                && t.text == wd["text"].as_str().unwrap()
                         }
                         Draw::Rect {
                             x,

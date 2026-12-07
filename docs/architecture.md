@@ -187,7 +187,7 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
   (`interpolate`), the lab's motion line by line. On the C6 it renders in column strips, right to
   left, paced to the panel's scan (spike #22; no PSRAM); on the S3 it can render full frames
   from PSRAM. Text is measured from Space Grotesk's metrics, baked at build time; a ticking time
-  is sized once for its widest form, so it never re-fits. Guide: [agents/core.md](agents/core.md).
+  is measured in its widest form (the lab's rule), so it never re-fits. Guide: [agents/core.md](agents/core.md).
   The same core compiles to WebAssembly and draws into a canvas, so the browser shows the
   device's exact pixels. If our rasterizer is too slow on hardware, LVGL can become the backend
   behind the display list without touching layout or collapse logic.

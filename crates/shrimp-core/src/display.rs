@@ -12,7 +12,7 @@ use core::fmt;
 
 use crate::font::{face, Measure};
 use crate::frame::{corners_of, separators_of, Frame, Rect};
-use crate::layout::{self, Corners, Draw, Pane, PaneLayout};
+use crate::layout::{self, Answer, Corners, Draw, Pane, PaneLayout};
 use crate::num::{round, to_fx};
 use crate::time::Ms;
 use crate::tokens::{profile, Color, GlyphId, Surface};
@@ -89,7 +89,6 @@ pub struct TextCmd {
     pub weight: u16,
     /// In em.
     pub letter_spacing: f32,
-    pub tabular: bool,
     pub color: Color,
     pub alpha: u8,
     pub text: String,
@@ -104,13 +103,9 @@ impl TextCmd {
 
     /// Each glyph and the x of its origin (1/16 px), on the pen the layout measured with.
     pub fn glyphs(&self, mut each: impl FnMut(char, Fx)) {
-        face(self.weight).place(
-            &self.text,
-            self.size as f32,
-            self.letter_spacing,
-            self.tabular,
-            |c, x| each(c, self.x + round(x) as Fx),
-        );
+        face(self.weight).place(&self.text, self.size as f32, self.letter_spacing, |c, x| {
+            each(c, self.x + round(x) as Fx)
+        });
     }
 }
 
@@ -199,7 +194,6 @@ impl DisplayList {
                     size: to_fx(t.size, SCALE),
                     weight: t.weight,
                     letter_spacing: t.letter_spacing,
-                    tabular: t.tabular,
                     color: t.color,
                     alpha: a,
                     text: t.text.clone(),
@@ -259,6 +253,18 @@ impl DisplayList {
 pub fn compose<'w>(
     frame: &Frame,
     widget: &dyn Fn(&str) -> Option<&'w Widget>,
+    now: Ms,
+    measure: &dyn Measure,
+) -> DisplayList {
+    compose_answered(frame, widget, &|_| None, now, measure)
+}
+
+/// [`compose`], with the answers chosen on this device (by widget id): an answered Choice is
+/// drawn confirmed ([`Answer`]).
+pub fn compose_answered<'w>(
+    frame: &Frame,
+    widget: &dyn Fn(&str) -> Option<&'w Widget>,
+    answer: &dyn Fn(&str) -> Option<Answer>,
     now: Ms,
     measure: &dyn Measure,
 ) -> DisplayList {
@@ -323,6 +329,7 @@ pub fn compose<'w>(
                     corners: p.content_corners(),
                     surface: Some(surface),
                     step: None,
+                    answer: answer(&p.widget),
                 },
                 now,
                 measure,
@@ -419,14 +426,13 @@ impl fmt::Display for Cmd {
             ),
             Cmd::Text(t) => write!(
                 f,
-                "text {},{} lh{} w{} {}@{}{} {}{} {:?}",
+                "text {},{} lh{} w{} {}@{} {}{} {:?}",
                 Px(t.x),
                 Px(t.y),
                 Px(t.line_height),
                 Px(t.w),
                 Px(t.size),
                 t.weight,
-                if t.tabular { " tab" } else { "" },
                 hex(t.color),
                 op(t.alpha),
                 t.text

@@ -1,5 +1,13 @@
 import { compile } from "@openshrimp/hub";
-import { createState, nextDeadline, reduce, sceneOf, toInput, type Scene } from "@openshrimp/os";
+import {
+  createState,
+  nextDeadline,
+  reduce,
+  sceneOf,
+  toInput,
+  type OsState,
+  type Scene,
+} from "@openshrimp/os";
 import {
   applyStep,
   resolveWidget,
@@ -10,6 +18,7 @@ import {
   type Scenario,
 } from "@openshrimp/schema";
 import { renderable } from "./device/renderable.ts";
+import { withAnswer, type Answer } from "./render/answered.ts";
 import type { Draw } from "./render/draw.ts";
 import { layoutWidget } from "./render/layout.ts";
 import { estimateMeasure } from "./render/measure.ts";
@@ -120,9 +129,32 @@ interface Played {
   at: number;
   scene: Scene;
   live: LiveWidgets;
+  /** The answer the device shows on a widget's Choice (`WidgetEntry.answered`). */
+  answers: Record<string, Answer>;
 }
 
-/** `playScenario`, keeping the live widgets of each scene. */
+/**
+ * The specs of exactly the widgets the OS holds: one it still shows after a dismissal (an
+ * answered ask, for its "got it") keeps its spec from `before` (`held` in `sim/playback.ts`).
+ */
+function held(live: LiveWidgets, before: LiveWidgets, state: OsState): LiveWidgets {
+  const ids = new Set(state.widgets.map((w) => w.id));
+  const out: LiveWidgets = {};
+  for (const id of ids) {
+    const spec = live[id] ?? before[id];
+    if (spec) out[id] = spec;
+  }
+  return out;
+}
+
+function answersOf(state: OsState): Record<string, Answer> {
+  const out: Record<string, Answer> = {};
+  for (const w of state.widgets)
+    if (w.answered) out[w.id] = { element: w.answered.element, value: w.answered.value };
+  return out;
+}
+
+/** `playScenario`, keeping the live widgets and answers of each scene. */
 function play(scenario: Scenario): Played[] {
   const hint = scenario.sceneHint;
   let state = createState({
@@ -135,11 +167,14 @@ function play(scenario: Scenario): Played[] {
   for (const step of scenario.timeline) {
     for (let d = nextDeadline(state); d !== null && d < step.at; d = nextDeadline(state)) {
       state = reduce(state, { type: "tick" }, d);
-      out.push({ at: d, scene: sceneOf(state), live });
+      live = held(live, live, state);
+      out.push({ at: d, scene: sceneOf(state), live, answers: answersOf(state) });
     }
+    const before = live;
     live = applyStep(live, step, scenario);
     state = reduce(state, toInput(step, live), step.at);
-    out.push({ at: step.at, scene: sceneOf(state), live });
+    live = held(live, before, state);
+    out.push({ at: step.at, scene: sceneOf(state), live, answers: answersOf(state) });
   }
   return out;
 }
@@ -147,7 +182,7 @@ function play(scenario: Scenario): Played[] {
 function fixture(scenario: Scenario): unknown {
   const start = Date.parse(scenario.start);
   const played = play(scenario);
-  const scenes = played.map(({ at, scene, live }) => {
+  const scenes = played.map(({ at, scene, live, answers }) => {
     const now = start + at;
     const defines: Record<string, unknown> = {};
     const frame = frameOf(scene);
@@ -157,7 +192,9 @@ function fixture(scenario: Scenario): unknown {
       defines[p.widget] = { t: "define", id: p.widget, rev: 0, ...compiled };
       const size = { w: p.rect.w, h: p.rect.h };
       const corners = cornersOf(p.rect);
-      const l = layoutWidget(resolveWidget(renderable(compiled), now), size, {
+      const answer = answers[p.widget];
+      const drawn = withAnswer(renderable(compiled), answer);
+      const l = layoutWidget(resolveWidget(drawn, now), size, {
         measure: estimateMeasure,
         corners,
         surface: p.surface,
@@ -167,6 +204,7 @@ function fixture(scenario: Scenario): unknown {
         size: [r3(size.w), r3(size.h)],
         corners: [corners.tl, corners.tr, corners.br, corners.bl],
         surface: p.surface,
+        chosen: answer?.value ?? null,
         step: l.step,
         arrangement: l.arrangement,
         shown: l.shown.map((s) => `${s.key}:${s.type}:${s.form}`),

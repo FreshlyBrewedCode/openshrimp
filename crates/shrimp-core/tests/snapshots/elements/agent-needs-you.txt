@@ -3,11 +3,11 @@
   shrimp/shrimpEyeAsks: glyph shrimpEyeAsks 30,39 76x76 #FF6A3D
   name@0: text 30,119 w37.86 lh20 16@600 #000000 "docs"
   state@0: text 30,139 w173.3 lh38 36@700 #000000 "Needs you"
-  detail@0: text 30,181 w123.26 lh20 16@500 tab #000000 "Allow Bash · 30s"
+  detail@0: text 30,181 w122.64 lh20 16@500 #000000 "Allow Bash · 30s"
 == half: half Column on orange · Label:show Value:show Detail:show
   name@0: text 30,27.5 w35.49 lh19 15@600 #000000 "docs"
   state@0: text 30,46.5 w154.05 lh34 32@700 #000000 "Needs you"
-  detail@0: text 30,84.5 w115.56 lh19 15@500 tab #000000 "Allow Bash · 30s"
+  detail@0: text 30,84.5 w114.98 lh19 15@500 #000000 "Allow Bash · 30s"
 == third: third Row on orange · Value:show Label:show Shrimp:show
   shrimp/body: glyph shrimp 16,21.34 36x36 #000000
   shrimp/shrimpEyeAsks: glyph shrimpEyeAsks 16,21.34 36x36 #FF6A3D

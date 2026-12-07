@@ -478,6 +478,21 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
         leaving.layout = Some(pa.layout_size());
         leaving.corners = Some(pa.content_corners());
         leaving.open = false;
+        // Leaving in the middle of another move: its ends are this move's (from where it is
+        // drawn now, at its size), never the interrupted move's, so it shrinks on from that
+        // picture.
+        leaving.ends = pa.ends.map(|_| {
+            let end = |rect| PaneEnd {
+                rect,
+                size: pa.layout_size(),
+                corners: pa.content_corners(),
+            };
+            Ends {
+                from: end(pa.rect),
+                to: end(entry_rect(pa, a, b)),
+                k,
+            }
+        });
         // Keep stack order: after the pane it followed in `a`.
         let at = if i > 0 {
             panes
@@ -701,5 +716,36 @@ mod tests {
         let bg = p.background();
         assert_ne!(bg, Surface::Grey.colors().background);
         assert_ne!(bg, Surface::Orange.colors().background);
+    }
+
+    #[test]
+    fn a_pane_leaving_mid_move_gets_this_moves_ends() {
+        let focus = |w: &str| {
+            frame_of(&scene(
+                Layout::Focus,
+                vec![pane(w, Step::Full, 240.0, Surface::Black)],
+            ))
+        };
+        let split = frame_of(&scene(
+            Layout::Stack,
+            vec![
+                pane("pasta", Step::Half, 119.0, Surface::Black),
+                pane("ask", Step::Half, 119.0, Surface::Orange),
+            ],
+        ));
+        let ms = motion::MOVE_MS;
+        // focus → split, interrupted at 70 % by a scene without "pasta" (it leaves mid-move).
+        let mid = interpolate(&focus("pasta"), &split, 0.7, ms);
+        let pasta = |f: &Frame| f.panes.iter().find(|p| p.widget == "pasta").cloned();
+        let pasta_mid = pasta(&mid).unwrap();
+        assert!((pasta_mid.ends.unwrap().k - ease(0.7)).abs() < 1e-6);
+        let leaving = pasta(&interpolate(&mid, &focus("ask"), 0.0, ms)).unwrap();
+        let ends = leaving.ends.expect("ends of this move");
+        assert_eq!(ends.k, 0.0);
+        assert_eq!(ends.from.rect, pasta_mid.rect);
+        assert_eq!(ends.from.size, pasta_mid.layout_size());
+        // A pane that leaves from rest has no ends (it is laid out at its own size).
+        let rest = pasta(&interpolate(&split, &focus("ask"), 0.3, ms)).unwrap();
+        assert!(rest.ends.is_none());
     }
 }

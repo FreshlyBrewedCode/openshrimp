@@ -125,19 +125,19 @@ it.
 
 ### Tools
 
-| Tool                                                     | Does                                                                                                                                                        |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tools.store.get(path?)`                                 | the value at a JSON Pointer (`"/items/0/text"`; `""` or none: the whole store), or `undefined`                                                              |
-| `tools.store.set(path, value)`                           | set it; objects on the way are created; `"/items/-"` appends to an array. Over 64 KiB is refused                                                            |
-| `tools.store.patch(path, value)`                         | JSON merge patch at the path: objects merge, `null` deletes a key                                                                                           |
-| `tools.screen.show(template, { key?, state? })`          | create or replace the widget for this template and key (default key `"main"`); returns `{ id }`                                                             |
-| `tools.screen.dismiss(key, template?)`                   | take the app's widgets with this key (of one template, or all) off the screen                                                                               |
-| `tools.schedule.at(when, fn, params?, { id?, repeat? })` | run `fn` at `when`: epoch ms, ISO 8601, `"+30m"`, `"19:00"`; with `repeat: "daily" \| "weekdays"` every day. Returns the id                                 |
-| `tools.schedule.once(when, fn, params?, { id? })`        | the same, never repeating (reads well for a snooze)                                                                                                         |
-| `tools.schedule.every(interval, fn, params?, { id? })`   | every `"5m"`, `"2h"` or N seconds (at least 10 s)                                                                                                           |
-| `tools.schedule.cancel(id)`                              | remove one; true when it existed                                                                                                                            |
-| `tools.schedule.get(id)` / `tools.schedule.list()`       | one of the app's schedules / all of them, soonest first: `{ id, fn, next, at?, repeat?, every?, params? }` (`next` in epoch ms; this run's own calls count) |
-| `tools.call(fn, params?)`                                | run another function of the app in the same run (same store copy, same all-or-nothing); returns its result. At most 3 deep, 20 per run                      |
+| Tool                                                     | Does                                                                                                                                                                                                                |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tools.store.get(path?)`                                 | the value at a JSON Pointer (`"/items/0/text"`; `""` or none: the whole store), or `undefined`                                                                                                                      |
+| `tools.store.set(path, value)`                           | set it; objects on the way are created; `"/items/-"` appends to an array. Over 64 KiB is refused                                                                                                                    |
+| `tools.store.patch(path, value)`                         | JSON merge patch at the path: objects merge, `null` deletes a key                                                                                                                                                   |
+| `tools.screen.show(template, { key?, state? })`          | create or replace the widget for this template and key (default key `"main"`); returns `{ id }`                                                                                                                     |
+| `tools.screen.dismiss(key, template?)`                   | take the app's widgets with this key (of one template, or all) off the screen                                                                                                                                       |
+| `tools.schedule.at(when, fn, params?, { id?, repeat? })` | run `fn` at `when`: epoch ms, ISO 8601, `"+30m"`, `"19:00"`; with `repeat: "daily" \| "weekdays"` every day. Returns the id                                                                                         |
+| `tools.schedule.once(when, fn, params?, { id? })`        | the same, never repeating (reads well for a snooze)                                                                                                                                                                 |
+| `tools.schedule.every(interval, fn, params?, { id? })`   | every `"5m"`, `"2h"` or N seconds (at least 10 s)                                                                                                                                                                   |
+| `tools.schedule.cancel(id)`                              | remove one; true when it existed                                                                                                                                                                                    |
+| `tools.schedule.get(id)` / `tools.schedule.list()`       | one of the app's schedules / all of them, soonest first: `{ id, fn, next, at?, repeat?, every?, params? }` (`next` in epoch ms; this run's own calls count)                                                         |
+| `tools.call(fn, params?)`                                | run another function of the app in the same run (same store copy, same all-or-nothing); returns its result. At most 3 deep, 20 per run, one at a time, 50 ms CPU for all of them; await it before writing the store |
 
 The schedule forms and rules (time zone, DST, firing after a restart) are the hub's scheduler's:
 [hub.md, Schedules](hub.md#schedules). Give a schedule an `id` (an item's id) to cancel or
@@ -176,7 +176,7 @@ Per run (`sandbox.ts`, `DEFAULT_LIMITS`), each enforced and tested:
 | stuck           | —       | awaited something that can never finish                                   |
 
 Elsewhere: the store 64 KiB, a manifest version 256 KiB, 8 widgets, 500 schedules per app, 4 KiB
-of params per schedule, `tools.call` 3 deep and 20 per run, 40 functions and actions, 16,000
+of params per schedule, `tools.call` 3 deep and 20 per run (one at a time, sharing one 50 ms CPU budget), 40 functions and actions, 16,000
 characters of code per function, 12 templates, 20 triggers, 10 loads.
 
 A tool call the function did not `await` still finishes before the run ends; if it fails, the run

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ANSWERED_MS } from "@openshrimp/os";
 import { openData, type Data } from "../data.ts";
 import { Hub } from "../hub.ts";
 import { FakeDevice, hello, ManualClock } from "../test-kit.ts";
@@ -114,6 +115,8 @@ describe("the reminders test app, end to end, no model", () => {
     // Done on the device: the store changes, the check shows, the card goes.
     choose(w.device, "reminders.due.r1", "done");
     await w.settle();
+    // The answered card stays a moment for its "got it" beat, then goes.
+    await w.advance(ANSWERED_MS);
     expect(w.apps.get("reminders")?.store.items).toEqual([
       {
         id: "r1",
@@ -150,6 +153,7 @@ describe("the reminders test app, end to end, no model", () => {
     expect(w.hub.ids()).toEqual(["reminders.due.r2"]);
     choose(w.device, "reminders.due.r2", "later");
     await w.settle();
+    await w.advance(ANSWERED_MS);
     expect(w.hub.ids()).toEqual([]);
     await w.advance(30 * MIN);
     expect(w.hub.ids()).toEqual(["reminders.due.r2"]);
@@ -204,6 +208,51 @@ describe("the reminders test app, end to end, no model", () => {
     expect(w.hub.ids().sort()).toEqual(["reminders.due.r1", "reminders.due.r2"]);
     expect(w.device.of("define").length).toBe(before);
     expect(drawn(w.device, "reminders.due.r1")?.text).toMatchObject({ text: "Trash!" });
+    await w.stop();
+  });
+
+  test("an answered card shown again during its got-it beat stays (Later and Done)", async () => {
+    const w = world();
+    await w.apps.keep(remindersApp());
+    await w.apps.call("reminders", "add", { text: "Trash", at: "19:00" });
+    await w.advance(60 * MIN);
+    const showing = () =>
+      w.apps
+        .get("reminders")!
+        .showing.map((x) => x.id)
+        .sort();
+    // The same reminder fires again at once, while its answered card is still held.
+    const again = () =>
+      w.data.schedules.add({
+        owner: "app:reminders",
+        id: "again",
+        target: "fire",
+        params: { id: "r1" },
+        at: "+0s",
+      });
+
+    for (const answer of ["later", "done"]) {
+      choose(w.device, "reminders.due.r1", answer);
+      await w.settle();
+      expect(w.hub.ids()).toContain("reminders.due.r1"); // held for its "got it"
+      expect(showing()).not.toContain("reminders.due.r1");
+      again();
+      await w.settle();
+      // Past the beat (and a while longer): the card shown again stays, and the app still has it.
+      await w.advance(ANSWERED_MS);
+      await w.advance(MIN);
+      expect(w.hub.ids()).toContain("reminders.due.r1");
+      expect(showing()).toContain("reminders.due.r1");
+      expect(drawn(w.device, "reminders.due.r1")?.text).toMatchObject({ text: "Trash" });
+    }
+    expect(w.hub.ids().sort()).toEqual(["reminders.done.r1", "reminders.due.r1"]);
+
+    // And it still answers.
+    choose(w.device, "reminders.due.r1", "done");
+    await w.settle();
+    await w.advance(ANSWERED_MS);
+    expect(w.hub.ids()).toEqual(["reminders.done.r1"]);
+    expect(w.apps.get("reminders")!.store.items).toMatchObject([{ id: "r1", done: 2 }]);
     await w.stop();
   });
 

@@ -11,6 +11,7 @@ import { DocStore, VersionedStore } from "./store.ts";
  *     schedules.json          every schedule entry (schedule.ts)
  *     apps/<id>/<n>.json      app manifests, one file per version, the newest 10 kept
  *     stores/<id>.json        each app's store: one JSON document, ≤ 64 KiB
+ *     runtime/<id>.json       what the runtime keeps per app: paused, the widgets it shows
  *
  * Opening reads nothing but `schedules.json` and creates nothing; directories appear on the
  * first write. Live widgets are not here: they stay in memory (see docs/agents/hub.md).
@@ -22,6 +23,8 @@ export const MAX_STORE_BYTES = 64 * 1024;
 export const MAX_MANIFEST_BYTES = 256 * 1024;
 /** All schedule entries together. */
 export const MAX_SCHEDULES_BYTES = 1024 * 1024;
+/** The runtime's record of one app (paused, the widgets it shows). */
+export const MAX_RUNTIME_BYTES = 64 * 1024;
 /** Manifest versions kept per app. */
 export const MANIFEST_VERSIONS_KEPT = 10;
 
@@ -31,6 +34,8 @@ export interface Data {
   apps: VersionedStore;
   /** App stores, by app id. */
   stores: DocStore;
+  /** The apps runtime's own record per app, by app id (apps/runtime.ts). */
+  runtime: DocStore;
   schedules: Scheduler;
 }
 
@@ -44,6 +49,7 @@ export function openData(dir: string, opts: { clock: Clock; log?: Log; timeZone?
       log,
     }),
     stores: new DocStore(join(dir, "stores"), { maxBytes: MAX_STORE_BYTES, log }),
+    runtime: new DocStore(join(dir, "runtime"), { maxBytes: MAX_RUNTIME_BYTES, log }),
     schedules: new Scheduler({
       docs: new DocStore(dir, { maxBytes: MAX_SCHEDULES_BYTES, log }),
       clock: opts.clock,

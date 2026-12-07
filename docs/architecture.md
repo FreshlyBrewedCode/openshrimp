@@ -201,6 +201,17 @@ holds many items (every reminder is an entry in the Reminders app, the first bui
 app's widgets join the screen under the scene policy; an app's arrangement applies only while it
 is opened. The concept comes from [research/generative-apps-design.md](research/generative-apps-design.md).
 
+As built (#39): the manifest format and its static checks live in `packages/schema` (Apache-2.0,
+so others can write tools for apps); the runtime in `packages/hub/src/apps/`. Functions are plain
+JavaScript function bodies run in QuickJS-NG compiled to WebAssembly (`quickjs-wasi`), a fresh
+instance per run, with limits on wall time, CPU, memory, stack, tool calls and sizes; runs take
+turns on the hub's event loop one slice at a time, so a busy app cannot stall the hub. A run is
+all or nothing: the store is written once and its screen and schedule calls are applied only
+when it succeeds. Widgets from a template get the id `<app>.<template>.<key>`; the runtime
+remembers which ones an app shows and puts them back after a restart. Saving validates the
+templates, the wiring and test-runs every function on a draft. Guide:
+[agents/apps.md](agents/apps.md).
+
 ## Integrations and plugins
 
 [ADR 0008](adr/0008-integrations-plugins-and-secrets.md). The hub is an **MCP client** of the
@@ -233,10 +244,11 @@ agents domain is the first built-in one.
   proxy on the same machine such as `tailscale serve`. Off by default, the hub still binds
   127.0.0.1, and it logs a warning at start: until pairing exists, anyone who can reach that name
   can see the screen and answer asks. Safe by default, open on purpose (principles 5 and 8).
-- Generated code (app functions) runs only on the hub, sandboxed, limited to the tools it
-  declared, after the user approved those grants. Integration credentials are encrypted at rest;
+- Generated code (app functions) runs only on the hub, sandboxed (QuickJS-NG in WebAssembly, a
+  fresh instance per run: no network, file system or host globals, limits per run), limited to
+  the tools it uses (its grants, derived from the code), after the user approved those grants. Integration credentials are encrypted at rest;
   grants per client and per app are the real fence.
-- Widgets have owners (`token:<name>`, `agents`, later `app:<id>`; hub state, never sent to a
+- Widgets have owners (`token:<name>`, `agents`, `app:<id>`; hub state, never sent to a
   device): `update` and `dismiss` work for the owner and for the compose grant. The assistant
   reads the screen with the `list` tool; a watched agent cannot.
 - Agent approvals surface as orange "asks" on the device; the harness keeps its own permissions.

@@ -182,6 +182,7 @@ async function main(argv: string[]): Promise<number> {
     console.log(`  MCP     ${serving.url}/mcp  (bearer token)`);
     console.log(`  agents  ${serving.url}/api/agents/<id>  (bearer token)`);
     console.log(`  data    ${data}`);
+    console.log(`  apps    ${serving.apps?.list().length ?? 0} kept`);
     console.log(
       `  tokens  ${tokens.file}${tokens.list().length ? "" : "  (none yet: openshrimp token create)"}`,
     );

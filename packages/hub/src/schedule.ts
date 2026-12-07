@@ -183,6 +183,11 @@ export class Scheduler {
     return entry;
   }
 
+  /** Check an entry without storing it: the normalized entry, or a readable error (thrown). */
+  check(input: ScheduleInput): ScheduleEntry {
+    return this.normalize(input, this.clock.now());
+  }
+
   /** Remove one entry. */
   cancel(owner: Owner, id: string): boolean {
     const key = keyOf(owner, id);

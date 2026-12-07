@@ -12,6 +12,7 @@ on this machine, which ports are free and what must not be touched.
 | [Dev shell and the gate](dev-shell.md)                             | written                                    |
 | [Design lab: run, screenshots, add an element](lab.md)             | written (the simulator part comes with it) |
 | [Run the hub](hub.md)                                              | written                                    |
+| [Apps: manifest, tools, limits, validation, debugging](apps.md)    | written (#39)                              |
 | [Claude Code on the desk (plugin, connect)](claude-code.md)        | written (#8)                               |
 | [Build and flash firmware, back up and restore stock](firmware.md) | written (C6 spike, #9)                     |
 

@@ -88,7 +88,7 @@ export type Outcome =
  *
  *   token:<name>  an MCP client, by its token's name (`token:claude-code`)
  *   agents        the agents API (every agent widget, whichever token reported it)
- *   app:<id>      an app on the hub (ADR 0007; later)
+ *   app:<id>      an app on the hub (ADR 0007; the apps runtime, apps/runtime.ts)
  *   hub           the hub itself (the default for code that names no owner)
  *
  * Owners are hub state: they are never sent to devices.
@@ -108,6 +108,18 @@ export const tokenOwner = (name: string): Owner => `token:${name}`;
 export function mayChange(owner: Owner, by: Actor): boolean {
   return by.compose || by.owner === owner;
 }
+
+/**
+ * Something that happened to a widget, for whoever owns it (the apps runtime): a device event
+ * on it, or the widget leaving the screen (dismissed by anyone, or let go by the OS). A device
+ * `dismiss` is followed by `gone`.
+ */
+export type WidgetEvent = { id: string; owner: Owner } & (
+  | { kind: "choose"; element: string; value: string; label: string }
+  | { kind: "toggle"; element: string; value: boolean }
+  | { kind: "dismiss" }
+  | { kind: "gone" }
+);
 
 /** What the `list` tool reads: the live widgets and the current scene. */
 export interface Snapshot {
@@ -167,6 +179,7 @@ export class Hub {
   private readonly devices = new Set<Session>();
   private readonly waiters = new Map<string, Set<(o: Outcome) => void>>();
   private readonly seen = new Map<string, number[]>();
+  private readonly listeners = new Set<(e: WidgetEvent) => void>();
   private os: OsState = createState({ profile: "square-240" });
   private cancelTick: (() => void) | null = null;
 
@@ -177,6 +190,22 @@ export class Hub {
   }
 
   // ---------- widgets ----------
+
+  /** Hear about device events on widgets and widgets leaving the screen. Returns an unsubscribe. */
+  onWidgetEvent(fn: (e: WidgetEvent) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private emit(e: WidgetEvent) {
+    for (const fn of [...this.listeners]) {
+      try {
+        fn(e);
+      } catch (err) {
+        this.log(`widget event ${e.kind} on ${e.id}: ${(err as Error).message}`);
+      }
+    }
+  }
 
   /** Ids of the live widgets, in stack order. */
   ids(): string[] {
@@ -465,6 +494,7 @@ export class Hub {
     for (const finish of [...(this.waiters.get(id) ?? [])]) finish({ kind: "dismissed" });
     this.waiters.delete(id);
     for (const d of this.devices) if (d.sent.delete(id)) this.send(d, { t: "forget", id });
+    this.emit({ kind: "gone", id, owner: w.owner });
   }
 
   // ---------- devices ----------
@@ -587,6 +617,7 @@ export class Hub {
     if (e.kind === "dismiss") {
       if (rootProps(w.spec).status !== "notice")
         return this.error(d, "invalid", "only a notice can be dismissed on the device");
+      this.emit({ kind: "dismiss", id: w.id, owner: w.owner });
       return this.input({ type: "dismiss", widget: w.id });
     }
     const el = w.spec.elements[e.element];
@@ -606,6 +637,14 @@ export class Hub {
       });
       for (const finish of [...(this.waiters.get(w.id) ?? [])])
         finish({ kind: "chosen", value: option.value, label: option.label });
+      this.emit({
+        kind: "choose",
+        id: w.id,
+        owner: w.owner,
+        element: e.element,
+        value: option.value,
+        label: option.label,
+      });
       return;
     }
     // toggle: the device already shows the new state; the hub takes it over (confirms it).
@@ -627,6 +666,7 @@ export class Hub {
       event: "toggle",
       value: e.value,
     });
+    this.emit({ kind: "toggle", id: w.id, owner: w.owner, element: e.element, value: e.value });
   }
 
   /** Stop timers, close devices, end waits. */

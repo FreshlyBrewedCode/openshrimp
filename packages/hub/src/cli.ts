@@ -42,9 +42,49 @@ Options:
   -h, --help          This help
 `;
 
+const STRING_OPTIONS = new Set(["port", "config-dir", "name", "allow-host", "lan"]);
+const BOOLEAN_OPTIONS = new Set(["no-mcp", "no-plugin", "lan-allow-unsigned", "help"]);
+const LITERAL = "\u0000literal:";
+
+/**
+ * `device add <name> <key>`: a base64url key can start with `-`, which parseArgs reads as an
+ * option. In the device commands, a dash argument that is not one of our options is a positional.
+ */
+function protectDashPositionals(argv: string[]): {
+  args: string[];
+  restore: (s: string) => string;
+} {
+  const literals: string[] = [];
+  if (argv[0] !== "device") return { args: argv, restore: (s) => s };
+  const args: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--") {
+      args.push(...argv.slice(i));
+      break;
+    }
+    const m = /^--([^=]+)(=.*)?$/.exec(a);
+    const known = m
+      ? STRING_OPTIONS.has(m[1]!) || BOOLEAN_OPTIONS.has(m[1]!)
+      : a === "-h" || !a.startsWith("-") || a === "-";
+    if (!known) {
+      args.push(LITERAL + literals.length);
+      literals.push(a);
+      continue;
+    }
+    args.push(a);
+    if (m && !m[2] && STRING_OPTIONS.has(m[1]!) && i + 1 < argv.length) args.push(argv[++i]!);
+  }
+  return {
+    args,
+    restore: (s) => (s.startsWith(LITERAL) ? literals[Number(s.slice(LITERAL.length))]! : s),
+  };
+}
+
 async function main(argv: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args: argv,
+  const guarded = protectDashPositionals(argv);
+  const { values, positionals: parsed } = parseArgs({
+    args: guarded.args,
     allowPositionals: true,
     options: {
       port: { type: "string" },
@@ -58,6 +98,7 @@ async function main(argv: string[]): Promise<number> {
       help: { type: "boolean", short: "h", default: false },
     },
   });
+  const positionals = parsed.map(guarded.restore);
   const [command, action, arg] = positionals;
   if (values.help || !command) {
     console.log(HELP);

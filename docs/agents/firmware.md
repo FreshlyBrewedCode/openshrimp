@@ -2,8 +2,8 @@
 
 ShrimpOS on the Waveshare ESP32-C6-Touch-AMOLED-2.16 lives in `crates/shrimp-firmware`: Rust std
 on ESP-IDF (`esp-idf-svc`), with the Rust core (`crates/shrimp-core`) for layout, display lists
-and pixels. It joins Wi-Fi, connects to the hub's LAN listener and draws the hub's scenes. The
-serial port and other machine facts are in `LOCAL.md` (main checkout); `$PORT` below means that
+and pixels. It joins Wi-Fi, connects to the hub's LAN listener, draws the hub's scenes and moves between
+them, and sends the three buttons back. The serial port and other machine facts are in `LOCAL.md` (main checkout); `$PORT` below means that
 port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 
 ## Rules first
@@ -28,16 +28,19 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 
 ## What it does
 
-| Module                | What                                                                                                                   |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`             | The loop: network events in over one channel, at most one redraw per batch, a redraw a second for a ticking time value |
-| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2, 4 s)       |
-| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene, the hub's clock (`welcome.now`)                   |
-| `keys.rs`             | The device key (Ed25519 seed in NVS) and the hub it is bound to                                                        |
-| `console.rs`          | Serial commands from the USB port: `forget-hub`, `key`                                                                 |
-| `screens.rs`          | The device's own screens, made of the same widgets: boot, "no hub", "not paired", "sign-in failed", "other hub"        |
-| `screen.rs`           | Draws a display list in column strips, right to left; skips strips whose commands did not change                       |
-| `panel.rs`, `pmic.rs` | The CO5300 over QSPI, the AXP2101's rails and the panel's power-cycle reset                                            |
+| Module                | What                                                                                                                                     |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`             | The loop: network, button and serial events over one channel; at rest a redraw per batch and per tick, a move's frames on their schedule |
+| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout)       |
+| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device                                     |
+| `buttons.rs`          | BOOT, PWR, KEY polled and debounced: short and long presses                                                                              |
+| `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                  |
+| `motion.rs`           | A move between two frames: `interpolate` on an absolute frame schedule, and its numbers                                                  |
+| `keys.rs`             | The device key (Ed25519 seed in NVS) and the hub it is bound to                                                                          |
+| `console.rs`          | Serial commands from the USB port: `forget-hub`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`                                  |
+| `screens.rs`          | The device's own screens, made of the same widgets: boot, "no hub", "not paired", "sign-in failed", "other hub", the "No hub" strip      |
+| `screen.rs`           | Draws a display list in column strips, right to left; skips strips (and rows) whose commands did not change                              |
+| `panel.rs`, `pmic.rs` | The CO5300 over QSPI, the AXP2101's rails and the panel's power-cycle reset                                                              |
 
 **The connection** (protocol version 2, `packages/protocol/README.md`, "Sign-in"): the hub
 sends `challenge` when the socket opens; the board signs it and answers `hello` (profile
@@ -60,8 +63,12 @@ sends a WebSocket ping as soon as the socket opens; the hub's pong releases the 
   (`v0.1.0`) and the commit, "starting". It stays until Wi-Fi is up (at least 1.5 s).
 - **No hub:** black, the shrimp asleep, "ShrimpOS", "No hub" and why in the detail line:
   "joining Wi-Fi", "hub not answering", "refused: <code>" (a fatal `error`), or "Not set up / no
-  Wi-Fi in this build". The hub's last picture stays for 3 s after a drop, so a quick hub restart
-  does not flash it.
+  Wi-Fi in this build". Shown until the hub's first scene.
+- **The hub away** (the link dropped after the hub was there): the hub's last scene stays, its
+  time values keep ticking, and after 3 s (so a quick hub restart does not flash it) a strip
+  rises over the bottom edge: "hub away" (or "joining Wi-Fi") … "No hub", black, or calm 2 over
+  a black pane. It sinks again when the hub is back. Buttons still work: presses wait for the
+  link (below).
 - **The sign-in's screens**, black like "no hub", shown at once (no grace) and kept while the
   hub keeps answering the same way:
   - **Not paired** (the hub's `not-paired`): the shrimp asks (orange), "key 21fe-31df-a154"
@@ -70,8 +77,8 @@ sends a WebSocket ping as soon as the socket opens; the hub's pong releases the 
     "Sign-in failed", "hub refused the key".
   - **Other hub** (the board's own refusal, below): "ShrimpOS", "Other hub", "hold KEY at
     boot".
-- **The hub's scene** at rest (no motion yet, #35), redrawn when a message changes something on
-  screen, and once a second while a time value ticks.
+- **The hub's scene**, redrawn when a message changes something on screen and when a time value
+  on it ticks; a new scene moves there (Motion, below).
 
 ## Keys and pairing by hand
 
@@ -116,22 +123,49 @@ ADR 0009, step 1. The hub side (`openshrimp device add/list/remove`, `--lan`) is
   another hub.
 - **Forget the hub** (to pair the board with another hub, or a hub with a new config dir), the
   key stays:
-  - hold **KEY** (the middle button, GPIO 10) while the board boots, for 3 s (the boot screen
-    stays meanwhile), or
+  - hold **KEY** (the right one of the three buttons, GPIO 10) while the board boots, for 3 s
+    (the boot screen stays meanwhile), or
   - the serial command `forget-hub`: `./with-env.sh ./flash.sh --send forget-hub $PORT 10`.
 
   The next hub that lets the board in becomes its hub.
 
 **Serial commands:** `console.rs` reads lines from the USB serial port (the USB-Serial-JTAG
-driver, next to ESP-IDF's console, which still writes the log): `forget-hub`, and `key` (prints
-the `KEY|` line again). `flash.sh --send <command> $PORT [seconds]` sends one with `serial.py`
-(Python stdlib, no reset: it opens the port without touching DTR/RTS, unlike `espflash monitor`)
-and logs the answer, redacted, like the monitor.
+driver, next to ESP-IDF's console, which still writes the log). They stay in release builds:
+they are harmless, and agents and the playtest use them.
+
+| Command                 | Does                                                                                                  |
+| ----------------------- | ----------------------------------------------------------------------------------------------------- |
+| `forget-hub`            | forget the hub the board is bound to (the key stays)                                                  |
+| `key`                   | print the `KEY\|` line again                                                                          |
+| `press <button> [long]` | a press of `top`, `middle`, `bottom` (or `boot`, `pwr`, `key`), exactly as if the button were pressed |
+| `wifi-drop <seconds>`   | disconnect the station for 1 to 600 s, then let it rejoin: link loss without touching the network     |
+| `status`                | one `NUM\|status\|…` line: link, screen, clock source, events waiting, answers, ticks, heap           |
+| `tune key=value …`      | drawing switches for measuring moves: `nearest`, `fill`, `paced` (0/1), `fps`, `slow_fps`, `strip`    |
+| `bench`                 | render what is on screen again (not to the panel), timed by kind of command, plus synthetic fills     |
+
+`flash.sh --send <command> $PORT [seconds]` sends one with `serial.py` (Python stdlib, no reset:
+it opens the port without touching DTR/RTS, unlike `espflash monitor`) and logs the answer,
+redacted, like the monitor:
+
+```sh
+./with-env.sh ./flash.sh --send "press bottom" $PORT 5
+./with-env.sh ./flash.sh --send "press middle long" $PORT 5
+./with-env.sh ./flash.sh --send "wifi-drop 20" $PORT 40     # the strip after 3 s, back in ~25 s
+```
+
+For a longer test keep one reader on the port and feed it commands (one agent at a time on the
+port): a small stdlib script that opens it like `serial.py`, appends everything to a file and
+writes the lines of a FIFO to the port. Never paste its raw output anywhere: redact it the way
+`flash.sh` does (MAC, IPv4, SSID, key) first.
 
 **Drawing:** 48-pixel column strips, right to left (the panel scans along x from right to left,
 spike #22), two strip buffers of 46 KB in internal RAM, one rendering while the other is on the
-wire. A strip whose display-list commands (grown by 2 px) are the same as last time is skipped.
-Strips are not paced to the scan: nothing moves yet.
+wire. A strip whose display-list commands (grown by 2 px) are the same as last time is skipped;
+where they changed in place (a clip that moved included), only the rows they reach are drawn.
+The screen's black fill is left out (the rasterizer clears to black). While moving, strip `i`
+(from the right) is not put on the wire before `i × 48 × 34.7 µs` after the frame's start, so
+the write never runs ahead of the panel's scan; a full-scene frame is render-bound and slower
+than the scan anyway.
 
 **Flash:** the image is about 4 MB, most of it the core's baked glyph bitmaps; `partitions.csv`
 gives the app 8 MB of the 16 MB.
@@ -139,7 +173,112 @@ gives the app 8 MB of the 16 MB.
 **See what the board should show** without the board: record what the hub sends on its loopback
 `/device` (one JSON message per line) and draw it with the same core,
 `cargo run --release -p shrimp-render --bin messages -- <recording> <out.png>` (from the repo
-root, stable shell).
+root, stable shell). `--answer <widget>:<element>:<option>` draws a Choice answered on the board
+(its "got it"); the "No hub" strip is a peek with the `~link` widget of `screens.rs`.
+
+## Buttons
+
+`buttons.rs` polls the three buttons on the top edge every 5 ms and debounces over 20 ms. Seen
+from the front (USB-C at the bottom), left to right, from Waveshare's photos: **BOOT, PWR,
+KEY**. They are the simulator's three buttons in the same order: **top, middle, bottom**. A press
+held for 500 ms (the lab's `LONG_PRESS_MS`) fires as long while still held; a shorter one fires
+as short on the release. Every edge is logged (`button: key down`), so the order can be checked
+in the log; if a photo was wrong, swap the pins in `buttons.rs`. PWR is the PMIC's power key: a
+very long press (seconds) powers the board off, which the PMIC does on its own.
+
+What a press does, in this order (the design README's Buttons section):
+
+1. **A Choice on screen:** while exactly one unanswered Choice shows its buttons (the core's
+   `input::button_choice`: a widget whose pane is large enough for them, a full pane or the open
+   pane of a small accordion), **top** chooses its first option and **bottom** its second (the
+   left and the right one). The board shows the "got it" at once (the core's
+   `compose_answered`: the chosen button filled with a check, the other dimmed; 30 to 40 ms from
+   the press to the last strip), takes no second answer, and sends `choose`. The hub answers the
+   `ask` (or runs the app's function) and takes the widget away after its 1 s "got it".
+2. **Everything else** (middle, long presses, top and bottom without a Choice) goes to the hub
+   as `{"t":"event","kind":"button","button":…,"press":"short"|"long","n":…}`; the hub's OS
+   applies the mapping (open the pane above or below, focus, back, dismiss a notice with a long
+   middle) and sends the new scene. The simulator in Hub mode does nothing locally either, so the
+   board feels the same: a press to the moved scene is one LAN round trip plus the move.
+   A notice is dismissed by the hub on the long middle press; the board sends no `dismiss`.
+3. **No hub on screen** (boot, "no hub", a refusal): presses are only logged.
+
+**Events are numbered** (from a random start per boot) and kept until the hub's `ack`
+(`shrimp_core::input::Outbox`, the lab's `device/state.ts` rules). A press made while the link
+is down waits; after the next `welcome` every event still fresh is sent once more, at most twice
+in all. A button press is fresh for 10 s (the lab's `RESEND_WITHIN_MS`: a press a minute ago is
+not news, `input: a … press older than 10 s was not sent`), an answer for 120 s; an answer that
+never reached the hub is dropped and the Choice can be answered again. The hub ignores numbers it
+has seen.
+
+**Hold KEY at boot for 3 s** still forgets the hub (above); the button driver starts after it
+and ignores a button that is already held.
+
+## Clock and time values
+
+`$countdown`, `$elapsed` and `$progress` count on the device clock (`clock.rs`), an offset from
+the monotonic timer, so it never jumps by itself and keeps running while the link is down:
+
+- `welcome.now` sets it first (and is the fallback);
+- SNTP (`pool.ntp.org`, ESP-IDF's lwIP client) starts once Wi-Fi is up; when it answers (about
+  2 s later) it takes over, and a later `welcome` only logs how far the hub's clock is off
+  (`NUM|clock|hub_minus_sntp_ms=…`, 13 ms here).
+
+A time value redraws when its text changes (`Widget::next_change`: the next second), a
+`$progress` bar about once per device pixel of a full-width bar (every 100 ms to 1 s). The core
+sizes a time once for its widest form, so a tick redraws only the rows of its line (11 to 20 ms).
+
+## Motion
+
+Between two scenes the board draws `interpolate(from, to, t)` from the core with the motion
+tokens (960 ms, 1080 ms for an accordion, the easing curve; surfaces cross-fade, sizes snap,
+content fades: the full content morph is not in the core yet). `motion.rs`:
+
+- **An absolute schedule:** frame `k` belongs to `start + k × 33.3 ms` and shows the move at
+  that moment; a frame that runs over skips to the next free slot (counted in `late`). Once two
+  frames in a row do not fit, the rest of the move runs at **20 fps**, still on an absolute
+  schedule (spike #22: 20 and 30 fps were hard to tell apart).
+- **A new scene mid-move** starts from what is on screen: the frame drawn last is the next
+  move's start.
+- **Between the device's own screens** (boot, "no hub") it cuts; between pictures of the hub (the
+  "No hub" strip included) it moves.
+- **Nearest-neighbour while moving** for scaled glyphs, bilinear at rest. Text is at baked sizes
+  during a move today (no morph), so this matters only for the shrimp and the marks.
+- **A widget the hub forgets** stays drawable until the move that takes it off screen ends.
+- **Layouts are kept** from frame to frame (`display::LayoutCache`): a move only shifts, resizes
+  and fades panes, each laid out at one of its end sizes.
+
+**Numbers** (on the board, the link up, ESP32-C6 at 160 MHz; frame intervals and busy time per
+frame in ms; four rounds of the cycle below each):
+
+| Move                                    | fps  | interval p50 / p95 / max | busy p50 / p95 / max | late (skipped slots) |
+| --------------------------------------- | ---- | ------------------------ | -------------------- | -------------------- |
+| a peek rises (a done agent over focus)  | 30.7 | 33 / 34 / 48             | 17 / 21 / 46         | 0 %                  |
+| a two-pane split settles (peek → split) | 20.7 | 49 / 51 / 55             | 38 / 46 / 53         | 0 %                  |
+| an accordion opens (split → 3)          | 20.8 | 49 / 50 / 55             | 40 / 46 / 54         | 0 %                  |
+
+The first frame of a move carries the message's whole redraw (45 to 53 ms). Render dominates: a
+full-screen frame is 29 to 31 ms of rasterizing plus 2 to 2.5 ms of composing. How it got there,
+each step measured (`tune` switches, then core changes; the issue has the whole table): the black
+screen fill left out (split 13.3 → 18.4 fps: a fill under the screen's rounded clip cost 15 ms),
+nearest-neighbour (no change), 20 fps fallback, 80-column strips (no change, 61 KB more RAM),
+opaque runs as 32-bit stores (`[u16]::fill` is 31.6 ns a pixel on the C6, unrolled 32-bit stores
+4.9), the screen corner's square roots from a table, the layout cache (compose 7 to 9 → 2 ms).
+Still costly: 50 % alpha fills (220 ns a pixel: cross-fades), text (12 ms a full screen) and the
+shrimp glyph (7 to 10 ms).
+
+**Measure it yourself:** `tune fps=30 slow_fps=30 nearest=0 fill=1` and so on, feed the hub
+scenes, and read the `NUM|move|…` lines: per move the frame intervals (`iv`) and busy times
+(`busy`), the averages of compose and render, `late` and whether it `slowed`.
+
+## A soak
+
+Before handing a change on: an hour on the board with a test hub, a feeder and the serial reader
+from above. The one for #35 (a Python script against the agents API, MCP and the FIFO): an
+agent changes every 3 to 5 s (working, needs you, done, gone), a button press every 15 to 25 s
+(some long), an `ask` every 3 minutes answered with `press middle` then `press bottom`, a
+`wifi-drop 20` every 10 minutes and one hub restart half-way. Afterwards: no `panic`, `Guru`,
+`rst:` or watchdog line in the log, one boot, and the `NUM|steady` lines' `free` flat.
 
 ## Toolchain (Nix, no global installs)
 
@@ -236,19 +375,25 @@ curl -s -X PUT http://127.0.0.1:7978/api/agents/demo -H "Authorization: Bearer $
 
 Lines starting with `NUM|` carry the numbers (grep them out of the redacted log):
 
-| Line                                             | Says                                                                                                           |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `NUM\|heap\|<when>\|free=…\|min_free=…`          | free heap at boot, after the screen, Wi-Fi up, socket open                                                     |
-| `NUM\|boot_screen\|…`                            | compose, render and draw time of the boot screen                                                               |
-| `NUM\|wifi_up_ms\|since_boot=…`                  | Wi-Fi joined (and `wifi_up_again` after a drop); `wifi_disconnected` with the reason code                      |
-| `NUM\|ws_open\|…`, `NUM\|challenge_ms\|…`        | socket open, and how long the hub's challenge took to arrive                                                   |
-| `NUM\|signed_hello\|…`                           | the challenge signed and `hello` sent: `sign_us` (Ed25519), `total_us` (with encoding and send)                |
-| `NUM\|first_welcome\|…`, `NUM\|reconnect_ms\|…`  | in at the hub; after a drop, from the drop to `welcome`                                                        |
-| `NUM\|msg_to_flush_us\|…`                        | from a hub message's arrival to the last strip on the wire, with compose / render / draw time and strips drawn |
-| `NUM\|redraw\|…`                                 | a redraw without a message (screen change)                                                                     |
-| `NUM\|steady\|…`                                 | every minute: uptime, heap, link, widgets, messages, redraws, ticks                                            |
-| `KEY\|<key>\|fingerprint=…`, `keys: …`           | the public key (redacted to `<key>` by `flash.sh`), the fingerprint, the hub the board is bound to             |
-| `hub: NOT PAIRED`, `SIGN-IN FAILED`, `OTHER HUB` | why the board is not in, with the fingerprint or the two hub ids                                               |
+| Line                                             | Says                                                                                                             |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `NUM\|heap\|<when>\|free=…\|min_free=…`          | free heap at boot, after the screen, Wi-Fi up, socket open                                                       |
+| `NUM\|boot_screen\|…`                            | compose, render and draw time of the boot screen                                                                 |
+| `NUM\|wifi_up_ms\|since_boot=…`                  | Wi-Fi joined (and `wifi_up_again` after a drop); `wifi_disconnected` with the reason code                        |
+| `NUM\|ws_open\|…`, `NUM\|challenge_ms\|…`        | socket open, and how long the hub's challenge took to arrive                                                     |
+| `NUM\|signed_hello\|…`                           | the challenge signed and `hello` sent: `sign_us` (Ed25519), `total_us` (with encoding and send)                  |
+| `NUM\|first_welcome\|…`, `NUM\|reconnect_ms\|…`  | in at the hub; after a drop, from the drop to `welcome`                                                          |
+| `NUM\|msg_to_flush_us\|…`                        | from a hub message's arrival to the last strip on the wire, with compose / render / draw time and strips drawn   |
+| `NUM\|redraw\|…`                                 | a redraw without a message (screen change)                                                                       |
+| `NUM\|steady\|…`                                 | every minute: uptime, heap, link, clock, widgets, messages, redraws, ticks, moves, presses, events sent/acked    |
+| `NUM\|move\|<from>-><to>\|…`                     | a move: `done` or `interrupted`, frames, `late` (skipped slots), `slowed`, compose/render averages, `iv`, `busy` |
+| `NUM\|clock\|…`                                  | SNTP took over (`step_ms`: how far the hub's clock was off), or how far a later `welcome` is off                 |
+| `NUM\|resend\|events=…`                          | events sent again after a `welcome`                                                                              |
+| `NUM\|wifi_drop\|…`, `NUM\|status\|…`            | the serial commands `wifi-drop` and `status`                                                                     |
+| `NUM\|bench\|…`, `NUM\|tune\|…`                  | the serial commands `bench` and `tune`                                                                           |
+| `button: <boot\|pwr\|key> down\|up`, `input: …`  | a button edge; what a press did (answered a Choice, went to the hub, waits for the link, ignored)                |
+| `KEY\|<key>\|fingerprint=…`, `keys: …`           | the public key (redacted to `<key>` by `flash.sh`), the fingerprint, the hub the board is bound to               |
+| `hub: NOT PAIRED`, `SIGN-IN FAILED`, `OTHER HUB` | why the board is not in, with the fingerprint or the two hub ids                                                 |
 
 ## Board facts (ESP32-C6-Touch-AMOLED-2.16)
 
@@ -264,10 +409,10 @@ Lines starting with `NUM|` carry the numbers (grep them out of the redacted log)
   reset, sleep-out + 600 ms, vendor page settings, COLMOD 0x55, brightness 0x51 = 0xFF, display
   on).
 - **Radio:** Wi-Fi 6 on **2.4 GHz only**. A 5 GHz-only network never shows up in a scan.
-- **Buttons:** BOOT = GPIO 9 (0 = pressed), KEY = GPIO 10 (0 = pressed), PWR = the PMIC's PWRON
-  inverted onto GPIO 18 (1 = pressed). No reset button. Only KEY is read, and only at boot (held
-  3 s: forget the hub; the pin is reset afterwards); the rest is #35, spike #9 has the code.
-  Don't hold BOOT while the board powers up: GPIO 9 is a strapping pin (download mode).
+- **Buttons** (left to right on the top edge, from Waveshare's photos): BOOT = GPIO 9 (0 =
+  pressed), PWR = the PMIC's PWRON inverted onto GPIO 18 (1 = pressed), KEY = GPIO 10 (0 =
+  pressed). No reset button. KEY held 3 s at boot forgets the hub. Don't hold BOOT while the
+  board powers up: GPIO 9 is a strapping pin (download mode).
 
 ## The spikes
 

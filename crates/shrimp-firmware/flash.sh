@@ -4,7 +4,8 @@
 #   ./with-env.sh ./flash.sh PORT [seconds] [logfile]     flash, then log for `seconds` (60)
 #   ./with-env.sh ./flash.sh --monitor PORT [seconds] [logfile]   log only (resets the board)
 #   ./with-env.sh ./flash.sh --send COMMAND PORT [seconds] [logfile]
-#       send a serial command (forget-hub, key) and log for `seconds` (no reset)
+#       send a serial command and log for `seconds` (no reset): forget-hub, key, status,
+#       "press top|middle|bottom [long]", "wifi-drop <seconds>", "tune k=v …", bench
 # Logs go to logs/ (git-ignored) unless a path is given. At the end it prints the
 # `openshrimp device add <name> <key>` line for the board's key (name: $OPENSHRIMP_DEVICE_NAME,
 # default desk); the log keeps only the key's fingerprint.

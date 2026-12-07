@@ -447,7 +447,7 @@ fn glyphs_fill_their_box() {
 
 #[test]
 fn a_pixel_run_fills_whatever_its_start_and_length() {
-    let mut buf = vec![0u16; 64];
+    let mut buf = [0u16; 64];
     for start in 0..4 {
         for len in [0, 1, 2, 3, 7, 16, 17, 33, 60] {
             if start + len > buf.len() {

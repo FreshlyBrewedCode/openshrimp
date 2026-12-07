@@ -326,8 +326,13 @@ headroom ([ADR 0005, amendment 1](adr/0005-hardware-and-firmware-base.md)).
 pinned nightly, outside the root workspace): joins Wi-Fi, connects to the hub's LAN listener
 (`--lan`) as a device, and draws the hub's scenes with the core in 48-column strips, right to
 left, skipping strips whose commands did not change. One loop on the main task takes the
-network's events from a channel and redraws at most once per batch, plus once a second for a
-ticking time. It signs in with its own Ed25519 key (drawn at first boot, kept in NVS, paired by
+network's, the buttons' and the serial port's events from a channel; at rest it redraws at most
+once per batch and when a time value ticks, and between two scenes it draws the core's
+`interpolate` on an absolute frame schedule (30 fps, 20 once frames stop fitting). Time values
+count on the device clock (SNTP, the hub's clock until SNTP answers) and keep ticking while the
+link is down; the last scene then stays, with a "No hub" strip. The three buttons go to the hub
+as numbered `button` events (re-sent after a reconnect until `ack`ed); while one unanswered
+Choice shows its buttons, top and bottom answer it on the device. It signs in with its own Ed25519 key (drawn at first boot, kept in NVS, paired by
 hand) and signs only for the first hub that let it in. Its own screens (boot, "no hub", "not
 paired" with the key's fingerprint) are widgets drawn by the same core. Wi-Fi
 credentials and the hub URL are baked in at build time from `.local/`. Guide:

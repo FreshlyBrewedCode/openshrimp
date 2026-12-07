@@ -239,6 +239,15 @@ buttons: the press navigates as above (middle focuses the ask, then left and rig
 Asks are never dismissed with a button (answer them), nor are calm or working widgets (their
 owner removes them). Touching a choice on a peeking widget settles the peek.
 
+**A device without touch answers with the buttons** (the C6 board; the simulator has touch and
+needs no such rule). While exactly one unanswered Choice shows its buttons on screen, **top**
+chooses its first option and **bottom** its second (the left and the right one on screen), on
+the device at once ("got it"); middle and the long presses keep their meaning above. Anything
+else, two Choices on screen, or a Choice in a pane too small for its buttons (a half, a third or
+a strip), leaves top and bottom to the table: middle first focuses the ask, then top or bottom
+answers it. _Proposed, from the C6 firmware (#35)._ On the C6 the buttons are, left to right on
+the top edge, BOOT, PWR, KEY: top, middle, bottom.
+
 **A pane you opened stays yours.** The OS folds back only what it opened itself: a pane opened
 or focused with the buttons stays when the ask that came along is answered or goes, until you
 move it again. There is no visual cue for this yet (whether there should be one is a design

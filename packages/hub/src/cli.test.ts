@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DeviceStore } from "./devices.ts";
 import { deviceKey } from "./test-kit.ts";
 
 // The CLI as a user runs it, always with a temp config dir (never ~/.config/openshrimp).
@@ -67,6 +68,13 @@ test("device add, list, remove (keys only, fingerprints shown)", () => {
   const listed = run("device", "list", "--config-dir", dir).out;
   expect(listed).toContain(`desk  ${k.fingerprint}`);
   expect(listed).toContain("last seen never");
+  // The hub notes a sign-in in its own file; `device list` shows it, and devices.json is untouched.
+  const before = readFileSync(join(dir, "devices.json"), "utf8");
+  new DeviceStore(dir).seen(k.key, Date.UTC(2999, 0, 2, 3));
+  expect(readFileSync(join(dir, "devices.json"), "utf8")).toBe(before);
+  expect(run("device", "list", "--config-dir", dir).out).toContain(
+    "last seen 2999-01-02T03:00:00.000Z",
+  );
   expect(statSync(join(dir, "devices.json")).mode & 0o777).toBe(0o600);
   const bad = run("device", "add", "other", "not-a-key", "--config-dir", dir);
   expect(bad.code).toBe(1);

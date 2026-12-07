@@ -12,7 +12,7 @@ import type { DeviceHandle, Log } from "./hub.ts";
  *   stops pages on the LAN from reaching it through someone's browser.
  * - No Host check: a device addresses the hub by IP. What lets a device in is its signature,
  *   checked by the hub on `hello` (connections from here are marked `lan`).
- * - The link is not encrypted yet (ADR 0009; decided with pairing, #36).
+ * - The link is not encrypted yet (ADR 0009; decided with the pairing task, D4, to be filed).
  */
 
 /** What each device socket carries, on either listener. */
@@ -30,6 +30,8 @@ export function listenLan(opts: {
   path: string;
   websocket: WebSocketHandler<DeviceSocketData>;
   log: Log;
+  /** Where refusals go (default `log`): the hub's throttled one. */
+  logRefusal?: Log;
 }): Server<DeviceSocketData> {
   const port = opts.listen.port ?? opts.loopbackPort;
   if (isWildcard(opts.listen.hostname) && port === opts.loopbackPort)
@@ -46,7 +48,9 @@ export function listenLan(opts: {
         if (url.pathname !== opts.path || req.method !== "GET") return nothing();
         const remote = srv.requestIP(req)?.address ?? "?";
         if (req.headers.get("origin") !== null) {
-          opts.log(`LAN: refused ${url.pathname} from ${remote}: a browser (Origin header)`);
+          (opts.logRefusal ?? opts.log)(
+            `LAN: refused ${url.pathname} from ${remote}: a browser (Origin header)`,
+          );
           return nothing();
         }
         if (srv.upgrade(req, { data: { remote, lan: true } })) return undefined;

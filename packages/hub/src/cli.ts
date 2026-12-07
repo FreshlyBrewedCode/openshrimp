@@ -35,7 +35,7 @@ Options:
                       only, paired devices with a valid signature only. Off by default; the port
                       defaults to --port. Not encrypted yet: a network you trust only
   --lan-allow-unsigned  serve: TEMPORARY development switch: unsigned devices get in on the LAN
-                      listener too (the firmware's first link check). Goes away with #36
+                      listener too (the firmware's first link check). Goes away with the pairing task (D4, to be filed)
   --config-dir <dir>  Where tokens, paired devices and the hub id live (default ~/.config/openshrimp, env OPENSHRIMP_CONFIG_DIR)
   --no-mcp            connect: skip the MCP server (status hooks only)
   --no-plugin         connect: skip the plugin (MCP server only)

@@ -58,8 +58,13 @@ nix develop -c bun run hub device remove desk             # a running hub closes
 ```
 
 - They live in `devices.json` next to `tokens.json` (mode 0600, written atomically): public keys
-  only, nothing secret. A running hub reads it on every sign-in and watches it (once a second),
-  so `add` and `remove` work without a restart.
+  only, nothing secret. **Only the CLI writes it** (`add`, `remove`); a running hub only reads it
+  on every sign-in and watches it (once a second), so `add` and `remove` work without a restart,
+  and the hub can never put a removed device back or lose an added one.
+- "Last seen" is the hub's alone: it notes each connect and disconnect in `devices-seen.json`
+  next to it (mode 0600, atomic write, only paired devices; missing or corrupt means "never").
+  `device list` merges the two files. An older `devices.json` that still has a `lastSeen` field
+  is read as before.
 - `hub.json` in the same dir holds the **hub id** (16 random bytes, created at the first start),
   which every signature binds to. Deleting it gives the hub a new identity: devices that
   remember the old one stop signing in.
@@ -85,12 +90,16 @@ OPENSHRIMP_LAN=192.0.2.10 nix develop -c bun run hub serve
 - An IP address, not a name. A wildcard (`0.0.0.0`, `::`) works only with a port of its own
   (`--lan 0.0.0.0:7976`): it can't share the loopback listener's port.
 - The start log says so, with a warning: **the link is not encrypted yet** (decided with the
-  pairing flow, #36). Use it on a network you trust.
+  pairing task (D4, to be filed)). Use it on a network you trust.
 - A failed sign-in is answered after a second, then closed; the log names the remote address
-  and the key's fingerprint.
+  and the key's fingerprint. Refusals are throttled in the log: after 20 lines within a minute
+  the hub prints one line saying further ones are being counted, then one summary line a minute
+  (`refusals: 812 in the last minute`) until fewer than 20 a minute come in. This covers failed
+  sign-ins, connections that never say hello and browsers (an `Origin` header) on the LAN
+  listener.
 - **`--lan-allow-unsigned`** (temporary, off by default, loudly logged): unsigned devices get in
   on the LAN listener too. Only for the firmware's first link check (#34), before the board can
-  sign; it goes away with #36. Never leave it on.
+  sign; it goes away with the pairing task (D4, to be filed). Never leave it on.
 - On loopback nothing changes for the simulator: an unsigned `hello` gets in there (it pairs
   with step 2). A device that does sign in on loopback is checked like on the LAN.
 
@@ -220,7 +229,7 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   hub keeps public keys only. Paired devices only on the LAN listener.
 - **Known limits:** on loopback an unsigned device still gets in (the simulator, until it pairs
   in step 2), so any local process may connect as a device, see every widget and answer asks.
-  The LAN link is not encrypted (TLS pinned at pairing or Noise, decided in #36), and a device
+  The LAN link is not encrypted (TLS pinned at pairing or Noise, decided in the pairing task, D4, to be filed), and a device
   can't yet tell its hub from an impostor; a key read out of a board (no flash encryption) lets
   someone pose as it until `device remove`.
 - One scene for all: every connected device (several simulator tabs, a board) sees the same

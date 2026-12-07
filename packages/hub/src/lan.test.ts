@@ -196,6 +196,7 @@ describe("the device store", () => {
       added: "2026-12-07T09:00:00.000Z",
       lastSeen: null,
     });
+    expect(JSON.parse(readFileSync(store.file, "utf8")).devices[0]).not.toHaveProperty("lastSeen");
     expect(statSync(store.file).mode & 0o777).toBe(0o600);
     expect(() => store.add("desk", deviceKey().key)).toThrow(/exists/);
     expect(() => store.add("other", desk.key)).toThrow(/already paired as "desk"/);

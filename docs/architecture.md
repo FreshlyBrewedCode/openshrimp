@@ -228,10 +228,12 @@ agents domain is the first built-in one.
   Ed25519 key pair and signs a fresh per-connection challenge bound to this hub's id, the protocol
   version and its own key, under a fixed domain separator (byte-exact in
   [the protocol README](../packages/protocol/README.md#sign-in)); the hub keeps only public keys,
-  in `devices.json` next to the tokens. Registered by hand for now (`openshrimp device add`,
+  in `devices.json` next to the tokens (only the CLI writes it; the hub's last-seen times are in
+  `devices-seen.json`). Registered by hand for now (`openshrimp device add`,
   `list`, `remove`; removal closes the live connection), then the QR plus short code flow. The
   hub knows which device sent each event (who answered an ask). Failed sign-ins are answered
-  after a delay and closed; logs show key fingerprints, never keys.
+  after a delay and closed; logs show key fingerprints, never keys, and a flood of refusals is
+  summarised once a minute instead of one line each.
 - **LAN opt-in:** `--lan <address>[:port]` (env `OPENSHRIMP_LAN`) adds a second listener that
   serves `/device` alone, to paired devices with a valid signature; everything else there,
   browsers included, gets an empty 404. Off by default and logged at start.
@@ -239,7 +241,7 @@ agents domain is the first built-in one.
   gets in, so any local process can act as a device; the LAN link is not encrypted, and the
   device cannot yet authenticate the hub. `--lan-allow-unsigned` is a temporary, loudly logged
   development switch for the firmware's first link check that lets unsigned devices in on the
-  LAN; it goes away with #36.
+  LAN; it goes away with the pairing task (D4, to be filed).
 - **Reverse-proxy opt-in (playtest / expert escape hatch):** `--allow-host <name>` (repeatable,
   env `OPENSHRIMP_ALLOW_HOSTS`) adds an exact host name to the Host and Origin checks, for a
   proxy on the same machine such as `tailscale serve`. Off by default, the hub still binds

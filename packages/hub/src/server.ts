@@ -69,7 +69,7 @@ export interface ServeOptions {
   devices?: DeviceDirectory & { watch?(onChange: () => void): () => void };
   /** Also listen here for devices (`--lan`): `/device` only, paired devices only. */
   lan?: LanListen | null;
-  /** Temporary (#34, until #36): unsigned devices get in on the LAN listener too. */
+  /** Temporary (#34, until the pairing task (D4, to be filed)): unsigned devices get in on the LAN listener too. */
   lanAllowUnsigned?: boolean;
   /** How long a failed sign-in waits before its answer (default 1 s; tests shorten it). */
   signInFailDelayMs?: number;
@@ -209,7 +209,14 @@ export function serve(opts: ServeOptions): Serving {
   let lan: Server<SocketData> | null = null;
   if (opts.lan) {
     try {
-      lan = listenLan({ listen: opts.lan, loopbackPort: port, path: DEVICE_PATH, websocket, log });
+      lan = listenLan({
+        listen: opts.lan,
+        loopbackPort: port,
+        path: DEVICE_PATH,
+        websocket,
+        log,
+        logRefusal: (l) => hub.logRefusal(l),
+      });
     } catch (e) {
       agents.close();
       hub.close();
@@ -221,7 +228,7 @@ export function serve(opts: ServeOptions): Serving {
     );
     if (opts.lanAllowUnsigned)
       log(
-        "WARNING: --lan-allow-unsigned: ANY device on the network can connect unsigned, see the screen and answer asks. A development switch for the firmware's first link check; it goes away with #36",
+        "WARNING: --lan-allow-unsigned: ANY device on the network can connect unsigned, see the screen and answer asks. A development switch for the firmware's first link check; it goes away with the pairing task (D4, to be filed)",
       );
   }
   const stopWatching = opts.devices?.watch?.(() => hub.recheckDevices()) ?? (() => {});

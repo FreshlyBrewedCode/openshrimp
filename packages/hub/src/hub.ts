@@ -157,7 +157,8 @@ export class Hub {
 
   /**
    * Show a widget: validate, store, send its `define` to every device and add it to the scene.
-   * With an `id` that is live, it replaces that widget instead (the same as `update`).
+   * With an `id` that is live, it replaces that widget instead (the same as `update`), and one
+   * that was dismissed but is still held a moment after its answer stays.
    */
   show(
     input: unknown,
@@ -168,6 +169,12 @@ export class Hub {
     const id = opts.id ?? this.newId();
     if (this.widgets.has(id)) {
       const r = this.replace(this.widgets.get(id)!, checked.spec, checked.state);
+      // Dismissed but still held for its got-it beat: shown again, it stays (an `add` calls the
+      // dismissal off; an `update` alone would let it go at the end of the beat).
+      if (r.ok && this.os.widgets.some((x) => x.id === id && x.leaving !== undefined)) {
+        const root = rootProps(checked.spec);
+        this.input({ type: "add", widget: id, status: root.status, surface: root.surface });
+      }
       return r.ok ? { ok: true, id, warnings: checked.warnings } : r;
     }
     const { spec, state } = checked;

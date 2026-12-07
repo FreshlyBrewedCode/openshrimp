@@ -240,6 +240,23 @@ describe("events", () => {
     expect(d.of("forget").map((m) => m.id)).toContain(id);
   });
 
+  test("a held ask shown again with its id stays after the got-it beat", () => {
+    const { hub, clock } = setup();
+    const d = ready(hub);
+    const { id } = ok(hub.show(ask, { id: "q" }));
+    d.send({ t: "event", kind: "choose", widget: id, element: "c", value: "yes" });
+    hub.dismiss(id);
+    ok(hub.show(ask, { id: "q" }));
+    clock.advance(ANSWERED_MS);
+    expect(hub.has(id)).toBe(true);
+    expect(
+      d
+        .of("scene")
+        .at(-1)!
+        .scene.panes.map((p) => p.widget),
+    ).toContain(id);
+  });
+
   test("a wait times out, or ends when the widget is dismissed", async () => {
     const { hub, clock } = setup();
     const { id } = ok(hub.show(ask));

@@ -3,7 +3,7 @@
 //! buffer (column strips on the C6). Every command knows its bounds, so a strip skips what does
 //! not touch it; clips nest (the screen's rounded corners, then each pane's).
 //!
-//! A full screen is a few tens of commands (four agents: about 60), a few kilobytes of heap;
+//! A full screen is a few tens of commands (every scene of the shared scenarios: at most 29), a few kilobytes of heap;
 //! nothing here needs a frame buffer.
 
 use alloc::string::String;

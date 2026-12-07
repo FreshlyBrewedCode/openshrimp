@@ -1,0 +1,12 @@
+[package]
+name = "shrimp-render"
+description = "Host renders of the device core: shared scenarios to PNG through the device's strip path, and a benchmark."
+version.workspace = true
+edition.workspace = true
+license-file = "../../LICENSE.md"
+publish.workspace = true
+
+[dependencies]
+shrimp-core = { path = "../shrimp-core", features = ["raster"] }
+serde_json = "1"
+png = "0.17"

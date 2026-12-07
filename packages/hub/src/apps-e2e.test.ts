@@ -119,7 +119,8 @@ describe("Reminders through MCP, end to end", () => {
     const { tools } = await h.client.listTools();
     const names = tools.map((t) => t.name);
     expect(names).toContain("reminders_add");
-    expect(names).toContain("app_guide");
+    expect(names).toContain("guide");
+    expect(names).not.toContain("app_guide");
     expect(h.client.getInstructions()).toContain("reminders_add");
 
     // "Remind me at 7 to take out the trash": one call, an answer in words.
@@ -238,7 +239,7 @@ describe("an app built through the tools, end to end", () => {
     expect(
       JSON.parse((await h.call("app_list")).text).apps.map((a: { id: string }) => a.id),
     ).toEqual(["reminders"]);
-    expect((await h.call("app_guide")).text).toContain("app_define");
+    expect((await h.call("guide", { topic: "app" })).text).toContain("app_define");
 
     // A first try with two mistakes: an unknown template, and a bug in the code.
     const app = {

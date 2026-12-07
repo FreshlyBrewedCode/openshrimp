@@ -1,7 +1,6 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { checkManifest, type AppManifest, type ParamSpec } from "@openshrimp/schema";
 import { z } from "zod";
-import { APP_GUIDE } from "./apps/guide.ts";
 import { buildWidget, type Effect } from "./apps/run.ts";
 import { grantWords, type AppInfo, type AppRuntime, type KeepResult } from "./apps/runtime.ts";
 import { formatRunError } from "./apps/sandbox.ts";
@@ -20,7 +19,8 @@ import { systemClock, type Clock, type Hub } from "./hub.ts";
  *   the budget, and for an app kept in this very session (a client reads the tool list once, and
  *   this stateless server cannot announce changes), `app_list` + `app_call` reach every action.
  * - **Building tools are few and short.** The manifest format is not in any description: it is
- *   what `app_guide` returns, so it costs nothing until a model is about to build an app.
+ *   what `guide {topic: "app"}` returns (mcp.ts), so it costs nothing until a model is about to
+ *   build an app.
  *
  * Measured sizes: docs/agents/apps.md ("The tools as a model sees them").
  */
@@ -34,7 +34,6 @@ const DRAFT_TTL_MS = 6 * 3600_000;
 export const APP_TOOLS = [
   "app_list",
   "app_call",
-  "app_guide",
   "app_define",
   "app_test",
   "app_keep",
@@ -44,7 +43,7 @@ export const APP_TOOLS = [
 ] as const;
 
 /** Shown to a model in the MCP instructions when the hub runs apps. */
-export const APPS_INSTRUCTIONS = `For anything that should keep going after this conversation (a reminder, a countdown, a daily nudge), use an app: an existing app's action first (reminders_add for reminders: one app, many items; app_list for the others), and build a new app (app_guide) only when none fits and the user wants it kept; then tell them what it may do.`;
+export const APPS_INSTRUCTIONS = `For anything that should keep going after this conversation (a reminder, a countdown, a daily nudge), use an app: an existing app's action first (reminders_add for reminders: one app, many items; app_list for the others), and build a new app (guide topic app) only when none fits and the user wants it kept; then tell them what it may do.`;
 
 const Id = z.string().min(1).max(32);
 const Obj = z.record(z.string(), z.unknown());
@@ -53,7 +52,9 @@ const CallArgs = z.strictObject({
   action: z.string().min(1).max(40).describe('The action, e.g. "add".'),
   params: Obj.optional().describe("The action's params (app_list shows them)."),
 });
-const DefineArgs = z.strictObject({ manifest: Obj.describe("The app manifest (see app_guide).") });
+const DefineArgs = z.strictObject({
+  manifest: Obj.describe("The app manifest (see guide, topic app)."),
+});
 const TestArgs = z.strictObject({
   app: Id.describe("A draft you defined, or a kept app."),
   function: z.string().min(1).max(40).describe("A function or action of the app."),
@@ -80,7 +81,6 @@ const NoArgs = z.strictObject({});
 const ARGS: Record<(typeof APP_TOOLS)[number], z.ZodType> = {
   app_list: NoArgs,
   app_call: CallArgs,
-  app_guide: NoArgs,
   app_define: DefineArgs,
   app_test: TestArgs,
   app_keep: KeepArgs,
@@ -94,8 +94,6 @@ const DESCRIPTIONS: Record<(typeof APP_TOOLS)[number], string> = {
     "The apps the shrimp keeps running for the user: what each does and its actions with their params. Use an existing app's action before building a new app; one app holds many items.",
   app_call:
     "Call an app's action (app_list shows them). An action with a tool of its own (reminders_add) is the same thing.",
-  app_guide:
-    "How to build an app: the manifest, the tools its code gets, an example. Read it before app_define.",
   app_define:
     "Check a new app (or a new version): validates and test-runs the manifest; nothing is kept. Errors say where and what to change: fix them and define again.",
   app_test:
@@ -110,9 +108,26 @@ const DESCRIPTIONS: Record<(typeof APP_TOOLS)[number], string> = {
 
 type Json = Record<string, unknown>;
 
+/**
+ * A free-form object as Zod writes it (`propertyNames: {type: string}`, `additionalProperties:
+ * {}`) says nothing JSON Schema doesn't assume; dropped, as every session pays for the bytes.
+ */
+function compact(s: Json): Json {
+  const out: Json = {};
+  for (const [k, v] of Object.entries(s)) {
+    if (k === "propertyNames" && JSON.stringify(v) === '{"type":"string"}') continue;
+    if (k === "additionalProperties" && JSON.stringify(v) === "{}") continue;
+    out[k] =
+      k === "properties" && v && typeof v === "object"
+        ? Object.fromEntries(Object.entries(v as Json).map(([p, d]) => [p, compact(d as Json)]))
+        : v;
+  }
+  return out;
+}
+
 function inputSchema(schema: z.ZodType): Json {
   const { $schema: _, ...rest } = z.toJSONSchema(schema, { io: "input" }) as Json;
-  return { ...rest, type: "object" };
+  return compact({ ...rest, type: "object" });
 }
 
 const text = (t: string, isError = false): CallToolResult => ({
@@ -206,7 +221,8 @@ export class AppTools {
 
   /** Running apps' actions as tools: built-in apps first, then by id; at most the budget. */
   actionTools(reserved: readonly string[]): ActionTool[] {
-    const taken = new Set<string>([...reserved, ...APP_TOOLS]);
+    // app_guide: the old name of `guide {topic: "app"}`, still answered (mcp.ts).
+    const taken = new Set<string>([...reserved, ...APP_TOOLS, "app_guide"]);
     const apps = this.apps
       .list()
       .filter((a) => !a.paused && a.pending.length === 0)
@@ -267,8 +283,6 @@ export class AppTools {
         return text(JSON.stringify(this.listing()));
       case "app_call":
         return this.callAction(a.app as string, a.action as string, a.params ?? {});
-      case "app_guide":
-        return text(APP_GUIDE);
       case "app_define":
         return this.define(a.manifest as Json, owner);
       case "app_test":

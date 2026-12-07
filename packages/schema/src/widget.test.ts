@@ -282,6 +282,9 @@ describe("bad widgets: readable, actionable errors", () => {
     const w = widget();
     w.elements.value = { type: "Value", props: { text: { $countdown: "tomorrow" } } };
     expectError(w, "/elements/value/props/text/$countdown", "must be an ISO 8601 time with a zone");
+    // Seconds instead of a moment: the error says what the time value wants.
+    w.elements.value = { type: "Value", props: { text: { $countdown: 600 } } };
+    expectError(w, "/elements/value/props/text/$countdown", "is 600; it must be an ISO 8601 time");
     expectError(
       widget({
         bar: {
@@ -450,7 +453,8 @@ describe("bad widgets: readable, actionable errors", () => {
       "/elements/Big Label",
       "is not allowed",
     );
-    expectError("hello", "", "A widget is a JSON object");
+    expectError(42, "", "A widget is a JSON object");
+    expectError("hello", "", "The widget is a string; pass the JSON object itself");
   });
 
   test("a long value without a short form is a warning, not an error", () => {

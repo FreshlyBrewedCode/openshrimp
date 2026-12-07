@@ -10,6 +10,7 @@ import {
   DEFAULT_PORT,
   lanListen,
   resolvePort,
+  mcpFullSchema,
 } from "./config.ts";
 import {
   connect,
@@ -60,6 +61,8 @@ Options:
   --config-dir <dir>  Where tokens, paired devices and the hub id live (default ~/.config/openshrimp, env OPENSHRIMP_CONFIG_DIR)
   --data-dir <dir>    serve, app: where apps, their stores and schedules live
                       (default ~/.local/share/openshrimp, env OPENSHRIMP_DATA_DIR)
+  --mcp-full-schema   serve: put the whole widget schema in the show tool (~7,400 tokens in every
+                      assistant session; env OPENSHRIMP_MCP_FULL_SCHEMA=1). Off: a brief and guide
   --role <role>       assistant (composes the screen) or watched (reports status only)
   --no-mcp            connect: skip the MCP server (status hooks only)
   --no-plugin         connect: skip the plugin (MCP server only)
@@ -75,7 +78,13 @@ const STRING_OPTIONS = new Set([
   "allow-host",
   "lan",
 ]);
-const BOOLEAN_OPTIONS = new Set(["no-mcp", "no-plugin", "lan-allow-unsigned", "help"]);
+const BOOLEAN_OPTIONS = new Set([
+  "no-mcp",
+  "no-plugin",
+  "lan-allow-unsigned",
+  "mcp-full-schema",
+  "help",
+]);
 const LITERAL = "\u0000literal:";
 
 /**
@@ -127,6 +136,7 @@ async function main(argv: string[]): Promise<number> {
       "no-mcp": { type: "boolean", default: false },
       "no-plugin": { type: "boolean", default: false },
       "allow-host": { type: "string", multiple: true },
+      "mcp-full-schema": { type: "boolean", default: false },
       lan: { type: "string" },
       "lan-allow-unsigned": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
@@ -259,6 +269,7 @@ async function main(argv: string[]): Promise<number> {
       allowHosts,
       labDir,
       dataDir: data,
+      mcpFullSchema: mcpFullSchema(values["mcp-full-schema"]),
       devices,
       lan,
       lanAllowUnsigned: values["lan-allow-unsigned"],

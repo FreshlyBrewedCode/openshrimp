@@ -251,22 +251,25 @@ Claude tokenizer, so they are relative, not exact for today's models):
 
 | Tool                        | Arguments                               | Does                                                                                                                                                    | Tokens |
 | --------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -----: |
-| `app_list`                  |                                         | the kept apps: what each does, its actions with params (`(text: string ≤40, at: string, …) …`), paused, the last error                                  |     66 |
-| `app_call`                  | `app`, `action`, `params?`              | call any action of a running app; its answer, or an error to fix                                                                                        |    160 |
-| `app_guide`                 |                                         | the manifest, the tools, an example ([guide.ts](../../packages/hub/src/apps/guide.ts)): ~1,600 tokens, only when called                                 |     53 |
-| `app_define`                | `manifest`                              | validate and test-run; nothing kept. Errors as `<path>: <what to change>`, with code lines                                                              |     99 |
-| `app_test`                  | `app`, `function`, `params?`, `show?`   | run one function of the caller's draft (or a kept app) on a scratch copy: result, logs, effects, store; `show` previews its widgets as the caller's own |    155 |
-| `app_keep`                  | `id` (the caller's draft) or `manifest` | keep it (a new version); the answer says what it may do and how to call its actions                                                                     |    120 |
-| `app_edit`                  | `id`, `patch`                           | a JSON merge patch on the latest manifest, kept as a new version                                                                                        |    118 |
-| `app_pause`                 | `id`, `resume?`                         | pause or resume                                                                                                                                         |     74 |
-| `app_remove`                | `id`                                    | remove it with its data                                                                                                                                 |     64 |
-| `reminders_add`             | `text` (≤ 40), `at`, `repeat?`          | Reminders' `add` ([below](#reminders))                                                                                                                  |    197 |
-| `reminders_remove`, `_list` | `id` / none                             | Reminders' `remove` and `list`                                                                                                                          | 66, 59 |
+| `app_list`                  |                                         | the kept apps: what each does, its actions with params (`(text: string ≤40, at: string, …) …`), paused, the last error                                  |     64 |
+| `app_call`                  | `app`, `action`, `params?`              | call any action of a running app; its answer, or an error to fix                                                                                        |    145 |
+| `app_define`                | `manifest`                              | validate and test-run; nothing kept. Errors as `<path>: <what to change>`, with code lines                                                              |     85 |
+| `app_test`                  | `app`, `function`, `params?`, `show?`   | run one function of the caller's draft (or a kept app) on a scratch copy: result, logs, effects, store; `show` previews its widgets as the caller's own |    141 |
+| `app_keep`                  | `id` (the caller's draft) or `manifest` | keep it (a new version); the answer says what it may do and how to call its actions                                                                     |    105 |
+| `app_edit`                  | `id`, `patch`                           | a JSON merge patch on the latest manifest, kept as a new version                                                                                        |    103 |
+| `app_pause`                 | `id`, `resume?`                         | pause or resume                                                                                                                                         |     72 |
+| `app_remove`                | `id`                                    | remove it with its data                                                                                                                                 |     62 |
+| `reminders_add`             | `text` (≤ 40), `at`, `repeat?`          | Reminders' `add` ([below](#reminders))                                                                                                                  |    195 |
+| `reminders_remove`, `_list` | `id` / none                             | Reminders' `remove` and `list`                                                                                                                          | 64, 57 |
 
-All nine app tools come to about 890 tokens, Reminders' three action tools to about 320, the
-instructions to about 200: some 1,400 tokens in every assistant session. For comparison `show`
-is about 7,400 by the same count; `update` repeated the whole widget schema (about 5,500) and
-now only names it (160), so an assistant session is smaller than before this change.
+The manifest format is `guide {"topic": "app"}`'s answer (the screen tool `guide`,
+[hub.md](hub.md#mcp-tools); `app_guide`, its old name, is still answered): the manifest, the
+tools, an example ([guide.ts](../../packages/hub/src/apps/guide.ts)), about 1,600 tokens, only
+when called.
+
+The eight app tools come to about 780 tokens, Reminders' three action tools to about 320, the
+instructions to about 200: some 1,300 tokens in every assistant session. The whole session,
+`show` and the other screen tools included, is about 2,500 ([hub.md](hub.md#what-a-session-carries)).
 
 **Why this shape** (measured with Reminders plus two more apps, seven actions):
 
@@ -283,7 +286,8 @@ now only names it (160), so an assistant session is smaller than before this cha
   An action called by its tool name is served even past the budget or when its app is paused (the
   answer then says it is paused), since a client may hold an older list.
 - **The building tools stay few and short**, and the manifest format is not in any description:
-  it is `app_guide`'s answer, which costs nothing in sessions that never build an app.
+  it is `guide`'s answer for the topic `app`, which costs nothing in sessions that never build an
+  app.
 
 Tool names are `<app id with - as _>_<action>`; a name that would shadow another tool or is
 longer than 64 characters gets no tool of its own (`app_call` still reaches it). A paused app, or
@@ -391,7 +395,7 @@ with any WebSocket client: send a `hello` (see [hub.md](hub.md#other-endpoints))
 `mcp list` then shows `reminders.done.r1` (white, a check) and `mcp reminders_list` no longer
 has r1. Stop the hub (Ctrl+C), start it again: the check is still there.
 
-Then build an app: `mcp app_guide`, `mcp app_define '{"manifest":{…}}'` (try a mistake: the
+Then build an app: `mcp guide '{"topic":"app"}'`, `mcp app_define '{"manifest":{…}}'` (try a mistake: the
 error names the path and line), `mcp app_keep '{"id":"…"}'`, `mcp app_call '{"app":"…","action":"…"}'`,
 and `nix develop -c bun run hub app list --data-dir $D/data`. With Claude Code as the assistant
 (`connect claude-code --role assistant`) the same happens by asking: "remind me at 7 to take out

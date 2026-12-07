@@ -2,7 +2,8 @@
 
 > Status: agreed at the kickoff brainstorm (2026-12-04), extended after the first playtest
 > (2026-12-07: ADRs 0006–0009, the assistant, apps, integrations, pairing); the schema, the OS,
-> the protocol and the hub are built, and the Rust core lays out, composes and draws scenes (#31, #32). Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
+> the protocol and the hub are built, and the Rust core lays out, composes and draws scenes (#31, #32), and the C6 board connects to the hub
+> and draws its scenes (#34). Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
 > shape changes.
 
 ## The parts
@@ -320,6 +321,15 @@ buttons, USB-C, 1000 mAh battery, 46 × 46 × 22.5 mm case. Docs:
 
 The C6 is the first desk device: native rendering starts there, and the S3 is a port with more
 headroom ([ADR 0005, amendment 1](adr/0005-hardware-and-firmware-base.md)).
+
+**Firmware** (`crates/shrimp-firmware`, Rust std on ESP-IDF via `esp-idf-svc`, its own flake and
+pinned nightly, outside the root workspace): joins Wi-Fi, connects to the hub's LAN listener
+(`--lan`) as a device, and draws the hub's scenes with the core in 48-column strips, right to
+left, skipping strips whose commands did not change. One loop on the main task takes the
+network's events from a channel and redraws at most once per batch, plus once a second for a
+ticking time. Its own screens (boot, "no hub") are widgets drawn by the same core. Wi-Fi
+credentials and the hub URL are baked in at build time from `.local/`. Guide:
+[agents/firmware.md](agents/firmware.md).
 
 Input: push-to-talk on a button first (no always-on wake word: battery, privacy, and the C6
 can't do it reliably). Speech-to-text runs on the hub.

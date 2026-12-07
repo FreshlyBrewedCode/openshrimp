@@ -3,8 +3,9 @@
 //! while the other is on the wire. No frame buffer: a strip is drawn from the list each time.
 //!
 //! Partial redraw: a strip whose commands are the same as last time (the list's commands that
-//! touch it, compared one by one) has the same pixels, so it is skipped. A clock that ticks
-//! redraws only the strips its text touches.
+//! can reach it, compared one by one) has the same pixels, so it is skipped. Where the commands
+//! differ only in place (same count, no clip changed), only the rows the changed commands reach
+//! are drawn: a clock that ticks redraws its line, in the strips its text reaches.
 
 use esp_idf_svc::sys;
 use shrimp_core::display::{Cmd, DisplayList, PxRect};
@@ -43,6 +44,35 @@ fn near<'a>(list: &'a DisplayList, strip: &'a PxRect) -> impl Iterator<Item = &'
     })
 }
 
+/// The rows of `strip` (device px, `[y0, y1)`, even, as the panel wants) that differ between
+/// `old` and `new`; None when nothing differs.
+fn changed_rows(old: &DisplayList, new: &DisplayList, strip: &PxRect) -> Option<(i32, i32)> {
+    let a: Vec<&Cmd> = near(old, strip).collect();
+    let b: Vec<&Cmd> = near(new, strip).collect();
+    if a == b {
+        return None;
+    }
+    let full = Some((strip.y >> 4, (strip.y + strip.h) >> 4));
+    if a.len() != b.len() {
+        return full;
+    }
+    let (mut y0, mut y1) = (i32::MAX, i32::MIN);
+    for (x, y) in a.iter().zip(&b).filter(|(x, y)| x != y) {
+        for c in [*x, *y] {
+            let Some(r) = c.bounds().filter(|_| !matches!(c, Cmd::Clip { .. })) else {
+                return full; // a clip changed: everything under it may have
+            };
+            let m = reach(c);
+            y0 = y0.min((r.y - m) >> 4);
+            y1 = y1.max((r.y + r.h + m + 15) >> 4);
+        }
+    }
+    let (top, bottom) = full?;
+    let y0 = y0.max(top) & !1;
+    let y1 = ((y1.min(bottom) + 1) & !1).min(bottom);
+    (y1 > y0).then_some((y0, y1))
+}
+
 pub struct Screen {
     panel: Panel,
     bufs: [*mut u16; 2],
@@ -53,8 +83,10 @@ pub struct Screen {
 /// What one redraw cost.
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Drawn {
-    /// Strips drawn (of `Area::screen().columns(STRIP_W)`).
+    /// Strips drawn (of `Area::screen().columns(STRIP_W)`), whole or in part.
     pub strips: u32,
+    /// Rows drawn, summed over the strips (480 per whole strip).
+    pub rows: u32,
     /// CPU time rendering, µs.
     pub render_us: i64,
     /// From the start to the last pixel on the wire, µs.
@@ -88,18 +120,26 @@ impl Screen {
         let mut d = Drawn::default();
         let opts = Options::default();
         let mut flip = 0;
-        for area in Area::screen().columns(STRIP_W) {
-            if let Some(old) = &self.shown {
-                let strip = PxRect {
-                    x: area.x * 16,
-                    y: area.y * 16,
-                    w: area.w * 16,
-                    h: area.h * 16,
-                };
-                if near(old, &strip).eq(near(&list, &strip)) {
-                    continue;
+        for strip in Area::screen().columns(STRIP_W) {
+            let area = match &self.shown {
+                None => strip,
+                Some(old) => {
+                    let px = PxRect {
+                        x: strip.x * 16,
+                        y: strip.y * 16,
+                        w: strip.w * 16,
+                        h: strip.h * 16,
+                    };
+                    let Some((y0, y1)) = changed_rows(old, &list, &px) else {
+                        continue;
+                    };
+                    Area {
+                        y: y0,
+                        h: y1 - y0,
+                        ..strip
+                    }
                 }
-            }
+            };
             // This buffer's last push was two strips ago; `push` below waits for the one before
             // to leave the wire, so the buffer is free by now.
             let buf = unsafe { core::slice::from_raw_parts_mut(self.bufs[flip], STRIP_PX) };
@@ -110,6 +150,7 @@ impl Screen {
                 .push(area.x, area.y, area.w, area.h, &buf[..area.pixels()])?;
             flip ^= 1;
             d.strips += 1;
+            d.rows += area.h as u32;
         }
         self.panel.wait_idle();
         d.total_us = now_us() - t0;

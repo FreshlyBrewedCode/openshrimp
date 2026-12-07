@@ -60,15 +60,17 @@ impl Net {
         tx: Sender<Event>,
     ) -> anyhow::Result<Self> {
         let mut wifi = EspWifi::new(modem, sysloop.clone(), Some(nvs))?;
-        let mut cc = ClientConfiguration::default();
-        cc.ssid = SSID
-            .unwrap_or_default()
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("SSID too long"))?;
-        cc.password = PASS
-            .unwrap_or_default()
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("password too long"))?;
+        let cc = ClientConfiguration {
+            ssid: SSID
+                .unwrap_or_default()
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("SSID too long"))?,
+            password: PASS
+                .unwrap_or_default()
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("password too long"))?,
+            ..Default::default()
+        };
         wifi.set_configuration(&Configuration::Client(cc))?;
         // The station does not rejoin by itself: ask again whenever it drops (or a join fails).
         let wifi_events = sysloop.subscribe::<WifiEvent, _>(|e| {

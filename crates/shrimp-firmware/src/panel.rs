@@ -3,6 +3,10 @@
 //! QSPI framing: a 32-bit "command" word = opcode << 24 | DCS command << 8, sent on one line;
 //! opcode 0x02 writes parameters (one line), 0x32 writes pixels (four lines), 0x03 reads.
 
+// The ESP-IDF config structs are bindgen structs with unions and many fields: filled field by
+// field after `Default::default()`, as ESP-IDF's own examples do.
+#![allow(clippy::field_reassign_with_default)]
+
 use core::{
     ffi::c_void,
     ptr,

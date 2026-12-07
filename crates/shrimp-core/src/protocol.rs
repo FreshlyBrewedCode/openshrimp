@@ -472,7 +472,10 @@ mod tests {
         assert!(
             h.contains(r#""elements":["Label","Value","Detail","Bar","Choice","Shrimp","Result"]"#)
         );
-        assert!(!h.contains("key") && !h.contains("sig"), "unsigned: no key, no sig");
+        assert!(
+            !h.contains("key") && !h.contains("sig"),
+            "unsigned: no key, no sig"
+        );
         let signed = Hello {
             key: Some("k"),
             sig: Some("s"),

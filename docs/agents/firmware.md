@@ -25,29 +25,36 @@ port.
 
 ## What it does
 
-| Module       | What                                                                                                       |
-| ------------ | ---------------------------------------------------------------------------------------------------------- |
-| `main.rs`    | The loop: network events in over one channel, at most one redraw per batch, a redraw a second for a ticking time value |
-| `net.rs`     | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2, 4 s) |
-| `hub.rs`     | What the hub sent: widgets (`define`, `patch`, `forget`), the scene, the hub's clock (`welcome.now`)        |
-| `screens.rs` | The device's own screens, made of the same widgets: boot and "no hub"                                     |
-| `screen.rs`  | Draws a display list in column strips, right to left; skips strips whose commands did not change          |
-| `panel.rs`, `pmic.rs` | The CO5300 over QSPI, the AXP2101's rails and the panel's power-cycle reset                        |
+| Module                | What                                                                                                                   |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`             | The loop: network events in over one channel, at most one redraw per batch, a redraw a second for a ticking time value |
+| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2, 4 s)       |
+| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene, the hub's clock (`welcome.now`)                   |
+| `screens.rs`          | The device's own screens, made of the same widgets: boot and "no hub"                                                  |
+| `screen.rs`           | Draws a display list in column strips, right to left; skips strips whose commands did not change                       |
+| `panel.rs`, `pmic.rs` | The CO5300 over QSPI, the AXP2101's rails and the panel's power-cycle reset                                            |
 
 **The connection** (protocol version 2, `packages/protocol/README.md`): the hub sends
 `challenge` when the socket opens; the board answers `hello` (profile `square-240`, the seven
 elements the core draws, `buttons: 3`, `touch: false`), unsigned until #36 adds the key. If no
 challenge arrives within 1.5 s it sends `hello` anyway (and logs it). `welcome` sets the clock
 and drops every widget; the hub then resends every `define` and the `scene`. A fatal `error`
-shows "No hub / Refused" with the code; the board keeps retrying.
+shows "No hub, refused: <code>"; the board keeps retrying with the backoff.
+
+**The stuck first frame:** ESP-IDF 5.5.2's WebSocket transport keeps the bytes that arrive with
+the HTTP upgrade answer in its own buffer, and the client polls only the socket, so a frame the
+hub sends right after the upgrade (the `challenge`) waits until more data comes in: 10 s later,
+with the client's own ping (spike #9 saw this as "the first message is 10 s late"). The firmware
+sends a WebSocket ping as soon as the socket opens; the hub's pong releases the challenge (it arrives 50 to 400 ms after the socket opens).
 
 **Screens:**
 
 - **Boot:** orange from edge to edge, the shrimp celebrating, "ShrimpOS", the version
   (`v0.1.0`) and the commit, "starting". It stays until Wi-Fi is up (at least 1.5 s).
-- **No hub:** black, the shrimp asleep, "No hub" and why: "Wi-Fi / joining the network", "Hub /
-  trying again", "Refused / hub says <code>", "Not set up / no Wi-Fi in this build". The hub's
-  last picture stays for 3 s after a drop, so a hub restart does not flash it.
+- **No hub:** black, the shrimp asleep, "ShrimpOS", "No hub" and why in the detail line:
+  "joining Wi-Fi", "hub not answering", "refused: <code>" (a fatal `error`), or "Not set up / no
+  Wi-Fi in this build". The hub's last picture stays for 3 s after a drop, so a quick hub restart
+  does not flash it.
 - **The hub's scene** at rest (no motion yet, #35), redrawn when a message changes something on
   screen, and once a second while a time value ticks.
 
@@ -55,6 +62,14 @@ shows "No hub / Refused" with the code; the board keeps retrying.
 spike #22), two strip buffers of 46 KB in internal RAM, one rendering while the other is on the
 wire. A strip whose display-list commands (grown by 2 px) are the same as last time is skipped.
 Strips are not paced to the scan: nothing moves yet.
+
+**Flash:** the image is about 4 MB, most of it the core's baked glyph bitmaps; `partitions.csv`
+gives the app 8 MB of the 16 MB.
+
+**See what the board should show** without the board: record what the hub sends on its loopback
+`/device` (one JSON message per line) and draw it with the same core,
+`cargo run --release -p shrimp-render --bin messages -- <recording> <out.png>` (from the repo
+root, stable shell).
 
 ## Toolchain (Nix, no global installs)
 
@@ -108,7 +123,7 @@ nix develop -c ./with-env.sh ./flash.sh --monitor $PORT 600   # log only (the mo
 `OPENSHRIMP_WIFI_PASS` and `OPENSHRIMP_WS_URL` (the hub's LAN listener, e.g.
 `ws://192.0.2.10:7979/device`) from `.local/wifi.env` in the main checkout (or the file in
 `OPENSHRIMP_ENV`). It splits each line on the first `=`, never sources the file and echoes
-nothing. Without them the firmware builds and boots, and shows "No hub / Not set up".
+nothing. Without them the firmware builds and boots, and shows "Not set up".
 
 `flash.sh` checks the sdkconfig (above), flashes with the bootloader ESP-IDF just built and the
 crate's `partitions.csv`, then runs `espflash monitor` (which resets the board, so the log
@@ -146,16 +161,16 @@ curl -s -X PUT http://127.0.0.1:7978/api/agents/demo -H "Authorization: Bearer $
 
 Lines starting with `NUM|` carry the numbers (grep them out of the redacted log):
 
-| Line                                     | Says                                                                            |
-| ---------------------------------------- | ------------------------------------------------------------------------------- |
-| `NUM\|heap\|<when>\|free=…\|min_free=…`  | free heap at boot, after the screen, Wi-Fi up, socket open                      |
-| `NUM\|boot_screen\|…`                    | compose, render and draw time of the boot screen                                |
-| `NUM\|wifi_up_ms\|since_boot=…`          | Wi-Fi joined (and `wifi_up_again` after a drop); `wifi_disconnected` with the reason code |
-| `NUM\|ws_open\|…`, `NUM\|challenge_ms\|…` | socket open, and how long the hub's challenge took to arrive                    |
-| `NUM\|first_welcome\|…`, `NUM\|reconnect_ms\|…` | in at the hub; after a drop, from the drop to `welcome`                   |
-| `NUM\|msg_to_flush_us\|…`                | from a hub message's arrival to the last strip on the wire, with compose / render / draw time and strips drawn |
-| `NUM\|redraw\|…`                         | a redraw without a message (screen change)                                      |
-| `NUM\|steady\|…`                         | every minute: uptime, heap, link, widgets, messages, redraws, ticks             |
+| Line                                            | Says                                                                                                           |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `NUM\|heap\|<when>\|free=…\|min_free=…`         | free heap at boot, after the screen, Wi-Fi up, socket open                                                     |
+| `NUM\|boot_screen\|…`                           | compose, render and draw time of the boot screen                                                               |
+| `NUM\|wifi_up_ms\|since_boot=…`                 | Wi-Fi joined (and `wifi_up_again` after a drop); `wifi_disconnected` with the reason code                      |
+| `NUM\|ws_open\|…`, `NUM\|challenge_ms\|…`       | socket open, and how long the hub's challenge took to arrive                                                   |
+| `NUM\|first_welcome\|…`, `NUM\|reconnect_ms\|…` | in at the hub; after a drop, from the drop to `welcome`                                                        |
+| `NUM\|msg_to_flush_us\|…`                       | from a hub message's arrival to the last strip on the wire, with compose / render / draw time and strips drawn |
+| `NUM\|redraw\|…`                                | a redraw without a message (screen change)                                                                     |
+| `NUM\|steady\|…`                                | every minute: uptime, heap, link, widgets, messages, redraws, ticks                                            |
 
 ## Board facts (ESP32-C6-Touch-AMOLED-2.16)
 

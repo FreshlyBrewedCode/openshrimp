@@ -40,7 +40,8 @@ fn main() {
             }
             Ok(HubMessage::Patch { id, rev, set }) => {
                 if let Some(w) = widgets.get_mut(&id) {
-                    w.patch(rev, &set).unwrap_or_else(|e| eprintln!("patch {id}: {e}"));
+                    w.patch(rev, &set)
+                        .unwrap_or_else(|e| eprintln!("patch {id}: {e}"));
                 }
             }
             Ok(HubMessage::Scene(s)) => scene = Some(s),
@@ -53,9 +54,19 @@ fn main() {
     }
     let scene = scene.expect("no scene in the recording");
     let frame = frame_of(&scene);
-    let list = compose(&frame, &|id: &str| widgets.get(id), at.unwrap_or(0), &FontMeasure);
+    let list = compose(
+        &frame,
+        &|id: &str| widgets.get(id),
+        at.unwrap_or(0),
+        &FontMeasure,
+    );
     let px = render(&list, Cut::Columns(48), &Options::default());
     let out = PathBuf::from(&args[1]);
     write_png(&out, &rgb(&px), 480, 480);
-    println!("{}: {} panes, {} commands", out.display(), frame.panes.len(), list.cmds.len());
+    println!(
+        "{}: {} panes, {} commands",
+        out.display(),
+        frame.panes.len(),
+        list.cmds.len()
+    );
 }

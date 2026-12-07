@@ -432,6 +432,21 @@ describe("time values keep their fit while they tick", () => {
     }
   });
 
+  test("a text cut before a time it ends with keeps the space before the time", () => {
+    const start = Date.parse("2026-12-04T09:00:00Z");
+    const spec = agentWidget({ label: "x", state: "working", detail: "Bash" }, start);
+    const resolved = resolveWidget(spec, start + 192_000);
+    const d = resolved.elements.detail!.props as { text: string };
+    // A text that ends with a time after a space, not after a Detail's " · ".
+    d.text = `Waiting for the build to finish since ${resolved.times![0]}`;
+    const l = layoutWidget(resolved, { w: 240, h: 240 }, { measure: estimateMeasure });
+    const text = textOf(l, "detail")
+      .map((r) => r.text)
+      .join("");
+    expect(text).toContain("…");
+    expect(text.endsWith("… 3m 12s")).toBe(true);
+  });
+
   test("a time is one word: it never wraps across lines", () => {
     const start = Date.parse("2026-12-04T09:00:00Z");
     const spec = agentWidget({ label: "x", state: "working", detail: "a" }, start);

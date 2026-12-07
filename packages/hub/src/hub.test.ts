@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { AGENT_TTL_MS, Agents, agentWidget } from "./agents.ts";
 import { Hub, PATCH_INTERVAL_MS } from "./hub.ts";
+import { ANSWERED_MS } from "@openshrimp/os";
 import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
 
 function setup() {
@@ -215,6 +216,28 @@ describe("events", () => {
     expect(d.of("error").at(-1)).toMatchObject({ code: "invalid" });
     d.send({ t: "event", kind: "choose", widget: id, element: "c", value: "yes" });
     expect(await answer).toEqual({ kind: "chosen", value: "yes", label: "Yes" });
+  });
+
+  test("an answered ask that is dismissed stays a moment (the got-it), then the hub forgets it", async () => {
+    const { hub, clock } = setup();
+    const d = ready(hub);
+    const { id } = ok(hub.show(ask));
+    const answer = hub.waitForChoice(id, 60_000);
+    d.send({ t: "event", kind: "choose", widget: id, element: "c", value: "yes" });
+    expect(await answer).toMatchObject({ kind: "chosen" });
+    hub.dismiss(id);
+    const panes = () =>
+      d
+        .of("scene")
+        .at(-1)!
+        .scene.panes.map((p) => p.widget);
+    expect(panes()).toContain(id);
+    expect(hub.has(id)).toBe(true);
+    // Nothing else happens: the hub's own tick takes it away.
+    clock.advance(ANSWERED_MS);
+    expect(panes()).not.toContain(id);
+    expect(hub.has(id)).toBe(false);
+    expect(d.of("forget").map((m) => m.id)).toContain(id);
   });
 
   test("a wait times out, or ends when the widget is dismissed", async () => {

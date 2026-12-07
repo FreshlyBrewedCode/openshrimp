@@ -48,9 +48,16 @@ export function reduce(state: OsState, input: OsInput, now: number): OsState {
   const s: Work = { ...clone(state), now };
   advance(s);
   switch (input.type) {
-    case "add":
+    case "add": {
+      // Shown again while held after a dismissal: it stays, as a new widget would.
+      const held = find(s, input.widget);
+      if (held?.leaving !== undefined) {
+        delete held.leaving;
+        delete held.answered;
+      }
       upsert(s, input.widget, input.status, input.surface, false);
       break;
+    }
     case "update":
       upsert(s, input.widget, input.status, input.surface, input.news ?? false);
       break;

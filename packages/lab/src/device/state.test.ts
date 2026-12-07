@@ -144,6 +144,13 @@ describe("events", () => {
     // A patch keeps the answer; a new rev (a new question) drops it.
     const patched = run(r.state, { t: "patch", id: "ask1", rev: 0, set: {} });
     expect(patched.widgets.ask1!.answered).toEqual({ element: "choice", value: "yes" });
+    const asked = run(r.state, {
+      t: "patch",
+      id: "ask1",
+      rev: 0,
+      set: { choice: { options: [{ label: "Later", value: "later" }] } },
+    });
+    expect(asked.widgets.ask1!.answered).toBeUndefined();
     const next = run(r.state, { ...askDefine(), rev: 1 });
     expect(next.widgets.ask1!.answered).toBeUndefined();
   });

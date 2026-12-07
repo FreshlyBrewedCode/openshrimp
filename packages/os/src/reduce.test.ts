@@ -575,6 +575,21 @@ describe("touch input", () => {
     expect(unanswered.panes).toEqual(["pasta:full:black"]);
   });
 
+  test("a held widget that is added again stays (the dismissal is called off)", () => {
+    const o = os()
+      .add("pasta")
+      .add("docs", "needs-you")
+      .tick(PEEK_MS)
+      .at(5000)
+      .do({ type: "input", widget: "docs", element: "c", event: "choose", value: "run" })
+      .dismiss("docs");
+    o.at(5500).add("docs", "needs-you");
+    expect(o.state.widgets[1]!.leaving).toBeUndefined();
+    expect(o.state.widgets[1]!.answered).toBeUndefined();
+    o.tick(5000 + ANSWERED_MS);
+    expect(o.panes).toHaveLength(2);
+  });
+
   test("a new status forgets the answer (a later question starts unanswered)", () => {
     const o = os()
       .add("pasta")

@@ -315,7 +315,7 @@ function fit(ctx: Ctx, r: Run, maxW: number): Run {
   const time = trailingTime(ctx, r.text);
   if (time && r.text.length > time.length) {
     const before = r.text.slice(0, -time.length);
-    const sep = before.endsWith(" · ") ? " · " : "";
+    const sep = before.endsWith(" · ") ? " · " : before.endsWith(" ") ? " " : "";
     const tail = `${sep}${time}`;
     let t = r.text.slice(0, -tail.length);
     const cut = (head: string) => ({ ...r, text: `${head.trimEnd()}…${tail}` });

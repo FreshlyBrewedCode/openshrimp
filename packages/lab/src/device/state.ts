@@ -13,7 +13,8 @@ import { renderable } from "./renderable.ts";
  * - `define`: a new `id` or `rev` replaces the widget; the same `id` + `rev` again is a no-op.
  * - `patch`: replaces whole prop values, only for the widget's current `rev`.
  * - `scene`: always the whole scene. `forget`: free the widget.
- * - A choice shows as chosen at once and stays so (patches keep it) until a new `rev`.
+ * - A choice shows as chosen at once and stays so (patches keep it) until a new `rev` or a
+ *   patch to that Choice.
  * - Events carry a number; they stay `pending` until the hub's `ack` and are re-sent after a
  *   reconnect (the hub ignores numbers it has already seen).
  */
@@ -130,7 +131,8 @@ function patched(s: DeviceState, m: Patch): DeviceState {
     m.set[el.key] ? { ...el, props: { ...el.props, ...m.set[el.key] } } : el,
   );
   const next = hold({ ...held.define, elements });
-  if (held.answered) next.answered = held.answered;
+  // A patch to the answered Choice itself (new options) is a new question: it starts unanswered.
+  if (held.answered && !m.set[held.answered.element]) next.answered = held.answered;
   return { ...s, widgets: { ...s.widgets, [m.id]: next } };
 }
 

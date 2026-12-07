@@ -1,0 +1,171 @@
+import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
+import {
+  formatFingerprint,
+  fromBase64url,
+  HUB_ID_BYTES,
+  KEY_BYTES,
+  NONCE_BYTES,
+  PROTOCOL_VERSION,
+  SIGNATURE_BYTES,
+  signInPayload,
+  toBase64url,
+  type Challenge,
+  type Hello,
+} from "@openshrimp/protocol";
+
+/**
+ * The device sign-in on the hub's side (ADR 0009; wire format and test vector in
+ * packages/protocol/README.md, "Sign-in"). Transport-free: the hub calls `challenge()` when a
+ * link opens and `checkSignIn()` on its `hello`.
+ *
+ * - A signed `hello` is checked everywhere: the signature first, then whether the key is paired.
+ *   Only someone holding the private key can tell "not paired" from "bad signature", so the
+ *   answer gives nothing away (and a device can show "not paired" with its fingerprint).
+ * - An unsigned `hello` gets in on loopback (the simulator, until it pairs in step 2), and on
+ *   the LAN listener only with the temporary `--lan-allow-unsigned` (goes away with #36).
+ * - Refusals are logged with the key's fingerprint, never the whole key.
+ */
+
+/** A failed sign-in is answered (and the connection closed) only after this long. */
+export const SIGN_IN_FAIL_DELAY_MS = 1000;
+
+/** A paired device, as the hub knows it. */
+export interface Paired {
+  name: string;
+  key: string;
+  fingerprint: string;
+}
+
+/** Where the hub looks up keys (the `DeviceStore`, or an in-memory one in tests). */
+export interface DeviceDirectory {
+  /** This hub's id: 16 bytes, fixed for its config dir. */
+  readonly hubId: Uint8Array;
+  lookup(key: string): Paired | null;
+  /** A paired device signed in or left (for `device list`'s "last seen"). */
+  seen?(key: string, at: number): void;
+}
+
+/** Nobody paired, a random hub id: the hub's default when no store is given (tests, embedding). */
+export function memoryDirectory(paired: { name: string; key: string }[] = []): DeviceDirectory {
+  const hubId = new Uint8Array(randomBytes(HUB_ID_BYTES));
+  const list = paired.map((p) => ({ ...p, fingerprint: fingerprint(p.key) }));
+  return { hubId, lookup: (key) => list.find((p) => p.key === key) ?? null };
+}
+
+/** Which listener a connection came in on. */
+export type Via = "loopback" | "lan";
+
+/** Who is on the other end of a connection: what the hub logs and keeps with an answer. */
+export interface DeviceIdentity {
+  /** The id the device gave in `hello` (its own name for itself; not proof of anything). */
+  device: string;
+  /** The paired name, for a signed device; null for an unsigned one. */
+  name: string | null;
+  fingerprint: string | null;
+  key: string | null;
+  via: Via;
+}
+
+/** For logs: `desk (21fe-31df-a154)` or `lab-sim-1 (unsigned)`. */
+export const describeDevice = (who: DeviceIdentity): string =>
+  who.name ? `${who.name} (${who.fingerprint})` : `${who.device} (unsigned)`;
+
+/** The fingerprint of a public key (raw bytes or base64url). */
+export function fingerprint(key: Uint8Array | string): string {
+  const bytes = typeof key === "string" ? fromBase64url(key) : key;
+  if (!bytes) throw new Error("not a base64url key");
+  return formatFingerprint(createHash("sha256").update(bytes).digest());
+}
+
+const SPKI_ED25519 = Buffer.from("302a300506032b6570032100", "hex");
+
+/** Plain Ed25519 verification of `sig` over `payload` with a raw 32-byte public key. */
+export function verifyEd25519(payload: Uint8Array, key: Uint8Array, sig: Uint8Array): boolean {
+  try {
+    const pub = createPublicKey({
+      key: Buffer.concat([SPKI_ED25519, key]),
+      format: "der",
+      type: "spki",
+    });
+    return verify(null, payload, pub, sig);
+  } catch {
+    return false;
+  }
+}
+
+/** A fresh challenge for a new connection; the hub keeps `nonce` for that connection only. */
+export function challenge(hubId: Uint8Array): { nonce: Uint8Array; message: Challenge } {
+  const nonce = new Uint8Array(randomBytes(NONCE_BYTES));
+  return {
+    nonce,
+    message: {
+      t: "challenge",
+      v: PROTOCOL_VERSION,
+      hubId: toBase64url(hubId),
+      nonce: toBase64url(nonce),
+    },
+  };
+}
+
+export type SignInVerdict =
+  | { ok: true; who: DeviceIdentity; unsignedOnLan: boolean }
+  | { ok: false; code: "sign-in" | "not-paired"; message: string; log: string };
+
+/** Check a `hello` (its version already checked) against this connection's challenge. */
+export function checkSignIn(
+  hello: Hello,
+  ctx: {
+    directory: DeviceDirectory;
+    nonce: Uint8Array;
+    via: Via;
+    /** `--lan-allow-unsigned`: temporary, for the firmware's first link check (#34, until #36). */
+    lanAllowUnsigned?: boolean;
+  },
+): SignInVerdict {
+  const base = { device: hello.device, via: ctx.via };
+  if (hello.key === undefined && hello.sig === undefined) {
+    if (ctx.via === "lan" && !ctx.lanAllowUnsigned)
+      return {
+        ok: false,
+        code: "sign-in",
+        message: "this listener lets in signed devices only: send key and sig in hello",
+        log: "unsigned hello on the LAN listener",
+      };
+    return {
+      ok: true,
+      who: { ...base, name: null, fingerprint: null, key: null },
+      unsignedOnLan: ctx.via === "lan",
+    };
+  }
+  const key = hello.key === undefined ? null : fromBase64url(hello.key, KEY_BYTES);
+  const sig = hello.sig === undefined ? null : fromBase64url(hello.sig, SIGNATURE_BYTES);
+  if (!key || !sig)
+    return {
+      ok: false,
+      code: "sign-in",
+      message: "a signed hello carries both key and sig",
+      log: "hello with key or sig, not both",
+    };
+  const fp = fingerprint(key);
+  const payload = signInPayload({ v: hello.v, hubId: ctx.directory.hubId, nonce: ctx.nonce, key });
+  if (!verifyEd25519(payload, key, sig))
+    return {
+      ok: false,
+      code: "sign-in",
+      message: "bad signature",
+      log: `bad signature for key ${fp}`,
+    };
+  const paired = ctx.directory.lookup(hello.key!);
+  if (!paired)
+    return {
+      ok: false,
+      code: "not-paired",
+      message: `not paired: key ${fp}`,
+      log: `key ${fp} is not paired (openshrimp device add <name> <key>)`,
+    };
+  return {
+    ok: true,
+    who: { ...base, name: paired.name, fingerprint: paired.fingerprint, key: paired.key },
+    unsignedOnLan: false,
+  };
+}

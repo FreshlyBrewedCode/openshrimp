@@ -91,8 +91,12 @@ Transport-independent: the same messages over WebSocket (Wi-Fi) now and Bluetoot
 Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; the details are in
 [its README](../packages/protocol/README.md).
 
+- `challenge` (hub → device): the first message on every connection: the hub's id and a fresh
+  nonce, for the sign-in.
 - `hello` (device → hub): protocol version, device id, form-factor profile, catalog version, the
-  elements it draws (if not all), capabilities (touch, audio, buttons), firmware version.
+  elements it draws (if not all), capabilities (touch, audio, buttons), firmware version; a board
+  signs in here: its Ed25519 public key and a signature over the challenge (domain separator,
+  version, hub id, nonce, its key). The hub checks the signature, then whether the key is paired.
 - `welcome` (hub → device): the hub's version and clock. The device drops what it held; the full
   state follows (every `define`, then the `scene`), so a reconnect needs no resume logic.
 - `define` (hub → device): a compiled widget: elements in keep-order, `$state` resolved,
@@ -104,12 +108,12 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
 - `event` (device → hub): `button`, `choose`, `toggle`, `dismiss`; optionally numbered, so a
   device can re-send unacknowledged events (`ack`) after a reconnect.
 - `error` (hub → device): with `fatal`, the hub closes the connection (wrong version, unknown
-  profile, no `hello` first).
-- Later: audio frames for push-to-talk, pairing messages.
+  profile, no `hello` first, a failed sign-in, a key that isn't paired).
+- Later: audio frames for push-to-talk, pairing messages (the QR plus short code flow).
 
 JSON on the wire for now; a compact binary encoding (e.g. CBOR) is a later optimisation behind
-the same schema. In the hub, devices connect at `ws://127.0.0.1:7970/device`
-([docs/agents/hub.md](agents/hub.md)).
+the same schema. In the hub, devices connect at `ws://127.0.0.1:7970/device`, and boards on the
+LAN at the `--lan` listener ([docs/agents/hub.md](agents/hub.md)).
 
 ## Scene policy (the "OS")
 
@@ -220,11 +224,22 @@ agents domain is the first built-in one.
   and, if a browser sent it, come from a loopback origin (no drive-by pages). MCP and the
   integration API need a bearer token per client; tokens are stored hashed outside the repo
   (`~/.config/openshrimp/`) and revoked with `openshrimp token revoke`. Refusals are logged.
-- **Wave 1 limitation:** the device WebSocket is unauthenticated (any local process can connect
-  as a device). Pairing comes before the hub listens beyond loopback: each device has its own
-  key pair and signs in with it; the hub keeps only public keys. Registered by hand first
-  (`openshrimp device add`), then the QR plus short code flow
-  ([ADR 0009](adr/0009-device-identity-and-pairing.md)).
+- **Devices sign in** ([ADR 0009](adr/0009-device-identity-and-pairing.md)): each has its own
+  Ed25519 key pair and signs a fresh per-connection challenge bound to this hub's id, the protocol
+  version and its own key, under a fixed domain separator (byte-exact in
+  [the protocol README](../packages/protocol/README.md#sign-in)); the hub keeps only public keys,
+  in `devices.json` next to the tokens. Registered by hand for now (`openshrimp device add`,
+  `list`, `remove`; removal closes the live connection), then the QR plus short code flow. The
+  hub knows which device sent each event (who answered an ask). Failed sign-ins are answered
+  after a delay and closed; logs show key fingerprints, never keys.
+- **LAN opt-in:** `--lan <address>[:port]` (env `OPENSHRIMP_LAN`) adds a second listener that
+  serves `/device` alone, to paired devices with a valid signature; everything else there,
+  browsers included, gets an empty 404. Off by default and logged at start.
+- **Known limits until pairing step 2:** on loopback an unsigned device (the simulator) still
+  gets in, so any local process can act as a device; the LAN link is not encrypted, and the
+  device cannot yet authenticate the hub. `--lan-allow-unsigned` is a temporary, loudly logged
+  development switch for the firmware's first link check that lets unsigned devices in on the
+  LAN; it goes away with #36.
 - **Reverse-proxy opt-in (playtest / expert escape hatch):** `--allow-host <name>` (repeatable,
   env `OPENSHRIMP_ALLOW_HOSTS`) adds an exact host name to the Host and Origin checks, for a
   proxy on the same machine such as `tailscale serve`. Off by default, the hub still binds
@@ -235,7 +250,8 @@ agents domain is the first built-in one.
   grants per client and per app are the real fence.
 - Widgets have owners: `update` and `dismiss` work for the owner and for the compose grant.
 - Agent approvals surface as orange "asks" on the device; the harness keeps its own permissions.
-- Pairing: QR code plus short code compare (design round 4); each device has its own key pair.
+- Pairing (step 2): QR code plus short code compare (design round 4), for the same keys and the
+  same sign-in.
 - Firmware: never burn eFuses during development. Secure Boot and flash encryption are a later,
   deliberate release decision.
 

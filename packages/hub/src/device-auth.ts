@@ -79,8 +79,35 @@ export function fingerprint(key: Uint8Array | string): string {
 
 const SPKI_ED25519 = Buffer.from("302a300506032b6570032100", "hex");
 
-/** Plain Ed25519 verification of `sig` over `payload` with a raw 32-byte public key. */
+/**
+ * The encodings of Ed25519's small-order points (libsodium's list, compared without the sign
+ * bit, so their non-canonical spellings are caught too). A "signature" by such a key is forged
+ * without any private key (R = the identity point, S = 0 verifies for every payload), and
+ * `node:crypto` (Bun) accepts it. No real key is one of these, so the hub neither verifies nor
+ * pairs them.
+ */
+const SMALL_ORDER = [
+  "0000000000000000000000000000000000000000000000000000000000000000",
+  "0100000000000000000000000000000000000000000000000000000000000000",
+  "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+  "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+  "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+  "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+  "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+].map((h) => Buffer.from(h, "hex"));
+
+/** A public key of small order: anyone can make signatures that verify with it. */
+export function isSmallOrderKey(key: Uint8Array): boolean {
+  if (key.length !== KEY_BYTES) return false;
+  return SMALL_ORDER.some((p) => p.every((b, i) => (i === 31 ? key[i]! & 0x7f : key[i]) === b));
+}
+
+/**
+ * Plain Ed25519 verification of `sig` over `payload` with a raw 32-byte public key. A
+ * small-order key never verifies.
+ */
 export function verifyEd25519(payload: Uint8Array, key: Uint8Array, sig: Uint8Array): boolean {
+  if (isSmallOrderKey(key)) return false;
   try {
     const pub = createPublicKey({
       key: Buffer.concat([SPKI_ED25519, key]),

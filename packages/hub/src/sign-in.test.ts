@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { fromBase64url, signInPayload, toBase64url } from "@openshrimp/protocol";
-import { memoryDirectory, SIGN_IN_FAIL_DELAY_MS, type DeviceDirectory } from "./device-auth.ts";
+import {
+  isSmallOrderKey,
+  memoryDirectory,
+  SIGN_IN_FAIL_DELAY_MS,
+  type DeviceDirectory,
+} from "./device-auth.ts";
 import { Hub } from "./hub.ts";
 import { deviceKey, FakeDevice, hello, ManualClock, signedHello } from "./test-kit.ts";
 
@@ -131,6 +136,41 @@ describe("a signed hello", () => {
     d.send({ ...hello(), key: desk.key, sig: toBase64url(desk.sign(payload)) });
     clock.advance(SIGN_IN_FAIL_DELAY_MS);
     expect(d.received).toEqual([expect.objectContaining({ code: "sign-in" })]);
+  });
+
+  test("a small-order key, whose signatures anyone can forge, never verifies (even if paired)", () => {
+    // R = the identity point, S = 0: "verifies" for any payload under a small-order key.
+    const identity = toBase64url(Uint8Array.from({ length: 32 }, (_, i) => (i === 0 ? 1 : 0)));
+    const forged = toBase64url(Uint8Array.from({ length: 64 }, (_, i) => (i === 0 ? 1 : 0)));
+    const { hub, clock } = setup({ paired: [{ name: "weak", key: identity }] });
+    const d = new FakeDevice(hub, { lan: true });
+    d.send({ ...hello(), key: identity, sig: forged });
+    clock.advance(SIGN_IN_FAIL_DELAY_MS);
+    expect(d.received).toEqual([
+      { t: "error", code: "sign-in", message: "bad signature", fatal: true },
+    ]);
+    expect(hub.connectedDevices()).toEqual([]);
+  });
+
+  test("every small-order encoding is caught, with either sign bit; real keys are not", () => {
+    const hex = (h: string) => Uint8Array.from(Buffer.from(h, "hex"));
+    const small = [
+      "0000000000000000000000000000000000000000000000000000000000000000",
+      "0100000000000000000000000000000000000000000000000000000000000000",
+      "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+      "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+      "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    ];
+    for (const h of small) {
+      const k = hex(h);
+      expect(isSmallOrderKey(k)).toBe(true);
+      k[31]! ^= 0x80;
+      expect(isSmallOrderKey(k)).toBe(true);
+    }
+    for (const k of [desk, stranger, deviceKey()])
+      expect(isSmallOrderKey(fromBase64url(k.key)!)).toBe(false);
   });
 
   test("key without sig, or sig without key: sign-in", () => {

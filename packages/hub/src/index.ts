@@ -14,6 +14,7 @@ export {
   checkSignIn,
   describeDevice,
   fingerprint,
+  isSmallOrderKey,
   memoryDirectory,
   SIGN_IN_FAIL_DELAY_MS,
   verifyEd25519,

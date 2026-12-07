@@ -70,7 +70,9 @@ One message from the hub before `hello`, and none after it: the sign-in costs ha
 sends the challenge as its first notification).
 
 **Encodings.** Every binary field is unpadded base64url (RFC 4648 §5: `A-Z a-z 0-9 - _`, no `=`),
-canonical (the hub refuses stray bits in the last character):
+canonical (the hub refuses stray bits in the last character). A `hello` whose `key` or `sig` is
+not exactly this (padding, `+` or `/`, another length, stray bits) is not a valid `hello`: as the
+first message, `error` `hello-first` (fatal), at once.
 
 | Field              | Where       | Bytes | Characters |
 | ------------------ | ----------- | ----- | ---------- |
@@ -111,7 +113,9 @@ exactly this. What each part stops:
 
 1. `v` is the hub's version, else `error` `version` (fatal).
 2. `key` and `sig` both or neither, else `sign-in`. With both: the signature must verify over
-   the payload built from this connection's challenge, else `sign-in` ("bad signature"). Only
+   the payload built from this connection's challenge, else `sign-in` ("bad signature"). A key
+   that is a small-order point (such as all zeros) never verifies, because anyone can make
+   signatures for it, and `device add` refuses it; a key from a random seed never is one. Only
    then: the key must be paired, else `not-paired`, whose message is `not paired: key <fingerprint>`
    and nothing else. A device shows "not paired" and its fingerprint (later: the pairing QR).
    Since only the holder of the private key gets past the signature, the two answers tell an

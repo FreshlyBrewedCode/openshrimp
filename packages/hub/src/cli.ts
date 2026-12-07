@@ -2,7 +2,14 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { allowedHosts, configDir, DEFAULT_LAB_DIR, DEFAULT_PORT, resolvePort } from "./config.ts";
+import {
+  allowedHosts,
+  configDir,
+  dataDir,
+  DEFAULT_LAB_DIR,
+  DEFAULT_PORT,
+  resolvePort,
+} from "./config.ts";
 import {
   connect,
   disconnect,
@@ -35,6 +42,8 @@ Options:
   --allow-host <name> Also answer to this host name (repeatable, env OPENSHRIMP_ALLOW_HOSTS): for a
                       reverse proxy such as tailscale serve. Off by default; no auth on /device yet
   --config-dir <dir>  Where tokens live (default ~/.config/openshrimp, env OPENSHRIMP_CONFIG_DIR)
+  --data-dir <dir>    serve: where apps, their stores and schedules live
+                      (default ~/.local/share/openshrimp, env OPENSHRIMP_DATA_DIR)
   --role <role>       assistant (composes the screen) or watched (reports status only)
   --no-mcp            connect: skip the MCP server (status hooks only)
   --no-plugin         connect: skip the plugin (MCP server only)
@@ -48,6 +57,7 @@ async function main(argv: string[]): Promise<number> {
     options: {
       port: { type: "string" },
       "config-dir": { type: "string" },
+      "data-dir": { type: "string" },
       name: { type: "string" },
       role: { type: "string" },
       "no-mcp": { type: "boolean", default: false },
@@ -153,7 +163,15 @@ async function main(argv: string[]): Promise<number> {
   if (command === "serve" && !action) {
     const labDir = process.env.OPENSHRIMP_LAB_DIR || DEFAULT_LAB_DIR;
     const allowHosts = allowedHosts(values["allow-host"]);
-    const serving = serve({ port, tokens, version: pkg.version, allowHosts, labDir });
+    const data = dataDir(values["data-dir"]);
+    const serving = serve({
+      port,
+      tokens,
+      version: pkg.version,
+      allowHosts,
+      labDir,
+      dataDir: data,
+    });
     console.log(`openshrimp hub ${pkg.version} on ${serving.url}`);
     console.log(
       serving.labServed
@@ -163,6 +181,7 @@ async function main(argv: string[]): Promise<number> {
     console.log(`  device  ws://127.0.0.1:${serving.port}/device`);
     console.log(`  MCP     ${serving.url}/mcp  (bearer token)`);
     console.log(`  agents  ${serving.url}/api/agents/<id>  (bearer token)`);
+    console.log(`  data    ${data}`);
     console.log(
       `  tokens  ${tokens.file}${tokens.list().length ? "" : "  (none yet: openshrimp token create)"}`,
     );

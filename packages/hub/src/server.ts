@@ -1,6 +1,7 @@
 import type { Server, ServerWebSocket } from "bun";
 import { Agents } from "./agents.ts";
 import { HOST } from "./config.ts";
+import { openData, type Data } from "./data.ts";
 import { Hub, systemClock, tokenOwner, type Clock, type DeviceHandle, type Log } from "./hub.ts";
 import { handleMcp } from "./mcp.ts";
 import { hasLab, serveStatic } from "./static.ts";
@@ -60,6 +61,10 @@ export interface ServeOptions {
   allowHosts?: string[];
   /** The built design lab to serve at `/`; nothing is served when it has no `index.html`. */
   labDir?: string;
+  /** The data dir (data.ts): apps, stores, schedules. Without one nothing is kept. */
+  dataDir?: string;
+  /** The zone for wall-clock schedules; the hub's local zone by default. */
+  timeZone?: string;
 }
 
 export interface Serving {
@@ -68,6 +73,8 @@ export interface Serving {
   url: string;
   /** The design lab is served at `/`. */
   labServed: boolean;
+  /** What survives a restart; null without a data dir. */
+  data: Data | null;
   stop(): Promise<void>;
 }
 
@@ -81,6 +88,11 @@ export function serve(opts: ServeOptions): Serving {
   const clock = opts.clock ?? systemClock;
   const hub = new Hub({ clock, log, version: opts.version });
   const agents = new Agents(hub, clock);
+  const data = opts.dataDir
+    ? openData(opts.dataDir, { clock, log, timeZone: opts.timeZone })
+    : null;
+  // The apps runtime registers its handlers by owner; until then entries wait, stored.
+  data?.schedules.start();
   const allowed = (opts.allowHosts ?? []).map((h) => h.toLowerCase());
   for (const h of allowed)
     log(
@@ -190,7 +202,9 @@ export function serve(opts: ServeOptions): Serving {
     port,
     url: `http://${HOST}:${port}`,
     labServed: labDir !== null,
+    data,
     async stop() {
+      await data?.schedules.stop();
       agents.close();
       hub.close();
       await server.stop(true);

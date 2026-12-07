@@ -20,6 +20,21 @@ export function configDir(
   return join(base, "openshrimp");
 }
 
+/**
+ * Where the hub keeps what must survive a restart (apps, their stores, schedules), apart from
+ * the config dir: `--data-dir`, else `OPENSHRIMP_DATA_DIR`, else `$XDG_DATA_HOME/openshrimp`,
+ * else `~/.local/share/openshrimp`. Layout: see `openData` in data.ts.
+ */
+export function dataDir(
+  flag?: string,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  if (flag) return flag;
+  if (env.OPENSHRIMP_DATA_DIR) return env.OPENSHRIMP_DATA_DIR;
+  const base = env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+  return join(base, "openshrimp");
+}
+
 export function resolvePort(
   flag?: string,
   env: Record<string, string | undefined> = process.env,

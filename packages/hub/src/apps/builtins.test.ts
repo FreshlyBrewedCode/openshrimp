@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ANSWERED_MS } from "@openshrimp/os";
 import { openData } from "../data.ts";
 import { Hub } from "../hub.ts";
 import { FakeDevice, hello, ManualClock } from "../test-kit.ts";
@@ -179,6 +180,7 @@ describe("Reminders", () => {
     expect(w.hub.ids().sort()).toEqual(["reminders.due.r1", "reminders.due.r2"]);
     w.choose("reminders.due.r1", "later");
     await w.settle();
+    await w.advance(ANSWERED_MS); // the answered card's "got it" beat
     expect(w.hub.ids()).toEqual(["reminders.due.r2"]);
     await w.advance(30 * MIN);
     expect(w.hub.ids().sort()).toEqual(["reminders.due.r1", "reminders.due.r2"]);

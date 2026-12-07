@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { ANSWERED_MS } from "@openshrimp/os";
 import { serve, type Serving } from "./server.ts";
 import { FakeDevice, hello, ManualClock } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
@@ -163,6 +164,8 @@ describe("Reminders through MCP, end to end", () => {
     // Done on the device: a one-off leaves the store, a white check shows.
     h.choose("reminders.due.r1", "done");
     await h.settle();
+    // The answered card stays a moment for its "got it" beat.
+    await h.advance(ANSWERED_MS);
     let screen = (await h.screen()).widgets;
     expect(screen.map((w) => [w.id, w.status])).toEqual([["reminders.done.r1", "notice"]]);
     expect(screen[0]!.elements[1]).toMatchObject({ type: "Result", mark: "check" });
@@ -192,6 +195,7 @@ describe("Reminders through MCP, end to end", () => {
     expect((await h.screen()).widgets.map((w) => w.id)).toEqual(["reminders.due.r2"]);
     h.choose("reminders.due.r2", "later");
     await h.settle();
+    await h.advance(ANSWERED_MS);
     expect((await h.screen()).widgets).toEqual([]);
     list = JSON.parse((await h.call("reminders_list")).text);
     expect(list.reminders[0]).toMatchObject({ id: "r2", next: "today at 20:00 (in 30 minutes)" });
@@ -203,6 +207,7 @@ describe("Reminders through MCP, end to end", () => {
     expect((await h.screen()).widgets.map((w) => w.id)).toEqual(["reminders.due.r2"]);
     h.choose("reminders.due.r2", "done");
     await h.settle();
+    await h.advance(ANSWERED_MS);
     list = JSON.parse((await h.call("reminders_list")).text);
     expect(list.reminders).toEqual([
       {

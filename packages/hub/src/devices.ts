@@ -11,7 +11,7 @@ import {
 import { join } from "node:path";
 import { fromBase64url, HUB_ID_BYTES, KEY_BYTES, toBase64url } from "@openshrimp/protocol";
 import { z } from "zod";
-import { fingerprint, type DeviceDirectory, type Paired } from "./device-auth.ts";
+import { fingerprint, isSmallOrderKey, type DeviceDirectory, type Paired } from "./device-auth.ts";
 
 /**
  * Paired devices (ADR 0009, step 1: pairing by hand). Only public keys, no secrets, in
@@ -44,6 +44,10 @@ export function parseDeviceKey(text: string): string {
   if (!fromBase64url(key, KEY_BYTES))
     throw new Error(
       "a device key is the Ed25519 public key, 32 bytes as unpadded base64url (43 characters of A-Z a-z 0-9 - _)",
+    );
+  if (isSmallOrderKey(fromBase64url(key)!))
+    throw new Error(
+      "this is not a real device key (a small-order point: anyone could sign with it); check how the firmware prints its key",
     );
   return key;
 }

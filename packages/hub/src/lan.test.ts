@@ -201,6 +201,8 @@ describe("the device store", () => {
     expect(() => store.add("other", desk.key)).toThrow(/already paired as "desk"/);
     expect(() => store.add("bad name", deviceKey().key)).toThrow(/device name/);
     expect(() => store.add("x", "AAAA")).toThrow(/32 bytes/);
+    // An all-zero key (a firmware printing an empty buffer) is a small-order point: refused.
+    expect(() => store.add("x", "A".repeat(43))).toThrow(/small-order/);
     expect(store.lookup(desk.key)).toMatchObject({ name: "desk" });
     store.seen(desk.key, Date.UTC(2026, 11, 7, 10));
     expect(store.list()[0]!.lastSeen).toBe("2026-12-07T10:00:00.000Z");

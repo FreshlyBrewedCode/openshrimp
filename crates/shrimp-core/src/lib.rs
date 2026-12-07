@@ -9,6 +9,7 @@
 //! - [`layout`] lays a widget out in a pane: which elements keep a place and where (collapse).
 //! - [`display`] composes a frame into a display list of flat draw commands in device pixels
 //!   ([`display::compose`]).
+//! - [`sign_in`] signs the hub's challenge with the device's Ed25519 key (ADR 0009).
 //! - [`raster`] (feature `raster`) draws any rectangle of a display list into an RGB565
 //!   buffer, with glyph bitmaps baked at build time: column strips on the device.
 //!
@@ -26,6 +27,7 @@ pub mod num;
 pub mod protocol;
 #[cfg(feature = "raster")]
 pub mod raster;
+pub mod sign_in;
 pub mod time;
 pub mod tokens;
 pub mod widget;

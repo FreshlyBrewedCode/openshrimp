@@ -282,9 +282,10 @@ export function checkManifest(input: unknown): ManifestCheck {
       error(path, `${q(event)} is not a device event; use ${APP_EVENTS.join(", ")}.`);
       continue;
     }
-    const spec = templates[template];
+    // Own keys only: "constructor.choose" found Object's constructor here and threw.
+    const spec = Object.hasOwn(templates, template) ? templates[template] : undefined;
     if (!spec) {
-      if (!(isObject(input.widgets) && template in input.widgets))
+      if (!(isObject(input.widgets) && Object.hasOwn(input.widgets, template)))
         error(
           path,
           `on ${q(key)}: there is no template ${q(template)} (the app has ${list(Object.keys(templates))}).`,
@@ -395,7 +396,7 @@ function hasPointer(root: unknown, pointer: string): boolean {
     const part = raw.replaceAll("~1", "/").replaceAll("~0", "~");
     if (Array.isArray(cur) && /^\d+$/.test(part) && Number(part) < cur.length)
       cur = cur[Number(part)];
-    else if (isObject(cur) && part in cur) cur = cur[part];
+    else if (isObject(cur) && Object.hasOwn(cur, part)) cur = cur[part];
     else return false;
   }
   return true;
@@ -441,7 +442,7 @@ export function checkParams(specs: Record<string, ParamSpec>, params: unknown): 
   if (!isObject(params)) return ["params must be an object."];
   const out: string[] = [];
   for (const key of Object.keys(params))
-    if (!(key in specs))
+    if (!Object.hasOwn(specs, key))
       out.push(`unknown param ${q(key)}; the params are ${list(Object.keys(specs))}.`);
   for (const [key, spec] of Object.entries(specs)) {
     const v = params[key];

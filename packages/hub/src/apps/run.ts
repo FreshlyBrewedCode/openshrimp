@@ -134,7 +134,10 @@ export function buildWidget(
 ):
   | { ok: true; spec: WidgetSpec & { state: Record<string, unknown> } }
   | { ok: false; error: string } {
-  const t = manifest.widgets?.[template];
+  const t =
+    manifest.widgets && Object.hasOwn(manifest.widgets, template)
+      ? manifest.widgets[template]
+      : undefined;
   if (!t)
     return {
       ok: false,

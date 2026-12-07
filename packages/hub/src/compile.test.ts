@@ -182,6 +182,14 @@ describe("state", () => {
     ]);
     expect(missingBindings(spec(cpuSpec()), { cpu: 1 })).toEqual([]);
   });
+  test("a binding finds own values only, not Object.prototype's", () => {
+    const base = cpuSpec();
+    const value = { type: "Value", props: { text: { $state: "/constructor" } } };
+    // It found Object.prototype.constructor (a function) and drew nothing.
+    expect(
+      missingBindings(spec({ ...base, elements: { ...base.elements, value } }), {}),
+    ).toHaveLength(1);
+  });
   test("setPointer writes nested paths without touching the original", () => {
     const s = { a: { b: 1 } };
     expect(setPointer(s, "/a/c", true)).toEqual({ a: { b: 1, c: true } });

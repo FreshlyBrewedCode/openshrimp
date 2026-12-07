@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { deviceKey } from "./test-kit.ts";
 
 // The CLI as a user runs it, always with a temp config dir (never ~/.config/openshrimp).
 
@@ -55,4 +56,59 @@ test("serve listens on 127.0.0.1 and stops on SIGTERM", async () => {
   expect(await (await fetch(`${url}/health`)).json()).toMatchObject({ ok: true });
   p.kill("SIGTERM");
   expect(await p.exited).toBe(0);
+});
+
+test("device add, list, remove (keys only, fingerprints shown)", () => {
+  const dir = tempDir();
+  const k = deviceKey();
+  const added = run("device", "add", "desk", k.key, "--config-dir", dir);
+  expect(added.code).toBe(0);
+  expect(added.out).toContain(k.fingerprint);
+  const listed = run("device", "list", "--config-dir", dir).out;
+  expect(listed).toContain(`desk  ${k.fingerprint}`);
+  expect(listed).toContain("last seen never");
+  expect(statSync(join(dir, "devices.json")).mode & 0o777).toBe(0o600);
+  const bad = run("device", "add", "other", "not-a-key", "--config-dir", dir);
+  expect(bad.code).toBe(1);
+  expect(bad.err).toContain("unpadded base64url");
+  expect(run("device", "add", "desk", deviceKey().key, "--config-dir", dir).code).toBe(1);
+  expect(run("device", "remove", "desk", "--config-dir", dir).code).toBe(0);
+  expect(run("device", "list", "--config-dir", dir).out).toContain("No paired devices");
+  const gone = run("device", "remove", "desk", "--config-dir", dir);
+  expect(gone.code).toBe(1);
+  expect(gone.err).toContain('no paired device named "desk"');
+  expect(run("device", "frob", "--config-dir", dir).code).toBe(1);
+});
+
+test("serve --lan: says where, that only paired devices get in, and that it isn't encrypted", async () => {
+  const dir = tempDir();
+  expect(run("serve", "--lan-allow-unsigned", "--config-dir", dir).err).toContain("needs --lan");
+  expect(run("serve", "--lan", "lan.example", "--config-dir", dir).err).toContain("not <address>");
+  const p = Bun.spawn(
+    ["bun", cli, "serve", "--port", "0", "--lan", "127.0.0.1:0", "--config-dir", dir],
+    { stdout: "pipe" },
+  );
+  const stop = async () => {
+    p.kill("SIGTERM");
+    return p.exited;
+  };
+  const reader = p.stdout.getReader();
+  let out = "";
+  try {
+    while (!/\n {2}devices [^\n]*\n/.test(out)) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      out += new TextDecoder().decode(value);
+    }
+  } catch (e) {
+    await stop();
+    throw e;
+  }
+  const exited = stop();
+  expect(out).toMatch(/LAN listener on 127\.0\.0\.1:\d+: \/device only, paired devices only/);
+  expect(out).toContain("not encrypted");
+  expect(out).toMatch(
+    / {2}LAN {5}ws:\/\/127\.0\.0\.1:\d+\/device {2}\(paired devices only, NOT ENCRYPTED yet\)/,
+  );
+  expect(await exited).toBe(0);
 });

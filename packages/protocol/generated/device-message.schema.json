@@ -71,6 +71,18 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 32
+        },
+        "key": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "sig": {
+          "type": "string",
+          "minLength": 86,
+          "maxLength": 86,
+          "pattern": "^[A-Za-z0-9_-]+$"
         }
       },
       "required": [

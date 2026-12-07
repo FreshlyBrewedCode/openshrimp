@@ -2,8 +2,17 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { allowedHosts, configDir, DEFAULT_LAB_DIR, DEFAULT_PORT, resolvePort } from "./config.ts";
+import {
+  allowedHosts,
+  configDir,
+  DEFAULT_LAB_DIR,
+  DEFAULT_PORT,
+  lanListen,
+  resolvePort,
+} from "./config.ts";
 import { connect, disconnect, findClaude, MARKETPLACE_REMOTE, probeHub } from "./connect.ts";
+import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
+import { DeviceStore } from "./devices.ts";
 import { serve } from "./server.ts";
 import { TokenStore } from "./tokens.ts";
 import pkg from "../package.json" with { type: "json" };
@@ -15,14 +24,19 @@ Commands:
   token create [--name <name>]   Create a bearer token for an MCP client or integration (shown once)
   token list                     List tokens (never the secrets)
   token revoke <id|name>         Revoke a token
-  connect claude-code            Set up Claude Code: token, client file, MCP server, plugin
+${DEVICE_HELP}  connect claude-code            Set up Claude Code: token, client file, MCP server, plugin
   disconnect claude-code         Undo all of it
 
 Options:
   --port <n>          Port on 127.0.0.1 (default ${DEFAULT_PORT}, env OPENSHRIMP_PORT; 0 = any free port)
   --allow-host <name> Also answer to this host name (repeatable, env OPENSHRIMP_ALLOW_HOSTS): for a
-                      reverse proxy such as tailscale serve. Off by default; no auth on /device yet
-  --config-dir <dir>  Where tokens live (default ~/.config/openshrimp, env OPENSHRIMP_CONFIG_DIR)
+                      reverse proxy such as tailscale serve. Off by default; unsigned devices get in
+  --lan <addr>[:port] serve: also listen on this address for devices (env OPENSHRIMP_LAN): /device
+                      only, paired devices with a valid signature only. Off by default; the port
+                      defaults to --port. Not encrypted yet: a network you trust only
+  --lan-allow-unsigned  serve: TEMPORARY development switch: unsigned devices get in on the LAN
+                      listener too (the firmware's first link check). Goes away with #36
+  --config-dir <dir>  Where tokens, paired devices and the hub id live (default ~/.config/openshrimp, env OPENSHRIMP_CONFIG_DIR)
   --no-mcp            connect: skip the MCP server (status hooks only)
   --no-plugin         connect: skip the plugin (MCP server only)
   -h, --help          This help
@@ -39,6 +53,8 @@ async function main(argv: string[]): Promise<number> {
       "no-mcp": { type: "boolean", default: false },
       "no-plugin": { type: "boolean", default: false },
       "allow-host": { type: "string", multiple: true },
+      lan: { type: "string" },
+      "lan-allow-unsigned": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -81,6 +97,16 @@ async function main(argv: string[]): Promise<number> {
     return 1;
   }
 
+  if (command === "device") {
+    const store = new DeviceStore(configDir(values["config-dir"]));
+    const code = deviceCommand(store, action, arg, positionals.slice(3), (l) => console.log(l));
+    if (code === null) {
+      console.error(DEVICE_USAGE);
+      return 1;
+    }
+    return code;
+  }
+
   if ((command === "connect" || command === "disconnect") && action === "claude-code" && !arg) {
     const dir = configDir(values["config-dir"]);
     const claude = findClaude();
@@ -108,7 +134,25 @@ async function main(argv: string[]): Promise<number> {
   if (command === "serve" && !action) {
     const labDir = process.env.OPENSHRIMP_LAB_DIR || DEFAULT_LAB_DIR;
     const allowHosts = allowedHosts(values["allow-host"]);
-    const serving = serve({ port, tokens, version: pkg.version, allowHosts, labDir });
+    const lan = lanListen(values.lan);
+    if (values["lan-allow-unsigned"] && !lan) throw new Error("--lan-allow-unsigned needs --lan");
+    const devices = new DeviceStore(configDir(values["config-dir"]));
+    const serving = serve({
+      port,
+      tokens,
+      version: pkg.version,
+      allowHosts,
+      labDir,
+      devices,
+      lan,
+      lanAllowUnsigned: values["lan-allow-unsigned"],
+    });
+    // Handlers first: a SIGTERM right after the banner (a test, a supervisor) stops it cleanly.
+    const stopped = new Promise<number>((resolve) => {
+      const stop = () => void serving.stop().then(() => resolve(0));
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+    });
     console.log(`openshrimp hub ${pkg.version} on ${serving.url}`);
     console.log(
       serving.labServed
@@ -116,16 +160,19 @@ async function main(argv: string[]): Promise<number> {
         : "  lab     not built: run `bun run lab:build` to serve the simulator here (or `bun run demo`)",
     );
     console.log(`  device  ws://127.0.0.1:${serving.port}/device`);
+    if (serving.lanUrl)
+      console.log(
+        `  LAN     ${serving.lanUrl}  (paired devices only, NOT ENCRYPTED yet${values["lan-allow-unsigned"] ? "; UNSIGNED devices allowed" : ""})`,
+      );
     console.log(`  MCP     ${serving.url}/mcp  (bearer token)`);
     console.log(`  agents  ${serving.url}/api/agents/<id>  (bearer token)`);
     console.log(
       `  tokens  ${tokens.file}${tokens.list().length ? "" : "  (none yet: openshrimp token create)"}`,
     );
-    return new Promise<number>((resolve) => {
-      const stop = () => void serving.stop().then(() => resolve(0));
-      process.once("SIGINT", stop);
-      process.once("SIGTERM", stop);
-    });
+    console.log(
+      `  devices ${devices.file}${devices.list().length ? "" : "  (none paired: openshrimp device add)"}`,
+    );
+    return stopped;
   }
 
   console.error(`unknown command: ${positionals.join(" ")}\n\n${HELP}`);

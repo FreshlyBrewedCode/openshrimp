@@ -1,10 +1,51 @@
+import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 /** The hub listens here unless `--port` or `OPENSHRIMP_PORT` says otherwise. */
 export const DEFAULT_PORT = 7970;
-/** Loopback only: nothing listens beyond this machine (principle 5). Not configurable. */
+/**
+ * Loopback: everything (MCP, the agents API, the lab, `/device`) listens here (principle 5). Not
+ * configurable. The one opt-in beyond it is the LAN listener (`lanListen`), which serves
+ * `/device` alone, to paired devices only.
+ */
 export const HOST = "127.0.0.1";
+
+/** Where the LAN listener binds: an IP address, and a port (default: the hub's own port). */
+export interface LanListen {
+  hostname: string;
+  port?: number;
+}
+
+/**
+ * `--lan <address>[:port]` (env `OPENSHRIMP_LAN`): also listen on this address, for devices on
+ * the LAN. An IP literal (`192.0.2.10`, `192.0.2.10:7970`, `[2001:db8::10]:7970`, or a wildcard
+ * `0.0.0.0` / `::` with a port of its own); no host names. Off (null) when unset.
+ */
+export function lanListen(
+  flag?: string,
+  env: Record<string, string | undefined> = process.env,
+): LanListen | null {
+  const raw = (flag ?? env.OPENSHRIMP_LAN ?? "").trim();
+  if (raw === "") return null;
+  let host = raw;
+  let port: string | undefined;
+  const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(raw);
+  if (bracketed) [, host, port] = bracketed as unknown as [string, string, string | undefined];
+  else if (raw.split(":").length === 2) [host, port] = raw.split(":") as [string, string];
+  const bad = () =>
+    new Error(
+      `--lan: "${raw}" is not <address>[:port] (an IP address such as 192.0.2.10 or 192.0.2.10:7970; IPv6 in brackets with a port)`,
+    );
+  if (!isIP(host!)) throw bad();
+  if (port === undefined) return { hostname: host! };
+  const n = Number(port);
+  if (!/^\d+$/.test(port) || n < 0 || n > 65535) throw bad();
+  return { hostname: host!, port: n };
+}
+
+/** `0.0.0.0` and `::` (every address): such a listener can't share the loopback listener's port. */
+export const isWildcard = (hostname: string) => hostname === "0.0.0.0" || hostname === "::";
 
 /**
  * Where tokens (and later settings) live, outside the repo: `--config-dir`, else

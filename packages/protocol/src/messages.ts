@@ -12,6 +12,7 @@ import {
 } from "@openshrimp/schema";
 import { z } from "zod";
 import { Scene, WidgetId } from "./scene.ts";
+import { Base64url, HUB_ID_BYTES, KEY_BYTES, NONCE_BYTES, SIGNATURE_BYTES } from "./sign-in.ts";
 
 /**
  * The device protocol: every message between a device (or the lab's simulator) and its one
@@ -25,14 +26,19 @@ import { Scene, WidgetId } from "./scene.ts";
  *   ISO 8601 inside time bindings.
  * - `define` is idempotent: the same `id` + `rev` can arrive twice. `patch` replaces whole prop
  *   values, so a repeated patch is harmless too. `scene` is always the whole scene.
+ * - Every connection starts with the hub's `challenge`; the device's first message is `hello`,
+ *   signed with its key when it has one (the sign-in, `sign-in.ts`).
  * - After every `hello` the hub sends the full state (`welcome`, every `define`, the `scene`),
  *   so a reconnect needs no resume logic: the device drops what it held on `welcome`.
  * - Additions inside a version are new optional fields or new message types, which an older
  *   peer ignores. `PROTOCOL_VERSION` moves only when a field changes meaning or goes away.
  */
 
-/** Version 1: wave 1 (hello, welcome, define, patch, scene, forget, event, ack, error). */
-export const PROTOCOL_VERSION = 1;
+/**
+ * Version 2: the sign-in (a `challenge` opens every connection, `hello` carries `key` and `sig`).
+ * Version 1 was wave 1 (hello, welcome, define, patch, scene, forget, event, ack, error).
+ */
+export const PROTOCOL_VERSION = 2;
 
 /** A device's own id: stable across reboots, no secrets, no serial numbers. */
 export const DeviceId = z
@@ -46,7 +52,9 @@ const TimeText = z.union([Countdown, Elapsed]);
 
 /**
  * The first message on every connection. Says who the device is and what it can draw; the hub
- * compiles widgets for exactly that.
+ * compiles widgets for exactly that. A device with a key signs in here: `key` and `sig` over the
+ * connection's `challenge` (both or neither; see `signInPayload`). Without them it is an
+ * unsigned device, which the hub lets in on loopback only (the simulator, until it pairs).
  */
 export const Hello = z.strictObject({
   t: z.literal("hello"),
@@ -67,6 +75,10 @@ export const Hello = z.strictObject({
   /** Physical buttons (the first boards have three: top, middle, bottom). */
   buttons: z.number().int().min(0).max(8),
   firmware: z.string().min(1).max(32),
+  /** The device's Ed25519 public key, 32 bytes as unpadded base64url: its identity. */
+  key: Base64url(KEY_BYTES).optional(),
+  /** Ed25519 signature (64 bytes, unpadded base64url) of the sign-in payload for this connection. */
+  sig: Base64url(SIGNATURE_BYTES).optional(),
 });
 export type Hello = z.infer<typeof Hello>;
 
@@ -119,6 +131,22 @@ export const DeviceMessage = z.discriminatedUnion("t", [Hello, Event]);
 export type DeviceMessage = z.infer<typeof DeviceMessage>;
 
 // ---------- hub → device ----------
+
+/**
+ * The hub's first message on every connection, sent as soon as the link is open. A device that
+ * signs in waits for it, then answers with a signed `hello`. The nonce is fresh per connection
+ * and good for this connection only.
+ */
+export const Challenge = z.strictObject({
+  t: z.literal("challenge"),
+  /** The protocol version the hub speaks. */
+  v: z.number().int().positive(),
+  /** This hub's id (16 bytes, unpadded base64url), fixed for the hub's config dir. */
+  hubId: Base64url(HUB_ID_BYTES),
+  /** 32 random bytes, unpadded base64url. */
+  nonce: Base64url(NONCE_BYTES),
+});
+export type Challenge = z.infer<typeof Challenge>;
 
 /** The answer to a good `hello`. The device drops every define it holds; the full state follows. */
 export const Welcome = z.strictObject({
@@ -229,6 +257,16 @@ export const ERROR_CODES = [
   "invalid",
   /** An event for a widget or element the hub doesn't know (any more). */
   "unknown-widget",
+  /**
+   * The sign-in failed: a bad signature, `key` without `sig` (or the other way round), or no
+   * signature where the hub requires one (its LAN listener). Fatal.
+   */
+  "sign-in",
+  /**
+   * The signature is good but the hub doesn't know the key (or it was removed). The message names
+   * the key's fingerprint and nothing secret; a device shows "not paired". Fatal.
+   */
+  "not-paired",
 ] as const;
 
 /** Something went wrong. With `fatal`, the hub closes the connection after sending it. */
@@ -241,6 +279,7 @@ export const ErrorMessage = z.strictObject({
 export type ErrorMessage = z.infer<typeof ErrorMessage>;
 
 export const HubMessage = z.discriminatedUnion("t", [
+  Challenge,
   Welcome,
   Define,
   Patch,
@@ -249,7 +288,15 @@ export const HubMessage = z.discriminatedUnion("t", [
   Ack,
   ErrorMessage,
 ]);
-export type HubMessage = Welcome | Define | Patch | SceneMessage | Forget | Ack | ErrorMessage;
+export type HubMessage =
+  | Challenge
+  | Welcome
+  | Define
+  | Patch
+  | SceneMessage
+  | Forget
+  | Ack
+  | ErrorMessage;
 
 /** Largest message a device sends (bytes of JSON); the hub drops bigger ones. */
 export const MAX_DEVICE_MESSAGE = 1024;

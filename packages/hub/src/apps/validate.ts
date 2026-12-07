@@ -200,7 +200,8 @@ export async function validate(input: unknown, deps: Deps, store?: Store): Promi
 /** The store of a kept app with the top-level keys a new version's state adds. */
 export function mergeMissing(store: Store, initial: Store): Store {
   const out = structuredClone(store);
-  for (const [k, v] of Object.entries(initial)) if (!(k in out)) out[k] = structuredClone(v);
+  for (const [k, v] of Object.entries(initial))
+    if (!Object.hasOwn(out, k)) out[k] = structuredClone(v);
   return out;
 }
 

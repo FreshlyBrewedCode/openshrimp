@@ -123,7 +123,7 @@ function getPointer(root: unknown, pointer: string): { found: boolean; value?: u
     const part = raw.replaceAll("~1", "/").replaceAll("~0", "~");
     if (Array.isArray(cur) && /^\d+$/.test(part) && Number(part) < cur.length)
       cur = cur[Number(part)];
-    else if (isObject(cur) && part in cur) cur = cur[part];
+    else if (isObject(cur) && Object.hasOwn(cur, part)) cur = cur[part];
     else return { found: false };
   }
   return { found: true, value: cur };

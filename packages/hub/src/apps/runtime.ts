@@ -531,7 +531,8 @@ export class AppRuntime {
   ): Promise<Outcome<{ result: Json; logs: string[] }>> {
     const app = this.apps.get(id);
     if (!app) return this.unknown(id);
-    const def = app.manifest.actions?.[action];
+    const actions = app.manifest.actions ?? {};
+    const def = Object.hasOwn(actions, action) ? actions[action] : undefined;
     if (!def)
       return {
         ok: false,

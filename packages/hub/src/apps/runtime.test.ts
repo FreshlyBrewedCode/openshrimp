@@ -293,6 +293,10 @@ describe("runs", () => {
   test("action params are checked against their types before anything runs", async () => {
     const w = world();
     await w.apps.keep(remindersApp());
+    expect(await w.apps.call("reminders", "constructor")).toEqual({
+      ok: false,
+      error: 'The app "reminders" has no action "constructor" (it has add, remove, list).',
+    });
     expect(await w.apps.call("reminders", "add", { text: 3 })).toEqual({
       ok: false,
       error: "add: text is 3; it must be a string. at is missing (string).",
@@ -409,7 +413,7 @@ describe("runs", () => {
     // Writing the store while a call runs would be undone when the call ends: refused.
     const early = await w.apps.testRun(app, "early");
     expect(early.ok && early.run.ok).toBe(false);
-    expect(early.ok && !early.run.ok && early.run.error.message).toContain("await the call first");
+    expect(early.ok && early.run.error?.message).toContain("await the call first");
     await w.stop();
   });
 

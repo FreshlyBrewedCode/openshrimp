@@ -1,0 +1,11 @@
+{
+  "name": "app-sandbox-spike",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@jitl/quickjs-ng-wasmfile-release-sync": "0.32.0",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "quickjs-emscripten-core": "0.32.0",
+    "quickjs-wasi": "3.7.1"
+  }
+}

@@ -1,0 +1,343 @@
+// The same contract, run against each candidate: async tools, errors as data, every limit.
+import { describe, expect, test } from "bun:test";
+import type { Runner, RunResult, ToolTree } from "./common.ts";
+import { createEmscriptenRunner } from "./emscripten.ts";
+import { createWasiRunner } from "./wasi.ts";
+
+const runners: Runner[] = [createWasiRunner(), await createEmscriptenRunner("ng")];
+const now = Date.UTC(2026, 11, 7, 19, 0, 0);
+
+function memoryTools() {
+  const store: Record<string, unknown> = { items: [] };
+  const shown: unknown[] = [];
+  const tools: ToolTree = {
+    store: {
+      get: async (path) => store[String(path).slice(1)] ?? null,
+      set: async (path, value) => {
+        store[String(path).slice(1)] = value as never;
+        return true;
+      },
+    },
+    screen: { show: async (template, opts) => (shown.push({ template, opts }), undefined) },
+    schedule: {
+      once: async (_at, _fn, _p) => {
+        await Bun.sleep(2);
+        return { id: "s1" };
+      },
+    },
+    slow: { wait: async (ms) => (await Bun.sleep(Number(ms)), "done") },
+    broken: {
+      fail: async () => {
+        throw new Error("upstream said no");
+      },
+    },
+  };
+  return { tools, store, shown };
+}
+
+const expectErr = (r: RunResult) => {
+  if (r.ok) throw new Error(`expected an error, got ${JSON.stringify(r.result)}`);
+  return r.error;
+};
+
+for (const runner of runners) {
+  describe(runner.name, () => {
+    test("a reminder firing: async/await over nested tools, JSON both ways", async () => {
+      const { tools, shown } = memoryTools();
+      const code = `
+        const items = (await tools.store.get("/items")) ?? [];
+        items.push({ id: params.id, text: params.text, at: ctx.now });
+        await tools.store.set("/items", items);
+        await tools.screen.show("due", { key: params.id, state: { text: params.text } });
+        const s = await tools.schedule.once("+30m", "fire", { id: params.id });
+        return { count: items.length, scheduled: s.id };`;
+      const r = await runner.run(code, {
+        params: { id: "r1", text: "Trash" },
+        ctx: { now },
+        tools,
+      });
+      expect(r).toMatchObject({ ok: true, result: { count: 1, scheduled: "s1" } });
+      expect(shown).toEqual([{ template: "due", opts: { key: "r1", state: { text: "Trash" } } }]);
+      expect(r.stats.toolCalls).toBe(4);
+    });
+
+    test("tool calls can run concurrently with Promise.all", async () => {
+      const { tools } = memoryTools();
+      const t = performance.now();
+      const r = await runner.run(
+        `return await Promise.all([1,2,3,4].map(() => tools.slow.wait(50)));`,
+        { ctx: { now }, tools },
+      );
+      expect(r).toMatchObject({ ok: true, result: ["done", "done", "done", "done"] });
+      expect(performance.now() - t).toBeLessThan(150);
+    });
+
+    test("isolation: no host globals, no network, no fs, no clock beyond ctx.now", async () => {
+      const r = await runner.run(
+        `return {
+          kinds: [typeof process, typeof Bun, typeof require, typeof fetch, typeof XMLHttpRequest, typeof setTimeout,
+                  typeof console, typeof performance, typeof __call, typeof std, typeof os, typeof WebAssembly],
+          now: Date.now(), d: new Date().toISOString(), later: Date.now(),
+          frozen: Object.isFrozen(tools) && Object.isFrozen(tools.store),
+        };`,
+        { ctx: { now }, tools: memoryTools().tools },
+      );
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      const out = r.result as {
+        kinds: string[];
+        now: number;
+        d: string;
+        later: number;
+        frozen: boolean;
+      };
+      expect(out.kinds.every((k) => k === "undefined")).toBe(true);
+      expect(out.now).toBe(now);
+      expect(out.later).toBe(now);
+      expect(out.d).toBe("2026-12-07T19:00:00.000Z");
+      expect(out.frozen).toBe(true);
+    });
+
+    test("isolation: the guest cannot reach the host through a tool function", async () => {
+      const r = await runner.run(
+        `const F = tools.store.get.constructor.constructor;
+         return [F("return typeof process")(), typeof F("return this")().Bun];`,
+        { ctx: { now }, tools: memoryTools().tools },
+      );
+      expect(r).toMatchObject({ ok: true, result: ["undefined", "undefined"] });
+    });
+
+    test("syntax error: kind, message and the user's line", async () => {
+      const e = expectErr(
+        await runner.run(`const a = 1;\nconst b = ;\nreturn a;`, { ctx: { now } }),
+      );
+      expect(e.kind).toBe("syntax");
+      expect(e.line).toBe(2);
+    });
+
+    test("thrown error: message and line", async () => {
+      const e = expectErr(
+        await runner.run(`const a = 1;\n\nthrow new Error("no items");`, { ctx: { now } }),
+      );
+      expect(e).toMatchObject({ kind: "runtime", message: "Error: no items", line: 3 });
+    });
+
+    test("bad tool call: a tool that does not exist", async () => {
+      const e = expectErr(
+        await runner.run(`\nawait tools.store.delete("/x");`, {
+          ctx: { now },
+          tools: memoryTools().tools,
+        }),
+      );
+      expect(e.kind).toBe("runtime");
+      expect(e.message).toContain("not a function");
+      expect(e.line).toBe(2);
+    });
+
+    test("bad tool call: a tool that fails; the guest may catch it", async () => {
+      const { tools } = memoryTools();
+      const e = expectErr(await runner.run(`await tools.broken.fail();`, { ctx: { now }, tools }));
+      expect(e.message).toBe("Error: tools.broken.fail failed: upstream said no");
+      const r = await runner.run(
+        `try { await tools.broken.fail(); } catch (e) { return "caught: " + e.message; }`,
+        { ctx: { now }, tools },
+      );
+      expect(r).toMatchObject({
+        ok: true,
+        result: "caught: tools.broken.fail failed: upstream said no",
+      });
+    });
+
+    test("bad tool call: arguments that are not JSON", async () => {
+      const e = expectErr(
+        await runner.run(`await tools.store.set("/x", 10n);`, {
+          ctx: { now },
+          tools: memoryTools().tools,
+        }),
+      );
+      expect(e.kind).toBe("runtime");
+      expect(e.message).toContain("TypeError");
+    });
+
+    test("limit: wall time includes time spent awaiting a tool", async () => {
+      const t = performance.now();
+      const e = expectErr(
+        await runner.run(`await tools.slow.wait(5000); return 1;`, {
+          ctx: { now },
+          tools: memoryTools().tools,
+          limits: { wallMs: 200 },
+        }),
+      );
+      expect(e).toMatchObject({ kind: "limit", limit: "wall" });
+      expect(performance.now() - t).toBeLessThan(260);
+    });
+
+    test("limit: a busy loop is interrupted, and so is one after an await", async () => {
+      for (const code of [`while (true) {}`, `await tools.slow.wait(10);\nfor (;;) {}`]) {
+        const t = performance.now();
+        const e = expectErr(
+          await runner.run(code, {
+            ctx: { now },
+            tools: memoryTools().tools,
+            limits: { cpuMs: 50 },
+          }),
+        );
+        expect(e).toMatchObject({ kind: "limit", limit: "cpu" });
+        expect(performance.now() - t).toBeLessThan(150);
+      }
+    });
+
+    test("limit: a busy loop cannot catch the interrupt", async () => {
+      const e = expectErr(
+        await runner.run(`for (;;) { try { while (true) {} } catch (e) {} }`, {
+          ctx: { now },
+          limits: { cpuMs: 50 },
+        }),
+      );
+      expect(e).toMatchObject({ kind: "limit", limit: "cpu" });
+    });
+
+    // quickjs-emscripten 0.31/0.32 report the limit (dumpMemoryUsage shows it) but do not enforce
+    // it: 160 MB under an 8 MB limit succeeds. Kept as an expected failure there.
+    const memTest = runner.name.startsWith("quickjs-emscripten") ? test.failing : test;
+
+    memTest("limit: memory (160 MB of arrays under an 8 MB limit)", async () => {
+      const e = expectErr(
+        await runner.run(
+          `const a = []; for (let i = 0; i < 200; i++) a.push(new Array(100000).fill(i)); return a.length;`,
+          {
+            ctx: { now },
+            limits: { memoryBytes: 8 << 20, cpuMs: 5000 },
+          },
+        ),
+      );
+      expect(e).toMatchObject({ kind: "limit", limit: "memory" });
+    });
+
+    memTest("limit: memory cannot be caught by the guest", async () => {
+      const e = expectErr(
+        await runner.run(
+          `try { const a = []; for (let i = 0; i < 200; i++) a.push(("x" + i).repeat(100000)); } catch (e) { return "caught"; }`,
+          {
+            ctx: { now },
+            limits: { memoryBytes: 8 << 20, cpuMs: 5000 },
+          },
+        ),
+      );
+      expect(e).toMatchObject({ kind: "limit", limit: "memory" });
+    });
+
+    test("limit: stack depth", async () => {
+      const e = expectErr(
+        await runner.run(`function f(n) { return f(n + 1) + 1; }\nreturn f(0);`, { ctx: { now } }),
+      );
+      expect(e).toMatchObject({ kind: "limit", limit: "stack", line: 1 });
+    });
+
+    test("limit: number of tool calls, even if the guest catches the rejection", async () => {
+      const e = expectErr(
+        await runner.run(
+          `for (let i = 0; i < 100; i++) { try { await tools.store.get("/items"); } catch {} } return "kept going";`,
+          {
+            ctx: { now },
+            tools: memoryTools().tools,
+            limits: { toolCalls: 10 },
+          },
+        ),
+      );
+      expect(e).toMatchObject({ kind: "limit", limit: "toolCalls" });
+    });
+
+    test("limit: size of params, tool arguments, tool results and the result", async () => {
+      const big = "x".repeat(10_000);
+      const limits = { paramsBytes: 4096, toolIoBytes: 4096, resultBytes: 4096 };
+      const { tools } = memoryTools();
+      expect(
+        expectErr(await runner.run(`return 1;`, { params: { big }, ctx: { now }, limits })),
+      ).toMatchObject({ limit: "params" });
+      expect(
+        expectErr(
+          await runner.run(`await tools.store.set("/a", "x".repeat(10000));`, {
+            ctx: { now },
+            tools,
+            limits,
+          }),
+        ),
+      ).toMatchObject({
+        limit: "toolIo",
+      });
+      const bigTools: ToolTree = { data: { load: async () => big } };
+      expect(
+        expectErr(
+          await runner.run(`return (await tools.data.load()).length;`, {
+            ctx: { now },
+            tools: bigTools,
+            limits,
+          }),
+        ),
+      ).toMatchObject({
+        limit: "toolIo",
+      });
+      expect(
+        expectErr(await runner.run(`return "x".repeat(10000);`, { ctx: { now }, limits })),
+      ).toMatchObject({ limit: "result" });
+    });
+
+    test("limit: awaiting something that never settles ends at once", async () => {
+      const e = expectErr(await runner.run(`await new Promise(() => {});`, { ctx: { now } }));
+      expect(e).toMatchObject({ kind: "limit", limit: "stuck" });
+    });
+
+    test("the hub's event loop stays responsive while a run spins", async () => {
+      let last = performance.now();
+      let worst = 0;
+      const probe = setInterval(() => {
+        const t = performance.now();
+        worst = Math.max(worst, t - last);
+        last = t;
+      }, 1);
+      const runs = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          runner.run(
+            `for (let i = 0; ; i++) { if (i % 1000 === 0) await tools.store.get("/items"); }`,
+            {
+              ctx: { now },
+              tools: memoryTools().tools,
+              limits: { cpuMs: 100, wallMs: 2000, toolCalls: 10_000 },
+            },
+          ),
+        ),
+      );
+      clearInterval(probe);
+      for (const r of runs) expect(expectErr(r).limit).toBe("cpu");
+      // Each synchronous stretch is short (it awaits often); no single block may approach cpuMs.
+      expect(worst).toBeLessThan(50);
+    });
+
+    test("save-time check parses without running", async () => {
+      expect(await runner.check(`while (true) {}`)).toEqual({ ok: true });
+      const c = await runner.check(`const a = 1;\nreturn a +;`);
+      expect(c.ok).toBe(false);
+      if (!c.ok) expect(c.error).toMatchObject({ kind: "syntax", line: 2 });
+    });
+
+    test("tool calls the function forgot to await still finish before the run ends", async () => {
+      let written = false;
+      const tools: ToolTree = {
+        store: { set: async () => (await Bun.sleep(30), (written = true)) },
+      };
+      const r = await runner.run(`tools.store.set("/a", 1); return "early";`, {
+        ctx: { now },
+        tools,
+      });
+      expect(r).toMatchObject({ ok: true, result: "early" });
+      expect(written).toBe(true);
+    });
+
+    test("runs do not share state", async () => {
+      await runner.run(`globalThis.leak = 42; Object.prototype.polluted = 1;`, { ctx: { now } });
+      const r = await runner.run(`return [typeof leak, ({}).polluted];`, { ctx: { now } });
+      expect(r).toMatchObject({ ok: true, result: ["undefined", null] });
+    });
+  });
+}

@@ -9,8 +9,12 @@ runs its functions on a schedule, on device events and when an agent calls one o
   Schema: `packages/schema/generated/app.schema.json`.
 - The runtime: `packages/hub/src/apps/` (`runtime.ts` the `AppRuntime`, `run.ts` one run and its
   tools, `validate.ts` validation and test runs, `sandbox.ts` + `quickjs.ts` the sandbox).
+- The MCP tools for apps: `packages/hub/src/mcp-apps.ts` ([below](#the-mcp-tools)).
+- **Reminders**, the first built-in app: `packages/hub/src/apps/builtin/reminders.json`, a
+  manifest like any other ([below](#reminders)).
+- The CLI: `openshrimp app list / show / pause / resume / remove / approve` ([below](#the-cli)).
 - The test apps (`packages/hub/src/apps/test-apps.ts`): a Reminders app close to the built-in one,
-  and a small one with a toggle, a trigger and a load.
+  a small one with a toggle, a trigger and a load, and a countdown with two actions.
 
 ## A manifest
 
@@ -121,18 +125,19 @@ it.
 
 ### Tools
 
-| Tool                                                     | Does                                                                                                                                   |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `tools.store.get(path?)`                                 | the value at a JSON Pointer (`"/items/0/text"`; `""` or none: the whole store), or `undefined`                                         |
-| `tools.store.set(path, value)`                           | set it; objects on the way are created; `"/items/-"` appends to an array. Over 64 KiB is refused                                       |
-| `tools.store.patch(path, value)`                         | JSON merge patch at the path: objects merge, `null` deletes a key                                                                      |
-| `tools.screen.show(template, { key?, state? })`          | create or replace the widget for this template and key (default key `"main"`); returns `{ id }`                                        |
-| `tools.screen.dismiss(key, template?)`                   | take the app's widgets with this key (of one template, or all) off the screen                                                          |
-| `tools.schedule.at(when, fn, params?, { id?, repeat? })` | run `fn` at `when`: epoch ms, ISO 8601, `"+30m"`, `"19:00"`; with `repeat: "daily" \| "weekdays"` every day. Returns the id            |
-| `tools.schedule.once(when, fn, params?, { id? })`        | the same, never repeating (reads well for a snooze)                                                                                    |
-| `tools.schedule.every(interval, fn, params?, { id? })`   | every `"5m"`, `"2h"` or N seconds (at least 10 s)                                                                                      |
-| `tools.schedule.cancel(id)`                              | remove one; true when it existed                                                                                                       |
-| `tools.call(fn, params?)`                                | run another function of the app in the same run (same store copy, same all-or-nothing); returns its result. At most 3 deep, 20 per run |
+| Tool                                                     | Does                                                                                                                                                        |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tools.store.get(path?)`                                 | the value at a JSON Pointer (`"/items/0/text"`; `""` or none: the whole store), or `undefined`                                                              |
+| `tools.store.set(path, value)`                           | set it; objects on the way are created; `"/items/-"` appends to an array. Over 64 KiB is refused                                                            |
+| `tools.store.patch(path, value)`                         | JSON merge patch at the path: objects merge, `null` deletes a key                                                                                           |
+| `tools.screen.show(template, { key?, state? })`          | create or replace the widget for this template and key (default key `"main"`); returns `{ id }`                                                             |
+| `tools.screen.dismiss(key, template?)`                   | take the app's widgets with this key (of one template, or all) off the screen                                                                               |
+| `tools.schedule.at(when, fn, params?, { id?, repeat? })` | run `fn` at `when`: epoch ms, ISO 8601, `"+30m"`, `"19:00"`; with `repeat: "daily" \| "weekdays"` every day. Returns the id                                 |
+| `tools.schedule.once(when, fn, params?, { id? })`        | the same, never repeating (reads well for a snooze)                                                                                                         |
+| `tools.schedule.every(interval, fn, params?, { id? })`   | every `"5m"`, `"2h"` or N seconds (at least 10 s)                                                                                                           |
+| `tools.schedule.cancel(id)`                              | remove one; true when it existed                                                                                                                            |
+| `tools.schedule.get(id)` / `tools.schedule.list()`       | one of the app's schedules / all of them, soonest first: `{ id, fn, next, at?, repeat?, every?, params? }` (`next` in epoch ms; this run's own calls count) |
+| `tools.call(fn, params?)`                                | run another function of the app in the same run (same store copy, same all-or-nothing); returns its result. At most 3 deep, 20 per run                      |
 
 The schedule forms and rules (time zone, DST, firing after a restart) are the hub's scheduler's:
 [hub.md, Schedules](hub.md#schedules). Give a schedule an `id` (an item's id) to cancel or
@@ -208,7 +213,8 @@ otherwise from the manifest's `state`.
   create the store from `state` (a kept app keeps its store; top-level keys a new version's
   `state` adds are added), register triggers and loads (`trigger.<i>`, `load.<i>`; replaced only
   when they changed), redraw its widgets with the new templates, run the loads once.
-  Schedules for functions the new version no longer has are cancelled.
+  Schedules for functions the new version no longer has are cancelled. Grants are approved
+  ([Grants](#grants)); an app with a grant still waiting is kept but does not run.
 - **Edit:** a JSON merge patch on the latest manifest (`{ "functions": { "fire": { "code": "…" } } }`;
   `null` removes a key), then keep. The id cannot change.
 - **Pause:** its widgets leave the screen (remembered), its schedules wait, actions are refused.
@@ -220,7 +226,8 @@ otherwise from the manifest's `state`.
   logs `app <id>: no readable store; it starts again from the manifest's initial state`.
 
 Per app the data dir holds `apps/<id>/<n>.json` (versions), `stores/<id>.json` (the store) and
-`runtime/<id>.json` (`paused`, and the widgets it shows: template, key, state).
+`runtime/<id>.json` (`paused`, the approved grants, the built-in release, and the widgets it
+shows: template, key, state). `requests/` holds what the CLI asked a hub to do ([The CLI](#the-cli)).
 
 ## Debug a run
 
@@ -235,6 +242,161 @@ Per app the data dir holds `apps/<id>/<n>.json` (versions), `stores/<id>.json` (
 - **The files:** `stores/<id>.json` is the store as JSON; `schedules.json` lists the entries
   (`owner: "app:<id>"`).
 
+## The MCP tools
+
+Every app tool needs the token's **compose** grant (the assistant role); a watched token sees
+none of them. With a data dir the hub adds them after the screen tools. As a model sees them
+(sizes: JSON of the tool definition; tokens counted with `@anthropic-ai/tokenizer`, the legacy
+Claude tokenizer, so they are relative, not exact for today's models):
+
+| Tool                        | Arguments                               | Does                                                                                                                                                    | Tokens |
+| --------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -----: |
+| `app_list`                  |                                         | the kept apps: what each does, its actions with params (`(text: string ≤40, at: string, …) …`), paused, the last error                                  |     66 |
+| `app_call`                  | `app`, `action`, `params?`              | call any action of a running app; its answer, or an error to fix                                                                                        |    160 |
+| `app_guide`                 |                                         | the manifest, the tools, an example ([guide.ts](../../packages/hub/src/apps/guide.ts)): ~1,600 tokens, only when called                                 |     53 |
+| `app_define`                | `manifest`                              | validate and test-run; nothing kept. Errors as `<path>: <what to change>`, with code lines                                                              |     99 |
+| `app_test`                  | `app`, `function`, `params?`, `show?`   | run one function of the caller's draft (or a kept app) on a scratch copy: result, logs, effects, store; `show` previews its widgets as the caller's own |    155 |
+| `app_keep`                  | `id` (the caller's draft) or `manifest` | keep it (a new version); the answer says what it may do and how to call its actions                                                                     |    120 |
+| `app_edit`                  | `id`, `patch`                           | a JSON merge patch on the latest manifest, kept as a new version                                                                                        |    118 |
+| `app_pause`                 | `id`, `resume?`                         | pause or resume                                                                                                                                         |     74 |
+| `app_remove`                | `id`                                    | remove it with its data                                                                                                                                 |     64 |
+| `reminders_add`             | `text` (≤ 40), `at`, `repeat?`          | Reminders' `add` ([below](#reminders))                                                                                                                  |    197 |
+| `reminders_remove`, `_list` | `id` / none                             | Reminders' `remove` and `list`                                                                                                                          | 66, 59 |
+
+All nine app tools come to about 890 tokens, Reminders' three action tools to about 320, the
+instructions to about 200: some 1,400 tokens in every assistant session. For comparison `show`
+is about 7,400 by the same count; `update` repeated the whole widget schema (about 5,500) and
+now only names it (160), so an assistant session is smaller than before this change.
+
+**Why this shape** (measured with Reminders plus two more apps, seven actions):
+
+- **One tool per action** costs about 50–200 tokens each (seven actions: 540) and nothing more
+  at call time: one call, typed params, the app's own words. "Remind me at 7" is one
+  `reminders_add`.
+- **A generic pair** (`app_list` + `app_call`) costs 224 tokens flat, but each use needs an
+  `app_list` first (about 390 tokens of answer with three apps, growing with every app) and a
+  second call; models also do worse with untyped `params`.
+- **So both:** running apps' actions are tools of their own up to `ACTION_TOOL_BUDGET` (8),
+  built-in apps first, then by id; `app_list` + `app_call` reach the rest. They are also needed
+  for an app kept in the current session: a client reads the tool list once, and this stateless
+  server cannot announce a change, so a new app's actions become tools in the next session.
+  An action called by its tool name is served even past the budget or when its app is paused (the
+  answer then says it is paused), since a client may hold an older list.
+- **The building tools stay few and short**, and the manifest format is not in any description:
+  it is `app_guide`'s answer, which costs nothing in sessions that never build an app.
+
+Tool names are `<app id with - as _>_<action>`; a name that would shadow another tool or is
+longer than 64 characters gets no tool of its own (`app_call` still reaches it). A paused app, or
+one waiting for approval, has no action tools.
+
+**Drafts:** `app_define` remembers a valid manifest for the calling token (in memory, six hours,
+twenty in all), so `app_keep {"id"}` does not resend it. Another token cannot keep your draft.
+
+**The MCP instructions** (`instructions()` in `mcp.ts`) make any client the shrimp assistant in
+a few lines: what the shrimp is, compose the screen sparingly, read it with `list` before
+changing others' widgets, and for anything that should keep going use an existing app's action
+first (`reminders_add`; one app, many items), build a new app only when none fits and the user
+wants it kept, then tell them what it may do.
+
+## Reminders
+
+The first built-in app, a manifest in the repo
+([`builtin/reminders.json`](../../packages/hub/src/apps/builtin/reminders.json), validated in a
+test with the same `validate` as any app). One app for every reminder.
+
+| Action   | Params                                                                                                                                                                        | Answers                                                                                             |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `add`    | `text` (≤ 40, the Value's limit), `at`: `"19:00"` (today, or tomorrow if past; `"7:00"` works), `"+30m"`, ISO 8601; `repeat?`: `daily` or `weekdays` (with `at` as `"hh:mm"`) | `{ id, text, fires: "today at 19:00 (in 60 minutes)", repeats?: "every day at 19:00" }`             |
+| `remove` | `id`                                                                                                                                                                          | `{ removed, text }`: off the screen, its schedules cancelled; an unknown id is an error             |
+| `list`   |                                                                                                                                                                               | `{ now: "Monday 18:00", reminders: [{ id, text, next?: "tomorrow at 09:30", repeats?, status? }] }` |
+
+- **When it fires** (no model running): an orange needs-you card, Value = the text (`short`
+  "due"), Choice Later / Done, Label "Reminder". Two due at once are two cards.
+- **Done:** the card goes; a white notice with a check (Value = the text, Result check, Label
+  "Reminder") shows for ten minutes, then clears itself. A one-off reminder leaves the store; a
+  repeating one stays and fires again at its next time.
+- **Later:** the card goes and comes back in 30 minutes (schedule `<id>.later`).
+- **Times** are the hub's local zone, in words: "today at 19:00", "tomorrow at 07:30", "Friday
+  at 17:00", "Thursday 24 Dec at 09:00", with "(in N minutes)" when it is within two hours. A
+  time that has passed, `repeat` without `"hh:mm"`, an empty text and more than 100 reminders are
+  refused with a sentence.
+- Everything survives a restart: the store, the schedules, an open card or check.
+
+**Built-in apps** (`builtins.ts`) are installed when the hub first starts with a data dir and
+upgraded when the hub carries a newer `release`: the upgrade is a new version, so the user's
+items stay. They can be paused, never removed, and `keep` / `edit` refuse their id (the
+assistant can always count on them). Changing `reminders.json` means bumping its `release` and
+`sha256` in `builtins.ts`; a test fails until both are updated.
+
+## Grants
+
+Grants are derived from the code (`tools.screen` → `screen`, …) and approved at keep:
+
+- **Wave 1:** `screen`, `store` and `schedule` (`AUTO_GRANTS`) are approved automatically. The
+  `app_keep` answer says in words what the app may do ("show its own widgets on the screen, keep
+  its own small store of data and run its functions at times it sets"), and the assistant tells
+  the user.
+- **Anything else** (nothing else exists yet; `mcp` comes with ADR 0008) leaves the app kept but
+  **waiting**: it does not run (no schedules, events or loads, actions refused) until
+  `openshrimp app approve <id>`. `app_keep` says so, for the assistant to tell the user. A new
+  version that uses a new grant waits again; approved grants stay approved. The PWA takes this
+  over later.
+- Approvals live in `runtime/<id>.json` (`approved`).
+
+## The CLI
+
+```sh
+nix develop -c bun run hub app list   [--data-dir <dir>]   # every app: state, what it may do, actions
+nix develop -c bun run hub app show reminders               # grants, actions, triggers, schedules (local time), widgets, files
+nix develop -c bun run hub app pause <id>                   # widgets leave, schedules wait, actions refused
+nix develop -c bun run hub app resume <id>
+nix develop -c bun run hub app remove <id>                  # built-in apps: refused (pause them)
+nix develop -c bun run hub app approve <id>                 # approve every grant its latest version uses
+```
+
+- **Reading** (`list`, `show`) looks at the data dir's files; no hub needed.
+- **Changing** goes through the hub, so its memory and its files never disagree: the CLI drops a
+  request into `<data dir>/requests/`, a running hub picks it up within half a second, applies it
+  with the same `AppRuntime` calls as the MCP tools and writes the result, which the CLI prints
+  (`Paused "water".`). With no hub running the CLI says so after three seconds and the request
+  waits: the hub applies it when it next starts with that data dir (`app list` shows it as
+  queued).
+
+## Try it by hand
+
+With temp dirs and a free port (never the real `~/.config/openshrimp`, `~/.local/share/openshrimp`
+or port 7970):
+
+```sh
+D=$(mktemp -d)
+nix develop -c bun run hub token create --name try --role assistant --config-dir $D/config   # note the token
+nix develop -c bun run hub serve --port 7972 --config-dir $D/config --data-dir $D/data       # "apps reminders"
+```
+
+In another terminal, a small helper and the playtest's first half:
+
+```sh
+TOKEN=osh_...
+mcp() { curl -s http://127.0.0.1:7972/mcp -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -d "$(printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"%s","arguments":%s}}' "$1" "${2:-{\}}")"; echo; }
+mcp reminders_add '{"text":"Take out the trash","at":"+1m"}'   # → "fires": "today at 18:19 (in 1 minute)"
+mcp reminders_list
+mcp list                                                       # a minute later: reminders.due.r1, needs-you
+```
+
+Answer on the simulator (`bun run lab`, Hub mode with `?hub=ws://127.0.0.1:7972/device`), or
+with any WebSocket client: send a `hello` (see [hub.md](hub.md#other-endpoints)), then
+`{"t":"event","kind":"choose","widget":"reminders.due.r1","element":"choice","value":"done"}`.
+`mcp list` then shows `reminders.done.r1` (white, a check) and `mcp reminders_list` no longer
+has r1. Stop the hub (Ctrl+C), start it again: the check is still there.
+
+Then build an app: `mcp app_guide`, `mcp app_define '{"manifest":{…}}'` (try a mistake: the
+error names the path and line), `mcp app_keep '{"id":"…"}'`, `mcp app_call '{"app":"…","action":"…"}'`,
+and `nix develop -c bun run hub app list --data-dir $D/data`. With Claude Code as the assistant
+(`connect claude-code --role assistant`) the same happens by asking: "remind me at 7 to take out
+the trash", "always show me a countdown to Friday 17:00". Stop the hub and delete `$D` when done.
+
 ## The API (`AppRuntime`, for the MCP tools)
 
 ```ts
@@ -242,14 +404,15 @@ const apps = new AppRuntime({ hub, data, clock, log }); // serve() does this wit
 apps.start(); // before data.schedules.start()
 await apps.validate(manifest); // { ok, errors, warnings, manifest, testRuns }
 await apps.testRun(manifest | id, fn, params); // { ok, run, store } on a draft
-await apps.keep(manifest); // { ok, id, version, validation } | { ok: false, error, validation }
+await apps.keep(manifest); // { ok, id, version, validation, grants, pending } | { ok: false, error, validation }
 await apps.edit(id, mergePatch); // the same
+await apps.approve(id); // approve every grant it uses; it starts unless paused
 await apps.call(id, action, params); // { ok, result, logs } | { ok: false, error }
 await apps.pause(id);
 await apps.resume(id);
 await apps.remove(id);
-apps.list(); // [{ id, title, description, version, paused, grants, actions: [{ name, description, inputSchema }], showing, schedules, lastRun }]
-apps.get(id); // manifest, versions, store, showing, schedules, runs
+apps.list(); // [{ id, title, description, version, paused, builtIn, grants, pending, actions: [{ name, description, inputSchema }], showing, schedules, lastRun }]
+apps.get(id); // manifest, versions, paused, builtIn, approved, pending, store, showing, schedules, runs
 apps.runs(id);
 ```
 

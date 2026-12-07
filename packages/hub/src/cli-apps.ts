@@ -1,0 +1,130 @@
+import { join } from "node:path";
+import type { AppGrant } from "@openshrimp/schema";
+import {
+  isGrant,
+  queuedRequests,
+  readApps,
+  REQUESTS_DIR,
+  waitForResult,
+  writeRequest,
+  type KeptApp,
+  type RequestOp,
+} from "./apps/admin.ts";
+import { grantWords } from "./apps/runtime.ts";
+
+/**
+ * `openshrimp app list | show <id> | pause <id> | resume <id> | remove <id> | approve <id>`.
+ * Reading looks at the data dir's files; changes go to the hub as requests (apps/admin.ts), so a
+ * running hub applies them within a second and one that is not running applies them at start.
+ */
+
+export const APP_USAGE =
+  "usage: openshrimp app list | show <id> | pause <id> | resume <id> | remove <id> | approve <id>  [--data-dir <dir>]";
+
+type Say = (line: string) => void;
+
+export async function appCommand(
+  action: string | undefined,
+  id: string | undefined,
+  dataDir: string,
+  io: { say: Say; err: Say; waitMs?: number } = { say: console.log, err: console.error },
+): Promise<number> {
+  const { say, err } = io;
+  const apps = readApps(dataDir);
+  if (action === "list" && !id) {
+    if (apps.length === 0)
+      say(
+        `No apps kept in ${dataDir}. The hub installs Reminders the first time it starts with this data dir.`,
+      );
+    for (const a of apps) {
+      say(
+        `${a.id}  ${a.manifest.title ?? ""}${a.builtIn ? " (built in)" : ""}  v${a.version}  ${stateOf(a)}  ${a.schedules.length} schedule${a.schedules.length === 1 ? "" : "s"}, ${a.showing.length} on screen`,
+      );
+      say(`  may ${grantWords(grantsOf(a.approved))}`);
+      const actions = Object.keys(a.manifest.actions ?? {});
+      if (actions.length) say(`  actions: ${actions.join(", ")}`);
+    }
+    for (const q of queuedRequests(dataDir))
+      say(`queued for the hub (applied when it starts): ${q.op} ${q.id}`);
+    return 0;
+  }
+  if (action === "show" && id) {
+    const a = apps.find((x) => x.id === id);
+    if (!a) return unknown(id, apps, err);
+    const m = a.manifest;
+    say(
+      `${a.id}: ${m.title ?? ""}${a.builtIn ? " (built in)" : ""}, version ${a.version} (kept: ${a.versions.join(", ")})`,
+    );
+    if (m.description) say(`  ${m.description}`);
+    say(`  state      ${stateOf(a)}`);
+    say(
+      `  may        ${grantWords(grantsOf(a.approved))} (grants: ${a.approved.join(", ") || "none"})`,
+    );
+    if (a.pending.length)
+      say(`  waiting    to ${grantWords(grantsOf(a.pending))}: openshrimp app approve ${a.id}`);
+    for (const [name, act] of Object.entries(m.actions ?? {}))
+      say(
+        `  action     ${name}(${Object.entries(act.params ?? {})
+          .map(([k, p]) => `${k}${(p as { optional?: boolean }).optional ? "?" : ""}`)
+          .join(", ")}): ${act.description ?? ""}`,
+      );
+    for (const t of (m.triggers ?? []) as Record<string, unknown>[])
+      say(
+        `  trigger    ${String(t.run)} ${t.every !== undefined ? `every ${String(t.every)}` : `at ${String(t.at)}${t.repeat ? ` ${String(t.repeat)}` : ""}`}`,
+      );
+    for (const s of a.schedules)
+      say(
+        `  schedule   ${s.id} → ${s.target} next ${localTime(s.next)}${s.repeat ? ` (${s.repeat})` : ""}${s.every !== undefined ? ` (every ${s.every} s)` : ""}`,
+      );
+    for (const w of a.showing) say(`  on screen  ${w.template} ${w.key}`);
+    say(`  store      ${a.storeBytes} bytes (${join(dataDir, "stores", `${a.id}.json`)})`);
+    say(`  versions   ${join(dataDir, "apps", a.id)}`);
+    return 0;
+  }
+  const ops: RequestOp[] = ["pause", "resume", "remove", "approve"];
+  if (ops.includes(action as RequestOp) && id) {
+    const op = action as RequestOp;
+    const a = apps.find((x) => x.id === id);
+    if (!a) return unknown(id, apps, err);
+    if (op === "remove" && a.builtIn) {
+      err(
+        `"${id}" is built into the hub: it can be paused (openshrimp app pause ${id}), not removed.`,
+      );
+      return 1;
+    }
+    if (op === "approve")
+      say(`Approving "${id}": it may ${grantWords(grantsOf(a.manifest.grants ?? []))}.`);
+    const name = writeRequest(dataDir, { op, id });
+    const r = await waitForResult(dataDir, name, io.waitMs ?? 3000);
+    if (!r) {
+      say(
+        `No hub on ${dataDir} answered within ${Math.round((io.waitMs ?? 3000) / 1000)} s: the request is queued and the hub applies it when it starts (${join(dataDir, REQUESTS_DIR, `${name}.json`)}).`,
+      );
+      return 0;
+    }
+    (r.ok ? say : err)(r.message);
+    return r.ok ? 0 : 1;
+  }
+  err(APP_USAGE);
+  return 1;
+}
+
+function stateOf(a: KeptApp): string {
+  if (a.paused) return "paused";
+  if (a.pending.length) return `waiting for approval (${a.pending.join(", ")})`;
+  return "running";
+}
+
+const grantsOf = (gs: string[]): AppGrant[] => gs.filter(isGrant);
+
+function unknown(id: string, apps: KeptApp[], err: Say): number {
+  err(`There is no app "${id}" (kept: ${apps.map((a) => a.id).join(", ") || "none"}).`);
+  return 1;
+}
+
+/** Epoch ms as local "2026-12-07 19:00". */
+function localTime(ms: number): string {
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}

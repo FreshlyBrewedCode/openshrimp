@@ -19,6 +19,7 @@ import {
   probeHub,
   ROLE_QUESTION,
 } from "./connect.ts";
+import { appCommand } from "./cli-apps.ts";
 import { serve } from "./server.ts";
 import { ROLE_GRANTS, roleOf, TokenStore, type Role } from "./tokens.ts";
 import pkg from "../package.json" with { type: "json" };
@@ -36,13 +37,20 @@ Commands:
                                  Set up Claude Code: token, client file, plugin, and for the
                                  assistant the MCP server (asks for the role when not given)
   disconnect claude-code         Undo all of it
+  app list                       The apps the hub keeps: state, what each may do, actions
+  app show <id>                  One app: grants, actions, triggers, schedules, widgets, files
+  app pause|resume <id>          Pause an app (widgets leave, schedules wait) or resume it
+  app remove <id>                Remove an app and its data (built-in apps can only be paused)
+  app approve <id>               Approve what an app may do (grants beyond screen, store, schedule)
+                                 Changes reach a running hub within a second; without one they
+                                 are applied when it starts
 
 Options:
   --port <n>          Port on 127.0.0.1 (default ${DEFAULT_PORT}, env OPENSHRIMP_PORT; 0 = any free port)
   --allow-host <name> Also answer to this host name (repeatable, env OPENSHRIMP_ALLOW_HOSTS): for a
                       reverse proxy such as tailscale serve. Off by default; no auth on /device yet
   --config-dir <dir>  Where tokens live (default ~/.config/openshrimp, env OPENSHRIMP_CONFIG_DIR)
-  --data-dir <dir>    serve: where apps, their stores and schedules live
+  --data-dir <dir>    serve, app: where apps, their stores and schedules live
                       (default ~/.local/share/openshrimp, env OPENSHRIMP_DATA_DIR)
   --role <role>       assistant (composes the screen) or watched (reports status only)
   --no-mcp            connect: skip the MCP server (status hooks only)
@@ -160,6 +168,14 @@ async function main(argv: string[]): Promise<number> {
     });
   }
 
+  if (command === "app") {
+    if (positionals.length > 3) {
+      console.error(`unknown command: ${positionals.join(" ")}\n\n${HELP}`);
+      return 1;
+    }
+    return appCommand(action, arg, dataDir(values["data-dir"]));
+  }
+
   if (command === "serve" && !action) {
     const labDir = process.env.OPENSHRIMP_LAB_DIR || DEFAULT_LAB_DIR;
     const allowHosts = allowedHosts(values["allow-host"]);
@@ -182,7 +198,15 @@ async function main(argv: string[]): Promise<number> {
     console.log(`  MCP     ${serving.url}/mcp  (bearer token)`);
     console.log(`  agents  ${serving.url}/api/agents/<id>  (bearer token)`);
     console.log(`  data    ${data}`);
-    console.log(`  apps    ${serving.apps?.list().length ?? 0} kept`);
+    await serving.ready;
+    console.log(
+      `  apps    ${
+        serving.apps
+          ?.list()
+          .map((a) => a.id)
+          .join(", ") || "none"
+      }  (openshrimp app list)`,
+    );
     console.log(
       `  tokens  ${tokens.file}${tokens.list().length ? "" : "  (none yet: openshrimp token create)"}`,
     );

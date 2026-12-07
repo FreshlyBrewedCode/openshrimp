@@ -212,6 +212,18 @@ remembers which ones an app shows and puts them back after a restart. Saving val
 templates, the wiring and test-runs every function on a draft. Guide:
 [agents/apps.md](agents/apps.md).
 
+Through MCP (#40), for tokens with the compose grant: running apps' actions are tools of their
+own (`reminders_add`) up to a small budget, built-in apps first; `app_list` and `app_call` reach
+every action; `app_guide`, `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause` and
+`app_remove` build and look after apps, with the manifest format taught only in `app_guide`'s
+answer so it costs nothing until used. Validation errors come back as data a model can fix.
+Grants at keep, wave 1: `screen`, `store` and `schedule` are approved automatically and the
+answer says what the app may do; any other grant waits for `openshrimp app approve`. Built-in
+apps (Reminders, a manifest in the repo) are installed and upgraded at start, keep the user's
+items, and can be paused but not removed or overwritten. The CLI (`openshrimp app list / show /
+pause / resume / remove / approve`) reads the data dir and hands changes to the running hub
+through request files, so the hub's memory and its files never disagree.
+
 ## Integrations and plugins
 
 [ADR 0008](adr/0008-integrations-plugins-and-secrets.md). The hub is an **MCP client** of the
@@ -246,7 +258,9 @@ agents domain is the first built-in one.
   can see the screen and answer asks. Safe by default, open on purpose (principles 5 and 8).
 - Generated code (app functions) runs only on the hub, sandboxed (QuickJS-NG in WebAssembly, a
   fresh instance per run: no network, file system or host globals, limits per run), limited to
-  the tools it uses (its grants, derived from the code), after the user approved those grants. Integration credentials are encrypted at rest;
+  the tools it uses (its grants, derived from the code), after the user approved those grants
+  (wave 1: `screen`, `store` and `schedule` are approved automatically, and the assistant tells
+  the user what a kept app may do). Integration credentials are encrypted at rest;
   grants per client and per app are the real fence.
 - Widgets have owners (`token:<name>`, `agents`, `app:<id>`; hub state, never sent to a
   device): `update` and `dismiss` work for the owner and for the compose grant. The assistant

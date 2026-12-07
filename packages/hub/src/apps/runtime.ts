@@ -321,13 +321,10 @@ export class AppRuntime {
 
   /** Check a manifest without keeping it: errors and warnings for a model, and the test runs. */
   async validate(manifest: unknown): Promise<Validation> {
-    const id = (manifest as { id?: unknown } | null)?.id;
-    const kept = typeof id === "string" ? this.apps.get(id) : undefined;
-    // A broken app's test runs start from the user's store, as its repair will.
-    const store =
-      kept?.store ??
-      (typeof id === "string" && this.broken.has(id) ? this.storeOnDisk(id) : undefined);
-    return validate(manifest, this.deps(), store);
+    // From the manifest alone (its initial state), never the user's store, screen or schedules:
+    // the samples are written against `state`, and the user's data can be anything (an item a
+    // sample names may be done and gone). Keep then carries the user's store over.
+    return validate(manifest, this.deps());
   }
 
   /**

@@ -46,9 +46,21 @@ export async function installBuiltins(
       log(
         `app ${b.id}: built-in release ${b.release} ${have === undefined ? "installed" : `installed over release ${have}`}`,
       );
-    else
+    else {
+      // One line to say what happened and what stays, then each error whole on its own line: a
+      // log viewer cuts a long line at the terminal's width (`systemctl status`), and the
+      // errors are what a fix needs.
+      const errors = r.validation.errors.length ? r.validation.errors : r.error.split("\n");
+      const stays =
+        have !== undefined
+          ? `release ${have} stays, with the user's store`
+          : apps.has(b.id)
+            ? "the kept version stays as it is, with the user's store"
+            : "it is not installed";
       log(
-        `ERROR: the built-in app ${b.id} release ${b.release} was not installed, a bug in the hub: ${r.error}${have === undefined && apps.has(b.id) ? ". The kept version stays as it is, with the user's store." : ""}`,
+        `ERROR: the built-in app ${b.id} release ${b.release} was not installed, a bug in the hub; ${stays}. ${errors.length === 1 ? "1 error" : `${errors.length} errors`}:`,
       );
+      for (const e of errors) log(`ERROR:   ${e}`);
+    }
   }
 }

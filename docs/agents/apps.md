@@ -236,7 +236,7 @@ fails ("… (in a promise the function did not await)").
 2. Sizes, and every trigger's and load's time form (the scheduler's own check). A trigger whose
    one-off `at` has passed is a warning (it would fire once, right after the keep).
 3. Every function parsed: `/functions/fire/code: SyntaxError: … (line 2, column 11).`
-4. **Test runs** on a draft (a copy of the store, a pretend screen and scheduler; nothing real is
+4. **Test runs** on a draft (the manifest's `state`, a pretend screen and scheduler; nothing real is
    touched): each action with its `sample`; then, depth first, what it led to: a scheduled
    function with the params it was given, a shown template's `on` function with each answer its
    Choice offers (and a toggle, a dismiss); then every function not yet run, with its `sample`, a
@@ -249,8 +249,11 @@ fails ("… (in a promise the function did not await)").
    fails, or changes the store, the screen or the schedules again, is a **warning** (not an
    error): `/functions/nudge: run a second time with params {} it changed the store, the screen or the schedules again. A schedule can fire twice …`.
 
-For a kept app, test runs start from its current store (with the new version's added keys);
-otherwise from the manifest's `state`.
+Test runs always start from the manifest's `state`, never from the user's store, screen or
+schedules: a new version of a kept app (an `app_edit`, a repair, a built-in upgrade) validates the
+same whatever the app holds, so samples are written against `state` (an `add` before the `remove`
+of `{"id":"r1"}`). Keeping then carries the user's store over. `app_test` on a kept app's id is
+the way to try a function on its live data (on a copy).
 
 ## Lifecycle
 
@@ -279,7 +282,10 @@ change>`); its store, widget record and schedules are kept, and nothing runs: no
   `ERROR: the built-in app reminders (version n) does not check, a bug in the hub …`, keeps the
   user's store and installs its own release over it at start (the installer treats a broken
   built-in as not installed); if the hub's own release does not check either, it logs `ERROR: …
-was not installed` and the app stays broken with the store untouched. A store that is missing or
+was not installed, a bug in the hub; <what stays>. <n> errors:` and then each error whole on
+  its own `ERROR:   <path>: …` line (a viewer such as `systemctl status` cuts long lines at the
+  terminal's width; `journalctl -o cat` shows them whole), and the app stays broken with the store
+  untouched. The same goes for an upgrade that does not validate: the older release keeps running. A store that is missing or
   corrupt (set aside as `*.corrupt-<time>`) starts again from the manifest's `state`, and the hub
   logs `app <id>: no readable store; it starts again from the manifest's initial state`.
 

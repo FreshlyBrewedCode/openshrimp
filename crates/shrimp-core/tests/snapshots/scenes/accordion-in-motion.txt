@@ -1,0 +1,293 @@
+== scene 0 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 60,141 lh40 w86+14/16 32@600 #8A8580 "Pasta"
+    text 60,181 lh126 w328+13/16 120@700 tab #F4EFE8 "12:40"
+    fill 60,327 240x12 r6 #2A2826
+    fill 60,327 152x12 r6 #F4EFE8
+  unclip
+unclip
+== scene 1 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #000000
+    text 60,50 lh38 w81+7/16 30@600 #8A8580 "Pasta"
+    text 60,88 lh100 w263+1/16 96@700 tab #F4EFE8 "12:40"
+    fill 60,200 240x12 r6 #2A2826
+    fill 60,200 152x12 r6 #F4EFE8
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #2A2826
+    text 60,265 lh38 w44+5/16 30@600 #8A8580 "api"
+    text 60,303 lh84 w301+15/16 80@700 #F4EFE8 "Working"
+    text 60,395 lh38 w151+5/16 30@500 #8A8580 "cargo test"
+  unclip
+unclip
+== scene 2 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,158 480x4 #000000
+  fill 0,320 480x4 #000000
+  clip 0,0 480x158 r92/92/0/0
+    fill 0,0 480x158 r92/92/0/0 #000000
+    text 60,62 lh38 w81+7/16 30@600 #8A8580 "Pasta"
+    text 266+9/16,52 lh58 w153+7/16 56@700 tab #F4EFE8 "12:40"
+    fill 60,122 360x8 r4 #2A2826
+    fill 60,122 228x8 r4 #F4EFE8
+  unclip
+  clip 0,162 480x158
+    fill 0,162 480x158 #2A2826
+    text 60,222 lh38 w44+5/16 30@600 #8A8580 "api"
+    text 208+10/16,212 lh58 w211+6/16 56@700 #F4EFE8 "Working"
+  unclip
+  clip 0,324 480x156 r0/0/92/92
+    fill 0,324 480x156 r0/0/92/92 #2A2826
+    glyph shrimp 32,354 72x72 #F4EFE8
+    glyph shrimpEyeOpen 32,354 72x72 #2A2826
+    text 112,371 lh38 w60+2/16 30@600 #8A8580 "web"
+    text 208+10/16,361 lh58 w211+6/16 56@700 #F4EFE8 "Working"
+  unclip
+unclip
+== scene 3 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,118 480x4 #000000
+  fill 0,240 480x4 #000000
+  fill 0,360 480x4 #000000
+  clip 0,0 480x118 r92/92/0/0
+    fill 0,0 480x118 r92/92/0/0 #000000
+    text 60,52 lh38 w81+7/16 30@600 #8A8580 "Pasta"
+    text 288+8/16,46 lh50 w131+8/16 48@700 tab #F4EFE8 "12:40"
+    fill 0,112 304x6 #F4EFE8
+  unclip
+  clip 0,122 480x118
+    fill 0,122 480x118 #2A2826
+    text 60,162 lh38 w44+5/16 30@600 #8A8580 "api"
+    text 238+14/16,156 lh50 w181+2/16 48@700 #F4EFE8 "Working"
+  unclip
+  clip 0,244 480x116
+    fill 0,244 480x116 #2A2826
+    text 60,283 lh38 w60+2/16 30@600 #8A8580 "web"
+    text 238+14/16,277 lh50 w181+2/16 48@700 #F4EFE8 "Working"
+  unclip
+  clip 0,364 480x116 r0/0/92/92
+    fill 0,364 480x116 r0/0/92/92 #2A2826
+    text 60,391 lh38 w71 30@600 #8A8580 "docs"
+    text 238+14/16,385 lh50 w181+2/16 48@700 #F4EFE8 "Working"
+  unclip
+unclip
+== scene 4 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,118 480x4 #000000
+  fill 0,240 480x4 #000000
+  fill 0,360 480x4 #000000
+  clip 0,0 480x118 r92/92/0/0
+    fill 0,0 480x118 r92/92/0/0 #000000
+    text 60,52 lh38 w81+7/16 30@600 #8A8580 "Pasta"
+    text 288+8/16,46 lh50 w131+8/16 48@700 tab #F4EFE8 "12:40"
+    fill 0,112 304x6 #F4EFE8
+  unclip
+  clip 0,122 480x118
+    fill 0,122 480x118 #F4EFE8
+    text 60,162 lh38 w44+5/16 30@600 #5A5652 "api"
+    text 307+2/16,156 lh50 w112+14/16 48@700 #000000 "Done"
+  unclip
+  clip 0,244 480x116
+    fill 0,244 480x116 #2A2826
+    text 60,283 lh38 w60+2/16 30@600 #8A8580 "web"
+    text 238+14/16,277 lh50 w181+2/16 48@700 #F4EFE8 "Working"
+  unclip
+  clip 0,364 480x116 r0/0/92/92
+    fill 0,364 480x116 r0/0/92/92 #2A2826
+    text 60,391 lh38 w71 30@600 #8A8580 "docs"
+    text 238+14/16,385 lh50 w181+2/16 48@700 #F4EFE8 "Working"
+  unclip
+unclip
+== scene 5 at 3000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,264 480x4 #000000
+  fill 0,336 480x4 #000000
+  fill 0,408 480x4 #000000
+  clip 0,0 480x264 r92/92/0/0
+    fill 0,0 480x264 r92/92/0/0 #000000
+    text 60,50 lh38 w81+7/16 30@600 #8A8580 "Pasta"
+    text 60,88 lh126 w328+13/16 120@700 tab #F4EFE8 "12:37"
+    fill 60,226 240x12 r6 #2A2826
+    fill 60,226 151+6/16x12 r6 #F4EFE8
+  unclip
+  clip 0,268 480x68
+    fill 0,268 480x68 #F4EFE8
+    text 60,284 lh36 w41+6/16 28@600 #5A5652 "api"
+    text 349+8/16,286 lh32 w70+8/16 30@700 #000000 "Done"
+  unclip
+  clip 0,340 480x68
+    fill 0,340 480x68 #2A2826
+    text 60,356 lh36 w56+2/16 28@600 #8A8580 "web"
+    text 306+12/16,358 lh32 w113+4/16 30@700 #F4EFE8 "Working"
+  unclip
+  clip 0,412 480x68 r0/0/92/92
+    fill 0,412 480x68 r0/0/92/92 #2A2826
+    text 60,416 lh36 w66+4/16 28@600 #8A8580 "docs"
+    text 306+12/16,418 lh32 w113+4/16 30@700 #F4EFE8 "Working"
+  unclip
+unclip
+== scene 6 at 5500 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,68 480x4 #000000
+  fill 0,336 480x4 #000000
+  fill 0,408 480x4 #000000
+  clip 0,0 480x68 r92/92/0/0
+    fill 0,0 480x68 r92/92/0/0 #000000
+    text 60,28 lh36 w76 28@600 #8A8580 "Pasta"
+    text 337+13/16,30 lh32 w82+3/16 30@700 tab #F4EFE8 "12:35"
+    fill 0,64 301+13/16x4 #F4EFE8
+  unclip
+  clip 0,72 480x264
+    fill 0,72 480x264 #F4EFE8
+    text 60,112 lh38 w44+5/16 30@600 #5A5652 "api"
+    text 60,150 lh100 w225+11/16 96@700 #000000 "Done"
+    text 60,258 lh38 w354+7/16 30@500 #5A5652 "12 files changed · tests…"
+  unclip
+  clip 0,340 480x68
+    fill 0,340 480x68 #2A2826
+    text 60,356 lh36 w56+2/16 28@600 #8A8580 "web"
+    text 306+12/16,358 lh32 w113+4/16 30@700 #F4EFE8 "Working"
+  unclip
+  clip 0,412 480x68 r0/0/92/92
+    fill 0,412 480x68 r0/0/92/92 #2A2826
+    text 60,416 lh36 w66+4/16 28@600 #8A8580 "docs"
+    text 306+12/16,418 lh32 w113+4/16 30@700 #F4EFE8 "Working"
+  unclip
+unclip
+== scene 7 at 8000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #F4EFE8
+    text 60,120 lh40 w47+4/16 32@600 #5A5652 "api"
+    text 60,160 lh152 w338+9/16 144@700 #000000 "Done"
+    text 60,320 lh40 w346+15/16 32@500 #5A5652 "12 files changed · tes…"
+  unclip
+unclip
+== scene 8 at 10500 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,68 480x4 #000000
+  fill 0,336 480x4 #000000
+  fill 0,408 480x4 #000000
+  clip 0,0 480x68 r92/92/0/0
+    fill 0,0 480x68 r92/92/0/0 #000000
+    text 60,28 lh36 w76 28@600 #8A8580 "Pasta"
+    text 337+13/16,30 lh32 w82+3/16 30@700 tab #F4EFE8 "12:30"
+    fill 0,64 299+13/16x4 #F4EFE8
+  unclip
+  clip 0,72 480x264
+    fill 0,72 480x264 #F4EFE8
+    text 60,112 lh38 w44+5/16 30@600 #5A5652 "api"
+    text 60,150 lh100 w225+11/16 96@700 #000000 "Done"
+    text 60,258 lh38 w354+7/16 30@500 #5A5652 "12 files changed · tests…"
+  unclip
+  clip 0,340 480x68
+    fill 0,340 480x68 #2A2826
+    text 60,356 lh36 w56+2/16 28@600 #8A8580 "web"
+    text 306+12/16,358 lh32 w113+4/16 30@700 #F4EFE8 "Working"
+  unclip
+  clip 0,412 480x68 r0/0/92/92
+    fill 0,412 480x68 r0/0/92/92 #2A2826
+    text 60,416 lh36 w66+4/16 28@600 #8A8580 "docs"
+    text 306+12/16,418 lh32 w113+4/16 30@700 #F4EFE8 "Working"
+  unclip
+unclip
+== scene 9 at 13000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,68 480x4 #000000
+  fill 0,140 480x4 #000000
+  fill 0,212 480x4 #000000
+  clip 0,0 480x68 r92/92/0/0
+    fill 0,0 480x68 r92/92/0/0 #000000
+    text 60,28 lh36 w76 28@600 #8A8580 "Pasta"
+    text 337+13/16,30 lh32 w82+3/16 30@700 tab #F4EFE8 "12:27"
+    fill 0,64 298+13/16x4 #F4EFE8
+  unclip
+  clip 0,72 480x68
+    fill 0,72 480x68 #F4EFE8
+    text 60,88 lh36 w41+6/16 28@600 #5A5652 "api"
+    text 349+8/16,90 lh32 w70+8/16 30@700 #000000 "Done"
+  unclip
+  clip 0,144 480x68
+    fill 0,144 480x68 #2A2826
+    text 60,160 lh36 w56+2/16 28@600 #8A8580 "web"
+    text 306+12/16,162 lh32 w113+4/16 30@700 #F4EFE8 "Working"
+  unclip
+  clip 0,216 480x264 r0/0/92/92
+    fill 0,216 480x264 r0/0/92/92 #FF6A3D
+    text 60,273 lh30 w69+14/16 24@700 #000000 "DOCS"
+    text 60,307 lh46 w358+6/16 44@700 #000000 "Run the migration"
+    text 60,353 lh46 w238+12/16 44@700 #000000 "on staging?"
+  unclip
+unclip
+== scene 10 at 17000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,68 480x4 #000000
+  fill 0,140 480x4 #000000
+  fill 0,212 480x4 #000000
+  clip 0,0 480x68 r92/92/0/0
+    fill 0,0 480x68 r92/92/0/0 #000000
+    text 60,28 lh36 w76 28@600 #8A8580 "Pasta"
+    text 337+13/16,30 lh32 w82+3/16 30@700 tab #F4EFE8 "12:23"
+    fill 0,64 297+3/16x4 #F4EFE8
+  unclip
+  clip 0,72 480x68
+    fill 0,72 480x68 #F4EFE8
+    text 60,88 lh36 w41+6/16 28@600 #5A5652 "api"
+    text 349+8/16,90 lh32 w70+8/16 30@700 #000000 "Done"
+  unclip
+  clip 0,144 480x68
+    fill 0,144 480x68 #2A2826
+    text 60,160 lh36 w56+2/16 28@600 #8A8580 "web"
+    text 306+12/16,162 lh32 w113+4/16 30@700 #F4EFE8 "Working"
+  unclip
+  clip 0,216 480x264 r0/0/92/92
+    fill 0,216 480x264 r0/0/92/92 #FF6A3D
+    text 60,273 lh30 w69+14/16 24@700 #000000 "DOCS"
+    text 60,307 lh46 w358+6/16 44@700 #000000 "Run the migration"
+    text 60,353 lh46 w238+12/16 44@700 #000000 "on staging?"
+  unclip
+unclip
+== scene 11 at 17500 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,118 480x4 #000000
+  fill 0,240 480x4 #000000
+  fill 0,360 480x4 #000000
+  clip 0,0 480x118 r92/92/0/0
+    fill 0,0 480x118 r92/92/0/0 #000000
+    text 60,52 lh38 w81+7/16 30@600 #8A8580 "Pasta"
+    text 288+8/16,46 lh50 w131+8/16 48@700 tab #F4EFE8 "12:23"
+    fill 0,112 297x6 #F4EFE8
+  unclip
+  clip 0,122 480x118
+    fill 0,122 480x118 #F4EFE8
+    text 60,162 lh38 w44+5/16 30@600 #5A5652 "api"
+    text 307+2/16,156 lh50 w112+14/16 48@700 #000000 "Done"
+  unclip
+  clip 0,244 480x116
+    fill 0,244 480x116 #2A2826
+    text 60,283 lh38 w60+2/16 30@600 #8A8580 "web"
+    text 238+14/16,277 lh50 w181+2/16 48@700 #F4EFE8 "Working"
+  unclip
+  clip 0,364 480x116 r0/0/92/92
+    fill 0,364 480x116 r0/0/92/92 #2A2826
+    text 60,391 lh38 w71 30@600 #8A8580 "docs"
+    text 238+14/16,385 lh50 w181+2/16 48@700 #F4EFE8 "Working"
+  unclip
+unclip

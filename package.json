@@ -14,7 +14,7 @@
     "hub": "bun packages/hub/src/cli.ts",
     "format": "oxfmt . && cargo fmt --all",
     "format:check": "oxfmt --check . && cargo fmt --all --check",
-    "lint": "oxlint --no-error-on-unmatched-pattern . && cargo clippy --workspace --all-targets -- -D warnings",
+    "lint": "oxlint --no-error-on-unmatched-pattern . && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy -p shrimp-core --target wasm32-unknown-unknown -- -D warnings",
     "typecheck": "bunx tsc --noEmit -p . && bun scripts/typecheck.ts",
     "test": "bun test --pass-with-no-tests packages && cargo test --workspace",
     "check": "bun run format:check && bun run lint && bun run typecheck && bun run test",
@@ -24,7 +24,8 @@
     "lab:shots": "packages/lab/scripts/shots.sh",
     "lab:motion": "packages/lab/scripts/motion.sh",
     "lab:frames": "packages/lab/scripts/frames.sh",
-    "lab:jumps": "packages/lab/scripts/jumps.sh"
+    "lab:jumps": "packages/lab/scripts/jumps.sh",
+    "core:fixtures": "bun packages/lab/scripts/core-fixtures.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",

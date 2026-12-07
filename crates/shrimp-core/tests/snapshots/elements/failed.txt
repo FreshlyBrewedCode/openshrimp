@@ -1,0 +1,25 @@
+== full: full Column on white · Result:disc Label:show Value:show
+  result/disc: glyph disc 30,57.5 52x52 #FF6A3D
+  result/discCross: glyph discCross 30,57.5 52x52 #F4EFE8
+  name@0: text 92,76 w63.17 lh15 12@700 #5A5652 "WEB · E2E"
+  state@0: text 30,119.5 w160.26 lh63 60@700 #000000 "Failed"
+== half: half Column on white · Result:disc Label:show Value:show
+  name@0: text 30,31 w67.23 lh19 15@600 #5A5652 "web · e2e"
+  result/disc: glyph disc 30,58 34x34 #FF6A3D
+  result/discCross: glyph discCross 30,58 34x34 #F4EFE8
+  state@0: text 74,50 w128.21 lh50 48@700 #000000 "Failed"
+== third: third Row on white · Value:show Result:mark Label:show
+  name@0: text 30,29.84 w67.23 lh19 15@600 #5A5652 "web · e2e"
+  state@0: text 135.21,24.84 w74.79 lh29 28@700 #000000 "Failed"
+  result/markCross: glyph markCross 110.21,30.34 18x18 #FF6A3D
+== quarter: quarter Row on white · Value:show Result:mark Label:show
+  name@0: text 30,19.75 w67.23 lh19 15@600 #5A5652 "web · e2e"
+  state@0: text 145.9,16.75 w64.1 lh25 24@700 #000000 "Failed"
+  result/markCross: glyph markCross 120.9,20.25 18x18 #FF6A3D
+== strip: strip Row on white · Value:show Result:mark Label:show
+  name@0: text 30,8 w62.75 lh18 14@600 #5A5652 "web · e2e"
+  state@0: text 169.94,9 w40.06 lh16 15@700 #000000 "Failed"
+  result/markCross: glyph markCross 144.94,8 18x18 #FF6A3D
+== narrow: third Narrow on white · Value:show Label:show
+  state@0: text 4.61,96.5 w69.45 lh27 26@700 #000000 "Failed"
+  name@0: text 7.96,125.5 w62.75 lh18 14@600 #5A5652 "web · e2e"

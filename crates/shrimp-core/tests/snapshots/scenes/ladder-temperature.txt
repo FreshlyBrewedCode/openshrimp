@@ -1,0 +1,30 @@
+== scene 0 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 60,95 lh40 w178+6/16 32@600 #8A8580 "Living room"
+    text 60,135 lh202 w350+3/16 192@700 #F4EFE8 "21.5"
+    text 60,345 lh40 w220+13/16 32@500 #8A8580 "Heating to 22°"
+  unclip
+unclip
+== scene 1 at 20000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 60,95 lh40 w178+6/16 32@600 #8A8580 "Living room"
+    text 60,135 lh202 w334+14/16 192@700 #F4EFE8 "21.7"
+    text 60,345 lh40 w220+13/16 32@500 #8A8580 "Heating to 22°"
+  unclip
+unclip
+== scene 2 at 40000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 60,95 lh40 w178+6/16 32@600 #8A8580 "Living room"
+    text 60,135 lh202 w216+9/16 192@700 #F4EFE8 "22"
+    text 60,345 lh40 w93 32@500 #8A8580 "At 22°"
+  unclip
+unclip

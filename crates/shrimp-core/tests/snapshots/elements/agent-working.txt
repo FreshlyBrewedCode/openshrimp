@@ -1,0 +1,23 @@
+== full: full Column on grey · Shrimp:show Label:show Value:show Detail:show
+  shrimp/body: glyph shrimp 30,35 76x76 #F4EFE8
+  shrimp/shrimpEyeOpen: glyph shrimpEyeOpen 30,35 76x76 #2A2826
+  name@0: text 30,115 w137.76 lh20 16@600 #8A8580 "openshrimp · core"
+  state@0: text 30,135 w166.06 lh46 44@700 #F4EFE8 "Working"
+  detail@0: text 30,185 w149.26 lh20 16@500 tab #8A8580 "cargo test · 1m 50s"
+== half: half Column on grey · Label:show Value:show
+  name@0: text 30,35 w129.15 lh19 15@600 #8A8580 "openshrimp · core"
+  state@0: text 30,54 w150.96 lh42 40@700 #F4EFE8 "Working"
+== third: third Row on grey · Value:show Label:show Shrimp:show
+  shrimp/body: glyph shrimp 16,21.34 36x36 #F4EFE8
+  shrimp/shrimpEyeOpen: glyph shrimpEyeOpen 16,21.34 36x36 #2A2826
+  name@0: text 56,29.84 w86.01 lh19 15@600 #8A8580 "openshrimp"
+  state@0: text 153.39,31.34 w56.61 lh16 15@700 #F4EFE8 "Working"
+== quarter: quarter Row on grey · Value:show Label:show
+  name@0: text 30,19.75 w86.01 lh19 15@600 #8A8580 "openshrimp"
+  state@0: text 126.97,17.75 w83.03 lh23 22@700 #F4EFE8 "Working"
+== strip: strip Row on grey · Value:show Label:show
+  name@0: text 30,9 w111.93 lh16 13@600 #8A8580 "openshrimp · core"
+  state@0: text 153.39,9 w56.61 lh16 15@700 #F4EFE8 "Working"
+== narrow: third Narrow on grey · Value:show Label:show
+  state@0: text -2.18,98.5 w83.03 lh23 22@700 #F4EFE8 "Working"
+  name@0: text 4.27,123.5 w70.13 lh18 14@600 #8A8580 "openshri…"

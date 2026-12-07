@@ -83,6 +83,12 @@ describe("tokens", () => {
       for (const ref of Object.values(surface)) expect(tokens.colors[ref]).toBeDefined();
   });
 
+  test("the column order names elements of the catalog, each once", () => {
+    const p = profile("square-240");
+    for (const t of p.columnOrder) expect(ELEMENT_TYPES as readonly string[]).toContain(t);
+    expect(new Set(p.columnOrder).size).toBe(p.columnOrder.length);
+  });
+
   test("the drop table covers every element and every pane", () => {
     const p = profile();
     expect(Object.keys(p.drop).sort()).toEqual([...ELEMENT_TYPES].sort());

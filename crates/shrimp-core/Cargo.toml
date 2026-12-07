@@ -1,9 +1,20 @@
 [package]
 name = "shrimp-core"
-description = "The device core: layout, collapse, display list, rasterizer (placeholder)."
+description = "The device core: tokens, protocol input, layout and collapse, scene geometry, display list."
 version.workspace = true
 edition.workspace = true
 license-file = "../../LICENSE.md"
 publish.workspace = true
 
 [dependencies]
+# no_std + alloc: the core runs on the ESP32-C6 and, later, as WebAssembly.
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+
+[build-dependencies]
+# build.rs reads packages/schema/tokens.json and glyphs.json, and the fonts' metrics.
+serde_json = "1"
+ttf-parser = "0.25"
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["std"] }

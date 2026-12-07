@@ -1,0 +1,705 @@
+//! Scene geometry and motion between scenes, as data: a port of the lab's
+//! `packages/lab/src/sim/frame.ts`. A scene says what is on screen; a **frame** says where every
+//! pane is drawn at one moment (rectangles in design units, surfaces, a cross-fade).
+//! [`frame_of`] gives the frame at rest, [`interpolate`] the frame in between, timed and eased
+//! by the `motion` tokens. The display list (`display`) turns a frame into device pixels.
+//!
+//! How a transition moves:
+//! - Panes are matched by widget id. A pane in both frames moves and resizes between its two
+//!   rectangles and carries both `ends`, so its content can move between its two layouts.
+//!   `layout` is the one size snapping content uses (it switches once, where the size crosses a
+//!   step).
+//! - A pane that arrives grows from zero length where it will sit in the stack; a pane that
+//!   leaves shrinks to zero where it would sit. On an empty screen the first pane grows from
+//!   the bottom edge, and the last one leaving shrinks into it. Their content fades.
+//! - A peek slides in from its edge at its own length and back out the same way.
+//! - A pane that changes surface cross-fades the colours over `motion.durations.surface`.
+//! - Changing the stack axis cannot be tiled in between: the two frames cross-fade.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::layout::{Corners, Size};
+use crate::num::lerp;
+use crate::protocol::{Direction, Edge, Layout, Scene};
+use crate::tokens::{motion, profile, Color, Step, Surface};
+
+/// A rectangle in design units.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub fn size(&self) -> Size {
+        Size {
+            w: self.w,
+            h: self.h,
+        }
+    }
+
+    fn lerp(a: Rect, b: Rect, t: f32) -> Rect {
+        Rect {
+            x: lerp(a.x, b.x, t),
+            y: lerp(a.y, b.y, t),
+            w: lerp(a.w, b.w, t),
+            h: lerp(a.h, b.h, t),
+        }
+    }
+}
+
+/// One end of a pane's move: its rectangle, and the size and corners its content is laid out
+/// for (centred in the rectangle).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaneEnd {
+    pub rect: Rect,
+    pub size: Size,
+    pub corners: Corners,
+}
+
+/// A pane in motion that is in both frames: where it comes from, where it goes, and the eased
+/// progress of its rectangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ends {
+    pub from: PaneEnd,
+    pub to: PaneEnd,
+    pub k: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FramePane {
+    pub widget: String,
+    pub rect: Rect,
+    pub surface: Surface,
+    /// The surface it cross-fades from, drawn under it.
+    pub from: Option<Surface>,
+    /// The colour it cross-fades from when that was itself a mix (a new scene came mid-fade).
+    pub from_background: Option<Color>,
+    /// How far the cross-fade from `from` to `surface` has come (0…1); 1 when there is none.
+    pub mix: f32,
+    /// Drawn over the other panes (a peek, also while it rises, settles or sinks).
+    pub peek: Option<Edge>,
+    pub open: bool,
+    /// 1 except while two frames cross-fade (an axis change).
+    pub opacity: f32,
+    /// How much of the content shows (a pane that arrives or leaves fades it).
+    pub content: f32,
+    /// The size the content is laid out at, centred in the pane; None: the pane's own size.
+    pub layout: Option<Size>,
+    /// The corners the content is laid out for, when they differ from the pane's own.
+    pub corners: Option<Corners>,
+    pub ends: Option<Ends>,
+}
+
+impl FramePane {
+    fn at_rest(widget: &str, rect: Rect, surface: Surface) -> FramePane {
+        FramePane {
+            widget: widget.into(),
+            rect,
+            surface,
+            from: None,
+            from_background: None,
+            mix: 1.0,
+            peek: None,
+            open: false,
+            opacity: 1.0,
+            content: 1.0,
+            layout: None,
+            corners: None,
+            ends: None,
+        }
+    }
+
+    /// The size the content is laid out at.
+    pub fn layout_size(&self) -> Size {
+        self.layout.unwrap_or(self.rect.size())
+    }
+
+    /// The corners the content is laid out for.
+    pub fn content_corners(&self) -> Corners {
+        self.corners.unwrap_or(corners_of(self.rect))
+    }
+
+    /// The background colour it shows (mid-fade: the mix of its two).
+    pub fn background(&self) -> Color {
+        let to = self.surface.colors().background;
+        match self.from {
+            Some(from) if self.mix < 1.0 => self
+                .from_background
+                .unwrap_or(from.colors().background)
+                .mix(to, self.mix),
+            _ => to,
+        }
+    }
+
+    /// The surface it shows now, for starting a new transition from a frame in motion.
+    fn shown(&self) -> Surface {
+        match self.from {
+            Some(f) if self.mix < 0.5 => f,
+            _ => self.surface,
+        }
+    }
+
+    fn is_pane(&self) -> bool {
+        self.peek.is_none()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameLayout {
+    Focus,
+    Stack,
+    Accordion,
+    Empty,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    pub layout: FrameLayout,
+    /// The stack axis; None for focus and the empty screen at rest.
+    pub direction: Option<Direction>,
+    /// Panes in stack order; a peek last.
+    pub panes: Vec<FramePane>,
+    pub overflow: u32,
+}
+
+const W: f32 = profile::CANVAS_WIDTH;
+const H: f32 = profile::CANVAS_HEIGHT;
+const R: f32 = profile::CANVAS_CORNER_RADIUS;
+const EPS: f32 = 0.5;
+
+/// The frame a scene shows at rest.
+pub fn frame_of(scene: &Scene) -> Frame {
+    let focus = scene.layout == Layout::Focus;
+    let direction = if focus {
+        None
+    } else {
+        Some(scene.direction.unwrap_or(Direction::Vertical))
+    };
+    let mut panes = Vec::new();
+    let mut pos = 0.0;
+    for p in &scene.panes {
+        let rect = if focus {
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: W,
+                h: H,
+            }
+        } else if direction == Some(Direction::Horizontal) {
+            Rect {
+                x: pos,
+                y: 0.0,
+                w: p.length,
+                h: H,
+            }
+        } else {
+            Rect {
+                x: 0.0,
+                y: pos,
+                w: W,
+                h: p.length,
+            }
+        };
+        pos += p.length + profile::PANE_GAP;
+        let mut fp = FramePane::at_rest(&p.widget, rect, p.surface);
+        fp.open = p.open;
+        panes.push(fp);
+    }
+    if let Some(k) = &scene.peek {
+        let l = k.length;
+        let rect = match k.edge {
+            Edge::Bottom => Rect {
+                x: 0.0,
+                y: H - l,
+                w: W,
+                h: l,
+            },
+            Edge::Top => Rect {
+                x: 0.0,
+                y: 0.0,
+                w: W,
+                h: l,
+            },
+            Edge::Left => Rect {
+                x: 0.0,
+                y: 0.0,
+                w: l,
+                h: H,
+            },
+            Edge::Right => Rect {
+                x: W - l,
+                y: 0.0,
+                w: l,
+                h: H,
+            },
+        };
+        let mut fp = FramePane::at_rest(&k.widget, rect, k.surface);
+        fp.peek = Some(k.edge);
+        panes.push(fp);
+    }
+    Frame {
+        layout: if scene.panes.is_empty() {
+            FrameLayout::Empty
+        } else {
+            match scene.layout {
+                Layout::Focus => FrameLayout::Focus,
+                Layout::Stack => FrameLayout::Stack,
+                Layout::Accordion => FrameLayout::Accordion,
+            }
+        },
+        direction,
+        panes,
+        overflow: scene.overflow.unwrap_or(0),
+    }
+}
+
+/// How long the transition from `a` to `b` takes (ms): `accordion` if either is one.
+pub fn transition_ms(a: &Frame, b: &Frame) -> u32 {
+    if a.layout == FrameLayout::Accordion || b.layout == FrameLayout::Accordion {
+        motion::ACCORDION_MS
+    } else {
+        motion::MOVE_MS
+    }
+}
+
+/// A CSS-style cubic Bézier easing: progress 0…1 → eased 0…1.
+pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, x: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let bez = |t: f32, p1: f32, p2: f32| {
+        3.0 * (1.0 - t) * (1.0 - t) * t * p1 + 3.0 * (1.0 - t) * t * t * p2 + t * t * t
+    };
+    let slope = |t: f32, p1: f32, p2: f32| {
+        3.0 * (1.0 - t) * (1.0 - t) * p1
+            + 6.0 * (1.0 - t) * t * (p2 - p1)
+            + 3.0 * t * t * (1.0 - p2)
+    };
+    // Newton first, bisection where the slope is flat.
+    let mut t = x;
+    for _ in 0..8 {
+        let err = bez(t, x1, x2) - x;
+        let d = slope(t, x1, x2);
+        if err.abs() < 1e-6 {
+            return bez(t, y1, y2);
+        }
+        if d.abs() < 1e-6 {
+            break;
+        }
+        t -= err / d;
+    }
+    let (mut lo, mut hi) = (0.0, 1.0);
+    t = x;
+    for _ in 0..40 {
+        let v = bez(t, x1, x2);
+        if (v - x).abs() < 1e-7 {
+            break;
+        }
+        if v < x {
+            lo = t;
+        } else {
+            hi = t;
+        }
+        t = (lo + hi) / 2.0;
+    }
+    bez(t, y1, y2)
+}
+
+/// The motion boards' easing, `motion.easing` in `tokens.json`.
+pub fn ease(x: f32) -> f32 {
+    let [x1, y1, x2, y2] = motion::EASING;
+    cubic_bezier(x1, y1, x2, y2, x)
+}
+
+/// Where a pane that is in `this` but not in `other` sits in `other`: the zero-length start of
+/// its growth (or the end of its shrinking).
+fn entry_rect(p: &FramePane, this: &Frame, other: &Frame) -> Rect {
+    let r = p.rect;
+    match p.peek {
+        Some(Edge::Bottom) => return Rect { y: H, ..r },
+        Some(Edge::Top) => return Rect { y: -r.h, ..r },
+        Some(Edge::Left) => return Rect { x: -r.w, ..r },
+        Some(Edge::Right) => return Rect { x: W, ..r },
+        None => {}
+    }
+    let others: Vec<&FramePane> = other.panes.iter().filter(|o| o.is_pane()).collect();
+    if others.is_empty() {
+        return Rect {
+            x: r.x,
+            y: H,
+            w: r.w,
+            h: 0.0,
+        };
+    }
+    let axis = this
+        .direction
+        .or(other.direction)
+        .unwrap_or(Direction::Vertical);
+    let mine: Vec<&FramePane> = this.panes.iter().filter(|o| o.is_pane()).collect();
+    let me = mine.iter().position(|q| q.widget == p.widget).unwrap_or(0);
+    let mut pos = 0.0;
+    for prev in mine[..me].iter().rev() {
+        if let Some(q) = others.iter().find(|o| o.widget == prev.widget) {
+            pos = if axis == Direction::Horizontal {
+                q.rect.x + q.rect.w
+            } else {
+                q.rect.y + q.rect.h
+            };
+            break;
+        }
+    }
+    if axis == Direction::Horizontal {
+        Rect {
+            x: pos,
+            y: 0.0,
+            w: 0.0,
+            h: H,
+        }
+    } else {
+        Rect {
+            x: 0.0,
+            y: pos,
+            w: W,
+            h: 0.0,
+        }
+    }
+}
+
+/// The frame between `a` and `b` at progress `t` (0…1 of the transition, linear in time; the
+/// easing is applied here). `ms` is the transition's length, which times the surface
+/// cross-fade within it.
+pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
+    if t >= 1.0 {
+        return b.clone();
+    }
+    let k = ease(t.max(0.0));
+    let surface_t = if ms == 0 {
+        1.0
+    } else {
+        (t * ms as f32 / motion::SURFACE_MS as f32).min(1.0)
+    };
+    let sk = ease(surface_t);
+    let direction = b.direction.or(a.direction);
+    let overflow = if t < 0.5 { a.overflow } else { b.overflow };
+
+    if let (Some(da), Some(db)) = (a.direction, b.direction) {
+        if da != db {
+            let mut panes = Vec::new();
+            for (f, o) in [(a, 1.0 - k), (b, k)] {
+                for p in &f.panes {
+                    panes.push(FramePane {
+                        opacity: p.opacity * o,
+                        ..p.clone()
+                    });
+                }
+            }
+            return Frame {
+                layout: b.layout,
+                direction,
+                panes,
+                overflow,
+            };
+        }
+    }
+
+    let both = |pa: &FramePane, pb: &FramePane| -> FramePane {
+        let from = pa.shown();
+        let mut out = FramePane::at_rest(&pb.widget, Rect::lerp(pa.rect, pb.rect, k), pb.surface);
+        out.opacity = lerp(pa.opacity, pb.opacity, k);
+        let mid_fade = pa.from.is_some() && pa.mix < 1.0;
+        if from != pb.surface || mid_fade {
+            out.from = Some(from);
+            out.mix = sk;
+            if mid_fade {
+                out.from_background = Some(pa.background());
+            }
+        }
+        let start = PaneEnd {
+            rect: pa.rect,
+            size: pa.layout_size(),
+            corners: pa.content_corners(),
+        };
+        let end = PaneEnd {
+            rect: pb.rect,
+            size: pb.layout_size(),
+            corners: pb.content_corners(),
+        };
+        let (size, at_end) = layout_size(start.size, end.size, out.rect);
+        if size.w != out.rect.w || size.h != out.rect.h {
+            out.layout = Some(size);
+        }
+        let corners = if at_end { end.corners } else { start.corners };
+        if corners != corners_of(out.rect) {
+            out.corners = Some(corners);
+        }
+        out.ends = Some(Ends {
+            from: start,
+            to: end,
+            k,
+        });
+        out.peek = pb.peek.or(pa.peek);
+        out.content = lerp(pa.content, pb.content, k);
+        out.open = pb.open;
+        out
+    };
+
+    let mut panes: Vec<FramePane> = Vec::new();
+    for pb in &b.panes {
+        match a.panes.iter().find(|p| p.widget == pb.widget) {
+            Some(pa) => panes.push(both(pa, pb)),
+            None => {
+                let mut p = pb.clone();
+                p.rect = Rect::lerp(entry_rect(pb, b, a), pb.rect, k);
+                p.layout = Some(pb.layout_size());
+                p.corners = Some(pb.content_corners());
+                if pb.peek.is_none() {
+                    p.content = k * pb.content;
+                }
+                panes.push(p);
+            }
+        }
+    }
+    for (i, pa) in a.panes.iter().enumerate() {
+        if b.panes.iter().any(|p| p.widget == pa.widget) {
+            continue;
+        }
+        let mut leaving = pa.clone();
+        leaving.rect = Rect::lerp(pa.rect, entry_rect(pa, a, b), k);
+        if pa.peek.is_none() {
+            leaving.content = (1.0 - k) * pa.content;
+        }
+        leaving.layout = Some(pa.layout_size());
+        leaving.corners = Some(pa.content_corners());
+        leaving.open = false;
+        // Keep stack order: after the pane it followed in `a`.
+        let at = if i > 0 {
+            panes
+                .iter()
+                .position(|p| p.widget == a.panes[i - 1].widget)
+                .map_or(0, |j| j + 1)
+        } else {
+            0
+        };
+        panes.insert(at, leaving);
+    }
+    // Peeks (rising, settling, sinking) draw over the panes.
+    panes.sort_by_key(|p| !p.is_pane());
+    Frame {
+        layout: b.layout,
+        direction,
+        panes,
+        overflow,
+    }
+}
+
+/// The size a moving pane's content is laid out at, and whether it is the end's: one of its
+/// two end sizes, whichever's step the pane has now; while it passes through other steps, the
+/// smaller one, so content never overflows the pane. The content changes once per transition.
+pub fn layout_size(start: Size, end: Size, now: Rect) -> (Size, bool) {
+    let step = Step::for_size(now.w, now.h);
+    if step == Step::for_size(end.w, end.h) {
+        return (end, true);
+    }
+    if step == Step::for_size(start.w, start.h) {
+        return (start, false);
+    }
+    if start.w * start.h <= end.w * end.h {
+        (start, false)
+    } else {
+        (end, true)
+    }
+}
+
+/// The corner radii of a pane: the screen's radius where the pane reaches the screen's corner,
+/// square elsewhere (the screen's own rounded clip does the rest while panes move).
+pub fn corners_of(r: Rect) -> Corners {
+    let left = r.x <= EPS;
+    let top = r.y <= EPS;
+    let right = r.x + r.w >= W - EPS;
+    let bottom = r.y + r.h >= H - EPS;
+    let c = |on: bool| if on { R } else { 0.0 };
+    Corners {
+        tl: c(top && left),
+        tr: c(top && right),
+        br: c(bottom && right),
+        bl: c(bottom && left),
+    }
+}
+
+/// The separator lines between neighbouring panes: whatever lies between one pane's end and the
+/// next one's start along the axis. Overlapping panes (a peek over the focused pane) have none.
+pub fn separators_of(f: &Frame) -> Vec<Rect> {
+    let horizontal = f.direction == Some(Direction::Horizontal);
+    let mut rects: Vec<Rect> = f
+        .panes
+        .iter()
+        .filter(|p| p.opacity >= 1.0 && p.rect.w > 0.0 && p.rect.h > 0.0)
+        .map(|p| p.rect)
+        .collect();
+    rects.sort_by(|a, b| {
+        let (x, y) = if horizontal { (a.x, b.x) } else { (a.y, b.y) };
+        x.partial_cmp(&y).unwrap_or(core::cmp::Ordering::Equal)
+    });
+    let mut out = Vec::new();
+    for pair in rects.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let (start, end) = if horizontal {
+            (a.x + a.w, b.x)
+        } else {
+            (a.y + a.h, b.y)
+        };
+        if end - start > 0.01 {
+            out.push(if horizontal {
+                Rect {
+                    x: start,
+                    y: 0.0,
+                    w: end - start,
+                    h: H,
+                }
+            } else {
+                Rect {
+                    x: 0.0,
+                    y: start,
+                    w: W,
+                    h: end - start,
+                }
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::ScenePane;
+    use alloc::vec;
+
+    fn pane(widget: &str, size: Step, length: f32, surface: Surface) -> ScenePane {
+        ScenePane {
+            widget: widget.into(),
+            size,
+            length,
+            surface,
+            open: false,
+        }
+    }
+
+    fn scene(layout: Layout, panes: Vec<ScenePane>) -> Scene {
+        Scene {
+            profile: profile::ID.into(),
+            layout,
+            direction: (layout != Layout::Focus).then_some(Direction::Vertical),
+            panes,
+            peek: None,
+            overflow: None,
+        }
+    }
+
+    #[test]
+    fn the_easing_is_the_tokens_curve() {
+        assert_eq!(ease(0.0), 0.0);
+        assert_eq!(ease(1.0), 1.0);
+        let mut last = 0.0;
+        for i in 1..=100 {
+            let v = ease(i as f32 / 100.0);
+            assert!(v >= last, "monotone at {i}");
+            last = v;
+        }
+        // Slow in (0.65, 0): the first tenth barely moves.
+        assert!(ease(0.1) < 0.05);
+        assert!((cubic_bezier(0.25, 0.25, 0.75, 0.75, 0.3) - 0.3).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_split_stacks_with_the_gap_and_rounds_the_outer_corners() {
+        let f = frame_of(&scene(
+            Layout::Stack,
+            vec![
+                pane("a", Step::Half, 119.0, Surface::Black),
+                pane("b", Step::Half, 119.0, Surface::Grey),
+            ],
+        ));
+        assert_eq!(
+            f.panes[1].rect,
+            Rect {
+                x: 0.0,
+                y: 121.0,
+                w: 240.0,
+                h: 119.0
+            }
+        );
+        let c = corners_of(f.panes[0].rect);
+        assert_eq!((c.tl, c.tr, c.br, c.bl), (R, R, 0.0, 0.0));
+        let seps = separators_of(&f);
+        assert_eq!(
+            seps,
+            vec![Rect {
+                x: 0.0,
+                y: 119.0,
+                w: 240.0,
+                h: 2.0
+            }]
+        );
+    }
+
+    #[test]
+    fn interpolate_runs_from_one_frame_to_the_next() {
+        let a = frame_of(&scene(
+            Layout::Focus,
+            vec![pane("a", Step::Full, 240.0, Surface::Black)],
+        ));
+        let b = frame_of(&scene(
+            Layout::Stack,
+            vec![
+                pane("a", Step::Half, 119.0, Surface::Black),
+                pane("b", Step::Half, 119.0, Surface::Orange),
+            ],
+        ));
+        let ms = transition_ms(&a, &b);
+        assert_eq!(ms, motion::MOVE_MS);
+        assert_eq!(interpolate(&a, &b, 1.0, ms), b);
+        let start = interpolate(&a, &b, 0.0, ms);
+        assert_eq!(start.panes[0].rect, a.panes[0].rect);
+        // The newcomer grows from the bottom edge, its content fading in with it.
+        assert_eq!(start.panes[1].rect.h, 0.0);
+        let mid = interpolate(&a, &b, 0.5, ms);
+        let grow = &mid.panes[1];
+        assert!(grow.rect.h > 0.0 && grow.rect.h < 119.0);
+        assert!(grow.content > 0.0 && grow.content < 1.0);
+        // The shrinking pane's content is laid out at one of its two end sizes, never in between.
+        let shrink = &mid.panes[0];
+        assert!(shrink.ends.is_some());
+        let s = shrink.layout_size();
+        assert!(
+            s == Size { w: 240.0, h: 240.0 } || s == Size { w: 240.0, h: 119.0 },
+            "{s:?}"
+        );
+    }
+
+    #[test]
+    fn a_surface_change_cross_fades() {
+        let a = frame_of(&scene(
+            Layout::Focus,
+            vec![pane("a", Step::Full, 240.0, Surface::Grey)],
+        ));
+        let b = frame_of(&scene(
+            Layout::Focus,
+            vec![pane("a", Step::Full, 240.0, Surface::Orange)],
+        ));
+        let mid = interpolate(&a, &b, 0.4, motion::MOVE_MS);
+        let p = &mid.panes[0];
+        assert_eq!(p.from, Some(Surface::Grey));
+        assert!(p.mix > 0.0 && p.mix < 1.0);
+        let bg = p.background();
+        assert_ne!(bg, Surface::Grey.colors().background);
+        assert_ne!(bg, Surface::Orange.colors().background);
+    }
+}

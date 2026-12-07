@@ -1,0 +1,114 @@
+== scene 0 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    glyph disc 60,78 104x104 #F4EFE8
+    glyph discCheck 60,78 104x104 #000000
+    text 60,202 lh152 w305+7/16 144@700 #F4EFE8 "Sent"
+    text 60,362 lh40 w327+5/16 32@500 #8A8580 "Message to the team"
+  unclip
+unclip
+== scene 1 at 4000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+unclip
+== scene 2 at 4000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    glyph disc 60,91 104x104 #FF6A3D
+    glyph discCross 60,91 104x104 #000000
+    text 60,215 lh126 w320+8/16 120@700 #F4EFE8 "Failed"
+    text 60,349 lh40 w313+15/16 32@500 #8A8580 "Build · 3 tests failing"
+  unclip
+unclip
+== scene 3 at 8000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+unclip
+== scene 4 at 8000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #FF6A3D
+    glyph disc 60,62 60x60 #000000
+    glyph discCross 60,62 60x60 #FF6A3D
+    text 140,77 lh30 w98+4/16 24@700 #000000 "DEPLOY"
+    text 60,142 lh76 w276 72@700 #000000 "Failed at"
+    text 60,218 lh76 w251+3/16 72@700 #000000 "migrate"
+    stroke 60,326 170x92 r46 w4 #000000
+    text 106+1/16,352 lh40 w77+14/16 34@600 #000000 "Drop"
+    fill 250,326 170x92 r46 #000000
+    stroke 250,326 170x92 r46 w4 #000000
+    text 289+13/16,352 lh40 w90+6/16 34@600 #FF6A3D "Retry"
+  unclip
+unclip
+== scene 5 at 12000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #FF6A3D
+    glyph disc 60,62 60x60 #000000
+    glyph discCross 60,62 60x60 #FF6A3D
+    text 140,77 lh30 w98+4/16 24@700 #000000 "DEPLOY"
+    text 60,142 lh76 w276 72@700 #000000 "Failed at"
+    text 60,218 lh76 w251+3/16 72@700 #000000 "migrate"
+    stroke 60,326 170x92 r46 w4 #000000
+    text 106+1/16,352 lh40 w77+14/16 34@600 #000000 "Drop"
+    fill 250,326 170x92 r46 #000000
+    stroke 250,326 170x92 r46 w4 #000000
+    text 289+13/16,352 lh40 w90+6/16 34@600 #FF6A3D "Retry"
+  unclip
+unclip
+== scene 6 at 12000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+unclip
+== scene 7 at 12000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    glyph disc 60,108 104x104 #F4EFE8
+    glyph discCheck 60,108 104x104 #000000
+    text 60,232 lh92 w308+14/16 88@700 #F4EFE8 "Merged"
+    text 60,332 lh40 w207+13/16 32@500 #8A8580 "#482 fix auth"
+  unclip
+unclip
+== scene 8 at 16000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+unclip
+== scene 9 at 16000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #F4EFE8
+    glyph disc 60,78 104x104 #000000
+    glyph discCheck 60,78 104x104 #F4EFE8
+    text 60,202 lh152 w338+9/16 144@700 #000000 "Done"
+    text 60,362 lh40 w320+14/16 32@500 #5A5652 "api · 12 files changed"
+  unclip
+unclip
+== scene 10 at 20000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+unclip
+== scene 11 at 20000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 60,111 lh40 w92+4/16 32@600 #8A8580 "Setup"
+    text 60,151 lh126 w330+2/16 120@700 #F4EFE8 "All set"
+    fill 60,297 240x12 r6 #2A2826
+    fill 60,297 240x12 r6 #F4EFE8
+    text 60,329 lh40 w257+5/16 32@500 #8A8580 "Ask me anything"
+  unclip
+unclip
+== scene 12 at 24000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+unclip

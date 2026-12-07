@@ -1,0 +1,38 @@
+== scene 0 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 60,111 lh40 w86+14/16 32@600 #8A8580 "Pasta"
+    text 60,151 lh126 w328+13/16 120@700 tab #F4EFE8 "12:40"
+    fill 60,297 240x12 r6 #2A2826
+    fill 60,297 152x12 r6 #F4EFE8
+    text 60,329 lh40 w144+9/16 32@500 #8A8580 "of 20 min"
+  unclip
+unclip
+== scene 1 at 760000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 60,98 lh40 w86+14/16 32@600 #8A8580 "Pasta"
+    text 60,138 lh152 w338+9/16 144@700 #F4EFE8 "Done"
+    fill 60,310 240x12 r6 #2A2826
+    text 60,342 lh40 w144+9/16 32@500 #8A8580 "of 20 min"
+  unclip
+unclip
+== scene 2 at 760000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #F4EFE8
+    text 60,98 lh40 w86+14/16 32@600 #5A5652 "Pasta"
+    text 60,138 lh152 w338+9/16 144@700 #000000 "Done"
+    fill 60,310 240x12 r6 #DDD7CF
+    text 60,342 lh40 w144+9/16 32@500 #5A5652 "of 20 min"
+  unclip
+unclip
+== scene 3 at 790000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+unclip

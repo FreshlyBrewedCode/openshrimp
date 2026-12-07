@@ -1,3 +1,9 @@
 {
-  "ignorePatterns": ["target", "docs/design/rounds", "bun.lock", "packages/*/generated"]
+  "ignorePatterns": [
+    "target",
+    "docs/design/rounds",
+    "bun.lock",
+    "packages/*/generated",
+    "crates/*/tests/fixtures"
+  ]
 }

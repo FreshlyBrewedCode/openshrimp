@@ -119,8 +119,10 @@ them into an MCP tool's `inputSchema`.
 
 **A run is all or nothing.** The function works on a copy of the store; `screen` and `schedule`
 calls are checked when made (an error points at that line) but only recorded. When it returns,
-the store is written once and the recorded calls are applied in order. When it throws (or a limit
-hits), nothing happened. Runs of one app take turns, so each sees the store as the last one left
+its schedule changes are saved (one write), then the store (one write), then its widgets are shown
+and dismissed in order. When it throws, a limit hits, or its schedules cannot be saved (the
+schedule store is full), nothing happened. A crash between the two writes leaves a schedule whose
+item is gone (the function finds nothing), never an item without its schedule. Runs of one app take turns, so each sees the store as the last one left
 it.
 
 ### Tools

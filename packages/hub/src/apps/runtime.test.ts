@@ -413,6 +413,42 @@ describe("runs", () => {
     await w.stop();
   });
 
+  test("a run whose schedules cannot be saved fails and stores nothing; so does a keep", async () => {
+    const w = world();
+    expect((await w.apps.keep(remindersApp())).ok).toBe(true);
+    // Another owner fills the one schedule store (1 MiB), as an app with big params could.
+    const pad = "x".repeat(4000);
+    const big = (i: number) => ({
+      add: { owner: "app:other", id: `p${i}`, target: "f", params: { pad }, at: "+300d" },
+    });
+    w.data.schedules.batch(Array.from({ length: 200 }, (_, i) => big(i)));
+    for (let i = 200; ; i++)
+      try {
+        w.data.schedules.add(big(i).add);
+      } catch {
+        break;
+      }
+    for (let i = 0; ; i++)
+      try {
+        w.data.schedules.add({ owner: "app:other", id: `s${i}`, target: "f", at: "+300d" });
+      } catch {
+        break;
+      }
+    const r = await w.apps.call("reminders", "add", { text: "Pay rent", at: "19:00" });
+    // It used to answer "fires today at 19:00" with no schedule behind it: a reminder that never fires.
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error).toContain("the schedule store is full");
+    expect(w.apps.get("reminders")?.store.items).toEqual([]);
+    expect(w.data.schedules.list("app:reminders")).toEqual([]);
+    // A new app with a trigger is not half kept.
+    const k = await w.apps.keep(lampApp());
+    expect(k.ok).toBe(false);
+    expect(!k.ok && k.error).toContain("the schedule store is full");
+    expect(w.apps.has("lamp")).toBe(false);
+    expect(w.data.apps.versions("lamp")).toEqual([]);
+    await w.stop();
+  });
+
   test("an app shows at most 8 widgets", async () => {
     const w = world();
     const app = remindersApp();

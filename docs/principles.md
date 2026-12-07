@@ -22,9 +22,10 @@
    anything that acts on your behalf) is an explicit grant you can see and revoke. Powerful
    things are possible, but never by accident and never silently.
 
-6. **Bring your own harness.** OpenShrimp is the face of an agent, not the agent. It speaks open
-   protocols (MCP, ACP) and works with whatever you already use. The built-in agent is a
-   default, not a dependency.
+6. **Bring your own brain.** The shrimp is an assistant; its brain is the agent you already use
+   or our built-in one, and switching needs no setup again. It speaks open protocols (MCP, ACP),
+   and an agent you run yourself gets the same tools and integrations as ours. The built-in
+   agent is a default, not a dependency ([ADR 0006](adr/0006-assistant-and-agent-roles.md)).
 
 7. **Any controller, one protocol.** The device talks to exactly one controller through one
    protocol that works over Wi-Fi and Bluetooth alike. That controller can be a process on your

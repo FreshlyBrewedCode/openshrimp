@@ -52,3 +52,15 @@ Wi-Fi/BLE/I2S/display drivers, but its maintenance activity looked low in late 2
 - A board bring-up boots with an unmistakable test pattern and waits for a human to confirm it:
   a write-only display gives no feedback in the log.
 - Push-to-talk first; wake word can be tried on the S3 later.
+
+## Amendment 1 (2026-12-07): the C6 is the first desk device
+
+- The spikes showed more headroom than this ADR assumed: a full frame in 24.3 ms (#9), and a
+  two-pane morph at p50 33.0 ms with the WebSocket link up (#22). So **native rendering starts on
+  the C6 now**, end to end (Rust core, protocol client, buttons), so the user can put a board on
+  the desk and judge the design on the real panel. The S3 stays the main target and becomes a
+  port with more headroom when it arrives.
+- From #22: the renderer writes **column strips, right to left, paced to the panel's scan**;
+  in-between text sizes are drawn bilinear from the nearest larger baked size and snap at rest.
+  On the S3, check the scan direction first.
+- The device's identity and pairing: [ADR 0009](0009-device-identity-and-pairing.md).

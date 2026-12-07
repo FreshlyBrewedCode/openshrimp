@@ -1,0 +1,166 @@
+/**
+ * Apps for the tests. `remindersApp` is close to the built-in Reminders app (#40): one app, many
+ * items; `add` stores an item and schedules `fire`; `fire` shows a needs-you card; the answer
+ * runs `answer`, which snoozes ("Later": again in 30 minutes) or marks it done and shows a
+ * check for ten minutes.
+ */
+
+const due = {
+  schemaVersion: 1,
+  root: "widget",
+  elements: {
+    widget: {
+      type: "Widget",
+      props: { status: "needs-you" },
+      children: ["text", "choice", "label"],
+    },
+    text: { type: "Value", props: { text: { $state: "/text" }, short: "due" } },
+    choice: {
+      type: "Choice",
+      props: {
+        options: [
+          { label: "Later", value: "later" },
+          { label: "Done", value: "done" },
+        ],
+      },
+    },
+    label: { type: "Label", props: { text: "Reminder" } },
+  },
+};
+
+const done = {
+  schemaVersion: 1,
+  root: "widget",
+  elements: {
+    widget: { type: "Widget", props: { status: "notice" }, children: ["result", "value", "label"] },
+    result: { type: "Result", props: { mark: "check" } },
+    value: { type: "Value", props: { text: "Done" } },
+    label: { type: "Label", props: { text: { $state: "/text" } } },
+  },
+};
+
+export function remindersApp() {
+  return {
+    manifestVersion: 1,
+    id: "reminders",
+    title: "Reminders",
+    description: "Reminds you at a time you choose; answer Later or Done on the device.",
+    state: { items: [], next: 1 },
+    widgets: { due, done },
+    actions: {
+      add: {
+        description:
+          'Add a reminder: what, and when ("19:00", "+30m" or ISO 8601); repeat daily or on weekdays.',
+        params: {
+          text: { type: "string", maxLength: 40, description: "What to remind of." },
+          at: { type: "string", description: '"19:00", "+30m" or an ISO 8601 time.' },
+          repeat: { type: "string", enum: ["daily", "weekdays"], optional: true },
+        },
+        sample: { text: "Take out the trash", at: "19:00" },
+        code: [
+          `const n = await tools.store.get("/next");`,
+          `const id = "r" + n;`,
+          `await tools.store.set("/next", n + 1);`,
+          `await tools.store.set("/items/-", { id, text: params.text, at: params.at, repeat: params.repeat ?? null, done: 0 });`,
+          `await tools.schedule.at(params.at, "fire", { id }, { id, repeat: params.repeat });`,
+          `return { id };`,
+        ].join("\n"),
+      },
+      remove: {
+        description: "Remove a reminder by its id.",
+        params: { id: { type: "string" } },
+        sample: { id: "r1" },
+        code: [
+          `const items = await tools.store.get("/items");`,
+          `await tools.store.set("/items", items.filter((i) => i.id !== params.id));`,
+          `await tools.schedule.cancel(params.id);`,
+          `await tools.screen.dismiss(params.id);`,
+          `return { removed: items.length - (await tools.store.get("/items")).length };`,
+        ].join("\n"),
+      },
+      list: {
+        description: "Every reminder.",
+        code: `return await tools.store.get("/items");`,
+      },
+    },
+    functions: {
+      fire: {
+        description: "A reminder is due: show it.",
+        code: [
+          `const item = (await tools.store.get("/items")).find((i) => i.id === params.id);`,
+          `if (!item) return "gone";`,
+          `await tools.screen.show("due", { key: item.id, state: { text: item.text } });`,
+          `return "shown";`,
+        ].join("\n"),
+      },
+      answer: {
+        description: "The answer on the device: later snoozes 30 minutes, done shows a check.",
+        code: [
+          `const items = await tools.store.get("/items");`,
+          `const i = items.findIndex((x) => x.id === params.key);`,
+          `if (i < 0) return "gone";`,
+          `await tools.screen.dismiss(params.key, "due");`,
+          `if (params.answer === "later") {`,
+          `  await tools.schedule.once("+30m", "fire", { id: params.key }, { id: params.key + ".later" });`,
+          `  return "later";`,
+          `}`,
+          `await tools.store.patch("/items/" + i, { done: items[i].done + 1, last: ctx.now });`,
+          `await tools.screen.show("done", { key: params.key, state: { text: items[i].text } });`,
+          `await tools.schedule.once("+10m", "clear", { key: params.key }, { id: params.key + ".clear" });`,
+          `if (!items[i].repeat) console.log("one-off", params.key, "done");`,
+          `return "done";`,
+        ].join("\n"),
+      },
+      clear: { code: `await tools.screen.dismiss(params.key, "done");` },
+    },
+    on: { "due.choose": "answer" },
+  };
+}
+
+/** A small app with a toggle, a dismissable notice, a trigger and a load. */
+export function lampApp() {
+  return {
+    manifestVersion: 1,
+    id: "lamp",
+    title: "Lamp",
+    description: "A switch, a daily nudge and a counter that loads every ten minutes.",
+    state: { on: false, nudges: 0, ticks: 0, last: null },
+    widgets: {
+      switch: {
+        schemaVersion: 1,
+        root: "widget",
+        elements: {
+          widget: { type: "Widget", props: { status: "calm" }, children: ["toggle", "label"] },
+          toggle: { type: "Toggle", props: { on: { $state: "/on" } } },
+          label: { type: "Label", props: { text: "Lamp" } },
+        },
+        state: { on: false },
+      },
+      nudge: {
+        schemaVersion: 1,
+        root: "widget",
+        elements: {
+          widget: { type: "Widget", props: { status: "notice" }, children: ["value", "label"] },
+          value: { type: "Value", props: { text: { $state: "/count" } } },
+          label: { type: "Label", props: { text: "Lamp nudges" } },
+        },
+      },
+    },
+    functions: {
+      flip: { code: `await tools.store.set("/on", params.value);` },
+      nudge: {
+        code: [
+          `const n = (await tools.store.get("/nudges")) + 1;`,
+          `await tools.store.set("/nudges", n);`,
+          `await tools.screen.show("nudge", { state: { count: n } });`,
+          `await tools.screen.show("switch", { state: { on: await tools.store.get("/on") } });`,
+        ].join("\n"),
+      },
+      seen: { code: `await tools.store.set("/last", "seen " + params.key);` },
+      tick: { code: `return (await tools.store.get("/ticks")) + 1;` },
+    },
+    triggers: [{ at: "08:00", repeat: "daily", run: "nudge" }],
+    loads: [{ run: "tick", every: "10m", into: "/ticks" }],
+    on: { "switch.toggle": "flip", "nudge.dismiss": "seen" },
+  };
+}

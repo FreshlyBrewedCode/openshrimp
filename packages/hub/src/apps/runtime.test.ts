@@ -1,0 +1,539 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openData, type Data } from "../data.ts";
+import { Hub } from "../hub.ts";
+import { FakeDevice, hello, ManualClock } from "../test-kit.ts";
+import { AppRuntime } from "./runtime.ts";
+import { lampApp, remindersApp } from "./test-apps.ts";
+
+// 2026-12-07 18:00 in Berlin (CET, UTC+1).
+const START = Date.UTC(2026, 11, 7, 17, 0);
+const MIN = 60_000;
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+/** A hub with a data dir, the apps runtime and a device, on a manual clock; `restart` keeps the dir and the clock. */
+function world(
+  dir = mkdtempSync(join(tmpdir(), "openshrimp-apps-")),
+  clock = new ManualClock(START),
+) {
+  if (!dirs.includes(dir)) dirs.push(dir);
+  const logs: string[] = [];
+  const log = (l: string) => logs.push(l);
+  const hub = new Hub({ clock, log });
+  const data: Data = openData(dir, { clock, log, timeZone: "Europe/Berlin" });
+  const apps = new AppRuntime({ hub, data, clock, log });
+  apps.start();
+  data.schedules.start();
+  const device = new FakeDevice(hub);
+  device.send(hello());
+  // Let the scheduler and the runs finish, firing timers that came due meanwhile.
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) {
+      clock.advance(0);
+      await data.schedules.idle();
+      await apps.idle();
+    }
+  };
+  return {
+    dir,
+    clock,
+    hub,
+    data,
+    apps,
+    device,
+    logs,
+    settle,
+    /** Move the clock from one due schedule entry to the next, letting each run. */
+    async advance(ms: number) {
+      const end = clock.now() + ms;
+      while (clock.now() < end) {
+        const next = data.schedules.list().find((e) => e.next > clock.now())?.next ?? Infinity;
+        clock.advance(Math.max(0, Math.min(next, end) - clock.now()));
+        await settle();
+      }
+    },
+    async stop() {
+      await data.schedules.stop();
+      await apps.stop();
+      hub.close();
+    },
+    async restart() {
+      await this.stop();
+      const next = world(dir, clock);
+      await next.settle();
+      return next;
+    },
+  };
+}
+
+const choose = (d: FakeDevice, widget: string, value: string) =>
+  d.send({ t: "event", kind: "choose", widget, element: "choice", value });
+
+/** The texts a device was sent for a widget (its last define, with later patches applied). */
+function drawn(d: FakeDevice, id: string): Record<string, unknown> | null {
+  let props: Record<string, Record<string, unknown>> | null = null;
+  for (const m of d.received) {
+    if (m.t === "define" && m.id === id)
+      props = Object.fromEntries(m.elements.map((el) => [el.key, { ...el.props }]));
+    if (m.t === "patch" && m.id === id && props)
+      for (const [k, set] of Object.entries(m.set)) props[k] = { ...props[k], ...set };
+    if (m.t === "forget" && m.id === id) props = null;
+  }
+  return props;
+}
+
+describe("the reminders test app, end to end, no model", () => {
+  test("fires on a schedule, shows, an answer changes the store; again after a restart", async () => {
+    let w = world();
+    const kept = await w.apps.keep(remindersApp());
+    expect(kept).toMatchObject({ ok: true, id: "reminders", version: 1 });
+    if (!kept.ok) return;
+    expect(kept.validation.manifest?.grants).toEqual(["screen", "store", "schedule"]);
+
+    // "Remind me at 7 to take out the trash" is one action call.
+    const added = await w.apps.call("reminders", "add", {
+      text: "Take out the trash",
+      at: "19:00",
+    });
+    expect(added).toMatchObject({ ok: true, result: { id: "r1" } });
+    expect(w.data.schedules.get("app:reminders", "r1")?.next).toBe(Date.UTC(2026, 11, 7, 18, 0));
+    expect(w.hub.ids()).toEqual([]);
+
+    // 19:00: the card appears, owned by the app, drawn on the device.
+    await w.advance(60 * MIN);
+    expect(w.hub.ids()).toEqual(["reminders.due.r1"]);
+    expect(w.hub.get("reminders.due.r1")?.owner).toBe("app:reminders");
+    expect(drawn(w.device, "reminders.due.r1")?.text).toMatchObject({ text: "Take out the trash" });
+
+    // Done on the device: the store changes, the check shows, the card goes.
+    choose(w.device, "reminders.due.r1", "done");
+    await w.settle();
+    expect(w.apps.get("reminders")?.store.items).toEqual([
+      {
+        id: "r1",
+        text: "Take out the trash",
+        at: "19:00",
+        repeat: null,
+        done: 1,
+        last: START + 60 * MIN,
+      },
+    ]);
+    expect(w.hub.ids()).toEqual(["reminders.done.r1"]);
+    expect(w.apps.runs("reminders").at(-1)).toMatchObject({
+      fn: "answer",
+      via: "event",
+      ok: true,
+      result: "done",
+      logs: ["one-off r1 done"],
+    });
+
+    // A restart: the check comes back (the screen starts empty otherwise), the store is the same.
+    w = await w.restart();
+    expect(w.hub.ids()).toEqual(["reminders.done.r1"]);
+    expect(w.apps.get("reminders")?.store.items).toHaveLength(1);
+    expect(w.logs.some((l) => /no readable store/.test(l))).toBe(false);
+
+    // Ten minutes after "done" the check clears itself.
+    await w.advance(10 * MIN);
+    expect(w.hub.ids()).toEqual([]);
+    expect(w.apps.get("reminders")?.showing).toEqual([]);
+
+    // A daily one, after the restart: fires tomorrow at 19:00, "Later" snoozes 30 minutes.
+    await w.apps.call("reminders", "add", { text: "Water plants", at: "19:00", repeat: "daily" });
+    await w.advance((23 * 60 + 50) * MIN);
+    expect(w.hub.ids()).toEqual(["reminders.due.r2"]);
+    choose(w.device, "reminders.due.r2", "later");
+    await w.settle();
+    expect(w.hub.ids()).toEqual([]);
+    await w.advance(30 * MIN);
+    expect(w.hub.ids()).toEqual(["reminders.due.r2"]);
+
+    // And once more after another restart: the open card is back and still answers.
+    w = await w.restart();
+    expect(w.hub.ids()).toEqual(["reminders.due.r2"]);
+    choose(w.device, "reminders.due.r2", "done");
+    await w.settle();
+    const items = w.apps.get("reminders")!.store.items as unknown[];
+    expect(items[1]).toMatchObject({ id: "r2", done: 1 });
+    expect(w.data.schedules.get("app:reminders", "r2")?.repeat).toBe("daily");
+    await w.stop();
+  });
+
+  test("two reminders due at once are two cards; showing the same key again updates in place", async () => {
+    const w = world();
+    await w.apps.keep(remindersApp());
+    await w.apps.call("reminders", "add", { text: "Trash", at: "19:00" });
+    await w.apps.call("reminders", "add", { text: "Call mum", at: "19:00" });
+    await w.advance(60 * MIN);
+    expect(w.hub.ids().sort()).toEqual(["reminders.due.r1", "reminders.due.r2"]);
+
+    // The same key again: the same widget, a patch, not a second card.
+    const before = w.device.of("define").length;
+    const r = await w.apps.testRun("reminders", "fire", { id: "r1" });
+    expect(r.ok && r.run.effects).toEqual([
+      {
+        kind: "show",
+        id: "reminders.due.r1",
+        template: "due",
+        key: "r1",
+        state: { text: "Trash" },
+      },
+    ]);
+    await w.apps.edit("reminders", {
+      functions: {
+        fire: {
+          code: `const item = (await tools.store.get("/items")).find((i) => i.id === params.id);\nawait tools.screen.show("due", { key: item.id, state: { text: item.text + "!" } });`,
+        },
+      },
+    });
+    await w.apps.call("reminders", "remove", { id: "nothing" });
+    w.data.schedules.add({
+      owner: "app:reminders",
+      id: "x",
+      target: "fire",
+      params: { id: "r1" },
+      at: "+1m",
+    });
+    await w.advance(MIN);
+    expect(w.hub.ids().sort()).toEqual(["reminders.due.r1", "reminders.due.r2"]);
+    expect(w.device.of("define").length).toBe(before);
+    expect(drawn(w.device, "reminders.due.r1")?.text).toMatchObject({ text: "Trash!" });
+    await w.stop();
+  });
+
+  test("a reminder that came due while the hub was down fires once, late, after the restart", async () => {
+    let w = world();
+    await w.apps.keep(remindersApp());
+    await w.apps.call("reminders", "add", { text: "Trash", at: "19:00" });
+    await w.stop();
+    w.clock.t += 3 * 60 * MIN; // the hub is down from 18:00 to 21:00
+    w = world(w.dir, w.clock);
+    await w.settle();
+    expect(w.hub.ids()).toEqual(["reminders.due.r1"]);
+    const run = w.apps.runs("reminders").at(-1);
+    expect(run).toMatchObject({ fn: "fire", via: "schedule", ok: true });
+    await w.stop();
+  });
+});
+
+describe("runs", () => {
+  test("a run is all or nothing: a failure leaves the store, screen and schedules as they were", async () => {
+    const w = world();
+    const app = remindersApp();
+    app.actions.add.code = app.actions.add.code.replace(
+      "return { id };",
+      `if (params.text === "boom") throw new Error("no such thing");\nreturn { id };`,
+    );
+    expect((await w.apps.keep(app)).ok).toBe(true);
+    const r = await w.apps.call("reminders", "add", { text: "boom", at: "19:00" });
+    expect(r).toEqual({ ok: false, error: "add failed: Error: no such thing (line 6, column 39)" });
+    expect(w.apps.get("reminders")?.store).toEqual({ items: [], next: 1 });
+    expect(w.data.schedules.list("app:reminders")).toEqual([]);
+    expect(
+      w.logs.some((l) => l.includes("app reminders: add (action) failed: Error: no such thing")),
+    ).toBe(true);
+    await w.stop();
+  });
+
+  test("action params are checked against their types before anything runs", async () => {
+    const w = world();
+    await w.apps.keep(remindersApp());
+    expect(await w.apps.call("reminders", "add", { text: 3 })).toEqual({
+      ok: false,
+      error: "add: text is 3; it must be a string. at is missing (string).",
+    });
+    expect(
+      await w.apps.call("reminders", "add", { text: "x", at: "19:00", repeat: "hourly" }),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('repeat is "hourly"; use one of "daily", "weekdays"'),
+    });
+    expect(await w.apps.call("reminders", "nope")).toMatchObject({ ok: false });
+    expect(await w.apps.call("nope", "add")).toEqual({
+      ok: false,
+      error: 'There is no app "nope".',
+    });
+    await w.stop();
+  });
+
+  test("tool errors reach the function with a line it can fix", async () => {
+    const w = world();
+    await w.apps.keep(remindersApp());
+    const bad = await w.apps.testRun("reminders", "fire", { id: "r1" });
+    expect(bad.ok && bad.run.ok).toBe(true); // no such item: "gone"
+    const app = remindersApp();
+    const cases: [string, string][] = [
+      [
+        `await tools.screen.show("nope", { key: "a" });`,
+        `tools.screen.show failed: there is no template "nope" (the app has due, done)`,
+      ],
+      [`await tools.screen.show("due", { key: "a" });`, "tools.screen.show failed:"],
+      [
+        `await tools.screen.show("due", { key: "a b", state: { text: "x" } });`,
+        "a key is 1 to 64 letters",
+      ],
+      [
+        `await tools.schedule.at("7pm", "fire");`,
+        `at is epoch ms, an ISO time, "+30m" or "19:00", not "7pm"`,
+      ],
+      [`await tools.schedule.at("19:00", "fyre");`, `"fyre" is not a function of this app`],
+      [`await tools.schedule.once("+5m", "fire", {}, { id: "trigger.1" });`, "the manifest's own"],
+      [`await tools.store.set("/next/x", 1);`, "/next is 1, not an object or array"],
+      [`await tools.store.set("/big", "x".repeat(70000));`, "more than the 65536 allowed"],
+    ];
+    for (const [code, message] of cases) {
+      const r = await w.apps.testRun(
+        { ...app, functions: { ...app.functions, probe: { code: `\n${code}` } } },
+        "probe",
+      );
+      expect(r.ok).toBe(true);
+      if (!r.ok) continue;
+      expect(r.run.ok).toBe(false);
+      expect(r.run.error?.message).toContain(message);
+      expect(r.run.error?.line).toBe(2);
+    }
+    await w.stop();
+  });
+
+  test("tools.call runs another function in the same transaction; actions get their params checked", async () => {
+    const w = world();
+    const app = remindersApp();
+    const probe = {
+      code: [
+        `const { id } = await tools.call("add", { text: "Via call", at: "+1h" });`,
+        `await tools.call("fire", { id });`,
+        `try { await tools.call("add", { text: 1 }); } catch (e) { console.log(e.message); }`,
+        `return id;`,
+      ].join("\n"),
+    };
+    expect((await w.apps.keep({ ...app, functions: { ...app.functions, probe } })).ok).toBe(true);
+    const r = await w.apps.testRun("reminders", "probe");
+    expect(r.ok && r.run).toMatchObject({
+      ok: true,
+      result: "r1",
+      logs: ["tools.call failed: add: text is 1; it must be a string. at is missing (string)."],
+    });
+    expect(r.ok && r.store.items).toHaveLength(1);
+    expect(r.ok && r.run.effects.map((e) => e.kind)).toEqual(["schedule", "show"]);
+    // A test run touched nothing real.
+    expect(w.apps.get("reminders")?.store.items).toEqual([]);
+    expect(w.hub.ids()).toEqual([]);
+    await w.stop();
+  });
+
+  test("an app shows at most 8 widgets", async () => {
+    const w = world();
+    const app = remindersApp();
+    const many = {
+      code: `for (let i = 0; i < 9; i++) await tools.screen.show("due", { key: "k" + i, state: { text: "x" } });`,
+    };
+    expect((await w.apps.keep({ ...app, functions: { ...app.functions, many } })).ok).toBe(false);
+    await w.stop();
+  });
+
+  test("a store that is corrupt starts again from the manifest's state, and says so", async () => {
+    let w = world();
+    await w.apps.keep(remindersApp());
+    await w.apps.call("reminders", "add", { text: "Trash", at: "19:00" });
+    await w.stop();
+    writeFileSync(join(w.dir, "stores", "reminders.json"), "{ not json");
+    w = world(w.dir, w.clock);
+    expect(w.apps.get("reminders")?.store).toEqual({ items: [], next: 1 });
+    expect(w.logs.some((l) => /reminders\.json not valid JSON; set aside/.test(l))).toBe(true);
+    expect(w.logs).toContain(
+      "app reminders: no readable store; it starts again from the manifest's initial state",
+    );
+    expect(readdirSync(join(w.dir, "stores")).some((f) => f.includes(".corrupt-"))).toBe(true);
+    await w.stop();
+  });
+});
+
+describe("lifecycle", () => {
+  test("versions, edit, pause and resume, remove", async () => {
+    let w = world();
+    await w.apps.keep(remindersApp());
+    await w.apps.call("reminders", "add", { text: "Trash", at: "+1m" });
+    await w.advance(MIN);
+    expect(w.hub.ids()).toEqual(["reminders.due.r1"]);
+
+    // An edit is a new version; the store is kept, new top-level state keys are added.
+    const edited = await w.apps.edit("reminders", {
+      title: "My reminders",
+      state: { settings: { snooze: 30 } },
+    });
+    expect(edited).toMatchObject({ ok: true, version: 2 });
+    expect(w.apps.get("reminders")).toMatchObject({
+      version: 2,
+      versions: [1, 2],
+      manifest: { title: "My reminders" },
+      store: { next: 2, settings: { snooze: 30 } },
+    });
+    const broken = await w.apps.edit("reminders", { functions: { fire: { code: "return (" } } });
+    expect(broken.ok).toBe(false);
+    expect(!broken.ok && broken.error).toContain("/functions/fire/code: SyntaxError");
+    expect(w.apps.get("reminders")?.version).toBe(2);
+    expect((await w.apps.edit("reminders", { id: "other" })).ok).toBe(false);
+
+    // Pause: the card goes (and is remembered), schedules wait, actions are refused.
+    await w.apps.call("reminders", "add", { text: "Later one", at: "+5m" });
+    expect(await w.apps.pause("reminders")).toEqual({ ok: true });
+    expect(w.hub.ids()).toEqual([]);
+    expect(await w.apps.call("reminders", "list")).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("paused"),
+    });
+    await w.advance(10 * MIN);
+    expect(w.hub.ids()).toEqual([]);
+    w = await w.restart();
+    expect(w.apps.list()[0]).toMatchObject({ id: "reminders", paused: true, version: 2 });
+    expect(w.hub.ids()).toEqual([]);
+
+    // Resume: the card comes back, the missed one fires (late).
+    expect(await w.apps.resume("reminders")).toEqual({ ok: true });
+    await w.settle();
+    expect(w.hub.ids().sort()).toEqual(["reminders.due.r1", "reminders.due.r2"]);
+
+    // Remove: everything goes.
+    expect(await w.apps.remove("reminders")).toEqual({ ok: true });
+    expect(w.hub.ids()).toEqual([]);
+    expect(w.apps.list()).toEqual([]);
+    expect(w.data.schedules.list("app:reminders")).toEqual([]);
+    expect(w.data.apps.names()).toEqual([]);
+    expect(w.data.stores.has("reminders")).toBe(false);
+    w = await w.restart();
+    expect(w.apps.list()).toEqual([]);
+    await w.stop();
+  });
+
+  test("list shows each app with its actions as tools", async () => {
+    const w = world();
+    await w.apps.keep(remindersApp());
+    const [info] = w.apps.list();
+    expect(info).toMatchObject({
+      id: "reminders",
+      title: "Reminders",
+      version: 1,
+      paused: false,
+      showing: 0,
+    });
+    expect(info?.actions.map((a) => a.name)).toEqual(["add", "remove", "list"]);
+    expect(info?.actions[0]?.inputSchema).toEqual({
+      type: "object",
+      properties: {
+        text: { type: "string", description: "What to remind of.", maxLength: 40 },
+        at: { type: "string", description: '"19:00", "+30m" or an ISO 8601 time.' },
+        repeat: { type: "string", enum: ["daily", "weekdays"] },
+      },
+      required: ["text", "at"],
+      additionalProperties: false,
+    });
+    await w.stop();
+  });
+
+  test("the assistant (compose) may update and dismiss an app's widget; a dismissed one is forgotten", async () => {
+    const w = world();
+    await w.apps.keep(remindersApp());
+    await w.apps.call("reminders", "add", { text: "Trash", at: "+1m" });
+    await w.advance(MIN);
+    const assistant = { owner: "token:claude-code", compose: true };
+    const other = { owner: "token:other", compose: false };
+    expect(w.hub.update("reminders.due.r1", { state: { text: "Trash!" } }, assistant).ok).toBe(
+      true,
+    );
+    expect(w.hub.dismiss("reminders.due.r1", other).ok).toBe(false);
+    expect(w.hub.snapshot().widgets.map((x) => x.owner)).toEqual(["app:reminders"]);
+    expect(w.hub.dismiss("reminders.due.r1", assistant).ok).toBe(true);
+    expect(w.apps.get("reminders")?.showing).toEqual([]);
+    const next = await w.restart();
+    expect(next.hub.ids()).toEqual([]);
+    await next.stop();
+  });
+});
+
+describe("triggers, loads, toggles and dismissals", () => {
+  test("the lamp app: a daily trigger, a load every ten minutes, a toggle and a dismiss", async () => {
+    const w = world();
+    const kept = await w.apps.keep(lampApp());
+    expect(kept.ok).toBe(true);
+    await w.settle();
+    // The load ran once at start and stored its result.
+    expect(w.apps.get("lamp")?.store.ticks).toBe(1);
+    await w.advance(30 * MIN);
+    expect(w.apps.get("lamp")?.store.ticks).toBe(4);
+    expect(w.data.schedules.get("app:lamp", "trigger.0")).toMatchObject({
+      at: "08:00",
+      repeat: "daily",
+    });
+
+    // 08:00 tomorrow: the nudge (a notice) and the switch.
+    await w.advance((14 * 60 - 30) * MIN);
+    expect(w.hub.ids().sort()).toEqual(["lamp.nudge.main", "lamp.switch.main"]);
+    expect(w.apps.get("lamp")?.store.nudges).toBe(1);
+
+    // The toggle runs `flip`; the widget keeps its new state across a restart.
+    w.device.send({
+      t: "event",
+      kind: "toggle",
+      widget: "lamp.switch.main",
+      element: "toggle",
+      value: true,
+    });
+    await w.settle();
+    expect(w.apps.get("lamp")?.store.on).toBe(true);
+    // Dismissing the notice on the device runs `seen` and forgets the widget.
+    w.device.send({ t: "event", kind: "dismiss", widget: "lamp.nudge.main" });
+    await w.settle();
+    expect(w.apps.get("lamp")?.store.last).toBe("seen main");
+    expect(w.hub.ids()).toEqual(["lamp.switch.main"]);
+
+    const next = await w.restart();
+    expect(next.hub.ids()).toEqual(["lamp.switch.main"]);
+    expect(next.hub.get("lamp.switch.main")?.state).toEqual({ on: true });
+
+    // An unchanged keep leaves the trigger alone; a changed one replaces it.
+    const before = next.data.schedules.get("app:lamp", "load.0")?.created;
+    await next.apps.keep({ ...lampApp(), title: "Lamp 2" });
+    expect(next.data.schedules.get("app:lamp", "load.0")?.created).toBe(before);
+    await next.apps.keep({
+      ...lampApp(),
+      triggers: [{ at: "09:00", repeat: "weekdays", run: "nudge" }],
+    });
+    expect(next.data.schedules.get("app:lamp", "trigger.0")).toMatchObject({
+      at: "09:00",
+      repeat: "weekdays",
+    });
+    await next.stop();
+  });
+
+  test("ctx: now, the hub's zone, the firing; Date is local to the hub", async () => {
+    const w = world();
+    const app = {
+      ...lampApp(),
+      functions: {
+        ...lampApp().functions,
+        nudge: {
+          code: `return [new Date(ctx.now).getHours(), ctx.timeZone, ctx.via, ctx.schedule ?? null];`,
+        },
+      },
+    };
+    await w.apps.keep(app);
+    await w.advance(14 * 60 * MIN);
+    const run = w.apps.runs("lamp").find((r) => r.fn === "nudge");
+    expect(run).toMatchObject({
+      ok: true,
+      result: [
+        8,
+        "Europe/Berlin",
+        "schedule",
+        { id: "trigger.0", due: Date.UTC(2026, 11, 8, 7, 0), late: false },
+      ],
+    });
+    await w.stop();
+  });
+});

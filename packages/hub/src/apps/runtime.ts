@@ -1,0 +1,710 @@
+import {
+  checkManifest,
+  checkParams,
+  paramsJsonSchema,
+  type AppManifest,
+  type AppGrant,
+} from "@openshrimp/schema";
+import { z } from "zod";
+import { MAX_STORE_BYTES, type Data } from "../data.ts";
+import { systemClock, type Clock, type Hub, type Log, type WidgetEvent } from "../hub.ts";
+import type { Firing, ScheduleEntry } from "../schedule.ts";
+import { mergePatch, setAt } from "./pointer.ts";
+import { createQuickJsRunner } from "./quickjs.ts";
+import {
+  buildWidget,
+  execute,
+  storeBytes,
+  Tx,
+  type Effect,
+  type Env,
+  type Invocation,
+  type RunReport,
+  type Shown,
+  type Store,
+  type Via,
+} from "./run.ts";
+import { formatRunError, type Json, type Limits, type RunError, type Runner } from "./sandbox.ts";
+import {
+  Draft,
+  loadId,
+  loadInput,
+  mergeMissing,
+  triggerInput,
+  validate,
+  type TestRun,
+  type Validation,
+} from "./validate.ts";
+
+/**
+ * The apps runtime (ADR 0007): keeps apps, runs their functions in the sandbox on the hub's
+ * clock and on device events, without a model. The API the MCP tools build on:
+ *
+ *   const apps = new AppRuntime({ hub, data, log });
+ *   apps.start();                               // kept apps come back, their widgets too
+ *   await apps.validate(manifest)               // errors for a model, test runs
+ *   await apps.testRun(manifest | id, "fire", { id: "r1" })
+ *   await apps.keep(manifest)                   // validate, save a version, start
+ *   await apps.edit("reminders", { functions: { fire: { code } } })   // a merge patch
+ *   await apps.call("reminders", "add", { text: "Trash", at: "19:00" })
+ *   await apps.pause(id); await apps.resume(id); await apps.remove(id)
+ *   apps.list(); apps.get(id); apps.runs(id)
+ *
+ * Runs of one app take turns (a queue per app), so a function sees its store as it left it.
+ * Runs of different apps interleave on the event loop, one sandbox slice at a time.
+ */
+
+/** Run records kept per app (in memory), newest last. */
+export const RUNS_KEPT = 20;
+
+export interface RunRecord {
+  at: number;
+  fn: string;
+  via: Via;
+  ok: boolean;
+  ms: number;
+  result?: Json;
+  error?: RunError;
+  logs: string[];
+}
+
+/** One app in the list. */
+export interface AppInfo {
+  id: string;
+  title: string;
+  description: string;
+  version: number;
+  paused: boolean;
+  grants: AppGrant[];
+  actions: { name: string; description: string; inputSchema: Record<string, unknown> }[];
+  /** Widgets on the screen now. */
+  showing: number;
+  schedules: number;
+  lastRun?: RunRecord;
+}
+
+export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; error: string };
+
+const RuntimeDoc = z.object({
+  version: z.literal(1),
+  paused: z.boolean(),
+  showing: z.record(
+    z.string(),
+    z.object({ template: z.string(), key: z.string(), state: z.record(z.string(), z.unknown()) }),
+  ),
+});
+
+interface App {
+  id: string;
+  manifest: AppManifest;
+  version: number;
+  paused: boolean;
+  store: Store;
+  showing: Map<string, Shown>;
+  queue: Promise<unknown>;
+  runs: RunRecord[];
+  unhandle: (() => void) | null;
+  /** Set while the runtime takes the app's widgets off the screen itself (pause, remove). */
+  hiding: boolean;
+}
+
+export interface AppRuntimeOptions {
+  hub: Hub;
+  data: Data;
+  clock?: Clock;
+  log?: Log;
+  runner?: Runner;
+  limits?: Partial<Limits>;
+}
+
+export class AppRuntime {
+  private readonly hub: Hub;
+  private readonly data: Data;
+  private readonly clock: Clock;
+  private readonly log: Log;
+  private readonly runner: Runner;
+  private readonly limits?: Partial<Limits>;
+  private readonly apps = new Map<string, App>();
+  private readonly offEvents: () => void;
+
+  constructor(opts: AppRuntimeOptions) {
+    this.hub = opts.hub;
+    this.data = opts.data;
+    this.clock = opts.clock ?? systemClock;
+    this.log = opts.log ?? (() => {});
+    this.runner = opts.runner ?? createQuickJsRunner();
+    this.limits = opts.limits;
+    this.offEvents = this.hub.onWidgetEvent((e) => this.widgetEvent(e));
+  }
+
+  // ---------- lifecycle ----------
+
+  /**
+   * Bring back the kept apps: their stores, their widgets (re-shown from what the runtime
+   * remembered, no code runs) and their schedule handlers; then each load runs once. Call it
+   * before the scheduler starts, so what came due while the hub was down fires once, late.
+   */
+  start(): void {
+    for (const id of this.data.apps.names()) {
+      const latest = this.data.apps.latest(id);
+      if (!latest) continue;
+      const checked = checkManifest(latest.value);
+      if (!checked.ok || !checked.manifest || checked.manifest.id !== id) {
+        this.log(`app ${id}: version ${latest.version} does not check any more; not started`);
+        continue;
+      }
+      const m = checked.manifest;
+      const doc = RuntimeDoc.safeParse(this.data.runtime.get(id));
+      const record = doc.success ? doc.data : { version: 1 as const, paused: false, showing: {} };
+      if (!doc.success && this.data.runtime.has(id))
+        this.data.runtime.setAside(id, "is not an app runtime record");
+      const app: App = {
+        id,
+        manifest: m,
+        version: latest.version,
+        paused: record.paused,
+        store: this.loadStore(id, m),
+        showing: new Map(Object.entries(record.showing)),
+        queue: Promise.resolve(),
+        runs: [],
+        unhandle: null,
+        hiding: false,
+      };
+      this.apps.set(id, app);
+      if (!app.paused) this.activate(app);
+    }
+  }
+
+  /** Stop handling schedules and events, and wait for running functions. */
+  async stop(): Promise<void> {
+    this.offEvents();
+    for (const app of this.apps.values()) {
+      app.unhandle?.();
+      app.unhandle = null;
+    }
+    await this.idle();
+  }
+
+  /** Resolves when no function of any app is running or queued (tests). */
+  async idle(): Promise<void> {
+    for (;;) {
+      const queues = [...this.apps.values()].map((a) => a.queue);
+      await Promise.all(queues);
+      if ([...this.apps.values()].every((a, i) => a.queue === queues[i])) return;
+    }
+  }
+
+  // ---------- the API for the MCP tools ----------
+
+  /** Check a manifest without keeping it: errors and warnings for a model, and the test runs. */
+  async validate(manifest: unknown): Promise<Validation> {
+    const id = (manifest as { id?: unknown } | null)?.id;
+    const kept = typeof id === "string" ? this.apps.get(id) : undefined;
+    return validate(manifest, this.deps(), kept?.store);
+  }
+
+  /**
+   * Run one function on a draft: a copy of the store (the kept app's, or the manifest's initial
+   * state), a pretend screen and schedule. Returns what it returned or the error, its
+   * `console.log` lines, the effects it would have and the store after.
+   */
+  async testRun(
+    target: string | unknown,
+    fn: string,
+    params: Json = {},
+  ): Promise<Outcome<{ run: TestRun; store: Store }>> {
+    let draft: Draft;
+    if (typeof target === "string") {
+      const app = this.apps.get(target);
+      if (!app) return this.unknown(target);
+      draft = new Draft(app.manifest, this.deps(), structuredClone(app.store), {
+        screen: app.showing,
+        schedules: this.data.schedules.list(owner(app.id)),
+      });
+    } else {
+      const checked = checkManifest(target);
+      if (!checked.ok || !checked.manifest)
+        return {
+          ok: false,
+          error: checked.issues
+            .filter((i) => i.severity === "error")
+            .map((i) => `${i.path || "/"}: ${i.message}`)
+            .join("\n"),
+        };
+      draft = new Draft(
+        checked.manifest,
+        this.deps(),
+        structuredClone((checked.manifest.state ?? {}) as Store),
+      );
+    }
+    const run = await draft.run(fn, params);
+    return { ok: true, run, store: draft.doc };
+  }
+
+  /**
+   * Validate and keep a manifest: a new version (the first one creates the app), its store
+   * (kept across versions; top-level keys a new version's state adds are added), its triggers
+   * and loads, and its widgets re-drawn with the new templates. A paused app stays paused.
+   */
+  async keep(
+    manifest: unknown,
+  ): Promise<
+    | { ok: true; id: string; version: number; validation: Validation }
+    | { ok: false; error: string; validation: Validation }
+  > {
+    const validation = await this.validate(manifest);
+    if (!validation.ok || !validation.manifest)
+      return { ok: false, error: validation.errors.join("\n"), validation };
+    const m = validation.manifest;
+    const existing = this.apps.get(m.id);
+    const work = async () => {
+      const version = this.data.apps.save(m.id, m);
+      const app: App = existing ?? {
+        id: m.id,
+        manifest: m,
+        version,
+        paused: false,
+        store: structuredClone((m.state ?? {}) as Store),
+        showing: new Map(),
+        queue: Promise.resolve(),
+        runs: [],
+        unhandle: null,
+        hiding: false,
+      };
+      const before = existing?.manifest;
+      app.manifest = m;
+      app.version = version;
+      app.store = mergeMissing(app.store, (m.state ?? {}) as Store);
+      this.data.stores.set(app.id, app.store);
+      this.apps.set(app.id, app);
+      this.saveRecord(app);
+      this.syncSchedules(app, before);
+      this.log(`app ${app.id}: kept version ${version}${existing ? "" : " (new)"}`);
+      if (!app.paused) {
+        if (existing) this.redraw(app);
+        this.activate(app);
+      }
+      return version;
+    };
+    const version = await (existing ? this.enqueue(existing, work) : work());
+    return { ok: true, id: m.id, version, validation };
+  }
+
+  /** Change a kept app with a JSON merge patch on its latest manifest (null removes a key), then keep it. */
+  async edit(id: string, patch: unknown): ReturnType<AppRuntime["keep"]> {
+    const app = this.apps.get(id);
+    if (!app)
+      return {
+        ok: false,
+        error: `There is no app "${id}".`,
+        validation: { ok: false, errors: [], warnings: [], testRuns: [] },
+      };
+    const next = mergePatch(structuredClone(app.manifest), patch) as { id?: unknown };
+    if (next.id !== id)
+      return {
+        ok: false,
+        error: `An edit cannot change the app's id ("${id}").`,
+        validation: { ok: false, errors: [], warnings: [], testRuns: [] },
+      };
+    return this.keep(next);
+  }
+
+  /** Pause: its widgets leave the screen (and come back on resume), schedules wait, actions are refused. */
+  async pause(id: string): Promise<Outcome> {
+    const app = this.apps.get(id);
+    if (!app) return this.unknown(id);
+    return this.enqueue(app, async () => {
+      if (app.paused) return { ok: true };
+      app.paused = true;
+      this.saveRecord(app);
+      this.deactivate(app);
+      this.log(`app ${id}: paused`);
+      return { ok: true };
+    });
+  }
+
+  /** Resume: widgets come back, missed schedules fire once (late), loads run. */
+  async resume(id: string): Promise<Outcome> {
+    const app = this.apps.get(id);
+    if (!app) return this.unknown(id);
+    return this.enqueue(app, async () => {
+      if (!app.paused) return { ok: true };
+      app.paused = false;
+      this.saveRecord(app);
+      this.activate(app);
+      this.log(`app ${id}: resumed`);
+      return { ok: true };
+    });
+  }
+
+  /** Remove an app for good: widgets, schedules, store, versions. */
+  async remove(id: string): Promise<Outcome> {
+    const app = this.apps.get(id);
+    if (!app) return this.unknown(id);
+    return this.enqueue(app, async () => {
+      this.deactivate(app);
+      this.data.schedules.cancelAll(owner(id));
+      this.data.stores.delete(id);
+      this.data.runtime.delete(id);
+      this.data.apps.remove(id);
+      this.apps.delete(id);
+      this.log(`app ${id}: removed`);
+      return { ok: true };
+    });
+  }
+
+  /** Every kept app, with its actions as tools (JSON Schema for their params). */
+  list(): AppInfo[] {
+    return [...this.apps.values()]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((app) => ({
+        id: app.id,
+        title: app.manifest.title,
+        description: app.manifest.description,
+        version: app.version,
+        paused: app.paused,
+        grants: app.manifest.grants ?? [],
+        actions: Object.entries(app.manifest.actions ?? {}).map(([name, a]) => ({
+          name,
+          description: a.description,
+          inputSchema: paramsJsonSchema(a.params ?? {}),
+        })),
+        showing: app.showing.size,
+        schedules: this.data.schedules.list(owner(app.id)).length,
+        ...(app.runs.length ? { lastRun: app.runs.at(-1) } : {}),
+      }));
+  }
+
+  /** One app in full: manifest, store, widgets, schedules, recent runs. */
+  get(id: string):
+    | {
+        manifest: AppManifest;
+        version: number;
+        versions: number[];
+        paused: boolean;
+        store: Store;
+        showing: (Shown & { id: string })[];
+        schedules: ScheduleEntry[];
+        runs: RunRecord[];
+      }
+    | undefined {
+    const app = this.apps.get(id);
+    if (!app) return undefined;
+    return structuredClone({
+      manifest: app.manifest,
+      version: app.version,
+      versions: this.data.apps.versions(id),
+      paused: app.paused,
+      store: app.store,
+      showing: [...app.showing].map(([wid, s]) => ({ id: wid, ...s })),
+      schedules: this.data.schedules.list(owner(id)),
+      runs: app.runs,
+    });
+  }
+
+  /** The app's recent runs, newest last (what happened, errors with lines, logs). */
+  runs(id: string): RunRecord[] {
+    return structuredClone(this.apps.get(id)?.runs ?? []);
+  }
+
+  /** Call an app's action with params (checked against its param types); returns its result. */
+  async call(
+    id: string,
+    action: string,
+    params: unknown = {},
+  ): Promise<Outcome<{ result: Json; logs: string[] }>> {
+    const app = this.apps.get(id);
+    if (!app) return this.unknown(id);
+    const def = app.manifest.actions?.[action];
+    if (!def)
+      return {
+        ok: false,
+        error: `The app "${id}" has no action "${action}" (it has ${Object.keys(app.manifest.actions ?? {}).join(", ") || "none"}).`,
+      };
+    if (app.paused) return { ok: false, error: `The app "${id}" is paused; resume it first.` };
+    const errors = checkParams(def.params ?? {}, params ?? {});
+    if (errors.length) return { ok: false, error: `${action}: ${errors.join(" ")}` };
+    const r = await this.enqueue(app, () =>
+      this.invoke(app, { fn: action, params: (params ?? {}) as Json, via: "action" }),
+    );
+    return r.ok
+      ? { ok: true, result: r.result, logs: r.logs }
+      : { ok: false, error: `${action} failed: ${formatRunError(r.error)}` };
+  }
+
+  // ---------- inside ----------
+
+  private deps() {
+    return {
+      scheduler: this.data.schedules,
+      runner: this.runner,
+      clock: this.clock,
+      limits: this.limits,
+    };
+  }
+
+  private unknown(id: string): { ok: false; error: string } {
+    return { ok: false, error: `There is no app "${id}".` };
+  }
+
+  /** The app's store: the file, or (missing or corrupt) the manifest's initial state again. */
+  private loadStore(id: string, m: AppManifest): Store {
+    const doc = this.data.stores.get(id);
+    if (typeof doc === "object" && doc !== null && !Array.isArray(doc)) return doc as Store;
+    if (doc !== undefined) this.data.stores.setAside(id, "is not a JSON object");
+    const initial = structuredClone((m.state ?? {}) as Store);
+    this.log(`app ${id}: no readable store; it starts again from the manifest's initial state`);
+    this.data.stores.set(id, initial);
+    return initial;
+  }
+
+  private enqueue<T>(app: App, fn: () => Promise<T>): Promise<T> {
+    const run = app.queue.then(fn, fn);
+    app.queue = run.catch(() => {});
+    return run;
+  }
+
+  private env(app: App): Env {
+    return {
+      manifest: app.manifest,
+      owner: owner(app.id),
+      timeZone: this.data.schedules.timeZone,
+      runner: this.runner,
+      limits: this.limits,
+      now: () => this.clock.now(),
+      showing: () => app.showing,
+      schedule: (sid) => this.data.schedules.get(owner(app.id), sid),
+      scheduleCount: () => this.data.schedules.list(owner(app.id)).length,
+      checkSchedule: (input) => this.data.schedules.check(input),
+    };
+  }
+
+  /** Run a function for real (in the app's queue): on success, the store and effects are applied. */
+  private async invoke(app: App, inv: Invocation, into?: string): Promise<RunReport> {
+    const tx = new Tx(structuredClone(app.store));
+    let r = await execute(this.env(app), tx, inv);
+    if (r.ok && into !== undefined) {
+      try {
+        tx.doc = setAt(tx.doc, into, r.result);
+        const bytes = storeBytes(tx.doc);
+        if (bytes > MAX_STORE_BYTES)
+          throw new Error(
+            `the store would be ${bytes} bytes, more than the ${MAX_STORE_BYTES} allowed`,
+          );
+        tx.dirty = true;
+      } catch (e) {
+        r = {
+          ...r,
+          ok: false,
+          error: {
+            kind: "runtime",
+            message: `storing the result at ${into}: ${(e as Error).message}`,
+          },
+        };
+      }
+    }
+    if (r.ok)
+      try {
+        this.commit(app, tx);
+      } catch (e) {
+        r = {
+          ...r,
+          ok: false,
+          error: { kind: "runtime", message: `could not save: ${(e as Error).message}` },
+        };
+      }
+    this.record(app, inv, r);
+    return r;
+  }
+
+  private record(app: App, inv: Invocation, r: RunReport) {
+    const rec: RunRecord = {
+      at: this.clock.now(),
+      fn: inv.fn,
+      via: inv.via,
+      ok: r.ok,
+      ms: Math.round(r.stats.ms * 10) / 10,
+      ...(r.ok ? { result: r.result } : { error: r.error }),
+      logs: r.logs,
+    };
+    app.runs.push(rec);
+    if (app.runs.length > RUNS_KEPT) app.runs.splice(0, app.runs.length - RUNS_KEPT);
+    if (!r.ok) this.log(`app ${app.id}: ${inv.fn} (${inv.via}) failed: ${formatRunError(r.error)}`);
+  }
+
+  /** Write the store once, then apply the run's effects in order. */
+  private commit(app: App, tx: Tx) {
+    if (tx.dirty) {
+      this.data.stores.set(app.id, tx.doc);
+      app.store = tx.doc;
+    }
+    let screen = false;
+    for (const e of tx.effects) screen = this.apply(app, e) || screen;
+    if (screen) this.saveRecord(app);
+  }
+
+  /** Apply one effect; true when the app's widgets changed. */
+  private apply(app: App, e: Effect): boolean {
+    const who = owner(app.id);
+    switch (e.kind) {
+      case "show":
+        return this.put(app, e.id, { template: e.template, key: e.key, state: e.state });
+      case "dismiss": {
+        let changed = false;
+        for (const [id, s] of [...app.showing])
+          if (s.key === e.key && (!e.template || s.template === e.template)) {
+            app.showing.delete(id);
+            this.hub.dismiss(id);
+            changed = true;
+          }
+        return changed;
+      }
+      case "schedule":
+        try {
+          this.data.schedules.add(e.input);
+        } catch (err) {
+          this.log(`app ${app.id}: schedule ${e.input.id} not added: ${(err as Error).message}`);
+        }
+        return false;
+      case "cancel":
+        this.data.schedules.cancel(who, e.id);
+        return false;
+    }
+  }
+
+  /** Put one widget on the screen (or replace it in place). */
+  private put(app: App, id: string, shown: Shown): boolean {
+    const built = buildWidget(app.manifest, shown.template, shown.state);
+    const r = built.ok
+      ? this.hub.show(built.spec, { id, owner: owner(app.id) })
+      : { ok: false as const, error: built.error };
+    if (!r.ok) {
+      this.log(`app ${app.id}: could not show ${id}: ${r.error}`);
+      if (app.showing.delete(id)) this.hub.dismiss(id);
+      return true;
+    }
+    app.showing.set(id, shown);
+    return true;
+  }
+
+  private saveRecord(app: App) {
+    try {
+      this.data.runtime.set(app.id, {
+        version: 1,
+        paused: app.paused,
+        showing: Object.fromEntries(app.showing),
+      });
+    } catch (e) {
+      this.log(`app ${app.id}: could not save its runtime record: ${(e as Error).message}`);
+    }
+  }
+
+  /** Handle its schedules, put its widgets back, run its loads once. */
+  private activate(app: App) {
+    app.unhandle?.();
+    app.unhandle = this.data.schedules.handle(owner(app.id), (entry, fire) =>
+      this.fire(app, entry, fire),
+    );
+    let changed = false;
+    for (const [id, shown] of [...app.showing])
+      if (!this.hub.has(id)) changed = this.put(app, id, shown) || changed;
+    if (changed) this.saveRecord(app);
+    for (const [i, l] of (app.manifest.loads ?? []).entries())
+      void this.enqueue(app, () =>
+        this.invoke(
+          app,
+          { fn: l.run, params: {}, via: "load", ctx: { schedule: { id: loadId(i) } } },
+          l.into,
+        ),
+      );
+  }
+
+  /** Stop its schedules and take its widgets off the screen (remembered for later). */
+  private deactivate(app: App) {
+    app.unhandle?.();
+    app.unhandle = null;
+    app.hiding = true;
+    try {
+      for (const id of app.showing.keys()) if (this.hub.has(id)) this.hub.dismiss(id);
+    } finally {
+      app.hiding = false;
+    }
+  }
+
+  /** After a new version: each widget again with its (new) template; gone ones are dismissed. */
+  private redraw(app: App) {
+    for (const [id, shown] of [...app.showing]) this.put(app, id, shown);
+    this.saveRecord(app);
+  }
+
+  /** A new version's triggers and loads replace the old ones (only when they changed). */
+  private syncSchedules(app: App, before: AppManifest | undefined) {
+    const m = app.manifest;
+    const who = owner(app.id);
+    const same =
+      before &&
+      JSON.stringify([before.triggers ?? [], before.loads ?? []]) ===
+        JSON.stringify([m.triggers ?? [], m.loads ?? []]);
+    const names = new Set([...Object.keys(m.functions ?? {}), ...Object.keys(m.actions ?? {})]);
+    for (const e of this.data.schedules.list(who)) {
+      const own = /^(trigger|load)\./.test(e.id);
+      // Schedules a function made for a function the new version no longer has can never run.
+      if ((own && !same) || !names.has(e.target)) this.data.schedules.cancel(who, e.id);
+    }
+    if (same) return;
+    for (const [i, t] of (m.triggers ?? []).entries())
+      this.data.schedules.add(triggerInput(m, i, t));
+    for (const [i, l] of (m.loads ?? []).entries()) this.data.schedules.add(loadInput(m, i, l));
+  }
+
+  /** A schedule entry came due: run its function in the app's queue (the scheduler does not wait). */
+  private fire(app: App, entry: ScheduleEntry, fire: Firing) {
+    const load = /^load\.(\d+)$/.exec(entry.id);
+    const into = load ? app.manifest.loads?.[Number(load[1])]?.into : undefined;
+    void this.enqueue(app, () =>
+      this.invoke(
+        app,
+        {
+          fn: entry.target,
+          params: (entry.params ?? {}) as Json,
+          via: load ? "load" : "schedule",
+          ctx: { schedule: { id: entry.id, due: fire.due, late: fire.late } },
+        },
+        into,
+      ),
+    );
+  }
+
+  /** Device events on an app's widgets run its `on` functions; widgets that go are forgotten. */
+  private widgetEvent(e: WidgetEvent) {
+    if (!e.owner.startsWith("app:")) return;
+    const app = this.apps.get(e.owner.slice(4));
+    if (!app || app.hiding) return;
+    const shown = app.showing.get(e.id);
+    if (!shown) return;
+    if (e.kind === "gone") {
+      app.showing.delete(e.id);
+      this.saveRecord(app);
+      return;
+    }
+    if (e.kind === "toggle") {
+      const w = this.hub.get(e.id);
+      if (w) shown.state = w.state;
+      this.saveRecord(app);
+    }
+    const fn = app.manifest.on?.[`${shown.template}.${e.kind}`];
+    if (!fn || app.paused) return;
+    const params: Json = {
+      key: shown.key,
+      template: shown.template,
+      ...(e.kind === "choose"
+        ? { answer: e.value }
+        : e.kind === "toggle"
+          ? { value: e.value }
+          : {}),
+    };
+    void this.enqueue(app, () => this.invoke(app, { fn, params, via: "event" }));
+  }
+}
+
+const owner = (id: string) => `app:${id}`;

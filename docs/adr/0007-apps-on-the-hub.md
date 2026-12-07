@@ -104,6 +104,13 @@ repair. That is the bridge between one-off answers and plugins.
 "Remind me at 7 to take out the trash" is one call: `reminders.add({ text: "Take out the trash",
 at: "19:00" })`. `add` stores the item and calls `schedule.at(at, "fire", { id })`.
 
+> **Amended 2026-12-07 (#39):** the format as built is in [agents/apps.md](../agents/apps.md).
+> It refines this sketch without changing a decision: action params are a small JSON Schema
+> subset per param (`{ "type": "string", "maxLength": 40 }`) plus a `sample` for the test run at
+> save; device events pass `{ key, template, answer | value }`; `schedule` also has `every`;
+> `tools.call` runs the app's own functions; `grants` are derived from the code; and a run is all
+> or nothing (the store and its screen and schedule calls are applied only when it succeeds).
+
 ## Consequences
 
 - Principles 3 and 4 hold: generated code runs only on the hub, and the model writes apps but

@@ -1,5 +1,6 @@
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { Agents } from "./agents.ts";
+import { AppRuntime } from "./apps/runtime.ts";
 import { HOST, type LanListen } from "./config.ts";
 import { openData, type Data } from "./data.ts";
 import type { DeviceDirectory } from "./device-auth.ts";
@@ -89,6 +90,8 @@ export interface Serving {
   labServed: boolean;
   /** What survives a restart; null without a data dir. */
   data: Data | null;
+  /** The apps runtime; null without a data dir (apps need somewhere to live). */
+  apps: AppRuntime | null;
   /** The LAN listener's device URL, when `lan` was given. */
   lanUrl: string | null;
   stop(): Promise<void>;
@@ -114,7 +117,10 @@ export function serve(opts: ServeOptions): Serving {
   const data = opts.dataDir
     ? openData(opts.dataDir, { clock, log, timeZone: opts.timeZone })
     : null;
-  // The apps runtime registers its handlers by owner; until then entries wait, stored.
+  // Apps come back first (their schedule handlers too), then the scheduler fires what is due,
+  // including what came due while the hub was down (once, late).
+  const apps = data ? new AppRuntime({ hub, data, clock, log }) : null;
+  apps?.start();
   data?.schedules.start();
   const allowed = (opts.allowHosts ?? []).map((h) => h.toLowerCase());
   for (const h of allowed)
@@ -236,6 +242,7 @@ export function serve(opts: ServeOptions): Serving {
       });
     } catch (e) {
       void data?.schedules.stop();
+      void apps?.stop();
       agents.close();
       hub.close();
       void server.stop(true);
@@ -257,10 +264,12 @@ export function serve(opts: ServeOptions): Serving {
     url: `http://${HOST}:${port}`,
     labServed: labDir !== null,
     data,
+    apps,
     lanUrl: lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null,
     async stop() {
       stopWatching();
       await data?.schedules.stop();
+      await apps?.stop();
       agents.close();
       hub.close();
       await Promise.all([server.stop(true), lan?.stop(true)]);

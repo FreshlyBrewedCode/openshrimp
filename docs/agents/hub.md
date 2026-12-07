@@ -70,6 +70,7 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   schedules.json          every schedule entry
   apps/<id>/<n>.json      app manifests, one file per version (the newest 10 kept)
   stores/<id>.json        each app's store, one JSON document (≤ 64 KiB)
+  runtime/<id>.json       the apps runtime's record per app: paused, the widgets it shows
 ```
 
 - **Writes are atomic** (temp file, fsync, rename): a crash leaves the old document or the new
@@ -82,8 +83,10 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   newest manifest version falls back to the one before.
 - **Live widgets are not persisted.** Widgets shown by plain tokens (MCP `show`, agent reports)
   stay in memory, as before: a restart starts with an empty screen, and integrations report
-  again on their next hook. App widgets are re-created by their apps after a restart (the apps
-  runtime, #39). Keeping one-off widgets would bring back stale cards whose author is gone.
+  again on their next hook. App widgets come back: the apps runtime remembers which widgets each
+  app shows (template, key, state) and puts them back at start, before the scheduler fires what
+  came due meanwhile ([apps.md](apps.md#lifecycle)). Keeping one-off widgets would bring back
+  stale cards whose author is gone.
 
 ### Schedules
 
@@ -104,14 +107,23 @@ owner's (the same id again replaces the entry).
   entry keeps "19:00", so it follows DST. Over a DST change it still fires once that day: a time
   in the skipped hour moves forward by the gap (02:30 → 03:30), a time in the repeated hour
   fires at the first of the two. `every` is plain elapsed time.
-- **Firing:** the apps runtime registers one handler per owner; each due entry is handed to it,
-  one at a time. The entry is advanced (a one-off removed, a repeating one moved on) and saved
+- **Firing:** the apps runtime registers one handler per owner (`app:<id>`); each due entry is
+  handed to it, one at a time, and the runtime queues a run of the entry's function (it does not
+  hold up the other apps' entries). The entry is advanced (a one-off removed, a repeating one moved on) and saved
   _before_ the handler runs: at most once per due time, even if the hub dies mid-run. An entry
   whose owner has no handler (an app not loaded yet) stays stored and fires when one appears.
 - **After a restart:** what came due while the hub was down fires **once, late**; a repeating
   entry then continues from now (three missed evenings of "daily 19:00" fire once).
 - **One timer** for the next due entry, re-checked at least every minute (a changed system clock
   or a suspended laptop); no polling loop.
+
+## Apps
+
+With a data dir, `serve` runs the **apps runtime** (`packages/hub/src/apps/`): kept apps come back
+at start (their widgets too), their triggers and schedules fire, device events on their widgets
+run their functions, all without a model. `serve` prints how many apps are kept. The manifest,
+the tools a function gets, limits, validation and how to debug a run: [apps.md](apps.md). The MCP
+tools to build and call apps come next (#40).
 
 ## Devices: pairing by hand
 
@@ -215,12 +227,12 @@ pass `timeout_seconds` below that.
 
 Every widget records who made it, as a plain string (hub state, never sent to devices):
 
-| Owner          | Who                                                             |
-| -------------- | --------------------------------------------------------------- |
-| `token:<name>` | an MCP client, by its token's name (`token:claude-code`)        |
-| `agents`       | the agents API: every agent widget, whichever token reported it |
-| `app:<id>`     | an app on the hub (ADR 0007; comes with apps)                   |
-| `hub`          | the hub itself                                                  |
+| Owner          | Who                                                                |
+| -------------- | ------------------------------------------------------------------ |
+| `token:<name>` | an MCP client, by its token's name (`token:claude-code`)           |
+| `agents`       | the agents API: every agent widget, whichever token reported it    |
+| `app:<id>`     | an app on the hub ([apps.md](apps.md)): widgets from its templates |
+| `hub`          | the hub itself                                                     |
 
 `update` and `dismiss` (and a `show` over a live id, as the agents API does) work for the owner
 and for any token with the compose grant; anyone else gets an error naming the owner. Today every
@@ -369,6 +381,9 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   someone pose as it until `device remove`.
 - One scene for all: every connected device (several simulator tabs, a board) sees the same
   screen, and a button on one changes it for all. The profile is `square-240`.
-- Widgets live in memory: a restart starts empty (integrations report again on their next hook).
-  Apps, their stores and schedules live in the data dir (above), mode 0700, readable by the user
-  only.
+- Widgets live in memory: a restart starts empty (integrations report again on their next hook);
+  apps put their own widgets back. Apps, their stores and schedules live in the data dir (above),
+  mode 0700, readable by the user only.
+- App functions run in a sandbox (QuickJS-NG in WebAssembly, a fresh instance per run): no
+  network, file system or host globals, only the tools the app was granted, with limits per run
+  ([apps.md](apps.md#limits)).

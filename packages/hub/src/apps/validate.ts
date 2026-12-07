@@ -29,7 +29,9 @@ import { formatRunError, type Json, type Limits, type RunError, type Runner } fr
  *    grants derived from the code.
  * 2. Sizes (the manifest, the initial store) and the trigger and load times.
  * 3. Every function parsed (~1 ms each).
- * 4. Test runs on a draft (a copy of the store, a fake screen and schedule): each action with its
+ * 4. Test runs on a draft (the manifest's initial `state`, an empty pretend screen and schedule;
+ *    never the user's store, screen or schedules, so a version validates the same whatever the
+ *    app holds, and validation never writes to them): each action with its
  *    `sample`, then what those runs lead to: a scheduled function with the params it was given,
  *    a widget's `on` function with each answer its Choice offers, then every function not yet run
  *    (its `sample`, a trigger's params, or `{}`). Nothing real is touched.
@@ -156,8 +158,12 @@ const line = (i: Issue) => `${i.path || "/"}: ${i.message}`;
 const where = (m: AppManifest, fn: string) =>
   m.actions?.[fn] ? `actions.${fn}` : `functions.${fn}`;
 
-/** Validate a manifest, test runs included. `store`: the kept app's current store, if any. */
-export async function validate(input: unknown, deps: Deps, store?: Store): Promise<Validation> {
+/**
+ * Validate a manifest, test runs included. Depends on the manifest alone: the test runs start from
+ * its initial `state`, so samples (`{"id":"r1"}` after an `add`) match the draft they run on, and a
+ * new version of a kept app validates as it did when it was new, whatever the user's store holds.
+ */
+export async function validate(input: unknown, deps: Deps): Promise<Validation> {
   const errors: string[] = [];
   const warnings: string[] = [];
   const fail = (): Validation => ({ ok: false, errors, warnings, testRuns: [] });
@@ -203,11 +209,7 @@ export async function validate(input: unknown, deps: Deps, store?: Store): Promi
     }
   if (errors.length) return fail();
 
-  const { runs: testRuns, twice } = await simulate(
-    m,
-    deps,
-    store ? mergeMissing(store, initial) : structuredClone(initial),
-  );
+  const { runs: testRuns, twice } = await simulate(m, deps, structuredClone(initial));
   warnings.push(...twice);
   for (const r of testRuns)
     if (!r.ok)

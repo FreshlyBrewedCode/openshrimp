@@ -987,3 +987,78 @@ describe("hardening (#55)", () => {
     await w2.stop();
   });
 });
+
+describe("validation is independent of the app's live data", () => {
+  /** A user's app whose remove refuses an id it does not have (its sample is r1, made by add). */
+  function strictApp() {
+    const app = remindersApp();
+    app.id = "chores";
+    app.actions.remove.code = [
+      `const items = await tools.store.get("/items");`,
+      `if (!items.some((i) => i.id === params.id)) throw new Error("there is no item " + JSON.stringify(params.id));`,
+      `await tools.store.set("/items", items.filter((i) => i.id !== params.id));`,
+      `await tools.schedule.cancel(params.id);`,
+      `await tools.screen.dismiss(params.id);`,
+    ].join("\n");
+    return app;
+  }
+
+  /** Kept with r1 removed, r2 due on the screen and r3 scheduled: nothing like the samples' draft. */
+  async function lived() {
+    const w = world();
+    expect((await w.apps.keep(strictApp())).ok).toBe(true);
+    for (const at of ["18:10", "18:20", "21:00"])
+      expect((await w.apps.call("chores", "add", { text: "Chore", at })).ok).toBe(true);
+    expect((await w.apps.call("chores", "remove", { id: "r1" })).ok).toBe(true);
+    await w.advance(25 * MIN);
+    expect(w.hub.ids()).toEqual(["chores.due.r2"]);
+    return w;
+  }
+
+  const snapshot = (w: ReturnType<typeof world>) => ({
+    store: structuredClone(w.apps.get("chores")!.store),
+    onDisk: w.data.stores.get("chores"),
+    schedules: structuredClone(w.data.schedules.list("app:chores")),
+    screen: w.hub.ids(),
+  });
+
+  test("app_edit validates as for a new app, then keeps the store, schedules and screen", async () => {
+    const w = await lived();
+    const before = snapshot(w);
+    expect((await w.apps.validate(strictApp())).ok).toBe(true);
+    const edited = await w.apps.edit("chores", { title: "Chores" });
+    expect(edited.ok && edited.version).toBe(2);
+    expect(snapshot(w)).toEqual(before);
+    // A key the new version's state adds is added; the rest stays.
+    const more = await w.apps.edit("chores", { state: { tags: [] } });
+    expect(more.ok).toBe(true);
+    expect(w.apps.get("chores")!.store).toEqual({ ...before.store, tags: [] });
+    await w.stop();
+  });
+
+  test("a restart with live data leaves a healthy app running, and a broken one is repaired over its data", async () => {
+    let w = await lived();
+    const before = snapshot(w);
+    w = await w.restart();
+    expect(w.apps.list()[0]).toMatchObject({ id: "chores", state: "running" });
+    expect(w.logs.filter((l) => l.includes("does not check"))).toEqual([]);
+    expect(snapshot(w)).toEqual(before);
+    await w.stop();
+
+    // Broken by a rule a hub upgrade tightened; the repair is validated from the manifest alone.
+    const file = join(w.dir, "apps", "chores", "1.json");
+    const v1 = JSON.parse(readFileSync(file, "utf8"));
+    v1.widgets.due.elements.widget.props.status = "shouting";
+    writeFileSync(file, JSON.stringify(v1));
+    w = world(w.dir, w.clock);
+    expect(w.apps.list()[0]).toMatchObject({ id: "chores", state: "broken" });
+    const fixed = await w.apps.edit("chores", {
+      widgets: { due: { elements: { widget: { props: { status: "needs-you" } } } } },
+    });
+    expect(fixed.ok).toBe(true);
+    expect(w.apps.list()[0]).toMatchObject({ state: "running", version: 2 });
+    expect(w.apps.get("chores")!.store).toEqual(before.store);
+    expect(w.data.schedules.list("app:chores")).toEqual(before.schedules);
+    await w.stop();
+  });
+});

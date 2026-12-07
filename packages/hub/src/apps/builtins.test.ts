@@ -312,3 +312,96 @@ describe("hardening (#55)", () => {
     await w.stop();
   });
 });
+
+describe("validation is independent of the user's data (playtest: release 2 refused over release 1)", () => {
+  // The samples are written against the manifest's initial state (`add`, then `remove` of
+  // `{"id":"r1"}`); the user's store can hold anything. An upgrade validated against it failed
+  // as soon as r1 was done and gone, and the hub kept running the old release.
+  const v3 = { ...reminders, description: "Reminders, release three." };
+  const release3 = [{ id: "reminders", release: 3, sha256: manifestHash(v3), manifest: v3 }];
+
+  /** Upgrade to release 3; the store, schedules and screen are exactly as they were. */
+  async function upgradeKeepsEverything(w: ReturnType<typeof world>) {
+    const store = structuredClone(w.apps.get("reminders")!.store);
+    const schedules = structuredClone(w.data.schedules.list("app:reminders"));
+    const screen = w.hub.ids().sort();
+    const onDisk = w.data.stores.get("reminders");
+    const lines: string[] = [];
+    await installBuiltins(w.apps, (l) => lines.push(l), release3);
+    expect(lines).toEqual(["app reminders: built-in release 3 installed over release 2"]);
+    expect(w.apps.list()[0]).toMatchObject({ id: "reminders", state: "running", version: 2 });
+    expect(w.apps.get("reminders")!.manifest.description).toBe("Reminders, release three.");
+    expect(w.apps.get("reminders")!.store).toEqual(store);
+    expect(w.data.stores.get("reminders")).toEqual(onDisk);
+    expect(w.data.schedules.list("app:reminders")).toEqual(schedules);
+    expect(w.hub.ids().sort()).toEqual(screen);
+  }
+
+  test("items differ from the samples: r1 done and gone, others scheduled, two cards showing", async () => {
+    const w = await withReminders();
+    await w.add({ text: "Trash", at: "18:10" });
+    await w.add({ text: "Plants", at: "18:20" });
+    await w.add({ text: "Call home", at: "18:30" });
+    await w.add({ text: "Standup", at: "09:30", repeat: "weekdays" });
+    await w.advance(10 * MIN);
+    w.choose("reminders.due.r1", "done");
+    await w.settle();
+    await w.advance(30 * MIN); // r1's done card clears; r2 and r3 are due
+    const r1 = await w.apps.call("reminders", "remove", { id: "r1" });
+    expect(!r1.ok && r1.error).toContain('there is no reminder "r1"');
+    const items = w.apps.get("reminders")!.store.items as { id: string }[];
+    expect(items.map((i) => i.id)).toEqual(["r2", "r3", "r4"]);
+    expect(w.hub.ids().sort()).toEqual(["reminders.due.r2", "reminders.due.r3"]);
+    expect(w.data.schedules.list("app:reminders").length).toBeGreaterThan(0);
+    await upgradeKeepsEverything(w);
+    await w.stop();
+  });
+
+  test("an empty store whose counter has moved on", async () => {
+    const w = await withReminders();
+    await w.add({ text: "Trash", at: "19:00" });
+    await w.add({ text: "Plants", at: "20:00" });
+    for (const id of ["r1", "r2"])
+      expect((await w.apps.call("reminders", "remove", { id })).ok).toBe(true);
+    expect(w.apps.get("reminders")!.store).toEqual({ items: [], next: 3 });
+    await upgradeKeepsEverything(w);
+    await w.stop();
+  });
+
+  test("a store at the 100-item cap, where the sample add is refused", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "openshrimp-builtins-"));
+    const clock = new ManualClock(START);
+    let w = world(dir, clock, ["reminders"]);
+    await installBuiltins(w.apps, () => {});
+    await w.stop();
+    const items = Array.from({ length: 100 }, (_, i) => ({ id: `r${i + 2}`, text: `Item ${i}` }));
+    w.data.stores.set("reminders", { items, next: 102 });
+    w = world(dir, clock, ["reminders"]);
+    const full = await w.add({ text: "One more", at: "19:00" });
+    expect(!full.ok && full.error).toContain("there are 100 reminders already");
+    await upgradeKeepsEverything(w);
+    await w.stop();
+  });
+
+  test("a failed install logs every error whole, one per line, after a line that says what runs", async () => {
+    const w = await withReminders();
+    const bad = structuredClone(reminders) as typeof reminders;
+    (bad.actions.remove as { sample: unknown }).sample = { id: "nope" };
+    (bad.actions.list as { code: string }).code = "throw new Error('list is broken on purpose');";
+    const lines: string[] = [];
+    await installBuiltins(w.apps, (l) => lines.push(l), [
+      { id: "reminders", release: 3, sha256: manifestHash(bad), manifest: bad },
+    ]);
+    expect(lines[0]).toBe(
+      "ERROR: the built-in app reminders release 3 was not installed, a bug in the hub; release 2 stays, with the user's store. 2 errors:",
+    );
+    expect(lines.slice(1)).toEqual([
+      expect.stringMatching(
+        /^ERROR:   \/actions\/remove: the test run with params \{"id":"nope"\} failed: Error: there is no reminder "nope"; list shows the ids \(line \d+, column \d+\)\. Fix the code/,
+      ),
+      expect.stringMatching(/^ERROR:   \/actions\/list: .*list is broken on purpose/),
+    ]);
+    expect(w.apps.list()[0]).toMatchObject({ state: "running", version: 1 });
+    await w.stop();
+  });
+});

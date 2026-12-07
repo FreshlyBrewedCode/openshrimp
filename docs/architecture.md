@@ -1,40 +1,47 @@
 # Architecture
 
-> Status: agreed at the kickoff brainstorm (2026-12-04); the schema, the OS, the protocol and the
-> hub are built. Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
+> Status: agreed at the kickoff brainstorm (2026-12-04), extended after the first playtest
+> (2026-12-07: ADRs 0006–0009, the assistant, apps, integrations, pairing); the schema, the OS,
+> the protocol and the hub are built. Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
 > shape changes.
 
 ## The parts
 
 ```
- harness (Claude Code, Codex, …)            phone (PWA now, Expo app later)
-     ▲ ACP (voice → agent)  │ MCP (agent → screen)      ▲ handoff links, later Bluetooth
-     │                      ▼                           │
- ┌──────────────────── controller ("hub") ─────────────────────┐
- │ device link · scene policy · widget validation · data        │
- │ bindings · widget library · speech-to-text · pairing, keys   │
- └──────────────────────────▲──────────────────────────────────┘
+ assistant's brain (your harness, later built in)   phone (PWA now, Expo app later)
+     ▲ ACP (voice → agent)  │ MCP (screen, apps, gateway)  ▲ setup, handoff, later Bluetooth
+     │                      ▼                              │
+ ┌──────────────────── controller ("hub") ──────────────────────┐
+ │ device link · scene policy · widget validation · apps        │
+ │ (sandbox, store, schedule) · integrations (MCP client and    │
+ │ gateway) · plugins (agents first) · secrets · pairing · STT  │
+ └──────────────────────────▲───────────────────────────────────┘
                             │ device protocol (WebSocket over Wi-Fi, later BLE GATT)
                     ShrimpOS on the device
        draws scenes · animates · buttons, touch · mic, speaker · clock
 ```
 
 - **Device (ShrimpOS):** draws what the controller sends, animates between scenes, handles
-  input locally so it feels instant, and reports events. It holds no secrets beyond its pairing
-  key and never runs generated code.
+  input locally so it feels instant, and reports events. It holds no secrets beyond its own key
+  ([ADR 0009](adr/0009-device-identity-and-pairing.md)) and never runs generated code.
 - **Controller:** a _role_, not a server. First a local Bun process (`openshrimp serve`) next
   to your harness; the same code on a home server; later the phone app ("pocket mode"). A
   friend's shrimp may use your controller ("the reef"). See [ADR 0003](adr/0003-device-protocol-and-controller.md).
-- **Harness:** whatever agent the user already runs. It reaches the screen through the hub's
-  MCP tools; the hub reaches it through ACP for voice. A small built-in agent is the default for
-  people without one (later). Its **status** (working, needs you, done) reaches the screen
-  through a thin integration per harness that only reports to the hub's agents API
-  (`PUT /api/agents/:id`); the hub builds the agent widget, so every harness looks the same.
-  The first is the Claude Code plugin (`integrations/claude-code/`: hooks, one POSIX shell
-  script, no runtime to install; `openshrimp connect claude-code` sets it up). See
-  [agents/claude-code.md](agents/claude-code.md).
-- **Phone:** handoff for anything too fiddly for the device. A PWA served by the hub first; an
-  Expo app later for Bluetooth setup, pocket mode and iOS data (calendar, reminders).
+- **The shrimp assistant** ([ADR 0006](adr/0006-assistant-and-agent-roles.md)): the persona the
+  user talks to, shaped by our MCP server. Its brain is the agent the user already runs (any
+  harness that speaks MCP) or, later, the built-in agent. It **composes the screen** (`show`,
+  `update`, `ask`, `dismiss`, apps, reading the screen) through a token with the compose grant;
+  the hub reaches it through ACP for voice.
+- **Watched agents:** agents doing their own work (coding agents first) **report** their status
+  (working, needs you, done) through a thin integration per harness to the hub's agents API
+  (`PUT /api/agents/:id`); the hub builds the agent widget, so every harness looks the same. They
+  don't compose the screen. The first is the Claude Code plugin (`integrations/claude-code/`:
+  hooks, one POSIX shell script, no runtime to install; `openshrimp connect claude-code` sets it
+  up). See [agents/claude-code.md](agents/claude-code.md).
+- **Phone:** handoff for anything too fiddly for the device, and the place where the hub is set
+  up (connecting MCP servers, signing in, grants, paired devices, the list of apps). A PWA
+  served by the hub first; an Expo app later for Bluetooth setup, pocket mode and iOS data
+  (calendar, reminders).
 
 ## Widgets
 
@@ -178,13 +185,28 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
   input). Later: a check that
   renders each scenario in both and compares screenshots.
 
-## Saved widgets (later)
+## Apps
 
-"Keep this" turns a one-off widget into a reusable one: the stored definition plus small
-sandboxed queries that fetch its data (run on the hub, with declared capabilities) plus data
-loads. It then works without model calls. The concept is explored in
-[research/generative-apps-design.md](research/generative-apps-design.md) (written for
-json-render + AI SDK code mode; the definition there is now our device catalog).
+[ADR 0007](adr/0007-apps-on-the-hub.md). Three levels: a **one-off** widget the assistant shows
+with its own tools; an **app**, something the shrimp keeps doing, written once by the assistant
+and run by the hub without a model; a **plugin** for what an app can't do well. An app is a
+manifest: widget templates, a small store, sandboxed functions that act only through tools
+(`screen`, `store`, `schedule`, `mcp`), actions that agents can call, triggers, loads and device
+events. "Keep this" saves it after validation and the user's approval of its grants. One app
+holds many items (every reminder is an entry in the Reminders app, the first built-in app). The
+app's widgets join the screen under the scene policy; an app's arrangement applies only while it
+is opened. The concept comes from [research/generative-apps-design.md](research/generative-apps-design.md).
+
+## Integrations and plugins
+
+[ADR 0008](adr/0008-integrations-plugins-and-secrets.md). The hub is an **MCP client** of the
+servers the user connects (in the companion app), used by apps and, later, the built-in agent;
+our MCP server is a **gateway** to them for an external assistant, with two tools (`search`,
+`call`) limited to the caller's grant. Credentials live in the hub, encrypted at rest with the
+key in the OS keychain (or a key file kept apart). **Plugins** are hub modules behind one
+interface (intake APIs, entity kinds, widget templates, MCP tools, OS behaviour), in three trust
+tiers: built-in, official from a curated marketplace, anything a technical user installs. The
+agents domain is the first built-in one.
 
 ## Security model
 
@@ -195,35 +217,43 @@ json-render + AI SDK code mode; the definition there is now our device catalog).
   integration API need a bearer token per client; tokens are stored hashed outside the repo
   (`~/.config/openshrimp/`) and revoked with `openshrimp token revoke`. Refusals are logged.
 - **Wave 1 limitation:** the device WebSocket is unauthenticated (any local process can connect
-  as a device). Pairing comes before the hub listens beyond loopback.
+  as a device). Pairing comes before the hub listens beyond loopback: each device has its own
+  key pair and signs in with it; the hub keeps only public keys. Registered by hand first
+  (`openshrimp device add`), then the QR plus short code flow
+  ([ADR 0009](adr/0009-device-identity-and-pairing.md)).
 - **Reverse-proxy opt-in (playtest / expert escape hatch):** `--allow-host <name>` (repeatable,
   env `OPENSHRIMP_ALLOW_HOSTS`) adds an exact host name to the Host and Origin checks, for a
   proxy on the same machine such as `tailscale serve`. Off by default, the hub still binds
   127.0.0.1, and it logs a warning at start: until pairing exists, anyone who can reach that name
   can see the screen and answer asks. Safe by default, open on purpose (principles 5 and 8).
-- Generated code (saved-widget queries, later) runs only on the hub, sandboxed, limited to the
-  tools it declared, after the user approved those capabilities.
+- Generated code (app functions) runs only on the hub, sandboxed, limited to the tools it
+  declared, after the user approved those grants. Integration credentials are encrypted at rest;
+  grants per client and per app are the real fence.
+- Widgets have owners: `update` and `dismiss` work for the owner and for the compose grant.
 - Agent approvals surface as orange "asks" on the device; the harness keeps its own permissions.
-- Pairing: QR code plus short code compare (design round 4); each device has its own key.
+- Pairing: QR code plus short code compare (design round 4); each device has its own key pair.
 - Firmware: never burn eFuses during development. Secure Boot and flash encryption are a later,
   deliberate release decision.
 
 ## Hardware
 
-|                                    | ESP32-C6 board (now, bring-up)   | ESP32-S3 board (main target, arrives mid-December) |
-| ---------------------------------- | -------------------------------- | -------------------------------------------------- |
-| CPU                                | 1 × RISC-V 160 MHz               | 2 × Xtensa 240 MHz, vector instructions            |
-| RAM                                | 512 KB SRAM, no PSRAM possible   | 512 KB SRAM + 8 MB PSRAM                           |
-| Full 480×480 RGB565 frame (450 KB) | doesn't fit: band rendering      | fits in PSRAM                                      |
-| Wake word                          | unverified                       | ESP-SR WakeNet supported                           |
-| Radios                             | Wi-Fi 6, BLE 5, 802.15.4         | Wi-Fi 4, BLE 5                                     |
-| Rust toolchain                     | stock (`riscv32imac-esp-espidf`) | Espressif's Xtensa fork (`espup`)                  |
+|                                    | ESP32-C6 board (first desk device) | ESP32-S3 board (main target, arrives mid-December) |
+| ---------------------------------- | ---------------------------------- | -------------------------------------------------- |
+| CPU                                | 1 × RISC-V 160 MHz                 | 2 × Xtensa 240 MHz, vector instructions            |
+| RAM                                | 512 KB SRAM, no PSRAM possible     | 512 KB SRAM + 8 MB PSRAM                           |
+| Full 480×480 RGB565 frame (450 KB) | doesn't fit: band rendering        | fits in PSRAM                                      |
+| Wake word                          | unverified                         | ESP-SR WakeNet supported                           |
+| Radios                             | Wi-Fi 6, BLE 5, 802.15.4           | Wi-Fi 4, BLE 5                                     |
+| Rust toolchain                     | stock (`riscv32imac-esp-espidf`)   | Espressif's Xtensa fork (`espup`)                  |
 
 Both: Waveshare 2.16" AMOLED, 480×480, CO5300 driver over QSPI, CST9220 touch, ES8311 codec +
 ES7210 ADC with two mics and a speaker, QMI8658 IMU, PCF85063 RTC, AXP2101 PMIC, microSD, three
 buttons, USB-C, 1000 mAh battery, 46 × 46 × 22.5 mm case. Docs:
 [C6](https://docs.waveshare.com/ESP32-C6-Touch-AMOLED-2.16),
 [S3](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16).
+
+The C6 is the first desk device: native rendering starts there, and the S3 is a port with more
+headroom ([ADR 0005, amendment 1](adr/0005-hardware-and-firmware-base.md)).
 
 Input: push-to-talk on a button first (no always-on wake word: battery, privacy, and the C6
 can't do it reliably). Speech-to-text runs on the hub.
@@ -232,4 +262,7 @@ can't do it reliably). Speech-to-text runs on the hub.
 
 - Push-to-talk audio format and speech-to-text engine.
 - The built-in agent for people without a harness.
+- Encrypting the device link on the LAN (TLS pinned at pairing, or Noise).
+- How third-party plugins are isolated.
+- How a watched agent's MCP call names its session (for a note on its own widget).
 - Reef connectivity across the internet (relay, tailnet, …).

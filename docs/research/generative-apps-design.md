@@ -1,4 +1,6 @@
 > Prior exploration (2026-12-03), kept for reference. Not a decision record: where it conflicts with docs/architecture.md or docs/adr/, those win. In OpenShrimp the "UI spec" is our device catalog (ADR 0002) and functions run on the hub.
+>
+> Adopted in part by [ADR 0007](../adr/0007-apps-on-the-hub.md) (2026-12-07): the manifest idea, queries and loads, a small per-app store, triggers, validation at save and repair through the model. Not adopted: AI SDK code mode (a small JS sandbox on the hub instead), reactive parameters, client scripts, shared collections.
 
 # Generated Apps: persistent generative UI + generated backends
 

@@ -1,36 +1,42 @@
 # Vision
 
-> Draft from the kickoff brainstorm (2026-12-04). Edit freely; this is the "why" every other
+> Draft from the kickoff brainstorm (2026-12-04), reframed after the first playtest (2026-12-07,
+> [ADR 0006](adr/0006-assistant-and-agent-roles.md)). Edit freely; this is the "why" every other
 > document answers to.
 
 ## What OpenShrimp is
 
-A small square screen within arm's reach (on the desk, on a shelf, next to the bed, or in a
-pocket) that shows what your AI is doing for you and asks you when it needs you. You talk to
-it; it answers with **widgets**: small, glanceable cards that an LLM composes from one shared
-design language. Anything that needs real input or a bigger UI moves to your phone, the way a
-watch defers to the phone.
+**An AI assistant on your desk.** A small square screen within arm's reach (on the desk, on a
+shelf, next to the bed, or in a pocket) with a shrimp that shows what your assistant is doing
+for you and asks you when it needs you. You talk to it; it answers with **widgets**: small,
+glanceable cards that it composes from one shared design language. Anything that needs real
+input or a bigger UI moves to your phone, the way a watch defers to the phone.
+
+You choose the brain: the simple built-in agent, or the agent you already use. Either one gets
+the same tools and the same integrations, so switching needs no setup again. What the shrimp
+can do grows through **apps** (things it keeps doing for you, written by the assistant once and
+run without it) and, where that is not enough, **plugins**.
 
 The first device is a Waveshare ESP32 2.16" AMOLED board (480×480, touch, mics, speaker, three
 buttons, battery). It runs **ShrimpOS**, our own firmware, which anyone can build and flash.
 
 ## What it is not
 
-- **Not another agent.** OpenShrimp is the face of an agent, not the brain. It connects to the
-  agent or harness you already use (Claude Code, Codex, ChatGPT, … via MCP and ACP), and ships
-  a simple built-in agent for people who have none.
+- **Not another harness.** The shrimp is an assistant, but you bring its brain: the agent you
+  already use (Claude Code, Codex, ChatGPT, … via MCP and ACP), or the simple built-in one for
+  people who have none. Your other agents are one thing it watches for you, not the only thing.
 - **Not a cloud service.** Your hub runs on your laptop, your home server or your phone. No
   managed backend is needed to use it.
-- **Not a tiny phone.** One thing at a time, readable from across the desk. No apps, no
-  scrolling, no keyboard.
+- **Not a tiny phone.** One thing at a time, readable from across the desk. No home screen to
+  dig through, no scrolling, no keyboard.
 
 ## Who it is for
 
 - **People who have never heard of MCP.** Setting it up, using it and growing it must never
   require editing config files or writing code. If OpenClaw-style setups intimidate you, this
-  is meant for you.
+  is meant for you. Built-in and official plugins are a tap away; nothing else is needed.
 - **People who know exactly what they are doing.** It is open, scriptable and extensible: bring
-  your own harness, your own widgets, your own firmware.
+  your own agent, your own apps and plugins, your own firmware.
 
 The defaults serve the first group; the escape hatches serve the second.
 
@@ -44,16 +50,17 @@ The defaults serve the first group; the escape hatches serve the second.
 
 ## Where it is going
 
-1. **A desk companion for your agents.** Agent status, approvals, timers and reminders, from
-   the harness you already run. _(Starting here.)_
+1. **An assistant on your desk.** Reminders and timers, and the status of the agents you run,
+   with the brain you choose. _(Starting here.)_
 2. **Voice.** Push-to-talk to your agent, with answers as widgets.
-3. **Widgets that grow with you.** Say "keep this" and a one-off answer becomes a reusable
-   widget with live data, no code involved. Over time you build up your own collection.
+3. **Apps that grow with you.** Say "keep this" and a one-off answer becomes an app your shrimp
+   keeps running, with live data from the services you connected, no code from you. Over time
+   you build up your own collection.
 4. **A companion app.** Setup over Bluetooth, handoff for anything fiddly, and a pocket mode in
    which the phone is the hub.
 5. **The reef.** Give a shrimp to a friend or family member and let it join your reef, so they
    get the benefits without hosting anything.
-6. **Sharing.** Widgets that people publish and others pick up, maybe a marketplace.
+6. **Sharing.** Apps and plugins that people publish and others pick up, maybe a marketplace.
 7. **More shrimps.** Other screens and shapes (a wide desk bar, a round watch face, e-ink)
    running the same widgets, because the OS, not the widget, owns the layout.
 

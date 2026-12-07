@@ -1,0 +1,117 @@
+# 0007: Apps on the hub
+
+- Status: accepted (2026-12-07)
+
+## Context
+
+The shrimp is an assistant ([ADR 0006](0006-assistant-and-agent-roles.md)), and most of what an
+assistant does should not need custom code from us or anyone else. An agent can already answer a
+one-off question with the tools it has (a Gmail MCP, a calendar) and show the answer. What it
+cannot do is keep something going once the conversation is over: a reminder that fires at 19:00,
+an unread count that stays current, a question whose answer changes something. Building a plugin
+for each of these does not scale, and a custom data-binding language would be one more thing for
+models to get wrong.
+
+The earlier exploration in
+[research/generative-apps-design.md](../research/generative-apps-design.md) describes "generate
+once, run forever": the model writes a declarative UI plus small sandboxed functions that call MCP
+tools, the host stores and runs them without the model, and the model comes back only to edit or
+repair. That is the bridge between one-off answers and plugins.
+
+## Decision
+
+- **Three levels**, from cheapest to most capable:
+  1. **One-off:** the assistant answers with its own tools and shows a widget. Nothing is kept.
+  2. **App:** something your shrimp keeps doing for you. The assistant writes it once; the hub
+     runs it without a model.
+  3. **Plugin:** native code on the hub for what an app can't do well
+     ([ADR 0008](0008-integrations-plugins-and-secrets.md)).
+- **Framing for users:** a **widget** is one card on the screen; anything can show one once. An
+  **app** is something your shrimp keeps doing ("Trash reminder", "Unread mail", "Open doors").
+  You get one by saying "keep this" or "always show me …". Apps have a list where you can pause
+  or remove them and see what each may access.
+- **The app manifest** is one stored, versioned JSON document:
+
+  - `manifestVersion`, `id`, `title`, `description`: identity.
+  - `widgets`: **widget templates**, widget specs as today (ADR 0002) with live values through
+    `$state`. A function shows one with a `key` and its own `state`, so one template can be on
+    the screen several times (two reminders due at once are two cards).
+  - `state`: the app's **store**, one JSON document, size-capped.
+  - `functions`: small programs run in the sandbox; they act only through tools.
+  - `actions`: functions with typed parameters that agents can call as tools
+    (`reminders.add`).
+  - `triggers`: **declarative schedules** (`at`, `every`) that run a function; webhooks later.
+  - `loads`: run a function, put the result at a state path, every N.
+  - `on`: device events on its widgets (`choose`, `toggle`, `dismiss`) → a function.
+  - `arrangement` (optional): how its widgets sit together while the app is opened (below).
+  - `grants`: derived from what the functions use; shown for approval when the app is kept.
+
+- **Functions act only through tools:** `screen` (show and dismiss its own widget templates),
+  `store` (its own document), `schedule` (`at`, `once`, `cancel`: scheduling is both declared in
+  the manifest and a tool, so each item of a list can time itself), `mcp` (the integrations the
+  app was granted, through the hub, ADR 0008) and its own actions. No network, no file system,
+  no clock beyond `ctx.now`.
+- **One app, many items.** A second reminder is a new entry in the Reminders app's store, added
+  through its `add` action: no copy of the app, no new code, nothing new to approve. The
+  assistant uses an existing app's action before it builds a new app.
+- **The sandbox** is a small JavaScript sandbox on the hub (QuickJS class), not AI SDK code mode:
+  we have no harness of our own to run code mode in, and the sandbox has to run wherever the
+  controller runs (Bun on a laptop or a home server, later the phone). Per run: time, memory and
+  tool-call limits.
+- **Apps are built through tools** on our MCP server: define, test-run, keep, edit. Any agent with
+  the grant can build apps; the shrimp assistant has it by default. Saving validates everything:
+  each widget with `validateWidget()`, each function test-run, the wiring between functions,
+  state paths and events. Each change is a new version; repair goes through the model, never
+  automatically.
+- **The OS still owns layout** (principle 2). An app's widgets join the screen one by one under
+  the scene policy, like any widget. An app may declare an **arrangement** chosen from a small set
+  the OS defines; it applies only while the app is **opened** (full screen, a button leaves),
+  never as positions.
+- **Reminders is the first built-in app,** written as a manifest like any other, so it proves the
+  format.
+- **Not now:** several instances of one app with their own settings (revisit when a real use case
+  needs it), reactive parameters and client scripts from the research note (a three-button screen
+  has no forms or filters), shared multi-user collections.
+
+## Example: the Reminders app (a sketch, not the final format)
+
+```jsonc
+{
+  "manifestVersion": 1,
+  "id": "reminders",
+  "title": "Reminders",
+  "state": { "items": [] }, // [{ id, text, at, repeat?, done? }]
+  "widgets": {
+    "due": {/* needs-you: Value {"$state":"/text"}, Choice Later / Done, Label "Reminder" */},
+    "done": {/* notice: Result check, Value "Done", Label {"$state":"/text"} */},
+  },
+  "actions": {
+    "add": { "params": { "text": "string ≤ 40", "at": "time", "repeat?": "rule" }, "code": "…" },
+    "remove": { "params": { "id": "string" }, "code": "…" },
+    "list": { "params": {}, "code": "return tools.store.get('/items')" },
+  },
+  "functions": {
+    "fire": { "code": "tools.screen.show('due', { key: params.id, state: { text: item.text } })" },
+    "answer": {
+      "code": "done: store + show 'done' for 10 min; later: schedule.once('+30m', 'fire', { id })",
+    },
+  },
+  "on": { "due.choose": "answer" },
+  "grants": ["screen", "store", "schedule"],
+}
+```
+
+"Remind me at 7 to take out the trash" is one call: `reminders.add({ text: "Take out the trash",
+at: "19:00" })`. `add` stores the item and calls `schedule.at(at, "fire", { id })`.
+
+## Consequences
+
+- Principles 3 and 4 hold: generated code runs only on the hub, and the model writes apps but
+  does not run them. Principle 5: an app does only what its grants allow, approved when kept and
+  revocable.
+- The hub needs **persistence**: apps, their stores and their schedules survive a restart. Today
+  all hub state is in memory.
+- A **sandbox spike on Bun** comes first: isolation, limits, the cost of a run, the tool bridge.
+- Widget ownership (ADR 0006) covers app widgets: an app's widgets belong to the app.
+- The research note stays a reference; what this ADR adopts from it: the manifest idea, queries
+  and loads, the per-app store, triggers, validation at save, repair through the model.

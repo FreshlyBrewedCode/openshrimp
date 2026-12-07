@@ -322,7 +322,9 @@ export class AppRuntime {
         version,
         paused: false,
         approved: new Set<string>(),
-        store: structuredClone((m.state ?? {}) as Store),
+        // A store on disk without an app in memory: its manifest did not check at start (a
+        // corrupt file, or rules that changed in a hub upgrade). The data is the user's: keep it.
+        store: this.storeOnDisk(m.id) ?? structuredClone((m.state ?? {}) as Store),
         showing: new Map(),
         queue: Promise.resolve(),
         runs: [],
@@ -581,6 +583,14 @@ export class AppRuntime {
   private autoApproveGrants(app: App) {
     for (const g of app.manifest.grants ?? [])
       if (this.autoApprove.includes(g)) app.approved.add(g);
+  }
+
+  /** The app's store as the file holds it, when that is a JSON object. */
+  private storeOnDisk(id: string): Store | undefined {
+    const doc = this.data.stores.get(id);
+    return typeof doc === "object" && doc !== null && !Array.isArray(doc)
+      ? (doc as Store)
+      : undefined;
   }
 
   /** The app's store: the file, or (missing or corrupt) the manifest's initial state again. */

@@ -15,10 +15,14 @@ import { fingerprint, isSmallOrderKey, type DeviceDirectory, type Paired } from 
 
 /**
  * Paired devices (ADR 0009, step 1: pairing by hand). Only public keys, no secrets, in
- * `<config dir>/devices.json` (mode 0600, written atomically next to `tokens.json`). The CLI
- * (`openshrimp device add|list|remove`) writes it; a running hub reads it on every sign-in and
+ * `<config dir>/devices.json` (mode 0600, written atomically next to `tokens.json`). Only the CLI
+ * (`openshrimp device add|remove`) writes it; a running hub reads it on every sign-in and
  * watches it, so a removed device is closed at once and an added one can sign in without a
- * restart.
+ * restart. The hub never writes it: a hub rewriting the list could put back a device the CLI
+ * just removed (or lose one it just added).
+ *
+ * "Last seen" times are the hub's alone, in `devices-seen.json` (written atomically, only by the
+ * hub; missing, corrupt or naming unknown devices is fine). `device list` merges the two files.
  *
  * The hub's id lives next to it in `hub.json`: 16 random bytes, created once, that every
  * signature binds to (so a signature made for this hub is worth nothing to another one).
@@ -30,10 +34,16 @@ const DeviceRecord = z.object({
   key: z.string(),
   fingerprint: z.string(),
   added: z.string(),
-  lastSeen: z.string().nullable(),
+  /** Only older files have it (the hub used to write it here); new ones leave it out. */
+  lastSeen: z.string().nullable().optional(),
 });
-export type DeviceRecord = z.infer<typeof DeviceRecord>;
+/** A device as `list` shows it: `lastSeen` merged from `devices-seen.json`. */
+export type DeviceRecord = Omit<z.infer<typeof DeviceRecord>, "lastSeen"> & {
+  lastSeen: string | null;
+};
 const DeviceFile = z.object({ version: z.literal(1), devices: z.array(DeviceRecord) });
+/** `devices-seen.json`: public key to the ISO time it was last connected. */
+const SeenFile = z.object({ version: z.literal(1), seen: z.record(z.string(), z.string()) });
 const HubFile = z.object({ version: z.literal(1), id: z.string() });
 
 const NAME = /^[A-Za-z0-9._-]{1,40}$/;
@@ -62,15 +72,40 @@ function writeAtomically(dir: string, file: string, body: unknown) {
 
 export class DeviceStore implements DeviceDirectory {
   readonly file: string;
+  /** The hub's own file of last-seen times. */
+  readonly seenFile: string;
   private cachedHubId: Uint8Array | null = null;
 
   constructor(readonly dir: string) {
     this.file = join(dir, "devices.json");
+    this.seenFile = join(dir, "devices-seen.json");
   }
 
+  /** The paired devices, with last-seen times merged in. */
   list(): DeviceRecord[] {
+    const seen = this.readSeen();
+    return this.readDevices().map((d) => {
+      // A time from before the device was (re-)added belongs to an earlier pairing.
+      const fresh = (t: string | undefined | null) =>
+        t && Date.parse(t) >= Date.parse(d.added) ? t : null;
+      const times = [fresh(seen[d.key]), fresh(d.lastSeen)].filter((t) => t !== null);
+      return { ...d, lastSeen: times.sort().at(-1) ?? null };
+    });
+  }
+
+  /** `devices.json` as it is, for the CLI to change and write back. Throws if it is broken. */
+  private readDevices() {
     if (!existsSync(this.file)) return [];
     return DeviceFile.parse(JSON.parse(readFileSync(this.file, "utf8"))).devices;
+  }
+
+  /** The hub's last-seen times; missing or corrupt means none. */
+  private readSeen(): Record<string, string> {
+    try {
+      return SeenFile.parse(JSON.parse(readFileSync(this.seenFile, "utf8"))).seen;
+    } catch {
+      return {};
+    }
   }
 
   /** Pair a device by hand. Names and keys are unique. */
@@ -79,7 +114,7 @@ export class DeviceStore implements DeviceDirectory {
     if (!NAME.test(n))
       throw new Error("a device name is 1 to 40 letters, digits, dots, dashes or _");
     const k = parseDeviceKey(key);
-    const all = this.list();
+    const all = this.readDevices();
     if (all.some((d) => d.name === n))
       throw new Error(`a device named "${n}" exists; remove it first`);
     const same = all.find((d) => d.key === k);
@@ -89,18 +124,17 @@ export class DeviceStore implements DeviceDirectory {
       key: k,
       fingerprint: fingerprint(k),
       added: now.toISOString(),
-      lastSeen: null,
     };
     this.write([...all, record]);
-    return record;
+    return { ...record, lastSeen: null };
   }
 
   /** Unpair a device by name. A running hub closes its connection. */
   remove(name: string): DeviceRecord | null {
-    const all = this.list();
+    const all = this.readDevices();
     const gone = all.find((d) => d.name === name) ?? null;
     if (gone) this.write(all.filter((d) => d !== gone));
-    return gone;
+    return gone && { ...gone, lastSeen: null };
   }
 
   // ---------- DeviceDirectory (what the hub uses) ----------
@@ -113,23 +147,27 @@ export class DeviceStore implements DeviceDirectory {
   /** The paired device with this key, or null. Fails closed: an unreadable file pairs nobody. */
   lookup(key: string): Paired | null {
     try {
-      const d = this.list().find((x) => x.key === key);
+      const d = this.readDevices().find((x) => x.key === key);
       return d ? { name: d.name, key: d.key, fingerprint: d.fingerprint } : null;
     } catch {
       return null;
     }
   }
 
-  /** Note when a device was last connected (best effort; never pairs or unpairs anything). */
+  /**
+   * Note when a device was last connected (best effort). Writes only `devices-seen.json`, never
+   * `devices.json`, so it can't undo a `device add` or `remove`; entries of devices that are not
+   * paired are dropped.
+   */
   seen(key: string, at: number) {
     try {
-      const all = this.list();
-      const d = all.find((x) => x.key === key);
-      if (!d) return;
-      d.lastSeen = new Date(at).toISOString();
-      this.write(all);
+      const keys = new Set(this.readDevices().map((d) => d.key));
+      if (!keys.has(key)) return;
+      const seen = Object.fromEntries(Object.entries(this.readSeen()).filter(([k]) => keys.has(k)));
+      seen[key] = new Date(at).toISOString();
+      writeAtomically(this.dir, this.seenFile, { version: 1, seen });
     } catch {
-      // A broken file stays as it is; `device list` reports it.
+      // Nothing is lost that matters; `device list` reports a broken devices.json.
     }
   }
 
@@ -154,7 +192,7 @@ export class DeviceStore implements DeviceDirectory {
     return () => clearInterval(timer);
   }
 
-  private write(devices: DeviceRecord[]) {
+  private write(devices: z.infer<typeof DeviceRecord>[]) {
     writeAtomically(this.dir, this.file, { version: 1, devices });
   }
 }

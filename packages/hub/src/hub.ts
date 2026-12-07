@@ -44,6 +44,7 @@ import {
   type DeviceDirectory,
   type DeviceIdentity,
 } from "./device-auth.ts";
+import { RefusalLog } from "./refusal-log.ts";
 
 /** At most one patch per widget per this many ms (≤ 2/s); the last value wins. */
 export const PATCH_INTERVAL_MS = 500;
@@ -142,6 +143,7 @@ export class Hub {
   readonly version: string;
   private readonly clock: Clock;
   private readonly log: Log;
+  private readonly refusals: RefusalLog;
   private readonly widgets = new Map<string, Live>();
   private readonly devices = new Set<Session>();
   private readonly waiters = new Map<string, Set<(o: Outcome) => void>>();
@@ -161,7 +163,7 @@ export class Hub {
       version?: string;
       /** Paired devices and the hub id (default: nobody paired, a random id). */
       devices?: DeviceDirectory;
-      /** Temporary (#34, until #36): let unsigned devices in on the LAN listener. */
+      /** Temporary (#34, until the pairing task (D4, to be filed)): let unsigned devices in on the LAN listener. */
       lanAllowUnsigned?: boolean;
       /** How long a failed sign-in waits before it is answered (default 1 s). */
       signInFailDelayMs?: number;
@@ -169,6 +171,7 @@ export class Hub {
   ) {
     this.clock = opts.clock ?? systemClock;
     this.log = opts.log ?? (() => {});
+    this.refusals = new RefusalLog(this.log, this.clock);
     this.version = opts.version ?? "0.0.0";
     this.signIn = {
       directory: opts.devices ?? memoryDirectory(),
@@ -480,7 +483,10 @@ export class Hub {
   private fatal(d: Session, code: ErrorCode, message: string) {
     d.cancelHello?.();
     this.send(d, { t: "error", code, message: message.slice(0, 200), fatal: true });
-    this.log(`device ${d.hello?.device ?? d.link.remote ?? "?"} refused: ${message}`);
+    const line = `device ${d.hello?.device ?? d.link.remote ?? "?"} refused: ${message}`;
+    // A device that was never signed in is a stranger; a flood of them must not flood the log.
+    if (d.who) this.log(line);
+    else this.refusals.line(line);
     this.devices.delete(d);
     d.link.close(4000, code);
   }
@@ -493,7 +499,7 @@ export class Hub {
     d.cancelHello?.();
     d.cancelHello = null;
     d.refusing = true;
-    this.log(
+    this.refusals.line(
       `sign-in refused (${d.link.lan ? "LAN" : "loopback"}, from ${d.link.remote ?? "?"}): ${log}`,
     );
     this.clock.later(this.signIn.failDelayMs, () => {
@@ -638,9 +644,15 @@ export class Hub {
     });
   }
 
+  /** Log a refused connection the throttled way (the LAN listener's refusals go through it). */
+  logRefusal(line: string) {
+    this.refusals.line(line);
+  }
+
   /** Stop timers, close devices, end waits. */
   close() {
     this.cancelTick?.();
+    this.refusals.close();
     for (const w of this.widgets.values()) w.timer?.();
     for (const set of this.waiters.values())
       for (const finish of [...set]) finish({ kind: "aborted" });

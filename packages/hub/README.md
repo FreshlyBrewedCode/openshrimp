@@ -19,8 +19,9 @@ How to run it, the HTTP and MCP surface and the security model: [docs/agents/hub
 - `server.ts`: `Bun.serve` on 127.0.0.1 (plus the LAN listener, when asked): `/device`, `/mcp`, `/api/agents/:id`, `/health`, and the
   built lab at `/` (`static.ts`); host, origin (plus the opt-in `--allow-host` names) and token checks.
 - `device-auth.ts`: the sign-in, transport-free: the challenge, the signature check, paired or
-  not, unsigned on loopback only; fingerprints. `devices.ts`: the device store (`devices.json`)
-  and the hub id (`hub.json`). `device-cli.ts`: `openshrimp device add|list|remove`.
+  not, unsigned on loopback only; fingerprints. `devices.ts`: the device store (`devices.json`,
+  written by the CLI only; the hub's last-seen times go in `devices-seen.json`) and the hub id
+  (`hub.json`). `refusal-log.ts`: the throttled log line for refused connections. `device-cli.ts`: `openshrimp device add|list|remove`.
 - `lan.ts`: the opt-in LAN listener (`--lan`): `/device` only, no browsers.
 - `connect.ts`: `openshrimp connect|disconnect claude-code` (token, client file, MCP entry, plugin
   via the `claude` CLI).

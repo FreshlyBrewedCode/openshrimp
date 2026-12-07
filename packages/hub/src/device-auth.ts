@@ -22,7 +22,7 @@ import {
  *   Only someone holding the private key can tell "not paired" from "bad signature", so the
  *   answer gives nothing away (and a device can show "not paired" with its fingerprint).
  * - An unsigned `hello` gets in on loopback (the simulator, until it pairs in step 2), and on
- *   the LAN listener only with the temporary `--lan-allow-unsigned` (goes away with #36).
+ *   the LAN listener only with the temporary `--lan-allow-unsigned` (goes away with the pairing task (D4, to be filed)).
  * - Refusals are logged with the key's fingerprint, never the whole key.
  */
 
@@ -145,7 +145,7 @@ export function checkSignIn(
     directory: DeviceDirectory;
     nonce: Uint8Array;
     via: Via;
-    /** `--lan-allow-unsigned`: temporary, for the firmware's first link check (#34, until #36). */
+    /** `--lan-allow-unsigned`: temporary, for the firmware's first link check (#34, until the pairing task (D4, to be filed)). */
     lanAllowUnsigned?: boolean;
   },
 ): SignInVerdict {

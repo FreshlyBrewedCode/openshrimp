@@ -9,14 +9,22 @@
 
 use esp_idf_svc::sys;
 use shrimp_core::display::{Cmd, DisplayList, PxRect};
-use shrimp_core::raster::{self, Area, Options};
+use shrimp_core::raster::{self, Area, Filter, Options};
+use shrimp_core::tokens::Surface;
 
 use crate::panel::{Panel, H};
 
 /// Strip width in pixels: 10 strips across the screen, 46 KB per buffer. Narrower strips cost
 /// more render time (a glyph is drawn once per strip it touches), wider ones more RAM.
 pub const STRIP_W: i32 = 48;
-const STRIP_PX: usize = (STRIP_W * H) as usize;
+/// The strip buffers hold strips up to this wide (`tune strip=` can make them narrower; 80
+/// columns drew no faster than 48 on the board and cost 61 KB more).
+pub const STRIP_MAX: i32 = STRIP_W;
+/// The panel scans one column in about 34.7 µs (60 Hz, 480 columns, right to left: spike #22).
+/// While a frame moves, strip `i` (counted from the right) is not put on the wire before
+/// `i` × its width × this after the frame's start, so the write never runs ahead of the scan.
+pub const COLUMN_SCAN_NS: i64 = 34_722;
+const STRIP_PX: usize = (STRIP_MAX * H) as usize;
 /// How far (1/16 px) a command may draw past its bounds, as the rasterizer culls: anti-aliased
 /// edges 2 px, glyph ink up to a third of the font size plus 2 px (`raster::draw`).
 fn reach(c: &Cmd) -> i32 {
@@ -59,10 +67,16 @@ fn changed_rows(old: &DisplayList, new: &DisplayList, strip: &PxRect) -> Option<
     let (mut y0, mut y1) = (i32::MAX, i32::MIN);
     for (x, y) in a.iter().zip(&b).filter(|(x, y)| x != y) {
         for c in [*x, *y] {
-            let Some(r) = c.bounds().filter(|_| !matches!(c, Cmd::Clip { .. })) else {
-                return full; // a clip changed: everything under it may have
+            // A clip that moved changes what shows inside its old and its new rectangle (the
+            // commands under it draw only there): those rows. Clips always pair up in place.
+            let Some(r) = c.bounds() else {
+                return full;
             };
-            let m = reach(c);
+            let m = if matches!(c, Cmd::Clip { .. }) {
+                16
+            } else {
+                reach(c)
+            };
             y0 = y0.min((r.y - m) >> 4);
             y1 = y1.max((r.y + r.h + m + 15) >> 4);
         }
@@ -78,6 +92,10 @@ pub struct Screen {
     bufs: [*mut u16; 2],
     /// What the panel shows now (None: unknown, draw everything).
     shown: Option<DisplayList>,
+    /// Strip width (≤ [`STRIP_MAX`]).
+    pub strip_w: i32,
+    /// Leave out the screen's black fill.
+    pub skip_fill: bool,
 }
 
 /// What one redraw cost.
@@ -111,16 +129,42 @@ impl Screen {
             panel,
             bufs: [big, unsafe { big.add(STRIP_PX) }],
             shown: None,
+            strip_w: STRIP_W,
+            skip_fill: true,
         })
     }
 
     /// Draws `list`, only the strips that changed. Returns when the last pixel is on the wire.
-    pub fn show(&mut self, list: DisplayList) -> anyhow::Result<Drawn> {
+    /// `filter`: how scaled text is drawn (nearest while moving); `paced`: hold each strip until
+    /// the scan has passed it ([`COLUMN_SCAN_NS`] per column).
+    pub fn show(
+        &mut self,
+        mut list: DisplayList,
+        filter: Filter,
+        paced: bool,
+    ) -> anyhow::Result<Drawn> {
         let t0 = now_us();
         let mut d = Drawn::default();
-        let opts = Options::default();
+        let opts = Options { filter };
         let mut flip = 0;
-        for strip in Area::screen().columns(STRIP_W) {
+        // The screen's black fill (the second command, under the screen's clip) paints what the
+        // rasterizer already cleared to black: leave it out.
+        if let Some(Cmd::Fill {
+            rect,
+            color,
+            alpha: 255,
+            ..
+        }) = list.cmds.get(1)
+        {
+            if self.skip_fill
+                && *rect == PxRect::screen()
+                && *color == Surface::Black.colors().background
+            {
+                list.cmds.remove(1);
+            }
+        }
+        let pace = self.strip_w as i64 * COLUMN_SCAN_NS / 1000;
+        for (i, strip) in Area::screen().columns(self.strip_w).enumerate() {
             let area = match &self.shown {
                 None => strip,
                 Some(old) => {
@@ -146,6 +190,12 @@ impl Screen {
             let t = now_us();
             raster::draw(&list, area, buf, &opts);
             d.render_us += now_us() - t;
+            if paced {
+                let at = t0 + i as i64 * pace;
+                while now_us() < at {
+                    core::hint::spin_loop();
+                }
+            }
             self.panel
                 .push(area.x, area.y, area.w, area.h, &buf[..area.pixels()])?;
             flip ^= 1;
@@ -156,5 +206,130 @@ impl Screen {
         d.total_us = now_us() - t0;
         self.shown = Some(list);
         Ok(d)
+    }
+}
+
+impl Screen {
+    /// The serial command `bench`: renders what is on screen again (into the strip buffer, not
+    /// to the panel), whole and by kind of command, and logs the times.
+    pub fn bench(&mut self) {
+        let Some(list) = self.shown.clone() else {
+            return;
+        };
+        let buf = unsafe { core::slice::from_raw_parts_mut(self.bufs[0], STRIP_PX) };
+        let keep = |f: &dyn Fn(&Cmd) -> bool| DisplayList {
+            cmds: list
+                .cmds
+                .iter()
+                .filter(|c| matches!(c, Cmd::Clip { .. } | Cmd::Unclip) || f(c))
+                .cloned()
+                .collect(),
+        };
+        let parts = [
+            ("all", list.clone()),
+            ("clear", keep(&|_| false)),
+            (
+                "fills",
+                keep(&|c| matches!(c, Cmd::Fill { .. } | Cmd::Stroke { .. })),
+            ),
+            ("text", keep(&|c| matches!(c, Cmd::Text(_)))),
+            ("glyphs", keep(&|c| matches!(c, Cmd::Glyph { .. }))),
+        ];
+        // The primitive under every opaque fill: a run of one RGB565 value (black_box keeps
+        // the repeated stores).
+        use core::hint::black_box;
+        let time = |f: &mut dyn FnMut()| {
+            let t = now_us();
+            for _ in 0..10 {
+                f();
+            }
+            now_us() - t
+        };
+        let zero = time(&mut || {
+            black_box(&mut *buf).fill(0);
+            black_box(&*buf);
+        });
+        let u16_fill = time(&mut || {
+            black_box(&mut *buf).fill(black_box(0x1084));
+            black_box(&*buf);
+        });
+        let u32_fill = time(&mut || {
+            let (_, mid, _) = unsafe { black_box(&mut *buf).align_to_mut::<u32>() };
+            mid.fill(black_box(0x1084_1084));
+            black_box(&*buf);
+        });
+        let u32_x8 = time(&mut || {
+            let (_, mid, _) = unsafe { black_box(&mut *buf).align_to_mut::<u32>() };
+            let v = black_box(0x1084_1084u32);
+            for c in mid.as_chunks_mut::<8>().0 {
+                *c = [v; 8];
+            }
+            black_box(&*buf);
+        });
+        log::info!(
+            "NUM|bench|primitives|px={}|zero_us={zero}|u16_fill_us={u16_fill}|u32_fill_us={u32_fill}|u32_x8_us={u32_x8}",
+            10 * STRIP_PX
+        );
+        // Synthetic fills: which path of an opaque fill costs what.
+        let scr = PxRect::screen();
+        let r46 = 46 * 32;
+        let clip = Cmd::Clip {
+            rect: scr,
+            radii: [r46; 4],
+        };
+        let fill = |rect: PxRect, radii, alpha| Cmd::Fill {
+            rect,
+            radii,
+            color: shrimp_core::tokens::Color(0x404040),
+            alpha,
+        };
+        let synth = [
+            ("s_empty", vec![clip.clone(), Cmd::Unclip]),
+            (
+                "s_square",
+                vec![clip.clone(), fill(scr, [0; 4], 255), Cmd::Unclip],
+            ),
+            (
+                "s_rounded",
+                vec![clip.clone(), fill(scr, [r46; 4], 255), Cmd::Unclip],
+            ),
+            (
+                "s_pane",
+                vec![
+                    clip.clone(),
+                    clip.clone(),
+                    fill(scr, [r46; 4], 255),
+                    Cmd::Unclip,
+                    Cmd::Unclip,
+                ],
+            ),
+            ("s_noclip", vec![fill(scr, [0; 4], 255)]),
+            (
+                "s_half_alpha",
+                vec![clip.clone(), fill(scr, [0; 4], 128), Cmd::Unclip],
+            ),
+        ];
+        for (name, cmds) in synth {
+            let l = DisplayList { cmds };
+            let t = now_us();
+            for strip in Area::screen().columns(self.strip_w) {
+                raster::draw(&l, strip, buf, &Options::default());
+            }
+            log::info!("NUM|bench|{name}|render_us={}", now_us() - t);
+        }
+        for (name, l) in parts {
+            for filter in [Filter::Bilinear, Filter::Nearest] {
+                let t = now_us();
+                for strip in Area::screen().columns(self.strip_w) {
+                    raster::draw(&l, strip, buf, &Options { filter });
+                }
+                log::info!(
+                    "NUM|bench|{name}|{filter:?}|strip={}|cmds={}|render_us={}",
+                    self.strip_w,
+                    l.cmds.len(),
+                    now_us() - t
+                );
+            }
+        }
     }
 }

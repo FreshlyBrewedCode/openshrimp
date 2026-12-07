@@ -1,7 +1,10 @@
 //! The device's own screens, made of the same widgets the hub sends (one design language): the
 //! boot screen, the "no hub" screen while the link is down, and the sign-in's screens ("not
 //! paired", "sign-in failed", "other hub"). Each is a widget plus a one-pane
-//! scene, drawn by the core like any other.
+//! scene, drawn by the core like any other. While the hub is away after it was there, its last
+//! scene stays (time values keep ticking) and a strip at the bottom says so ([`link`]).
+//!
+//! Their ids start with `~`, which the hub's ids never do (they are the hub's own names).
 
 use shrimp_core::frame::{frame_of, Frame};
 use shrimp_core::protocol::{HubMessage, Scene};
@@ -22,13 +25,18 @@ fn plain(s: &str) -> String {
         .collect()
 }
 
-fn local(id: &str, status: &str, surface: &str, elements: &str) -> Local {
+fn widget(id: &str, status: &str, elements: &str) -> Widget {
     let define = format!(
         r#"{{"t":"define","id":"{id}","rev":1,"status":"{status}","elements":[{elements}]}}"#
     );
     let Ok(HubMessage::Define(widget)) = HubMessage::parse(&define) else {
         panic!("screens: the {id} widget does not parse");
     };
+    widget
+}
+
+fn local(id: &str, status: &str, surface: &str, elements: &str) -> Local {
+    let widget = widget(id, status, elements);
     let scene = format!(
         r#"{{"profile":"square-240","layout":"focus","panes":[{{"widget":"{id}","size":"full","length":240,"surface":"{surface}"}}]}}"#
     );
@@ -45,7 +53,7 @@ pub fn boot(version: &str, build: &str) -> Local {
     let version = plain(version);
     let build = plain(build);
     local(
-        "boot",
+        "~boot",
         "needs-you",
         "orange",
         &format!(
@@ -138,7 +146,7 @@ pub fn no_hub(why: &Why) -> Local {
         ),
     };
     local(
-        "no-hub",
+        "~no-hub",
         "calm",
         "black",
         &format!(
@@ -146,6 +154,27 @@ pub fn no_hub(why: &Why) -> Local {
                {{"key":"label","type":"Label","props":{{"text":"{label}"}}}},
                {{"key":"shrimp","type":"Shrimp","props":{{"state":"{shrimp}"}}}},
                {{"key":"detail","type":"Detail","props":{{"text":"{detail}"}}}}"#
+        ),
+    )
+}
+
+/// The strip's widget id.
+pub const LINK: &str = "~link";
+
+/// The strip over the hub's last scene while the link is down: the shrimp asleep, why, "No hub".
+/// `Why::Wifi` or `Why::Hub` (a refusal takes the whole screen instead).
+pub fn link(why: &Why) -> Widget {
+    let detail = match why {
+        Why::Wifi => "joining Wi-Fi",
+        _ => "hub away",
+    };
+    widget(
+        LINK,
+        "calm",
+        &format!(
+            r#"{{"key":"value","type":"Value","props":{{"text":"No hub"}}}},
+               {{"key":"label","type":"Label","props":{{"text":"{detail}"}}}},
+               {{"key":"shrimp","type":"Shrimp","props":{{"state":"asleep"}}}}"#
         ),
     )
 }

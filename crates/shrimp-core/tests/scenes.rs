@@ -192,3 +192,42 @@ fn a_surface_fade_draws_both_surfaces() {
     }
     panic!("no surface fade in agents-and-timer");
 }
+
+#[test]
+fn cached_layouts_compose_the_same_frames() {
+    use shrimp_core::display::{compose_cached, LayoutCache};
+    for (id, fx) in fixtures() {
+        let scenes = fx["scenes"].as_array().unwrap();
+        let mut cache = LayoutCache::default();
+        for pair in scenes.windows(2) {
+            // Both ends' widgets: the later scene's win where both have one.
+            let mut widgets = widgets_of(&pair[0]);
+            widgets.extend(widgets_of(&pair[1]));
+            let (a, b) = (
+                frame_of(&scene_of(&pair[0]["scene"])),
+                frame_of(&scene_of(&pair[1]["scene"])),
+            );
+            let ms = transition_ms(&a, &b);
+            let now = pair[1]["now"].as_i64().unwrap();
+            cache.clear(); // the widgets changed
+            for i in 0..=30 {
+                let f = interpolate(&a, &b, i as f32 / 30.0, ms);
+                // Time moves on through the move, a second every ten frames: a ticking value is
+                // laid out again. (Within a tick the cache keeps a `$progress` bar where it was,
+                // as the device does between its redraws.)
+                let t = now + (i / 10) * 1000;
+                let plain = compose(&f, &|id| widgets.get(id), t, &FontMeasure);
+                let cached = compose_cached(
+                    &f,
+                    &|id| widgets.get(id),
+                    &|_| None,
+                    t,
+                    &FontMeasure,
+                    &mut cache,
+                );
+                assert_eq!(plain, cached, "{id}, frame {i}");
+                assert!(cache.len() <= LayoutCache::MAX);
+            }
+        }
+    }
+}

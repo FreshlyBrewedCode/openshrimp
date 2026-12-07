@@ -4,12 +4,23 @@
 //! - `forget-hub`: forget the hub this board is bound to (the key stays), so it can be paired
 //!   with another hub. The same as holding KEY for 3 s at boot.
 //! - `key`: print the public key line again (the one `flash.sh` reads).
+//! - `press <button> [long]`: a press of `top`, `middle` or `bottom` (or `boot`, `pwr`, `key`),
+//!   exactly as if the button had been pressed: for testing asks without hands.
+//! - `wifi-drop <seconds>`: disconnect the Wi-Fi station for that long (1 to 600 s), then let it
+//!   rejoin: for testing link loss without touching the network.
+//! - `status`: one `NUM|status|…` line (link, screen, clock, events waiting).
+//! - `tune key=value …`: drawing switches for measuring motion (`nearest`, `fill`, `paced`,
+//!   `fps`, `slow_fps`, `strip`; see `Tune` in `main.rs`). Not kept over a reboot.
+//! - `bench`: render what is on screen again (not to the panel), timed by kind of command.
+//!
+//! All of them stay in release builds: they are harmless, and the playtest guide uses them.
 
 use std::sync::mpsc::Sender;
 
 use esp_idf_svc::sys;
 
-use crate::Event;
+use crate::buttons::Button;
+use crate::{now_us, Event};
 
 /// Starts a thread that reads lines from the USB serial port and sends the known commands.
 pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
@@ -20,7 +31,7 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
     sys::esp!(unsafe { sys::usb_serial_jtag_driver_install(&mut cfg) })?;
     std::thread::Builder::new()
         .name("console".into())
-        .stack_size(3072)
+        .stack_size(4096)
         .spawn(move || {
             let mut line = Vec::<u8>::new();
             let mut buf = [0u8; 32];
@@ -36,14 +47,11 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
                     if b == b'\n' || b == b'\r' {
                         let cmd = String::from_utf8_lossy(&line).trim().to_string();
                         line.clear();
-                        let ev = match cmd.as_str() {
-                            "" => continue,
-                            "forget-hub" => Event::ForgetHub,
-                            "key" => Event::PrintKey,
-                            _ => {
+                        let Some(ev) = parse(&cmd) else {
+                            if !cmd.is_empty() {
                                 log::warn!("console: unknown command ({} bytes)", cmd.len());
-                                continue;
                             }
+                            continue;
                         };
                         if tx.send(ev).is_err() {
                             return;
@@ -55,4 +63,36 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
             }
         })?;
     Ok(())
+}
+
+/// One command line as an event; None if it is not a command.
+fn parse(cmd: &str) -> Option<Event> {
+    let mut words = cmd.split_whitespace();
+    let ev = match words.next()? {
+        "forget-hub" => Event::ForgetHub,
+        "key" => Event::PrintKey,
+        "status" => Event::Status,
+        "bench" => Event::Bench,
+        "tune" => return Some(Event::Tune(words.collect::<Vec<_>>().join(" "))),
+        "press" => {
+            let b = Button::parse(words.next()?)?;
+            let long = match words.next() {
+                None | Some("short") => false,
+                Some("long") => true,
+                Some(_) => return None,
+            };
+            log::info!(
+                "console: press {} {}",
+                b.name(),
+                if long { "long" } else { "short" }
+            );
+            Event::Button(b, long, now_us())
+        }
+        "wifi-drop" => {
+            let s: u32 = words.next()?.parse().ok()?;
+            Event::WifiDrop(s.clamp(1, 600))
+        }
+        _ => return None,
+    };
+    words.next().is_none().then_some(ev)
 }

@@ -6,6 +6,7 @@
 //! `OPENSHRIMP_WIFI_PASS`, `OPENSHRIMP_WS_URL`, from `.local/` and never committed); none of them
 //! is ever logged.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
@@ -29,7 +30,24 @@ const PASS: Option<&str> = option_env!("OPENSHRIMP_WIFI_PASS");
 const URL: Option<&str> = option_env!("OPENSHRIMP_WS_URL");
 
 /// Reconnect backoff after the link drops or a connect fails: doubles from the first to the last.
-const BACKOFF_MS: [i64; 5] = [250, 500, 1000, 2000, 4000];
+/// It stops at 2 s: with the 2 s connect timeout below, a hub that comes back is found within
+/// about 4 s.
+const BACKOFF_MS: [i64; 4] = [250, 500, 1000, 2000];
+/// How long a connect (TCP and the upgrade) may take. The hub is on the LAN: an answer takes
+/// milliseconds, and a hub that is down may not answer at all (the connect then waits for this).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// While the serial command `wifi-drop` holds the station down: until this time (whole seconds
+/// since boot; the C6 has no 64-bit atomics), the station does not rejoin (0: not held).
+static HOLD_UNTIL_S: AtomicU32 = AtomicU32::new(0);
+
+fn hold_until_us() -> i64 {
+    HOLD_UNTIL_S.load(Ordering::Relaxed) as i64 * 1_000_000
+}
+
+fn held(now: i64) -> bool {
+    now < hold_until_us()
+}
 
 /// Whether this build can connect at all.
 pub fn configured() -> bool {
@@ -49,6 +67,8 @@ pub struct Net {
     attempt: usize,
     /// Which client is the current one: events of an old client are ignored.
     generation: u32,
+    /// `wifi-drop` holds the station down.
+    holding: bool,
 }
 
 impl Net {
@@ -80,7 +100,9 @@ impl Net {
                     d.reason(),
                     d.rssi()
                 );
-                unsafe { sys::esp_wifi_connect() };
+                if !held(now_us()) {
+                    unsafe { sys::esp_wifi_connect() };
+                }
             }
         })?;
         wifi.start()?;
@@ -95,6 +117,7 @@ impl Net {
             retry_at: Some(0),
             attempt: 0,
             generation: 0,
+            holding: false,
         })
     }
 
@@ -102,10 +125,27 @@ impl Net {
         self.wifi_up
     }
 
+    /// Disconnects the station and keeps it off for `secs`, then lets it rejoin (the serial
+    /// command `wifi-drop`: link loss without touching the network).
+    pub fn drop_wifi(&mut self, secs: u32) {
+        let now = now_us();
+        HOLD_UNTIL_S.store((now / 1_000_000) as u32 + secs, Ordering::Relaxed);
+        self.holding = true;
+        log::info!("NUM|wifi_drop|secs={secs}");
+        if let Err(e) = self.wifi.disconnect() {
+            log::warn!("wifi: disconnect failed: {e}");
+        }
+    }
+
     /// Call every loop: follows Wi-Fi and (re)creates the WebSocket client when it is time.
     /// Returns when it next needs to run (µs), if sooner than the main loop's own tick.
     pub fn poll(&mut self) -> Option<i64> {
         let now = now_us();
+        if self.holding && !held(now) {
+            self.holding = false;
+            log::info!("wifi: the drop is over, rejoining");
+            unsafe { sys::esp_wifi_connect() };
+        }
         let up = self.wifi.is_up().unwrap_or(false);
         if up != self.wifi_up {
             self.wifi_up = up;
@@ -119,7 +159,7 @@ impl Net {
             }
         }
         if !self.wifi_up {
-            return None;
+            return self.holding.then(hold_until_us);
         }
         let at = self.retry_at?;
         if now < at {
@@ -135,7 +175,7 @@ impl Net {
         let cfg = EspWebSocketClientConfig {
             // We reconnect ourselves, with a backoff (a new client per attempt).
             disable_auto_reconnect: true,
-            network_timeout_ms: Duration::from_secs(5),
+            network_timeout_ms: CONNECT_TIMEOUT,
             ..Default::default()
         };
         self.generation = self.generation.wrapping_add(1);

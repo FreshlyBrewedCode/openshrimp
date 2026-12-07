@@ -444,3 +444,25 @@ fn glyphs_fill_their_box() {
     let want = core::f64::consts::PI * 52.0 * 52.0;
     assert!((area - want).abs() / want < 0.03, "{area} {want}");
 }
+
+#[test]
+fn a_pixel_run_fills_whatever_its_start_and_length() {
+    let mut buf = vec![0u16; 64];
+    for start in 0..4 {
+        for len in [0, 1, 2, 3, 7, 16, 17, 33, 60] {
+            if start + len > buf.len() {
+                continue;
+            }
+            buf.fill(0);
+            fill_px(&mut buf[start..start + len], 0xA55A);
+            for (i, p) in buf.iter().enumerate() {
+                let inside = i >= start && i < start + len;
+                assert_eq!(
+                    *p,
+                    if inside { 0xA55A } else { 0 },
+                    "start {start} len {len} at {i}"
+                );
+            }
+        }
+    }
+}

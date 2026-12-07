@@ -284,6 +284,80 @@ pub fn compose_answered<'w>(
     now: Ms,
     measure: &dyn Measure,
 ) -> DisplayList {
+    compose_cached(
+        frame,
+        widget,
+        answer,
+        now,
+        measure,
+        &mut LayoutCache::default(),
+    )
+}
+
+/// Pane layouts kept from frame to frame. A move shifts, resizes and fades panes, but lays each
+/// one out at one of its two end sizes, so most frames of a move need no layout at all (on the
+/// C6 a layout of three panes costs about 7 ms). An entry is found by everything a layout reads:
+/// the widget and its rev, the size, corners, surface, answer, and when its time values tick
+/// next (so a `$progress` bar holds still between its redraw steps, as it does at rest). A
+/// widget changed without a new rev (a `patch`) is not seen: clear the cache then.
+#[derive(Clone, Debug, Default)]
+pub struct LayoutCache {
+    entries: Vec<(LayoutKey, PaneLayout)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct LayoutKey {
+    widget: String,
+    rev: u32,
+    size: (u32, u32),
+    corners: [u32; 4],
+    surface: Surface,
+    answer: Option<Answer>,
+    tick: Option<Ms>,
+}
+
+impl LayoutCache {
+    /// At most this many layouts are kept (the oldest goes first): two ends of six panes, each
+    /// on two surfaces while it cross-fades.
+    pub const MAX: usize = 24;
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The layout for `key`, laid out now if it is not kept.
+    fn get(&mut self, key: LayoutKey, lay: impl FnOnce() -> PaneLayout) -> &PaneLayout {
+        let i = match self.entries.iter().position(|(k, _)| *k == key) {
+            Some(i) => i,
+            None => {
+                if self.entries.len() == Self::MAX {
+                    self.entries.remove(0);
+                }
+                self.entries.push((key, lay()));
+                self.entries.len() - 1
+            }
+        };
+        &self.entries[i].1
+    }
+}
+
+/// [`compose_answered`], keeping pane layouts in `cache` for the next frame.
+pub fn compose_cached<'w>(
+    frame: &Frame,
+    widget: &dyn Fn(&str) -> Option<&'w Widget>,
+    answer: &dyn Fn(&str) -> Option<Answer>,
+    now: Ms,
+    measure: &dyn Measure,
+    cache: &mut LayoutCache,
+) -> DisplayList {
     let mut list = DisplayList::default();
     let screen = PxRect::screen();
     list.cmds.push(Cmd::Clip {
@@ -337,25 +411,34 @@ pub fn compose_answered<'w>(
         let dx = x + (w - size.w) / 2.0;
         let dy = y + (h - size.h) / 2.0;
         let content = p.opacity * p.content;
-        let lay = |surface: Surface| {
-            layout::layout(
-                wd,
-                &Pane {
-                    size,
-                    corners: p.content_corners(),
-                    surface: Some(surface),
-                    step: None,
-                    answer: answer(&p.widget),
-                },
-                now,
-                measure,
-            )
+        let corners = p.content_corners();
+        let answered = answer(&p.widget);
+        let tick = wd.next_change(now);
+        let mut lay = |surface: Surface, o: f32| {
+            let key = LayoutKey {
+                widget: p.widget.clone(),
+                rev: wd.rev,
+                size: (size.w.to_bits(), size.h.to_bits()),
+                corners: [corners.tl, corners.tr, corners.br, corners.bl].map(f32::to_bits),
+                surface,
+                answer: answered,
+                tick,
+            };
+            let pane = Pane {
+                size,
+                corners,
+                surface: Some(surface),
+                step: None,
+                answer: answered,
+            };
+            let l = cache.get(key, || layout::layout(wd, &pane, now, measure));
+            list.push_layout(l, dx, dy, o);
         };
         if let Some(from) = fading {
-            list.push_layout(&lay(from), dx, dy, content);
-            list.push_layout(&lay(p.surface), dx, dy, content * p.mix);
+            lay(from, content);
+            lay(p.surface, content * p.mix);
         } else {
-            list.push_layout(&lay(p.surface), dx, dy, content);
+            lay(p.surface, content);
         }
         list.cmds.push(Cmd::Unclip);
     }

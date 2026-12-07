@@ -1,12 +1,15 @@
-//! `messages <file> <out.png> [--at <epoch ms>]`: plays a recording of hub messages (one JSON
-//! message per line, as a device receives them) and draws the screen at the end, the way the
-//! firmware draws it (`compose` at rest, 48-column strips). For "what should the board show
-//! now": record what the hub sends on its loopback `/device` and render it here. `--at` is the
-//! moment for time values (default: the `now` of the last `welcome`).
+//! `messages <file> <out.png> [--at <epoch ms>] [--answer <widget>:<element>:<option>]`: plays a
+//! recording of hub messages (one JSON message per line, as a device receives them) and draws
+//! the screen at the end, the way the firmware draws it (`compose` at rest, 48-column strips).
+//! For "what should the board show now": record what the hub sends on its loopback `/device`
+//! and render it here. `--at` is the moment for time values (default: the `now` of the last
+//! `welcome`); `--answer` draws a Choice answered on the device (its "got it": the element's
+//! index in the widget, the option's index), as the buttons do.
 
-use shrimp_core::display::compose;
+use shrimp_core::display::compose_answered;
 use shrimp_core::font::FontMeasure;
 use shrimp_core::frame::frame_of;
+use shrimp_core::layout::Answer;
 use shrimp_core::protocol::{HubMessage, Scene};
 use shrimp_core::raster::Options;
 use shrimp_core::widget::Widget;
@@ -17,7 +20,9 @@ use std::path::PathBuf;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 2 || args.iter().any(|a| a == "-h" || a == "--help") {
-        eprintln!("messages <file> <out.png> [--at <epoch ms>]");
+        eprintln!(
+            "messages <file> <out.png> [--at <epoch ms>] [--answer <widget>:<element>:<option>]"
+        );
         std::process::exit(2);
     }
     let text = std::fs::read_to_string(&args[0]).unwrap_or_else(|e| panic!("{}: {e}", args[0]));
@@ -26,6 +31,20 @@ fn main() {
         .position(|a| a == "--at")
         .and_then(|i| args.get(i + 1))
         .map(|v| v.parse().expect("--at needs epoch ms"));
+    let answer: Option<(String, Answer)> = args
+        .iter()
+        .position(|a| a == "--answer")
+        .and_then(|i| args.get(i + 1))
+        .map(|v| {
+            let mut it = v.rsplitn(3, ':');
+            let option = it.next().and_then(|x| x.parse().ok());
+            let element = it.next().and_then(|x| x.parse().ok());
+            let widget = it.next().map(String::from);
+            match (widget, element, option) {
+                (Some(w), Some(element), Some(option)) => (w, Answer { element, option }),
+                _ => panic!("--answer needs <widget>:<element>:<option>"),
+            }
+        });
     let mut widgets: BTreeMap<String, Widget> = BTreeMap::new();
     let mut scene: Option<Scene> = None;
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -54,9 +73,10 @@ fn main() {
     }
     let scene = scene.expect("no scene in the recording");
     let frame = frame_of(&scene);
-    let list = compose(
+    let list = compose_answered(
         &frame,
         &|id: &str| widgets.get(id),
+        &|id: &str| answer.as_ref().filter(|(w, _)| w == id).map(|(_, a)| *a),
         at.unwrap_or(0),
         &FontMeasure,
     );

@@ -9,6 +9,8 @@
 //! - [`layout`] lays a widget out in a pane: which elements keep a place and where (collapse).
 //! - [`display`] composes a frame into a display list of flat draw commands in device pixels
 //!   ([`display::compose`]).
+//! - [`input`] says which Choice a device's buttons answer and keeps the numbered events
+//!   until the hub acknowledges them.
 //! - [`sign_in`] signs the hub's challenge with the device's Ed25519 key (ADR 0009).
 //! - [`raster`] (feature `raster`) draws any rectangle of a display list into an RGB565
 //!   buffer, with glyph bitmaps baked at build time: column strips on the device.
@@ -22,6 +24,7 @@ extern crate alloc;
 pub mod display;
 pub mod font;
 pub mod frame;
+pub mod input;
 pub mod layout;
 pub mod num;
 pub mod protocol;

@@ -1,7 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { playScenario } from "@openshrimp/os";
 import { scenarios, validateScenario, type Scenario } from "@openshrimp/schema";
-import { advance, clockOf, put, remove, sceneNow, seek, send, startPlayback } from "./playback.ts";
+import { ANSWERED_MS } from "@openshrimp/os";
+import {
+  advance,
+  clockOf,
+  put,
+  remove,
+  sceneNow,
+  seek,
+  send,
+  specsNow,
+  startPlayback,
+} from "./playback.ts";
 import { agentWidget, SANDBOX, statusOf } from "./sandbox.ts";
 
 const scenario = (id: string): Scenario => validateScenario(scenarios[id]).scenario!;
@@ -37,6 +48,23 @@ describe("playback", () => {
     const back = seek(pb, 4000);
     expect(back.t).toBe(4000);
     expect(sceneNow(back).peek?.widget).toBe("fix-auth");
+  });
+
+  test("an answered ask shows its answer and keeps its spec until the OS lets it go", () => {
+    // split-in-motion: "fix-auth" is answered at 18000 and dismissed at 18500.
+    let pb = advance(startPlayback(scenario("split-in-motion")), 17999);
+    expect(specsNow(pb)["fix-auth"]).toBe(pb.widgets["fix-auth"]);
+    pb = advance(pb, 18000);
+    const choice = Object.values(specsNow(pb)["fix-auth"]!.elements).find(
+      (e) => e.type === "Choice",
+    )!;
+    expect((choice.props as { chosen?: string }).chosen).toBe("yes");
+    pb = advance(pb, 18500);
+    expect(sceneNow(pb).panes.map((p) => p.widget)).toContain("fix-auth");
+    expect(pb.widgets["fix-auth"]).toBeDefined();
+    pb = advance(pb, 18000 + ANSWERED_MS);
+    expect(sceneNow(pb).panes.map((p) => p.widget)).not.toContain("fix-auth");
+    expect(pb.widgets["fix-auth"]).toBeUndefined();
   });
 
   test("advance never goes backwards", () => {

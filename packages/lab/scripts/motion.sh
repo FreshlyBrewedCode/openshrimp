@@ -16,7 +16,7 @@ motions="peek split-in-motion 2950 0,200,400,650,1100,2100,2350,2600,3100 R2Moti
 thirds split-in-motion 13950 0,150,300,450,650,1100 R2Motion-frame3,R2Motion-frame5
 accordion accordion-in-motion 2950 0,300,550,800,1300,2800,3050,3300,3800 R3Motion-frame1,R3Motion-frame2,R3Motion-frame5
 focus accordion-in-motion 7950 0,200,400,600,800,1300 R3Motion-frame2,R3Motion-frame3
-dismiss split-in-motion 18450 0,250,500,750,1200,3600,3850,4100,4600 R2Motion-frame5,R2Motion-frame3,R2Motion-frame1"
+dismiss split-in-motion 18950 0,250,500,750,1200,3600,3850,4100,4600 R2Motion-frame5,R2Motion-frame3,R2Motion-frame1"
 # LD_LIBRARY_PATH is cleared because an inherited one breaks Nix's Chromium (glibc mismatch).
 env -u LD_LIBRARY_PATH nix shell nixpkgs#chromium nixpkgs#imagemagick -c bash -c '
   set -euo pipefail

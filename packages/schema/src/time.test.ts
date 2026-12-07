@@ -1,6 +1,6 @@
 import { createDirectiveRegistry, resolvePropValue } from "@json-render/core";
 import { describe, expect, test } from "bun:test";
-import { evaluateTime, formatClock, formatShort, timeDirectives } from "./time.ts";
+import { evaluateTime, formatClock, formatShort, timeDirectives, timeShape } from "./time.ts";
 
 const T = (iso: string) => Date.parse(iso);
 const now = T("2026-12-04T18:00:00Z");
@@ -17,6 +17,23 @@ describe("formats", () => {
     expect(formatShort(192)).toBe("3m 12s");
     expect(formatShort(3900)).toBe("1h 5m");
     expect(formatShort(2 * 86400 + 3 * 3600 + 59)).toBe("2d 3h");
+  });
+  test("the widest shape: digit places, later numbers two wide", () => {
+    expect(timeShape("12:40")).toBe("##:##");
+    expect(timeShape("0:05")).toBe("#:##");
+    expect(timeShape("1:02:03")).toBe("#:##:##");
+    expect(timeShape("45s")).toBe("##s");
+    expect(timeShape("3m 5s")).toBe("#m ##s");
+    expect(timeShape("1h 5m")).toBe("#h ##m");
+  });
+  test("the shape stays the same while a time ticks (it changes only as the leading number grows)", () => {
+    const shapes = (from: number, to: number, f: (s: number) => string) =>
+      new Set(Array.from({ length: to - from }, (_, i) => timeShape(f(from + i))));
+    expect(shapes(60, 600, formatShort)).toEqual(new Set(["#m ##s"]));
+    expect(shapes(600, 3600, formatShort)).toEqual(new Set(["##m ##s"]));
+    expect(shapes(3600, 36000, formatShort)).toEqual(new Set(["#h ##m"]));
+    expect(shapes(0, 600, formatClock)).toEqual(new Set(["#:##"]));
+    expect(shapes(600, 3600, formatClock)).toEqual(new Set(["##:##"]));
   });
 });
 

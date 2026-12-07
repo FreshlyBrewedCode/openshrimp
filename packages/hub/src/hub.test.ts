@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { AGENT_TTL_MS, Agents, agentWidget } from "./agents.ts";
 import { Hub, PATCH_INTERVAL_MS } from "./hub.ts";
+import { ANSWERED_MS } from "@openshrimp/os";
 import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
 
 function setup() {
@@ -217,6 +218,45 @@ describe("events", () => {
     expect(await answer).toEqual({ kind: "chosen", value: "yes", label: "Yes" });
   });
 
+  test("an answered ask that is dismissed stays a moment (the got-it), then the hub forgets it", async () => {
+    const { hub, clock } = setup();
+    const d = ready(hub);
+    const { id } = ok(hub.show(ask));
+    const answer = hub.waitForChoice(id, 60_000);
+    d.send({ t: "event", kind: "choose", widget: id, element: "c", value: "yes" });
+    expect(await answer).toMatchObject({ kind: "chosen" });
+    hub.dismiss(id);
+    const panes = () =>
+      d
+        .of("scene")
+        .at(-1)!
+        .scene.panes.map((p) => p.widget);
+    expect(panes()).toContain(id);
+    expect(hub.has(id)).toBe(true);
+    // Nothing else happens: the hub's own tick takes it away.
+    clock.advance(ANSWERED_MS);
+    expect(panes()).not.toContain(id);
+    expect(hub.has(id)).toBe(false);
+    expect(d.of("forget").map((m) => m.id)).toContain(id);
+  });
+
+  test("a held ask shown again with its id stays after the got-it beat", () => {
+    const { hub, clock } = setup();
+    const d = ready(hub);
+    const { id } = ok(hub.show(ask, { id: "q" }));
+    d.send({ t: "event", kind: "choose", widget: id, element: "c", value: "yes" });
+    hub.dismiss(id);
+    ok(hub.show(ask, { id: "q" }));
+    clock.advance(ANSWERED_MS);
+    expect(hub.has(id)).toBe(true);
+    expect(
+      d
+        .of("scene")
+        .at(-1)!
+        .scene.panes.map((p) => p.widget),
+    ).toContain(id);
+  });
+
   test("a wait times out, or ends when the widget is dismissed", async () => {
     const { hub, clock } = setup();
     const { id } = ok(hub.show(ask));
@@ -279,6 +319,31 @@ describe("the scene policy runs in the hub", () => {
     clock.advance(2000);
     const [scene] = d.take();
     expect(scene).toMatchObject({ t: "scene", scene: { layout: "stack" } });
+  });
+
+  test("a notice replaced with a new one is news again; new values are not", () => {
+    const { hub, clock } = setup();
+    const d = ready(hub);
+    const surface = () => d.of("scene").at(-1)!.scene.panes[0]!.surface;
+    const notice = (text: string) => {
+      const spec = agentSpec();
+      spec.elements.widget.props.status = "notice";
+      spec.elements.state.props.text = text;
+      return spec;
+    };
+    const { id } = ok(hub.show(notice("Remind")));
+    const cpu = ok(hub.show(cpuSpec(10)));
+    clock.advance(4 * 60_000);
+    ok(hub.update(cpu.id, { state: { cpu: 11 } }));
+    ok(hub.update(id, { widget: notice("Remind") })); // the same widget: not news
+    clock.advance(60_000);
+    expect(surface()).not.toBe("white"); // quiet after five minutes
+    ok(hub.update(id, { widget: notice("Done") }));
+    expect(surface()).toBe("white");
+    clock.advance(4 * 60_000);
+    expect(surface()).toBe("white");
+    clock.advance(60_000);
+    expect(surface()).not.toBe("white");
   });
 });
 

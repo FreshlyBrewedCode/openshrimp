@@ -11,9 +11,11 @@ import {
   seek,
   send,
   setStatus,
+  specsNow,
   startPlayback,
   type Playback,
 } from "../sim/playback.ts";
+import { ANSWERED_MS } from "@openshrimp/os";
 import { agentWidget, SANDBOX, statusOf } from "../sim/sandbox.ts";
 import { ease } from "../sim/frame.ts";
 import { follow, frameAt, layersAt, startMotion, type Motion } from "../sim/motion.ts";
@@ -77,13 +79,13 @@ function scenarioById(id: string): Scenario {
 
 function initial(id: string, playing: boolean, at = 0): Sim {
   const pb = advance(startPlayback(scenarioById(id)), at);
-  const motion = startMotion(sceneNow(pb), pb.widgets, 0);
+  const motion = startMotion(sceneNow(pb), specsNow(pb), 0);
   return { pb, t: at, anim: 0, playing, manual: [], motion, trail: [] };
 }
 
 /** After any change: the view follows the new scene and specs at the animation clock. */
 function settle(s: Sim, reducedMotion: boolean): Sim {
-  const motion = follow(s.motion, sceneNow(s.pb), s.pb.widgets, s.anim, reducedMotion);
+  const motion = follow(s.motion, sceneNow(s.pb), specsNow(s.pb), s.anim, reducedMotion);
   return motion === s.motion ? s : { ...s, motion };
 }
 
@@ -92,7 +94,20 @@ function tick(s: Sim, dt: number): Sim {
   const anim = s.anim + dt;
   if (!s.playing) return { ...s, anim };
   const t = s.t + dt;
-  return { ...s, anim, t, pb: advance(s.pb, t) };
+  return { ...s, anim, t, pb: backToWork(advance(s.pb, t), s.manual) };
+}
+
+/**
+ * A hand-made ask that was answered goes back to work (the hub's job later), once its answer
+ * has shown confirmed for `ANSWERED_MS` (the "got it").
+ */
+function backToWork(pb: Playback, manual: string[]): Playback {
+  for (const id of manual) {
+    const w = pb.state.widgets.find((x) => x.id === id);
+    if (w?.answered && w.status === "needs-you" && pb.t >= w.answered.at + ANSWERED_MS)
+      pb = put(pb, id, agentWidget(id, "working", clockOf(pb)));
+  }
+  return pb;
 }
 
 /** Playing: both clocks forward, remembering a frame every 1/30 s. Paused: nothing moves. */
@@ -198,14 +213,8 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
   const onButton = (button: DeviceButton, press: Press) =>
     update((s) => ({ ...s, pb: send(s.pb, { type: "button", button, press }) }));
   const onTouch = (w: WidgetInput) =>
-    update((s) => {
-      let pb = send(s.pb, { type: "input", ...w });
-      // A hand-made ask is answered: the agent goes back to work (the hub's job later).
-      const spec = pb.widgets[w.widget];
-      if (s.manual.includes(w.widget) && spec && statusOf(spec) === "needs-you")
-        pb = put(pb, w.widget, agentWidget(w.widget, "working", clockOf(pb)));
-      return { ...s, pb };
-    });
+    // A hand-made ask goes back to work a moment later (`backToWork`).
+    update((s) => ({ ...s, pb: send(s.pb, { type: "input", ...w }) }));
   const choose = (next: string) => {
     setId(next);
     update((s) => ({ ...initial(next, !capture), anim: s.anim, motion: s.motion }));

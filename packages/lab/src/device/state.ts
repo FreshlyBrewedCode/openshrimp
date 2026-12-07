@@ -13,6 +13,8 @@ import { renderable } from "./renderable.ts";
  * - `define`: a new `id` or `rev` replaces the widget; the same `id` + `rev` again is a no-op.
  * - `patch`: replaces whole prop values, only for the widget's current `rev`.
  * - `scene`: always the whole scene. `forget`: free the widget.
+ * - A choice shows as chosen at once and stays so (patches keep it) until a new `rev` or a
+ *   patch to that Choice.
  * - Events carry a number; they stay `pending` until the hub's `ack` and are re-sent after a
  *   reconnect (the hub ignores numbers it has already seen).
  */
@@ -29,6 +31,11 @@ export interface Held {
   define: Define;
   /** The same widget as a renderable spec (kept by identity while nothing changes). */
   spec: WidgetSpec;
+  /**
+   * The option the person chose here, drawn confirmed until the widget goes or is redefined
+   * (the "got it": the hub's OS keeps an answered widget a moment before it leaves).
+   */
+  answered?: { element: string; value: string };
 }
 
 export interface Pending {
@@ -123,7 +130,10 @@ function patched(s: DeviceState, m: Patch): DeviceState {
   const elements = held.define.elements.map((el) =>
     m.set[el.key] ? { ...el, props: { ...el.props, ...m.set[el.key] } } : el,
   );
-  return { ...s, widgets: { ...s.widgets, [m.id]: hold({ ...held.define, elements }) } };
+  const next = hold({ ...held.define, elements });
+  // A patch to the answered Choice itself (new options) is a new question: it starts unanswered.
+  if (held.answered && !m.set[held.answered.element]) next.answered = held.answered;
+  return { ...s, widgets: { ...s.widgets, [m.id]: next } };
 }
 
 /** A connection attempt starts (`connected` is only ever the hub's `welcome`). */
@@ -146,7 +156,7 @@ export type Action =
 
 /**
  * Number an action and keep it until it is acknowledged. A toggle also shows its new state at
- * once ("the device already shows it"); the hub's patch confirms it.
+ * once ("the device already shows it"); the hub's patch confirms it. A choice shows as chosen.
  */
 export function act(
   s: DeviceState,
@@ -164,6 +174,14 @@ export function act(
         rev: held.define.rev,
         set: { [a.element]: { on: a.value } },
       }).widgets;
+  }
+  if (a.kind === "choose") {
+    const held = s.widgets[a.widget];
+    if (held)
+      widgets = {
+        ...widgets,
+        [a.widget]: { ...held, answered: { element: a.element, value: a.value } },
+      };
   }
   return {
     event,

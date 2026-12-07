@@ -69,6 +69,24 @@ export function formatShort(seconds: number): string {
   return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
 }
 
+/**
+ * The widest form of a formatted time, as a shape: `#` for each digit place. A time is laid out
+ * (measured, fitted, sized) as this shape with every `#` at the font's widest digit, never as
+ * the digits it shows this second, so it keeps its size and never flips between cut and whole
+ * while it ticks. Every number after the first counts as two digits (`3m 5s` is `#m ##s`: the
+ * seconds will reach two digits within the minute); the first keeps its own count, so the shape
+ * only grows when the leading number gains a digit or the unit changes (at 10 s, 1 min, 10 min,
+ * 1 h, …), never second by second. `12:40` is `##:##`, `1:02:03` is `#:##:##`.
+ */
+export function timeShape(text: string): string {
+  let first = true;
+  return text.replace(/\d+/g, (n) => {
+    const places = first ? n.length : Math.max(2, n.length);
+    first = false;
+    return "#".repeat(places);
+  });
+}
+
 const format = (seconds: number, f: TimeFormat): string =>
   f === "clock" ? formatClock(seconds) : formatShort(seconds);
 

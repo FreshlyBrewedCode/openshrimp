@@ -1,5 +1,6 @@
 import {
   glyphs,
+  timeShape,
   type ElementType,
   type PaneName,
   type Status,
@@ -92,6 +93,11 @@ interface Ctx {
   shift: number;
   /** Touch targets collected while drawing. */
   hits: Hit[];
+  /**
+   * Texts that are time values this moment (`ResolvedWidget.times`), longest first. They are
+   * measured in their widest form, so a ticking time keeps its size and its cut.
+   */
+  times: string[];
 }
 
 /**
@@ -120,7 +126,11 @@ export function widgetSurface(widget: WidgetSpec): SurfaceName {
   return props.surface ?? statusSurface(props.status ?? "calm");
 }
 
-export function layoutWidget(widget: WidgetSpec, size: Size, opts: LayoutOptions): Layout {
+export function layoutWidget(
+  widget: WidgetSpec & { times?: string[] },
+  size: Size,
+  opts: LayoutOptions,
+): Layout {
   const step = opts.step ?? stepFor(size);
   const surface = opts.surface ?? widgetSurface(widget);
   const colors = surfaceColors(surface);
@@ -139,6 +149,7 @@ export function layoutWidget(widget: WidgetSpec, size: Size, opts: LayoutOptions
     padY: metric("Pane", "paddingY", stepFor(size)),
     shift: top && !bottom ? cornerShift : bottom && !top ? -cornerShift : 0,
     hits: [],
+    times: [...new Set(widget.times ?? [])].sort((a, b) => b.length - a.length),
   };
 
   const root = widget.elements[widget.root];
@@ -225,16 +236,58 @@ function run(name: TypeName, size: number, color: string, text: string): Run {
 }
 
 function width(ctx: Ctx, r: Run): number {
-  return ctx.measure(r.text, r.size, r.weight, r.letterSpacing);
+  return ctx.measure(widest(ctx, r), r.size, r.weight, r.letterSpacing);
+}
+
+/** The digit with the largest advance in this run's style (proportional figures differ). */
+function widestDigit(ctx: Ctx, r: Run): string {
+  let best = "0";
+  let bestW = -1;
+  for (const d of "0123456789") {
+    const w = ctx.measure(d, r.size, r.weight, r.letterSpacing);
+    if (w > bestW) [best, bestW] = [d, w];
+  }
+  return best;
+}
+
+/**
+ * The text as it is measured: every time value in it (see `Ctx.times`) in its widest form, its
+ * shape (`timeShape`) with every digit place at the widest digit. Everything that measures goes
+ * through here, so a time decides the value's size, a cut or a drop once per shape, not per tick.
+ */
+function widest(ctx: Ctx, r: Run): string {
+  let text = r.text;
+  if (!ctx.times.length) return text;
+  let digit: string | undefined;
+  for (const t of ctx.times) {
+    if (!text.includes(t)) continue;
+    digit ??= widestDigit(ctx, r);
+    text = text.split(t).join(timeShape(t).replace(/#/g, digit));
+  }
+  return text;
+}
+
+/** The time value a text ends with, or undefined. */
+function trailingTime(ctx: Ctx, text: string): string | undefined {
+  return ctx.times.find((t) => text.endsWith(t));
 }
 
 function lineHeight(name: TypeName, size: number): number {
   return Math.round(size * typeSpec(name).lineHeight);
 }
 
-/** Greedy word wrap; null when a word is wider than the line or it needs more lines. */
+/**
+ * Greedy word wrap; null when a word is wider than the line or it needs more lines. A time value
+ * is one word (`3m 30s` never breaks).
+ */
 function wrap(ctx: Ctx, proto: Run, maxW: number, maxLines: number): string[] | null {
-  const words = proto.text.split(/\s+/).filter(Boolean);
+  const NBSP = "\u00a0";
+  let joined = proto.text;
+  for (const t of ctx.times) joined = joined.split(t).join(t.replace(/ /g, NBSP));
+  const words = joined
+    .split(/[ \t\n]+/)
+    .filter(Boolean)
+    .map((w) => w.replace(/\u00a0/g, " "));
   const lines: string[] = [];
   let line = "";
   for (const word of words) {
@@ -252,9 +305,23 @@ function wrap(ctx: Ctx, proto: Run, maxW: number, maxLines: number): string[] | 
   return lines.length <= maxLines ? lines : null;
 }
 
-/** Shorten a text with an ellipsis until it fits. */
+/**
+ * Shorten a text with an ellipsis until it fits. A time value at the end stays whole and the
+ * text before it is cut ("Bash · git pu… · 3m 30s"), as long as some of that text still shows;
+ * else the whole text is cut from the end.
+ */
 function fit(ctx: Ctx, r: Run, maxW: number): Run {
   if (width(ctx, r) <= maxW) return r;
+  const time = trailingTime(ctx, r.text);
+  if (time && r.text.length > time.length) {
+    const before = r.text.slice(0, -time.length);
+    const sep = before.endsWith(" · ") ? " · " : before.endsWith(" ") ? " " : "";
+    const tail = `${sep}${time}`;
+    let t = r.text.slice(0, -tail.length);
+    const cut = (head: string) => ({ ...r, text: `${head.trimEnd()}…${tail}` });
+    while (t.length > 1 && width(ctx, cut(t)) > maxW) t = t.slice(0, -1);
+    if (t.length > 1 || width(ctx, cut(t)) <= maxW) return cut(t);
+  }
   let t = r.text;
   while (t.length > 1 && width(ctx, { ...r, text: `${t}…` }) > maxW) t = t.slice(0, -1);
   return { ...r, text: `${t.trimEnd()}…` };
@@ -983,21 +1050,37 @@ function toggleDraw(ctx: Ctx, on: boolean, x: number, y: number): Draw[] {
   ];
 }
 
+/**
+ * The two buttons. Answered (`chosen`, a draw-only prop: `render/answered.ts`), the chosen one is
+ * drawn confirmed, filled with a check before its label, the other one dimmed, and neither
+ * takes touches any more: the "got it" while the OS holds the widget a moment before it goes.
+ */
 function choiceDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number): Draw[] {
   const c = ctx.colors;
   const options = (el.props.options ?? []) as { label: string; value: string; phone?: boolean }[];
   const phoneIndex = options.findIndex((o) => o.phone);
-  const primary = phoneIndex >= 0 ? phoneIndex : num(el.props.primary ?? 1);
+  const chosen = typeof el.props.chosen === "string" ? el.props.chosen : undefined;
+  const chosenIndex = chosen === undefined ? -1 : options.findIndex((o) => o.value === chosen);
+  const answered = chosenIndex >= 0;
+  const primary = answered
+    ? chosenIndex
+    : phoneIndex >= 0
+      ? phoneIndex
+      : num(el.props.primary ?? 1);
   const gap = metric("Choice", "gap");
   const border = metric("Choice", "border");
   const bw = (w - gap) / 2;
   const size = typeSizes("button", ctx.step)[0] ?? 17;
   const lh = lineHeight("button", size);
+  const icon = metric("Choice", "icon");
+  const ig = metric("Choice", "iconGap");
   const out: Draw[] = [];
   options.forEach((o, i) => {
     const bx = x + i * (bw + gap);
     const isPrimary = i === primary;
-    ctx.hits.push({ key: el.key, event: "choose", value: o.value, x: bx, y, w: bw, h });
+    const dimmed = answered && !isPrimary;
+    if (!answered)
+      ctx.hits.push({ key: el.key, event: "choose", value: o.value, x: bx, y, w: bw, h });
     out.push({
       kind: "rect",
       key: `option${i}/button`,
@@ -1007,17 +1090,30 @@ function choiceDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number
       h,
       r: h / 2,
       fill: isPrimary ? c.accent : undefined,
-      stroke: isPrimary ? c.accent : c.text,
+      stroke: isPrimary ? c.accent : dimmed ? c.dim : c.text,
       strokeWidth: border,
     });
-    const color = isPrimary ? c.background : c.text;
+    const color = isPrimary ? c.background : dimmed ? c.dim : c.text;
     const r = run("button", size, color, o.label);
-    if (o.phone) {
-      const icon = metric("Choice", "icon");
-      const ig = metric("Choice", "iconGap");
+    const mark = answered && isPrimary ? "check" : o.phone ? "phone" : undefined;
+    if (mark) {
       const tw = width(ctx, r);
       const gx = bx + (bw - (icon + ig + tw)) / 2;
-      out.push({ ...phoneDraw(gx, y + (h - icon) / 2, icon, color), key: `option${i}/phone` });
+      const gy = y + (h - icon) / 2;
+      out.push(
+        mark === "phone"
+          ? { ...phoneDraw(gx, gy, icon, color), key: `option${i}/phone` }
+          : {
+              kind: "glyph",
+              key: `option${i}/check`,
+              glyph: "markCheck",
+              x: gx,
+              y: gy,
+              w: icon,
+              h: icon,
+              colors: { mark: color },
+            },
+      );
       out.push({
         ...textDraw(gx + icon + ig, y + (h - lh) / 2, tw + 1, lh, [[r]]),
         key: `option${i}/text`,

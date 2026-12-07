@@ -28,7 +28,10 @@ the monitor's DPI is what the browser assumes), scenes from `packages/os`, anima
   press), or the keyboard: ↑ top, Enter (or →) middle, ↓ bottom; hold 500 ms for a long press.
   Which physical button maps to which action is still a proposal until the firmware spike (#9).
   Space plays and pauses, `r` restarts. Touching a Choice button or a Toggle in a pane sends the
-  `input`.
+  `input`. An answered choice shows confirmed (the chosen button filled with a check, the other
+  dimmed) while the OS holds the widget 1 s before it goes (the "got it"). A pane you opened or
+  focused with the buttons stays when an ask that came along leaves (the OS folds back only what
+  it opened); nothing on screen marks it yet.
 - **Playback:** pick a scenario (or **Sandbox**: nothing scripted), play / pause / restart,
   speed 0.1×–2×, the scrubber and the step list (with the steps' notes) seek. Seeking replays
   the scenario from the start; things done by hand are dropped. Time values in widgets tick
@@ -199,7 +202,7 @@ frame after, finds the vertical shift that lines up each neighbouring pair, flag
 `LAB_URL` points it at another lab (e.g. a checkout of `main` on 7972) for before/after.
 
 Seeks that show the common moves: `split-in-motion` 4900 (peek settles into the split), 7950
-(focus opens), 13950 (thirds), 18450 (an ask leaves); `accordion-in-motion` 2950 (accordion),
+(focus opens), 13950 (thirds), 18950 (an ask leaves, 1 s after its answer); `accordion-in-motion` 2950 (accordion),
 7950 (focus); `agents-and-timer` 7950 (Working → Done in place, white).
 
 ## Where things live

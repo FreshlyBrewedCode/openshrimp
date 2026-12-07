@@ -136,9 +136,22 @@ describe("events", () => {
     expect(s.widgets.t1!.define.elements[1]!.props.on).toBe(true);
   });
 
-  test("choose leaves the widget alone (the hub decides what follows)", () => {
+  test("choose shows the answer, keeps the widget (the hub decides what follows)", () => {
     const s = run(connected(), askDefine());
     const r = act(s, { kind: "choose", widget: "ask1", element: "choice", value: "yes" }, 1);
-    expect(r.state.widgets).toBe(s.widgets);
+    expect(r.state.widgets.ask1!.define).toBe(s.widgets.ask1!.define);
+    expect(r.state.widgets.ask1!.answered).toEqual({ element: "choice", value: "yes" });
+    // A patch keeps the answer; a new rev (a new question) drops it.
+    const patched = run(r.state, { t: "patch", id: "ask1", rev: 0, set: {} });
+    expect(patched.widgets.ask1!.answered).toEqual({ element: "choice", value: "yes" });
+    const asked = run(r.state, {
+      t: "patch",
+      id: "ask1",
+      rev: 0,
+      set: { choice: { options: [{ label: "Later", value: "later" }] } },
+    });
+    expect(asked.widgets.ask1!.answered).toBeUndefined();
+    const next = run(r.state, { ...askDefine(), rev: 1 });
+    expect(next.widgets.ask1!.answered).toBeUndefined();
   });
 });

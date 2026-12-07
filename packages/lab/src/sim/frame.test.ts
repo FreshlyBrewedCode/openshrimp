@@ -298,6 +298,23 @@ describe("pane ends in motion", () => {
     expect(p.rect.h).toBeCloseTo(pa.rect.h + (pb.rect.h - pa.rect.h) * p.ends!.k, 9);
     expect(interpolate(a, b, 1).panes.every((x) => x.ends === undefined)).toBe(true);
   });
+
+  test("a pane that leaves mid-move gets this move's ends, not the interrupted move's", () => {
+    // focus → split, interrupted at 70 % by a scene without "pasta" (it leaves mid-move).
+    const mid = interpolate(frameOf(focus("pasta")), frameOf(split), 0.7);
+    const pastaMid = mid.panes.find((x) => x.widget === "pasta")!;
+    expect(pastaMid.ends?.k).toBeCloseTo(ease(0.7), 9);
+    const leaving = interpolate(mid, frameOf(focus("ask")), 0).panes.find(
+      (x) => x.widget === "pasta",
+    )!;
+    expect(leaving.ends?.k).toBe(0);
+    expect(leaving.ends?.from.rect).toEqual(pastaMid.rect);
+    // A pane that leaves from rest has no ends (it is laid out at its own size).
+    const rest = interpolate(frameOf(split), frameOf(focus("ask")), 0.3).panes.find(
+      (x) => x.widget === "pasta",
+    )!;
+    expect(rest.ends).toBeUndefined();
+  });
 });
 
 describe("layout size in motion", () => {

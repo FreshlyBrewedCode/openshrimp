@@ -82,7 +82,13 @@ show, decided while building `packages/os` and **proposed, not yet confirmed by 
   show as a small count); an urgent newcomer takes the place of the oldest calm one.
 - A calm pane is black unless its neighbour above is black (then calm 2), so neighbours always
   differ. `R3Stack`'s five-strip accordion doesn't follow one strict rule here.
-- A notice goes quiet (calm surface, calm priority) after five minutes on screen.
+- A notice goes quiet (calm surface, calm priority) after five minutes on screen. New content
+  is news again: an `update` that replaces the widget with a different one (not just new state
+  values) restarts the five minutes, also from notice to notice, and wakes a quiet notice.
+- **Got it:** answering a choice on the device shows the answer at once: the chosen button
+  filled with a check, the other one dimmed, no more touches. The OS keeps an answered widget
+  on screen for 1 s after the answer (`ANSWERED_MS`) before a dismissal takes it away, so the
+  confirmation is seen; the device knows what it chose, so the scene needs nothing new.
 
 ### Motion
 
@@ -226,6 +232,11 @@ positions on the case.
 Asks are never dismissed with a button (answer them), nor are calm or working widgets (their
 owner removes them). Touching a choice on a peeking widget settles the peek.
 
+**A pane you opened stays yours.** The OS folds back only what it opened itself: a pane opened
+or focused with the buttons stays when the ask that came along is answered or goes, until you
+move it again. There is no visual cue for this yet (whether there should be one is a design
+question for round 5); it is documented here and in the simulator's docs.
+
 ## Collapse: one layout per widget
 
 A widget is designed **once**. It declares which elements to keep, in order; the system shrinks
@@ -271,6 +282,16 @@ The lab's renderer (`packages/lab/src/render/layout.ts`, see
   still doesn't fit beside the smallest value does the label go: its `short` form (agents: the
   project name without the branch), else a cut that keeps every character that fits (not just
   `minChars`, which stays the floor). At the strip a label's short form still comes first, except for a "project · branch" label: that one shows whole when it fits. When label and value fit at the large size nothing changes.
+- **Time values are fitted in their widest form:** a value or detail with a `$countdown` or
+  `$elapsed` is measured (for its size, a cut, a drop) as its shape with every digit at the
+  font's widest digit, never as this second's digits, so it keeps its size and never flips
+  between cut and whole while it ticks. Every number after the first counts as two digits
+  (`3m 5s` is measured as `#m ##s`), so the shape only grows when the leading number gains a
+  digit or the unit changes (at 10 s, 1 min, 10 min, 1 h, …). A time is one word (it never
+  wraps), and a detail that ends with one is cut before it: `Bash · git pu… · 3m 30s`, the time
+  whole. Digits are still drawn proportional; only the measuring is fixed. Reference:
+  `timeShape` in `packages/schema/src/time.ts` and `widest`/`fit` in the lab's `layout.ts`; the
+  Rust core follows the same rule.
 - **One line for a word or two:** a value of up to `metrics.Value.oneLineWords` words takes a
   smaller size on one line before it wraps ("Needs you"); wrapping is for questions.
 - **Where, by type:** full and half stack top to bottom: steps, result disc, handoff glyph,

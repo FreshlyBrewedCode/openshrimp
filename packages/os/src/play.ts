@@ -56,6 +56,8 @@ export function toInput(step: ScenarioStep, live: LiveWidgets): OsInput {
         widget: step.widget,
         status: props.status,
         ...(props.surface ? { surface: props.surface } : {}),
+        // A new spec is news (new content); `set` only changes values.
+        ...(step.type === "update" && step.spec ? { news: true } : {}),
       };
     }
     case "status":

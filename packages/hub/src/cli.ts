@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { allowedHosts, configDir, DEFAULT_LAB_DIR, DEFAULT_PORT, resolvePort } from "./config.ts";
-import { connect, disconnect, findClaude, MARKETPLACE_REMOTE } from "./connect.ts";
+import { connect, disconnect, findClaude, MARKETPLACE_REMOTE, probeHub } from "./connect.ts";
 import { serve } from "./server.ts";
 import { TokenStore } from "./tokens.ts";
 import pkg from "../package.json" with { type: "json" };
@@ -100,6 +100,7 @@ async function main(argv: string[]): Promise<number> {
         : MARKETPLACE_REMOTE,
       mcp: !values["no-mcp"],
       plugin: !values["no-plugin"],
+      running: await probeHub(port),
       say,
     });
   }

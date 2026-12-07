@@ -21,6 +21,13 @@ export interface WidgetEntry {
   parked: boolean;
   /** A notice that has been on screen long enough to go calm (`NOTICE_CALM_MS`). */
   quiet: boolean;
+  /**
+   * The choice the user made on this widget (a Choice `input`), and when. A device draws it
+   * confirmed; a dismissal right after it waits until `ANSWERED_MS` have passed (the "got it").
+   */
+  answered?: { element: string; value: string; at: number };
+  /** Dismissed, but held on screen until then (ms) so the answer shows; see `answered`. */
+  leaving?: number;
 }
 
 /**
@@ -53,6 +60,8 @@ export interface OsState {
 /** Policy timings (ms). */
 export const PEEK_MS = 2000;
 export const NOTICE_CALM_MS = 5 * 60_000;
+/** How long an answered widget stays after its choice before a dismissal takes it away. */
+export const ANSWERED_MS = 1000;
 
 /** needs-you > notice > working > calm. A quiet notice ranks as calm. */
 export const PRIORITY: Record<Status, number> = { calm: 0, working: 1, notice: 2, "needs-you": 3 };

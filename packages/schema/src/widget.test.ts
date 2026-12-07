@@ -414,8 +414,17 @@ describe("bad widgets: readable, actionable errors", () => {
     expectError(
       widget({ label: { type: "Label", props: { text: "x", color: "red" } } }),
       "/elements/label/props",
-      'unknown prop "color"; this element takes: "text", "short".',
+      'unknown prop "color"; this element takes: "text", "short". There are no colours or styles to set: the widget\'s status (on the Widget) sets the surface and every colour, and the OS sizes and places the elements.',
     );
+    expectError(
+      widget({ label: { type: "Label", props: { text: "x", fontSize: 12 } } }),
+      "/elements/label/props",
+      'unknown prop "fontSize"; this element takes: "text", "short". There are no colours',
+    );
+    // Not styling: no hint.
+    expect(
+      errors(widget({ label: { type: "Label", props: { text: "x", note: "y" } } }))[0]?.message,
+    ).toBe('"label" (Label): unknown prop "note"; this element takes: "text", "short".');
     expectError(
       widget({ toggle: { type: "Toggle", props: { on: "yes" } } }),
       "/elements/toggle/props/on",

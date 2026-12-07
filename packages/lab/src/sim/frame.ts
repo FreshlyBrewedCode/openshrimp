@@ -318,6 +318,17 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
     leaving.layout = sizeOf(pa);
     leaving.corners = cornersIn(pa, a);
     delete leaving.open;
+    // Leaving in the middle of another move: its ends are this move's (from where it is drawn
+    // now, at its size), never the interrupted move's, so it shrinks on from that picture.
+    delete leaving.ends;
+    if (pa.ends) {
+      const end = { size: sizeOf(pa), corners: cornersIn(pa, a) };
+      leaving.ends = {
+        from: { rect: pa.rect, ...end },
+        to: { rect: entryRect(pa, a, b), ...end },
+        k,
+      };
+    }
     // Keep stack order: after the pane it followed in `a`.
     const i = a.panes.indexOf(pa);
     const prev = i > 0 ? panes.findIndex((p) => p.widget === a.panes[i - 1]!.widget) : -1;

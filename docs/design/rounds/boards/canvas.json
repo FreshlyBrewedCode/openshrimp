@@ -31,7 +31,21 @@
     "R5Screen2.dc.html": {"h": 1420, "title": "Screen 2: two agents", "w": 720, "x": 800, "y": 2300, "page": "r5"},
     "R5Screen3.dc.html": {"h": 1420, "title": "Screen 3: three panes", "w": 720, "x": 1600, "y": 2300, "page": "r5"},
     "R5Screen4.dc.html": {"h": 1420, "title": "Screen 4: six widgets", "w": 720, "x": 2400, "y": 2300, "page": "r5"},
-    "R5Screen5.dc.html": {"h": 3700, "title": "Screen 5: outcomes and marks", "w": 720, "x": 3200, "y": 2300, "page": "r5"}
+    "R5Screen5.dc.html": {"h": 3700, "title": "Screen 5: outcomes and marks", "w": 720, "x": 3200, "y": 2300, "page": "r5"},
+    "R5bSizes.dc.html": {"h": 2194, "title": "Refined: every size, every status", "w": 1016, "x": 0, "y": 6200, "page": "r5"},
+    "R5bLenWorking.dc.html": {"h": 1278, "title": "Lengths: working", "w": 1016, "x": 1096, "y": 6200, "page": "r5"},
+    "R5bLenAsk.dc.html": {"h": 1278, "title": "Lengths: needs you", "w": 1016, "x": 2192, "y": 6200, "page": "r5"},
+    "R5bLenDone.dc.html": {"h": 1278, "title": "Lengths: done", "w": 1016, "x": 3288, "y": 6200, "page": "r5"},
+    "R5bLenFailed.dc.html": {"h": 1105, "title": "Lengths: failed", "w": 1016, "x": 4384, "y": 6200, "page": "r5"},
+    "R5bLenWarning.dc.html": {"h": 1105, "title": "Lengths: warning", "w": 1016, "x": 5480, "y": 6200, "page": "r5"},
+    "R5bLenInfo.dc.html": {"h": 1105, "title": "Lengths: info", "w": 1016, "x": 6576, "y": 6200, "page": "r5"},
+    "R5bCompare.dc.html": {"h": 1866, "title": "Today and refined: screens 1 to 4", "w": 720, "x": 0, "y": 8700, "page": "r5"},
+    "R5bOutcomes.dc.html": {"h": 2178, "title": "Today and refined: outcomes", "w": 720, "x": 800, "y": 8700, "page": "r5"},
+    "R5bMixed.dc.html": {"h": 1438, "title": "Kinds told apart by icon", "w": 720, "x": 1600, "y": 8700, "page": "r5"},
+    "R5bGrid.dc.html": {"h": 1946, "title": "The multi-entity grid", "w": 1016, "x": 2400, "y": 8700, "page": "r5"},
+    "R5bGridHalf.dc.html": {"h": 2004, "title": "The grid in a half pane", "w": 720, "x": 3496, "y": 8700, "page": "r5"},
+    "R5bIcons.dc.html": {"h": 2115, "title": "Icons and badges", "w": 1016, "x": 4296, "y": 8700, "page": "r5"},
+    "R5bMoments.dc.html": {"h": 2052, "title": "Asking, answering, speaking", "w": 720, "x": 5392, "y": 8700, "page": "r5"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
@@ -41,7 +55,8 @@
     "title2": {"kind": "title1", "maxW": 3856, "text": "Round 2: Ember base, split for focus, shrimp in the kit", "x": 0, "y": -300, "page": "r2"},
     "title3": {"kind": "title1", "maxW": 4204, "text": "Round 3: stacks by the system, widgets that collapse", "x": 0, "y": -300, "page": "r3"},
     "title4": {"kind": "title1", "maxW": 3856, "text": "Round 4: good endings, bad endings and the phone", "x": 0, "y": -300, "page": "r4"},
-    "title5": {"kind": "title1", "maxW": 3920, "text": "Round 5: what deserves the space (four directions and today)", "x": 0, "y": -300, "page": "r5"}
+    "title5": {"kind": "title1", "maxW": 3920, "text": "Round 5: what deserves the space (four directions and today)", "x": 0, "y": -300, "page": "r5"},
+    "title5b": {"kind": "title1", "maxW": 3920, "text": "Round 5, refined: Headline with a kind icon, a state badge and the grid", "x": 0, "y": 5980, "page": "r5"}
   },
   "order": [
     "Main.dc.html",
@@ -73,7 +88,21 @@
     "R5Screen2.dc.html",
     "R5Screen3.dc.html",
     "R5Screen4.dc.html",
-    "R5Screen5.dc.html"
+    "R5Screen5.dc.html",
+    "R5bSizes.dc.html",
+    "R5bLenWorking.dc.html",
+    "R5bLenAsk.dc.html",
+    "R5bLenDone.dc.html",
+    "R5bLenFailed.dc.html",
+    "R5bLenWarning.dc.html",
+    "R5bLenInfo.dc.html",
+    "R5bCompare.dc.html",
+    "R5bOutcomes.dc.html",
+    "R5bMixed.dc.html",
+    "R5bGrid.dc.html",
+    "R5bGridHalf.dc.html",
+    "R5bIcons.dc.html",
+    "R5bMoments.dc.html"
   ],
   "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}],
   "title": "OpenShrimp UI Atlases"

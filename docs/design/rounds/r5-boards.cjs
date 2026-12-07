@@ -318,6 +318,7 @@ const ORDER = ['s1', 's2', 's3', 's4', 's5a', 's5b', 's5c', 's5d'];
 const NUM = { s1: '1', s2: '2', s3: '3', s4: '4', s5a: '5', s5b: '5', s5c: '5', s5d: '5' };
 const HEIGHT = { R5Today: 1900, R5Name: 2050, R5Rail: 2080, R5Headline: 2080, R5Crew: 2120, s1: 1420, s2: 1420, s3: 1420, s4: 1420, s5: 3700 };
 
+if (require.main === module) {
 const written = [];
 const write = (file, html) => { fs.writeFileSync(path.join(OUT, `${file}.dc.html`), html); written.push(file); };
 
@@ -337,3 +338,6 @@ SCREENS.forEach(([k, name, what, look], i) => {
   write('R5Screen5', board('Round 5 screen 5', 720, HEIGHT.s5, 'ROUND 5 · HIERARCHY · SCREEN 5 OF 5', 'Outcomes and marks', 'Done, failed, and what a warning and an info would look like. Look for: can you tell the four apart without reading?', blocks.join('\n')));
 }
 console.log(written.length, 'boards written:', written.join(' '));
+}
+
+module.exports = { W, K, O, DIM, GREY, CALM2, DIMW, S, shrimp, icon, mark, disc, dev, full, stack, T, edge, CSS, board, cell, today };

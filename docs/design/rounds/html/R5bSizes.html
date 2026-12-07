@@ -1,0 +1,366 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:22px;width:240px}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background:#000;color:#F4EFE8;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'Space Grotesk',sans-serif}
+.full{position:absolute;inset:0;box-sizing:border-box;padding:0 30px;display:flex;flex-direction:column;justify-content:center}
+.stack{position:absolute;inset:0;display:flex;flex-direction:column;gap:2px;background:#000}
+.pane{box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;padding:0 30px;flex:none}
+.r{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 30px;flex:none}
+.k{font-size:15px;font-weight:600;line-height:1.25}
+.v{font-weight:700;letter-spacing:-0.03em}
+.lab{font-size:12px;line-height:15px;font-weight:700;letter-spacing:0.08em}
+.det{font-size:16px;line-height:22px;font-weight:500}
+.m{display:flex;align-items:center;gap:7px}
+.r .k,.r .v{white-space:nowrap}
+.el{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.btns{display:flex;gap:10px}
+.btn{flex:1;height:46px;box-sizing:border-box;border-radius:23px;border:2px solid;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:17px}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{font-weight:400;color:#5a5a5a}
+.tag{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A}
+.grid{display:grid;grid-template-columns:240px 240px;gap:52px 88px;padding:0 20px}
+.q{font:400 14px/20px Inter,sans-serif;color:#3a3a3a;margin:0}
+.q b{color:#111;font-weight:600}
+.nm{font-size:15px;line-height:19px;font-weight:600;white-space:nowrap;min-width:0}
+.tm{font-size:14px;line-height:18px;font-weight:500;white-space:nowrap;flex:none}
+.btn{white-space:nowrap}
+.sp{box-shadow:0 0 0 1px #0a0a0b;font-family:'Space Grotesk',sans-serif}
+.note{font:400 12px/16px Inter,sans-serif;color:#5a5a5a;width:240px;margin-top:7px;min-height:32px}
+.note b{font-weight:600;color:#161616}
+.rowlab{font:700 11px/15px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A;width:64px;flex:none;padding-top:4px}
+.rowlab span{display:block;font-weight:500;color:#5a5a5a;letter-spacing:0}
+.mx{display:flex;flex-direction:column;gap:16px}
+.mxr{display:flex;gap:32px;align-items:flex-start}
+.colh{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#161616;width:240px}
+.colh span{display:block;font-weight:400;letter-spacing:0;color:#5a5a5a}
+.h2{font:600 20px/26px 'Space Grotesk',sans-serif;color:#111;margin:0}
+.rules{display:flex;flex-direction:column;gap:8px}
+.wide{display:grid;gap:44px 40px}
+table.t{border-collapse:collapse;font:400 13px/18px Inter,sans-serif;color:#3a3a3a}
+table.t th{font-weight:600;color:#111;text-align:left;padding:6px 14px 6px 0;border-bottom:1px solid #bdbdbd}
+table.t td{padding:6px 14px 6px 0;border-bottom:1px solid #d4d4d2;vertical-align:middle}
+.yes{font-weight:700;color:#111}.no{color:#a0a0a0}
+.tile{display:flex;align-items:center;justify-content:center;flex:none;position:relative}
+.gn{font-weight:700;letter-spacing:-0.02em;white-space:nowrap}
+.gt{font-weight:500;white-space:nowrap}
+</style>
+</head><body>
+
+<div style="width: 1016px; height: 2194px; box-sizing: border-box; padding: 56px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 40px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ROUND 5 · REFINED · THE SINGLE-AGENT WIDGET</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">Every size, every status</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">One layout: a byline the OS draws (kind icon with a state badge, the project, since when) and a headline in plain words. The icon is 22 units from the full screen down to the strip. Under each pane: what gave way.</p>
+</div>
+<div class="mx"><div class="mxr"><div class="rowlab"></div><div class="colh">WORKING<span></span></div><div class="colh">NEEDS YOU (A QUESTION)<span></span></div><div class="colh">DONE<span></span></div></div><div class="mxr"><div class="rowlab">FULL<span>240 high</span></div><div><div class="pane sp" style="background:#2A2826;color:#F4EFE8;height:240px;width:240px;border-radius:46px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm" style="flex:1">shrimp-firmware</div><div class="tm" style="color:#A39E98">2m</div></div><div style="height:10px"></div><div class="v" style="font-size:44px;line-height:46px;white-space:nowrap;">Fixing<br>the login<br>redirect</div></div><div class="note">headline 44 · detail dropped · time in minutes</div></div><div><div class="pane sp" style="background:#FF6A3D;color:#000;height:240px;width:240px;border-radius:46px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div><div class="tm" style="color:#000">1m</div></div><div style="height:8px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Delete the<br>dist folder?</div><div style="height:14px"></div><div class="btns" style="gap:10px"><div class="btn" style="height:46px;border-radius:23px;font-size:17px;gap:5px;border-color:#000">Keep</div><div class="btn" style="height:46px;border-radius:23px;font-size:17px;gap:5px;border-color:#000;background:#000;color:#FF6A3D">Delete</div></div></div><div class="note">question 28, buttons 46 · time in minutes</div></div><div><div class="pane sp" style="background:#F4EFE8;color:#000;height:240px;width:240px;border-radius:46px;position:relative"><div style="position:relative;width:56px;height:56px;flex:none"><svg viewBox="0 0 100 100" width="56" height="56" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-12.125px;bottom:-10.125px"><svg viewBox="-6 -6 60 60" width="31.25" height="31.25" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#F4EFE8"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M14 25l7 7 13-15" fill="none" stroke="#F4EFE8" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:8px"><div class="nm">shrimp-firmware</div><div class="tm" style="color:#5A5652">now</div></div><div style="height:3px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Login redirect<br>fixed</div><div class="det" style="color:#5A5652;margin-top:3px">4 files · tests pass</div></div><div class="note">icon 56, headline 28</div></div></div><div class="mxr"><div class="rowlab">HALF<span>119 high</span></div><div><div class="pane sp" style="background:#2A2826;color:#F4EFE8;height:119px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm" style="flex:1">shrimp-firmware</div><div class="tm" style="color:#A39E98">2m</div></div><div style="height:5px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Fixing the<br>login redirect</div></div><div class="note">headline 28 · time in minutes</div></div><div><div class="pane sp" style="background:#FF6A3D;color:#000;height:119px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:12px;height:36px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Delete the dist<br>folder?</div></div><div style="height:7px"></div><div class="btns" style="gap:10px"><div class="btn" style="height:40px;border-radius:20px;font-size:17px;gap:5px;border-color:#000">Keep</div><div class="btn" style="height:40px;border-radius:20px;font-size:17px;gap:5px;border-color:#000;background:#000;color:#FF6A3D">Delete</div></div></div><div class="note">question 17 beside the icon, buttons 40 · name and time dropped</div></div><div><div class="pane sp" style="background:#F4EFE8;color:#000;height:119px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#F4EFE8"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M14 25l7 7 13-15" fill="none" stroke="#F4EFE8" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div></div><div style="height:5px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Login redirect<br>fixed</div></div><div class="note">headline 28 · time dropped</div></div></div><div class="mxr"><div class="rowlab">THIRD<span>79 high</span></div><div><div class="pane sp" style="background:#2A2826;color:#F4EFE8;height:78.67px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm" style="flex:1">shrimp-firmware</div><div class="tm" style="color:#A39E98">2m</div></div><div style="height:3px"></div><div class="v" style="font-size:22px;line-height:23px;white-space:nowrap;">Fixing the login…</div></div><div class="note">headline 22, cut · time in minutes</div></div><div><div class="pane sp" style="background:#FF6A3D;color:#000;height:78.67px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:12px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="v" style="font-size:15px;line-height:16px;white-space:nowrap;letter-spacing:-0.01em">Delete the dist fol…</div></div><div style="height:2px"></div><div class="btns" style="gap:8px"><div class="btn" style="height:34px;border-radius:17px;font-size:15px;gap:5px;border-color:#000">Keep</div><div class="btn" style="height:34px;border-radius:17px;font-size:15px;gap:5px;border-color:#000;background:#000;color:#FF6A3D">Delete</div></div></div><div class="note">question 15, cut on one line, buttons 34 · name and time dropped</div></div><div><div class="pane sp" style="background:#F4EFE8;color:#000;height:78.67px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#F4EFE8"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M14 25l7 7 13-15" fill="none" stroke="#F4EFE8" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div></div><div style="height:3px"></div><div class="v" style="font-size:22px;line-height:23px;white-space:nowrap;">Login redirect fi…</div></div><div class="note">headline 22, cut · time dropped</div></div></div><div class="mxr"><div class="rowlab">QUARTER<span>59 high</span></div><div><div class="pane sp" style="background:#2A2826;color:#F4EFE8;height:58.5px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm" style="flex:1">shrimp-firmware</div><div class="tm" style="color:#A39E98">2m</div></div><div style="height:1px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Fixing the login redir…</div></div><div class="note">headline 17, cut · time in minutes</div></div><div><div class="pane sp" style="background:#FF6A3D;color:#000;height:58.5px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div><div class="tm" style="color:#000">1m</div></div><div style="height:1px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Delete the dist folder?</div></div><div class="note">headline 17 · time in minutes</div></div><div><div class="pane sp" style="background:#F4EFE8;color:#000;height:58.5px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#F4EFE8"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M14 25l7 7 13-15" fill="none" stroke="#F4EFE8" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div></div><div style="height:1px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Login redirect fixed</div></div><div class="note">headline 17 · time dropped</div></div></div><div class="mxr"><div class="rowlab">STRIP<span>34 high</span></div><div><div class="r sp" style="background:#2A2826;color:#F4EFE8;height:34px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm">shrimp-firmware</div></div></div><div class="note">headline dropped</div></div><div><div class="r sp" style="background:#FF6A3D;color:#000;height:34px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm">shrimp-firmware</div></div><div class="tm" style="color:#000">1m</div></div><div class="note">headline → badge, time</div></div><div><div class="r sp" style="background:#F4EFE8;color:#000;height:34px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#F4EFE8"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M14 25l7 7 13-15" fill="none" stroke="#F4EFE8" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div class="nm">shrimp-firmware</div></div></div><div class="note">headline → badge</div></div></div></div>
+<div style="height:8px"></div>
+<div class="mx"><div class="mxr"><div class="rowlab"></div><div class="colh">FAILED<span></span></div><div class="colh">WARNING<span></span></div><div class="colh">INFO<span></span></div></div><div class="mxr"><div class="rowlab">FULL<span>240 high</span></div><div><div class="pane sp" style="background:#000;color:#F4EFE8;height:240px;width:240px;border-radius:46px;position:relative"><div style="position:relative;width:56px;height:56px;flex:none"><svg viewBox="0 0 100 100" width="56" height="56" fill="none" stroke="#8A8580" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#8A8580" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/></svg><div style="position:absolute;right:-12.125px;bottom:-10.125px"><svg viewBox="-6 -6 60 60" width="31.25" height="31.25" style="flex:none;display:block" role="img" aria-label="cross"><circle cx="24" cy="24" r="30" fill="#000"/><circle cx="24" cy="24" r="24" fill="#FF6A3D"/><path d="M16 16l16 16M32 16l-16 16" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:8px"><div class="nm">shrimp-firmware</div><div class="tm" style="color:#8A8580">now</div></div><div style="height:3px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Build broke in<br>the auth<br>module</div></div><div class="note">icon 56, headline 28 · detail dropped</div></div><div><div class="pane sp" style="background:#F4EFE8;color:#000;height:240px;width:240px;border-radius:46px;position:relative"><div style="position:relative;width:56px;height:56px;flex:none"><svg viewBox="0 0 100 100" width="56" height="56" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-12.125px;bottom:-10.125px"><svg viewBox="-6 -6 60 60" width="31.25" height="31.25" style="flex:none;display:block" role="img" aria-label="warn"><path d="M24 5L45 42H3Z" fill="#F4EFE8" stroke="#F4EFE8" stroke-width="19" stroke-linejoin="round"/><path d="M24 5L45 42H3Z" fill="#000" stroke="#000" stroke-width="8" stroke-linejoin="round"/><path d="M24 15v13M24 36.5v.01" fill="none" stroke="#F4EFE8" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:8px"><div class="nm">shrimp-firmware</div><div class="tm" style="color:#5A5652">3m</div></div><div style="height:3px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Rate limit hit,<br>retrying</div><div class="det" style="color:#5A5652;margin-top:3px">Retries in 5 min</div></div><div class="note">icon 56, headline 28</div></div><div><div class="pane sp" style="background:#F4EFE8;color:#000;height:240px;width:240px;border-radius:46px;position:relative"><div style="position:relative;width:56px;height:56px;flex:none"><svg viewBox="0 0 100 100" width="56" height="56" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-12.125px;bottom:-10.125px"><svg viewBox="-6 -6 60 60" width="31.25" height="31.25" style="flex:none;display:block" role="img" aria-label="info"><circle cx="24" cy="24" r="30" fill="#F4EFE8"/><circle cx="24" cy="24" r="21" fill="#F4EFE8" stroke="#000" stroke-width="6"/><path d="M24 22.5v11M24 14.5v.01" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:8px"><div class="nm">shrimp-firmware</div><div class="tm" style="color:#5A5652">8m</div></div><div style="height:3px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Review<br>comments<br>arrived</div></div><div class="note">icon 56, headline 28 · detail dropped</div></div></div><div class="mxr"><div class="rowlab">HALF<span>119 high</span></div><div><div class="pane sp" style="background:#000;color:#F4EFE8;height:119px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#8A8580" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#8A8580" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="cross"><circle cx="24" cy="24" r="30" fill="#000"/><circle cx="24" cy="24" r="24" fill="#FF6A3D"/><path d="M16 16l16 16M32 16l-16 16" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div></div><div style="height:5px"></div><div class="v" style="font-size:22px;line-height:23px;white-space:nowrap;">Build broke in the<br>auth module</div></div><div class="note">headline 22 · time dropped</div></div><div><div class="pane sp" style="background:#F4EFE8;color:#000;height:119px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="warn"><path d="M24 5L45 42H3Z" fill="#F4EFE8" stroke="#F4EFE8" stroke-width="19" stroke-linejoin="round"/><path d="M24 5L45 42H3Z" fill="#000" stroke="#000" stroke-width="8" stroke-linejoin="round"/><path d="M24 15v13M24 36.5v.01" fill="none" stroke="#F4EFE8" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div><div class="tm" style="color:#5A5652">3m</div></div><div style="height:5px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Rate limit hit,<br>retrying</div></div><div class="note">headline 28</div></div><div><div class="pane sp" style="background:#F4EFE8;color:#000;height:119px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="info"><circle cx="24" cy="24" r="30" fill="#F4EFE8"/><circle cx="24" cy="24" r="21" fill="#F4EFE8" stroke="#000" stroke-width="6"/><path d="M24 22.5v11M24 14.5v.01" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div><div class="tm" style="color:#5A5652">8m</div></div><div style="height:5px"></div><div class="v" style="font-size:22px;line-height:23px;white-space:nowrap;">Review<br>comments arriv…</div></div><div class="note">headline 22, cut</div></div></div><div class="mxr"><div class="rowlab">THIRD<span>79 high</span></div><div><div class="pane sp" style="background:#000;color:#F4EFE8;height:78.67px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#8A8580" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#8A8580" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="cross"><circle cx="24" cy="24" r="30" fill="#000"/><circle cx="24" cy="24" r="24" fill="#FF6A3D"/><path d="M16 16l16 16M32 16l-16 16" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div></div><div style="height:3px"></div><div class="v" style="font-size:22px;line-height:23px;white-space:nowrap;">Build broke in t…</div></div><div class="note">headline 22, cut · time dropped</div></div><div><div class="pane sp" style="background:#F4EFE8;color:#000;height:78.67px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="warn"><path d="M24 5L45 42H3Z" fill="#F4EFE8" stroke="#F4EFE8" stroke-width="19" stroke-linejoin="round"/><path d="M24 5L45 42H3Z" fill="#000" stroke="#000" stroke-width="8" stroke-linejoin="round"/><path d="M24 15v13M24 36.5v.01" fill="none" stroke="#F4EFE8" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div><div class="tm" style="color:#5A5652">3m</div></div><div style="height:3px"></div><div class="v" style="font-size:22px;line-height:23px;white-space:nowrap;">Rate limit hit, re…</div></div><div class="note">headline 22, cut</div></div><div><div class="pane sp" style="background:#F4EFE8;color:#000;height:78.67px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="info"><circle cx="24" cy="24" r="30" fill="#F4EFE8"/><circle cx="24" cy="24" r="21" fill="#F4EFE8" stroke="#000" stroke-width="6"/><path d="M24 22.5v11M24 14.5v.01" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div><div class="tm" style="color:#5A5652">8m</div></div><div style="height:3px"></div><div class="v" style="font-size:22px;line-height:23px;white-space:nowrap;">Review commen…</div></div><div class="note">headline 22, cut</div></div></div><div class="mxr"><div class="rowlab">QUARTER<span>59 high</span></div><div><div class="pane sp" style="background:#000;color:#F4EFE8;height:58.5px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#8A8580" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#8A8580" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="cross"><circle cx="24" cy="24" r="30" fill="#000"/><circle cx="24" cy="24" r="24" fill="#FF6A3D"/><path d="M16 16l16 16M32 16l-16 16" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div></div><div style="height:1px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Build broke in the aut…</div></div><div class="note">headline 17, cut · time dropped</div></div><div><div class="pane sp" style="background:#F4EFE8;color:#000;height:58.5px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="warn"><path d="M24 5L45 42H3Z" fill="#F4EFE8" stroke="#F4EFE8" stroke-width="19" stroke-linejoin="round"/><path d="M24 5L45 42H3Z" fill="#000" stroke="#000" stroke-width="8" stroke-linejoin="round"/><path d="M24 15v13M24 36.5v.01" fill="none" stroke="#F4EFE8" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div><div class="tm" style="color:#5A5652">3m</div></div><div style="height:1px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Rate limit hit, retrying</div></div><div class="note">headline 17</div></div><div><div class="pane sp" style="background:#F4EFE8;color:#000;height:58.5px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="info"><circle cx="24" cy="24" r="30" fill="#F4EFE8"/><circle cx="24" cy="24" r="21" fill="#F4EFE8" stroke="#000" stroke-width="6"/><path d="M24 22.5v11M24 14.5v.01" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div><div class="tm" style="color:#5A5652">8m</div></div><div style="height:1px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Review comments arr…</div></div><div class="note">headline 17, cut</div></div></div><div class="mxr"><div class="rowlab">STRIP<span>34 high</span></div><div><div class="r sp" style="background:#000;color:#F4EFE8;height:34px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#8A8580" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#8A8580" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="cross"><circle cx="24" cy="24" r="30" fill="#000"/><circle cx="24" cy="24" r="24" fill="#FF6A3D"/><path d="M16 16l16 16M32 16l-16 16" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm">shrimp-firmware</div></div></div><div class="note">headline → badge</div></div><div><div class="r sp" style="background:#F4EFE8;color:#000;height:34px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="warn"><path d="M24 5L45 42H3Z" fill="#F4EFE8" stroke="#F4EFE8" stroke-width="19" stroke-linejoin="round"/><path d="M24 5L45 42H3Z" fill="#000" stroke="#000" stroke-width="8" stroke-linejoin="round"/><path d="M24 15v13M24 36.5v.01" fill="none" stroke="#F4EFE8" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm">shrimp-firmware</div></div></div><div class="note">headline → badge</div></div><div><div class="r sp" style="background:#F4EFE8;color:#000;height:34px;width:240px;border-radius:12px;position:relative"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="info"><circle cx="24" cy="24" r="30" fill="#F4EFE8"/><circle cx="24" cy="24" r="21" fill="#F4EFE8" stroke="#000" stroke-width="6"/><path d="M24 22.5v11M24 14.5v.01" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm">shrimp-firmware</div></div></div><div class="note">headline → badge</div></div></div></div>
+<div class="rules">
+<p class="q"><b>Drop order, the same at every size:</b> the detail (full only) › the seconds of the time › the time › the headline steps down its sizes › the headline is cut at the end of its last line › the name is cut. In a strip the headline goes before the name is touched: it stays while ten of its characters fit, then the time takes its place, and the badge alone says the state.</p>
+<p class="q"><b>An outcome or a notice at full screen</b> takes B's form: the same icon at 56 with a 25 badge above the name and the time. It is the one place where the icon is not 22.</p>
+<p class="q"><b>An ask</b> keeps its two buttons down to a third: in a half the question moves beside the icon (two lines at 17 or 15) and name and time give way; in a third it is one line. Below a third there are no buttons, so the OS never leaves an unanswered ask there on its own.</p>
+</div>
+</div>
+</body></html>

@@ -21,16 +21,27 @@
     "R4Motion.dc.html": {"h": 780, "title": "Steps to success", "w": 640, "x": 0, "y": 0, "page": "r4"},
     "R4Outcome.dc.html": {"h": 1240, "title": "Success and error", "w": 992, "x": 720, "y": 0, "page": "r4"},
     "R4Handoff.dc.html": {"h": 1240, "title": "Hand off to the phone", "w": 992, "x": 1792, "y": 0, "page": "r4"},
-    "R4Elements.dc.html": {"h": 640, "title": "Catalog additions", "w": 992, "x": 2864, "y": 0, "page": "r4"}
+    "R4Elements.dc.html": {"h": 640, "title": "Catalog additions", "w": 992, "x": 2864, "y": 0, "page": "r4"},
+    "R5Today.dc.html": {"h": 1900, "title": "0 Today", "w": 720, "x": 0, "y": 0, "page": "r5"},
+    "R5Name.dc.html": {"h": 2050, "title": "A Name first", "w": 720, "x": 800, "y": 0, "page": "r5"},
+    "R5Rail.dc.html": {"h": 2080, "title": "B Icon rail", "w": 720, "x": 1600, "y": 0, "page": "r5"},
+    "R5Headline.dc.html": {"h": 2080, "title": "C Headline", "w": 720, "x": 2400, "y": 0, "page": "r5"},
+    "R5Crew.dc.html": {"h": 2120, "title": "D Crew", "w": 720, "x": 3200, "y": 0, "page": "r5"},
+    "R5Screen1.dc.html": {"h": 1420, "title": "Screen 1: one agent", "w": 720, "x": 0, "y": 2300, "page": "r5"},
+    "R5Screen2.dc.html": {"h": 1420, "title": "Screen 2: two agents", "w": 720, "x": 800, "y": 2300, "page": "r5"},
+    "R5Screen3.dc.html": {"h": 1420, "title": "Screen 3: three panes", "w": 720, "x": 1600, "y": 2300, "page": "r5"},
+    "R5Screen4.dc.html": {"h": 1420, "title": "Screen 4: six widgets", "w": 720, "x": 2400, "y": 2300, "page": "r5"},
+    "R5Screen5.dc.html": {"h": 3700, "title": "Screen 5: outcomes and marks", "w": 720, "x": 3200, "y": 2300, "page": "r5"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
-  "launch": {"view": "canvas", "page": "r4"},
+  "launch": {"view": "canvas", "page": "r5"},
   "notes": {
     "title": {"kind": "title1", "maxW": 4208, "text": "OpenShrimp: eight directions for a tiny square screen", "w": 240, "x": 0, "y": -300},
     "title2": {"kind": "title1", "maxW": 3856, "text": "Round 2: Ember base, split for focus, shrimp in the kit", "x": 0, "y": -300, "page": "r2"},
     "title3": {"kind": "title1", "maxW": 4204, "text": "Round 3: stacks by the system, widgets that collapse", "x": 0, "y": -300, "page": "r3"},
-    "title4": {"kind": "title1", "maxW": 3856, "text": "Round 4: good endings, bad endings and the phone", "x": 0, "y": -300, "page": "r4"}
+    "title4": {"kind": "title1", "maxW": 3856, "text": "Round 4: good endings, bad endings and the phone", "x": 0, "y": -300, "page": "r4"},
+    "title5": {"kind": "title1", "maxW": 3920, "text": "Round 5: what deserves the space (four directions and today)", "x": 0, "y": -300, "page": "r5"}
   },
   "order": [
     "Main.dc.html",
@@ -52,8 +63,18 @@
     "R4Motion.dc.html",
     "R4Outcome.dc.html",
     "R4Handoff.dc.html",
-    "R4Elements.dc.html"
+    "R4Elements.dc.html",
+    "R5Today.dc.html",
+    "R5Name.dc.html",
+    "R5Rail.dc.html",
+    "R5Headline.dc.html",
+    "R5Crew.dc.html",
+    "R5Screen1.dc.html",
+    "R5Screen2.dc.html",
+    "R5Screen3.dc.html",
+    "R5Screen4.dc.html",
+    "R5Screen5.dc.html"
   ],
-  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}],
+  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}],
   "title": "OpenShrimp UI Atlases"
 }

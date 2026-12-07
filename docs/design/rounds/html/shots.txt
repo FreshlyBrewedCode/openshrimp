@@ -27,5 +27,15 @@ R4Motion-frame2 640 780
 R4Motion-frame3 640 780
 R4Motion-frame4 640 780
 R4Outcome 992 1240
+R5Crew 720 2120
+R5Headline 720 2080
+R5Name 720 2050
+R5Rail 720 2080
+R5Screen1 720 1420
+R5Screen2 720 1420
+R5Screen3 720 1420
+R5Screen4 720 1420
+R5Screen5 720 3700
+R5Today 720 1900
 Signal 992 1240
 Terminal 992 1240

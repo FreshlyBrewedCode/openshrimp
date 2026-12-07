@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect, probeHub } from "./connect.ts";
+import { connect, parseRole, probeHub } from "./connect.ts";
 import { serve } from "./server.ts";
 import { TokenStore } from "./tokens.ts";
 
@@ -84,7 +84,7 @@ describe("connect claude-code", () => {
     const config = tempDir("config");
     const { bin, calls } = stubClaude();
     const r = run(
-      ["connect", "claude-code", "--config-dir", config, "--port", "7975"],
+      ["connect", "claude-code", "--role", "assistant", "--config-dir", config, "--port", "7975"],
       {},
       withStub(bin),
     );
@@ -124,10 +124,65 @@ describe("connect claude-code", () => {
     expect(r.out).toContain("openshrimp disconnect claude-code");
   });
 
+  test("the assistant's token has the compose grant", () => {
+    const config = tempDir("config");
+    const { bin } = stubClaude();
+    const r = run(
+      ["connect", "claude-code", "--role", "assistant", "--config-dir", config],
+      {},
+      withStub(bin),
+    );
+    expect(r.out).toContain("as the shrimp assistant");
+    expect(new TokenStore(config).list()[0]).toMatchObject({
+      name: "claude-code",
+      grants: ["compose"],
+    });
+  });
+
+  test("watched: hooks only, no MCP server (an earlier one is removed), no grants", () => {
+    const config = tempDir("config");
+    const { bin, calls } = stubClaude();
+    const r = run(
+      ["connect", "claude-code", "--role", "watched", "--config-dir", config],
+      {},
+      withStub(bin),
+    );
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("as a watched agent");
+    expect(r.out).toContain('MCP server "openshrimp" removed');
+    expect(calls().map((a) => a.slice(0, 3).join(" "))).toEqual([
+      "mcp remove openshrimp",
+      "plugin marketplace add",
+      "plugin install openshrimp@openshrimp",
+    ]);
+    expect(new TokenStore(config).list()[0]).toMatchObject({ name: "claude-code", grants: [] });
+    expect(existsSync(join(config, "claude-code.env"))).toBe(true);
+  });
+
+  test("without --role and without a terminal it asks for the flag and changes nothing", () => {
+    const config = tempDir("config");
+    const { bin, calls } = stubClaude();
+    const r = run(["connect", "claude-code", "--config-dir", config], {}, withStub(bin));
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("--role assistant");
+    expect(calls()).toEqual([]);
+    expect(existsSync(join(config, "tokens.json"))).toBe(false);
+    expect(run(["connect", "claude-code", "--role", "boss", "--config-dir", config]).code).toBe(1);
+  });
+
+  test("the role answer: a name or its first letter", () => {
+    expect(parseRole("assistant")).toBe("assistant");
+    expect(parseRole(" W ")).toBe("watched");
+    expect(parseRole("a")).toBe("assistant");
+    expect(parseRole("")).toBeNull();
+    expect(parseRole(null)).toBeNull();
+    expect(parseRole("admin")).toBeNull();
+  });
+
   test("running it again replaces the token (one token, the new one works)", () => {
     const config = tempDir("config");
     const { bin } = stubClaude();
-    const args = ["connect", "claude-code", "--config-dir", config];
+    const args = ["connect", "claude-code", "--role", "assistant", "--config-dir", config];
     run(args, {}, withStub(bin));
     const first = /^token=(.+)$/m.exec(readFileSync(join(config, "claude-code.env"), "utf8"))![1]!;
     expect(run(args, {}, withStub(bin)).code).toBe(0);
@@ -142,16 +197,28 @@ describe("connect claude-code", () => {
   test("--no-mcp and --no-plugin skip their part", () => {
     const config = tempDir("config");
     const { bin, calls } = stubClaude();
-    run(["connect", "claude-code", "--config-dir", config, "--no-mcp"], {}, withStub(bin));
+    run(
+      ["connect", "claude-code", "--role", "assistant", "--config-dir", config, "--no-mcp"],
+      {},
+      withStub(bin),
+    );
     expect(calls().map((a) => a[0] + " " + a[1])).toEqual(["plugin marketplace", "plugin install"]);
     const again = stubClaude();
-    run(["connect", "claude-code", "--config-dir", config, "--no-plugin"], {}, withStub(again.bin));
+    run(
+      ["connect", "claude-code", "--role", "assistant", "--config-dir", config, "--no-plugin"],
+      {},
+      withStub(again.bin),
+    );
     expect(again.calls().map((a) => a[0] + " " + a[1])).toEqual(["mcp remove", "mcp add-json"]);
   });
 
   test("without claude on PATH: the client file is there, the manual steps are printed, exit 1", () => {
     const config = tempDir("config");
-    const r = run(["connect", "claude-code", "--config-dir", config], {}, noClaudePath());
+    const r = run(
+      ["connect", "claude-code", "--role", "assistant", "--config-dir", config],
+      {},
+      noClaudePath(),
+    );
     expect(r.code).toBe(1);
     expect(existsSync(join(config, "claude-code.env"))).toBe(true);
     expect(r.out).toContain("not on PATH");
@@ -164,7 +231,7 @@ describe("connect claude-code", () => {
     const config = tempDir("config");
     const { bin } = stubClaude();
     const r = run(
-      ["connect", "claude-code", "--config-dir", config],
+      ["connect", "claude-code", "--role", "assistant", "--config-dir", config],
       { STUB_FAIL: "plugin install", STUB_FAIL_MSG: "plugin exploded" },
       withStub(bin),
     );
@@ -176,10 +243,14 @@ describe("connect claude-code", () => {
   test("a custom config dir is called out (the hooks look in the default one)", () => {
     const config = tempDir("config");
     const { bin } = stubClaude();
-    const r = run(["connect", "claude-code", "--config-dir", config], {}, withStub(bin));
+    const r = run(
+      ["connect", "claude-code", "--role", "assistant", "--config-dir", config],
+      {},
+      withStub(bin),
+    );
     expect(r.out).toContain(`OPENSHRIMP_CONFIG_DIR=${config}`);
     const viaEnv = run(
-      ["connect", "claude-code"],
+      ["connect", "claude-code", "--role", "assistant"],
       { OPENSHRIMP_CONFIG_DIR: config },
       withStub(bin),
     );
@@ -193,8 +264,11 @@ describe("connect claude-code", () => {
     try {
       const port = String(serving.port);
       expect(
-        run(["connect", "claude-code", "--config-dir", config, "--port", port], {}, withStub(bin))
-          .code,
+        run(
+          ["connect", "claude-code", "--role", "assistant", "--config-dir", config, "--port", port],
+          {},
+          withStub(bin),
+        ).code,
       ).toBe(0);
       const p = Bun.spawn(["sh", join(repoRoot, "integrations/claude-code/hooks/report.sh")], {
         stdin: new Blob([
@@ -248,6 +322,7 @@ describe("connect checks whether the hub runs", () => {
     connect({
       configDir: config,
       customConfigDir: true,
+      role: "assistant",
       port: 7975,
       tokens: new TokenStore(config),
       claude: { run: () => ({ code: 0, out: "" }) },
@@ -272,7 +347,11 @@ describe("disconnect claude-code", () => {
   test("revokes the token, removes the file, the MCP entry and the plugin", () => {
     const config = tempDir("config");
     const { bin, calls } = stubClaude();
-    run(["connect", "claude-code", "--config-dir", config], {}, withStub(bin));
+    run(
+      ["connect", "claude-code", "--role", "assistant", "--config-dir", config],
+      {},
+      withStub(bin),
+    );
     const before = calls().length;
     const r = run(["disconnect", "claude-code", "--config-dir", config], {}, withStub(bin));
     expect(r.err).toBe("");
@@ -302,7 +381,11 @@ describe("disconnect claude-code", () => {
   test("without claude on PATH it still revokes and tells what to remove by hand", () => {
     const config = tempDir("config");
     const { bin } = stubClaude();
-    run(["connect", "claude-code", "--config-dir", config], {}, withStub(bin));
+    run(
+      ["connect", "claude-code", "--role", "assistant", "--config-dir", config],
+      {},
+      withStub(bin),
+    );
     const r = run(["disconnect", "claude-code", "--config-dir", config], {}, noClaudePath());
     expect(r.code).toBe(1);
     expect(existsSync(join(config, "claude-code.env"))).toBe(false);

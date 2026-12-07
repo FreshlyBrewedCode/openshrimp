@@ -29,15 +29,29 @@ It prints its URLs and logs what connects (devices, refused requests, MCP calls)
 it. Ports: see `LOCAL.md` in the main checkout for the ones free on this machine. In tests use
 `--port 0` (any free port) and a temp `--config-dir`.
 
-## Tokens
+## Tokens and roles
 
-MCP and the HTTP API need a bearer token; each client gets its own:
+MCP and the HTTP API need a bearer token; each client gets its own. A token carries **grants**
+([ADR 0006](../adr/0006-assistant-and-agent-roles.md)); two **roles** name the usual sets:
+
+| Role        | Grants    | May                                                                                          |
+| ----------- | --------- | -------------------------------------------------------------------------------------------- |
+| `assistant` | `compose` | compose the screen: the MCP tools `show`, `update`, `ask`, `dismiss`, `list`; the agents API |
+| `watched`   | none      | the agents API (report its own status); over MCP it sees no tools at all                     |
 
 ```sh
-nix develop -c bun run hub token create --name claude-code   # printed once, with the claude mcp add line
-nix develop -c bun run hub token list
-nix develop -c bun run hub token revoke claude-code          # by name or id; a running hub sees it at once
+nix develop -c bun run hub token create --name my-assistant --role assistant   # printed once, with the claude mcp add line
+nix develop -c bun run hub token create --name hooks                           # watched (the default)
+nix develop -c bun run hub token list            # id, name, role (grants), created
+nix develop -c bun run hub token revoke hooks    # by name or id; a running hub sees it at once
 ```
+
+`token create` is watched unless `--role assistant` is given (safe by default), and says how to
+make an assistant token. **Migration:** a token written before grants existed (no `grants` in
+`tokens.json`) is watched: it keeps the agents API and loses the MCP tools. Re-run
+`connect claude-code --role assistant` (or create a new token with `--role assistant`) to compose
+again. Grants are in the file next to each hash (`"grants": ["compose"]`); unknown grants are
+ignored.
 
 Tokens live in `~/.config/openshrimp/tokens.json` (`$XDG_CONFIG_HOME/openshrimp`, or
 `--config-dir` / `OPENSHRIMP_CONFIG_DIR`), mode 0600, **hashed** (SHA-256): the plain token is
@@ -50,15 +64,18 @@ a token into the repo, an issue or a PR.
 nix develop -c bun run hub connect claude-code      # undo: … disconnect claude-code
 ```
 
-One command: a token, the MCP server, the status plugin. Everything about it, including what is
-reported and what is not: [claude-code.md](claude-code.md). The tools show up as
-`mcp__openshrimp__show` and friends. By hand, for any other MCP client, create a token and add the
-server with `--header "Authorization: Bearer <token>"`.
+One command: the role (asked, or `--role assistant|watched`), a token, the status plugin, and for
+the assistant the MCP server. Everything about it, including what is reported and what is not:
+[claude-code.md](claude-code.md). The tools show up as `mcp__openshrimp__show` and friends. By
+hand, for any other MCP client, create a token with `--role assistant` and add the server with
+`--header "Authorization: Bearer <token>"`.
 
 ## MCP tools
 
 Streamable HTTP, stateless (each POST is one JSON-RPC message with one JSON answer; no session,
-no initialize needed).
+no initialize needed). Every tool needs the token's **compose** grant: a watched token gets an
+empty `tools/list` (and instructions saying it is watched), and a call is refused with an error
+that names the grant and how to get it (`refused mcp … no compose grant` in the log).
 
 | Tool      | Arguments                                                                                                               | Returns                                                                     |
 | --------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
@@ -66,6 +83,7 @@ no initialize needed).
 | `update`  | `id`, and a new `widget` and/or `state` values (top-level keys replace)                                                 | ok, or errors                                                               |
 | `ask`     | `question` (≤ 40), two `options` `{label ≤ 10, value}`, `primary?`, `label?`, `timeout_seconds?` (default 120, max 600) | the chosen value (also `structuredContent.answer`), or "no answer within …" |
 | `dismiss` | `id`                                                                                                                    | ok, or "not on the screen"                                                  |
+| `list`    | `id?`                                                                                                                   | the screen as compact JSON (below); with `id`, that widget's spec and state |
 
 `show`'s description carries the whole design prompt (`packages/schema/generated/prompt.md`), so
 a model stays inside the design language. An `ask` shows an orange needs-you widget (question,
@@ -75,10 +93,69 @@ confirmed). On timeout it is removed too. An `update` with a different `widget` 
 notice starts its five minutes before going quiet again; `state`-only updates are not. Clients with a 60 s request timeout (the MCP SDK's default) should
 pass `timeout_seconds` below that.
 
+### Owners
+
+Every widget records who made it, as a plain string (hub state, never sent to devices):
+
+| Owner          | Who                                                             |
+| -------------- | --------------------------------------------------------------- |
+| `token:<name>` | an MCP client, by its token's name (`token:claude-code`)        |
+| `agents`       | the agents API: every agent widget, whichever token reported it |
+| `app:<id>`     | an app on the hub (ADR 0007; comes with apps)                   |
+| `hub`          | the hub itself                                                  |
+
+`update` and `dismiss` (and a `show` over a live id, as the agents API does) work for the owner
+and for any token with the compose grant; anyone else gets an error naming the owner. Today every
+MCP caller has compose, so the rule bites for owners without it: the agents API cannot touch a
+widget it did not make, and later watched agents' notes and apps.
+
+### `list`
+
+What a model needs to find its widgets again and see the screen, small enough for its context
+(six agent widgets: under 3 KB):
+
+```json
+{
+  "scene": {
+    "layout": "stack",
+    "direction": "vertical",
+    "panes": [
+      { "widget": "w-1a2b3c4d", "size": "half", "surface": "black" },
+      { "widget": "agent-s1", "size": "half", "surface": "grey" }
+    ],
+    "waiting": []
+  },
+  "widgets": [
+    {
+      "id": "w-1a2b3c4d",
+      "owner": "token:claude-code",
+      "status": "calm",
+      "elements": [
+        { "key": "value", "type": "Value", "text": 42 },
+        { "key": "label", "type": "Label", "text": "CPU" }
+      ]
+    }
+  ]
+}
+```
+
+- `scene`: the layout, the panes with their size class (`full`, `half`, `third`, `quarter`,
+  `strip`) and surface (`open: true` on an accordion's open pane), a `peek` if one rises, and
+  `waiting`: live widgets not on screen now (no room, or behind a focus). Pixel lengths and the
+  overflow count are left out (`waiting` says it).
+- `widgets`: in stack order, with `owner`, `status` (`quiet: true` for a notice the OS has let go
+  calm, `surface` if the widget asks for one) and the elements as compiled for a device with
+  every element: `$state` resolved, keep-order; time values (`$elapsed`, …) stay directives.
+  What fits a pane is decided on the device (collapse), so this is the most a pane can show.
+- `list` with an `id`: `{id, owner, widget}`, the widget's whole spec with its state, ready to
+  change and pass to `update`.
+
+### By hand
+
 Call one by hand:
 
 ```sh
-TOKEN=osh_...   # from token create
+TOKEN=osh_...   # from token create --role assistant
 curl -s http://127.0.0.1:7970/mcp -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"show","arguments":{"widget":
@@ -160,6 +237,9 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   must come from a loopback origin (`Origin` header), which stops drive-by web pages. The one
   opt-in: `--allow-host <name>` adds exact names for a reverse proxy (see above).
 - MCP and the agents API need a bearer token; refusals are logged.
+- Composing the screen is a grant on the token (`compose`, the assistant role); a watched token
+  sees no MCP tools. Widgets have owners: `update` and `dismiss` work for the owner and for a
+  token with the compose grant (see [Owners](#owners)).
 - **The device socket has no authentication yet.** Any local process may connect as a device,
   see every widget and answer asks. Acceptable on a single-user machine for wave 1; pairing (QR
   plus short code, a key per device, docs/design "Pairing and handoff") comes before the hub

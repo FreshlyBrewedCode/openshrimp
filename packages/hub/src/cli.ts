@@ -3,19 +3,31 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { allowedHosts, configDir, DEFAULT_LAB_DIR, DEFAULT_PORT, resolvePort } from "./config.ts";
-import { connect, disconnect, findClaude, MARKETPLACE_REMOTE, probeHub } from "./connect.ts";
+import {
+  connect,
+  disconnect,
+  findClaude,
+  MARKETPLACE_REMOTE,
+  parseRole,
+  probeHub,
+  ROLE_QUESTION,
+} from "./connect.ts";
 import { serve } from "./server.ts";
-import { TokenStore } from "./tokens.ts";
+import { ROLE_GRANTS, roleOf, TokenStore, type Role } from "./tokens.ts";
 import pkg from "../package.json" with { type: "json" };
 
 const HELP = `Usage: openshrimp <command> [options]
 
 Commands:
   serve                          Run the hub on 127.0.0.1 (Ctrl+C to stop)
-  token create [--name <name>]   Create a bearer token for an MCP client or integration (shown once)
-  token list                     List tokens (never the secrets)
+  token create [--name <name>] [--role assistant|watched]
+                                 Create a bearer token (shown once). watched (the default): the
+                                 agents API only. assistant: also composes the screen over MCP
+  token list                     List tokens and their role (never the secrets)
   token revoke <id|name>         Revoke a token
-  connect claude-code            Set up Claude Code: token, client file, MCP server, plugin
+  connect claude-code [--role assistant|watched]
+                                 Set up Claude Code: token, client file, plugin, and for the
+                                 assistant the MCP server (asks for the role when not given)
   disconnect claude-code         Undo all of it
 
 Options:
@@ -23,6 +35,7 @@ Options:
   --allow-host <name> Also answer to this host name (repeatable, env OPENSHRIMP_ALLOW_HOSTS): for a
                       reverse proxy such as tailscale serve. Off by default; no auth on /device yet
   --config-dir <dir>  Where tokens live (default ~/.config/openshrimp, env OPENSHRIMP_CONFIG_DIR)
+  --role <role>       assistant (composes the screen) or watched (reports status only)
   --no-mcp            connect: skip the MCP server (status hooks only)
   --no-plugin         connect: skip the plugin (MCP server only)
   -h, --help          This help
@@ -36,6 +49,7 @@ async function main(argv: string[]): Promise<number> {
       port: { type: "string" },
       "config-dir": { type: "string" },
       name: { type: "string" },
+      role: { type: "string" },
       "no-mcp": { type: "boolean", default: false },
       "no-plugin": { type: "boolean", default: false },
       "allow-host": { type: "string", multiple: true },
@@ -49,24 +63,45 @@ async function main(argv: string[]): Promise<number> {
   }
   const tokens = new TokenStore(configDir(values["config-dir"]));
   const port = resolvePort(values.port);
+  const role = values.role === undefined ? undefined : parseRole(values.role);
+  if (role === null) {
+    console.error(`--role is assistant or watched, not "${values.role}"`);
+    return 1;
+  }
 
   if (command === "token") {
     if (action === "create" && !arg) {
-      const { token, record } = tokens.create(values.name);
+      const r: Role = role ?? "watched";
+      const { token, record } = tokens.create(values.name, { grants: ROLE_GRANTS[r] });
+      const url = `http://127.0.0.1:${port === 0 ? DEFAULT_PORT : port}`;
       console.log(
-        `Created token "${record.name}" (id ${record.id}). It is shown once:\n\n  ${token}\n`,
+        `Created token "${record.name}" (id ${record.id}), ${r === "assistant" ? "assistant: may compose the screen (grant: compose)" : "watched: reports status through the agents API, no MCP tools"}. It is shown once:\n\n  ${token}\n`,
       );
-      console.log("Connect Claude Code (user scope):");
-      console.log(
-        `  claude mcp add --transport http --scope user openshrimp http://127.0.0.1:${port === 0 ? DEFAULT_PORT : port}/mcp --header "Authorization: Bearer ${token}"`,
-      );
+      if (r === "assistant") {
+        console.log("Connect an MCP client, e.g. Claude Code (user scope):");
+        console.log(
+          `  claude mcp add --transport http --scope user openshrimp ${url}/mcp --header "Authorization: Bearer ${token}"`,
+        );
+      } else {
+        console.log(
+          `Report an agent: PUT ${url}/api/agents/<id> with "Authorization: Bearer <token>".`,
+        );
+        console.log(
+          "For an assistant token (composes the screen over MCP): openshrimp token create --role assistant --name <name>",
+        );
+      }
       return 0;
     }
     if (action === "list" && !arg) {
       const all = tokens.list();
       if (all.length === 0)
-        console.log("No tokens. Create one with: openshrimp token create --name <name>");
-      for (const t of all) console.log(`${t.id}  ${t.name}  created ${t.created}`);
+        console.log(
+          "No tokens. Create one with: openshrimp token create --name <name> [--role assistant]",
+        );
+      for (const t of all)
+        console.log(
+          `${t.id}  ${t.name}  ${roleOf(t.grants)} (grants: ${t.grants.join(", ") || "none"})  created ${t.created}`,
+        );
       return 0;
     }
     if (action === "revoke" && arg) {
@@ -77,7 +112,9 @@ async function main(argv: string[]): Promise<number> {
       console.log(`Revoked "${arg}".`);
       return 0;
     }
-    console.error("usage: openshrimp token create [--name <name>] | list | revoke <id|name>");
+    console.error(
+      "usage: openshrimp token create [--name <name>] [--role assistant|watched] | list | revoke <id|name>",
+    );
     return 1;
   }
 
@@ -87,9 +124,17 @@ async function main(argv: string[]): Promise<number> {
     const say = (line: string) => console.log(line);
     if (command === "disconnect") return disconnect({ configDir: dir, tokens, claude, say });
     if (port === 0) throw new Error("connect needs the hub's real port (not 0)");
+    const chosen = role ?? askRole();
+    if (!chosen) {
+      console.error(
+        "connect claude-code needs a role: --role assistant (composes the screen) or --role watched (status only)",
+      );
+      return 1;
+    }
     // From a checkout the plugin comes straight from it; otherwise from the public repository.
     const root = join(import.meta.dir, "../../..");
     return connect({
+      role: chosen,
       configDir: dir,
       customConfigDir: dir !== configDir(undefined, { ...process.env, OPENSHRIMP_CONFIG_DIR: "" }),
       port,
@@ -130,6 +175,19 @@ async function main(argv: string[]): Promise<number> {
 
   console.error(`unknown command: ${positionals.join(" ")}\n\n${HELP}`);
   return 1;
+}
+
+/** Ask for the role on a terminal; null when there is none (scripts pass `--role`) or no answer. */
+function askRole(): Role | null {
+  if (!process.stdin.isTTY) return null;
+  console.log(ROLE_QUESTION);
+  for (let i = 0; i < 3; i++) {
+    const answer = prompt("Role [assistant/watched]:");
+    if (answer === null) return null;
+    const r = parseRole(answer);
+    if (r) return r;
+  }
+  return null;
 }
 
 main(Bun.argv.slice(2)).then(

@@ -1,6 +1,6 @@
 import { SCHEMA_VERSION, type WidgetSpec } from "@openshrimp/schema";
 import { z } from "zod";
-import type { Clock, Hub, Result } from "./hub.ts";
+import type { Actor, Clock, Hub, Result } from "./hub.ts";
 
 /**
  * Agent status for harness integrations (the Claude Code plugin's hooks, others later). A hook
@@ -20,7 +20,14 @@ import type { Clock, Hub, Result } from "./hub.ts";
  * A session that dies without saying goodbye (a killed terminal, a crash: no SessionEnd) would
  * stay on the screen for ever, so an agent the hub has not heard from for {@link AGENT_TTL_MS}
  * is removed. Every report, even an unchanged one, counts as hearing from it.
+ *
+ * Agent widgets are owned by `agents` (see `Owner` in hub.ts), whichever token reported them:
+ * the agents API changes only its own widgets, and an assistant (compose grant) may dismiss them.
  */
+
+/** The owner of every agent widget. */
+export const AGENTS_OWNER = "agents";
+const AS_AGENTS: Actor = { owner: AGENTS_OWNER, compose: false };
 
 /** Silence after which an agent is dropped: long enough for any real tool call or a night. */
 export const AGENT_TTL_MS = 6 * 60 * 60 * 1000;
@@ -142,7 +149,7 @@ export class Agents {
     return `agent-${id}`;
   }
 
-  report(id: string, body: unknown, owner: string): Result<{ widget: string }> {
+  report(id: string, body: unknown): Result<{ widget: string }> {
     const idOk = AgentId.safeParse(id);
     if (!idOk.success) return { ok: false, error: idOk.error.issues[0]!.message };
     const parsed = AgentReport.safeParse(body);
@@ -171,7 +178,7 @@ export class Agents {
       this.expireLater(id);
       return { ok: true, widget };
     }
-    const shown = this.hub.show(spec, { id: widget, owner });
+    const shown = this.hub.show(spec, { id: widget, owner: AGENTS_OWNER });
     if (shown.ok) this.expireLater(id);
     return shown.ok ? { ok: true, widget } : shown;
   }
@@ -180,7 +187,7 @@ export class Agents {
     this.last.delete(id);
     this.expiry.get(id)?.();
     this.expiry.delete(id);
-    return this.hub.dismiss(Agents.widgetId(id));
+    return this.hub.dismiss(Agents.widgetId(id), AS_AGENTS).ok;
   }
 
   /** Stop the silence timers (the hub is closing). */

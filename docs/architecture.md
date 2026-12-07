@@ -214,9 +214,10 @@ templates, the wiring and test-runs every function on a draft. Guide:
 
 Through MCP (#40), for tokens with the compose grant: running apps' actions are tools of their
 own (`reminders_add`) up to a small budget, built-in apps first; `app_list` and `app_call` reach
-every action; `app_guide`, `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause` and
-`app_remove` build and look after apps, with the manifest format taught only in `app_guide`'s
-answer so it costs nothing until used. Validation errors come back as data a model can fix.
+every action; `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause` and `app_remove`
+build and look after apps, with the manifest format taught only in `guide`'s answer (topic `app`)
+so it costs nothing until used. The widget catalog works the same way: `show` carries a brief,
+`guide` (topic `widget`) the whole catalog (#54). Validation errors come back as data a model can fix.
 Grants at keep, wave 1: `screen`, `store` and `schedule` are approved automatically and the
 answer says what the app may do; any other grant waits for `openshrimp app approve`. Built-in
 apps (Reminders, a manifest in the repo) are installed and upgraded at start, keep the user's

@@ -71,6 +71,8 @@ export interface ServeOptions {
   timeZone?: string;
   /** Install the built-in apps (Reminders); true by default. */
   builtins?: boolean;
+  /** `show` with the whole widget schema in the tool list (config.ts `mcpFullSchema`). */
+  mcpFullSchema?: boolean;
 }
 
 export interface Serving {
@@ -172,6 +174,7 @@ export function serve(opts: ServeOptions): Serving {
           compose: record.grants.includes("compose"),
           log,
           apps: appTools,
+          fullSchema: opts.mcpFullSchema,
         });
       }
 

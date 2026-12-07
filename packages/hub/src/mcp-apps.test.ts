@@ -149,6 +149,16 @@ describe("the tool list", () => {
     expect(instructions(true).length).toBeLessThan(900);
   });
 
+  test("an assistant's whole tool list stays within its budget (it was ~33 kB, #54)", async () => {
+    // About 2,300 tokens with the instructions' ~200 (the PR has the counts). Raise this only
+    // with a reason: every assistant session pays for every byte, composing or not.
+    const { tools } = await setup();
+    expect(bytes(toolList(true, tools))).toBeLessThan(9500);
+    expect(toolList(false, tools)).toEqual([]);
+    // The full schema stays an opt-in.
+    expect(bytes(toolList(true, tools, { fullSchema: true }))).toBeGreaterThan(30000);
+  });
+
   test("the instructions make the client the shrimp assistant", () => {
     expect(MCP_INSTRUCTIONS).toStartWith("You are the shrimp assistant");
     expect(MCP_INSTRUCTIONS).toContain("read the screen with list");

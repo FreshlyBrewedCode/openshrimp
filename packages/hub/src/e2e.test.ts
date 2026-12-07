@@ -18,12 +18,18 @@ afterEach(async () => {
   for (const fn of cleanups.splice(0).reverse()) await fn();
 });
 
-function start() {
+function start(opts: { mcpFullSchema?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "openshrimp-hub-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const tokens = new TokenStore(dir);
   const lines: string[] = [];
-  const serving: Serving = serve({ port: 0, tokens, log: (l) => lines.push(l), version: "test" });
+  const serving: Serving = serve({
+    port: 0,
+    tokens,
+    log: (l) => lines.push(l),
+    version: "test",
+    ...opts,
+  });
   cleanups.push(() => serving.stop());
   const { token } = tokens.create("test", { grants: ["compose"] });
   return { serving, tokens, token, lines, url: serving.url };
@@ -109,8 +115,15 @@ describe("hub end to end", () => {
     await device.next("welcome");
     const client = await mcp(url, token);
     const tools = await client.listTools();
-    expect(tools.tools.map((t) => t.name)).toEqual(["show", "update", "ask", "dismiss", "list"]);
-    expect(tools.tools[0]!.description).toContain("keep-order");
+    expect(tools.tools.map((t) => t.name)).toEqual([
+      "show",
+      "update",
+      "ask",
+      "dismiss",
+      "list",
+      "guide",
+    ]);
+    expect(tools.tools[0]!.description).toContain('guide {"topic": "widget"}');
 
     const r = await client.callTool({ name: "show", arguments: { widget: agentSpec() } });
     const id = /Shown as "([^"]+)"/.exec(textOf(r))![1]!;
@@ -245,6 +258,14 @@ describe("hub end to end", () => {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(again.status).toBe(204);
+  });
+
+  test("--mcp-full-schema: show carries the whole widget schema", async () => {
+    const { url, token } = start({ mcpFullSchema: true });
+    const client = await mcp(url, token);
+    const show = (await client.listTools()).tools[0]!;
+    expect(show.description).toContain("keep-order");
+    expect(JSON.stringify(show.inputSchema).length).toBeGreaterThan(15000);
   });
 
   test("a watched token sees no tools, and a compose call is refused", async () => {

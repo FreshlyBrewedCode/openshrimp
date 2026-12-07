@@ -76,3 +76,18 @@ export function allowedHosts(
 
 /** Where the built design lab lives (`bun run lab:build`); `OPENSHRIMP_LAB_DIR` overrides. */
 export const DEFAULT_LAB_DIR = join(import.meta.dir, "..", "..", "lab", "dist");
+
+/**
+ * Whether `show` carries the whole widget JSON Schema and design prompt in the tool list
+ * (`--mcp-full-schema`, or `OPENSHRIMP_MCP_FULL_SCHEMA=1`): about 7,400 tokens in every
+ * assistant session, for clients that want it up front. Off by default: the brief and the
+ * `guide` tool teach the same, and the hub validates every widget either way.
+ */
+export function mcpFullSchema(
+  flag = false,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return (
+    flag || ["1", "true", "yes"].includes((env.OPENSHRIMP_MCP_FULL_SCHEMA ?? "").toLowerCase())
+  );
+}

@@ -186,6 +186,11 @@ function zodMessage(issue: z.core.$ZodIssue, data: unknown, allowed: string[]): 
 
 type PropCheck = { skip: Set<string>; issues: Issue[] };
 
+/** A time value's moment is wrong: not ISO 8601, or not a string at all (seconds, say). */
+const isTimestampIssue = (iss: z.core.$ZodIssue, field: string, timeKey: string) =>
+  iss.code === "invalid_format" ||
+  (iss.code === "invalid_type" && (field === timeKey || field === "to"));
+
 /**
  * Replace bindings in one element's props with stand-in plain values, so the plain-value schema
  * can check limits. `$state` resolves against the widget's own `state` when it can.
@@ -261,7 +266,7 @@ function substituteBindings(
             severity: "error",
             path: `${path}${iss.path.length ? ptr(...(iss.path as (string | number)[])) : ""}`,
             message:
-              `${where}: ${timeKey} ${field === timeKey ? "" : `${field} `}${iss.code === "invalid_format" ? "must be an ISO 8601 time with a zone, e.g. 2026-12-04T09:20:00Z" : iss.code === "unrecognized_keys" ? `has unknown keys ${iss.keys.map(q).join(", ")}` : iss.message}.`.replace(
+              `${where}: ${timeKey} ${field === timeKey ? "" : `${field} `}${isTimestampIssue(iss, field, timeKey) ? `is ${describeValue(getPointer(value, ptr(...(iss.path as (string | number)[]))).value)}; it must be an ISO 8601 time with a zone (a moment, not a duration), e.g. 2026-12-04T09:20:00Z` : iss.code === "unrecognized_keys" ? `has unknown keys ${iss.keys.map(q).join(", ")}` : iss.message}.`.replace(
                 "  ",
                 " ",
               ),
@@ -326,7 +331,12 @@ export function validateWidget(input: unknown): ValidationResult {
   };
 
   if (!isObject(input)) {
-    error("", "A widget is a JSON object with schemaVersion, root and elements.");
+    error(
+      "",
+      typeof input === "string"
+        ? "The widget is a string; pass the JSON object itself (schemaVersion, root, elements), not text."
+        : "A widget is a JSON object with schemaVersion, root and elements.",
+    );
     return done();
   }
   const spec = input;

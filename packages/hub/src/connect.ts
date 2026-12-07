@@ -88,7 +88,33 @@ export interface ConnectOptions {
   marketplaceSource: string;
   mcp: boolean;
   plugin: boolean;
+  /** What `probeHub` found on that port: a running hub, or null (start it). */
+  running?: RunningHub | null;
   say: (line: string) => void;
+}
+
+export interface RunningHub {
+  port: number;
+  version: string;
+}
+
+/**
+ * Is a hub already listening on 127.0.0.1:<port>? Asks `/health` (no token needed) and believes
+ * only an answer that says it is the OpenShrimp hub. Anything else (refused, a timeout, another
+ * server on the port) is null.
+ */
+export async function probeHub(port: number, timeoutMs = 1000): Promise<RunningHub | null> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/health`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { service?: unknown; version?: unknown };
+    if (body.service !== "openshrimp-hub") return null;
+    return { port, version: typeof body.version === "string" ? body.version : "?" };
+  } catch {
+    return null;
+  }
 }
 
 const ok = "  ✔ ";
@@ -159,8 +185,11 @@ export function connect(o: ConnectOptions): number {
     o.say(
       `\nNote: the hooks look in the default config dir unless OPENSHRIMP_CONFIG_DIR=${o.configDir} is set where Claude Code starts.`,
     );
+  const hub = o.running
+    ? `the hub is already running on port ${o.running.port} (${o.running.version}): open ${url}/ for the simulator`
+    : `start the hub (openshrimp serve${o.port === 7970 ? "" : ` --port ${o.port}`}), open the simulator`;
   o.say(
-    `\n${failed ? "Not everything worked (see above). " : ""}Next: start the hub (openshrimp serve${o.port === 7970 ? "" : ` --port ${o.port}`}), open the simulator, and start Claude Code (new sessions only; running ones keep their old setup).`,
+    `\n${failed ? "Not everything worked (see above). " : ""}Next: ${hub}, and start Claude Code (new sessions only; running ones keep their old setup).`,
   );
   o.say("Undo everything: openshrimp disconnect claude-code");
   return failed ? 1 : 0;

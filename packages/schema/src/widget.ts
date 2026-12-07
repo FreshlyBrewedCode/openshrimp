@@ -142,6 +142,13 @@ function describeValue(v: unknown): string {
 
 const items = (n: number) => `${n} item${n === 1 ? "" : "s"}`;
 
+/** Props a model reaches for to style an element. None exist: the next one would fail too. */
+const STYLING =
+  /^(colou?rs?|.*colou?r|bg|background.*|fill|tint|accent|theme|variant|style|class(name)?|font.*|size|weight|bold|italic|align.*|opacity)$/i;
+const isStyling = (key: string) => STYLING.test(key);
+const STYLING_HINT =
+  " There are no colours or styles to set: the widget's status (on the Widget) sets the surface and every colour, and the OS sizes and places the elements.";
+
 /** Turn one Zod issue into a sentence an LLM can act on. */
 function zodMessage(issue: z.core.$ZodIssue, data: unknown, allowed: string[]): string {
   const at = getPointer(data, ptr(...(issue.path as (string | number)[])));
@@ -169,7 +176,7 @@ function zodMessage(issue: z.core.$ZodIssue, data: unknown, allowed: string[]): 
     case "invalid_value":
       return `${name} is ${describeValue(at.value)}; use one of: ${issue.values.map((v) => describeValue(v)).join(", ")}.`;
     case "unrecognized_keys":
-      return `unknown prop${issue.keys.length > 1 ? "s" : ""} ${issue.keys.map(q).join(", ")}; this element takes: ${allowed.map(q).join(", ") || "no props"}.`;
+      return `unknown prop${issue.keys.length > 1 ? "s" : ""} ${issue.keys.map(q).join(", ")}; this element takes: ${allowed.map(q).join(", ") || "no props"}.${issue.keys.some(isStyling) ? STYLING_HINT : ""}`;
     case "invalid_union":
       return `${name} is ${describeValue(at.value)}, which is not a valid value here.`;
     default:

@@ -280,6 +280,31 @@ describe("the scene policy runs in the hub", () => {
     const [scene] = d.take();
     expect(scene).toMatchObject({ t: "scene", scene: { layout: "stack" } });
   });
+
+  test("a notice replaced with a new one is news again; new values are not", () => {
+    const { hub, clock } = setup();
+    const d = ready(hub);
+    const surface = () => d.of("scene").at(-1)!.scene.panes[0]!.surface;
+    const notice = (text: string) => {
+      const spec = agentSpec();
+      spec.elements.widget.props.status = "notice";
+      spec.elements.state.props.text = text;
+      return spec;
+    };
+    const { id } = ok(hub.show(notice("Remind")));
+    const cpu = ok(hub.show(cpuSpec(10)));
+    clock.advance(4 * 60_000);
+    ok(hub.update(cpu.id, { state: { cpu: 11 } }));
+    ok(hub.update(id, { widget: notice("Remind") })); // the same widget: not news
+    clock.advance(60_000);
+    expect(surface()).not.toBe("white"); // quiet after five minutes
+    ok(hub.update(id, { widget: notice("Done") }));
+    expect(surface()).toBe("white");
+    clock.advance(4 * 60_000);
+    expect(surface()).toBe("white");
+    clock.advance(60_000);
+    expect(surface()).not.toBe("white");
+  });
 });
 
 describe("agents", () => {

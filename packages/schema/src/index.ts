@@ -14,7 +14,7 @@ export {
 } from "./catalog.ts";
 export { Glyph, GlyphPart, glyphs, GlyphsSchema, type Glyphs } from "./glyphs.ts";
 export { jsonSchemas } from "./json-schema.ts";
-export { resolveWidget } from "./resolve.ts";
+export { resolveWidget, type ResolvedWidget } from "./resolve.ts";
 export {
   applyStep,
   ScenarioSchema,
@@ -32,6 +32,7 @@ export {
   evaluateTime,
   formatClock,
   formatShort,
+  timeShape,
   isTimeDirective,
   Progress,
   timeDirectives,

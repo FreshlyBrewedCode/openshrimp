@@ -8,6 +8,7 @@ import {
   type WidgetSpec,
 } from "@openshrimp/schema";
 import type { RectDraw } from "./draw.ts";
+import { withAnswer } from "./answered.ts";
 import { layoutWidget, type Size } from "./layout.ts";
 import { estimateMeasure } from "./measure.ts";
 import { stepFor, STEPS } from "./tokens.ts";
@@ -366,5 +367,109 @@ describe("stacked agents: you can tell which is which (keep-order over space)", 
     expect(value && value.kind === "text" && value.lines.length).toBeGreaterThan(1);
     const full = agentLayout("needs-you", "docs", { w: 240, h: 240 });
     expect(texts(full)).toContainEqual(["Needs you"]);
+  });
+});
+
+describe("time values keep their fit while they tick", () => {
+  const textOf = (l: ReturnType<typeof layoutWidget>, key: string) => {
+    const d = l.draws.find((x) => x.kind === "text" && x.key === key);
+    return d && d.kind === "text" ? d.lines.flat() : [];
+  };
+
+  test("a Detail with an elapsed time: cut (or whole) the same way every second, the time whole", () => {
+    const start = Date.parse("2026-12-04T09:00:00Z");
+    let cutSomewhere = false;
+    let wholeSomewhere = false;
+    // Details of every length around where a full pane starts to cut them.
+    const long = "Bash · git push origin";
+    for (let n = 4; n <= long.length; n++) {
+      const spec = agentWidget(
+        { label: "openshrimp · main", state: "working", detail: long.slice(0, n) },
+        start,
+      );
+      const heads = new Set<string>();
+      // 1m 0s … 9m 59s: one shape (#m ##s).
+      for (let s = 60; s < 600; s += 7) {
+        const now = start + s * 1000;
+        const resolved = resolveWidget(spec, now);
+        const l = layoutWidget(resolved, { w: 240, h: 240 }, { measure: estimateMeasure });
+        const text = textOf(l, "detail")
+          .map((r) => r.text)
+          .join("");
+        const time = resolved.times![0]!;
+        expect(text.endsWith(` · ${time}`)).toBe(true);
+        heads.add(text.slice(0, -time.length));
+      }
+      expect([...heads]).toHaveLength(1);
+      if ([...heads][0]!.includes("…")) cutSomewhere = true;
+      else wholeSomewhere = true;
+    }
+    expect(wholeSomewhere).toBe(true);
+    expect(cutSomewhere).toBe(true);
+  });
+
+  test("a countdown Value keeps its size and is never cut while it ticks", () => {
+    const { widget, now } = ladder("ladder-timer", "pasta");
+    for (const size of [
+      { w: 240, h: 240 },
+      { w: 240, h: 120 },
+      { w: 120, h: 120 },
+      { w: 240, h: 80 },
+      { w: 240, h: 34 },
+      { w: 96, h: 96 },
+    ]) {
+      const sizes = new Set<number>();
+      // 12:40 … 10:01: one shape (##:##).
+      for (let s = 0; s < 159; s++) {
+        const l = layoutWidget(resolveWidget(widget, now + s * 1000), size, {
+          measure: estimateMeasure,
+        });
+        const runs = textOf(l, "value");
+        expect(runs.some((r) => r.text.includes("…"))).toBe(false);
+        sizes.add(runs[0]?.size ?? 0);
+      }
+      expect([...sizes]).toHaveLength(1);
+    }
+  });
+
+  test("a time is one word: it never wraps across lines", () => {
+    const start = Date.parse("2026-12-04T09:00:00Z");
+    const spec = agentWidget({ label: "x", state: "working", detail: "a" }, start);
+    spec.elements.state!.props = { text: { $elapsed: "2026-12-04T09:00:00Z" } } as never;
+    const l = layoutWidget(
+      resolveWidget(spec, start + 192_000),
+      { w: 240, h: 240 },
+      {
+        measure: estimateMeasure,
+      },
+    );
+    const d = l.draws.find((x) => x.kind === "text" && x.key === "state");
+    expect(d && d.kind === "text" && d.lines.map((ln) => ln.map((r) => r.text).join(""))).toEqual([
+      "3m 12s",
+    ]);
+  });
+});
+
+describe("an answered choice (the got-it beat)", () => {
+  test("the chosen button is filled with a check, the other dimmed, and nothing takes touches", () => {
+    const { widget, now } = ladder("split-in-motion", "fix-auth");
+    const key = Object.keys(widget.elements).find((k) => widget.elements[k]!.type === "Choice")!;
+    const size = { w: 240, h: 240 };
+    const before = layoutWidget(resolveWidget(widget, now), size, { measure: estimateMeasure });
+    expect(before.hits.filter((h) => h.key === key)).toHaveLength(2);
+    const answered = withAnswer(widget, { element: key, value: "yes" });
+    const l = layoutWidget(resolveWidget(answered, now), size, { measure: estimateMeasure });
+    expect(l.hits.filter((h) => h.key === key)).toEqual([]);
+    const options = (widget.elements[key]!.props as { options: { value: string }[] }).options;
+    const i = options.findIndex((o) => o.value === "yes");
+    const other = 1 - i;
+    const byKey = (k: string) => l.draws.find((d) => d.key === `${key}/${k}`);
+    expect(byKey(`option${i}/check`)).toMatchObject({ kind: "glyph", glyph: "markCheck" });
+    const chosen = byKey(`option${i}/button`) as RectDraw;
+    const dimmed = byKey(`option${other}/button`) as RectDraw;
+    expect(chosen.fill).toBe(l.colors.accent);
+    expect(dimmed.fill).toBeUndefined();
+    expect(dimmed.stroke).toBe(l.colors.dim);
+    expect(byKey(`option${other}/check`)).toBeUndefined();
   });
 });

@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connect, probeHub } from "./connect.ts";
 import { serve } from "./server.ts";
 import { TokenStore } from "./tokens.ts";
 
@@ -213,6 +214,57 @@ describe("connect claude-code", () => {
     } finally {
       await serving.stop();
     }
+  });
+});
+
+describe("connect checks whether the hub runs", () => {
+  test("probeHub finds a running hub by /health and nothing on a closed port", async () => {
+    const serving = serve({ port: 0, tokens: new TokenStore(tempDir("config")), log: () => {} });
+    const port = serving.port;
+    try {
+      expect(await probeHub(port)).toMatchObject({ port });
+    } finally {
+      await serving.stop();
+    }
+    expect(await probeHub(port, 300)).toBeNull();
+  });
+
+  test("probeHub ignores another server on the port", async () => {
+    const other = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => Response.json({ ok: true }),
+    });
+    try {
+      expect(await probeHub(other.port!)).toBeNull();
+    } finally {
+      await other.stop(true);
+    }
+  });
+
+  const nextStep = (running: { port: number; version: string } | null) => {
+    const lines: string[] = [];
+    const config = tempDir("config");
+    connect({
+      configDir: config,
+      customConfigDir: true,
+      port: 7975,
+      tokens: new TokenStore(config),
+      claude: { run: () => ({ code: 0, out: "" }) },
+      marketplaceSource: repoRoot,
+      mcp: true,
+      plugin: true,
+      running,
+      say: (l) => lines.push(l),
+    });
+    return lines.find((l) => l.includes("Next:"))!;
+  };
+
+  test("a running hub is named with its port instead of 'start the hub'", () => {
+    const line = nextStep({ port: 7975, version: "0.1.0" });
+    expect(line).toContain("already running on port 7975");
+    expect(line).not.toContain("start the hub");
+    expect(nextStep(null)).toContain("start the hub (openshrimp serve --port 7975)");
   });
 });
 

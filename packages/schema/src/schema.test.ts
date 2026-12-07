@@ -62,9 +62,11 @@ describe("scenarios", () => {
     const s = validateScenario(scenarios["ladder-agent"]).scenario as Scenario;
     const w = resolveWidget(s.widgets["fix-auth"]!, Date.parse(s.start));
     expect(w.elements.detail?.props).toEqual({ text: "npm test · 1m 30s" });
+    expect(w.times).toEqual(["1m 30s"]);
     const t = validateScenario(scenarios["ladder-timer"]).scenario as Scenario;
     const timer = resolveWidget(t.widgets.pasta!, Date.parse(t.start));
     expect(timer.elements.value?.props).toEqual({ text: "12:40" });
+    expect(timer.times).toEqual(["12:40"]);
     expect((timer.elements.bar!.props as { value: number }).value).toBeCloseTo(0.633, 3);
     const temp = validateScenario(scenarios["ladder-temperature"]).scenario as Scenario;
     expect(resolveWidget(temp.widgets["living-room"]!, 0).elements.value?.props).toEqual({

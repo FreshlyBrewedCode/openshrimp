@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Status } from "@openshrimp/schema";
 import {
+  ANSWERED_MS,
   createState,
   nextDeadline,
   NOTICE_CALM_MS,
@@ -320,6 +321,31 @@ describe("surfaces", () => {
     expect(o.panes).toEqual(["pasta:half:black", "api:half:calm2"]);
     expect(nextDeadline(o.state)).toBeNull();
   });
+
+  test("an update that is news restarts a notice's clock and wakes a quiet one", () => {
+    const update = (news: boolean) =>
+      ({ type: "update", widget: "api", status: "notice", news }) as const;
+    const o = os()
+      .add("pasta")
+      .at(1000)
+      .add("api", "notice")
+      .tick(1000 + PEEK_MS);
+    // New values only (no news): the clock keeps running.
+    o.at(60_000).do(update(false));
+    expect(nextDeadline(o.state)).toBe(1000 + NOTICE_CALM_MS);
+    // A new widget in the same status: five minutes from now.
+    o.at(120_000).do(update(true));
+    expect(nextDeadline(o.state)).toBe(120_000 + NOTICE_CALM_MS);
+    o.tick(120_000 + NOTICE_CALM_MS);
+    expect(o.panes).toEqual(["pasta:half:black", "api:half:calm2"]);
+    // Quiet, then news again: white again.
+    const t = 130_000 + NOTICE_CALM_MS;
+    o.at(t).do(update(false));
+    expect(o.panes).toEqual(["pasta:half:black", "api:half:calm2"]);
+    o.at(t).do(update(true));
+    expect(o.panes).toEqual(["pasta:half:black", "api:half:white"]);
+    expect(nextDeadline(o.state)).toBe(t + NOTICE_CALM_MS);
+  });
 });
 
 describe("priority", () => {
@@ -520,6 +546,44 @@ describe("touch input", () => {
     const before = o.state;
     o.do(input);
     expect(o.state).toBe(before);
+  });
+
+  test("an answered widget that is dismissed stays a moment (the got-it beat), then goes", () => {
+    const choose: OsInput = {
+      type: "input",
+      widget: "docs",
+      element: "c",
+      event: "choose",
+      value: "run",
+    };
+    const o = os().add("pasta").add("docs", "needs-you").tick(PEEK_MS);
+    o.at(5000).do(choose);
+    expect(o.state.widgets[1]!.answered).toEqual({ element: "c", value: "run", at: 5000 });
+    o.at(5010).dismiss("docs");
+    expect(o.panes).toEqual(["pasta:half:black", "docs:half:orange"]);
+    expect(nextDeadline(o.state)).toBe(5000 + ANSWERED_MS);
+    o.tick(5000 + ANSWERED_MS - 1);
+    expect(o.panes).toHaveLength(2);
+    o.tick(5000 + ANSWERED_MS);
+    expect(o.panes).toEqual(["pasta:full:black"]);
+    expect(nextDeadline(o.state)).toBeNull();
+    // Dismissed later than that, or never answered: at once.
+    const late = os().add("pasta").add("docs", "needs-you").tick(PEEK_MS).at(5000).do(choose);
+    late.at(5000 + ANSWERED_MS).dismiss("docs");
+    expect(late.panes).toEqual(["pasta:full:black"]);
+    const unanswered = os().add("pasta").add("docs", "needs-you").tick(PEEK_MS).dismiss("docs");
+    expect(unanswered.panes).toEqual(["pasta:full:black"]);
+  });
+
+  test("a new status forgets the answer (a later question starts unanswered)", () => {
+    const o = os()
+      .add("pasta")
+      .add("docs", "needs-you")
+      .do({ type: "input", widget: "docs", element: "c", event: "choose", value: "run" })
+      .status("docs", "working");
+    expect(o.state.widgets[1]!.answered).toBeUndefined();
+    o.status("docs", "needs-you").dismiss("docs");
+    expect(o.panes).toEqual(["pasta:full:black"]);
   });
 });
 

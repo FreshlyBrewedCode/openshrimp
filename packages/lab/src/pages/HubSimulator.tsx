@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { describeLink, hubUrl } from "../device/hub-url.ts";
 import { servedByHub } from "../device/served.ts";
+import { withAnswer } from "../render/answered.ts";
 import { useDevice } from "../device/useDevice.ts";
 import { type DeviceButton, type Press } from "../sim/Device.tsx";
 import { frameAt, layersAt } from "../sim/motion.ts";
@@ -52,8 +53,12 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     return () => cancelAnimationFrame(raf);
   }, [speed]);
 
+  // A choice made here shows confirmed (the "got it") until the hub takes the widget away.
   const widgets = useMemo(
-    () => Object.fromEntries(Object.entries(state.widgets).map(([id, w]) => [id, w.spec])),
+    () =>
+      Object.fromEntries(
+        Object.entries(state.widgets).map(([id, w]) => [id, withAnswer(w.spec, w.answered)]),
+      ),
     [state.widgets],
   );
   const motion = useMotion(state.scene, widgets, anim, reduced);

@@ -21,7 +21,9 @@ your phone or another machine on a private network, see
 [hub.md](hub.md#behind-a-reverse-proxy---allow-host) (an explicit opt-in).
 
 Then start `claude` in any project. New sessions only: a session that was already running keeps
-the hooks it started with. `connect` prints what it did, step by step:
+the hooks it started with. `/reload-plugins` in a running session picks up the plugin's hooks
+(status reports start), but not the MCP server `connect` added at user scope: the `openshrimp`
+tools only appear in a new session. `connect` prints what it did, step by step:
 
 1. creates a token named `claude-code` (hashed in `tokens.json`; running it again replaces it);
 2. writes `~/.config/openshrimp/claude-code.env` (mode 600; `url=` and `token=`), which the hooks
@@ -34,7 +36,8 @@ add-json`). The entry holds no secret: a one-line helper reads the token from th
 Options: `--port <n>` (the hub's port, default 7970), `--config-dir <dir>`, `--no-mcp` (status only),
 `--no-plugin` (MCP only). A custom config dir needs `OPENSHRIMP_CONFIG_DIR` set where Claude Code
 starts, because the hooks look in the default one otherwise (connect says so). The hub does not
-have to be running while you connect. Without `claude` on PATH, connect still creates the token and
+have to be running while you connect; connect asks `/health` on that port and either says the
+hub is already running there or how to start it. Without `claude` on PATH, connect still creates the token and
 the file and prints the manual commands.
 
 **Undo everything:** `openshrimp disconnect claude-code` revokes the token, deletes the client file,

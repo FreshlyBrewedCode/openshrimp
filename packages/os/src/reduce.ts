@@ -1,5 +1,6 @@
 import type { Status } from "@openshrimp/schema";
 import {
+  ANSWERED_MS,
   find,
   focusTarget,
   limits,
@@ -17,11 +18,14 @@ import {
 /**
  * The reducer's inputs: the scenario step kinds (packages/schema `ScenarioStep`) as the OS sees
  * them, plus `tick`. `add` and `update` carry the widget's status and surface override after the
- * change (the hub knows the spec; the OS needs nothing else from it).
+ * change (the hub knows the spec; the OS needs nothing else from it). `update` also says whether
+ * it is `news`: the widget itself was replaced with a different one (new content, not just new
+ * values). News restarts a notice's five minutes, also when the status stays notice, and brings
+ * a quiet notice back.
  */
 export type OsInput =
   | { type: "add"; widget: string; status: Status; surface?: WidgetSurface }
-  | { type: "update"; widget: string; status: Status; surface?: WidgetSurface }
+  | { type: "update"; widget: string; status: Status; surface?: WidgetSurface; news?: boolean }
   | { type: "status"; widget: string; status: Status }
   | { type: "dismiss"; widget: string }
   | { type: "button"; button: "top" | "middle" | "bottom"; press?: "short" | "long" }
@@ -45,8 +49,10 @@ export function reduce(state: OsState, input: OsInput, now: number): OsState {
   advance(s);
   switch (input.type) {
     case "add":
+      upsert(s, input.widget, input.status, input.surface, false);
+      break;
     case "update":
-      upsert(s, input.widget, input.status, input.surface);
+      upsert(s, input.widget, input.status, input.surface, input.news ?? false);
       break;
     case "status": {
       const w = find(s, input.widget);
@@ -59,11 +65,15 @@ export function reduce(state: OsState, input: OsInput, now: number): OsState {
     case "button":
       button(s, input.button, input.press ?? "short");
       break;
-    case "input":
+    case "input": {
       // Touching a peeking widget's choice settles the peek; the answer itself comes back from
-      // the hub as a status change.
+      // the hub as a status change or a dismissal, which waits a moment (`ANSWERED_MS`).
       if (s.peek) settlePeek(s);
+      const w = find(s, input.widget);
+      if (w && input.event === "choose" && typeof input.value === "string")
+        w.answered = { element: input.element, value: input.value, at: now };
       break;
+    }
     case "tick":
       break;
   }
@@ -79,8 +89,10 @@ type Work = OsState & { now: number };
 export function nextDeadline(s: OsState): number | null {
   const times: number[] = [];
   if (s.peek) times.push(s.peek.since + PEEK_MS);
-  for (const w of s.widgets)
+  for (const w of s.widgets) {
     if (w.status === "notice" && !w.quiet) times.push(w.since + NOTICE_CALM_MS);
+    if (w.leaving !== undefined) times.push(w.leaving);
+  }
   return times.length ? Math.min(...times) : null;
 }
 
@@ -88,6 +100,8 @@ export function nextDeadline(s: OsState): number | null {
 
 function advance(s: Work) {
   const now = s.now;
+  for (const w of s.widgets.filter((x) => x.leaving !== undefined && now >= x.leaving))
+    remove(s, w.id);
   if (s.peek && now >= s.peek.since + PEEK_MS) settlePeek(s);
   let quieted = false;
   for (const w of s.widgets) {
@@ -117,13 +131,20 @@ function settlePeek(s: Work) {
 // --- widgets ------------------------------------------------------------------------------
 
 /** Add a widget, or (already there: `add` is idempotent, `update` is the same) take its new
- * status and surface. Content changes without either never reach the OS. */
-function upsert(s: Work, id: string, status: Status, surface?: WidgetSurface) {
+ * status and surface. Content changes are not the OS's business, except that `news` (the widget
+ * was replaced) counts as a new status for the time rules. */
+function upsert(
+  s: Work,
+  id: string,
+  status: Status,
+  surface: WidgetSurface | undefined,
+  news: boolean,
+) {
   const existing = find(s, id);
   if (existing) {
     if (surface) existing.surface = surface;
     else delete existing.surface;
-    setStatus(s, existing, status);
+    setStatus(s, existing, status, news);
     return;
   }
   const target = focusTarget(s);
@@ -134,8 +155,11 @@ function upsert(s: Work, id: string, status: Status, surface?: WidgetSurface) {
   if (!w.parked && wantsAttention(w)) onAttention(s, w, target);
 }
 
-function setStatus(s: Work, w: WidgetEntry, status: Status) {
-  if (w.status === status) return;
+/** A new status, or with `news` the same one again: its clock restarts, a quiet notice wakes. */
+function setStatus(s: Work, w: WidgetEntry, status: Status, news = false) {
+  if (w.status === status && !news) return;
+  // An answer belongs to the question it answered; a new status or new content starts over.
+  if (w.leaving === undefined) delete w.answered;
   const target = focusTarget(s);
   const before = rank(w);
   w.status = status;
@@ -150,7 +174,21 @@ function setStatus(s: Work, w: WidgetEntry, status: Status) {
   }
 }
 
+/**
+ * Dismiss a widget. Right after the user answered it, it stays until `ANSWERED_MS` after the
+ * answer (`leaving`), so the device can show the choice confirmed before the widget goes.
+ */
 function dismiss(s: Work, id: string) {
+  const w = find(s, id);
+  if (!w) return;
+  if (w.answered && s.now < w.answered.at + ANSWERED_MS) {
+    w.leaving = w.answered.at + ANSWERED_MS;
+    return;
+  }
+  remove(s, id);
+}
+
+function remove(s: Work, id: string) {
   const w = find(s, id);
   if (!w) return;
   s.widgets = s.widgets.filter((x) => x !== w);

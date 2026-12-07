@@ -69,8 +69,10 @@ no initialize needed).
 
 `show`'s description carries the whole design prompt (`packages/schema/generated/prompt.md`), so
 a model stays inside the design language. An `ask` shows an orange needs-you widget (question,
-Choice, label, shrimp asking), waits for a `choose` from any device, then removes the widget. On
-timeout it is removed too. Clients with a 60 s request timeout (the MCP SDK's default) should
+Choice, label, shrimp asking), waits for a `choose` from any device, then removes the widget
+(after the "got it": the OS keeps an answered widget 1 s so the device shows the choice
+confirmed). On timeout it is removed too. An `update` with a different `widget` is news: a
+notice starts its five minutes before going quiet again; `state`-only updates are not. Clients with a 60 s request timeout (the MCP SDK's default) should
 pass `timeout_seconds` below that.
 
 Call one by hand:
@@ -123,7 +125,8 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
 ## Other endpoints
 
 - `GET /health`: `{ok, service: "openshrimp-hub", version, devices, widgets}`, no token needed
-  (nothing secret in it). The lab uses it to know a hub served the page.
+  (nothing secret in it). The lab uses it to know a hub served the page; `connect` to say the
+  hub is already running (and on which port) instead of "start the hub".
 - `GET /` and `/assets/…`: the built design lab (read-only files, nothing outside its directory).
 - `WS /device`: the device protocol. The first message must be a `hello`; the hub answers with
   the full state. Try it with any WebSocket client: send

@@ -1,6 +1,13 @@
 import { createDirectiveRegistry, resolveElementProps } from "@json-render/core";
-import { timeDirectives } from "./time.ts";
+import { isTimeDirective, timeDirectives } from "./time.ts";
 import type { WidgetSpec } from "./widget.ts";
+
+/**
+ * A widget with its bindings resolved. `times` lists the texts that came from a `$countdown` or
+ * `$elapsed` (as shown at that moment), so the layout can measure them in their widest form
+ * (`timeShape`) instead of this second's digits.
+ */
+export type ResolvedWidget = WidgetSpec & { times?: string[] };
 
 /**
  * Resolve a widget's bindings at one moment, the way the lab draws it: `$state` from the
@@ -11,16 +18,20 @@ export function resolveWidget(
   widget: WidgetSpec,
   now: number,
   state: Record<string, unknown> = widget.state ?? {},
-): WidgetSpec {
+): ResolvedWidget {
   const directives = createDirectiveRegistry(timeDirectives(() => now));
   const elements: Record<string, unknown> = {};
+  const times: string[] = [];
   for (const [key, el] of Object.entries(widget.elements)) {
-    const props = resolveElementProps(el.props as Record<string, unknown>, {
-      stateModel: state,
-      directives,
+    const raw = el.props as Record<string, unknown>;
+    const props = resolveElementProps(raw, { stateModel: state, directives });
+    const parts = Array.isArray(raw.text) ? raw.text : [raw.text];
+    const shown = Array.isArray(props.text) ? props.text : [props.text];
+    parts.forEach((p, i) => {
+      if (isTimeDirective(p) && typeof shown[i] === "string") times.push(shown[i] as string);
     });
     if (el.type === "Detail" && Array.isArray(props.text)) props.text = props.text.join(" · ");
     elements[key] = { ...el, props };
   }
-  return { ...widget, elements } as WidgetSpec;
+  return { ...widget, elements, ...(times.length ? { times } : {}) } as ResolvedWidget;
 }

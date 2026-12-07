@@ -8,6 +8,7 @@ import {
   type OsState,
   type Scene,
 } from "@openshrimp/os";
+import { withAnswers, type Answer } from "../render/answered.ts";
 import {
   applyStep,
   type LiveWidgets,
@@ -62,17 +63,46 @@ export function advance(pb: Playback, t: number): Playback {
     const deadline = nextDeadline(state);
     if (deadline !== null && deadline <= t && (!step || deadline < step.at)) {
       state = reduce(state, { type: "tick" }, deadline);
+      widgets = held(widgets, widgets, state);
       continue;
     }
     if (step && step.at <= t) {
+      const before = widgets;
       widgets = applyStep(widgets, step, pb.scenario);
       state = reduce(state, toInput(step, widgets), step.at);
+      widgets = held(widgets, before, state);
       next++;
       continue;
     }
     break;
   }
   return { ...pb, state, widgets, next, t };
+}
+
+/**
+ * The specs of exactly the widgets the OS holds: one it still shows after a dismissal (an
+ * answered ask, for its "got it") keeps its spec from `before`; one it let go of loses it.
+ */
+function held(widgets: LiveWidgets, before: LiveWidgets, state: OsState): LiveWidgets {
+  const ids = new Set(state.widgets.map((w) => w.id));
+  let out: LiveWidgets | null = null;
+  for (const id of ids) if (!widgets[id] && before[id]) (out ??= { ...widgets })[id] = before[id]!;
+  for (const id of Object.keys(widgets))
+    if (!ids.has(id)) {
+      out ??= { ...widgets };
+      delete out[id];
+    }
+  return out ?? widgets;
+}
+
+/**
+ * The specs as the screen draws them: an answered widget's Choice shows its answer confirmed
+ * (`render/answered.ts`), from the OS state.
+ */
+export function specsNow(pb: Playback): LiveWidgets {
+  const answers: Record<string, Answer | undefined> = {};
+  for (const w of pb.state.widgets) if (w.answered) answers[w.id] = w.answered;
+  return withAnswers(pb.widgets, answers);
 }
 
 /** Start again and run to `t` (hand-made changes are dropped). */
@@ -88,12 +118,7 @@ export function seek(pb: Playback, t: number): Playback {
 export function send(pb: Playback, input: OsInput): Playback {
   const state = reduce(pb.state, input, pb.t);
   if (state === pb.state) return pb;
-  const live = new Set(state.widgets.map((w) => w.id));
-  const gone = Object.keys(pb.widgets).filter((id) => !live.has(id));
-  if (gone.length === 0) return { ...pb, state };
-  const widgets = { ...pb.widgets };
-  for (const id of gone) delete widgets[id];
-  return { ...pb, state, widgets };
+  return { ...pb, state, widgets: held(pb.widgets, pb.widgets, state) };
 }
 
 /** Add or replace a widget by hand (what the hub does when an agent calls `show`). */
@@ -107,8 +132,8 @@ export function put(pb: Playback, id: string, spec: WidgetSpec): Playback {
 /** Remove a widget by hand. */
 export function remove(pb: Playback, id: string): Playback {
   if (!pb.widgets[id]) return pb;
-  const { [id]: _, ...widgets } = pb.widgets;
-  return { ...pb, widgets, state: reduce(pb.state, { type: "dismiss", widget: id }, pb.t) };
+  const state = reduce(pb.state, { type: "dismiss", widget: id }, pb.t);
+  return { ...pb, widgets: held(pb.widgets, pb.widgets, state), state };
 }
 
 export function sceneNow(pb: Playback): Scene {

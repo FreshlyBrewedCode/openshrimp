@@ -272,6 +272,8 @@ export class Hub {
   private replace(w: Live, spec: WidgetSpec, state: Record<string, unknown>): Result<object> {
     const shape = shapeOf(spec);
     const structural = shape !== w.shape;
+    // A different widget (not just new state values) is news: a notice starts its five minutes again.
+    const news = JSON.stringify(spec) !== JSON.stringify(w.spec);
     if (structural) w.rev++;
     w.spec = spec;
     w.state = state;
@@ -279,7 +281,7 @@ export class Hub {
     if (structural) this.flush(w);
     else this.schedule(w);
     const root = rootProps(spec);
-    this.input({ type: "update", widget: w.id, status: root.status, surface: root.surface });
+    this.input({ type: "update", widget: w.id, status: root.status, surface: root.surface, news });
     return { ok: true };
   }
 

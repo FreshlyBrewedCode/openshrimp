@@ -11,6 +11,7 @@ export {
 } from "@openshrimp/protocol";
 export { sceneOf } from "./scene-of.ts";
 export {
+  ANSWERED_MS,
   createState,
   NOTICE_CALM_MS,
   PEEK_MS,

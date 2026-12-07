@@ -149,13 +149,17 @@ animates by matching panes by widget id. No panes is the empty screen.
   when a status changes. An ask (needs-you) opens when the stack has more than two panes (equal
   panes are then too small for its choice); a notice only opens in an accordion. An equal or
   lower newcomer never takes the open pane. When the ask is answered or dismissed, the pane the OS
-  opened folds back (an ask still on screen opens instead).
+  opened folds back (an ask still on screen opens instead); a pane the user opened or focused
+  stays (no visual cue for that yet).
 - **Stability:** widgets keep their position; nothing reorders on a status change; an `update`
   without a status (or surface) change returns the same state.
 - **Surfaces:** by status (calm black, working grey, notice white, needs-you orange) unless the
   widget sets its own. A calm pane is black unless the pane before it is black, then calm 2;
   computed over the stack order in every layout, so a pane keeps its surface when it opens or
-  grows. A notice goes quiet (calm) after five minutes on screen.
+  grows. A notice goes quiet (calm) after five minutes on screen; an `update` that replaces it
+  with a different widget is news and restarts the five minutes (input `update` with `news`).
+- **Got it:** an answered widget (a Choice `input`) that is dismissed within 1 s of the answer
+  stays until then (`ANSWERED_MS`), so the device can show the choice confirmed before it goes.
 - **Dismissing gives the screen back:** the focus a peek interrupted returns once nothing on
   screen wants attention; the last widget left is full screen.
 - **Buttons:** see the proposed mapping in [design/README.md](design/README.md#buttons).

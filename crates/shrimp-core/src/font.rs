@@ -93,6 +93,33 @@ impl FaceMetrics {
         pen as f32 * unit + track * count
     }
 
+    /// [`FaceMetrics::place`] in integers, for the rasterizer: `size` in 1/16 px, `track` (the
+    /// letter spacing) in 1/256 px per character; calls `glyph` with each character and the x of
+    /// its origin in 1/256 px, relative to the run's start. The same pen as `place`, to 1/256 px.
+    pub fn place_fx(&self, text: &str, size: i32, track: i32, mut glyph: impl FnMut(char, i32)) {
+        let upm = self.units_per_em as i64;
+        let mut pen: i64 = 0;
+        let mut prev: Option<char> = None;
+        for (count, c) in (0i32..).zip(text.chars()) {
+            if let Some(p) = prev {
+                pen += self.kern(p, c) as i64;
+            }
+            let x = (2 * pen * size as i64 * 16 + upm).div_euclid(2 * upm) as i32;
+            glyph(c, x + track * count);
+            pen += self.advance(c) as i64;
+            prev = Some(c);
+        }
+    }
+
+    /// [`FaceMetrics::baseline`] in integers: `size` and `line_height` in 1/16 px, the result
+    /// in 1/256 px from the line box's top.
+    pub fn baseline_fx(&self, size: i32, line_height: i32) -> i32 {
+        let upm = self.units_per_em as i64;
+        let s = size as i64 * 16;
+        let content = (self.ascent as i64 + self.descent as i64) * s / upm;
+        ((line_height as i64 * 16 - content) / 2 + self.ascent as i64 * s / upm) as i32
+    }
+
     /// The baseline of a line box of height `line_height` whose top is at 0, for text at `size`
     /// (same unit): the glyphs' ascent and descent centred in the box, as CSS does.
     pub fn baseline(&self, size: f32, line_height: f32) -> f32 {
@@ -222,6 +249,24 @@ mod tests {
         let m = FontMeasure;
         let p = style(36.0, 700);
         assert!(m.width("11:11", &p) < m.width("00:00", &p));
+    }
+
+    #[test]
+    fn the_integer_pen_is_the_float_pen() {
+        for (w, text) in [(700, "Working 12:40"), (600, "fix-auth · AV")] {
+            let f = face(w);
+            let mut a = alloc::vec::Vec::new();
+            let mut b = alloc::vec::Vec::new();
+            f.place(text, 72.0 * 16.0, -0.03, |c, x| a.push((c, x)));
+            let track = (-0.03f32 * 72.0 * 256.0) as i32;
+            f.place_fx(text, 72 * 16, track, |c, x| b.push((c, x)));
+            for ((c, x), (d, y)) in a.iter().zip(&b) {
+                assert_eq!(c, d);
+                assert!((x * 16.0 - *y as f32).abs() <= 16.0, "{c}: {x} {y}");
+            }
+            let bl = f.baseline(72.0 * 16.0, 76.0 * 16.0) * 16.0;
+            assert!((bl - f.baseline_fx(72 * 16, 76 * 16) as f32).abs() <= 1.0);
+        }
     }
 
     #[test]

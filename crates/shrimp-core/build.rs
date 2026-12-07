@@ -8,8 +8,15 @@
 //! - `fonts.rs` from `fonts/*.ttf`: Space Grotesk advance widths and GPOS pair kerning per
 //!   weight, in font units (the faces the lab measures with, decompressed from its woff2).
 //!
+//! - with the `raster` feature, `baked.rs` and its `.bin` files: glyph bitmaps for the
+//!   rasterizer (see `build/bake.rs`).
+//!
 //! A change to any of them re-runs this script. A shape the generator does not know (a metric
 //! that is neither a number, a per-pane map nor a list) stops the build with a message.
+
+#[cfg(feature = "raster")]
+#[path = "build/bake.rs"]
+mod bake;
 
 use serde_json::{Map, Value};
 use std::{env, fmt::Write as _, fs, path::PathBuf};
@@ -25,6 +32,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", tokens_path.display());
     println!("cargo:rerun-if-changed={}", glyphs_path.display());
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=build/bake.rs");
 
     let tokens: Value = serde_json::from_str(&fs::read_to_string(&tokens_path).unwrap()).unwrap();
     let glyphs: Value = serde_json::from_str(&fs::read_to_string(&glyphs_path).unwrap()).unwrap();
@@ -33,10 +41,13 @@ fn main() {
     fs::write(out.join("glyphs.rs"), gen_glyphs(&glyphs)).unwrap();
 
     let mut fonts = String::new();
+    let mut faces: Vec<(u16, Vec<u8>)> = Vec::new();
     for w in WEIGHTS {
         let path = manifest.join(format!("fonts/space-grotesk-latin-{w}-normal.ttf"));
         println!("cargo:rerun-if-changed={}", path.display());
-        fonts += &gen_face(*w, &fs::read(&path).unwrap());
+        let data = fs::read(&path).unwrap();
+        fonts += &gen_face(*w, &data);
+        faces.push((*w, data));
     }
     writeln!(
         fonts,
@@ -50,6 +61,11 @@ fn main() {
     )
     .unwrap();
     fs::write(out.join("fonts.rs"), fonts).unwrap();
+
+    #[cfg(feature = "raster")]
+    bake::run(&out, &tokens, &glyphs, &faces);
+    #[cfg(not(feature = "raster"))]
+    let _ = faces;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -607,6 +623,19 @@ fn gen_glyphs(g: &Value) -> String {
         writeln!(w, "            {name:?} => Some(Self::{}),", pascal(name)).unwrap();
     }
     writeln!(w, "            _ => None,\n        }}\n    }}").unwrap();
+    writeln!(w, "    /// The view box's width and height (it starts at 0 0).\n    pub const fn view_box(self) -> (u16, u16) {{\n        match self {{").unwrap();
+    for (name, v) in glyphs {
+        let vb = v["viewBox"].as_array().unwrap();
+        writeln!(
+            w,
+            "            Self::{} => ({}, {}),",
+            pascal(name),
+            vb[2],
+            vb[3]
+        )
+        .unwrap();
+    }
+    writeln!(w, "        }}\n    }}").unwrap();
     writeln!(w, "    /// The colour roles its parts use, in order of first use: a draw gives one colour per role.\n    pub const fn roles(self) -> &'static [&'static str] {{\n        match self {{").unwrap();
     for (name, v) in glyphs {
         let mut roles: Vec<String> = Vec::new();

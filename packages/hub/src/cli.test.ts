@@ -20,7 +20,7 @@ const tempDir = () => {
 
 function run(...args: string[]) {
   const p = Bun.spawnSync(["bun", cli, ...args], {
-    env: { ...process.env, OPENSHRIMP_CONFIG_DIR: "" },
+    env: { ...process.env, OPENSHRIMP_CONFIG_DIR: "", OPENSHRIMP_DATA_DIR: "" },
   });
   return {
     code: p.exitCode,
@@ -59,20 +59,21 @@ test("token create, list, revoke", async () => {
 
 test("serve listens on 127.0.0.1 and stops on SIGTERM", async () => {
   const dir = tempDir();
-  const p = Bun.spawn(["bun", cli, "serve", "--port", "0", "--config-dir", dir], {
-    stdout: "pipe",
-  });
+  const data = join(tempDir(), "data");
+  const p = Bun.spawn(
+    ["bun", cli, "serve", "--port", "0", "--config-dir", dir, "--data-dir", data],
+    { stdout: "pipe" },
+  );
   const reader = p.stdout.getReader();
   let out = "";
-  while (!/on (http:\/\/127\.0\.0\.1:\d+)/.test(out)) {
+  while (!/  tokens /.test(out)) {
     const { value, done } = await reader.read();
     if (done) break;
     out += new TextDecoder().decode(value);
   }
   const url = /on (http:\/\/127\.0\.0\.1:\d+)/.exec(out)![1]!;
-  expect(await (await fetch(`${url}/health`)).json()).toMatchObject({
-    ok: true,
-  });
+  expect(await (await fetch(`${url}/health`)).json()).toMatchObject({ ok: true });
+  expect(out).toContain(`data    ${data}`);
   p.kill("SIGTERM");
   expect(await p.exited).toBe(0);
 });

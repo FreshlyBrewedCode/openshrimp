@@ -27,7 +27,7 @@ for another port; the hub accepts the page's loopback origin).
 
 It prints its URLs and logs what connects (devices, refused requests, MCP calls). Ctrl+C stops
 it. Ports: see `LOCAL.md` in the main checkout for the ones free on this machine. In tests use
-`--port 0` (any free port) and a temp `--config-dir`.
+`--port 0` (any free port), a temp `--config-dir` and a temp `--data-dir`.
 
 ## Tokens and roles
 
@@ -57,6 +57,61 @@ Tokens live in `~/.config/openshrimp/tokens.json` (`$XDG_CONFIG_HOME/openshrimp`
 `--config-dir` / `OPENSHRIMP_CONFIG_DIR`), mode 0600, **hashed** (SHA-256): the plain token is
 only ever shown by `token create`. Agents: never touch the real config dir in tests; never paste
 a token into the repo, an issue or a PR.
+
+## The data dir
+
+What must survive a restart lives in the **data dir**, apart from the config dir (which holds
+tokens and the user's settings): `~/.local/share/openshrimp` (`$XDG_DATA_HOME/openshrimp`, or
+`--data-dir` / `OPENSHRIMP_DATA_DIR`). `serve` prints it. Nothing is created until the hub first
+writes something. Agents: tests and manual checks always pass a temp `--data-dir`.
+
+```
+<data dir>/
+  schedules.json          every schedule entry
+  apps/<id>/<n>.json      app manifests, one file per version (the newest 10 kept)
+  stores/<id>.json        each app's store, one JSON document (≤ 64 KiB)
+```
+
+- **Writes are atomic** (temp file, fsync, rename): a crash leaves the old document or the new
+  one. A temp file left by a crash is removed on the next start.
+- **Caps:** an app store 64 KiB, a manifest version 256 KiB, all schedules 1 MiB, 500 schedules
+  per app, 4 KiB of params per schedule. Over a cap the write is refused and the old document
+  stays.
+- **A corrupt file** (not JSON, or not the expected shape) is logged and renamed to
+  `<file>.corrupt-<time>`, kept for a human to look at; the hub starts without it. A corrupt
+  newest manifest version falls back to the one before.
+- **Live widgets are not persisted.** Widgets shown by plain tokens (MCP `show`, agent reports)
+  stay in memory, as before: a restart starts with an empty screen, and integrations report
+  again on their next hook. App widgets are re-created by their apps after a restart (the apps
+  runtime, #39). Keeping one-off widgets would bring back stale cards whose author is gone.
+
+### Schedules
+
+Code: `packages/hub/src/schedule.ts` (`Scheduler`), the times in `wallclock.ts`. An entry is
+`{ owner, id, target, params, at | every, repeat? }`; the owner is `app:<id>`, the id is the
+owner's (the same id again replaces the entry).
+
+| Form                           | Means                                                          |
+| ------------------------------ | -------------------------------------------------------------- |
+| `at: 1765130400000`            | once, at this instant (epoch ms)                               |
+| `at: "2026-12-08T19:00+01:00"` | once (ISO 8601; without an offset: wall-clock time, see below) |
+| `at: "+30m"`                   | once, from now (`s`, `m`, `h`, `d`)                            |
+| `at: "19:00"`                  | once, the next time the clock shows 19:00                      |
+| `at: "19:00", repeat: "daily"` | every day at 19:00 (`"weekdays"`: Monday to Friday)            |
+| `every: 300` or `"5m"`         | every 5 minutes from now (at least 10 s)                       |
+
+- **Time zone:** wall-clock times are in the hub's local zone (`TZ`); tests pin one. A daily
+  entry keeps "19:00", so it follows DST. Over a DST change it still fires once that day: a time
+  in the skipped hour moves forward by the gap (02:30 → 03:30), a time in the repeated hour
+  fires at the first of the two. `every` is plain elapsed time.
+- **Firing:** the apps runtime registers one handler per owner; each due entry is handed to it,
+  one at a time. The entry is advanced (a one-off removed, a repeating one moved on) and saved
+  _before_ the handler runs: at most once per due time, even if the hub dies mid-run. An entry
+  whose owner has no handler (an app not loaded yet) stays stored and fires when one appears.
+- **After a restart:** what came due while the hub was down fires **once, late**; a repeating
+  entry then continues from now (three missed evenings of "daily 19:00" fire once).
+- **One timer** for the next due entry, re-checked at least every minute (a changed system clock
+  or a suspended laptop); no polling loop.
 
 ## Devices: pairing by hand
 
@@ -315,3 +370,5 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
 - One scene for all: every connected device (several simulator tabs, a board) sees the same
   screen, and a button on one changes it for all. The profile is `square-240`.
 - Widgets live in memory: a restart starts empty (integrations report again on their next hook).
+  Apps, their stores and schedules live in the data dir (above), mode 0700, readable by the user
+  only.

@@ -1,11 +1,14 @@
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { Agents } from "./agents.ts";
+import { watchRequests } from "./apps/admin.ts";
+import { installBuiltins } from "./apps/builtins.ts";
 import { AppRuntime } from "./apps/runtime.ts";
 import { HOST, type LanListen } from "./config.ts";
 import { openData, type Data } from "./data.ts";
 import type { DeviceDirectory } from "./device-auth.ts";
 import { Hub, systemClock, tokenOwner, type Clock, type Log } from "./hub.ts";
 import { handleMcp } from "./mcp.ts";
+import { AppTools } from "./mcp-apps.ts";
 import { listenLan, type DeviceSocketData } from "./lan.ts";
 import { hasLab, serveStatic } from "./static.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
@@ -72,6 +75,8 @@ export interface ServeOptions {
   dataDir?: string;
   /** The zone for wall-clock schedules; the hub's local zone by default. */
   timeZone?: string;
+  /** Install the built-in apps (Reminders); true by default. */
+  builtins?: boolean;
   /** Paired devices and the hub id (a `DeviceStore`; default: nobody paired). */
   devices?: DeviceDirectory & { watch?(onChange: () => void): () => void };
   /** Also listen here for devices (`--lan`): `/device` only, paired devices only. */
@@ -92,6 +97,8 @@ export interface Serving {
   data: Data | null;
   /** The apps runtime; null without a data dir (apps need somewhere to live). */
   apps: AppRuntime | null;
+  /** Resolves once the built-in apps are installed or upgraded. */
+  ready: Promise<void>;
   /** The LAN listener's device URL, when `lan` was given. */
   lanUrl: string | null;
   stop(): Promise<void>;
@@ -122,6 +129,16 @@ export function serve(opts: ServeOptions): Serving {
   const apps = data ? new AppRuntime({ hub, data, clock, log }) : null;
   apps?.start();
   data?.schedules.start();
+  const appTools = apps ? new AppTools(apps, hub, clock) : null;
+  // Built-in apps are kept (validated and test-run) in the background; then requests the CLI
+  // queued while no hub ran are applied, and new ones are looked for every second.
+  let stopRequests = () => {};
+  let stopping = false;
+  const ready = (async () => {
+    if (!apps || !opts.dataDir) return;
+    if (opts.builtins !== false) await installBuiltins(apps, log);
+    if (!stopping) stopRequests = watchRequests(opts.dataDir, apps, log);
+  })();
   const allowed = (opts.allowHosts ?? []).map((h) => h.toLowerCase());
   for (const h of allowed)
     log(
@@ -195,6 +212,7 @@ export function serve(opts: ServeOptions): Serving {
           owner: tokenOwner(record.name),
           compose: record.grants.includes("compose"),
           log,
+          apps: appTools,
         });
       }
 
@@ -241,6 +259,8 @@ export function serve(opts: ServeOptions): Serving {
         logRefusal: (l) => hub.logRefusal(l),
       });
     } catch (e) {
+      stopping = true;
+      stopRequests();
       void data?.schedules.stop();
       void apps?.stop();
       agents.close();
@@ -265,9 +285,13 @@ export function serve(opts: ServeOptions): Serving {
     labServed: labDir !== null,
     data,
     apps,
+    ready,
     lanUrl: lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null,
     async stop() {
+      stopping = true;
       stopWatching();
+      await ready.catch(() => {});
+      stopRequests();
       await data?.schedules.stop();
       await apps?.stop();
       agents.close();

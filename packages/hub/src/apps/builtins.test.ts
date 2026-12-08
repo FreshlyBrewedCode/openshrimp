@@ -1,0 +1,234 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ANSWERED_MS } from "@openshrimp/os";
+import { openData } from "../data.ts";
+import { Hub } from "../hub.ts";
+import { FakeDevice, hello, ManualClock } from "../test-kit.ts";
+import { BUILTIN_APPS, installBuiltins, manifestHash } from "./builtins.ts";
+import reminders from "./builtin/reminders.json" with { type: "json" };
+import { AppRuntime } from "./runtime.ts";
+
+// Reminders, the first built-in app: its manifest checked like any app's, its behaviour through
+// its actions, and how built-in apps are installed, upgraded and protected.
+
+// Monday 2026-12-07, 18:00 in Berlin (CET, UTC+1).
+const START = Date.UTC(2026, 11, 7, 17, 0);
+const MIN = 60_000;
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function world(
+  dir = mkdtempSync(join(tmpdir(), "openshrimp-builtins-")),
+  clock = new ManualClock(START),
+) {
+  if (!dirs.includes(dir)) dirs.push(dir);
+  const logs: string[] = [];
+  const log = (l: string) => logs.push(l);
+  const hub = new Hub({ clock, log });
+  const data = openData(dir, { clock, log, timeZone: "Europe/Berlin" });
+  const apps = new AppRuntime({ hub, data, clock, log });
+  apps.start();
+  data.schedules.start();
+  const device = new FakeDevice(hub);
+  device.send(hello());
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) {
+      clock.advance(0);
+      await data.schedules.idle();
+      await apps.idle();
+    }
+  };
+  return {
+    dir,
+    clock,
+    hub,
+    data,
+    apps,
+    logs,
+    settle,
+    choose: (widget: string, value: string) =>
+      device.send({ t: "event", kind: "choose", widget, element: "choice", value }),
+    add: (p: Record<string, unknown>) => apps.call("reminders", "add", p),
+    async advance(ms: number) {
+      const end = clock.now() + ms;
+      while (clock.now() < end) {
+        const next = data.schedules.list().find((e) => e.next > clock.now())?.next ?? Infinity;
+        clock.advance(Math.max(0, Math.min(next, end) - clock.now()));
+        await settle();
+      }
+    },
+    async stop() {
+      await data.schedules.stop();
+      await apps.stop();
+      hub.close();
+    },
+  };
+}
+
+async function withReminders(clock?: ManualClock) {
+  const w = world(undefined, clock);
+  await installBuiltins(w.apps, () => {});
+  return w;
+}
+
+describe("the Reminders manifest", () => {
+  test("is a valid app: no errors, no warnings, the three plain grants", async () => {
+    const w = world();
+    const v = await w.apps.validate(reminders);
+    expect(v.errors).toEqual([]);
+    expect(v.warnings).toEqual([]);
+    expect(v.manifest?.grants).toEqual(["screen", "store", "schedule"]);
+    expect(v.testRuns.every((r) => r.ok)).toBe(true);
+  });
+
+  test("its release goes with its content: a changed file needs a new release and hash", () => {
+    const b = BUILTIN_APPS.find((x) => x.id === "reminders")!;
+    expect({ release: b.release, sha256: manifestHash(b.manifest) }).toEqual({
+      release: b.release,
+      sha256: b.sha256,
+    });
+  });
+});
+
+describe("Reminders", () => {
+  test("add answers when it fires, in words", async () => {
+    const w = await withReminders();
+    const fires = async (at: string, repeat?: string) => {
+      const r = await w.add({ text: "x", at, ...(repeat ? { repeat } : {}) });
+      if (!r.ok) throw new Error(r.error);
+      return r.result as Record<string, string>;
+    };
+    expect(await fires("19:00")).toMatchObject({ fires: "today at 19:00 (in 60 minutes)" });
+    expect(await fires("17:00")).toMatchObject({ fires: "tomorrow at 17:00" });
+    expect(await fires("7:05")).toMatchObject({ fires: "tomorrow at 07:05" });
+    expect(await fires("+1m")).toMatchObject({ fires: "today at 18:01 (in 1 minute)" });
+    expect(await fires("+20s")).toMatchObject({ fires: "today at 18:00 (in under a minute)" });
+    expect(await fires("+3h")).toMatchObject({ fires: "today at 21:00" });
+    expect(await fires("2026-12-11T17:00")).toMatchObject({ fires: "Friday at 17:00" });
+    expect(await fires("2026-12-24T09:00")).toMatchObject({ fires: "Thursday 24 Dec at 09:00" });
+    expect(await fires("08:00", "weekdays")).toMatchObject({
+      fires: "tomorrow at 08:00",
+      repeats: "Monday to Friday at 08:00",
+    });
+    expect(await fires("21:15", "daily")).toMatchObject({
+      fires: "today at 21:15",
+      repeats: "every day at 21:15",
+    });
+  });
+
+  test("add refuses what it cannot do, with a sentence a model can act on", async () => {
+    const w = await withReminders();
+    const err = async (p: Record<string, unknown>) => {
+      const r = await w.add(p);
+      return r.ok ? "" : r.error;
+    };
+    expect(await err({ text: "x".repeat(41), at: "19:00" })).toContain("the limit is 40");
+    expect(await err({ text: "x", at: "7pm" })).toContain('"19:00", not "7pm"');
+    expect(await err({ text: "x", at: "+30m", repeat: "daily" })).toContain(
+      'repeat needs "at" as a time of day like "19:00"',
+    );
+    expect(await err({ text: "x", at: "2026-12-01T09:00" })).toContain("has passed");
+    expect(await err({ text: "   ", at: "19:00" })).toContain("text is empty");
+    expect(await err({ text: "x", at: "19:00", repeat: "hourly" })).toContain(
+      '"daily", "weekdays"',
+    );
+    expect(w.apps.get("reminders")!.store).toEqual({ items: [], next: 1 });
+  });
+
+  test("list: ids, texts, next times, repeats, on screen; and the hub's time", async () => {
+    const w = await withReminders();
+    await w.add({ text: "Trash", at: "18:30" });
+    await w.add({ text: "Standup", at: "09:30", repeat: "weekdays" });
+    await w.advance(30 * MIN);
+    const r = await w.apps.call("reminders", "list", {});
+    expect(r.ok && r.result).toEqual({
+      now: "Monday 18:30",
+      reminders: [
+        { id: "r1", text: "Trash", status: "on the screen now, waiting for Later or Done" },
+        {
+          id: "r2",
+          text: "Standup",
+          next: "tomorrow at 09:30",
+          repeats: "Monday to Friday at 09:30",
+        },
+      ],
+    });
+  });
+
+  test("remove: gone from the store, the schedules and the screen; an unknown id is an error", async () => {
+    const w = await withReminders();
+    await w.add({ text: "Trash", at: "18:30" });
+    await w.advance(30 * MIN);
+    const removed = await w.apps.call("reminders", "remove", { id: "r1" });
+    expect(removed).toMatchObject({ ok: true, result: { removed: "r1", text: "Trash" } });
+    expect(w.hub.ids()).toEqual([]);
+    expect(w.data.schedules.list("app:reminders")).toEqual([]);
+    const again = await w.apps.call("reminders", "remove", { id: "r1" });
+    expect(!again.ok && again.error).toContain('there is no reminder "r1"; list shows the ids');
+  });
+
+  test("two due at once are two cards; Later on one leaves the other", async () => {
+    const w = await withReminders();
+    await w.add({ text: "Trash", at: "19:00" });
+    await w.add({ text: "Call home", at: "19:00" });
+    await w.advance(60 * MIN);
+    expect(w.hub.ids().sort()).toEqual(["reminders.due.r1", "reminders.due.r2"]);
+    w.choose("reminders.due.r1", "later");
+    await w.settle();
+    await w.advance(ANSWERED_MS); // the answered card's "got it" beat
+    expect(w.hub.ids()).toEqual(["reminders.due.r2"]);
+    await w.advance(30 * MIN);
+    expect(w.hub.ids().sort()).toEqual(["reminders.due.r1", "reminders.due.r2"]);
+  });
+});
+
+describe("built-in apps", () => {
+  test("installed once, upgraded to a newer release with the user's items kept", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "openshrimp-builtins-"));
+    const clock = new ManualClock(START);
+    let w = world(dir, clock);
+    const lines: string[] = [];
+    await installBuiltins(w.apps, (l) => lines.push(l));
+    expect(lines).toEqual(["app reminders: built-in release 1 installed"]);
+    await w.add({ text: "Trash", at: "19:00" });
+    await installBuiltins(w.apps, (l) => lines.push(l));
+    expect(lines).toHaveLength(1); // same release: nothing
+    await w.stop();
+
+    // A newer hub carries release 2: installed over release 1; the item and its schedule stay.
+    w = world(dir, clock);
+    const v2 = { ...reminders, description: "Reminders, release two." };
+    await installBuiltins(w.apps, (l) => lines.push(l), [
+      { id: "reminders", release: 2, sha256: manifestHash(v2), manifest: v2 },
+    ]);
+    expect(lines.at(-1)).toBe("app reminders: built-in release 2 installed over release 1");
+    const app = w.apps.get("reminders")!;
+    expect(app.version).toBe(2);
+    expect(app.manifest.description).toBe("Reminders, release two.");
+    expect((app.store.items as { text: string }[]).map((i) => i.text)).toEqual(["Trash"]);
+    expect(w.data.schedules.get("app:reminders", "r1")).toBeDefined();
+    await w.stop();
+
+    // An older hub (release 1 again) leaves release 2 alone.
+    w = world(dir, clock);
+    await installBuiltins(w.apps, (l) => lines.push(l));
+    expect(w.apps.get("reminders")!.version).toBe(2);
+  });
+
+  test("can be paused, not overwritten, edited or removed", async () => {
+    const w = await withReminders();
+    const kept = await w.apps.keep({ ...reminders, title: "Mine" });
+    expect(!kept.ok && kept.error).toContain('"reminders" is built into the hub');
+    const edited = await w.apps.edit("reminders", { title: "Mine" });
+    expect(!edited.ok && edited.error).toContain("built into the hub");
+    const removed = await w.apps.remove("reminders");
+    expect(!removed.ok && removed.error).toContain("can be paused (and resumed), not removed");
+    expect(await w.apps.pause("reminders")).toEqual({ ok: true });
+    expect(w.apps.list()[0]).toMatchObject({ id: "reminders", builtIn: true, paused: true });
+  });
+});

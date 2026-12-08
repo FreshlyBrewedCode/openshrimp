@@ -96,6 +96,7 @@ export class Draft implements Env {
     return s ? this.deps.scheduler.check(s) : undefined;
   };
   scheduleCount = () => this.schedules.size;
+  scheduleList = () => [...this.schedules.values()].map((s) => this.deps.scheduler.check(s));
   checkSchedule = (input: ScheduleInput) => this.deps.scheduler.check(input);
 
   /** Run a function here; a successful run's store and effects stay in the draft. */

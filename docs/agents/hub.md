@@ -34,10 +34,10 @@ it. Ports: see `LOCAL.md` in the main checkout for the ones free on this machine
 MCP and the HTTP API need a bearer token; each client gets its own. A token carries **grants**
 ([ADR 0006](../adr/0006-assistant-and-agent-roles.md)); two **roles** name the usual sets:
 
-| Role        | Grants    | May                                                                                          |
-| ----------- | --------- | -------------------------------------------------------------------------------------------- |
-| `assistant` | `compose` | compose the screen: the MCP tools `show`, `update`, `ask`, `dismiss`, `list`; the agents API |
-| `watched`   | none      | the agents API (report its own status); over MCP it sees no tools at all                     |
+| Role        | Grants    | May                                                                                                                                                            |
+| ----------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assistant` | `compose` | compose the screen: the MCP tools `show`, `update`, `ask`, `dismiss`, `list`, the app tools and app actions ([apps.md](apps.md#the-mcp-tools)); the agents API |
+| `watched`   | none      | the agents API (report its own status); over MCP it sees no tools at all                                                                                       |
 
 ```sh
 nix develop -c bun run hub token create --name my-assistant --role assistant   # printed once, with the claude mcp add line
@@ -70,7 +70,8 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   schedules.json          every schedule entry
   apps/<id>/<n>.json      app manifests, one file per version (the newest 10 kept)
   stores/<id>.json        each app's store, one JSON document (≤ 64 KiB)
-  runtime/<id>.json       the apps runtime's record per app: paused, the widgets it shows
+  runtime/<id>.json       the apps runtime's record per app: paused, approved grants, the widgets it shows
+  requests/               changes the CLI asked for (openshrimp app pause …), until a hub applies them
 ```
 
 - **Writes are atomic** (temp file, fsync, rename): a crash leaves the old document or the new
@@ -121,9 +122,12 @@ owner's (the same id again replaces the entry).
 
 With a data dir, `serve` runs the **apps runtime** (`packages/hub/src/apps/`): kept apps come back
 at start (their widgets too), their triggers and schedules fire, device events on their widgets
-run their functions, all without a model. `serve` prints how many apps are kept. The manifest,
-the tools a function gets, limits, validation and how to debug a run: [apps.md](apps.md). The MCP
-tools to build and call apps come next (#40).
+run their functions, all without a model. At start it installs (or upgrades) the built-in
+**Reminders** app and prints the apps it keeps. Assistants use apps through MCP (`reminders_add`,
+`app_list`, `app_call`, `app_define`, `app_keep`, …); `openshrimp app list / show / pause / resume
+/ remove / approve` looks after them from the terminal, and a running hub applies a change within
+half a second. The manifest, the tools, Reminders, grants, the CLI and how to try it by hand:
+[apps.md](apps.md).
 
 ## Devices: pairing by hand
 
@@ -207,13 +211,21 @@ no initialize needed). Every tool needs the token's **compose** grant: a watched
 empty `tools/list` (and instructions saying it is watched), and a call is refused with an error
 that names the grant and how to get it (`refused mcp … no compose grant` in the log).
 
-| Tool      | Arguments                                                                                                               | Returns                                                                     |
-| --------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `show`    | `widget`: a widget spec (JSON Schema from the catalog)                                                                  | its id; or the readable validation errors (`isError`)                       |
-| `update`  | `id`, and a new `widget` and/or `state` values (top-level keys replace)                                                 | ok, or errors                                                               |
-| `ask`     | `question` (≤ 40), two `options` `{label ≤ 10, value}`, `primary?`, `label?`, `timeout_seconds?` (default 120, max 600) | the chosen value (also `structuredContent.answer`), or "no answer within …" |
-| `dismiss` | `id`                                                                                                                    | ok, or "not on the screen"                                                  |
-| `list`    | `id?`                                                                                                                   | the screen as compact JSON (below); with `id`, that widget's spec and state |
+A compose token gets **instructions** that make it the shrimp assistant (what the shrimp is,
+compose sparingly, read the screen with `list` before changing others' widgets, use an app's
+action for anything that should keep going) and, with a data dir, the **app tools** after the
+screen tools: `app_list`, `app_call`, `app_guide`, `app_define`, `app_test`, `app_keep`,
+`app_edit`, `app_pause`, `app_remove`, and running apps' actions as tools of their own
+(`reminders_add`, …) up to a budget. Those are in [apps.md](apps.md#the-mcp-tools), with their
+sizes. The screen tools:
+
+| Tool      | Arguments                                                                                                                                       | Returns                                                                     |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `show`    | `widget`: a widget spec (JSON Schema from the catalog)                                                                                          | its id; or the readable validation errors (`isError`)                       |
+| `update`  | `id`, and a new `widget` and/or `state` values (top-level keys replace); `widget` is a plain object here (its schema is `show`'s, not repeated) | ok, or errors                                                               |
+| `ask`     | `question` (≤ 40), two `options` `{label ≤ 10, value}`, `primary?`, `label?`, `timeout_seconds?` (default 120, max 600)                         | the chosen value (also `structuredContent.answer`), or "no answer within …" |
+| `dismiss` | `id`                                                                                                                                            | ok, or "not on the screen"                                                  |
+| `list`    | `id?`                                                                                                                                           | the screen as compact JSON (below); with `id`, that widget's spec and state |
 
 `show`'s description carries the whole design prompt (`packages/schema/generated/prompt.md`), so
 a model stays inside the design language. An `ask` shows an orange needs-you widget (question,

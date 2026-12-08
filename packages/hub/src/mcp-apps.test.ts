@@ -1,0 +1,313 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { installBuiltins } from "./apps/builtins.ts";
+import { APP_GUIDE, GUIDE_EXAMPLE } from "./apps/guide.ts";
+import { AppRuntime } from "./apps/runtime.ts";
+import { countdownApp } from "./apps/test-apps.ts";
+import { openData } from "./data.ts";
+import { Hub, type Actor } from "./hub.ts";
+import { ACTION_TOOL_BUDGET, actionToolName, APP_TOOLS, AppTools } from "./mcp-apps.ts";
+import { callTool, COMPOSE_TOOLS, instructions, MCP_INSTRUCTIONS, toolList } from "./mcp.ts";
+import { FakeDevice, hello, ManualClock } from "./test-kit.ts";
+
+// The app tools at the level of a tool call (apps-e2e.test.ts drives them over HTTP).
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+async function setup() {
+  const dir = mkdtempSync(join(tmpdir(), "openshrimp-mcp-apps-"));
+  dirs.push(dir);
+  const clock = new ManualClock(Date.UTC(2026, 11, 7, 17, 0));
+  const hub = new Hub({ clock });
+  new FakeDevice(hub).send(hello());
+  const data = openData(dir, { clock, timeZone: "Europe/Berlin" });
+  const apps = new AppRuntime({ hub, data, clock });
+  apps.start();
+  data.schedules.start();
+  await installBuiltins(apps, () => {});
+  const tools = new AppTools(apps, hub, clock);
+  const as =
+    (by: Actor) =>
+    async (name: string, args: Record<string, unknown> = {}) => {
+      const r = (await callTool(hub, name, args, { ...by, apps: tools })) as CallToolResult;
+      return { ...r, text: (r.content[0] as { text: string }).text };
+    };
+  return {
+    hub,
+    apps,
+    tools,
+    call: as({ owner: "token:alice", compose: true }),
+    bob: as({ owner: "token:bob", compose: true }),
+    watched: as({ owner: "token:hooks", compose: false }),
+  };
+}
+
+const names = (tools: { name: string }[]) => tools.map((t) => t.name);
+const bytes = (v: unknown) => JSON.stringify(v).length;
+
+/** A small app with `n` actions. */
+const appWith = (id: string, n: number) => ({
+  manifestVersion: 1,
+  id,
+  title: id,
+  description: `The ${id} app.`,
+  actions: Object.fromEntries(
+    Array.from({ length: n }, (_, i) => [
+      `a${i}`,
+      { description: `Action ${i}.`, code: "return 1;" },
+    ]),
+  ),
+});
+
+describe("the tool list", () => {
+  test("watched: nothing; compose: the screen tools, the app tools, then running apps' actions", async () => {
+    const { tools, watched } = await setup();
+    expect(toolList(false, tools)).toEqual([]);
+    expect(names(toolList(true))).toEqual([...COMPOSE_TOOLS]);
+    expect(names(toolList(true, tools))).toEqual([
+      ...COMPOSE_TOOLS,
+      ...APP_TOOLS,
+      "reminders_add",
+      "reminders_remove",
+      "reminders_list",
+    ]);
+    for (const name of [...APP_TOOLS, "reminders_add"]) {
+      const r = await watched(name);
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain("needs the compose grant");
+    }
+  });
+
+  test("an action tool carries the app's words and typed params", async () => {
+    const { tools } = await setup();
+    const add = toolList(true, tools).find((t) => t.name === "reminders_add")!;
+    expect(add.description).toStartWith("Reminders: Remind the user of something at a time.");
+    expect(add.inputSchema).toMatchObject({
+      type: "object",
+      required: ["text", "at"],
+      additionalProperties: false,
+      properties: {
+        text: { type: "string", maxLength: 40 },
+        repeat: { enum: ["daily", "weekdays"] },
+      },
+    });
+  });
+
+  test("a budget: built-in apps first, then by id; paused and colliding ones are left out", async () => {
+    const { apps, tools, call } = await setup();
+    for (const [id, n] of [
+      ["alpha", 3],
+      ["beta", 4],
+      ["app", 1], // app_a0: no collision
+    ] as const)
+      expect(await apps.keep(appWith(id, n))).toMatchObject({ ok: true });
+    const listed = names(tools.actionTools(COMPOSE_TOOLS));
+    expect(listed).toHaveLength(ACTION_TOOL_BUDGET);
+    expect(listed.slice(0, 5)).toEqual([
+      "reminders_add",
+      "reminders_remove",
+      "reminders_list",
+      "alpha_a0",
+      "alpha_a1",
+    ]);
+    // Beyond the budget an action is still reachable through app_call.
+    expect((await call("app_call", { app: "beta", action: "a3" })).text).toBe("1");
+    // Called by its tool name anyway (a client may have an older list), it still works.
+    expect((await call("beta_a3")).text).toBe("1");
+
+    await apps.pause("alpha");
+    expect(names(tools.actionTools(COMPOSE_TOOLS))).not.toContain("alpha_a0");
+    expect(names(tools.actionTools(COMPOSE_TOOLS))).toContain("beta_a0");
+
+    // A name that would shadow a tool, or is too long, is not a tool.
+    expect(actionToolName("app", "list")).toBe("app_list");
+    expect(
+      await apps.keep({
+        ...appWith("app", 0),
+        actions: { list: { description: "x", code: "return 2;" } },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(names(tools.actionTools(COMPOSE_TOOLS)).filter((n) => n === "app_list")).toEqual([]);
+    expect(actionToolName("a".repeat(32), "b".repeat(40))).toBeNull();
+    expect(actionToolName("my-app", "go")).toBe("my_app_go");
+  });
+
+  test("sizes stay small (bytes of JSON; the PR has token counts)", async () => {
+    const { tools } = await setup();
+    const all = toolList(true, tools);
+    const app = all.filter((t) => (APP_TOOLS as readonly string[]).includes(t.name));
+    const reminders = all.filter((t) => t.name.startsWith("reminders_"));
+    expect(bytes(app)).toBeLessThan(4000);
+    expect(bytes(reminders)).toBeLessThan(1400);
+    expect(bytes(all.find((t) => t.name === "update"))).toBeLessThan(1000);
+    expect(instructions(true).length).toBeLessThan(900);
+  });
+
+  test("the instructions make the client the shrimp assistant", () => {
+    expect(MCP_INSTRUCTIONS).toStartWith("You are the shrimp assistant");
+    expect(MCP_INSTRUCTIONS).toContain("read the screen with list");
+    expect(instructions(false)).toBe(MCP_INSTRUCTIONS);
+    expect(instructions(true)).toContain("an existing app's action first (reminders_add");
+    expect(instructions(true)).toContain("tell them what it may do");
+  });
+});
+
+describe("building apps", () => {
+  test("the guide's example is a valid app", async () => {
+    const { apps } = await setup();
+    const v = await apps.validate(GUIDE_EXAMPLE);
+    expect(v.errors).toEqual([]);
+    expect(v.warnings).toEqual([]);
+    expect(APP_GUIDE).toContain(JSON.stringify(GUIDE_EXAMPLE));
+  });
+
+  test("define returns errors as data a model can fix; nothing is kept", async () => {
+    const { apps, call } = await setup();
+    const bad = await call("app_define", {
+      manifest: { ...countdownApp(), title: "", on: { "card.choose": "set" } },
+    });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toStartWith("Not valid yet");
+    expect(bad.text).toContain("/title: title is empty.");
+    expect((await call("app_define", { manifest: "nope" as never })).text).toContain(
+      "Error at manifest",
+    );
+    const syntax = await call("app_define", {
+      manifest: { ...countdownApp(), functions: { over: { code: "return (;" } } },
+    });
+    expect(syntax.text).toMatch(/\/functions\/over\/code: SyntaxError: .*\(line 1, column \d+\)/);
+    expect(apps.has("countdown")).toBe(false);
+  });
+
+  test("define, then keep by id: the draft is the caller's own", async () => {
+    const { apps, call, bob } = await setup();
+    const ok = await call("app_define", { manifest: countdownApp() });
+    expect(ok.text).toContain('Valid: "countdown" (Countdown). Test runs: set: ok;');
+    expect(ok.text).toContain(
+      "It would show its own widgets on the screen, keep its own small store of data and run its functions at times it sets.",
+    );
+    expect((await bob("app_keep", { id: "countdown" })).text).toBe(
+      'You have no draft "countdown": app_define it first, or pass the manifest.',
+    );
+    expect((await call("app_keep", {})).isError).toBe(true);
+    const kept = await call("app_keep", { id: "countdown" });
+    expect(kept.text).toContain('Kept "countdown" (Countdown), version 1. It may show');
+    expect(kept.text).toContain(
+      "Its actions: set, clear. Call them with app_call now; in a new session they are also tools of their own (countdown_set, countdown_clear).",
+    );
+    expect(apps.has("countdown")).toBe(true);
+    // The draft is used up; keeping a whole manifest works too.
+    expect((await call("app_keep", { id: "countdown" })).isError).toBe(true);
+    expect((await bob("app_keep", { manifest: countdownApp() })).text).toContain("version 2");
+  });
+
+  test("built-in apps cannot be defined over, kept over, edited or removed", async () => {
+    const { apps, call } = await setup();
+    const manifest = { ...apps.get("reminders")!.manifest, title: "Mine" };
+    expect((await call("app_define", { manifest })).text).toContain(
+      '"reminders" is built into the hub',
+    );
+    expect((await call("app_keep", { manifest })).text).toContain("built into the hub");
+    expect((await call("app_edit", { id: "reminders", patch: { title: "x" } })).isError).toBe(true);
+    expect((await call("app_remove", { id: "reminders" })).text).toContain("not removed");
+  });
+
+  test("test runs a function on a scratch copy; show previews it, owned by the caller", async () => {
+    const { apps, hub, call } = await setup();
+    const tried = JSON.parse(
+      (
+        await call("app_test", {
+          app: "reminders",
+          function: "add",
+          params: { text: "Tea", at: "+5m" },
+        })
+      ).text,
+    );
+    expect(tried).toMatchObject({
+      ok: true,
+      result: { id: "r1", text: "Tea", fires: "today at 18:05 (in 5 minutes)" },
+      would: [{ schedule: "r1", run: "fire", at: "+5m", params: { id: "r1" } }],
+      store: { items: [{ id: "r1", text: "Tea" }], next: 2 },
+    });
+    expect(apps.get("reminders")!.store).toEqual({ items: [], next: 1 });
+
+    const failed = await call("app_test", {
+      app: "reminders",
+      function: "remove",
+      params: { id: "r9" },
+    });
+    expect(failed.isError).toBe(true);
+    expect(JSON.parse(failed.text).error).toContain('there is no reminder "r9"');
+
+    const shown = JSON.parse(
+      (await call("app_test", { app: "reminders", function: "fire", params: { id: "r1" } })).text,
+    );
+    expect(shown).toMatchObject({ ok: true, result: "gone" });
+    await call("app_define", { manifest: countdownApp() });
+    const preview = JSON.parse(
+      (
+        await call("app_test", {
+          app: "countdown",
+          function: "set",
+          params: { to: "+1h", label: "Tea" },
+          show: true,
+        })
+      ).text,
+    );
+    expect(preview.previewed).toHaveLength(1);
+    expect(hub.get(preview.previewed[0])?.owner).toBe("token:alice");
+    expect((await call("app_test", { app: "nope", function: "x" })).isError).toBe(true);
+  });
+
+  test("list, call, pause, resume, remove", async () => {
+    const { apps, call } = await setup();
+    await apps.keep(countdownApp());
+    const listed = JSON.parse((await call("app_list")).text).apps;
+    expect(listed.map((a: { id: string }) => a.id)).toEqual(["countdown", "reminders"]);
+    expect(listed[0].actions.set).toBe(
+      "(to: string, label: string ≤24) Count down to a moment: shows a card until then. [tool countdown_set]",
+    );
+    expect(listed[1]).toMatchObject({ builtIn: true, showing: 0, schedules: 0 });
+
+    const bad = await call("app_call", { app: "countdown", action: "set", params: { to: 5 } });
+    expect(bad.text).toBe("set: to is 5; it must be a string. label is missing (string).");
+    expect((await call("app_call", { app: "countdown", action: "nope" })).text).toContain(
+      'has no action "nope" (it has set, clear)',
+    );
+
+    expect((await call("app_pause", { id: "countdown" })).text).toStartWith('Paused "countdown"');
+    expect(JSON.parse((await call("app_list")).text).apps[0].paused).toBe(true);
+    expect((await call("countdown_set", { to: "+1h", label: "x" })).text).toBe(
+      'The app "countdown" is paused; resume it first.',
+    );
+    expect((await call("app_call", { app: "countdown", action: "clear" })).text).toContain(
+      "is paused",
+    );
+    expect((await call("app_pause", { id: "countdown", resume: true })).text).toStartWith(
+      'Resumed "countdown"',
+    );
+    expect((await call("countdown_clear")).text).toBe('"cleared"');
+
+    expect((await call("app_remove", { id: "countdown" })).text).toStartWith('Removed "countdown"');
+    expect(apps.has("countdown")).toBe(false);
+    expect((await call("app_remove", { id: "countdown" })).text).toBe(
+      'There is no app "countdown".',
+    );
+  });
+
+  test("an app's last failed run shows in the list, for repair", async () => {
+    const { apps, call } = await setup();
+    await apps.keep(countdownApp());
+    await call("app_call", { app: "countdown", action: "set", params: { to: "7pm", label: "x" } });
+    const listed = JSON.parse((await call("app_list")).text).apps[0];
+    expect(listed.lastError).toContain(
+      'set: Error: tools.schedule.once failed: at is epoch ms, an ISO time, "+30m" or "19:00", not "7pm" (line 3',
+    );
+  });
+});

@@ -9,17 +9,27 @@ import { catalog, jsonSchemas, SCHEMA_VERSION } from "@openshrimp/schema";
 import { z } from "zod";
 import { compile } from "./compile.ts";
 import type { Actor, Hub, Snapshot } from "./hub.ts";
+import { APPS_INSTRUCTIONS, type AppTools } from "./mcp-apps.ts";
 
 /** Claude Code shows the tools as `mcp__openshrimp__<tool>`. */
 export const MCP_SERVER_NAME = "openshrimp";
 
-/** Sent as the MCP `instructions`; the design rules ride on the `show` tool's description. */
-export const MCP_INSTRUCTIONS = `OpenShrimp is a small square screen on the user's desk, read from arm's length. show a widget when there is something worth a glance (a timer, a result, progress); update it as it changes; ask when you need a quick two-way decision; dismiss it when it no longer matters; list what is on the screen when you need ids or want to see what is there. One widget per thing, few words. Anything long belongs in your answer, not on the screen.`;
+/**
+ * Sent as the MCP `instructions` to a token with the compose grant: they make any MCP client the
+ * shrimp assistant (ADR 0006). The design rules ride on the `show` tool's description, the app
+ * format on `app_guide`'s answer.
+ */
+export const MCP_INSTRUCTIONS = `You are the shrimp assistant: OpenShrimp is a small square screen on the user's desk, read from arm's length, and you look after it. Compose it sparingly: show a widget only for something worth a glance (a timer, a result, progress), one widget per thing, few words; update it as it changes, ask for a quick two-way decision, dismiss it when it no longer matters. Anything long belongs in your answer. Before you change or dismiss a widget you did not show, read the screen with list.`;
+
+/** The instructions for a compose token: with the apps part when the hub runs apps. */
+export function instructions(apps: boolean): string {
+  return apps ? `${MCP_INSTRUCTIONS} ${APPS_INSTRUCTIONS}` : MCP_INSTRUCTIONS;
+}
 
 /** The instructions for a token without the compose grant (a watched agent). */
 export const WATCHED_INSTRUCTIONS = `OpenShrimp is a small square screen on the user's desk. This connection is a watched agent: its status reaches the screen through the OpenShrimp hooks, and it has no tools here. Composing the screen needs a token with the compose grant (openshrimp token create --role assistant, or openshrimp connect claude-code --role assistant).`;
 
-/** The tools that need the compose grant: today, all of them. */
+/** The screen tools. Every tool needs the compose grant (these and the app tools, mcp-apps.ts). */
 export const COMPOSE_TOOLS = ["show", "update", "ask", "dismiss", "list"] as const;
 
 export const ASK_DEFAULT_SECONDS = 120;
@@ -86,8 +96,9 @@ function argsSchema(schema: z.ZodType): Json {
 }
 
 /** The tools as `tools/list` returns them for a caller with or without the compose grant. */
-export function toolList(compose = true) {
-  return compose ? composeTools() : [];
+export function toolList(compose = true, apps?: AppTools | null) {
+  if (!compose) return [];
+  return [...composeTools(), ...(apps?.tools(COMPOSE_TOOLS) ?? [])];
 }
 
 /** The compose tools. Few, with tight descriptions. */
@@ -111,7 +122,13 @@ function composeTools() {
         type: "object" as const,
         properties: {
           id: { type: "string", description: "The id `show` returned." },
-          widget,
+          // Not the widget schema again: it is `show`'s (thousands of tokens in every session),
+          // and the hub checks the spec all the same.
+          widget: {
+            type: "object",
+            description:
+              "A whole new widget spec, as for show (list with the id returns the current one).",
+          },
           state: {
             type: "object",
             description: 'New values for the widget\'s state, e.g. {"cpu": 42}.',
@@ -206,6 +223,8 @@ function badArgs(error: z.ZodError): CallToolResult {
 export interface McpContext extends Actor {
   signal?: AbortSignal;
   log?: (line: string) => void;
+  /** The app tools, when the hub runs apps (a data dir). */
+  apps?: AppTools | null;
 }
 
 /** Run one tool call. `signal` ends a waiting ask. */
@@ -216,7 +235,7 @@ export async function callTool(
   ctx: McpContext,
 ): Promise<CallToolResult> {
   const by: Actor = { owner: ctx.owner, compose: ctx.compose };
-  if (!ctx.compose && (COMPOSE_TOOLS as readonly string[]).includes(name)) {
+  if (!ctx.compose) {
     ctx.log?.(`refused mcp ${name} by ${ctx.owner}: no compose grant`);
     return text(
       `"${name}" needs the compose grant, and this token is watched (it reports status only). A token with the grant: openshrimp token create --role assistant (or openshrimp connect claude-code --role assistant).`,
@@ -309,7 +328,16 @@ export async function callTool(
       return text(JSON.stringify(listing(hub.snapshot())));
     }
   }
-  return text(`Unknown tool "${name}". The tools are ${COMPOSE_TOOLS.join(", ")}.`, true);
+  if (ctx.apps) {
+    const r = await ctx.apps.call(name, args, { owner: ctx.owner, reserved: COMPOSE_TOOLS });
+    if (r) return r;
+  }
+  return text(
+    `Unknown tool "${name}". The tools are ${toolList(true, ctx.apps)
+      .map((t) => t.name)
+      .join(", ")}.`,
+    true,
+  );
 }
 
 /**
@@ -335,10 +363,10 @@ export async function handleMcp(
     { name: MCP_SERVER_NAME, version: hub.version },
     {
       capabilities: { tools: { listChanged: false } },
-      instructions: ctx.compose ? MCP_INSTRUCTIONS : WATCHED_INSTRUCTIONS,
+      instructions: ctx.compose ? instructions(Boolean(ctx.apps)) : WATCHED_INSTRUCTIONS,
     },
   );
-  const tools = toolList(ctx.compose);
+  const tools = toolList(ctx.compose, ctx.apps);
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, (req, extra) =>
     callTool(hub, req.params.name, req.params.arguments ?? {}, {

@@ -164,3 +164,54 @@ export function lampApp() {
     on: { "switch.toggle": "flip", "nudge.dismiss": "seen" },
   };
 }
+
+/** A small app with two actions, for tool-list sizes and the "build an app through the tools" test. */
+export function countdownApp() {
+  return {
+    manifestVersion: 1,
+    id: "countdown",
+    title: "Countdown",
+    description: "Counts down to a moment the user names; one card, gone when it is over.",
+    state: { to: null, label: "" },
+    widgets: {
+      card: {
+        schemaVersion: 1,
+        root: "widget",
+        elements: {
+          widget: { type: "Widget", props: { status: "calm" }, children: ["value", "label"] },
+          value: { type: "Value", props: { text: { $state: "/when" } } },
+          label: { type: "Label", props: { text: { $state: "/label" } } },
+        },
+      },
+    },
+    actions: {
+      set: {
+        description: "Count down to a moment: shows a card until then.",
+        params: {
+          to: { type: "string", description: 'When: "17:00", "+2h" or ISO 8601.' },
+          label: { type: "string", maxLength: 24, description: "What it counts down to." },
+        },
+        sample: { to: "+2h", label: "Weekend" },
+        code: [
+          `await tools.store.patch("", { to: params.to, label: params.label });`,
+          `await tools.screen.show("card", { state: { when: params.to, label: params.label } });`,
+          `await tools.schedule.once(params.to, "over", {}, { id: "over" });`,
+          `return { counting: params.label };`,
+        ].join("\n"),
+      },
+      clear: {
+        description: "Stop the countdown and take its card off the screen.",
+        code: `await tools.call("over");\nreturn "cleared";`,
+      },
+    },
+    functions: {
+      over: {
+        code: [
+          `await tools.store.patch("", { to: null, label: "" });`,
+          `await tools.screen.dismiss("main");`,
+          `await tools.schedule.cancel("over");`,
+        ].join("\n"),
+      },
+    },
+  };
+}

@@ -12,7 +12,8 @@ import { focusTarget, visible, type OsState, type WidgetEntry } from "./state.ts
  * largest that fits. An open ask is never left below `stack.askMin` (a third: its buttons show
  * down to there): the strips give way down to `stack.minStrip` (30) to make room, so in an
  * accordion of six the ask takes 80 and the strips 30 (round 5, R5bMixed). A peek is a strip
- * over the focused pane's edge.
+ * over the focused pane's edge. Focus with two or more widgets on screen carries the position
+ * dots: the widgets left and right page through, by status, and which one is in view (#81).
  */
 export function sceneOf(s: OsState): Scene {
   const p = profile(s.profile);
@@ -43,6 +44,14 @@ export function sceneOf(s: OsState): Scene {
       ...base,
       layout: "focus",
       panes: [pane(w, "full", canvas)],
+      ...(vis.length >= 2
+        ? {
+            dots: {
+              at: vis.findIndex((x) => x.id === target),
+              statuses: vis.map((x) => (x.status === "notice" && x.quiet ? "calm" : x.status)),
+            },
+          }
+        : {}),
       ...(peeking
         ? {
             peek: {

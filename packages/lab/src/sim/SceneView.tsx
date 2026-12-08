@@ -8,6 +8,7 @@ import { canvasMeasure } from "../render/measure.ts";
 import { P, surfaceColors } from "../render/tokens.ts";
 import { HitButton, Paint, WidgetPane } from "../render/WidgetPane.tsx";
 import { drawsItems, movingContent } from "./content.ts";
+import { dotsAt, type DotDraw } from "./dots.ts";
 import { cornersOf, separatorsOf, type Frame, type FramePane } from "./frame.ts";
 import {
   follow,
@@ -60,9 +61,11 @@ export function SceneView({
   onInput,
 }: SceneViewProps) {
   const motion = useMotion(scene, widgets, time, reducedMotion);
+  const frame = frameAt(motion.transition, time);
   return (
     <FrameView
-      frame={frameAt(motion.transition, time)}
+      frame={frame}
+      dots={dotsAt(motion.dots, frame, time)}
       layers={layersAt(motion, time, reducedMotion, contentMotion !== "snap")}
       now={now}
       scale={scale}
@@ -88,9 +91,13 @@ export function useMotion(
   return next;
 }
 
-/** Draws one frame on the screen: panes (in up to two layers while they cross-fade), lines. */
+/**
+ * Draws one frame on the screen: panes (in up to two layers while they cross-fade), lines, and
+ * the position dots over them (`dots.ts`).
+ */
 export function FrameView({
   frame,
+  dots = [],
   layers,
   now,
   scale = P.canvas.pixelScale,
@@ -98,6 +105,7 @@ export function FrameView({
   onInput,
 }: {
   frame: Frame;
+  dots?: DotDraw[];
   layers: Map<string, ContentLayer>;
   now: number;
   scale?: number;
@@ -143,6 +151,22 @@ export function FrameView({
             now={now}
             contentMotion={contentMotion}
             onInput={onInput}
+          />
+        ))}
+        {dots.map((d, i) => (
+          <div
+            key={`dot${i}`}
+            data-dot={i}
+            style={{
+              position: "absolute",
+              left: d.x,
+              top: d.y,
+              width: d.w,
+              height: d.h,
+              borderRadius: d.w / 2,
+              background: d.color,
+              pointerEvents: "none",
+            }}
           />
         ))}
       </div>

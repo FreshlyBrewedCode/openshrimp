@@ -1,5 +1,6 @@
 import type { Scene } from "@openshrimp/os";
 import { tokens, type WidgetSpec } from "@openshrimp/schema";
+import { followDots, type DotsClock } from "./dots.ts";
 import { ease, frameOf, interpolate, transitionMs, type Frame, type FramePane } from "./frame.ts";
 
 /**
@@ -11,6 +12,8 @@ import { ease, frameOf, interpolate, transitionMs, type Frame, type FramePane } 
 export interface Motion {
   transition: Transition;
   content: Record<string, ContentEntry>;
+  /** The position dots' clock (`dots.ts`), while the scene has dots. */
+  dots?: DotsClock;
 }
 
 export interface Transition {
@@ -66,7 +69,12 @@ export function startMotion(
   const to = frameOf(scene);
   const content: Record<string, ContentEntry> = {};
   for (const [id, spec] of Object.entries(widgets)) content[id] = { spec, since: -Infinity };
-  return { transition: { key: JSON.stringify(scene), from: to, to, start: time, ms: 0 }, content };
+  const dots = followDots(undefined, scene, time);
+  return {
+    transition: { key: JSON.stringify(scene), from: to, to, start: time, ms: 0 },
+    content,
+    ...(dots ? { dots } : {}),
+  };
 }
 
 /**
@@ -82,9 +90,10 @@ export function follow(
   time: number,
   reducedMotion = false,
 ): Motion {
-  let { transition, content } = m;
+  let { transition, content, dots } = m;
   const key = JSON.stringify(scene);
   if (key !== transition.key) {
+    dots = followDots(dots, scene, time);
     const from = frameAt(transition, time);
     const to = frameOf(scene);
     const ms = reducedMotion ? 0 : transitionMs(from, to);
@@ -110,7 +119,9 @@ export function follow(
     content = content === m.content ? { ...content } : content;
     delete content[id];
   }
-  return transition === m.transition && content === m.content ? m : { transition, content };
+  return transition === m.transition && content === m.content
+    ? m
+    : { transition, content, ...(dots ? { dots } : {}) };
 }
 
 /**

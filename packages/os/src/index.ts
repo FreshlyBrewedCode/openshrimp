@@ -5,6 +5,7 @@ export {
   Edge,
   Layout,
   Scene,
+  SceneDots,
   ScenePane,
   ScenePeek,
   WidgetId,

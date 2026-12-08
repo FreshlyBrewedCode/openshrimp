@@ -1,4 +1,4 @@
-import { PaneName, PROFILE_IDS, SurfaceName } from "@openshrimp/schema";
+import { PaneName, PROFILE_IDS, Status, SurfaceName } from "@openshrimp/schema";
 import { z } from "zod";
 
 /**
@@ -43,6 +43,22 @@ export const ScenePeek = z.strictObject({
 });
 export type ScenePeek = z.infer<typeof ScenePeek>;
 
+/**
+ * The position dots (#81, `docs/design/rounds/control-centre.md`): in focus, what the one pane
+ * hides. The widgets left (up) and right (down) step through, in that order, by status (a quiet
+ * notice counts as calm), and which one is in view. The device draws the dots and times them
+ * itself (all of them for a moment after a move or a wake, then only the asks), so no timer
+ * crosses the wire.
+ */
+export const SceneDots = z
+  .strictObject({
+    /** Index into `statuses` of the widget in view (the long mark). */
+    at: z.number().int().nonnegative(),
+    statuses: z.array(Status).min(2).max(6),
+  })
+  .refine((d) => d.at < d.statuses.length, "dots.at is one of the statuses");
+export type SceneDots = z.infer<typeof SceneDots>;
+
 export const Scene = z
   .strictObject({
     profile: z.enum(PROFILE_IDS),
@@ -57,6 +73,8 @@ export const Scene = z
     peek: ScenePeek.optional(),
     /** Widgets that are live but have no room on screen (more than six). */
     overflow: z.number().int().positive().optional(),
+    /** Focus with two or more widgets: the position dots. Absent everywhere else. */
+    dots: SceneDots.optional(),
   })
   .superRefine((scene, ctx) => {
     const issue = (message: string) => ctx.addIssue({ code: "custom", message });
@@ -70,6 +88,8 @@ export const Scene = z
     if (scene.layout === "accordion" ? opens !== 1 : opens !== 0)
       issue("an accordion has exactly one open pane; other layouts none");
     if (scene.peek && scene.layout !== "focus") issue("a peek only rises over a focused pane");
+    if (scene.dots && (scene.layout !== "focus" || n !== 1))
+      issue("dots only show in focus, over its one pane");
     const ids = [...scene.panes.map((p) => p.widget), ...(scene.peek ? [scene.peek.widget] : [])];
     if (new Set(ids).size !== ids.length) issue("a widget appears once per scene");
   });

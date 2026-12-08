@@ -147,8 +147,9 @@ re-exported by `packages/os`) is plain JSON:
 the profile; the layout (`focus`, `stack`, `accordion`) and, for stacks, the direction; the panes
 in stack order, each with widget id, size class (`full`, `half`, `third`, `quarter`, `strip`),
 exact length in design units and surface, one of them `open` in an accordion; an optional `peek`
-(widget, edge, size, surface); and `overflow`, the count of live widgets with no room. A renderer
-animates by matching panes by widget id. No panes is the empty screen.
+(widget, edge, size, surface); `overflow`, the count of live widgets with no room; and in focus
+with two or more widgets `dots`, the position dots' data (below). A renderer animates by
+matching panes by widget id. No panes is the empty screen.
 
 **Rules** (each has a test in `packages/os`):
 
@@ -181,6 +182,12 @@ animates by matching panes by widget id. No panes is the empty screen.
   with a different widget is news and restarts the five minutes (input `update` with `news`).
 - **Got it:** an answered widget (a Choice `input`) that is dismissed within 1 s of the answer
   stays until then (`ANSWERED_MS`), so the device can show the choice confirmed before it goes.
+- **Position dots** (#81): in focus with two or more widgets on screen, the scene's `dots` lists
+  their statuses in the order left and right page through (a quiet notice counts as calm) and
+  `at`, the one in view. The renderer draws the column on the right edge and runs its timing
+  (all of them for 2 s after a move, on arriving in focus and after a wake, then only the asks):
+  the OS sends data, not timers ([ADR 0003](adr/0003-device-protocol-and-controller.md),
+  amendment 2). A stack, an accordion and the device's own screens have none.
 - **Dismissing gives the screen back:** the focus a peek interrupted returns once nothing on
   screen wants attention; the last widget left is full screen.
 - **Buttons:** left / middle / right on the top edge; left (`top`) is always up, right (`bottom`) always down, in navigation and in answering. Short presses navigate; a long left / right (0.8 s) acts on the widget you look at (an ask's first / second option, "seen" on a notice); the long middle belongs to the device (its control centre, power off) and never reaches the hub (#69). The table is in [design/README.md](design/README.md#buttons).

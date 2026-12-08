@@ -1,0 +1,125 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:22px;width:240px}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background:#000;color:#F4EFE8;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'Space Grotesk',sans-serif}
+.full{position:absolute;inset:0;box-sizing:border-box;padding:0 30px;display:flex;flex-direction:column;justify-content:center}
+.stack{position:absolute;inset:0;display:flex;flex-direction:column;gap:2px;background:#000}
+.pane{box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;padding:0 30px;flex:none}
+.r{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 30px;flex:none}
+.k{font-size:15px;font-weight:600;line-height:1.25}
+.v{font-weight:700;letter-spacing:-0.03em}
+.lab{font-size:12px;line-height:15px;font-weight:700;letter-spacing:0.08em}
+.det{font-size:16px;line-height:22px;font-weight:500}
+.m{display:flex;align-items:center;gap:7px}
+.r .k,.r .v{white-space:nowrap}
+.el{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.btns{display:flex;gap:10px}
+.btn{flex:1;height:46px;box-sizing:border-box;border-radius:23px;border:2px solid;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:17px}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{font-weight:400;color:#5a5a5a}
+.tag{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A}
+.grid{display:grid;grid-template-columns:240px 240px;gap:52px 88px;padding:0 20px}
+.q{font:400 14px/20px Inter,sans-serif;color:#3a3a3a;margin:0}
+.q b{color:#111;font-weight:600}
+</style>
+</head><body>
+
+<div style="width: 720px; height: 2120px; box-sizing: border-box; padding: 56px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 40px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ROUND 5 · HIERARCHY · DIRECTION D</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">D · Crew</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">Widgets of one kind share a pane. Your agents become a crew: each one a tile in its status colour. A name shows when there is room; whoever has news or a question steps out into a pane of its own.</p>
+</div>
+<div class="grid"><div class="cell"><div class="tag">SCREEN 1</div><div class="dev" style="background:#2A2826;color:#F4EFE8;"><div class="full" style=""><div style="width:64px;height:64px;border-radius:19px;background:#F4EFE8;display:flex;align-items:center;justify-content:center;flex:none"><svg viewBox="0 0 100 100" width="46" height="46" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#F4EFE8" stroke="none"/></svg></div><div class="v" style="font-size:72px;line-height:70px;margin-top:8px">api</div><div class="det" style="color:#A39E98;margin-top:2px">fix-auth</div><div class="det" style="color:#A39E98">bun test · 2m 14s</div></div></div><div class="cap">One agent <span>· a pane of one keeps its surface</span></div></div>
+<div class="cell"><div class="tag">SCREEN 2</div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="full" style="padding:0 24px"><div class="lab" style="color:#8A8580">AGENTS · 2</div><div style="height:14px"></div><div class="m" style="gap:12px"><div style="width:52px;height:52px;border-radius:16px;background:#2A2826;display:flex;align-items:center;justify-content:center;flex:none"><svg viewBox="0 0 100 100" width="38" height="38" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#2A2826" stroke="none"/></svg></div><div style="min-width:0"><div class="v" style="font-size:22px;line-height:24px">api</div><div class="k" style="color:#8A8580;margin-top:1px;white-space:nowrap">bun test · 2m</div></div></div><div style="height:14px"></div><div class="m" style="gap:12px"><div style="width:52px;height:52px;border-radius:16px;background:#F4EFE8;display:flex;align-items:center;justify-content:center;flex:none"><svg viewBox="0 0 100 100" width="38" height="38" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#F4EFE8" stroke="none"/></svg></div><div style="min-width:0"><div class="v" style="font-size:22px;line-height:24px">shrimp-<br>firmware</div><div class="k" style="color:#8A8580;margin-top:1px;white-space:nowrap">12 files</div></div></div></div></div><div class="cap">Two agents <span>· one crew pane instead of a split</span></div></div>
+<div class="cell"><div class="tag">SCREEN 3</div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="r" style="background:#000;color:#F4EFE8;height:34px;padding-top:8px;"><div class="m" style="gap:9px"><div style="width:22px;height:22px;border-radius:7px;background:#2A2826;display:flex;align-items:center;justify-content:center;flex:none"><svg viewBox="0 0 100 100" width="16" height="16" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="k" style="font-size:15px">api</div></div><div class="v" style="font-size:15px;color:#8A8580">2m</div></div><div class="pane" style="background:#FF6A3D;color:#000;height:168px;"><div class="m" style="gap:10px"><div style="width:32px;height:32px;border-radius:10px;background:#000;display:flex;align-items:center;justify-content:center;flex:none"><svg viewBox="0 0 100 100" width="23" height="23" fill="none" stroke="#FF6A3D" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#FF6A3D" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg></div><div class="lab" style="">DOCS ASKS</div></div><div class="v" style="font-size:28px;line-height:30px;margin-top:6px">Delete the dist folder?</div><div style="height:12px"></div><div class="btns"><div class="btn" style="border-color:#000">Keep</div><div class="btn" style="border-color:#000;background:#000;color:#FF6A3D">Delete</div></div></div><div class="r" style="background:#000;color:#F4EFE8;height:34px;padding-bottom:8px;"><div class="m" style="gap:9px"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#F4EFE8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex:none;display:block" role="img" aria-label="bell"><path d="M6.5 16.5v-5a5.5 5.5 0 0 1 11 0v5l1.8 2.2H4.7zM10.3 21.6h3.4"/></svg><div class="k" style="font-size:15px">Trash out</div></div><div class="v" style="font-size:15px">19:00</div></div></div></div><div class="cap">Three panes <span>· the ask steps out of the crew</span></div></div>
+<div class="cell"><div class="tag">SCREEN 4</div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="r" style="background:#000;color:#F4EFE8;height:58.5px;padding-top:8px"><div class="k" style="color:#8A8580">Agents</div><div class="m" style="gap:6px"><div style="width:34px;height:34px;border-radius:10px;background:#2A2826;display:flex;align-items:center;justify-content:center;flex:none"><svg viewBox="0 0 100 100" width="25" height="25" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div style="width:34px;height:34px;border-radius:10px;background:#F4EFE8;display:flex;align-items:center;justify-content:center;flex:none"><svg viewBox="0 0 100 100" width="25" height="25" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg></div><div style="width:34px;height:34px;border-radius:10px;background:#FF6A3D;display:flex;align-items:center;justify-content:center;flex:none"><svg viewBox="0 0 100 100" width="25" height="25" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg></div></div></div><div class="r" style="background:#1A1816;color:#F4EFE8;height:58.5px;position:relative"><div class="m" style="gap:10px"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#F4EFE8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex:none;display:block" role="img" aria-label="timer"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.6 1.8M9.5 3h5"/></svg><div class="k" style="color:#8A8580">Pasta</div></div><div class="v" style="font-size:24px">12:40</div><div style="position:absolute;left:0;bottom:0;height:3px;width:38%;background:#F4EFE8"></div></div><div class="r" style="background:#000;color:#F4EFE8;height:58.5px;"><div class="m" style="gap:10px"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#F4EFE8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex:none;display:block" role="img" aria-label="bell"><path d="M6.5 16.5v-5a5.5 5.5 0 0 1 11 0v5l1.8 2.2H4.7zM10.3 21.6h3.4"/></svg><div class="k" style="color:#8A8580">Trash out</div></div><div class="v" style="font-size:24px">19:00</div></div><div class="r" style="background:#1A1816;color:#F4EFE8;height:58.5px;padding-bottom:8px"><div class="m" style="gap:10px"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#F4EFE8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex:none;display:block" role="img" aria-label="mail"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3.8 7.6l8.2 6 8.2-6"/></svg><div class="k" style="color:#8A8580">Mail</div></div><div class="v" style="font-size:24px">3</div></div></div></div><div class="cap">Six widgets, four panes <span>· no accordion; three agents are three tiles, no names</span></div></div>
+<div class="cell"><div class="tag">SCREEN 5</div><div class="dev" style="background:#F4EFE8;color:#000;"><div class="full" style=""><div style="width:56px;height:56px;border-radius:17px;background:#000;display:flex;align-items:center;justify-content:center;flex:none"><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="#F4EFE8" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" style="flex:none;display:block" role="img" aria-label="check"><path d="M4 13l5 5 11-12"/></svg></div><div class="v" style="font-size:72px;line-height:70px;margin-top:8px">api</div><div class="det" style="color:#5A5652;margin-top:2px">12 files changed</div></div></div><div class="cap">Done <span>· it steps out, white, the mark in its tile</span></div></div>
+<div class="cell"><div class="tag">SCREEN 5</div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="full" style=""><div style="width:56px;height:56px;border-radius:17px;background:#FF6A3D;display:flex;align-items:center;justify-content:center;flex:none"><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="#000" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" style="flex:none;display:block" role="img" aria-label="cross"><path d="M5 5l14 14M19 5l-14 14"/></svg></div><div class="v" style="font-size:72px;line-height:70px;margin-top:8px">api</div><div class="det" style="color:#8A8580;margin-top:2px">3 tests failing</div></div></div><div class="cap">Failed <span>· an orange tile on black</span></div></div>
+<div class="cell"><div class="tag">SCREEN 5</div><div class="dev" style="background:#F4EFE8;color:#000;"><div class="full" style=""><div style="width:56px;height:56px;border-radius:17px;background:#000;display:flex;align-items:center;justify-content:center;flex:none"><div style="font:700 36px/1 'Space Grotesk',sans-serif;color:#F4EFE8">!</div></div><div class="v" style="font-size:72px;line-height:70px;margin-top:8px">12<span style="font-size:28px">%</span></div><div class="det" style="color:#5A5652;margin-top:2px">Battery · plug me in</div></div></div><div class="cap">Warning <span>· new mark: ! in the tile</span></div></div>
+<div class="cell"><div class="tag">SCREEN 5</div><div class="dev" style="background:#F4EFE8;color:#000;"><div class="full" style=""><div style="width:56px;height:56px;border-radius:17px;background:#000;display:flex;align-items:center;justify-content:center;flex:none"><div style="font:700 36px/1 'Space Grotesk',sans-serif;color:#F4EFE8">i</div></div><div class="v" style="font-size:36px;line-height:38px;margin-top:10px">Update ready</div><div class="det" style="color:#5A5652;margin-top:2px">ShrimpOS 0.3 · tonight</div></div></div><div class="cap">Info <span>· new mark: i in the tile</span></div></div></div>
+<div style="display:flex;flex-direction:column;gap:10px"><p class="q"><b>Hierarchy:</b> on the screen first: kinds › each member's state (the colour of its tile) › the one with news (its own pane: name and hero) › names › detail.</p><p class="q"><b>Fixed, prioritised, may drop:</b> tiles are fixed and never drop. Names show for up to two members, details at full. An ask always gets a pane.</p><p class="q"><b>Freedom:</b> the least: an agent cannot claim a pane while it only works. Marks sit inside the tile, checked against the status as in B.</p><p class="q"><b>Icons and words:</b> the shrimp tile is an agent and its colour is the state: grey works, white is done, orange asks. The four surface colours read when tiny; eyes do not have to. Four marks, drawn in the tile.</p><p class="q"><b>What changes:</b> the most. Scene policy: group panes (an ADR; bends "one widget, one pane" and "the surface travels with the widget", which holds only for a pane of one). Catalog: Widget gets kind. Drop table: a tile form at every size. Agent widget: Label = project, a status, Detail; the hub no longer writes a Value.</p></div>
+</div>
+</body></html>

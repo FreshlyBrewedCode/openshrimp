@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 rm -rf html png && mkdir -p html png
-node flatten.js boards html
+node r5-boards.cjs
+node r5b-boards.cjs
+node flatten.cjs boards html
 # LD_LIBRARY_PATH is cleared because an inherited one breaks Nix's Chromium (glibc mismatch).
 env -u LD_LIBRARY_PATH nix shell nixpkgs#chromium -c bash -c '
   while read -r n w h; do

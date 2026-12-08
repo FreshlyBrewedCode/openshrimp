@@ -3,8 +3,8 @@
 
     serial.py PORT SECONDS [COMMAND]
 
-Prints what the board writes for SECONDS. With COMMAND (`forget-hub`, `key`), sends it as a
-line once the board has printed its key line (`KEY|`), or after 1 s if the board is already up
+Prints what the board writes for SECONDS. With COMMAND (`forget-hub`, `key`, `status`, `press bottom`,
+`wifi-drop 20`, …; docs/agents/firmware.md lists them), sends it as a line once the board has printed its key line (`KEY|`), or after 1 s if the board is already up
 and silent. Opening the port does not reset the board (unlike `espflash monitor`). `flash.sh
 --send` wraps this with the redaction; use that.
 """

@@ -5,7 +5,7 @@ use crate::display::{Fx, PxRect, Radii};
 
 /// Floor of the square root.
 #[inline]
-pub(crate) fn isqrt(n: u32) -> u32 {
+pub(crate) const fn isqrt(n: u32) -> u32 {
     // Digit by digit: no division, 16 steps.
     let mut op = n;
     let mut res = 0u32;
@@ -70,6 +70,26 @@ impl Span {
     }
 }
 
+const fn inset_computed(r: Fx, dy: Fx) -> Fx {
+    r - isqrt((r * r - dy * dy) as u32) as Fx
+}
+
+/// The screen's corner radius, 1/16 px.
+const SCREEN_R: Fx = (crate::tokens::profile::CANVAS_CORNER_RADIUS
+    * crate::tokens::profile::CANVAS_PIXEL_SCALE
+    * 16.0) as Fx;
+
+/// [`RRect::inset_at`] for the screen's radius, every `dy` in `0..SCREEN_R` (3 KB of flash).
+static SCREEN_INSET: [u16; SCREEN_R as usize] = {
+    let mut t = [0u16; SCREEN_R as usize];
+    let mut dy = 1;
+    while dy < SCREEN_R {
+        t[dy as usize] = inset_computed(SCREEN_R, dy) as u16;
+        dy += 1;
+    }
+    t
+};
+
 /// A rectangle with a radius per corner (top left, top right, bottom right, bottom left),
 /// 1/16 px, radii clamped to half the shorter side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +148,8 @@ impl RRect {
     }
 
     /// How far a corner of radius `r` pushes the edge in at `dy` (1/16 px) from its centre line.
+    /// The screen's radius (every pane in a screen corner has it) comes from a table: the
+    /// square root costs about 16 µs per corner row on the C6, which has no FPU.
     #[inline]
     fn inset_at(r: Fx, dy: Fx) -> Fx {
         if r <= 0 || dy <= 0 {
@@ -136,7 +158,10 @@ impl RRect {
         if dy >= r {
             return r;
         }
-        r - isqrt((r * r - dy * dy) as u32) as Fx
+        if r == SCREEN_R {
+            return SCREEN_INSET[dy as usize] as Fx;
+        }
+        inset_computed(r, dy)
     }
 
     /// The inset of one side (left: corners tl, bl) over the row `[ya, yb)`: (largest, smallest).
@@ -236,6 +261,20 @@ impl RRect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_screen_radius_table_is_the_square_root() {
+        assert_eq!(SCREEN_R, 46 * 2 * 16);
+        for dy in 1..SCREEN_R {
+            assert_eq!(
+                RRect::inset_at(SCREEN_R, dy),
+                inset_computed(SCREEN_R, dy),
+                "{dy}"
+            );
+        }
+        assert_eq!(RRect::inset_at(SCREEN_R, 0), 0);
+        assert_eq!(RRect::inset_at(SCREEN_R, SCREEN_R), SCREEN_R);
+    }
 
     fn rr(x: i32, y: i32, w: i32, h: i32, r: i32) -> RRect {
         RRect::new(

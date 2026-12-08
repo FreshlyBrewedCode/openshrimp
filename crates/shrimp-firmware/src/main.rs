@@ -1,21 +1,31 @@
-//! ShrimpOS on the ESP32-C6-Touch-AMOLED-2.16: joins Wi-Fi, connects to the hub, and draws the
-//! hub's scenes at rest with the Rust core (`shrimp-core`). One loop on the main task: network
-//! events arrive over a channel, a batch of them leads to at most one redraw, and a time value
-//! on screen redraws once a second.
+//! ShrimpOS on the ESP32-C6-Touch-AMOLED-2.16: joins Wi-Fi, connects to the hub, draws the
+//! hub's scenes with the Rust core (`shrimp-core`) and moves between them, and sends the three
+//! buttons back. One loop on the main task: network, button and serial events arrive over one
+//! channel; between them it draws a move's frames on an absolute 30 fps schedule, or, at rest,
+//! redraws when something changed or a time value ticks.
 //!
-//! Screens: boot (orange, the shrimp, the version) until the hub's first scene, "no hub" while
-//! the link is down ("not paired", "sign-in failed" or "other hub" when the sign-in is refused),
-//! the hub's scene otherwise.
+//! Screens: boot (orange, the shrimp, the version) until Wi-Fi is up, "no hub" until the hub's
+//! first scene ("not paired", "sign-in failed" or "other hub" when the sign-in is refused), the
+//! hub's scene otherwise. When the link drops, the last scene stays (time values keep ticking)
+//! and after a 3 s grace a strip rises at the bottom: "No hub".
+//!
+//! Buttons ([`buttons`]): BOOT, PWR, KEY are top, middle, bottom. While one unanswered Choice
+//! shows its buttons, top and bottom answer it (`choose`, drawn "got it" at once); everything
+//! else goes to the hub as `button` events, numbered and re-sent after a reconnect until the
+//! hub's `ack` ([`shrimp_core::input`]).
 //!
 //! The sign-in (ADR 0009): the board's Ed25519 key lives in NVS ([`keys`]); every connection
 //! signs the hub's `challenge`. The first hub that lets the board in is the one it signs for
 //! from then on; holding KEY for 3 s at boot or the serial command `forget-hub` ([`console`])
-//! forgets it. Numbers go to the log on lines starting with
-//! `NUM|` (see docs/agents/firmware.md).
+//! forgets it. Numbers go to the log on lines starting with `NUM|` (see
+//! docs/agents/firmware.md).
 
+mod buttons;
+mod clock;
 mod console;
 mod hub;
 mod keys;
+mod motion;
 mod net;
 mod panel;
 mod pmic;
@@ -31,14 +41,22 @@ use esp_idf_svc::{
     nvs::EspDefaultNvsPartition,
     sys,
 };
-use shrimp_core::display::{compose, DisplayList};
+use shrimp_core::display::{compose_answered, compose_cached, LayoutCache};
 use shrimp_core::font::FontMeasure;
-use shrimp_core::frame::Frame;
-use shrimp_core::protocol::{Hello, HubMessage, PROTOCOL_VERSION};
+use shrimp_core::frame::{frame_of, Frame, FrameLayout};
+use shrimp_core::input::{button_choice, Outbox};
+use shrimp_core::layout::Answer;
+use shrimp_core::protocol::{
+    Edge, Event as HubEvent, Hello, HubMessage, ScenePeek, PROTOCOL_VERSION,
+};
+use shrimp_core::raster::Filter;
 use shrimp_core::sign_in::{decode_challenge, to_base64url, HubId};
+use shrimp_core::tokens::{Step, Surface};
 use shrimp_core::widget::Widget;
 
+use buttons::Button;
 use hub::{Effect, Hub};
+use motion::Move;
 use screens::{Local, Why};
 
 /// The firmware's version and the commit it was built from.
@@ -48,8 +66,8 @@ const BUILD: &str = env!("SHRIMP_BUILD");
 const DEVICE: &str = "shrimp-c6";
 /// QSPI clock: Waveshare's demo value (80 MHz is untested with eyes on the screen).
 const PCLK_HZ: u32 = 40_000_000;
-/// Keep the hub's last picture this long after the link drops before "no hub" (a hub restart
-/// takes about a second).
+/// Keep the hub's last picture this long after the link drops before the "No hub" strip (a
+/// hub restart takes about a second).
 const GRACE_US: i64 = 3_000_000;
 /// After the socket opens, say in the log once if no `challenge` came within this long (no
 /// challenge, no `hello`: the hub closes the connection after its own 5 s).
@@ -80,7 +98,7 @@ fn log_heap(tag: &str) {
     log::info!("NUM|heap|{tag}|free={free}|min_free={min}");
 }
 
-/// What the network does, as the main loop sees it (times in µs since boot).
+/// What happens, as the main loop sees it (times in µs since boot).
 pub enum Event {
     /// Wi-Fi came up (has an address) or went down.
     Wifi(bool, i64),
@@ -89,10 +107,59 @@ pub enum Event {
     Closed(u32, i64),
     /// A text frame from client `.0`.
     Text(u32, i64, String),
+    /// A button press (long or short), from the buttons or the serial command `press`.
+    Button(Button, bool, i64),
+    /// Serial command `wifi-drop <seconds>`.
+    WifiDrop(u32),
     /// Serial command `forget-hub`.
     ForgetHub,
     /// Serial command `key`: print the key line again.
     PrintKey,
+    /// Serial command `status`.
+    Status,
+    /// Serial command `tune <key>=<value> …`: drawing switches for measuring.
+    Tune(String),
+    /// Serial command `bench`: render what is on screen again, timed by kind of command.
+    Bench,
+}
+
+/// How moves are drawn; the serial command `tune` changes it for measuring.
+#[derive(Clone, Copy, Debug)]
+struct Tune {
+    /// Scaled text nearest-neighbour while moving (bilinear at rest either way).
+    nearest: bool,
+    /// Strips held until the scan has passed them.
+    paced: bool,
+    /// A move's frame rate, and the rate it falls back to once a frame does not fit.
+    fps: u32,
+    slow_fps: u32,
+}
+
+impl Tune {
+    fn set(&mut self, screen: &mut screen::Screen, args: &str) {
+        for kv in args.split_whitespace() {
+            let Some((k, v)) = kv.split_once('=') else {
+                continue;
+            };
+            let Ok(n) = v.parse::<u32>() else { continue };
+            match k {
+                "nearest" => self.nearest = n != 0,
+                "paced" => self.paced = n != 0,
+                "fps" => self.fps = n.clamp(1, 60),
+                "slow_fps" => self.slow_fps = n.clamp(1, 60),
+                "fill" => screen.skip_fill = n == 0,
+                "strip" => {
+                    screen.strip_w = (n as i32).clamp(8, screen::STRIP_MAX) & !1;
+                }
+                _ => {}
+            }
+        }
+        log::info!(
+            "NUM|tune|{self:?}|strip={}|skip_fill={}",
+            screen.strip_w,
+            screen.skip_fill
+        );
+    }
 }
 
 /// What is on screen.
@@ -100,7 +167,8 @@ pub enum Event {
 enum Showing {
     Boot,
     NoHub(Why),
-    Hub,
+    /// The hub's scene; with the "No hub" strip while the link is down.
+    Hub(Option<Why>),
 }
 
 /// Where the connection to the hub is.
@@ -118,7 +186,7 @@ enum Link {
 fn hello_json(key: &str, sig: &str) -> String {
     let firmware = format!("{VERSION}+{BUILD}");
     let mut h = Hello::new(DEVICE, &firmware);
-    // Buttons yes (wired in #35), touch not yet.
+    // Three buttons, no touch: a Choice is answered with the buttons.
     h.touch = false;
     h.key = Some(key);
     h.sig = Some(sig);
@@ -160,26 +228,63 @@ fn key_held_at_boot() -> bool {
     held
 }
 
-fn compose_local(l: &Local) -> DisplayList {
-    let w = &l.widget;
-    compose(
-        &l.frame,
-        &|id: &str| (id == w.id).then_some(w),
-        0,
-        &FontMeasure,
-    )
+/// The device's own widgets: the boot and "no hub" screens and the strip.
+struct Locals {
+    boot: Local,
+    no_hub: (Why, Local),
+    link: (Why, Widget),
 }
 
-fn compose_hub(hub: &Hub, now: i64) -> DisplayList {
-    let empty = Frame {
-        layout: shrimp_core::frame::FrameLayout::Empty,
+impl Locals {
+    fn no_hub(&mut self, why: &Why) -> &Local {
+        if self.no_hub.0 != *why {
+            self.no_hub = (why.clone(), screens::no_hub(why));
+        }
+        &self.no_hub.1
+    }
+
+    fn link(&mut self, why: &Why) {
+        if self.link.0 != *why {
+            self.link = (why.clone(), screens::link(why));
+        }
+    }
+}
+
+/// The hub's frame with the "No hub" strip over its bottom edge (in place of a peek). The strip
+/// is black unless the pane under it is (then calm 2), so it stands out.
+fn with_strip(hub: &Hub) -> Option<Frame> {
+    let mut scene = hub.scene.clone()?;
+    let under = hub
+        .frame
+        .as_ref()
+        .and_then(|f| {
+            f.panes
+                .iter()
+                .filter(|p| p.peek.is_none())
+                .max_by(|a, b| (a.rect.y + a.rect.h).total_cmp(&(b.rect.y + b.rect.h)))
+        })
+        .map(|p| p.surface);
+    scene.peek = Some(ScenePeek {
+        widget: screens::LINK.into(),
+        edge: Edge::Bottom,
+        size: Step::Strip,
+        length: Step::Strip.size(),
+        surface: if under == Some(Surface::Black) {
+            Surface::Grey
+        } else {
+            Surface::Black
+        },
+    });
+    Some(frame_of(&scene))
+}
+
+fn empty_frame() -> Frame {
+    Frame {
+        layout: FrameLayout::Empty,
         direction: None,
         panes: Vec::new(),
         overflow: 0,
-    };
-    let frame = hub.frame.as_ref().unwrap_or(&empty);
-    let lookup = |id: &str| -> Option<&Widget> { hub.widgets.get(id) };
-    compose(frame, &lookup, now, &FontMeasure)
+    }
 }
 
 fn main() -> anyhow::Result<()> {
@@ -206,16 +311,28 @@ fn main() -> anyhow::Result<()> {
         &i2c_cfg,
     )?);
     pmic.init()?;
-    let mut panel = panel::Panel::new(PCLK_HZ, (screen::STRIP_W * panel::H * 2) as usize)?;
+    let mut panel = panel::Panel::new(PCLK_HZ, (screen::STRIP_MAX * panel::H * 2) as usize)?;
     pmic.panel_power_cycle()?;
     panel.init()?;
     let mut screen = screen::Screen::new(panel)?;
     log_heap("screen");
 
+    let mut locals = Locals {
+        boot: screens::boot(VERSION, BUILD),
+        no_hub: (Why::Wifi, screens::no_hub(&Why::Wifi)),
+        link: (Why::Hub, screens::link(&Why::Hub)),
+    };
     let t = now_us();
-    let list = compose_local(&screens::boot(VERSION, BUILD));
+    let w = &locals.boot.widget;
+    let list = compose_answered(
+        &locals.boot.frame,
+        &|id: &str| (id == w.id).then_some(w),
+        &|_| None,
+        0,
+        &FontMeasure,
+    );
     let compose_us = now_us() - t;
-    let d = screen.show(list)?;
+    let d = screen.show(list, Filter::Bilinear, false)?;
     log::info!(
         "NUM|boot_screen|compose_us={compose_us}|render_us={}|draw_us={}|strips={}",
         d.render_us,
@@ -223,11 +340,20 @@ fn main() -> anyhow::Result<()> {
         d.strips
     );
     let mut showing = Showing::Boot;
+    let mut tune = Tune {
+        nearest: true,
+        paced: true,
+        fps: 30,
+        slow_fps: 20,
+    };
     let forget_at_boot = key_held_at_boot();
 
     let (tx, rx) = mpsc::channel::<Event>();
     if let Err(e) = console::start(tx.clone()) {
         log::warn!("console: no serial commands ({e})");
+    }
+    if let Err(e) = buttons::start(tx.clone()) {
+        log::warn!("buttons: not read ({e})");
     }
     let mut net = if net::configured() {
         Some(net::Net::start(p.modem, sysloop, nvs.clone(), tx)?)
@@ -259,6 +385,9 @@ fn main() -> anyhow::Result<()> {
     let mut challenge_warned = false;
 
     let mut hub = Hub::default();
+    let mut clock = clock::Clock::new();
+    // Event numbers start at a random point per boot, so a restart cannot repeat them.
+    let mut outbox = Outbox::new(unsafe { sys::esp_random() } >> 1);
     let mut link = Link::Down;
     let mut why = if net.is_some() {
         Why::Wifi
@@ -272,21 +401,31 @@ fn main() -> anyhow::Result<()> {
     let mut dirty = true;
     // Earliest receipt of a message whose change is not drawn yet.
     let mut pending_rx: Option<i64> = None;
-    // When a time value on screen changes next (our clock, µs).
+    // When a time value on screen changes next (monotonic µs).
     let mut tick_at: Option<i64> = None;
+    // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
+    let mut target = locals.boot.frame.clone();
+    let mut on_screen = target.clone();
+    let mut moving: Option<Move> = None;
+    // Pane layouts from frame to frame (cleared whenever something may have changed a widget).
+    let mut layouts = LayoutCache::default();
     let mut t_steady = now_us();
+    let mut t_second = now_us();
     let mut msgs = 0u32;
     let mut redraws = 0u32;
     // Redraws for a time value alone (not logged one by one).
     let mut ticks = 0u32;
     // The costliest tick redraw since the last steady line: µs to flush, strips, rows drawn.
     let mut tick_max = (0i64, 0u32, 0u32);
+    let (mut moves, mut presses, mut sent_events, mut acks) = (0u32, 0u32, 0u32, 0u32);
 
     loop {
         let now = now_us();
-        // Sleep until something is due: the next tick, a reconnect, the end of the grace, …
+        // Sleep until something is due: a frame of a move, the next tick, a reconnect, …
         let mut wake = now + 1_000_000;
-        if let Some(t) = tick_at {
+        if let Some(m) = &moving {
+            wake = wake.min(m.next_at());
+        } else if let Some(t) = tick_at {
             wake = wake.min(t);
         }
         if let Some(t) = net.as_mut().and_then(|n| n.poll()) {
@@ -301,6 +440,9 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
+        if !events.is_empty() {
+            layouts.clear();
+        }
         for e in events {
             match e {
                 Event::ForgetHub => {
@@ -321,11 +463,110 @@ fn main() -> anyhow::Result<()> {
                     log_key(&keys);
                     continue;
                 }
+                Event::Bench => {
+                    screen.bench();
+                    continue;
+                }
+                Event::Tune(args) => {
+                    tune.set(&mut screen, &args);
+                    continue;
+                }
+                Event::Status => {
+                    let (free, min) = heap();
+                    log::info!(
+                        "NUM|status|uptime_s={}|link={link:?}|showing={showing:?}|clock={:?}|pending_events={}|answers={}|widgets={}|moving={}|ticks={ticks}|free={free}|min_free={min}",
+                        (now_us() - t_boot) / 1_000_000,
+                        clock.source,
+                        outbox.pending().len(),
+                        hub.answers.len(),
+                        hub.widgets.len(),
+                        moving.is_some()
+                    );
+                    continue;
+                }
+                Event::Button(b, long, t) => {
+                    presses += 1;
+                    let ms = t / 1000;
+                    // A Choice on screen: top and bottom answer it, here and now.
+                    if matches!(showing, Showing::Hub(_)) && !long && b != Button::Middle {
+                        let hub_now = clock.now().unwrap_or(0);
+                        let choice = hub.frame.as_ref().and_then(|f| {
+                            button_choice(
+                                f,
+                                &|id| hub.widget(id),
+                                &|id| hub.answers.contains_key(id),
+                                hub_now,
+                                &FontMeasure,
+                            )
+                        });
+                        if let Some(c) = choice {
+                            let (option, value) = c.options[(b == Button::Bottom) as usize].clone();
+                            log::info!(
+                                "input: {} answers {} with option {option}",
+                                b.name(),
+                                c.widget
+                            );
+                            hub.answered(
+                                &c.widget,
+                                Answer {
+                                    element: c.element,
+                                    option,
+                                },
+                                &c.key,
+                            );
+                            let live = link == Link::Live;
+                            let json = outbox.push(
+                                HubEvent::Choose {
+                                    widget: c.widget,
+                                    element: c.key,
+                                    value,
+                                },
+                                ms,
+                                live,
+                            );
+                            if live && net.as_mut().is_some_and(|n| n.send(&json)) {
+                                sent_events += 1;
+                            }
+                            dirty = true;
+                            pending_rx.get_or_insert(t);
+                            continue;
+                        }
+                    }
+                    if !matches!(showing, Showing::Hub(_)) {
+                        log::info!("input: {} ignored (no hub on screen)", b.name());
+                        continue;
+                    }
+                    let live = link == Link::Live;
+                    let json = outbox.push(
+                        HubEvent::Button {
+                            button: b.name(),
+                            long,
+                        },
+                        ms,
+                        live,
+                    );
+                    if live && net.as_mut().is_some_and(|n| n.send(&json)) {
+                        sent_events += 1;
+                    }
+                    log::info!(
+                        "input: button {} {} to the hub{}",
+                        b.name(),
+                        if long { "long" } else { "short" },
+                        if live { "" } else { " (waits for the link)" }
+                    );
+                    continue;
+                }
+                Event::WifiDrop(s) => {
+                    match net.as_mut() {
+                        Some(n) => n.drop_wifi(s),
+                        None => log::info!("wifi: not configured; nothing to drop"),
+                    }
+                    continue;
+                }
                 _ => {}
             }
             let Some(n) = net.as_mut() else { break };
             match e {
-                Event::ForgetHub | Event::PrintKey => {}
                 Event::Wifi(up, t) => {
                     if up {
                         let since_boot = (t - t_boot) / 1000;
@@ -336,14 +577,15 @@ fn main() -> anyhow::Result<()> {
                         t_wifi_up = Some(t);
                         log_heap("wifi_up");
                         why = Why::Hub;
+                        clock.start_sntp();
                     } else {
                         log::warn!("wifi: link down");
                         why = Why::Wifi;
                         if link != Link::Down {
                             link = Link::Down;
                             hub.reset();
-                            t_down.get_or_insert(t);
                         }
+                        t_down.get_or_insert(t);
                     }
                 }
                 Event::Open(g, t) => {
@@ -395,12 +637,16 @@ fn main() -> anyhow::Result<()> {
                             continue;
                         }
                     };
-                    let is_welcome = matches!(msg, HubMessage::Welcome { .. });
-                    match hub.apply(msg, t / 1000) {
+                    match hub.apply(msg) {
                         Effect::None => {}
                         Effect::Redraw => {
                             dirty = true;
                             pending_rx.get_or_insert(t);
+                        }
+                        Effect::Ack(k) => {
+                            if outbox.ack(k).is_some() {
+                                acks += 1;
+                            }
                         }
                         Effect::Challenge { v, hub_id, nonce } => {
                             let since_open = t_open.map_or(-1, |o| (t - o) / 1000);
@@ -457,40 +703,72 @@ fn main() -> anyhow::Result<()> {
                             };
                             dirty = true;
                         }
-                    }
-                    if is_welcome {
-                        if keys.hub.is_none() {
-                            if let Some(h) = signed_for {
-                                match keys.bind(&h) {
-                                    Ok(()) => log::info!(
-                                        "keys: bound to hub {} (the first hub that let us in)",
-                                        keys::hub_name(&h)
-                                    ),
-                                    Err(e) => log::warn!("keys: storing the hub failed: {e}"),
+                        Effect::Welcome(hub_now) => {
+                            clock.hub_says(hub_now, t / 1000);
+                            if keys.hub.is_none() {
+                                if let Some(h) = signed_for {
+                                    match keys.bind(&h) {
+                                        Ok(()) => log::info!(
+                                            "keys: bound to hub {} (the first hub that let us in)",
+                                            keys::hub_name(&h)
+                                        ),
+                                        Err(e) => log::warn!("keys: storing the hub failed: {e}"),
+                                    }
                                 }
                             }
-                        }
-                        link = Link::Live;
-                        n.welcomed();
-                        why = Why::Hub;
-                        let since_open = t_open.map_or(-1, |o| (t - o) / 1000);
-                        match t_down.take() {
-                            Some(d) if !first_welcome => {
-                                log::info!("NUM|reconnect_ms|{}|since_open_ms={since_open}", (t - d) / 1000)
+                            link = Link::Live;
+                            n.welcomed();
+                            why = Why::Hub;
+                            // What the hub never acknowledged, if it is still fresh: once more.
+                            let again = outbox.resend(t / 1000);
+                            if !again.is_empty() {
+                                log::info!("NUM|resend|events={}", again.len());
                             }
-                            _ => log::info!(
-                                "NUM|first_welcome|since_boot_ms={}|since_wifi_up_ms={}|since_open_ms={since_open}",
-                                (t - t_boot) / 1000,
-                                t_wifi_up.map_or(-1, |u| (t - u) / 1000)
-                            ),
+                            for j in again {
+                                if n.send(&j) {
+                                    sent_events += 1;
+                                }
+                            }
+                            let since_open = t_open.map_or(-1, |o| (t - o) / 1000);
+                            match t_down.take() {
+                                Some(d) if !first_welcome => {
+                                    log::info!("NUM|reconnect_ms|{}|since_open_ms={since_open}", (t - d) / 1000)
+                                }
+                                _ => log::info!(
+                                    "NUM|first_welcome|since_boot_ms={}|since_wifi_up_ms={}|since_open_ms={since_open}",
+                                    (t - t_boot) / 1000,
+                                    t_wifi_up.map_or(-1, |u| (t - u) / 1000)
+                                ),
+                            }
+                            first_welcome = false;
+                            dirty = true;
                         }
-                        first_welcome = false;
                     }
                 }
+                _ => {}
             }
         }
 
         let now = now_us();
+        // Once a second: SNTP's time, and events too old to send (an answer that never reached
+        // the hub can be given again).
+        if now - t_second >= 1_000_000 {
+            t_second = now;
+            clock.poll();
+            for gone in outbox.expire(now / 1000) {
+                match gone {
+                    HubEvent::Choose { widget, .. } => {
+                        log::warn!("input: the answer to {widget} never reached the hub; dropped");
+                        hub.answers.remove(&widget);
+                        dirty = true;
+                    }
+                    HubEvent::Button { button, .. } => {
+                        log::info!("input: a {button} press older than 10 s was not sent; dropped")
+                    }
+                    _ => {}
+                }
+            }
+        }
         // No challenge, no hello: an older hub (protocol 1) or a stuck first frame. Say so once;
         // the hub closes the connection and the board tries again.
         if let Link::Challenge(t0) = link {
@@ -505,7 +783,7 @@ fn main() -> anyhow::Result<()> {
 
         // What should be on screen.
         let want = if link == Link::Live && hub.welcomed && hub.scene.is_some() {
-            Showing::Hub
+            Showing::Hub(None)
         } else if showing == Showing::Boot && now - t_boot < BOOT_MIN_US {
             Showing::Boot
         } else if showing == Showing::Boot
@@ -514,58 +792,136 @@ fn main() -> anyhow::Result<()> {
         {
             // Still joining the network after boot: the boot screen says "starting".
             Showing::Boot
-        } else if showing == Showing::Hub
-            && !why.refused()
-            && t_down.is_some_and(|d| now - d < GRACE_US)
-        {
-            // A quick hub restart does not flash "no hub"; a refusal (unpaired) shows at once.
-            Showing::Hub
+        } else if hub.scene.is_some() && !why.refused() {
+            // The hub was there: its last scene stays (time values keep ticking); after the
+            // grace, a strip says it is away. A refusal (unpaired) takes the screen at once.
+            if t_down.is_some_and(|d| now - d < GRACE_US) {
+                Showing::Hub(None)
+            } else {
+                Showing::Hub(Some(why.clone()))
+            }
         } else {
             Showing::NoHub(why.clone())
         };
         if want != showing {
+            layouts.clear();
             log::info!("screen: {:?} -> {:?}", showing, want);
             showing = want;
             dirty = true;
         }
-        let ticked = !dirty && tick_at.is_some_and(|t| now >= t);
 
-        if dirty || ticked {
-            dirty = false;
+        // The frame at rest for what should be on screen.
+        let next = match &showing {
+            Showing::Boot => locals.boot.frame.clone(),
+            Showing::NoHub(w) => locals.no_hub(w).frame.clone(),
+            Showing::Hub(None) => hub.frame.clone().unwrap_or_else(empty_frame),
+            Showing::Hub(Some(w)) => {
+                locals.link(w);
+                with_strip(&hub).unwrap_or_else(empty_frame)
+            }
+        };
+        if next != target {
+            // Between two pictures of the hub (the strip included) the panes move; to and from
+            // the device's own screens it cuts.
+            let hub_to_hub = matches!(showing, Showing::Hub(_))
+                && !target
+                    .panes
+                    .iter()
+                    .any(|p| p.widget.starts_with('~') && p.widget != screens::LINK);
+            if let Some(m) = moving.take() {
+                m.log("interrupted");
+            }
+            if hub_to_hub {
+                moving = Some(Move::new(
+                    on_screen.clone(),
+                    next.clone(),
+                    now,
+                    tune.fps,
+                    tune.slow_fps,
+                ));
+                moves += 1;
+            }
+            target = next;
+            dirty = true;
+        }
+
+        let ticked = tick_at.is_some_and(|t| now >= t);
+        let frame_due = moving.as_ref().is_some_and(|m| now >= m.next_at());
+        let draw = if moving.is_some() {
+            frame_due
+        } else {
+            dirty || ticked
+        };
+        if draw {
             let t0 = now_us();
-            let hub_now = hub.now(t0 / 1000);
-            let list = match &showing {
-                Showing::Boot => compose_local(&screens::boot(VERSION, BUILD)),
-                Showing::NoHub(w) => compose_local(&screens::no_hub(w)),
-                Showing::Hub => compose_hub(&hub, hub_now.unwrap_or(0)),
+            let hub_now = clock.now().unwrap_or(0);
+            let (frame, last) = match moving.as_mut() {
+                Some(m) => m.frame(t0),
+                None => (target.clone(), true),
             };
+            let in_motion = !last;
+            let link_w = &locals.link.1;
+            let boot_w = &locals.boot.widget;
+            let no_hub_w = &locals.no_hub.1.widget;
+            let lookup = |id: &str| -> Option<&Widget> {
+                match id {
+                    _ if id == boot_w.id => Some(boot_w),
+                    _ if id == no_hub_w.id => Some(no_hub_w),
+                    _ if id == link_w.id => Some(link_w),
+                    _ => hub.widget(id),
+                }
+            };
+            let list = compose_cached(
+                &frame,
+                &lookup,
+                &|id| hub.answer(id),
+                hub_now,
+                &FontMeasure,
+                &mut layouts,
+            );
             let t1 = now_us();
-            let d = screen.show(list)?;
-            let t2 = now_us();
-            redraws += 1;
-            tick_at = match (&showing, hub_now) {
-                (Showing::Hub, Some(hn)) => hub
-                    .next_change(hn)
-                    .and_then(|at| hub.local(at))
-                    .map(|l| l * 1000),
-                _ => None,
+            let filter = if in_motion && tune.nearest {
+                Filter::Nearest
+            } else {
+                Filter::Bilinear
             };
+            let d = screen.show(list, filter, in_motion && tune.paced)?;
+            let t2 = now_us();
+            on_screen = frame;
+            redraws += 1;
+            if let Some(m) = moving.as_mut() {
+                m.drawn(t0, t2 - t0, t1 - t0, d.render_us);
+                if last {
+                    m.log("done");
+                    moving = None;
+                }
+            }
+            let rest = moving.is_none();
+            if rest {
+                dirty = false;
+                hub.settled(&on_screen);
+                tick_at = match &showing {
+                    Showing::Hub(_) => hub.next_change(hub_now).and_then(|at| clock.local_us(at)),
+                    _ => None,
+                };
+            }
             if let Some(rx_t) = pending_rx.take() {
                 log::info!(
-                    "NUM|msg_to_flush_us|{}|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}",
+                    "NUM|msg_to_flush_us|{}|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}|moving={}",
                     t2 - rx_t,
                     t1 - t0,
                     d.render_us,
                     d.total_us,
                     d.strips,
-                    d.rows
+                    d.rows,
+                    in_motion
                 );
-            } else if ticked {
+            } else if ticked && rest {
                 ticks += 1;
                 if d.total_us > tick_max.0 {
                     tick_max = (d.total_us, d.strips, d.rows);
                 }
-            } else {
+            } else if rest && !ticked {
                 log::info!(
                     "NUM|redraw|compose_us={}|render_us={}|draw_us={}|strips={}",
                     t1 - t0,
@@ -580,13 +936,15 @@ fn main() -> anyhow::Result<()> {
             t_steady = now;
             let (free, min) = heap();
             log::info!(
-                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}|tick_max_rows={}",
+                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|clock={:?}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}|tick_max_rows={}|moves={moves}|presses={presses}|events_sent={sent_events}|acks={acks}|pending={}",
                 (now - t_boot) / 1_000_000,
                 net.as_ref().is_some_and(|n| n.wifi_up()),
+                clock.source,
                 hub.widgets.len(),
                 tick_max.0,
                 tick_max.1,
-                tick_max.2
+                tick_max.2,
+                outbox.pending().len()
             );
             tick_max = (0, 0, 0);
         }

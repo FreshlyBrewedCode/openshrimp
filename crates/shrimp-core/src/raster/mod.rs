@@ -162,6 +162,24 @@ fn blend(dst: u16, src: u32, a: u32) -> u16 {
     ((o | (o >> 16)) as u16).to_be()
 }
 
+/// Fills a run with one pixel value: two pixels per 32-bit store, eight stores a step. The C6
+/// does not unroll `[u16]::fill` and takes six times as long for it (31.6 against 4.9 ns a
+/// pixel, measured on the board).
+#[inline]
+fn fill_px(run: &mut [u16], v: u16) {
+    // SAFETY: every bit pattern is a valid `u16` and `u32`.
+    let (head, mid, tail) = unsafe { run.align_to_mut::<u32>() };
+    head.fill(v);
+    tail.fill(v);
+    // Both halves hold the same pixel, so the byte order of the word does not matter.
+    let w = u32::from(v) * 0x1_0001;
+    let (steps, rest) = mid.as_chunks_mut::<8>();
+    for q in steps {
+        *q = [w; 8];
+    }
+    rest.fill(w);
+}
+
 /// A mask byte (0..=255) as coverage 0..=256.
 #[inline(always)]
 fn cov8(m: u8) -> u32 {
@@ -380,7 +398,7 @@ impl Canvas<'_> {
                     for _ in ba..bb {
                         let run = &mut self.px[at..at + n];
                         if alpha >= 256 {
-                            run.fill(v);
+                            fill_px(run, v);
                         } else {
                             for p in run {
                                 *p = blend(*p, src, alpha);
@@ -408,21 +426,42 @@ impl Canvas<'_> {
             return;
         }
         let base = self.row_base(y);
-        for x in s.o0..s.s0 {
-            let a = (r.cov(x, y) * self.clip_cov(x, y, skip)) >> 8;
-            self.put((base + x as isize) as usize, src, (a * alpha) >> 8);
+        if s.o0 < s.s0 || s.s1 < s.o1 {
+            // Edge pixels: the clips' spans of this row once, not per pixel (each costs square
+            // roots), and the shape's own coverage only outside its solid run.
+            let n = self.depth - usize::from(skip && self.depth > 0);
+            let mut spans = [Span::EMPTY; MAX_CLIPS];
+            for (sp, c) in spans.iter_mut().zip(&self.clips[..n]) {
+                *sp = c.row(y);
+            }
+            let cov = |cv: &Canvas, x: i32| {
+                let mut a = if x >= own.s0 && x < own.s1 {
+                    256
+                } else {
+                    r.cov(x, y)
+                };
+                for (sp, c) in spans.iter().zip(&cv.clips[..n]) {
+                    if a == 0 {
+                        break;
+                    }
+                    if x < sp.s0 || x >= sp.s1 {
+                        a = (a * c.cov(x, y)) >> 8;
+                    }
+                }
+                a
+            };
+            for x in (s.o0..s.s0).chain(s.s1..s.o1) {
+                let a = cov(self, x);
+                self.put((base + x as isize) as usize, src, (a * alpha) >> 8);
+            }
         }
         let run = &mut self.px[(base + s.s0 as isize) as usize..(base + s.s1 as isize) as usize];
         if alpha >= 256 {
-            run.fill((src as u16).to_be());
+            fill_px(run, (src as u16).to_be());
         } else {
             for p in run {
                 *p = blend(*p, src, alpha);
             }
-        }
-        for x in s.s1..s.o1 {
-            let a = (r.cov(x, y) * self.clip_cov(x, y, skip)) >> 8;
-            self.put((base + x as isize) as usize, src, (a * alpha) >> 8);
         }
     }
 

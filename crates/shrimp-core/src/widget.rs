@@ -305,19 +305,31 @@ impl Widget {
         Ok(())
     }
 
-    /// When the next time value of the widget changes after `now`, if any ticks.
+    /// When the next time value of the widget changes after `now`, if any ticks: a time text's
+    /// next second, a moving bar's next pixel ([`crate::time::Progress::next_change`]).
     pub fn next_change(&self, now: Ms) -> Option<Ms> {
         let mut next: Option<Ms> = None;
-        let mut see = |t: &Text| {
-            if let Text::Time(tt) = t {
-                let n = tt.next_change(now);
-                next = Some(next.map_or(n, |m| m.min(n)));
-            }
-        };
+        let mut at = |n: Ms| next = Some(next.map_or(n, |m: Ms| m.min(n)));
         for e in &self.elements {
             match &e.kind {
-                Kind::Value { text, .. } => see(text),
-                Kind::Detail { parts } => parts.iter().for_each(&mut see),
+                Kind::Value {
+                    text: Text::Time(tt),
+                    ..
+                } => at(tt.next_change(now)),
+                Kind::Detail { parts } => {
+                    for p in parts {
+                        if let Text::Time(tt) = p {
+                            at(tt.next_change(now));
+                        }
+                    }
+                }
+                Kind::Bar {
+                    value: Fraction::Progress(p),
+                } => {
+                    if let Some(n) = p.next_change(now) {
+                        at(n);
+                    }
+                }
                 _ => {}
             }
         }

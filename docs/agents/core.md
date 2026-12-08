@@ -17,6 +17,7 @@ WebAssembly in the lab. `crates/shrimp-render` (std) renders the shared scenario
 | `layout` (`column`, `row`, …) | Widget + pane → which elements show, in which form, where (design units, keyed per element part) | `render/layout.ts`                   |
 | `frame`                       | `frame_of(scene)`, `interpolate(a, b, t, ms)`, easing, corners, separators                       | `sim/frame.ts`                       |
 | `display`                     | `compose(frame, widgets, now, measure)`: the screen as commands in 1/16 device pixels            | `render/WidgetPane.tsx`, `SceneView` |
+| `input`                       | Which Choice a device's buttons answer (`button_choice`); numbered events until `ack` (`Outbox`) | `device/state.ts`                    |
 | `raster` (feature `raster`)   | `draw(list, area, buf, opts)`: any rectangle of a display list into RGB565; `raster::baked` data | the browser's canvas                 |
 
 The way through: `HubMessage::parse` → `Widget` / `Scene` → `frame_of` (or `interpolate`) →
@@ -169,5 +170,14 @@ dev-dependencies pull `std` into the build and hide a float method `core` lacks.
   sets it when a button answers (device-local; the scene carries no answer). The chosen button is
   filled with a check, the other dimmed, and the Choice has no touch targets. A `Hit` carries the
   option's index for it.
+- **Moves reuse layouts:** `compose_cached(…, &mut LayoutCache)` keeps pane layouts between
+  frames, keyed by widget and rev, size, corners, surface, answer and the next tick of its time
+  values (a `$progress` bar holds still between its redraw steps, `Progress::next_change`, as at
+  rest). A `patch` keeps the rev: the caller clears the cache when a widget changes. The firmware
+  does (compose went from 7 to 9 ms a frame to about 2 on the C6).
+- **Rasterizer costs on the C6** (no FPU, no unrolling of `[u16]::fill`): opaque runs are filled
+  with unrolled 32-bit stores (`fill_px`), and the rows of a corner with the screen's radius take
+  their insets from a table (`SCREEN_INSET`) instead of a square root per row. Both are pixel
+  exact (the goldens). Blending (alpha below 255) is still about 220 ns a pixel there.
 - Keep the display list small: a full screen is tens of commands, a few kilobytes.
 - The drawing paths (`raster`) stay integer only and allocate nothing; check with the bench.

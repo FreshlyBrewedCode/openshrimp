@@ -1,9 +1,21 @@
-//! What the hub told us: the widgets it defined, the scene, and its clock. Plain state, no I/O:
-//! the main loop feeds it parsed messages and draws what it holds.
+//! What the hub told us: the widgets it defined, the scene, and the answers given on this
+//! device. Plain state, no I/O: the main loop feeds it parsed messages and draws what it holds.
+//!
+//! The rules are the lab's (`packages/lab/src/device/state.ts`):
+//! - `welcome` drops every widget: the hub resends them all and the scene. Until that scene
+//!   arrives the old widgets stay drawable (`stale`), so a reconnect shows no black frame.
+//! - `define`: a new `id` or `rev` replaces the widget; the same `id` + `rev` again is a no-op.
+//! - `patch` replaces whole prop values for the widget's current `rev`; `scene` is always the
+//!   whole scene; `forget` frees the widget.
+//! - A Choice answered here shows as chosen until the widget goes, gets a new `rev`, or a patch
+//!   changes that Choice (a new question).
+//! - A widget the hub forgets stays drawable (with its answer) until the move that takes it off
+//!   screen is over (`gone`): the hub sends `forget` with the scene that removes it.
 
 use std::collections::BTreeMap;
 
 use shrimp_core::frame::{frame_of, Frame};
+use shrimp_core::layout::Answer;
 use shrimp_core::protocol::{HubMessage, Scene};
 use shrimp_core::time::Ms;
 use shrimp_core::widget::Widget;
@@ -21,36 +33,67 @@ pub enum Effect {
         hub_id: String,
         nonce: String,
     },
+    /// The hub let us in; its clock (epoch ms).
+    Welcome(Ms),
+    /// The hub handled event `n`.
+    Ack(u32),
     /// The hub refused us and closes the link (`error` with `fatal`): show the code.
     Refused(String),
+}
+
+/// A Choice answered on this device.
+#[derive(Clone, Debug)]
+pub struct Answered {
+    pub answer: Answer,
+    /// The Choice's key and the widget's rev when it was answered.
+    pub key: String,
+    pub rev: u32,
 }
 
 #[derive(Default)]
 pub struct Hub {
     pub widgets: BTreeMap<String, Widget>,
+    /// The widgets of the last connection, drawable until its scene is replaced.
+    stale: BTreeMap<String, Widget>,
     pub scene: Option<Scene>,
     /// The scene as pane rectangles (at rest), kept with the scene.
     pub frame: Option<Frame>,
-    /// The hub's clock minus ours, ms (set by `welcome`).
-    offset: Option<Ms>,
     /// `welcome` arrived on this connection.
     pub welcomed: bool,
+    /// A scene arrived since the last `welcome`.
+    fresh_scene: bool,
+    pub answers: BTreeMap<String, Answered>,
+    /// Forgotten widgets (and their answers) while a move may still draw them leaving.
+    gone: BTreeMap<String, (Widget, Option<Answered>)>,
 }
 
 impl Hub {
-    /// A new connection: nothing from the old one counts until the next `welcome`.
+    /// The connection closed: nothing from it counts until the next `welcome`; the last picture
+    /// stays (the screen says the hub is away).
     pub fn reset(&mut self) {
         self.welcomed = false;
     }
 
-    /// The hub's time (epoch ms) at our monotonic `local_ms`, once a `welcome` set the clock.
-    pub fn now(&self, local_ms: Ms) -> Option<Ms> {
-        self.offset.map(|o| local_ms + o)
+    /// A widget to draw: this connection's, else the last connection's until its scene goes.
+    pub fn widget(&self, id: &str) -> Option<&Widget> {
+        self.widgets
+            .get(id)
+            .or_else(|| self.stale.get(id))
+            .or_else(|| self.gone.get(id).map(|g| &g.0))
     }
 
-    /// Our monotonic ms at the hub's time `at`.
-    pub fn local(&self, at: Ms) -> Option<Ms> {
-        self.offset.map(|o| at - o)
+    pub fn answer(&self, id: &str) -> Option<Answer> {
+        self.answers
+            .get(id)
+            .or_else(|| self.gone.get(id).and_then(|g| g.1.as_ref()))
+            .map(|a| a.answer)
+    }
+
+    /// The screen is at rest on `frame`: forgotten widgets it does not show are not drawn any
+    /// more (one it still shows waits for the scene that takes it away).
+    pub fn settled(&mut self, frame: &Frame) {
+        self.gone
+            .retain(|id, _| frame.panes.iter().any(|p| p.widget == *id));
     }
 
     /// Whether widget `id` is on screen.
@@ -61,22 +104,22 @@ impl Hub {
         })
     }
 
-    pub fn apply(&mut self, msg: HubMessage, local_ms: Ms) -> Effect {
+    pub fn apply(&mut self, msg: HubMessage) -> Effect {
         match msg {
             HubMessage::Challenge { v, hub_id, nonce } => Effect::Challenge { v, hub_id, nonce },
             HubMessage::Welcome { v, hub, now } => {
                 log::info!("hub: welcome (protocol {v}, hub {hub})");
-                // The hub resends every widget and the scene after `welcome`: start clean.
-                self.widgets.clear();
-                self.scene = None;
-                self.frame = None;
-                self.offset = Some(now - local_ms);
+                self.stale = std::mem::take(&mut self.widgets);
                 self.welcomed = true;
-                Effect::Redraw
+                self.fresh_scene = false;
+                Effect::Welcome(now)
             }
             HubMessage::Define(w) => {
                 if self.widgets.get(&w.id).is_some_and(|old| old.rev == w.rev) {
                     return Effect::None; // the same define twice is a no-op
+                }
+                if self.answers.get(&w.id).is_some_and(|a| a.rev != w.rev) {
+                    self.answers.remove(&w.id);
                 }
                 let shown = self.visible(&w.id);
                 self.widgets.insert(w.id.clone(), w);
@@ -94,6 +137,14 @@ impl Hub {
                     log::warn!("hub: patch for {id} ignored: {e}");
                     return Effect::None;
                 }
+                // A patch to the answered Choice itself is a new question.
+                if self
+                    .answers
+                    .get(&id)
+                    .is_some_and(|a| rev == a.rev && set.contains_key(&a.key))
+                {
+                    self.answers.remove(&id);
+                }
                 if self.visible(&id) {
                     Effect::Redraw
                 } else {
@@ -101,20 +152,31 @@ impl Hub {
                 }
             }
             HubMessage::Scene(s) => {
+                if !self.fresh_scene {
+                    // The first scene since `welcome`: the old connection's widgets are gone.
+                    self.fresh_scene = true;
+                    self.stale.clear();
+                    let widgets = &self.widgets;
+                    self.answers.retain(|id, _| widgets.contains_key(id));
+                }
                 self.frame = Some(frame_of(&s));
                 self.scene = Some(s);
                 Effect::Redraw
             }
             HubMessage::Forget { id } => {
                 let shown = self.visible(&id);
-                self.widgets.remove(&id);
+                if let Some(w) = self.widgets.remove(&id) {
+                    let a = self.answers.remove(&id);
+                    self.gone.insert(id, (w, a));
+                }
                 if shown {
                     Effect::Redraw
                 } else {
                     Effect::None
                 }
             }
-            HubMessage::Ack { .. } | HubMessage::Unknown => Effect::None,
+            HubMessage::Ack { n } => Effect::Ack(n),
+            HubMessage::Unknown => Effect::None,
             HubMessage::Error {
                 code,
                 message,
@@ -134,7 +196,20 @@ impl Hub {
         }
     }
 
-    /// When the picture changes next by itself (a ticking time value on screen), hub time.
+    /// Answers widget `id`'s Choice on this device (drawn confirmed at once).
+    pub fn answered(&mut self, id: &str, answer: Answer, key: &str) {
+        let rev = self.widget(id).map_or(0, |w| w.rev);
+        self.answers.insert(
+            id.to_string(),
+            Answered {
+                answer,
+                key: key.to_string(),
+                rev,
+            },
+        );
+    }
+
+    /// When the picture changes next by itself (a ticking time value on screen), epoch ms.
     pub fn next_change(&self, now: Ms) -> Option<Ms> {
         let scene = self.scene.as_ref()?;
         scene
@@ -142,7 +217,7 @@ impl Hub {
             .iter()
             .map(|p| p.widget.as_str())
             .chain(scene.peek.as_ref().map(|p| p.widget.as_str()))
-            .filter_map(|id| self.widgets.get(id)?.next_change(now))
+            .filter_map(|id| self.widget(id)?.next_change(now))
             .min()
     }
 }

@@ -87,7 +87,28 @@ impl TimeText {
     }
 }
 
+/// How often a moving bar is redrawn at most: one device pixel of a full-width bar (480 px)
+/// takes `span / 480`, but never less than this ...
+pub const PROGRESS_MIN_STEP_MS: Ms = 100;
+/// ... and never more than this (a long timer still moves visibly once a second).
+pub const PROGRESS_MAX_STEP_MS: Ms = 1000;
+
 impl Progress {
+    /// When the bar should be redrawn next after `now`: in steps from `from` of about the time
+    /// its fill takes to move one device pixel of a full-width bar (between
+    /// [`PROGRESS_MIN_STEP_MS`] and [`PROGRESS_MAX_STEP_MS`]); at `from` if it has not started;
+    /// None once it is full. The same for every `now` within a step.
+    pub fn next_change(&self, now: Ms) -> Option<Ms> {
+        if now >= self.to {
+            return None;
+        }
+        if now < self.from {
+            return Some(self.from);
+        }
+        let step = ((self.to - self.from) / 480).clamp(PROGRESS_MIN_STEP_MS, PROGRESS_MAX_STEP_MS);
+        Some((self.from + ((now - self.from) / step + 1) * step).min(self.to))
+    }
+
     pub fn value(&self, now: Ms) -> f32 {
         let span = self.to - self.from;
         let done = if span <= 0 {
@@ -355,5 +376,31 @@ mod tests {
         assert_eq!(r.value(T0 + 250), 0.75);
         let empty = Progress { to: T0, ..p };
         assert_eq!(empty.value(T0 - 1), 1.0);
+    }
+
+    #[test]
+    fn progress_ticks_about_once_per_pixel_until_it_is_full() {
+        let p = Progress {
+            from: T0,
+            to: T0 + 240_000,
+            remaining: true,
+        };
+        assert_eq!(p.next_change(T0 - 5_000), Some(T0));
+        // Four minutes over 480 px: every 500 ms.
+        assert_eq!(p.next_change(T0 + 1_000), Some(T0 + 1_500));
+        assert_eq!(p.next_change(T0 + 1_499), Some(T0 + 1_500));
+        assert_eq!(p.next_change(T0 + 239_800), Some(T0 + 240_000));
+        assert_eq!(p.next_change(T0 + 240_000), None);
+        // Short spans are capped at 10 redraws a second, long ones at one a second.
+        let quick = Progress {
+            to: T0 + 2_000,
+            ..p
+        };
+        assert_eq!(quick.next_change(T0), Some(T0 + PROGRESS_MIN_STEP_MS));
+        let slow = Progress {
+            to: T0 + 3_600_000,
+            ..p
+        };
+        assert_eq!(slow.next_change(T0), Some(T0 + PROGRESS_MAX_STEP_MS));
     }
 }

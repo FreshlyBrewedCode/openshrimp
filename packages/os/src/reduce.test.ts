@@ -302,11 +302,11 @@ describe("surfaces", () => {
   test("a pane keeps its surface when it opens or grows to full screen", () => {
     const o = os().add("pasta").add("api").add("web").status("api", "notice");
     expect(o.panes).toEqual(["pasta:third:black", "api:third:white", "web:third:black"]);
-    o.press("bottom").press("bottom");
+    o.press("top").press("bottom");
     expect(o.panes[1]).toBe("api:half:white*");
     o.press("middle");
     expect(o.panes).toEqual(["api:full:white"]);
-    const p = many(3).press("bottom").press("bottom").press("middle");
+    const p = many(3).press("top").press("bottom").press("middle");
     expect(p.panes).toEqual(["w2:full:calm2"]);
   });
 
@@ -438,19 +438,33 @@ describe("dismissing gives the screen back", () => {
   });
 });
 
-describe("buttons (proposed mapping)", () => {
-  test("bottom opens the first pane and moves down; past the end the stack is equal again", () => {
+describe("buttons (left = top = up, right = bottom = down)", () => {
+  test("from an even split top opens the first pane, bottom the last", () => {
+    const open = (o: ReturnType<typeof many>) => o.scene.panes.findIndex((p) => p.open);
+    expect(open(many(3).press("top"))).toBe(0);
+    expect(open(many(3).press("bottom"))).toBe(2);
+    expect(open(many(2).press("top"))).toBe(0);
+    expect(open(many(2).press("bottom"))).toBe(1);
+  });
+
+  test("top moves up and bottom down; past the end the stack is equal again", () => {
     const o = many(3);
     const open = () => o.scene.panes.findIndex((p) => p.open);
-    o.press("bottom");
+    o.press("top");
     expect(open()).toBe(0);
     o.press("bottom");
     expect(open()).toBe(1);
-    o.press("bottom").press("bottom");
-    expect(o.scene.layout).toBe("stack");
-    o.press("top");
+    o.press("bottom");
     expect(open()).toBe(2);
-    o.press("top").press("top").press("top");
+    o.press("bottom");
+    expect(o.scene.layout).toBe("stack");
+    expect(open()).toBe(-1);
+    o.press("bottom");
+    expect(open()).toBe(2);
+    o.press("top");
+    expect(open()).toBe(1);
+    o.press("top").press("top");
+    expect(open()).toBe(-1);
     expect(o.scene.layout).toBe("stack");
   });
 
@@ -460,10 +474,12 @@ describe("buttons (proposed mapping)", () => {
     expect(o.scene.panes.at(-1)!.open).toBe(true);
     for (let i = 0; i < 6; i++) o.press("top");
     expect(o.scene.panes[0]!.open).toBe(true);
+    for (let i = 0; i < 6; i++) o.press("bottom");
+    expect(o.scene.panes.at(-1)!.open).toBe(true);
   });
 
   test("middle focuses the open pane; again goes back to the stack with it open", () => {
-    const o = many(4).press("bottom").press("bottom");
+    const o = many(4).press("top").press("bottom");
     o.press("middle");
     expect(o.panes).toEqual(["w2:full:calm2"]);
     o.press("middle");
@@ -501,11 +517,7 @@ describe("buttons (proposed mapping)", () => {
     expect(ask.panes).toEqual(["docs:full:orange"]);
     const calm = os().add("pasta").press("middle", "long");
     expect(calm.panes).toEqual(["pasta:full:black"]);
-    const acc = many(4)
-      .status("w2", "notice")
-      .press("bottom")
-      .press("bottom")
-      .press("middle", "long");
+    const acc = many(4).status("w2", "notice").press("top").press("bottom").press("middle", "long");
     expect(acc.scene.panes.map((p) => p.widget)).toEqual(["w1", "w3", "w4"]);
   });
 

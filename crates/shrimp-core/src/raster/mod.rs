@@ -40,6 +40,7 @@ const ROW: usize = 384;
 pub const STACK_BYTES: usize = MAX_CLIPS * core::mem::size_of::<RRect>()
     + ROW
     + 2 * core::mem::size_of::<Canvas<'static, false>>()
+    + LOCAL_SLOTS * core::mem::size_of::<shape::Slot>()
     + 2048;
 
 /// A rectangle of the screen in device pixels: what one call draws.
@@ -213,7 +214,44 @@ fn cov8(m: u8) -> u32 {
 /// The same pixels come out whatever the area: a strip of a frame is exactly that part of the
 /// whole frame.
 pub fn draw(list: &DisplayList, area: Area, buf: &mut [u16], opts: &Options) {
-    draw_with::<false>(list, area, buf, opts, 0);
+    let slots: [shape::Slot; LOCAL_SLOTS] = Default::default();
+    draw_with::<false>(list, area, buf, opts, 0, &slots);
+}
+
+/// Corner insets one draw remembers on its own (on the stack).
+const LOCAL_SLOTS: usize = 16;
+
+/// What draws remember from one to the next, for a caller that draws many strips and frames
+/// ([`draw_in`]): the corner insets of rounded rectangles off the screen's radius (a button's
+/// pill, the outline inside it), each a square root on the C6, worked out once instead of in
+/// every strip the corner crosses and every frame it stays put. An inset depends only on the
+/// radius and the row, so what is remembered is never stale: **the same pixels** as [`draw`].
+/// 256 slots, 3 KB.
+#[derive(Clone)]
+pub struct Memo {
+    slots: [shape::Slot; 256],
+}
+
+impl Default for Memo {
+    fn default() -> Memo {
+        Memo {
+            slots: core::array::from_fn(|_| Default::default()),
+        }
+    }
+}
+
+/// [`draw`] (or, with `moving`, [`draw_moving`]) remembering corner insets in `memo` across
+/// calls: the same pixels, fewer square roots.
+pub fn draw_in(
+    list: &DisplayList,
+    area: Area,
+    buf: &mut [u16],
+    opts: &Options,
+    moving: bool,
+    memo: &Memo,
+) {
+    let floor = if moving { FADE_FLOOR } else { 0 };
+    draw_with::<false>(list, area, buf, opts, floor, &memo.slots);
 }
 
 /// Opacity below which [`draw_moving`] leaves a draw out (about 10 %): a fade that would
@@ -226,22 +264,26 @@ pub const FADE_FLOOR: u8 = 26;
 /// starts a frame late). **Not pixel-identical**: the cheaper step a firmware can take
 /// before giving up the morph (`docs/agents/core.md`, the C6 estimate). Never at rest.
 pub fn draw_moving(list: &DisplayList, area: Area, buf: &mut [u16], opts: &Options) {
-    draw_with::<false>(list, area, buf, opts, FADE_FLOOR);
+    let slots: [shape::Slot; LOCAL_SLOTS] = Default::default();
+    draw_with::<false>(list, area, buf, opts, FADE_FLOOR, &slots);
 }
 
 /// [`draw`], counting the work it does by kind ([`Work`]): the input of the C6 cost model
 /// (`shrimp-render`'s `bench`). The same pixels as `draw`; the counting is compiled out of
 /// `draw` itself (a const parameter), so the device pays nothing for it.
-/// With `moving`, as [`draw_moving`].
+/// With `moving`, as [`draw_moving`]; with a `memo`, as [`draw_in`].
 pub fn draw_counted(
     list: &DisplayList,
     area: Area,
     buf: &mut [u16],
     opts: &Options,
     moving: bool,
+    memo: Option<&Memo>,
 ) -> Work {
     let floor = if moving { FADE_FLOOR } else { 0 };
-    draw_with::<true>(list, area, buf, opts, floor)
+    let local: [shape::Slot; LOCAL_SLOTS] = Default::default();
+    let slots = memo.map_or(&local[..], |m| &m.slots[..]);
+    draw_with::<true>(list, area, buf, opts, floor, slots)
 }
 
 fn draw_with<const COUNT: bool>(
@@ -250,6 +292,7 @@ fn draw_with<const COUNT: bool>(
     buf: &mut [u16],
     opts: &Options,
     floor: u8,
+    slots: &[shape::Slot],
 ) -> Work {
     let n = area.pixels();
     assert!(buf.len() >= n, "draw: buffer smaller than the area");
@@ -268,7 +311,7 @@ fn draw_with<const COUNT: bool>(
             cleared: n as u32,
             ..Work::default()
         }),
-        insets: Default::default(),
+        insets: shape::Insets::new(slots),
         last: (0, u32::MAX, 0, 0),
     };
     for cmd in &list.cmds {
@@ -315,6 +358,8 @@ pub struct Work {
     pub nearest: u32,
     /// Characters of a text run looked at (each finds its mask and position).
     pub chars: u32,
+    /// Of `texels` and `nearest`: those that read an empty texel (nothing drawn).
+    pub empty: u32,
     /// Commands that reach the area (clips not counted).
     pub cmds: u32,
 }
@@ -336,6 +381,7 @@ impl Work {
         self.scaled += o.scaled;
         self.nearest += o.nearest;
         self.chars += o.chars;
+        self.empty += o.empty;
         self.cmds += o.cmds;
     }
 }
@@ -356,8 +402,8 @@ struct Canvas<'a, const COUNT: bool> {
     cache: [Cell<Option<(i32, i32, Span)>>; 2],
     /// What was done (only with `COUNT`).
     work: Cell<Work>,
-    /// Corner insets of the rows before.
-    insets: shape::Insets,
+    /// Corner insets of the rows before (and, with a [`Memo`], of the draws before).
+    insets: shape::Insets<'a>,
     /// The last blend `put` computed: (pixel, colour, 5-bit strength) → result.
     last: (u16, u32, u32, u16),
 }
@@ -890,6 +936,7 @@ impl<const COUNT: bool> Canvas<'_, COUNT> {
             for xx in cs..ce {
                 let m = texel(row, (xx - x) as usize);
                 if m == 0 {
+                    self.count(|w| w.empty += 1);
                     continue;
                 }
                 let mut a = (cov8(m) * op) >> 8;
@@ -1040,6 +1087,7 @@ impl<const COUNT: bool> Canvas<'_, COUNT> {
             }
             let cov = texel(ra, c as usize) as u32;
             if cov == 0 {
+                self.count(|wk| wk.empty += 1);
                 continue;
             }
             let mut a = (cov8(cov as u8) * op) >> 8;

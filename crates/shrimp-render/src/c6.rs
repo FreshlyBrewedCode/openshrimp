@@ -16,7 +16,7 @@
 use crate::Step;
 use shrimp_core::display::{Cmd, DisplayList, PxRect};
 use shrimp_core::morph::{Morph, Options as MorphOptions};
-use shrimp_core::raster::{draw_counted, Area, Options, Work};
+use shrimp_core::raster::{draw_counted, Area, Memo, Options, Work};
 use shrimp_core::tokens::Surface;
 
 /// The firmware's strip width (`screen::STRIP_W`).
@@ -26,12 +26,14 @@ const COLUMN_SCAN_NS: f64 = 34_722.0;
 
 /// Cost per unit of work on the C6 (160 MHz RV32IMAC, no FPU, release build), ns.
 ///
-/// Fitted to the board's own numbers in two rounds (`docs/agents/core.md` has the derivation
+/// Fitted to the board's own numbers in three rounds (`docs/agents/core.md` has the derivation
 /// and the error): #35's `bench` of catalog 1 (clear 1.2 ms, an opaque full-screen fill 2.7,
 /// the corner table's saving of 7 ms for 2,968 square roots, the scaled shrimp 10 bilinear
 /// and 7 nearest), then #79's `bench` of this core (the split at rest: render 32.2 = fills
 /// 17.3 + text 12.4 + glyphs 2.9; an agent at full screen 24.4 = 8.6 + 13.8 + 1.9; a 50 % fill
-/// 44.6; fills under the screen's corners 6.3 to 8.5) and #79's frames in motion.
+/// 44.6; fills under the screen's corners 6.3 to 8.5) and #79's frames in motion, then #79's
+/// second board run (`ac0226b`: the 50 % fill 21.8 ms with blends reused; each move's mean
+/// compose and render a frame, from its `NUM|move` lines).
 #[derive(Clone, Copy, Debug)]
 pub struct Weights {
     /// A pixel cleared to black (a memset): 1.2 ms for the screen.
@@ -43,7 +45,8 @@ pub struct Weights {
     /// A blended pixel: 44.6 ms for a 50 % fill of the screen.
     pub blend: f64,
     /// A pixel blended like the one before it (the result reused): a compare and a store.
-    /// **An estimate**, not yet measured: the 50 % fill of `bench` on the board will tell.
+    /// From `bench`'s 50 % fill with reuse (21.8 ms on `ac0226b`, 218,028 of its pixels
+    /// reused; the rows and curves of its corners at their own weights).
     pub reused: f64,
     /// One coverage evaluation of a rounded edge (its square root counted apart).
     pub edge: f64,
@@ -55,9 +58,15 @@ pub struct Weights {
     /// the four synthetic fills and the two scenes' fills of #79's `bench` (within 20 %).
     pub row: f64,
     /// A texel read by the crisp blit (empty ones included); a pixel of the nearest-neighbour
-    /// blit (one texel read, the same loop) is counted the same. With `char`: from the two
-    /// scenes' text of #79's `bench`.
+    /// blit (one texel read, the same loop) is counted the same. **In a frame the firmware
+    /// draws** (after composing it): fitted to the render time of #79's second board run, the
+    /// four moves' mean render a frame within 2 % (full-screen move 33.4 against 33.0 ms, the
+    /// split 42.9 / 43.5, accordion of six 17.4 / 17.6, the ask leaving 40.2 / 39.5).
     pub texel: f64,
+    /// The same texel in `bench`, which draws the list on screen again and again (the masks
+    /// in the flash cache, the guess): from the two scenes' text of #79's first `bench`, with
+    /// `char`. A frame's texel costs about 2.5 times that; nothing else differed.
+    pub texel_bench: f64,
     /// A character of a text run looked at in a strip (its kerning and mask found by binary
     /// search in flash).
     pub char: f64,
@@ -71,11 +80,13 @@ pub struct Weights {
     pub cmd: f64,
     /// A pixel on the wire (40 MHz QSPI: 21.4 ms for 480 × 424, spike #22).
     pub wire: f64,
-    /// Composing a frame's display list (#35: 1.6 to 2.5 ms a frame in a move).
+    /// Composing a frame's display list, the morph's frame included (#79's second run: 3.0 ms
+    /// a frame on the full-screen move, the split and the ask leaving; 5.9 on the accordion).
     pub compose: f64,
     /// What a frame in a move takes beyond compose and render: the last strip on the wire,
-    /// waiting for it, the lists compared strip by strip, the morph's frame. #35's snapping
-    /// frames had 7 ms; #79's morph frames (full-screen move, split, the ask leaving) 11 to 14.
+    /// waiting for it, the lists compared strip by strip. #79's second run: busy − compose −
+    /// render is 6.0 ms a frame on the split, 7.7 on the full-screen move, 7.5 on the ask
+    /// leaving, 4.9 on the accordion.
     pub frame: f64,
 }
 
@@ -86,20 +97,29 @@ impl Weights {
         solid: 6.5,
         store: 20.0,
         blend: 185.0,
-        reused: 30.0,
+        reused: 70.0,
         edge: 300.0,
         sqrt: 2_400.0,
         curve: 650.0,
         row: 4_700.0,
-        texel: 195.0,
+        texel: 480.0,
+        texel_bench: 195.0,
         char: 11_500.0,
         scaled_nearest: 190.0,
         scaled_bilinear: 290.0,
         cmd: 2_000.0,
         wire: 105.0,
-        compose: 2_000_000.0,
-        frame: 12_000_000.0,
+        compose: 3_000_000.0,
+        frame: 6_500_000.0,
     };
+
+    /// The weights for `bench`'s re-render of what is on screen ([`whole`], [`by_kind`]).
+    pub fn bench(&self) -> Weights {
+        Weights {
+            texel: self.texel_bench,
+            ..*self
+        }
+    }
 
     /// Render time of some work, ns.
     pub fn render(&self, w: &Work, nearest: bool) -> f64 {
@@ -224,28 +244,19 @@ pub fn as_drawn(mut list: DisplayList) -> DisplayList {
     list
 }
 
-/// One frame drawn after `old` (None: everything), as the firmware's `Screen::show`.
+/// One frame drawn after `old` (None: everything), as the firmware's `Screen::show`, on its
+/// own (no corner insets remembered from frames before).
 pub fn frame(old: Option<&DisplayList>, list: &DisplayList, opts: &Options, w: &Weights) -> Frame {
-    frame_drawn(old, list, opts, false, w)
+    frame_drawn(old, list, opts, false, None, w)
 }
 
-/// [`frame`], drawn with `raster::draw_moving` when `moving`.
-pub fn frame_drawn(
-    old: Option<&DisplayList>,
-    list: &DisplayList,
-    opts: &Options,
-    moving: bool,
-    w: &Weights,
-) -> Frame {
-    let nearest = opts.filter == shrimp_core::raster::Filter::Nearest;
-    let mut buf = vec![0u16; (STRIP_W * Area::screen().h) as usize];
-    let mut f = Frame::default();
-    let pace = STRIP_W as f64 * COLUMN_SCAN_NS;
-    // ns: the CPU's clock after compose, and when the wire is free.
-    let (mut t, mut wire_free) = (w.compose, 0.0f64);
+/// The areas a frame draws after `old` (None: everything), as `screen.rs` cuts them: per strip
+/// (its index from the right), the rows that changed.
+pub fn areas(old: Option<&DisplayList>, list: &DisplayList) -> Vec<(usize, Area)> {
+    let mut out = Vec::new();
     for (i, strip) in Area::screen().columns(STRIP_W).enumerate() {
-        let areas: Vec<Area> = match old {
-            None => vec![strip],
+        match old {
+            None => out.push((i, strip)),
             Some(old) => {
                 let px = PxRect {
                     x: strip.x * 16,
@@ -256,28 +267,51 @@ pub fn frame_drawn(
                 let Some(rows) = changed_rows(old, list, &px) else {
                     continue;
                 };
-                rows.into_iter()
-                    .map(|(y0, y1)| Area {
-                        y: y0,
-                        h: y1 - y0,
-                        ..strip
-                    })
-                    .collect()
+                out.extend(rows.into_iter().map(|(y0, y1)| {
+                    (
+                        i,
+                        Area {
+                            y: y0,
+                            h: y1 - y0,
+                            ..strip
+                        },
+                    )
+                }));
             }
-        };
-        for area in areas {
-            let work = draw_counted(list, area, &mut buf, opts, moving);
-            let r = w.render(&work, nearest);
-            f.work.add(&work);
-            f.render_ms += r / 1e6;
-            f.strips += 1;
-            f.rows += area.h as u32;
-            t += r;
-            // Held until the scan has passed (`paced`), and until the other buffer has left.
-            let start = t.max(w.compose + i as f64 * pace).max(wire_free);
-            wire_free = start + area.pixels() as f64 * w.wire;
-            t = start;
         }
+    }
+    out
+}
+
+/// [`frame`], drawn with `raster::draw_moving` when `moving`, remembering corner insets in
+/// `memo` (`raster::draw_in`: the firmware's `Screen` keeps one for every strip and frame;
+/// None: each strip on its own, as `raster::draw` and the firmware's `bench`).
+pub fn frame_drawn(
+    old: Option<&DisplayList>,
+    list: &DisplayList,
+    opts: &Options,
+    moving: bool,
+    memo: Option<&Memo>,
+    w: &Weights,
+) -> Frame {
+    let nearest = opts.filter == shrimp_core::raster::Filter::Nearest;
+    let mut buf = vec![0u16; (STRIP_W * Area::screen().h) as usize];
+    let mut f = Frame::default();
+    let pace = STRIP_W as f64 * COLUMN_SCAN_NS;
+    // ns: the CPU's clock after compose, and when the wire is free.
+    let (mut t, mut wire_free) = (w.compose, 0.0f64);
+    for (i, area) in areas(old, list) {
+        let work = draw_counted(list, area, &mut buf, opts, moving, memo);
+        let r = w.render(&work, nearest);
+        f.work.add(&work);
+        f.render_ms += r / 1e6;
+        f.strips += 1;
+        f.rows += area.h as u32;
+        t += r;
+        // Held until the scan has passed (`paced`), and until the other buffer has left.
+        let start = t.max(w.compose + i as f64 * pace).max(wire_free);
+        wire_free = start + area.pixels() as f64 * w.wire;
+        t = start;
     }
     f.busy_ms = wire_free
         .max(t)
@@ -286,9 +320,50 @@ pub fn frame_drawn(
     f
 }
 
-/// A whole frame drawn from scratch (no partial redraw), as the firmware's `bench` times it.
+/// What each drawing command of a frame costs on the C6, ms: the frame's render over the
+/// areas it draws after `old`, less the same without that command (clips stay). By command
+/// index into `list`, most expensive first. Each render starts from a copy of `memo`.
+pub fn by_command(
+    old: Option<&DisplayList>,
+    list: &DisplayList,
+    opts: &Options,
+    moving: bool,
+    memo: &Memo,
+    w: &Weights,
+) -> Vec<(usize, f64)> {
+    let nearest = opts.filter == shrimp_core::raster::Filter::Nearest;
+    let cut = areas(old, list);
+    let mut buf = vec![0u16; (STRIP_W * Area::screen().h) as usize];
+    let mut render = |l: &DisplayList| -> f64 {
+        let memo = memo.clone();
+        cut.iter()
+            .map(|(_, a)| {
+                let work = draw_counted(l, *a, &mut buf, opts, moving, Some(&memo));
+                w.render(&work, nearest)
+            })
+            .sum::<f64>()
+            / 1e6
+    };
+    let all = render(list);
+    let mut out: Vec<(usize, f64)> = list
+        .cmds
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !matches!(c, Cmd::Clip { .. } | Cmd::Unclip))
+        .map(|(i, _)| {
+            let mut less = list.clone();
+            less.cmds.remove(i);
+            (i, all - render(&less))
+        })
+        .collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    out
+}
+
+/// A whole frame drawn from scratch (no partial redraw), as the firmware's `bench` times it
+/// (with [`Weights::bench`]).
 pub fn whole(list: &DisplayList, opts: &Options, w: &Weights) -> Frame {
-    frame(None, &as_drawn(list.clone()), opts, w)
+    frame(None, &as_drawn(list.clone()), opts, &w.bench())
 }
 
 /// One frame of a move as the board would draw it.
@@ -296,9 +371,13 @@ pub fn whole(list: &DisplayList, opts: &Options, w: &Weights) -> Frame {
 pub struct MoveFrame {
     /// The move's linear progress the frame shows (1: the rest frame).
     pub t: f32,
+    /// When it starts, ms from the move's start.
+    pub at_ms: f64,
     pub frame: Frame,
     /// Drawn with `Scope::Crisp` (after the fallback).
     pub crisp: bool,
+    /// Drawn with `raster::draw_moving`.
+    pub moving: bool,
 }
 
 /// How a simulated move draws.
@@ -307,15 +386,22 @@ pub struct Run {
     pub scope: MorphOptions,
     /// The filter while moving (the firmware: nearest).
     pub opts: Options,
-    /// Frames in motion through `raster::draw_moving` (the fade floor).
+    /// Every frame in motion through `raster::draw_moving` (the fade floor).
     pub floor: bool,
-    /// The firmware's fallback (`motion.rs`): two frames in a row over 50 ms, once at 20 fps,
-    /// switch the rest of the move to `Scope::Crisp`.
+    /// The firmware's steps down (`motion.rs`): two frames in a row over 50 ms, once at
+    /// 20 fps, switch the rest of the move to `raster::draw_moving` (with `floor_step`), then
+    /// two more to `Scope::Crisp` (without `floor_step`: straight to crisp).
     pub fallback: bool,
+    /// `tune floor=on`: the first step down is `draw_moving`.
+    pub floor_step: bool,
+    /// Corner insets remembered across the move's strips and frames (`raster::draw_in` with
+    /// the screen's `Memo`); without, every strip on its own (`raster::draw`, `ac0226b`).
+    pub memo: bool,
 }
 
 impl Run {
-    /// What the firmware does today: the morph, nearest while moving, the crisp fallback.
+    /// What the firmware does now: the morph, nearest while moving, the steps down to
+    /// `draw_moving` and then crisp.
     pub const BOARD: Run = Run {
         scope: MorphOptions {
             scope: shrimp_core::morph::Scope::All,
@@ -325,6 +411,27 @@ impl Run {
         },
         floor: false,
         fallback: true,
+        floor_step: true,
+        memo: true,
+    };
+
+    /// `tune floor=off`: straight to crisp.
+    pub const CRISP_ONLY: Run = Run {
+        floor_step: false,
+        ..Run::BOARD
+    };
+
+    /// The firmware the board ran on #79's second run (`ac0226b`): straight to crisp, no memo.
+    pub const AC0226B: Run = Run {
+        floor_step: false,
+        memo: false,
+        ..Run::BOARD
+    };
+
+    /// No step down at all: what each frame costs as the morph draws it.
+    pub const NO_FALLBACK: Run = Run {
+        fallback: false,
+        ..Run::BOARD
     };
 }
 
@@ -366,15 +473,28 @@ pub fn frames_of(
     let Some(mut tl) = Timeline::new(0, ms, 30, 20) else {
         return out;
     };
-    let (mut now, mut over, mut crisp) = (0i64, 0, false);
+    let (mut now, mut over, mut crisp, mut stepped) = (0i64, 0, false, false);
+    // The firmware's: one for the whole move (and before it; not modelled).
+    let memo = run.memo.then(Memo::default);
     loop {
         now = now.max(tl.next_at());
         let (t, list, o, moving) = match tl.step(now) {
             Slot::Rest => (1.0, as_drawn(b.list()), Options::default(), false),
-            Slot::At(t) => (t, as_drawn(list_at(t, crisp)), run.opts, run.floor),
+            Slot::At(t) => (
+                t,
+                as_drawn(list_at(t, crisp)),
+                run.opts,
+                run.floor || stepped,
+            ),
         };
-        let f = frame_drawn(Some(&old), &list, &o, moving, w);
-        out.push(MoveFrame { t, frame: f, crisp });
+        let f = frame_drawn(Some(&old), &list, &o, moving, memo.as_ref(), w);
+        out.push(MoveFrame {
+            t,
+            at_ms: now as f64 / 1000.0,
+            frame: f,
+            crisp,
+            moving,
+        });
         old = list;
         if t >= 1.0 {
             return out;
@@ -387,10 +507,25 @@ pub fn frames_of(
             0
         };
         if run.fallback && over >= 2 {
-            crisp = true;
+            if run.floor_step && !stepped {
+                stepped = true;
+                over = 0;
+            } else {
+                crisp = true;
+            }
         }
         now += busy;
     }
+}
+
+/// Frames a second as the board's log gives it: 1000 over the mean interval between frame
+/// starts.
+pub fn fps(frames: &[MoveFrame]) -> f64 {
+    let n = frames.len();
+    if n < 2 {
+        return 0.0;
+    }
+    1000.0 * (n - 1) as f64 / (frames[n - 1].at_ms - frames[0].at_ms)
 }
 
 /// p50 and max of the frames' busy times, ms (the rest frame not counted, as it is drawn on
@@ -430,46 +565,39 @@ fn agent(id: &str, status: &str, name: &str, headline: &str, detail: &str) -> St
     )
 }
 
-/// The agents of the board's measurements (#78): the hub's demo agents, six of them.
+/// The widgets of the board's measurements (#79's second run, `ac0226b`): agents as the hub's
+/// agents API makes them (project, headline, detail) and an ask through MCP `ask` (question,
+/// No / Yes, label "api"). `t0` to `t5` are the accordion's six.
 fn agents() -> Vec<String> {
-    vec![
+    const HEAD: [(&str, &str); 6] = [
+        ("openshrimp", "Fix the login redirect"),
+        ("api", "Tidy the redirect handler"),
+        ("web", "Speed up the checkout page"),
+        ("infra", "Move the DNS records"),
+        ("docs", "Write the setup guide"),
+        ("cli", "Cut the next release"),
+    ];
+    let mut out = vec![
         agent(
             "a",
             "working",
             "openshrimp",
-            "Fixing the login redirect",
-            "Edit auth.ts",
+            "Fix the login redirect",
+            "Bash · bun test",
         ),
+        agent("b", "notice", "api", "Tidy the redirect handler", ""),
         agent(
             "ask",
             "needs-you",
             "api",
-            "Run the migration on staging?",
+            "Deploy the redirect fix on staging?",
             "",
         ),
-        agent(
-            "b",
-            "working",
-            "docs",
-            "Writing the setup guide",
-            "Write guide.md",
-        ),
-        agent("c", "notice", "web", "All e2e tests pass", "42 passed"),
-        agent(
-            "d",
-            "working",
-            "infra",
-            "Updating the flake inputs",
-            "nix flake update",
-        ),
-        agent(
-            "e",
-            "working",
-            "lab",
-            "Porting the morph to the lab",
-            "Edit morph.ts",
-        ),
-    ]
+    ];
+    for (i, (name, head)) in HEAD.iter().enumerate() {
+        out.push(agent(&format!("t{i}"), "working", name, head, "Bash"));
+    }
+    out
 }
 
 /// A step of the board's moves: `scene` with the agents of [`agents`].
@@ -506,42 +634,42 @@ fn scene(layout: &str, panes: &[String], peek: Option<String>) -> String {
     )
 }
 
-/// The moves the board measured on #68 (#78's pacing table), with the hub's agents: a
-/// full-screen move from widget to widget, a peek rising, a split settling (the peek becomes a
-/// stack of two, the ask in a half), an accordion of six opening the next pane, the ask
-/// leaving (the stack of two back to one pane), a peek rising.
+/// The moves the board measured on #79 (second run, `ac0226b`), with its widgets: a
+/// full-screen move from widget to widget, a split settling (the peek becomes a stack of two,
+/// the ask in a half), an accordion of six opening the next pane, the ask leaving (the stack of
+/// two back to one pane), a peek rising.
 pub fn board_moves() -> Vec<(&'static str, Step, Step)> {
     let full =
         |id: &str, surface: &str| scene("focus", &[pane(id, "full", 240, surface, false)], None);
     let peek = r#"{"widget":"ask","edge":"bottom","size":"strip","length":34,"surface":"orange"}"#
         .to_string();
+    // Six grey panes: strips of 34, the open one a quarter (60).
     let six = |open: usize| {
-        let ids = [
-            ("ask", "orange"),
-            ("a", "grey"),
-            ("b", "calm2"),
-            ("c", "white"),
-            ("d", "grey"),
-            ("e", "calm2"),
-        ];
-        let panes: Vec<String> = ids
-            .iter()
-            .enumerate()
-            .map(|(i, (id, s))| {
+        let panes: Vec<String> = (0..6)
+            .map(|i| {
+                let id = format!("t{i}");
                 if i == open {
-                    pane(id, "third", 80, s, true)
+                    pane(&id, "quarter", 60, "grey", true)
                 } else {
-                    pane(id, "strip", 30, s, false)
+                    pane(&id, "strip", 34, "grey", false)
                 }
             })
             .collect();
         scene("accordion", &panes, None)
     };
+    let split = scene(
+        "stack",
+        &[
+            pane("a", "half", 119, "grey", false),
+            pane("ask", "half", 119, "orange", false),
+        ],
+        None,
+    );
     vec![
         (
             "full-screen move, widget to widget",
             board_step(&full("a", "grey")),
-            board_step(&full("b", "calm2")),
+            board_step(&full("b", "white")),
         ),
         (
             "a split settling (peek → two)",
@@ -550,30 +678,16 @@ pub fn board_moves() -> Vec<(&'static str, Step, Step)> {
                 &[pane("a", "full", 240, "grey", false)],
                 Some(peek.clone()),
             )),
-            board_step(&scene(
-                "stack",
-                &[
-                    pane("a", "half", 119, "grey", false),
-                    pane("ask", "half", 119, "orange", false),
-                ],
-                None,
-            )),
+            board_step(&split),
         ),
         (
             "accordion of six, the next pane opens",
-            board_step(&six(0)),
-            board_step(&six(1)),
+            board_step(&six(4)),
+            board_step(&six(3)),
         ),
         (
             "the ask leaves (two → one)",
-            board_step(&scene(
-                "stack",
-                &[
-                    pane("a", "half", 119, "grey", false),
-                    pane("ask", "half", 119, "orange", false),
-                ],
-                None,
-            )),
+            board_step(&split),
             board_step(&full("a", "grey")),
         ),
         (

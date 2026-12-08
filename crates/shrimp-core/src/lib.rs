@@ -14,6 +14,8 @@
 //! - [`buttons`] is the one table from a physical button to what it does; [`idle`] dims the
 //!   screen and turns it off; [`pace`] times a device's moves (speed, easing, the frame
 //!   schedule); [`settings`] are what a person tunes on the device and it keeps.
+//! - [`preview`] is the panel preview's wire format: an image streamed over USB to the panel
+//!   for judging a design at true size (a development tool, not the hub's protocol).
 //! - [`sign_in`] signs the hub's challenge with the device's Ed25519 key (ADR 0009).
 //! - [`raster`] (feature `raster`) draws any rectangle of a display list into an RGB565
 //!   buffer, with glyph bitmaps baked at build time: column strips on the device.
@@ -33,6 +35,7 @@ pub mod input;
 pub mod layout;
 pub mod num;
 pub mod pace;
+pub mod preview;
 pub mod protocol;
 #[cfg(feature = "raster")]
 pub mod raster;

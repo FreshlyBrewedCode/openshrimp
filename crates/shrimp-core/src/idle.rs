@@ -16,6 +16,11 @@
 //!
 //! Not activity: updates to widgets already on screen, a working agent ticking along (else the
 //! screen would never dim while an agent works), time values counting.
+//!
+//! **Waking from off** redraws the scene while the panel is still dark; the fade up starts when
+//! that redraw is on the panel ([`Idle::shown`]), not at the press, so it is not spent in the
+//! dark. **A panel preview** (the USB design tool) holds the screen at full brightness and keeps
+//! it from dimming while it shows ([`Idle::keep_lit`]).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -130,6 +135,8 @@ pub struct Idle {
     since: Ms,
     /// The brightness fade: from, to, start.
     fade: (u8, u8, Ms),
+    /// A preview shows: full brightness, no dimming ([`Idle::keep_lit`]).
+    held: bool,
 }
 
 impl Idle {
@@ -139,6 +146,7 @@ impl Idle {
             power: Power::Active,
             since: now,
             fade: (settings.bright, settings.bright, now),
+            held: false,
         }
     }
 
@@ -192,6 +200,33 @@ impl Idle {
         }
     }
 
+    /// The wake's redraw is on the panel (drawn while it was dark): the fade up starts now. A
+    /// fade that ran while the panel was still drawing would be spent unseen.
+    pub fn shown(&mut self, now: Ms) {
+        let (from, to, _) = self.fade;
+        self.fade = (from, to, now);
+    }
+
+    /// A panel preview shows (`on`) or ended. While it shows the screen is awake at full
+    /// brightness (255, not the `bright` setting: a design is judged at the panel's own
+    /// maximum) and does not dim; when it ends the count starts again and the brightness fades
+    /// back to its level.
+    pub fn keep_lit(&mut self, on: bool, now: Ms) {
+        self.held = on;
+        self.since = now;
+        self.power = Power::Active;
+        self.fade = if on {
+            (255, 255, now)
+        } else {
+            (255, self.settings.bright, now)
+        };
+    }
+
+    /// Whether a preview holds the screen.
+    pub fn held(&self) -> bool {
+        self.held
+    }
+
     /// The settings changed: the levels apply at once (fading), the times from the last
     /// activity.
     pub fn set(&mut self, settings: IdleSettings, now: Ms) {
@@ -203,6 +238,10 @@ impl Idle {
 
     /// Moves on to dimmed or off when their time has come; returns the new state if it changed.
     pub fn update(&mut self, now: Ms) -> Option<Power> {
+        if self.held {
+            self.since = now;
+            return None;
+        }
         let quiet = now - self.since;
         let s = &self.settings;
         let want = if s.off_after > 0 && quiet >= s.off_after {
@@ -223,6 +262,9 @@ impl Idle {
 
     /// The panel's brightness now (fading linearly over `fade` ms).
     pub fn brightness(&self, now: Ms) -> u8 {
+        if self.held {
+            return 255;
+        }
         let (from, to, t0) = self.fade;
         let d = self.settings.fade;
         if d <= 0 || now - t0 >= d {
@@ -235,12 +277,15 @@ impl Idle {
     /// Whether the panel is lit: false once off and its fade to dark is over (then the panel
     /// sleeps and nothing is drawn).
     pub fn lit(&self, now: Ms) -> bool {
-        self.power != Power::Off || self.brightness(now) > 0
+        self.held || self.power != Power::Off || self.brightness(now) > 0
     }
 
     /// When something changes next by itself: the next step of a fade (every `step` ms), or the
     /// next state's time.
     pub fn next_at(&self, now: Ms, step: Ms) -> Option<Ms> {
+        if self.held {
+            return None;
+        }
         let (from, to, t0) = self.fade;
         if from != to && now - t0 < self.settings.fade {
             return Some((now + step).min(t0 + self.settings.fade));
@@ -376,6 +421,48 @@ mod tests {
         };
         i.set(s, 4 * MIN);
         assert_eq!(i.power(), Power::Off);
+    }
+
+    #[test]
+    fn waking_from_off_fades_up_once_the_redraw_is_shown() {
+        let mut i = idle();
+        i.update(11 * MIN);
+        assert!(!i.lit(11 * MIN + 300));
+        assert!(i.press(12 * MIN));
+        // The panel wakes and redraws in the dark for 400 ms (longer than the fade).
+        i.shown(12 * MIN + 400);
+        assert_eq!(i.brightness(12 * MIN + 400), 0, "the fade starts now");
+        assert_eq!(i.brightness(12 * MIN + 550), 128);
+        assert_eq!(i.brightness(12 * MIN + 700), 255);
+        assert_eq!(i.next_at(12 * MIN + 400, 20), Some(12 * MIN + 420));
+    }
+
+    #[test]
+    fn a_preview_keeps_the_screen_lit_at_full_brightness() {
+        let s = IdleSettings {
+            bright: 200,
+            ..IdleSettings::default()
+        };
+        let mut i = Idle::new(s, 0);
+        i.update(11 * MIN);
+        assert!(!i.lit(11 * MIN + 300));
+        i.keep_lit(true, 12 * MIN);
+        assert!(i.held());
+        assert!(i.lit(12 * MIN));
+        assert_eq!(i.power(), Power::Active);
+        assert_eq!(i.brightness(12 * MIN), 255, "full, not the bright setting");
+        assert_eq!(i.next_at(12 * MIN, 20), None);
+        // Hours of preview: no dimming.
+        assert_eq!(i.update(200 * MIN), None);
+        assert_eq!(i.brightness(200 * MIN), 255);
+        assert!(!i.press(200 * MIN), "awake: a press is a press");
+        // Ended: back to the bright setting, the count from now.
+        i.keep_lit(false, 201 * MIN);
+        assert!(!i.held());
+        assert_eq!(i.brightness(201 * MIN), 255);
+        assert_eq!(i.brightness(201 * MIN + 300), 200);
+        assert_eq!(i.update(203 * MIN - 1), None);
+        assert_eq!(i.update(203 * MIN), Some(Power::Dimmed));
     }
 
     #[test]

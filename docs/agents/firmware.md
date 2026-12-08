@@ -28,20 +28,20 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 
 ## What it does
 
-| Module                | What                                                                                                                                     |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`             | The loop: network, button and serial events over one channel; at rest a redraw per batch and per tick, a move's frames on their schedule |
-| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout)       |
-| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device                                     |
-| `buttons.rs`          | BOOT, PWR, KEY (left to right) polled and debounced: short and long presses; what each does is the core's `buttons::TABLE`               |
-| `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                  |
-| `motion.rs`           | A move between two frames: the core's content morph on an absolute frame schedule, the crisp fallback, and its numbers                   |
-| `keys.rs`             | The device key (Ed25519 seed in NVS) and the hub it is bound to                                                                          |
-| `console.rs`          | Serial commands from the USB port: `forget-hub`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then)  |
-| `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                               |
-| `screens.rs`          | The device's own screens, made of the same widgets: boot, "no hub", "not paired", "sign-in failed", "other hub", the "No hub" strip      |
-| `screen.rs`           | Draws a display list in column strips, right to left; skips strips (and rows) whose commands did not change                              |
-| `panel.rs`, `pmic.rs` | The CO5300 over QSPI (brightness, sleep, wake), the AXP2101's rails, the panel's power-cycle reset, the battery (read only)              |
+| Module                | What                                                                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`             | The loop: network, button and serial events over one channel; at rest a redraw per batch and per tick, a move's frames on their schedule                |
+| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout)                      |
+| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device                                                    |
+| `buttons.rs`          | BOOT, PWR, KEY (left to right) polled and debounced; their edges run the core's one clock for presses (`press`), the table is `buttons::TABLE`          |
+| `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                                 |
+| `motion.rs`           | A move between two frames: the core's content morph on an absolute frame schedule, the crisp fallback, and its numbers                                  |
+| `keys.rs`             | The device key (Ed25519 seed in NVS) and the hub it is bound to                                                                                         |
+| `console.rs`          | Serial commands from the USB port: `forget-hub`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then)                 |
+| `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                                              |
+| `screens.rs`          | The device's own screens, made of the same widgets: boot, "no hub", "not paired", "sign-in failed", "other hub", the "No hub" strip                     |
+| `screen.rs`           | Draws a display list in column strips, right to left; skips strips (and rows) whose commands did not change                                             |
+| `panel.rs`, `pmic.rs` | The CO5300 over QSPI (brightness, sleep, wake), the AXP2101's rails, the panel's power-cycle reset, the battery and the power key (read), the power-off |
 
 **The connection** (protocol version 2, `packages/protocol/README.md`, "Sign-in"): the hub
 sends `challenge` when the socket opens; the board signs it and answers `hello` (profile
@@ -135,16 +135,16 @@ ADR 0009, step 1. The hub side (`openshrimp device add/list/remove`, `--lan`) is
 driver, next to ESP-IDF's console, which still writes the log). They stay in release builds:
 they are harmless, and agents and the playtest use them.
 
-| Command                 | Does                                                                                                                                                                                                                                                                                  |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `forget-hub`            | forget the hub the board is bound to (the key stays)                                                                                                                                                                                                                                  |
-| `key`                   | print the `KEY\|` line again                                                                                                                                                                                                                                                          |
-| `press <button> [long]` | a press of `top`, `middle`, `bottom`, exactly as if the button were pressed; also by place (`left`, `right`), by what it does (`up`, `select`, `down`) or by pin (`boot`, `pwr`, `key`). `top` = `left`. The first press on a dimmed or dark screen only wakes it, as a real one      |
-| `wifi-drop <seconds>`   | disconnect the station for 1 to 600 s, then let it rejoin: link loss without touching the network                                                                                                                                                                                     |
-| `status`                | one `NUM\|status\|…` line: link, screen, clock source, events waiting, answers, ticks, heap, idle state and brightness, battery                                                                                                                                                       |
-| `tune key=value …`      | the kept settings (below: `speed`, `ease`, `dim_after`, `off_after`, `bright`, `dim`, `fade`, `morph`; `tune reset` for the defaults) and the drawing switches for measuring moves (`nearest`, `fill`, `paced` 0/1, `fps`, `slow_fps`, `strip`; not kept). `tune` alone logs them all |
-| `bench`                 | render what is on screen again (not to the panel), timed by kind of command, plus synthetic fills                                                                                                                                                                                     |
-| `preview 480 480 <crc>` | an image for the panel follows as binary chunks: sent by `preview.sh` ([Panel preview](#panel-preview-a-design-on-the-panel)), not by hand. `preview off` ends a preview                                                                                                              |
+| Command                            | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `forget-hub`                       | forget the hub the board is bound to (the key stays)                                                                                                                                                                                                                                                                                                                                                                                                |
+| `key`                              | print the `KEY\|` line again                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `press <button> [long\|hold=<ms>]` | a press of `top`, `middle`, `bottom`: the button's down edge now and its up edge after the hold (60 ms; `long` 1200 ms; `hold=` 1 to 15000 ms), the same two edges a real button sends, so a hold of any length runs exactly as a finger would; also by place (`left`, `right`), by what it does (`up`, `select`, `down`) or by pin (`boot`, `pwr`, `key`). `top` = `left`. The first press on a dimmed or dark screen only wakes it, as a real one |
+| `wifi-drop <seconds>`              | disconnect the station for 1 to 600 s, then let it rejoin: link loss without touching the network                                                                                                                                                                                                                                                                                                                                                   |
+| `status`                           | one `NUM\|status\|…` line: link, screen, clock source, events waiting, answers, ticks, heap, idle state and brightness, battery                                                                                                                                                                                                                                                                                                                     |
+| `tune key=value …`                 | the kept settings (below: `speed`, `ease`, `dim_after`, `off_after`, `bright`, `dim`, `fade`, `morph`, `poweroff`; `tune reset` for the defaults) and the drawing switches for measuring moves (`nearest`, `fill`, `paced` 0/1, `fps`, `slow_fps`, `strip`; not kept). `tune` alone logs them all                                                                                                                                                   |
+| `bench`                            | render what is on screen again (not to the panel), timed by kind of command, plus synthetic fills                                                                                                                                                                                                                                                                                                                                                   |
+| `preview 480 480 <crc>`            | an image for the panel follows as binary chunks: sent by `preview.sh` ([Panel preview](#panel-preview-a-design-on-the-panel)), not by hand. `preview off` ends a preview                                                                                                                                                                                                                                                                            |
 
 `flash.sh --send <command> $PORT [seconds]` sends one with `serial.py` (Python stdlib, no reset:
 it opens the port without touching DTR/RTS, unlike `espflash monitor`) and logs the answer,
@@ -152,7 +152,7 @@ redacted, like the monitor:
 
 ```sh
 ./with-env.sh ./flash.sh --send "press bottom" $PORT 5
-./with-env.sh ./flash.sh --send "press middle long" $PORT 5
+./with-env.sh ./flash.sh --send "press middle hold=2500" $PORT 5   # the tiles at 1 s, "Keep holding" at 2 s
 ./with-env.sh ./flash.sh --send "wifi-drop 20" $PORT 40     # the strip after 3 s, back in ~25 s
 ```
 
@@ -185,11 +185,11 @@ root, stable shell). `--answer <widget>:<element>:<option>` draws a Choice answe
 each one does is **one table**, the core's `shrimp_core::buttons::TABLE` (host-tested), the same
 for navigating and for answering, and the simulator's three buttons in the same order:
 
-| Seen from the front (USB-C at the bottom) | Pin                 | Name     | Navigates                               | Answers           |
-| ----------------------------------------- | ------------------- | -------- | --------------------------------------- | ----------------- |
-| **left**                                  | BOOT (GPIO 9)       | `top`    | up: the pane above, the previous widget | the first option  |
-| **middle**                                | PWR (PMIC, GPIO 18) | `middle` | select / back; long: dismiss a notice   | nothing           |
-| **right**                                 | KEY (GPIO 10)       | `bottom` | down: the pane below, the next widget   | the second option |
+| Seen from the front (USB-C at the bottom) | Pin                 | Name     | Navigates                                          | Answers                        |
+| ----------------------------------------- | ------------------- | -------- | -------------------------------------------------- | ------------------------------ |
+| **left**                                  | BOOT (GPIO 9)       | `top`    | up: the pane above, the previous widget            | the first option (held 0.8 s)  |
+| **middle**                                | PWR (PMIC, GPIO 18) | `middle` | select / back; held: the control centre, power off | nothing                        |
+| **right**                                 | KEY (GPIO 10)       | `bottom` | down: the pane below, the next widget              | the second option (held 0.8 s) |
 
 **The order is confirmed** by the first playtest on the board (#58): the log said `boot` for
 the left button and `key` for the right one, and an ask answered with the left button took the
@@ -198,29 +198,45 @@ first option. What looked mirrored was one rule of the hub's OS: with **nothing 
 opens the **first** pane on `top` and the last on `bottom`, so the board sends the names as they
 are in every state (#60: flash it only against a hub with that OS change).
 
-A press held for 500 ms (the lab's `LONG_PRESS_MS`) fires as long while still held; a shorter
-one fires as short on the release. Every edge is logged (`button: key (right) down`). PWR is the
-PMIC's power key: a very long press (seconds) powers the board off, which the PMIC does on its
-own.
+**One clock for every press** (#69, the core's `press`, host-tested): `buttons.rs` sends each
+debounced edge (`Event::Edge`), the main loop feeds it to `shrimp_core::press::Presses` with the
+time and draws what its `view` says. Every edge is logged (`button: key (right) down`), every act
+as `NUM|press|<act>|uptime_ms=…`.
 
-What a press does, in this order (the design README's Buttons section):
+| Held for    | Middle (PWR)                                                      | Left or right, where a hold means something |
+| ----------- | ----------------------------------------------------------------- | ------------------------------------------- |
+| under 0.3 s | the release is a short press (navigation, to the hub)             | the same                                    |
+| from 0.3 s  | the hold mark under the button (app icon); a release does nothing | the mark with the check; the option fills   |
+| 0.8 s       |                                                                   | it acts, the button still down (below)      |
+| 1 s         | the control centre opens (or closes if open)                      |                                             |
+| 2 s         | "Keep holding to power off" with its bar; letting go: the tiles   |                                             |
+| T − 1 s     | "Off": decided, letting go no longer stops it                     |                                             |
+| T − 0.3 s   | the power-off (`tune poweroff=real`), or its dry run              |                                             |
 
-0. **A dimmed or dark screen:** the press only wakes it (Dim and screen off, below): it is not
-   sent to the hub and answers nothing.
-1. **A Choice on screen:** while exactly one unanswered Choice shows its buttons (the core's
-   `input::button_choice`: a widget whose pane is large enough for them, a full pane or the open
-   pane of a small accordion), **top** (left) chooses its first option and **bottom** (right)
-   its second (the left and the right one on screen; stacked, the upper and the lower). The board shows the "got it" at once (the core's
-   `compose_answered`: the chosen button filled with a check, the other dimmed; 30 to 40 ms from
-   the press to the last strip), takes no second answer, and sends `choose`. The hub answers the
-   `ask` (or runs the app's function) and takes the widget away after its 1 s "got it".
-2. **Everything else** (middle, long presses, top and bottom without a Choice) goes to the hub
-   as `{"t":"event","kind":"button","button":…,"press":"short"|"long","n":…}`; the hub's OS
-   applies the mapping (open the pane above or below, focus, back, dismiss a notice with a long
-   middle) and sends the new scene. The simulator in Hub mode does nothing locally either, so the
-   board feels the same: a press to the moved scene is one LAN round trip plus the move.
-   A notice is dismissed by the hub on the long middle press; the board sends no `dismiss`.
-3. **No hub on screen** (boot, "no hub", a refusal): presses are only logged.
+T is the PMIC's power-key time, read at boot ([Power off](#the-hold-and-power-off)): 6 s on the
+board, so "Off" at 5 s and the power-off at 5.7 s. While one button is down the others are
+ignored.
+
+**A long press acts on the widget you look at** (decided when the button goes down, so the hold
+shows at once): left or right on an unanswered ask whose buttons show (the core's
+`input::button_choice`: the focused ask, the open pane of an accordion, a half pane when it is the
+only ask showing buttons) picks the first / second option at 0.8 s: "got it" at once and `choose`
+to the hub. Left on a notice you look at (the only pane, or the clearly largest one) sends a long
+`top`; the hub's OS dismisses it ("seen"). Anywhere else (a working agent, right on a notice, the
+tiles) nothing shows and the release is a short press however long it took. **Short presses
+always navigate**: the rule of #35 that a short left / right answered a lone ask is gone. Long
+middle is the device's and never sent.
+
+What a press does, in this order:
+
+0. **A preview shows:** the press ends it and does nothing else.
+1. **A dimmed or dark screen:** the down edge wakes it; released early the press does nothing
+   else; the middle hold counts on (the tiles at 1 s from a dark screen).
+2. **The control centre is open:** short presses are its own (below); nothing goes to the hub.
+3. **The hub's scene:** short presses go to the hub as
+   `{"t":"event","kind":"button","button":…,"press":"short","n":…}`; long presses as above.
+4. **No hub on screen** (boot, "no hub", a refusal): short presses are only logged; the middle
+   hold still opens the control centre.
 
 **Events are numbered** (from a random start per boot) and kept until the hub's `ack`
 (`shrimp_core::input::Outbox`, the lab's `device/state.ts` rules). A press made while the link
@@ -232,6 +248,71 @@ has seen.
 
 **Hold KEY (the right button) at boot for 3 s** still forgets the hub (above); the button driver
 starts after it and ignores a button that is already held.
+
+## The control centre
+
+The middle button held 1 s opens it (#69, the design's `control-centre.md`, boards
+`Cc2*.png`); the core's `control` draws it as plain display lists, so it works with no hub,
+while not paired and over the pairing screens. `cargo run --release -p shrimp-render --bin
+control -- out.png` draws every screen on one board (the same lists the board draws).
+
+- **Six tiles** (54 units, 9 apart, from 30 / 54): Sleep, Battery, Brightness, Speed, Hub, Power
+  off. A ring of 3 marks one, the line under the grid names it and says how it stands. Left and
+  right move the ring (round the ends), a short middle presses the tile. It always opens on
+  Sleep.
+- **Sleep:** the idle state off at once (`Idle::sleep`, the usual fade), the tiles closed; any
+  button wakes on what was there before (that press only wakes).
+- **Battery:** the tile carries the percent (or a bolt while charging); middle opens the
+  detail (the percent at 72, "charging"); no time left (no estimate yet). Read from the PMIC when
+  the tiles open and every 5 s while open.
+- **Brightness** 25 / 50 / 75 / 100 % and **speed** Calm / Normal / Snappy step round on middle
+  and are the kept settings (`bright` 64 / 128 / 191 / 255, `speed` 1.25 / 2 / 3), saved at once
+  and applied live; the steps shown are the nearest to the kept values, so `tune` still sets any
+  value.
+- **Hub:** Wi-Fi bars (RSSI ≥ −55, −65, −75 dBm: 4, 3, 2, else 1; none without Wi-Fi), a cross
+  badge without the hub; the line says "Hub · connected", "No hub · joining Wi-Fi" / "looking for
+  it", "Not paired · key 28c9". Middle opens "This shrimp": hub, Wi-Fi, the key's fingerprint, the
+  version. The welcome carries no names and no time zone, so the tiles show "ShrimpOS" where the
+  design has the device's name and no clock (a protocol change, later).
+- **Power off:** middle opens the OS's own ask "Power off?" (a local widget on orange, Cancel and
+  Turn off), answered like every ask: hold right Turn off, hold left or a short middle Cancel.
+  Turn off shows "Off" for 2 s, then the power-off.
+- **It closes** on the middle hold (1 s), after 20 s without a press, with Sleep and when the
+  screen goes dark by itself. No press goes to the hub while it is open; the "No hub" strip does
+  not rise over it.
+- **An ask arriving meanwhile** (a widget newly wanting attention) shows as its peek over the
+  bottom edge (orange for an ask); no tile answers it. Leaving lands on it: if it still peeks,
+  or settled where the hub's middle focuses it (the pane you look at, or an even split), the
+  device sends one short middle and the hub shows it full screen.
+- **Idle underneath:** the dim and off timers keep running and every press restarts them; the
+  tiles close after 20 s, long before the 2 minutes to dim, so they do not dim while open (unless
+  `dim_after` is under 20 s). When the screen goes off, the tiles close.
+- **Frames** (on the board, #69; `NUM|os_frame|<kind>|draw_us=…`): opening is a cut, one full
+  redraw of 52 ms (10 strips); a ring move 30 to 45 ms; the confirm 47 ms; the bar of "Keep
+  holding" 2 to 5 ms a frame at 30 fps (2 strips); "Off" 33 ms.
+
+## The hold and power off
+
+- **T, the PMIC's power-key time:** AXP2101 REG 27H bits 3:2, OFFLEVEL (00: 4 s, 01: 6 s, 10:
+  8 s, 11: 10 s; bits 5:4 IRQLEVEL, 1:0 ONLEVEL). REG 22H bit 1 lets a long press power the board
+  off, bit 0 picks restart instead. **On the board (#69): REG 27H = 0x14** (OFFLEVEL 6 s, IRQLEVEL
+  1.5 s, ONLEVEL 128 ms), **REG 22H = 0x06** (long-press power-off on, power-off not restart). The
+  firmware reads them at boot (`NUM|pmic|power_key|…`) and writes neither: 6 s is the design's
+  recommended T. The steps take any T from 4 to 10 s ("Keep holding" lasts T − 3 s).
+- **The power-off:** REG 10H bit 0, "Soft PWROFF" (datasheet V1.4, 6.13.2.7: write 1, self
+  clearing), set read-modify-write. On the board REG 10H reads 0x34 (bits 5, 4, 2: internal
+  discharge, PWROK restart, PWRON 16 s shutdown), so the write is 0x35. If it ever hangs, the
+  PMIC cuts at T itself.
+- **`tune poweroff=dry|real`** (kept, default `real`): `dry` runs the whole sequence, shows
+  "Off", logs `NUM|power_off|dry|reg10_read=0x34|would_write=0x35`, keeps "Off" for 1 s and
+  returns to the scene. Test holds over 5.7 s and the power tile only with `dry`: nobody can press
+  the button to turn a board on again remotely.
+- **Measured** (dry, `press middle hold=7000`, from the down edge): the tiles at +1003 ms,
+  "Keep holding" at +2001 ms, "Off" at +5000 ms, the power-off at +5701 ms. The mark's frames
+  over the hub's scene: 12 to 15 ms each (2 strips, 120 rows) at 30 fps.
+- **Not known yet** (only a person at the board can try): whether the board turns on again
+  while the button is still held after the power-off (ONLEVEL is 128 ms), and how the real
+  power-off feels.
 
 ## Dim and screen off
 
@@ -265,16 +346,17 @@ The log says `NUM|idle|Dimmed|quiet_s=…`, `NUM|idle|Off|…`, `idle: panel off
 `key=value` line) and loads them at boot (`settings: …` in the log). `tune reset` goes back to
 the defaults; `tune` alone logs the current line (`NUM|tune|…|kept: …`).
 
-| Key         | Value                                                                                       | Default |
-| ----------- | ------------------------------------------------------------------------------------------- | ------- |
-| `speed`     | motion speed factor, 0.5 to 4 (durations are divided by it)                                 | 2       |
-| `ease`      | `token` (the tokens' curve), `out` (snappier ease-out), `linear`                            | `token` |
-| `dim_after` | idle time to dim: seconds, or `90s`, `2m`, `1h`; 0 = never                                  | 2m      |
-| `off_after` | idle time to screen off; 0 = never                                                          | 3m      |
-| `bright`    | brightness when active, 1 to 255                                                            | 255     |
-| `dim`       | brightness when dimmed, 0 to 255                                                            | 48      |
-| `fade`      | brightness fade in ms, 0 to 2000                                                            | 300     |
-| `morph`     | content in a move: `all` (the morph), `crisp` (no text scales), `off` (snap and cross-fade) | `all`   |
+| Key         | Value                                                                                            | Default |
+| ----------- | ------------------------------------------------------------------------------------------------ | ------- |
+| `speed`     | motion speed factor, 0.5 to 4 (durations are divided by it)                                      | 2       |
+| `ease`      | `token` (the tokens' curve), `out` (snappier ease-out), `linear`                                 | `token` |
+| `dim_after` | idle time to dim: seconds, or `90s`, `2m`, `1h`; 0 = never                                       | 2m      |
+| `off_after` | idle time to screen off; 0 = never                                                               | 3m      |
+| `bright`    | brightness when active, 1 to 255                                                                 | 255     |
+| `dim`       | brightness when dimmed, 0 to 255                                                                 | 48      |
+| `fade`      | brightness fade in ms, 0 to 2000                                                                 | 300     |
+| `morph`     | content in a move: `all` (the morph), `crisp` (no text scales), `off` (snap and cross-fade)      | `all`   |
+| `poweroff`  | the hold's and the power tile's power-off: `real` (REG 10H), `dry` (shows "Off", writes nothing) | `real`  |
 
 The measuring switches (`nearest`, `fill`, `paced`, `fps`, `slow_fps`, `strip`) are not kept:
 they are for one measuring session.
@@ -609,6 +691,8 @@ Lines starting with `NUM|` carry the numbers (grep them out of the redacted log)
 | `button: <boot\|pwr\|key> (<left\|middle\|right>) down\|up`, `input: …` | a button edge; what a press did (woke the screen, answered a Choice, went to the hub, as which name, waits for the link, ignored)                                                                |
 | `NUM\|idle\|…`, `idle: …`                                               | the screen dims, goes off, wakes (sleep-out time, the first draw)                                                                                                                                |
 | `NUM\|battery\|…`                                                       | at boot and every 5 minutes: USB, battery, charger phase, percent, mV                                                                                                                            |
+| `NUM\|press\|<act>`, `NUM\|hold_frame\|…`, `NUM\|os_frame\|…`           | what a press did (`Short`, `Long`, `Tiles`, `KeepHolding`, `StayOn`, `Off`, `PowerOff`); a frame of a hold over the hub's scene; a frame of the control centre or the hold's screens             |
+| `NUM\|pmic\|power_key\|…`, `NUM\|power_off\|…`, `control: …`            | REG 27H / 22H at boot and T; the power-off (`dry` or `real`, the register read and written); what the tiles did and show                                                                         |
 | `settings: …`                                                           | the kept `tune` settings loaded at boot                                                                                                                                                          |
 | `KEY\|<key>\|fingerprint=…`, `keys: …`                                  | the public key (redacted to `<key>` by `flash.sh`), the fingerprint, the hub the board is bound to                                                                                               |
 | `hub: NOT PAIRED`, `SIGN-IN FAILED`, `OTHER HUB`                        | why the board is not in, with the fingerprint or the two hub ids                                                                                                                                 |
@@ -628,7 +712,9 @@ Lines starting with `NUM|` carry the numbers (grep them out of the redacted log)
   on). Screen off: 0x51 = 0, 0x28, 0x10; on: 0x11, 130 ms, draw, 0x29 (spike #9).
 - **Battery:** the AXP2101's status 1 (0x00: bit 5 VBUS good, bit 3 battery present), status 2
   (0x01: bits 6:5 current direction, 2:0 charger phase), gauge percent 0xA4 (gauge on: 0x18 bit
-  3), VBAT 0x34/0x35 (13 bits, mV; ADC channel on: 0x30 bit 0). Read only.
+  3), VBAT 0x34/0x35 (13 bits, mV; ADC channel on: 0x30 bit 0). Read only. The power key (the
+  middle button): REG 27H OFFLEVEL 6 s (0x14), REG 22H 0x06; the power-off is REG 10H bit 0
+  ([The hold and power off](#the-hold-and-power-off)).
 - **Radio:** Wi-Fi 6 on **2.4 GHz only**. A 5 GHz-only network never shows up in a scan.
 - **Buttons** (left to right on the top edge, confirmed on the board in #58): BOOT = GPIO 9 (0 =
   pressed), PWR = the PMIC's PWRON inverted onto GPIO 18 (1 = pressed), KEY = GPIO 10 (0 =

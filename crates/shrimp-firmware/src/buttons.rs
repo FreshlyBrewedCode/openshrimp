@@ -2,7 +2,7 @@
 //!
 //! What each one does is the core's one table ([`shrimp_core::buttons::TABLE`]): seen from the
 //! front (screen towards you, USB-C at the bottom), left to right **BOOT, PWR, KEY** are
-//! **top** (up, the pane above, the first option), **middle** (select, back; long: dismiss),
+//! **top** (up, the pane above, the first option), **middle** (select, back; held: the control centre, power off),
 //! **bottom** (down, the pane below, the second option). The first playtest (#58) confirmed the
 //! order: the log said `boot` for the left button, and an ask answered with it took the first
 //! option.

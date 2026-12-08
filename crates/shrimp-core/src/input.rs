@@ -1,9 +1,10 @@
 //! What a press does on the device itself, and the events the device owes the hub.
 //!
-//! - [`button_choice`]: a device without touch answers a Choice with its buttons. While exactly
-//!   one unanswered Choice shows its buttons on screen, top chooses its first option and bottom
-//!   its second (the upper, then the left one on screen); otherwise the buttons go to the hub as
-//!   `button` events (the design README's mapping, applied by the hub's OS).
+//! - [`button_choice`]: a device without touch answers a Choice with its buttons held (#69,
+//!   `press`): while exactly one unanswered Choice shows its buttons on screen, top held 0.8 s
+//!   chooses its first option and bottom its second (the upper, then the left one on screen).
+//!   Short presses go to the hub as `button` events (the design README's mapping, applied by the
+//!   hub's OS).
 //! - [`Outbox`]: events are numbered and kept until the hub's `ack`; after a reconnect the ones
 //!   still fresh are sent again, once (the lab's `packages/lab/src/device/state.ts`: the hub
 //!   ignores numbers it has seen).

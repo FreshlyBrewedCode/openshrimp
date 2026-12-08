@@ -8,24 +8,26 @@ WebAssembly in the lab. `crates/shrimp-render` (std) renders the shared scenario
 
 ## How it is organised
 
-| Module                        | What it does                                                                                     | Lab reference                        |
-| ----------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------ |
-| `tokens`                      | Colours, surfaces, statuses, motion, the `square-240` profile, generated from the schema files   | `render/tokens.ts`                   |
-| `font`                        | Space Grotesk advances and pair kerning per weight; `Measure`, `FontMeasure`, `EstimateMeasure`  | `render/measure.ts`                  |
-| `time`                        | `$countdown`, `$elapsed`, `$progress`; ISO timestamps; `time_shape` (a time's widest form)       | `packages/schema/src/time.ts`        |
-| `protocol`, `widget`          | Hub messages parsed from JSON (`define`, `patch`, `scene`, …), `hello` and events written        | `packages/protocol`                  |
-| `layout` (`column`, `row`, …) | Widget + pane → which elements show, in which form, where (design units, keyed per element part) | `render/layout.ts`                   |
-| `frame`                       | `frame_of(scene)`, `interpolate(a, b, t, ms)`, easing, corners, separators                       | `sim/frame.ts`                       |
-| `display`                     | `compose(frame, widgets, now, measure)`: the screen as commands in 1/16 device pixels            | `render/WidgetPane.tsx`, `SceneView` |
-| `input`                       | Which Choice a device's buttons answer (`button_choice`); numbered events until `ack` (`Outbox`) | `device/state.ts`                    |
-| `buttons`                     | The one table: physical button → protocol name → navigates / answers                             | `sim/Device.tsx` (the button row)    |
-| `pace`                        | A device's motion speed and easing; `Timeline`: a move's absolute frame schedule                 | (device only)                        |
-| `idle`                        | Dim and screen off: `Idle` (active → dimmed → off, fades), news between scenes, countdowns       | (device only)                        |
-| `settings`                    | The `tune` settings a device keeps: parsed, clamped, written back as one `key=value` line        | (device only)                        |
-| `raster` (feature `raster`)   | `draw(list, area, buf, opts)`: any rectangle of a display list into RGB565; `raster::baked` data | the browser's canvas                 |
+| Module                        | What it does                                                                                     | Lab reference                         |
+| ----------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------- |
+| `tokens`                      | Colours, surfaces, statuses, motion, the `square-240` profile, generated from the schema files   | `render/tokens.ts`                    |
+| `font`                        | Space Grotesk advances and pair kerning per weight; `Measure`, `FontMeasure`, `EstimateMeasure`  | `render/measure.ts`                   |
+| `time`                        | `$countdown`, `$elapsed`, `$progress`; ISO timestamps; `time_shape` (a time's widest form)       | `packages/schema/src/time.ts`         |
+| `protocol`, `widget`          | Hub messages parsed from JSON (`define`, `patch`, `scene`, …), `hello` and events written        | `packages/protocol`                   |
+| `layout` (`column`, `row`, …) | Widget + pane → which elements show, in which form, where (design units, keyed per element part) | `render/layout.ts`                    |
+| `frame`                       | `frame_of(scene)`, `interpolate(a, b, t, ms)`, easing, corners, separators                       | `sim/frame.ts`                        |
+| `display`                     | `compose(frame, widgets, now, measure)`: the screen as commands in 1/16 device pixels            | `render/WidgetPane.tsx`, `SceneView`  |
+| `morph`                       | `Morph`: a move with its content morphing between two layouts, prepared once, a list per frame   | `render/interpolate.ts`, `content.ts` |
+| `input`                       | Which Choice a device's buttons answer (`button_choice`); numbered events until `ack` (`Outbox`) | `device/state.ts`                     |
+| `buttons`                     | The one table: physical button → protocol name → navigates / answers                             | `sim/Device.tsx` (the button row)     |
+| `pace`                        | A device's motion speed and easing; `Timeline`: a move's absolute frame schedule                 | (device only)                         |
+| `idle`                        | Dim and screen off: `Idle` (active → dimmed → off, fades), news between scenes, countdowns       | (device only)                         |
+| `settings`                    | The `tune` settings a device keeps: parsed, clamped, written back as one `key=value` line        | (device only)                         |
+| `raster` (feature `raster`)   | `draw(list, area, buf, opts)`: any rectangle of a display list into RGB565; `raster::baked` data | the browser's canvas                  |
 
 The way through: `HubMessage::parse` → `Widget` / `Scene` → `frame_of` (or `interpolate`) →
-`compose` → `DisplayList` → `raster::draw` per strip. Each `Cmd` knows its bounds, so a rasterizer drawing a column strip
+`compose` → `DisplayList` → `raster::draw` per strip; in motion `Morph::new` once, then
+`frame_at(t)` → `Morph::compose_into` per frame. Each `Cmd` knows its bounds, so a rasterizer drawing a column strip
 takes `list.touching(&strip)`. Clips nest: the screen's rounded corners, then each pane.
 
 Units: layout and frames work in **design units** (`f32`, the 240 square); the display list is in
@@ -100,19 +102,93 @@ changes the baked set by changing `tokens.json` or `glyphs.json`:
 Flash: about 2.3 MB in total, 2.0 MB of text (the 144 px size alone is 346 KB) and 254 KB of
 glyphs. `cargo run --release -p shrimp-render --bin bench` prints the table per size.
 
+## The content morph (`morph`)
+
+While a pane moves between two layouts (or its widget or surface changes in place), its content
+morphs as in the lab ("morph is the rule", lab PRs #23 and #24; a port of `interpolateContent`
+in mode `morph` and of `movingContent`):
+
+- **Pairing** by key: the element's _key_ in the widget (not its index, so a widget that changes
+  during the move still pairs) and the part. All lines of an element's text are one block (the
+  lab's `TextDraw`); a text pairs with a text, a rectangle with a rectangle, a glyph with the
+  same glyph.
+- **Text** in both: its anchor (on the ink of its widest line, at the aligned side, `TextLine::
+align`; the middle when the two ends align differently; on the first line's middle) travels in
+  a straight line, and the glyphs scale with the line's width about it. The same text (same
+  lines, and the same alignment when it wraps) is drawn from the old layout until halfway, then
+  from the new one, both scaled to the same box. A text that reads differently (another string,
+  a short form, other line breaks) cross-fades in that box: texts that mostly agree (`similar`:
+  one is the other cut shorter) swap around the middle (k 0.4 to 0.6), others take turns
+  (`FADE` = 0.55 each way). Colours of the same text mix by line.
+- **Shapes**: rectangle, radius, colours (fill, stroke) and glyph boxes interpolate. Draws in
+  one end only fade out (over the first 0.55 of the move, centred in the moving pane as its
+  layout was) or in (over the last 0.55).
+- **Paint order** as the lab: what fades out first, then the new layout's matched shapes and
+  texts on their way, then what is new and the opaque texts.
+- **Timing**: on the move's eased progress (`Ends::k`, the pane's own), so pane and content
+  arrive together. A widget that changes with a move is carried by it (the old widget is the
+  old end); one that changes in place (its pane stays) morphs over `motion.durations.content`
+  from the move's start, eased; a surface change alone follows the surface's cross-fade. For a
+  change without a new scene, make a `Morph` from the frame to itself with
+  `ms = motion::CONTENT_MS`.
+- **Interrupted moves**: `Morph::snapshot(frame, t)` keeps what each morphing pane shows; the
+  next `Morph::new(…, Some(snapshot))` starts those panes from that picture (the lab's `drawn`).
+- **Panes that only shift** (same size and corners, same widget, same surface) keep the rest
+  path: their one layout, centred, through the `LayoutCache`. The lab draws them as items; the
+  picture is the same (the morph test checks it), the cost lower.
+- **In pixels**: a text at an in-between size is an ordinary `TextCmd` at that size (line box,
+  size and letter spacing scaled together): the rasterizer draws it bilinear from the nearest
+  larger baked size (or nearest neighbour). At both ends every scale is exactly 1 and every
+  position the layout's, so the first and the last frame of a move are the rest frames (tested
+  for every transition of every scenario).
+- **Ticking time values** during a move: both ends are laid out at the same clock, and again
+  when a time value of a morphing pane ticks (`Widget::next_change`), so a ticking time morphs
+  as one text and keeps its aligned edge (its box is its widest form, as at rest).
+- **`Scope::Crisp`** (the cheap switch): no text scales; a text moves with its anchor as above
+  but stays at its end's baked size (old until halfway, then new), so it costs what text costs
+  at rest. Shapes and glyphs still morph. Its size changes at halfway in one step, which shows
+  on a large value. `Morph::options` is read every frame, so a move can switch to it half-way.
+
+The API, for the firmware:
+
+```rust
+let mut m = Morph::new(from, to, ms, &before, &after, now, &FontMeasure, Options::default(), snapshot);
+// each frame:
+let frame = m.frame_at(t);                 // interpolate(from, to, t, ms)
+m.compose_into(&mut list, &frame, t, now, &before, &after, &FontMeasure, &mut cache);
+```
+
+`before` / `after` implement `morph::Content` (widget and device answer by id; `Lookup` wraps
+two closures). Preparing lays out both ends of each changing pane (two layouts per pane);
+a frame is arithmetic plus the list (a String per text line). Host numbers
+(`bench`): prepare 23 to 43 µs, compose 0.5 to 0.8 µs a frame (about what the snapping
+`compose_cached` costs), 5 to 10 allocations a frame (the texts), a prepared move holds 4 to
+6 KB (`Morph::heap_bytes`, which the bench checks against a counting allocator).
+
+**Cost of a morph frame** (bench, host, 48-column strips; the host overstates scaled text):
+against the same frame snapping, a two- or four-pane morph costs 1.4 to 1.8 times with bilinear
+and 1.2 to 1.4 times with nearest neighbour; `Crisp` 1.0 to 1.2 times. All of it is text: scaled
+text costs 3 to 4 times crisp text on the host (on the C6, #22 measured 1.7 to 2.1 times
+bilinear and 1.1 to 1.3 times nearest neighbour); fills and glyphs cost the same.
+
 ### Host renders and the lab
 
 ```sh
 nix develop -c cargo run --release -p shrimp-render -- <scenario>|all --out /tmp/renders   # PNG per scene
-nix develop -c cargo run --release -p shrimp-render -- split-in-motion --motion           # + half-way frames
+nix develop -c cargo run --release -p shrimp-render -- split-in-motion --motion           # + morph frames (t 0.25, 0.5, 0.75)
+nix develop -c cargo run --release -p shrimp-render -- split-in-motion --move 7 0,480,960  # one move at those ms
 nix develop -c cargo run --release -p shrimp-render --bin bench                           # time, stack, heap, flash
 nix develop -c bun run lab &                                                              # then:
 nix develop -c crates/shrimp-render/scripts/core-vs-lab.sh /tmp/core-vs-lab [scenario…]  # side by side
+nix develop -c crates/shrimp-render/scripts/morph-vs-lab.sh /tmp/morph-vs-lab            # moves, frame by frame
 ```
 
 `shrimp-render` plays a scenario's fixture (the compiled widgets, the scene of every step and
 the answer a device shows on a Choice, `tests/fixtures/`) through `compose` and draws each frame strip by strip (`--columns N`, default
-32, or `--bands N`; `--nearest`). `core-vs-lab.sh` shoots the lab's simulator at the same moment
+32, or `--bands N`; `--nearest`; `--snap` draws motion frames snapping, as before the morph;
+`--crisp` with `Scope::Crisp`). `morph-vs-lab.sh` draws nine frames each of a split settling
+(three thirds into a split), an accordion opening, a peek rising and settling, under the lab's
+frames of the same moments. `core-vs-lab.sh` shoots the lab's simulator at the same moment
 (`?capture#/simulator?id=…&seek=…`) and puts lab and core side by side per scene
 (`<scenario>.jpg` per scenario). The lab shows a scenario at rest at a time, so of steps that
 happen together only the last scene is compared. The bench's numbers are relative: compare
@@ -143,6 +219,13 @@ nix develop -c bun run core:fixtures                         # rewrite the lab f
   lab's estimate measure on both sides, so it checks the logic, not the fonts). Differences on
   purpose are listed in `KNOWN` with the reason; the test fails when one matches again. A lab test
   fails when the fixtures are stale (scenarios, tokens or the lab's layout changed).
+- `tests/morph.rs`: the content morph against the lab: every transition of every scenario at
+  t 0.25, 0.5 and 0.75, each pane the lab draws as items (which items, in which order, opacity,
+  every text line's place, size and colour, every rectangle and glyph); a pane the core keeps on
+  the rest path must draw the same. Then: an element that drops out, a status change during a
+  size change, a ticking time during a move, an interrupted move, the first and last frame of
+  every move against the rest frames, and morph frames as display lists
+  (`tests/snapshots/morph/`).
 - `tests/elements.rs`: each element at every size class with the real font metrics; snapshots in
   `tests/snapshots/elements/`.
 - `tests/scenes.rs`: every scenario's scenes as display lists (`tests/snapshots/scenes/`), list

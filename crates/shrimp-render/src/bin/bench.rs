@@ -6,6 +6,9 @@
 //!   wide, right to left), in 32-line bands and in one piece; at rest (text at baked sizes:
 //!   crisp blits) and "in motion" (every text and glyph at an in-between size and a sub-pixel
 //!   position: the bilinear path a morph takes), bilinear and nearest neighbour.
+//! - The content morph (#57): a two-pane and a four-pane move half-way, in 48-column strips
+//!   (the firmware's), against the same frames snapping; preparing a move, composing a frame,
+//!   the heap a prepared move holds and the allocations per frame.
 //! - Heap: allocations made while drawing (a counting allocator), which must be none.
 //! - Stack: the peak of one `draw` call, measured by painting the stack (x86-64; RISC-V frames
 //!   are smaller, pointers are half as wide).
@@ -21,14 +24,24 @@ use std::time::Instant;
 struct Counting;
 
 static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+/// Bytes allocated and not yet freed.
+static LIVE: AtomicUsize = AtomicUsize::new(0);
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Ordering::Relaxed);
+        LIVE.fetch_add(l.size(), Ordering::Relaxed);
         unsafe { System.alloc(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size(), Ordering::Relaxed);
         unsafe { System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        LIVE.fetch_add(new, Ordering::Relaxed);
+        LIVE.fetch_sub(l.size(), Ordering::Relaxed);
+        unsafe { System.realloc(p, l, new) }
     }
 }
 
@@ -177,6 +190,8 @@ fn main() {
     }
     println!("\nHeap allocations while drawing: {heap}");
 
+    morph_bench(&mut heap);
+
     // Stack: in a thread of its own, so the painted region is fresh.
     let four = in_motion(&scenes[1].1.list());
     let peak = std::thread::Builder::new()
@@ -222,4 +237,163 @@ fn main() {
         total as f64 / 1024.0,
         icons as f64 / 1024.0
     );
+}
+
+/// Median µs of `f` over `n` runs.
+fn micros(n: usize, mut f: impl FnMut()) -> f64 {
+    let mut times: Vec<f64> = (0..n)
+        .map(|_| {
+            let t = Instant::now();
+            f();
+            t.elapsed().as_secs_f64() * 1e6
+        })
+        .collect();
+    times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    times[n / 2]
+}
+
+/// The content morph: two moves half-way (and at a quarter and three quarters), drawn in the
+/// firmware's 48-column strips, against the same frames snapping (`between`, the firmware's
+/// current way: content at one end size), bilinear and nearest neighbour, and with the cheaper
+/// `Crisp` scope (no text scales); then what preparing and composing cost and what a prepared move holds.
+fn morph_bench(heap: &mut usize) {
+    use shrimp_core::morph::{Options as MorphOptions, Scope};
+    let moves = [
+        (
+            "two panes: a peek settles into a split",
+            "split-in-motion",
+            1,
+        ),
+        (
+            "four panes: a stack folds into an accordion",
+            "accordion-in-motion",
+            4,
+        ),
+    ];
+    let cut = Cut::Columns(48);
+    let bil = Options::default();
+    let nn = Options {
+        filter: Filter::Nearest,
+    };
+    let all = MorphOptions { scope: Scope::All };
+    let crisp = MorphOptions {
+        scope: Scope::Crisp,
+    };
+    println!(
+        "\nContent morph (#57): ms per frame in 48-column strips (median of 200; host, release)\n"
+    );
+    println!("| Move | t | Commands snap / morph | Snap, bilinear | Snap, nearest | Morph, bilinear | Morph, nearest | Crisp, bilinear | Crisp, nearest |");
+    println!("|---|---|---|---|---|---|---|---|---|");
+    for (name, id, i) in moves {
+        let steps = scenario(id);
+        let (a, b) = (&steps[i], &steps[i + 1]);
+        let mut m = morph(a, b, all);
+        let mut mc = morph(a, b, crisp);
+        for t in [0.25f32, 0.5, 0.75] {
+            let snap = between(a, b, t);
+            let full = morph_at(&mut m, a, b, t);
+            let cheapest = morph_at(&mut mc, a, b, t);
+            let row: Vec<String> = [
+                (&snap, &bil),
+                (&snap, &nn),
+                (&full, &bil),
+                (&full, &nn),
+                (&cheapest, &bil),
+                (&cheapest, &nn),
+            ]
+            .iter()
+            .map(|(l, o)| {
+                let (ms, h) = time(l, cut, o, 200);
+                *heap += h;
+                format!("{ms:.3}")
+            })
+            .collect();
+            println!(
+                "| {name} | {t} | {} / {} | {} |",
+                snap.cmds.len(),
+                full.cmds.len(),
+                row.join(" | ")
+            );
+        }
+        let (rest_a, _) = time(&a.list(), cut, &bil, 200);
+        let (rest_b, _) = time(&b.list(), cut, &bil, 200);
+        println!("| {name} | at rest before / after | | {rest_a:.3} / {rest_b:.3} | | | | | |");
+    }
+
+    // Where the time goes: each move half-way, one kind of command at a time.
+    println!("\nHalf-way by kind of command, ms per frame in 48-column strips (bilinear)\n");
+    println!("| Move | Frame | Fills and strokes | Opaque text | Text with alpha | Glyphs |");
+    println!("|---|---|---|---|---|---|");
+    for (name, id, i) in moves {
+        let steps = scenario(id);
+        let (a, b) = (&steps[i], &steps[i + 1]);
+        let mut m = morph(a, b, all);
+        let mut mc = morph(a, b, crisp);
+        for (what, list) in [
+            ("snap", between(a, b, 0.5)),
+            ("morph", morph_at(&mut m, a, b, 0.5)),
+            ("crisp", morph_at(&mut mc, a, b, 0.5)),
+        ] {
+            let only = |f: &dyn Fn(&Cmd) -> bool| DisplayList {
+                cmds: list
+                    .cmds
+                    .iter()
+                    .filter(|c| matches!(c, Cmd::Clip { .. } | Cmd::Unclip) || f(c))
+                    .cloned()
+                    .collect(),
+            };
+            let cells: Vec<String> = [
+                only(&|c| matches!(c, Cmd::Fill { .. } | Cmd::Stroke { .. })),
+                only(&|c| matches!(c, Cmd::Text(t) if t.alpha == 255)),
+                only(&|c| matches!(c, Cmd::Text(t) if t.alpha < 255)),
+                only(&|c| matches!(c, Cmd::Glyph { .. })),
+            ]
+            .iter()
+            .map(|l| format!("{:.3}", time(l, cut, &bil, 200).0))
+            .collect();
+            println!("| {name} | {what} | {} |", cells.join(" | "));
+        }
+    }
+
+    println!("\nPreparing a move and composing its frames (host, release; µs, median of 200)\n");
+    println!("| Move | Prepare (`Morph::new`) | Compose a frame (`compose_into`; `frame_at` not counted) | Snapping frame (`interpolate` + `compose_cached`) | Allocations per morph frame | Heap held by the prepared move |");
+    println!("|---|---|---|---|---|---|");
+    for (name, id, i) in moves {
+        let steps = scenario(id);
+        let (a, b) = (&steps[i], &steps[i + 1]);
+        let prepare = micros(200, || {
+            std::hint::black_box(morph(a, b, all));
+        });
+        let live0 = LIVE.load(Ordering::Relaxed);
+        let mut m = morph(a, b, all);
+        let held = LIVE.load(Ordering::Relaxed) - live0;
+        let frame = m.frame_at(0.5);
+        let mut list = shrimp_core::display::DisplayList::default();
+        let mut cache = shrimp_core::display::LayoutCache::default();
+        let measure = shrimp_core::font::FontMeasure;
+        let mut compose = |m: &mut shrimp_core::morph::Morph, list: &mut _| {
+            m.compose_into(list, &frame, 0.5, b.now, a, b, &measure, &mut cache);
+        };
+        compose(&mut m, &mut list);
+        let n0 = ALLOCS.load(Ordering::Relaxed);
+        compose(&mut m, &mut list);
+        let allocs = ALLOCS.load(Ordering::Relaxed) - n0;
+        let per_frame = micros(200, || compose(&mut m, &mut list));
+        let mut snap_cache = shrimp_core::display::LayoutCache::default();
+        let snap = micros(200, || {
+            let f = shrimp_core::frame::interpolate(&a.frame, &b.frame, 0.5, m.ms);
+            std::hint::black_box(shrimp_core::display::compose_cached(
+                &f,
+                &|w| b.widgets.get(w).or(a.widgets.get(w)),
+                &|w| b.answers.get(w).copied(),
+                b.now,
+                &measure,
+                &mut snap_cache,
+            ));
+        });
+        println!(
+            "| {name} | {prepare:.0} | {per_frame:.1} | {snap:.1} | {allocs} | {held} bytes measured ({} by `heap_bytes`) |",
+            m.heap_bytes()
+        );
+    }
 }

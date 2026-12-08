@@ -1,7 +1,11 @@
 # Claude Code on the desk
 
-Your real Claude Code sessions show up on the OpenShrimp screen: one agent widget per session,
-working (grey), needs you (orange, peeks in), done (a quiet white "Done"). The plugin in
+Your real Claude Code sessions show up on the OpenShrimp screen: one agent widget per session.
+It says **what the session is doing** in plain words (the headline: the session's title, else the
+first line of your last prompt), with the **project** in the byline beside the shrimp and the
+time since the state began: working (grey), needs you (orange, peeks in; Claude's question as the
+headline), done (white, the check badge), failed (black, the cross). A finished session leaves the
+screen ten minutes later. The plugin in
 [`integrations/claude-code/`](../../integrations/claude-code/) reports each session to the hub;
 the hub builds the widget (see [the agents API](hub.md#the-agents-api-for-harness-integrations)),
 so every harness looks the same. As the **shrimp assistant**, Claude can also compose the screen on
@@ -54,7 +58,8 @@ add-json`). The entry holds no secret: a one-line helper reads the token from th
 4. adds this repository as a plugin marketplace and installs the plugin `openshrimp@openshrimp`
    (user scope; from a checkout Claude Code reads the plugin straight from it, so `git pull` updates it).
 
-Options: `--role assistant|watched`, `--port <n>` (the hub's port, default 7970), `--config-dir <dir>`,
+Options: `--headline on|off` (whether a headline and Claude's questions leave the session; see
+[privacy](#privacy-what-leaves-the-session); running connect again keeps the choice), `--role assistant|watched`, `--port <n>` (the hub's port, default 7970), `--config-dir <dir>`,
 `--no-mcp` (leave the MCP entry alone), `--no-plugin` (MCP only). A custom config dir needs `OPENSHRIMP_CONFIG_DIR` set where Claude Code
 starts, because the hooks look in the default one otherwise (connect says so). The hub does not
 have to be running while you connect; connect asks `/health` on that port and either says the
@@ -76,39 +81,73 @@ claude --plugin-dir integrations/claude-code     # hooks only; needs the client 
 
 ## What each hook reports
 
-One agent per session id. The label is the project directory name and the git branch
-(`openshrimp · main`; in a git worktree the main repository's name; from the directory Claude Code
-was started in, so it doesn't jump when Claude `cd`s). The hooks run `hooks/report.sh`; the hub
-shows the **state** and a short **detail** with the elapsed time of that step.
+One agent per session id. The **project** is the directory's name (in a git worktree the main
+repository's name; from the directory Claude Code was started in, so it doesn't jump when Claude
+`cd`s); no branch. The hooks run `hooks/report.sh`; the hub shows the **headline** big, the
+project and the time since the state began in the byline, and the **detail** (which tool) at
+full screen only.
 
-| Claude Code event                                                                  | State         | Detail                                                                                                         |
-| ---------------------------------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------- |
-| SessionStart                                                                       | nothing       | not registered: calm until the first prompt (principle 9)                                                      |
-| UserPromptSubmit                                                                   | working       | `Thinking`                                                                                                     |
-| PreToolUse                                                                         | working       | the tool made human: `Bash · bun test`, `Edit · server.ts`, `WebFetch · docs.example.com`, `openshrimp · show` |
-| PreToolUse of AskUserQuestion / ExitPlanMode                                       | **needs you** | `Question` / `Review plan`                                                                                     |
-| PermissionRequest (the moment Claude asks for permission)                          | **needs you** | `Allow Bash`                                                                                                   |
-| Notification `permission_prompt` (about 6 s later, or a sandboxed network request) | **needs you** | keeps the detail it has                                                                                        |
-| Notification `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input`   | **needs you** | `Question`, `Input`                                                                                            |
-| Notification `idle_prompt` (waiting 60 s after a finished turn)                    | done          | keeps it: a done session does not turn orange again; it also ends a turn that was interrupted (Esc)            |
-| PostToolUse, PostToolUseFailure                                                    | working       | `Thinking` (this is how an answered prompt turns grey again)                                                   |
-| PostToolUseFailure after an interrupt                                              | done          | `Interrupted`                                                                                                  |
-| Stop                                                                               | done          | none: a white "Done", the OS lets it go calm after five minutes                                                |
-| StopFailure (an API error ended the turn)                                          | done          | `Error · rate limit`                                                                                           |
-| SessionEnd                                                                         | removed       |                                                                                                                |
+**The headline**, sent once per turn (at UserPromptSubmit; the hub keeps it until the next):
+
+1. a headline command, if one is set (below): the first line it prints;
+2. else **the session's title**, if the transcript has one: the title you (or the app Claude
+   Code runs in) gave it (`{"type":"custom-title","customTitle":…}`), else the one Claude Code
+   generated (`{"type":"ai-title","aiTitle":…}`). Only the transcript's last 256 KB is read
+   (`tail -c`), so a title buried under a huge tool result is missed (then 3.);
+3. else **the first line of your prompt** that says something (blank lines and fenced code
+   skipped), in plain words: markdown marks go (headings, quotes, bullets, emphasis, code ticks;
+   links keep their text), a URL becomes its host, `"` becomes `'`, and it is cut at a word
+   boundary to 40 characters with "…".
+
+Nothing found: the hub's stand-in ("On it", "Turn complete", …). Claude Code's hook input
+carries no title field (checked against Claude Code 2.1: the common fields are `session_id`,
+`transcript_path`, `cwd`, `permission_mode`, `hook_event_name`; UserPromptSubmit adds `prompt`),
+which is why the transcript is read.
+
+**The headline command** (the place where a small model's summary plugs in later; unset by
+default): `headline_cmd=<command>` in `claude-code.env` or `OPENSHRIMP_HEADLINE_CMD`. It runs at
+each prompt in the background (the session never waits), gets the hook's JSON on stdin, and the
+first line it prints is the headline (cleaned and cut like a prompt); empty output falls back to 2. and 3.
+
+| Claude Code event                                                                  | State         | Headline / detail                                                                                                      |
+| ---------------------------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| SessionStart                                                                       | nothing       | not registered: calm until the first prompt (principle 9)                                                              |
+| UserPromptSubmit                                                                   | working       | the turn's **headline** (above); detail `Thinking`                                                                     |
+| PreToolUse                                                                         | working       | detail: the tool made human: `Bash · bun test`, `Edit · server.ts`, `WebFetch · docs.example.com`, `openshrimp · show` |
+| PreToolUse of AskUserQuestion                                                      | **needs you** | the first question's first line as the headline; detail `Question`                                                     |
+| PreToolUse of ExitPlanMode                                                         | **needs you** | detail `Review plan`                                                                                                   |
+| PermissionRequest (the moment Claude asks for permission)                          | **needs you** | detail `Allow Bash`                                                                                                    |
+| Notification `permission_prompt` (about 6 s later, or a sandboxed network request) | **needs you** | keeps the detail it has                                                                                                |
+| Notification `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input`   | **needs you** | detail `Question`, `Input`                                                                                             |
+| Notification `idle_prompt` (waiting 60 s after a finished turn)                    | done          | keeps it: a done session does not turn orange again (nor come back after it left); it also ends an interrupted turn    |
+| PostToolUse, PostToolUseFailure                                                    | working       | detail `Thinking` (this is how an answered prompt turns grey again)                                                    |
+| PostToolUseFailure after an interrupt                                              | done          | detail `Interrupted`                                                                                                   |
+| Stop                                                                               | done          | the turn's headline with the check; leaves the screen ten minutes later                                                |
+| StopFailure (an API error ended the turn)                                          | **failed**    | black with the cross; detail `Error · rate limit`                                                                      |
+| SessionEnd                                                                         | removed       |                                                                                                                        |
 
 Subagents report under their session's id (their tool calls show as that session's detail);
 SubagentStop and PreCompact are not registered because they would not change what the screen
 says. Other notification types (`auth_success`, `quota_auto_resume_*`, …) are ignored.
 
 A session that dies without a SessionEnd (a closed terminal, a crash) is dropped by the hub after
-six hours of silence.
+six hours of silence. The hub's side is in [hub.md](hub.md#the-agents-api-for-harness-integrations).
 
 ## Privacy: what leaves the session
 
 Only to the hub on 127.0.0.1 (the script refuses any other URL, so the token cannot be sent
-elsewhere). Per hook one small JSON: the session id, the project directory's **name** and git
-**branch**, the state, and the detail above. The detail is deliberately thin:
+elsewhere). Per hook one small JSON: the session id, the project directory's **name**, the state,
+the detail below and, once per turn, the **headline**.
+
+**The headline is your words.** The session's title or the first line of your prompt (at most 40
+characters, a URL cut to its host) and Claude's questions now leave the session: they are shown
+on the screen on your desk and to anything that can read the hub's screen (the MCP `list` tool,
+every paired device, the simulator). The hub never writes them to its log. To keep them in the
+session, turn the headline off: `openshrimp connect claude-code --headline off` (writes
+`headline=off` to the client file) or `OPENSHRIMP_HEADLINE=off` in the environment; the screen
+then shows plain stand-ins ("On it", "Turn complete").
+
+The detail is deliberately thin:
 
 - **Bash**: the program, plus the subcommand of well-known tools (`git`, `bun`, `npm`, `cargo`,
   `docker`, …): `Bash · git push`, never arguments, paths, URLs, variables or output.
@@ -117,15 +156,15 @@ elsewhere). Per hook one small JSON: the session id, the project directory's **n
 - **WebFetch**: the host only. **Search, Grep, Glob**: just the tool name. **Agent**: the subagent type.
 - **MCP tools**: `server · tool`.
 
-Never sent: prompts, Claude's answers, file contents, tool results, paths, commands'
-arguments, the transcript. The token goes to `curl` on stdin, not on its command line (`ps` can't
-see it). The test suite checks these cases.
+Never sent: the rest of a prompt, Claude's answers, file contents, tool results, paths,
+commands' arguments, the transcript. The token goes to `curl` on stdin, not on its command line
+(`ps` can't see it). The test suite checks these cases.
 
 ## How it stays out of the way
 
 The hooks must never slow down or break a session, so `hooks/report.sh` is POSIX `sh` + `curl` +
 `awk` (nothing to install: no node, bun or jq). It exits 0 and prints nothing whatever happens
-(hub not running, no token, odd input), reads only the first 16 KB of the event, and sends in the
+(hub not running, no token, odd input), reads only the first 16 KB of the event (and at a prompt the transcript's last 256 KB, for the title), and sends in the
 background with a 1 s connect and 2 s total timeout. Only SessionEnd waits (at most 1 s, while
 the session closes), so a late "done" can never undo the removal. Measured on a VM (100 runs, a real event): a hook takes about 5 ms wall time, about 2 ms more
 than an empty `sh -c true` costs there, whether the hub is running or not, and also with a 300 KB
@@ -158,7 +197,13 @@ the call is denied. The hook script's mapping is unit-tested without Claude Code
 
 ## Known limits
 
-- Answering a permission prompt from the device is out of scope for now (follow-up).
+- Answering a permission prompt or Claude's question from the device is out of scope for now
+  (follow-up): the hooks cannot answer the session, so the plugin sends no `choices` and the
+  device shows the question without buttons.
+- The headline is the title or the prompt as it is, not a summary; a small model writes it later
+  (the headline command is where it plugs in).
+- A session's first turn usually shows the prompt: Claude Code writes its generated title after
+  that turn starts, and the headline changes at most once per turn.
 - A turn the user interrupts with Esc fires no Stop; the session turns to Done at the
   `idle_prompt` notification (60 s) instead, or at once when the interrupt reaches a tool.
 - A sandboxed command's network-permission prompt shows "Needs you" only after about 6 s (it only

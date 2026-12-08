@@ -278,7 +278,18 @@ change>`); its store, widget record and schedules are kept, and nothing runs: no
   (they wait, as for a paused app), actions, test runs, pause and resume answer that it is broken
   and how to repair it. `app_edit` repairs it (a merge patch on the stored version, validated
   like any edit) or `app_keep` a whole manifest; the store stays, its widgets come back, what came
-  due fires late. `app_remove` removes it. A broken **built-in** is a hub bug: the hub logs
+  due fires late. `app_remove` removes it. **Catalog version 2 (#65):** an app a user kept with
+  version-1 templates is broken after the upgrade, with errors that say what changed
+  (`/widgets/card/schemaVersion: Template "card": schemaVersion is 1; this catalog reads
+schemaVersion 2. Version 2 changed: a Shrimp is now kind "agent" on the Widget, a Result is
+mark on the Widget, Label and Value lost "short", and a phrase or a question goes in a Headline
+instead of a Value.`, one line per element to change); one `app_edit` with the templates in
+  version 2 repairs it (`upgrade.test.ts` does exactly that on a data dir written by `main`'s
+  hub). An **older release of a built-in** that a new catalog no longer reads is not a bug: the
+  hub logs `app reminders: built-in release 2 does not check with this hub; release 3 replaces
+it, the user's store is kept`, then `built-in release 3 installed over release 2`; items,
+  schedules and the cards on screen stay (the cards are redrawn from the new templates). Any
+  other broken **built-in** is a hub bug: the hub logs
   `ERROR: the built-in app reminders (version n) does not check, a bug in the hub …`, keeps the
   user's store and installs its own release over it at start (the installer treats a broken
   built-in as not installed); if the hub's own release does not check either, it logs `ERROR: …

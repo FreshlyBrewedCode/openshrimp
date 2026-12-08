@@ -5,6 +5,7 @@ import {
   createState,
   nextDeadline,
   NOTICE_CALM_MS,
+  orderHold,
   PEEK_MS,
   reduce,
   Scene,
@@ -738,5 +739,92 @@ describe("purity", () => {
   test("adding a widget twice is an update", () => {
     const o = many(2).add("w1", "notice");
     expect(o.panes).toEqual(["w1:half:white", "w2:half:black"]);
+  });
+});
+
+describe("arrange (the hub's attention order, #86)", () => {
+  const order = (o: ReturnType<typeof os>) => o.state.widgets.map((w) => w.id);
+  const arrange = (o: ReturnType<typeof os>, ...widgets: string[]) =>
+    o.do({ type: "arrange", widgets });
+
+  test("the named widgets take that order in the places they hold; the others keep theirs", () => {
+    const o = many(4);
+    arrange(o, "w4", "w2");
+    expect(order(o)).toEqual(["w1", "w4", "w3", "w2"]);
+    // Unknown ids are ignored, the first mention wins.
+    arrange(o, "nope", "w2", "w4", "w2");
+    expect(order(o)).toEqual(["w1", "w2", "w3", "w4"]);
+  });
+
+  test("an order already in place returns the same state", () => {
+    const o = many(3);
+    const before = o.state;
+    arrange(o, "w1", "w3");
+    expect(o.state).toBe(before);
+  });
+
+  test("the open pane, the dots and left / right follow the widgets", () => {
+    const o = many(3).status("w3", "needs-you");
+    expect(o.state.open).toEqual({ widget: "w3", by: "attention" });
+    arrange(o, "w3", "w1", "w2");
+    expect(o.panes).toEqual(["w3:half:orange*", "w1:strip:black", "w2:strip:calm2"]);
+    o.press("middle");
+    expect(o.scene.dots).toEqual({
+      at: 0,
+      statuses: ["needs-you", "calm", "calm"],
+    });
+    o.press("bottom");
+    expect(o.scene.panes[0]!.widget).toBe("w1");
+  });
+
+  test("held while a widget is full screen among others, also under a rising peek", () => {
+    const o = many(2).press("middle");
+    expect(o.scene.layout).toBe("focus");
+    arrange(o, "w2", "w1");
+    expect(order(o)).toEqual(["w1", "w2"]);
+    o.press("middle");
+    expect(o.scene.layout).toBe("stack");
+    arrange(o, "w2", "w1");
+    expect(order(o)).toEqual(["w2", "w1"]);
+
+    const p = os().add("a", "working").press("middle").add("b", "needs-you");
+    expect(p.scene.peek?.widget).toBe("b");
+    arrange(p, "b", "a");
+    expect(order(p)).toEqual(["a", "b"]);
+    p.tick(PEEK_MS);
+    arrange(p, "b", "a");
+    expect(order(p)).toEqual(["b", "a"]);
+  });
+
+  test("held while the user moves through the stack (a pane they opened)", () => {
+    // Also back from full screen among three: the pane the user looked at stays open.
+    const o = many(3).press("top");
+    expect(o.state.open).toEqual({ widget: "w1", by: "user" });
+    arrange(o, "w3", "w1");
+    expect(order(o)).toEqual(["w1", "w2", "w3"]);
+    // Up past the first pane closes it again: the order lands.
+    o.press("top");
+    expect(o.state.open).toBeNull();
+    arrange(o, "w3", "w1");
+    expect(order(o)).toEqual(["w3", "w2", "w1"]);
+  });
+
+  test("held for the got-it beat after a choice; the hold says until when", () => {
+    const o = many(3).status("w3", "needs-you").at(100).do({
+      type: "input",
+      widget: "w3",
+      element: "c",
+      event: "choose",
+      value: "0",
+    });
+    expect(orderHold(o.state, 100)).toEqual({ until: 100 + ANSWERED_MS });
+    // Not a deadline of the OS: scenarios play as before.
+    expect(nextDeadline(o.state)).toBeNull();
+    arrange(o, "w3", "w1", "w2");
+    expect(order(o)).toEqual(["w1", "w2", "w3"]);
+    o.at(100 + ANSWERED_MS);
+    expect(orderHold(o.state, 100 + ANSWERED_MS)).toBeNull();
+    arrange(o, "w3", "w1", "w2");
+    expect(order(o)).toEqual(["w3", "w1", "w2"]);
   });
 });

@@ -174,7 +174,12 @@ matching panes by widget id. No panes is the empty screen.
   opened folds back (an ask still on screen opens instead); a pane the user opened or focused
   stays (no visual cue for that yet).
 - **Stability:** widgets keep their position; nothing reorders on a status change; an `update`
-  without a status (or surface) change returns the same state.
+  without a status (or surface) change returns the same state. **The exception, an experiment**
+  ([ADR 0010](adr/0010-widget-order-per-owner.md), #86, off by default): an owner set to order
+  by attention (`serve --agents-order attention`) has the hub send an `arrange` input after every
+  input, and the OS moves that owner's widgets among the places they hold (asks first, the
+  oldest on top; failed; done, the newest first; working; calm). It waits while the user is on a
+  widget: full screen among others, a pane they opened, and 1 s after a choice.
 - **Surfaces:** by status (calm black, working grey, notice white, needs-you orange) unless the
   widget sets its own. A calm pane is black unless the pane before it is black, then calm 2;
   computed over the stack order in every layout, so a pane keeps its surface when it opens or

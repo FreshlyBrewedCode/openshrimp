@@ -20,7 +20,10 @@ sceneOf(state); // focus on pasta, fix-auth peeking from the bottom
   `update` (the widget was replaced with a different one: a notice's five minutes restart).
   A Choice `input` records the answer (`answered`); a dismissal within `ANSWERED_MS` of it
   waits until then (`leaving`), so the device can show the answer. Returns the same object when
-  nothing changed (an update without a status change never changes the scene).
+  nothing changed (an update without a status change never changes the scene). `arrange` (from
+  the hub, for an owner that orders by attention, ADR 0010) puts the named widgets in that order
+  among the places they hold; it does nothing while `orderHold(state, now)` says the user is on
+  a widget (full screen among others, a pane they opened, 1 s after a choice).
 - `sceneOf(state)`: the scene, plain JSON (`Scene`, a Zod schema defined in
   `@openshrimp/protocol` so the wire format stays Apache-2.0, re-exported here).
 - `nextDeadline(state)`: when to tick next (a peek settling, a notice going quiet, an answered

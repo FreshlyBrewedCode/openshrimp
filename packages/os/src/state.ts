@@ -48,7 +48,10 @@ export interface OsState {
   direction: Direction;
   /** Next insertion counter. */
   seq: number;
-  /** All live widgets, in stack order (insertion order; never reshuffled). */
+  /**
+   * All live widgets, in stack order: insertion order, never reshuffled by the OS itself. Only an
+   * `arrange` input moves them (the hub, for an owner that orders by attention).
+   */
   widgets: WidgetEntry[];
   focus: { widget: string; by: FocusBy } | null;
   open: { widget: string; by: OpenBy } | null;

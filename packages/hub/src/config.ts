@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { WIDGET_ORDERS, type WidgetOrder } from "./order.ts";
 
 /** The hub listens here unless `--port` or `OPENSHRIMP_PORT` says otherwise. */
 export const DEFAULT_PORT = 7970;
@@ -59,6 +60,21 @@ export function agentsDoneAfter(
       `--agents-done-after: "${raw}" is not a number of minutes (0 keeps finished agents)`,
     );
   return Math.round(n * 60_000);
+}
+
+/**
+ * `--agents-order fixed|attention` (or `OPENSHRIMP_AGENTS_ORDER`): how the agents are ordered on
+ * the screen (order.ts; #86, an experiment). Default `fixed`: by arrival, as every other widget.
+ */
+export function agentsOrder(
+  flag?: string,
+  env: Record<string, string | undefined> = process.env,
+): WidgetOrder {
+  const raw = (flag ?? env.OPENSHRIMP_AGENTS_ORDER ?? "").trim();
+  if (raw === "") return "fixed";
+  if (!(WIDGET_ORDERS as readonly string[]).includes(raw))
+    throw new Error(`--agents-order: "${raw}" is not ${WIDGET_ORDERS.join(" or ")}`);
+  return raw as WidgetOrder;
 }
 
 export const isWildcard = (hostname: string) => hostname === "0.0.0.0" || hostname === "::";

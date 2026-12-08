@@ -23,6 +23,11 @@ import {
  * values). News restarts a notice's five minutes, also when the status stays notice, and brings
  * a quiet notice back. `add` may say `since`: when the widget's status began, if before now (a
  * widget the hub puts back after a restart), so a notice keeps its age and goes quiet on time.
+ *
+ * `arrange` (the hub, for an owner that orders its widgets by attention; experiment #86) puts the
+ * named widgets in that order, in the places they hold now; every other widget keeps its place.
+ * It waits while the user is on a widget (`orderHold`); the hub sends it again after every input
+ * and when a hold runs out, so it lands as soon as the hold ends.
  */
 export type OsInput =
   | { type: "add"; widget: string; status: Status; surface?: WidgetSurface; since?: number }
@@ -37,6 +42,7 @@ export type OsInput =
       event: "choose" | "toggle";
       value: string | boolean;
     }
+  | { type: "arrange"; widgets: string[] }
   | { type: "tick" };
 
 /**
@@ -82,6 +88,9 @@ export function reduce(state: OsState, input: OsInput, now: number): OsState {
         w.answered = { element: input.element, value: input.value, at: now };
       break;
     }
+    case "arrange":
+      arrange(s, input.widgets);
+      break;
     case "tick":
       break;
   }
@@ -300,6 +309,43 @@ function unpark(s: Work) {
     if (visible(s).length >= limits(s).maxPanes) break;
     w.parked = false;
   }
+}
+
+// --- order ------------------------------------------------------------------------------
+
+/**
+ * Whether the stack order must stay as it is because the user is on a widget (#86), and until
+ * when: null when nothing holds it.
+ * - a widget is full screen with others to page to (focus, also while a peek rises over it):
+ *   left / right and the position dots step through the order, so it must not change under them;
+ * - the user opened the accordion's pane themselves (they are moving through the stack);
+ * - a choice was just made on a device: the answer shows confirmed in its place for the got-it
+ *   beat (`ANSWERED_MS`); `until` is when that ends (not a deadline of the OS's own: nothing
+ *   else changes then, so scenarios play as before).
+ * `until` is null while the hold lasts until the user moves. An ask the OS opened is no hold:
+ * the oldest ask is first anyway, so it does not move.
+ */
+export function orderHold(s: OsState, now: number): { until: number | null } | null {
+  if (focusTarget(s) && visible(s).length >= 2) return { until: null };
+  if (s.open?.by === "user") return { until: null };
+  const beats = s.widgets
+    .filter((w) => w.answered && now < w.answered.at + ANSWERED_MS)
+    .map((w) => w.answered!.at + ANSWERED_MS);
+  return beats.length ? { until: Math.max(...beats) } : null;
+}
+
+/**
+ * Put `ids` (those that are live, first mention wins) in that order, in the places they hold in
+ * the stack; the other widgets keep theirs. Nothing moves while the order is held. Focus, the
+ * open pane and a peek name widgets by id, so they follow their widget.
+ */
+function arrange(s: Work, ids: string[]) {
+  if (orderHold(s, s.now)) return;
+  const live = new Map(s.widgets.map((w) => [w.id, w]));
+  const order = [...new Set(ids)].filter((id) => live.has(id));
+  const members = new Set(order);
+  let k = 0;
+  s.widgets = s.widgets.map((w) => (members.has(w.id) ? live.get(order[k++]!)! : w));
 }
 
 // --- buttons ------------------------------------------------------------------------------

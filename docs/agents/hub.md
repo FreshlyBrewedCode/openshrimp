@@ -437,6 +437,13 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   that left (or was dismissed on the device) stays away for another `done`; it comes back when it
   works or needs the user again, at the end of the stack (the OS has no "old place" for a widget
   yet).
+- **Order by attention (an experiment, #86, [ADR 0010](../adr/0010-widget-order-per-owner.md)):**
+  `serve --agents-order attention` (env `OPENSHRIMP_AGENTS_ORDER`; default `fixed`, by arrival)
+  orders the agents by what needs the user: asks first (the oldest on top), then failed, done
+  (the newest first), working (as they are), calm. The agents move among the places they hold;
+  other widgets keep theirs. The banner says `order   agents by attention` when it is on. The
+  order lives in `order.ts` (a setting per owner, the shape an app's would take); the OS's
+  `arrange` input does the moving and holds it while the user is on a widget.
 - An agent the hub hasn't heard from (any report, even an unchanged one) for six hours is
   removed: a session that died without saying goodbye does not stay on the screen for ever.
   With a data dir the agents survive a restart, and the six hours count the downtime too

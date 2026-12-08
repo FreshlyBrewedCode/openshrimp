@@ -10,6 +10,7 @@ import {
   DEFAULT_PORT,
   lanListen,
   agentsDoneAfter,
+  agentsOrder,
   resolvePort,
   mcpFullSchema,
 } from "./config.ts";
@@ -66,6 +67,9 @@ Options:
                       assistant session; env OPENSHRIMP_MCP_FULL_SCHEMA=1). Off: a brief and guide
   --agents-done-after <min>  serve: a finished agent (done or failed) leaves the screen this many
                       minutes after it finished (default 10, env OPENSHRIMP_AGENTS_DONE_AFTER; 0 keeps it)
+  --agents-order fixed|attention  serve: how the agents are ordered on the screen. fixed (the
+                      default): by arrival. attention (an experiment): asks first (the oldest on
+                      top), then failed, done, working (env OPENSHRIMP_AGENTS_ORDER)
   --role <role>       assistant (composes the screen) or watched (reports status only)
   --headline on|off   connect: whether the hooks send a headline (the session's title or the
                       prompt's first line, 40 characters) and Claude's questions to the screen
@@ -84,6 +88,7 @@ const STRING_OPTIONS = new Set([
   "allow-host",
   "lan",
   "agents-done-after",
+  "agents-order",
   "headline",
 ]);
 const BOOLEAN_OPTIONS = new Set([
@@ -153,6 +158,7 @@ async function main(argv: string[]): Promise<number> {
       "mcp-full-schema": { type: "boolean", default: false },
       lan: { type: "string" },
       "agents-done-after": { type: "string" },
+      "agents-order": { type: "string" },
       headline: { type: "string" },
       "lan-allow-unsigned": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
@@ -291,6 +297,7 @@ async function main(argv: string[]): Promise<number> {
       lan,
       lanAllowUnsigned: values["lan-allow-unsigned"],
       agentsDoneAfterMs: agentsDoneAfter(values["agents-done-after"]),
+      agentsOrder: agentsOrder(values["agents-order"]),
     });
     // Handlers first: a SIGTERM right after the banner (a test, a supervisor) stops it cleanly.
     const stopped = new Promise<number>((resolve) => {
@@ -305,6 +312,8 @@ async function main(argv: string[]): Promise<number> {
         : "  lab     not built: run `bun run lab:build` to serve the simulator here (or `bun run demo`)",
     );
     console.log(`  device  ws://127.0.0.1:${serving.port}/device`);
+    if (agentsOrder(values["agents-order"]) === "attention")
+      console.log("  order   agents by attention (an experiment, ADR 0010; --agents-order fixed)");
     if (serving.lanUrl)
       console.log(
         `  LAN     ${serving.lanUrl}  (paired devices only, NOT ENCRYPTED yet${values["lan-allow-unsigned"] ? "; UNSIGNED devices allowed" : ""})`,

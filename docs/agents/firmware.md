@@ -146,7 +146,7 @@ they are harmless, and agents and the playtest use them.
 | `press <button> [long\|hold=<ms>]` | a press of `top`, `middle`, `bottom`: the button's down edge now and its up edge after the hold (timed by the main loop: a thread per press leaked about 200 bytes each on ESP-IDF, 70 KB in the first soak) (60 ms; `long` 1200 ms; `hold=` 1 to 15000 ms), the same two edges a real button sends, so a hold of any length runs exactly as a finger would; also by place (`left`, `right`), by what it does (`up`, `select`, `down`) or by pin (`boot`, `pwr`, `key`). `top` = `left`. The first press on a dimmed or dark screen only wakes it, as a real one |
 | `wifi-drop <seconds>`              | disconnect the station for 1 to 600 s, then let it rejoin: link loss without touching the network                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `status`                           | one `NUM\|status\|…` line: link, screen, clock source, events waiting, answers, ticks, heap, idle state and brightness, battery                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `tune key=value …`                 | the kept settings (below: `speed`, `ease`, `dim_after`, `off_after`, `bright`, `dim`, `fade`, `morph`, `poweroff`, `budget`; `tune reset` for the defaults) and the drawing switches for measuring moves (`nearest`, `fill`, `paced` 0/1, `floor` on/off, `fps`, `slow_fps`, `strip`; not kept). `tune` alone logs them all                                                                                                                                                                                                                                      |
+| `tune key=value …`                 | the kept settings (below: `speed`, `ease`, `dim_after`, `off_after`, `bright`, `dim`, `fade`, `morph`, `poweroff`, `budget`, `dots`; `tune reset` for the defaults) and the drawing switches for measuring moves (`nearest`, `fill`, `paced` 0/1, `floor` on/off, `fps`, `slow_fps`, `strip`; not kept). `tune` alone logs them all                                                                                                                                                                                                                              |
 | `bench`                            | render what is on screen again (not to the panel), timed by kind of command, plus synthetic fills                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `preview 480 480 <crc>`            | an image for the panel follows as binary chunks: sent by `preview.sh` ([Panel preview](#panel-preview-a-design-on-the-panel)), not by hand. `preview off` ends a preview                                                                                                                                                                                                                                                                                                                                                                                         |
 
@@ -344,6 +344,28 @@ The log says `NUM|idle|Dimmed|quiet_s=…`, `NUM|idle|Off|…`, `idle: panel off
 `NUM|idle|wake|sleep_out_us=…` and `NUM|idle|shown|draw_us=…`; `status` has `idle=` and
 `bright=`.
 
+## The position dots
+
+In full screen with two or more widgets the hub's scene carries `dots` (the statuses in paging
+order and which one is in view; [ADR 0003](../adr/0003-device-protocol-and-controller.md),
+amendment 2). The firmware draws them over its frame with `shrimp_core::dots` (#81; the design
+in [design/README.md](../design/README.md#position-dots)) and keeps their clock itself:
+
+- **All of them for 2 s** after a scene with another widget in view (a move), on arriving in
+  focus, after a wake (from dimmed or dark) and when the tiles or the hold's screens close; then
+  they shrink to nothing in 0.2 s (a frame every 33 ms) and only the asks stay. A scene that only
+  changes a status (an ask elsewhere) redraws the dots without a new brief.
+- **`tune dots=brief|always|off`** (kept, default `brief`): `always` keeps all of them, `off`
+  draws none. It applies at once.
+- **Not over** the "No hub" strip (the hub's last scene with the strip is a stack) or the
+  device's own screens.
+- **Cost:** a dot that comes or goes changes its one command in place (a hidden dot is an empty
+  rectangle), so `screen.rs` redraws only the rows of the dots in the rightmost strip: by the
+  C6 estimate (`bench -- c6`) 130 to 156 rows of one strip, 0.2 to 0.8 ms of render a frame of
+  the shrink, 20 rows for an ask's dot arriving; in a move's full frame they add 0.6 ms. The log
+  says `NUM|dots_frame|compose_us=…|render_us=…|draw_us=…|strips=…|rows=…` for a redraw only the
+  dots asked for.
+
 ## Settings kept over a reboot
 
 `tune` takes these (`shrimp_core::settings`, host-tested), saves them in NVS (`store.rs`, one
@@ -362,6 +384,7 @@ the defaults; `tune` alone logs the current line (`NUM|tune|…|kept: …`).
 | `morph`     | content in a move: `all` (the morph), `crisp` (no text scales), `off` (snap and cross-fade)          | `all`   |
 | `poweroff`  | the hold's and the power tile's power-off: `real` (REG 10H), `dry` (shows "Off", writes nothing)     | `real`  |
 | `budget`    | ms a frame of a move may take at 20 fps before it counts as over budget for the steps down, 40 to 80 | 55      |
+| `dots`      | the position dots in full screen: `brief` (all for 2 s, then only the asks), `always`, `off`         | `brief` |
 
 The measuring switches (`nearest`, `fill`, `paced`, `fps`, `slow_fps`, `strip`) are not kept:
 they are for one measuring session.
@@ -703,6 +726,7 @@ Lines starting with `NUM|` carry the numbers (grep them out of the redacted log)
 | `NUM\|signed_hello\|…`                                                  | the challenge signed and `hello` sent: `sign_us` (Ed25519), `total_us` (with encoding and send)                                                                                                                                  |
 | `NUM\|first_welcome\|…`, `NUM\|reconnect_ms\|…`                         | in at the hub; after a drop, from the drop to `welcome`                                                                                                                                                                          |
 | `NUM\|msg_to_flush_us\|…`                                               | from a hub message's arrival to the last strip on the wire, with compose / render / draw time and strips drawn                                                                                                                   |
+| `NUM\|dots_frame\|…`                                                    | a redraw for the position dots alone (their brief ending, a frame of the shrink): compose, render, draw, strips, rows                                                                                                            |
 | `NUM\|redraw\|…`                                                        | a redraw without a message (screen change)                                                                                                                                                                                       |
 | `NUM\|steady\|…`                                                        | every minute: uptime, heap, link, clock, widgets, messages, redraws, ticks, moves (`morphs`, `in_place`, `crisp_fallbacks`, `moving_fallbacks`), presses, events sent/acked                                                      |
 | `NUM\|move\|<from>-><to>\|…`                                            | a move (`<frame>:in-place`: content in place): `done` or `interrupted`, `morph`, `floor`, `budget`, `moving_at`, `crisp_at`, frames, `late`, `slowed`, compose/render averages, `prepare_us`, `morph_heap`, `free`, `iv`, `busy` |

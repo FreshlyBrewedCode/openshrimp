@@ -48,9 +48,11 @@ impl Clock {
         self.offset.map(|o| mono + o)
     }
 
-    /// Monotonic µs at epoch ms `t`.
+    /// Monotonic µs at epoch ms `t`; None when there is no clock yet or `t` lies beyond what
+    /// the timer counts (`Ms::MAX`: a countdown that has ended never changes again; wrapping
+    /// that around made it due at once, and the loop redrew without pause).
     pub fn local_us(&self, t: Ms) -> Option<i64> {
-        self.offset.map(|o| (t - o) * 1000)
+        t.checked_sub(self.offset?)?.checked_mul(1000)
     }
 
     /// The hub's clock (`welcome.now`, received at monotonic ms `mono`).

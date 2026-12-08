@@ -1,3 +1,8 @@
+CcDots 720 3438
+CcFirst 720 2361
+CcKeys 720 2516
+CcList 720 2480
+CcTiles 720 2444
 DotMatrix 992 1240
 Headline 992 1240
 Instrument 992 1240

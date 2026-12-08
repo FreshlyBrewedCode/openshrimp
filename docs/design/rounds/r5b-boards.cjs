@@ -564,5 +564,5 @@ if (require.main === module) {
   console.log(boards.length, 'boards written:', boards.map((b) => b.file).join(' '));
 }
 
-// The pieces the later rounds build on (r5c-boards.cjs, r5d-boards.cjs).
-module.exports = { S, measure, cutTo, wrap, fitHead, lh, headHtml, KIND, kicon, badge, badgeSize, iconB, ICON, GAP, WIDE, content, P, F, ARCS, star, CREW, AG, apiFull, fw, docsAsk, askLong, pasta, trash, mail, reminderCard, toast, CSS, CSS0, cellB, q };
+// The pieces the later rounds build on (r5c-boards.cjs, r5d-boards.cjs, cc-boards.cjs).
+module.exports = { S, measure, cutTo, wrap, fitHead, lh, headHtml, KIND, kicon, badge, badgeSize, iconB, ICON, GAP, WIDE, content, P, F, ARCS, star, CREW, AG, apiFull, fw, docsAsk, askLong, pasta, trash, mail, reminderCard, toast, CSS, CSS0, cellB, q, stateShrimp };

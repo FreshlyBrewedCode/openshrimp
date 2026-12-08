@@ -58,22 +58,26 @@ hub sends right after the upgrade (the `challenge`) waits until more data comes 
 with the client's own ping (spike #9 saw this as "the first message is 10 s late"). The firmware
 sends a WebSocket ping as soon as the socket opens; the hub's pong releases the challenge (it arrives 5 to 410 ms after the socket opens).
 
-**Screens:**
+**Screens:** the device's own screens are catalog-2 widgets (`screens.rs`, #68): the byline's
+kind icon and name, a headline, a detail; `cargo run --release -p shrimp-render --bin control --
+out.png` draws them after the control centre's (the same display lists the board draws).
 
-- **Boot:** orange from edge to edge, the shrimp celebrating, "ShrimpOS", the version
-  (`v0.1.0`) and the commit, "starting". It stays until Wi-Fi is up (at least 1.5 s).
-- **No hub:** black, the shrimp asleep, "ShrimpOS", "No hub" and why in the detail line:
+- **Boot:** orange from edge to edge, the shrimp (the `agent` icon) and "ShrimpOS" in the byline,
+  the version (`v0.1.0`) as the headline, the commit and "starting". It stays until Wi-Fi is up
+  (at least 1.5 s).
+- **No hub:** black, the device's icon and "ShrimpOS", "No hub" and why in the detail:
   "joining Wi-Fi", "hub not answering", "refused: <code>" (a fatal `error`), or "Not set up / no
   Wi-Fi in this build". Shown until the hub's first scene.
 - **The hub away** (the link dropped after the hub was there): the hub's last scene stays, its
   time values keep ticking, and after 3 s (so a quick hub restart does not flash it) a strip
-  rises over the bottom edge: "hub away" (or "joining Wi-Fi") … "No hub", black, or calm 2 over
-  a black pane. It sinks again when the hub is back. Buttons still work: presses wait for the
-  link (below).
+  rises over the bottom edge: the device's icon, "No hub" and "hub away" (or "joining Wi-Fi"),
+  black, or grey over a black pane. It sinks again when the hub is back. Buttons still work:
+  presses wait for the link (below).
 - **The sign-in's screens**, black like "no hub", shown at once (no grace) and kept while the
-  hub keeps answering the same way:
-  - **Not paired** (the hub's `not-paired`): the shrimp asks (orange), "key 21fe-31df-a154"
-    (the key's fingerprint), "Not paired", "add it on the hub".
+  hub keeps answering the same way. The plain column, no mark: the full-screen outcome a mark
+  makes drops the detail under a two-line headline, and the detail says what to do.
+  - **Not paired** (the hub's `not-paired`): "key 21fe-31df-a154" (the key's fingerprint) in the
+    byline, "Not paired", "add it on the hub".
   - **Sign-in failed** (the hub's `sign-in`: it did not accept the signature): "key …",
     "Sign-in failed", "hub refused the key".
   - **Other hub** (the board's own refusal, below): "ShrimpOS", "Other hub", "hold KEY at

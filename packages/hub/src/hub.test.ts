@@ -358,9 +358,7 @@ describe("agents", () => {
     const d = ready(hub);
     const agents = new Agents(hub, clock);
     const t0 = clock.now();
-    ok(
-      agents.report("s1", { label: "openshrimp · main", state: "working", detail: "Bash" }, "test"),
-    );
+    ok(agents.report("s1", { label: "openshrimp · main", state: "working", detail: "Bash" }));
     const def = d.of("define").at(-1)!;
     expect(def).toMatchObject({ id: "agent-s1", status: "working" });
     expect(def.elements.find((e) => e.key === "detail")!.props.text).toEqual([
@@ -370,19 +368,11 @@ describe("agents", () => {
     d.take();
     // The same report again changes nothing (hooks may repeat themselves).
     clock.advance(5000);
-    ok(
-      agents.report("s1", { label: "openshrimp · main", state: "working", detail: "Bash" }, "test"),
-    );
+    ok(agents.report("s1", { label: "openshrimp · main", state: "working", detail: "Bash" }));
     expect(d.take()).toEqual([]);
-    ok(
-      agents.report(
-        "s1",
-        { label: "openshrimp · main", state: "needs-you", detail: "git push" },
-        "test",
-      ),
-    );
+    ok(agents.report("s1", { label: "openshrimp · main", state: "needs-you", detail: "git push" }));
     expect(d.of("define").at(-1)).toMatchObject({ status: "needs-you", rev: 1 });
-    ok(agents.report("s1", { label: "openshrimp · main", state: "done" }, "test"));
+    ok(agents.report("s1", { label: "openshrimp · main", state: "done" }));
     expect(d.of("define").at(-1)).toMatchObject({ status: "notice" });
     expect(d.of("scene").at(-1)!.scene.panes[0]!.surface).toBe("white");
     expect(agents.remove("s1")).toBe(true);
@@ -394,24 +384,24 @@ describe("agents", () => {
     const { hub, clock } = setup();
     const agents = new Agents(hub, clock);
     ok(
-      agents.report(
-        "s2",
-        { label: "a-very-long-project-name-indeed · feature/branch", state: "working", extra: 1 },
-        "t",
-      ),
+      agents.report("s2", {
+        label: "a-very-long-project-name-indeed · feature/branch",
+        state: "working",
+        extra: 1,
+      }),
     );
     const spec = hub.get("agent-s2")!.spec;
     expect((spec.elements.name!.props as { text: string }).text).toHaveLength(24);
-    agents.report("s3", { label: "openshrimp-hub · feature/branch-name", state: "done" }, "t");
+    agents.report("s3", { label: "openshrimp-hub · feature/branch-name", state: "done" });
     const p3 = hub.get("agent-s3")!.spec.elements.name!.props as { text: string; short?: string };
     expect(p3.text).toBe("openshrimp-hub · featur…");
     expect(p3.short).toBeUndefined(); // 14 characters: more than a short label may hold
-    agents.report("s4", { label: "openshrimp · feature/branch-name", state: "done" }, "t");
+    agents.report("s4", { label: "openshrimp · feature/branch-name", state: "done" });
     const p4 = hub.get("agent-s4")!.spec.elements.name!.props as { text: string; short?: string };
     expect(p4).toEqual({ text: "openshrimp · feature/br…", short: "openshrimp" });
-    const bad = agents.report("s2", { label: "x", state: "sleeping" }, "t");
+    const bad = agents.report("s2", { label: "x", state: "sleeping" });
     expect(!bad.ok && bad.error).toContain("state");
-    expect(agents.report("bad id!", { label: "x", state: "done" }, "t").ok).toBe(false);
+    expect(agents.report("bad id!", { label: "x", state: "done" }).ok).toBe(false);
   });
 
   test("a report without a detail keeps the detail while the state stays the same", () => {
@@ -421,7 +411,7 @@ describe("agents", () => {
       (hub.get("agent-s4")!.spec.elements.detail?.props as { text: unknown[] } | undefined)
         ?.text[0];
     const report = (state: "working" | "needs-you" | "done", detail?: string) =>
-      ok(agents.report("s4", { label: "x", state, detail }, "t"));
+      ok(agents.report("s4", { label: "x", state, detail }));
     report("needs-you", "Allow Bash");
     const before = hub.get("agent-s4")!;
     clock.advance(6000);
@@ -438,7 +428,7 @@ describe("agents", () => {
     const { hub, clock } = setup();
     const agents = new Agents(hub, clock);
     const report = (state: "working" | "done" = "working") =>
-      ok(agents.report("s3", { label: "openshrimp · main", state, detail: "Bash" }, "t"));
+      ok(agents.report("s3", { label: "openshrimp · main", state, detail: "Bash" }));
     report();
     clock.advance(AGENT_TTL_MS - 1000);
     report(); // unchanged, but it was heard from

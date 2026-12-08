@@ -26,7 +26,7 @@ function start() {
   const tokens = new TokenStore(dir);
   const serving = serve({ port: 0, tokens, log: () => {}, version: "test" });
   cleanups.push(() => serving.stop());
-  const { token } = tokens.create("live-test");
+  const { token } = tokens.create("live-test", { grants: ["compose"] });
 
   const sockets: Socket[] = [];
   const client = new DeviceClient({

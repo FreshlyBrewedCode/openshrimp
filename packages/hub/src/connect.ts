@@ -1,15 +1,21 @@
 import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { TokenStore } from "./tokens.ts";
+import { ROLE_GRANTS, ROLES, type Role, type TokenStore } from "./tokens.ts";
 
 /**
  * `openshrimp connect claude-code` / `disconnect claude-code`: the zero-editing setup for the
  * Claude Code integration (principle 8), every step an explicit, visible grant (principle 5).
  *
- *   1. a token named `claude-code` (a new one each time; the old one is revoked)
+ * First the role (ADR 0006), asked or given with `--role`: the **shrimp assistant** (the token
+ * gets the compose grant and Claude Code gets the MCP server) or **watched** (no grant, no MCP
+ * server: the hooks report status, nothing more).
+ *
+ *   1. a token named `claude-code` with the role's grants (a new one each time; the old one is
+ *      revoked)
  *   2. a client file `<config dir>/claude-code.env` (mode 0600) with the hub's URL and that
  *      token: what the plugin's hooks read, and what the MCP server's headers helper reads
- *   3. the hub's MCP server added to Claude Code at user scope, as `openshrimp`. The entry holds
+ *   3. assistant: the hub's MCP server added to Claude Code at user scope, as `openshrimp`
+ *      (watched: an entry from an earlier assistant setup is removed). The entry holds
  *      no secret: a one-line `headersHelper` reads the token from the client file whenever
  *      Claude Code connects, so revoking the token (or `disconnect`) cuts it off at once and the
  *      token is in exactly one file
@@ -77,7 +83,20 @@ export function mcpEntry(url: string, clientFile: string): string {
   return JSON.stringify({ type: "http", url: `${url}/mcp`, headersHelper: helper });
 }
 
+/** What `connect` says when it asks for the role, one line per choice. */
+export const ROLE_QUESTION = `Which role does Claude Code get?
+  assistant  the shrimp assistant: composes the screen (show, update, ask, dismiss, list); adds the MCP server
+  watched    reports its status only (the hooks); no tools, nothing added to Claude's context`;
+
+/** An answer to the role question (or `--role`): a role, its first letter, or null. */
+export function parseRole(answer: string | null | undefined): Role | null {
+  const a = answer?.trim().toLowerCase();
+  if (!a) return null;
+  return ROLES.find((r) => r === a || r[0] === a) ?? null;
+}
+
 export interface ConnectOptions {
+  role: Role;
   configDir: string;
   /** True when the config dir is not the default one (the hooks then need OPENSHRIMP_CONFIG_DIR). */
   customConfigDir: boolean;
@@ -128,12 +147,17 @@ const first = (out: string) =>
 /** Returns the exit code. */
 export function connect(o: ConnectOptions): number {
   const url = `http://127.0.0.1:${o.port}`;
+  const assistant = o.role === "assistant";
   let failed = false;
   o.tokens.revoke(INTEGRATION);
-  const { token } = o.tokens.create(INTEGRATION);
+  const { token } = o.tokens.create(INTEGRATION, { grants: ROLE_GRANTS[o.role] });
   const file = writeClientFile(o.configDir, url, token);
-  o.say(`Connecting Claude Code to the hub at ${url}`);
-  o.say(`${ok}token "${INTEGRATION}" created (stored hashed in ${o.tokens.file})`);
+  o.say(
+    `Connecting Claude Code to the hub at ${url} as ${assistant ? "the shrimp assistant" : "a watched agent"}`,
+  );
+  o.say(
+    `${ok}token "${INTEGRATION}" created, ${assistant ? "with the compose grant" : "watched (no grants)"} (stored hashed in ${o.tokens.file})`,
+  );
   o.say(`${ok}client file ${file} (mode 600): the URL and the token, for the hooks`);
 
   const step = (what: string, args: string[], tolerate?: RegExp) => {
@@ -144,17 +168,26 @@ export function connect(o: ConnectOptions): number {
     o.say(`${bad}${what}: ${first(r.out)}`);
   };
 
+  const mcp = o.mcp && assistant;
   if (!o.claude) {
     o.say(`${bad}Claude Code (\`claude\`) is not on PATH, so nothing was added to it.`);
     o.say("    Install it, then run this command again; or by hand:");
-    if (o.mcp) o.say(`      claude mcp add-json --scope user ${MCP_NAME} '${mcpEntry(url, file)}'`);
+    if (!assistant && o.mcp)
+      o.say(`      claude mcp remove ${MCP_NAME} --scope user   # if an earlier setup added it`);
+    if (mcp) o.say(`      claude mcp add-json --scope user ${MCP_NAME} '${mcpEntry(url, file)}'`);
     if (o.plugin) {
       o.say(`      claude plugin marketplace add ${o.marketplaceSource}`);
       o.say(`      claude plugin install ${PLUGIN_ID} --scope user`);
     }
     failed = true;
   } else {
-    if (o.mcp) {
+    if (!assistant && o.mcp) {
+      // Watched: no MCP server. One left from an earlier assistant setup goes.
+      const r = o.claude.run(["mcp", "remove", MCP_NAME, "--scope", "user"]);
+      if (r.code === 0)
+        o.say(`${ok}MCP server "${MCP_NAME}" removed from Claude Code (watched: no tools)`);
+    }
+    if (mcp) {
       o.claude.run(["mcp", "remove", MCP_NAME, "--scope", "user"]); // replace an earlier entry
       step(`MCP server "${MCP_NAME}" added to Claude Code (user scope; no secret in its entry)`, [
         "mcp",

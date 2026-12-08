@@ -17,22 +17,56 @@
 //!   reboot; `tune reset` goes back to the defaults) and drawing switches for measuring motion
 //!   (`nearest`, `fill`, `paced`, `fps`, `slow_fps`, `strip`: not kept). `tune` alone logs them.
 //! - `bench`: render what is on screen again (not to the panel), timed by kind of command.
+//! - `preview 480 480 <crc32>`: an image for the panel follows, as binary chunks
+//!   (`shrimp_core::preview`, sent by `preview.sh`); `preview off` ends a preview.
 //!
 //! All of them stay in release builds: they are harmless, and the playtest guide uses them.
+//!
+//! **Binary mode** (the panel preview): after a `preview 480 480 …` line the port's bytes
+//! go to the chunk receiver, not the line reader, until the image is complete, a chunk is wrong
+//! (then the bytes still in flight are dropped until the port is quiet for
+//! [`DRAIN_QUIET_MS`]), nothing came for `preview::TIMEOUT_MS`, or the main loop ended the
+//! preview ([`cancel_preview`]). The log only goes the other way (board to host), so it cannot
+//! be read as image data.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
 use esp_idf_svc::sys;
 
 use shrimp_core::buttons::Button;
+use shrimp_core::preview::{self, Command, Got, Receiver};
 
 use crate::{now_us, Event};
+
+/// After a broken transfer, bytes are dropped until the port is this quiet (ms).
+pub const DRAIN_QUIET_MS: i64 = 200;
+/// The receive buffer: the chunks the host may send unanswered, and room for a line.
+const RX_BUFFER: usize = preview::WINDOW * (preview::CHUNK_MAX + preview::CHUNK_OVERHEAD) + 512;
+
+/// Set by the main loop when it ends a preview whose bytes still arrive.
+static CANCEL: AtomicBool = AtomicBool::new(false);
+
+/// The main loop ended the preview (a button, attention, `off`): drop the rest of the transfer.
+pub fn cancel_preview() {
+    CANCEL.store(true, Ordering::Release);
+}
+
+/// What the reader does with the port's bytes.
+enum Mode {
+    /// Command lines.
+    Line,
+    /// An image's chunks.
+    Preview(Box<Receiver>),
+    /// Dropping what is left of a broken transfer.
+    Drain,
+}
 
 /// Starts a thread that reads lines from the USB serial port and sends the known commands.
 pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
     let mut cfg = sys::usb_serial_jtag_driver_config_t {
         tx_buffer_size: 256,
-        rx_buffer_size: 256,
+        rx_buffer_size: RX_BUFFER as u32,
     };
     sys::esp!(unsafe { sys::usb_serial_jtag_driver_install(&mut cfg) })?;
     std::thread::Builder::new()
@@ -40,31 +74,82 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
         .stack_size(4096)
         .spawn(move || {
             let mut line = Vec::<u8>::new();
-            let mut buf = [0u8; 32];
+            let mut buf = [0u8; 256];
+            let mut mode = Mode::Line;
+            let mut last_rx = 0i64;
             loop {
-                let n = unsafe {
-                    sys::usb_serial_jtag_read_bytes(
-                        buf.as_mut_ptr().cast(),
-                        buf.len() as u32,
-                        u32::MAX, // portMAX_DELAY
-                    )
+                // Waiting for a line blocks; a transfer wakes every 50 ms for its timeout.
+                let wait = match mode {
+                    Mode::Line => u32::MAX, // portMAX_DELAY
+                    _ => 50,                // ticks = ms (CONFIG_FREERTOS_HZ=1000)
                 };
-                for &b in &buf[..n.max(0) as usize] {
-                    if b == b'\n' || b == b'\r' {
-                        let cmd = String::from_utf8_lossy(&line).trim().to_string();
-                        line.clear();
-                        let Some(ev) = parse(&cmd) else {
-                            if !cmd.is_empty() {
-                                log::warn!("console: unknown command ({} bytes)", cmd.len());
+                let n = unsafe {
+                    sys::usb_serial_jtag_read_bytes(buf.as_mut_ptr().cast(), buf.len() as u32, wait)
+                };
+                let now = now_us();
+                let bytes = &buf[..n.max(0) as usize];
+                if !bytes.is_empty() {
+                    last_rx = now;
+                }
+                if matches!(mode, Mode::Preview(_)) && CANCEL.swap(false, Ordering::Acquire) {
+                    mode = Mode::Drain;
+                }
+                for &b in bytes {
+                    let ev = match &mut mode {
+                        Mode::Drain => continue,
+                        Mode::Preview(rx) => match rx.push(b) {
+                            None => continue,
+                            Some(Got::Chunk { seq, last }) => {
+                                let data = rx.payload().to_vec();
+                                if last {
+                                    mode = Mode::Line;
+                                }
+                                Event::PreviewChunk { seq, data, last }
                             }
-                            continue;
-                        };
-                        if tx.send(ev).is_err() {
+                            Some(Got::Fault(f)) => {
+                                mode = Mode::Drain;
+                                Event::PreviewFault(f)
+                            }
+                        },
+                        Mode::Line => {
+                            if b != b'\n' && b != b'\r' {
+                                if line.len() < 64 {
+                                    line.push(b);
+                                }
+                                continue;
+                            }
+                            let cmd = String::from_utf8_lossy(&line).trim().to_string();
+                            line.clear();
+                            let Some(ev) = parse(&cmd) else {
+                                if !cmd.is_empty() {
+                                    log::warn!("console: unknown command ({} bytes)", cmd.len());
+                                }
+                                continue;
+                            };
+                            if let Event::PreviewBegin(h) = ev {
+                                CANCEL.store(false, Ordering::Release);
+                                mode = Mode::Preview(Box::new(Receiver::new(h)));
+                            }
+                            ev
+                        }
+                    };
+                    if tx.send(ev).is_err() {
+                        return;
+                    }
+                }
+                let quiet_ms = (now - last_rx) / 1000;
+                match mode {
+                    Mode::Preview(_) if quiet_ms >= preview::TIMEOUT_MS as i64 => {
+                        mode = Mode::Line;
+                        if tx
+                            .send(Event::PreviewFault(preview::Fault::Timeout))
+                            .is_err()
+                        {
                             return;
                         }
-                    } else if line.len() < 64 {
-                        line.push(b);
                     }
+                    Mode::Drain if quiet_ms >= DRAIN_QUIET_MS => mode = Mode::Line,
+                    _ => {}
                 }
             }
         })?;
@@ -94,6 +179,10 @@ fn parse(cmd: &str) -> Option<Event> {
             );
             Event::Button(b, long, now_us())
         }
+        "preview" => match preview::parse_command(&words.by_ref().collect::<Vec<_>>())? {
+            Command::Begin(h) => Event::PreviewBegin(h),
+            Command::Off => Event::PreviewOff,
+        },
         "wifi-drop" => {
             let s: u32 = words.next()?.parse().ok()?;
             Event::WifiDrop(s.clamp(1, 600))

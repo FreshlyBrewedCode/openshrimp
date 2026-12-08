@@ -11,14 +11,9 @@
 //! up, select, down). The first board playtest (#58) confirmed the pins: the left button is
 //! BOOT, and with an ask it chose the first option.
 //!
-//! **One place where the hub's OS reads `top` differently:** with nothing open in a stack of
-//! equal panes, its `top` opens the *last* pane and `bottom` the *first* (the design README's
-//! table, `packages/os/src/reduce.ts`: "up" enters the stack from below). On the board that
-//! reads as mirrored: the left button expanded the bottom pane. Until the OS changes, the device
-//! sends the other name in exactly that state ([`to_hub`]), so the left button opens the pane
-//! above (the first) and the right one the pane below (the last), as everywhere else.
-
-use crate::protocol::{Layout, Scene};
+//! The names go to the hub as they are, in every state. From an even split (nothing open in a
+//! stack) the hub's OS opens the first pane on `top` and the last on `bottom` (#60). #59 bridged
+//! the older rule (`top` opened the last pane) on the device; that bridge is gone.
 
 /// A button as it sits on the case, seen from the front (screen towards you).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,31 +112,11 @@ impl Button {
             Button::Bottom => Some(1),
         }
     }
-
-    fn other(self) -> Button {
-        match self {
-            Button::Top => Button::Bottom,
-            Button::Middle => Button::Middle,
-            Button::Bottom => Button::Top,
-        }
-    }
-}
-
-/// The name the hub gets for a short press of `b` while `scene` is on screen. The same button,
-/// except in a stack of equal panes with nothing open (layout `stack`, two or more panes, no
-/// peek), where the hub's OS opens the last pane on `top`: there the device sends the other
-/// name, so up opens the first pane and down the last (see the module's note).
-pub fn to_hub(b: Button, scene: Option<&Scene>) -> Button {
-    match scene {
-        Some(s) if s.layout == Layout::Stack && s.panes.len() >= 2 && s.peek.is_none() => b.other(),
-        _ => b,
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::format;
 
     #[test]
     fn left_is_up_and_the_first_option_right_is_down_and_the_second() {
@@ -177,53 +152,5 @@ mod tests {
             assert_eq!(Button::parse(s), Some(b), "{s}");
         }
         assert_eq!(Button::parse("centre"), None);
-    }
-
-    fn scene(layout: &str, n: usize, open: Option<usize>, peek: bool) -> Scene {
-        let panes: alloc::vec::Vec<_> = (0..n)
-            .map(|i| {
-                format!(
-                    r#"{{"widget":"w{i}","size":"half","length":119,"surface":"black"{}}}"#,
-                    if open == Some(i) {
-                        r#","open":true"#
-                    } else {
-                        ""
-                    }
-                )
-            })
-            .collect();
-        let peek = if peek {
-            r#","peek":{"widget":"p","edge":"bottom","size":"strip","length":34,"surface":"white"}"#
-        } else {
-            ""
-        };
-        Scene::parse(&format!(
-            r#"{{"profile":"square-240","layout":"{layout}","direction":"vertical","panes":[{}]{peek}}}"#,
-            panes.join(",")
-        ))
-        .unwrap()
-    }
-
-    #[test]
-    fn an_even_split_takes_up_as_the_first_pane() {
-        // Nothing open in a split: the hub opens the last pane on `top`, so the device sends
-        // `bottom` for up (and `top` for down).
-        let split = scene("stack", 2, None, false);
-        assert_eq!(to_hub(Button::Top, Some(&split)), Button::Bottom);
-        assert_eq!(to_hub(Button::Bottom, Some(&split)), Button::Top);
-        assert_eq!(to_hub(Button::Middle, Some(&split)), Button::Middle);
-        // Everywhere else the names go as they are: a pane open (accordion), focus, a peek, a
-        // single pane, no scene.
-        for s in [
-            scene("accordion", 3, Some(1), false),
-            scene("focus", 1, None, false),
-            scene("focus", 1, None, true),
-            scene("stack", 1, None, false),
-        ] {
-            for b in [Button::Top, Button::Middle, Button::Bottom] {
-                assert_eq!(to_hub(b, Some(&s)), b, "{:?} {b:?}", s.layout);
-            }
-        }
-        assert_eq!(to_hub(Button::Top, None), Button::Top);
     }
 }

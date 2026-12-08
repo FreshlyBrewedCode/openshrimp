@@ -18,7 +18,7 @@ WebAssembly in the lab. `crates/shrimp-render` (std) renders the shared scenario
 | `frame`                       | `frame_of(scene)`, `interpolate(a, b, t, ms)`, easing, corners, separators                       | `sim/frame.ts`                       |
 | `display`                     | `compose(frame, widgets, now, measure)`: the screen as commands in 1/16 device pixels            | `render/WidgetPane.tsx`, `SceneView` |
 | `input`                       | Which Choice a device's buttons answer (`button_choice`); numbered events until `ack` (`Outbox`) | `device/state.ts`                    |
-| `buttons`                     | The one table: physical button → protocol name → navigates / answers; `to_hub` (see firmware.md) | `sim/Device.tsx` (the button row)    |
+| `buttons`                     | The one table: physical button → protocol name → navigates / answers                             | `sim/Device.tsx` (the button row)    |
 | `pace`                        | A device's motion speed and easing; `Timeline`: a move's absolute frame schedule                 | (device only)                        |
 | `idle`                        | Dim and screen off: `Idle` (active → dimmed → off, fades), news between scenes, countdowns       | (device only)                        |
 | `settings`                    | The `tune` settings a device keeps: parsed, clamped, written back as one `key=value` line        | (device only)                        |

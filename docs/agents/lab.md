@@ -207,6 +207,13 @@ Seeks that show the common moves: `split-in-motion` 4900 (peek settles into the 
 (focus opens), 13950 (thirds), 18950 (an ask leaves, 1 s after its answer); `accordion-in-motion` 2950 (accordion),
 7950 (focus); `agents-and-timer` 7950 (Working → Done in place, white).
 
+## On the real panel
+
+To judge a design (a board from `docs/design/rounds/png/`, a lab screenshot) on the board's
+AMOLED at true size: `crates/shrimp-firmware/preview.sh` streams any PNG or JPEG to the panel
+over USB, `--crop x,y,w,h` cuts one device screen out of a larger board. See
+[firmware.md](firmware.md#panel-preview-a-design-on-the-panel).
+
 ## Where things live
 
 - `src/render/`: the renderer, separate from the pages.

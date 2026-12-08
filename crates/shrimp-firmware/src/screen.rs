@@ -6,9 +6,14 @@
 //! can reach it, compared one by one) has the same pixels, so it is skipped. Where the commands
 //! differ only in place (same count, no clip changed), only the rows the changed commands reach
 //! are drawn: a clock that ticks redraws its line, in the strips its text reaches.
+//!
+//! The panel preview writes an image that arrives over USB through the same two strip
+//! buffers: its bytes come in the panel's strip order (`shrimp_core::preview`), each full strip
+//! is one push, and nothing else is held.
 
 use esp_idf_svc::sys;
 use shrimp_core::display::{Cmd, DisplayList, PxRect};
+use shrimp_core::preview::{self, Cursor};
 use shrimp_core::raster::{self, Area, Filter, Options};
 use shrimp_core::tokens::Surface;
 
@@ -25,6 +30,8 @@ pub const STRIP_MAX: i32 = STRIP_W;
 /// `i` × its width × this after the frame's start, so the write never runs ahead of the scan.
 pub const COLUMN_SCAN_NS: i64 = 34_722;
 const STRIP_PX: usize = (STRIP_MAX * H) as usize;
+// A preview strip fits a strip buffer.
+const _: () = assert!(preview::STRIP_W * preview::SIDE <= STRIP_PX && preview::SIDE == H as usize);
 /// How far (1/16 px) a command may draw past its bounds, as the rasterizer culls: anti-aliased
 /// edges 2 px, glyph ink up to a third of the font size plus 2 px (`raster::draw`).
 fn reach(c: &Cmd) -> i32 {
@@ -96,6 +103,9 @@ pub struct Screen {
     pub strip_w: i32,
     /// Leave out the screen's black fill.
     pub skip_fill: bool,
+    /// Where a preview's next byte goes, and the buffer it fills.
+    preview: Cursor,
+    preview_buf: usize,
 }
 
 /// What one redraw cost.
@@ -131,6 +141,8 @@ impl Screen {
             shown: None,
             strip_w: STRIP_W,
             skip_fill: true,
+            preview: Cursor::default(),
+            preview_buf: 0,
         })
     }
 
@@ -157,6 +169,49 @@ impl Screen {
     pub fn display_on(&mut self) -> anyhow::Result<()> {
         self.panel.wait_idle();
         Ok(self.panel.display_on()?)
+    }
+
+    /// A preview image starts (or replaces the one shown): its bytes go to the panel from the
+    /// rightmost strip on. What the panel shows is unknown from now on.
+    pub fn preview_begin(&mut self) {
+        self.panel.wait_idle();
+        self.shown = None;
+        self.preview = Cursor::default();
+        self.preview_buf = 0;
+    }
+
+    /// The next bytes of the preview image: copied into the strip buffer; a full strip goes to
+    /// the panel (queued, as a drawn strip). Bytes past the image are ignored.
+    pub fn preview_write(&mut self, mut data: &[u8]) -> anyhow::Result<()> {
+        while !data.is_empty() {
+            let Cursor { strip, at } = self.preview;
+            let (n, full) = self.preview.take(data);
+            if n == 0 {
+                break;
+            }
+            // The buffer's last push was two strips ago; the push after it waited for that one
+            // to leave the wire (`Panel::push`), so the buffer is free.
+            let buf = self.bufs[self.preview_buf];
+            let bytes =
+                unsafe { core::slice::from_raw_parts_mut(buf.cast::<u8>(), preview::STRIP_BYTES) };
+            bytes[at..at + n].copy_from_slice(&data[..n]);
+            data = &data[n..];
+            if full {
+                let (x, y, w, h) = preview::strip_area(strip);
+                let px = unsafe { core::slice::from_raw_parts(buf, w * h) };
+                self.panel
+                    .push(x as i32, y as i32, w as i32, h as i32, px)?;
+                self.preview_buf ^= 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// The preview is over: wait for its last strip; the next [`Screen::show`] draws
+    /// everything.
+    pub fn preview_end(&mut self) {
+        self.panel.wait_idle();
+        self.shown = None;
     }
 
     /// Draws `list`, only the strips that changed. Returns when the last pixel is on the wire.

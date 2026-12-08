@@ -21,6 +21,12 @@
 //! attention. Speed, easing, the idle times and the brightness are `tune` settings kept in NVS
 //! ([`store`]).
 //!
+//! Panel preview (a design tool over USB): `preview.sh` streams an image over the serial
+//! console ([`console`]) straight to the panel ([`screen`]). While it shows, the hub's messages
+//! are still applied but nothing is drawn, the screen stays at full brightness and does not
+//! dim; any button, `preview off`, a failed transfer or a widget that newly wants attention
+//! ends it, and the scene is drawn again in full.
+//!
 //! The sign-in (ADR 0009): the board's Ed25519 key lives in NVS ([`keys`]); every connection
 //! signs the hub's `challenge`. The first hub that lets the board in is the one it signs for
 //! from then on; holding KEY (the right button) for 3 s at boot or the serial command `forget-hub` ([`console`])
@@ -49,13 +55,14 @@ use esp_idf_svc::{
     nvs::EspDefaultNvsPartition,
     sys,
 };
-use shrimp_core::buttons::{to_hub, Button};
+use shrimp_core::buttons::Button;
 use shrimp_core::display::{compose_answered, compose_cached, LayoutCache};
 use shrimp_core::font::FontMeasure;
 use shrimp_core::frame::{frame_of, Frame, FrameLayout};
 use shrimp_core::idle::{self, Idle, News, Power, Seen};
 use shrimp_core::input::{button_choice, Outbox};
 use shrimp_core::layout::Answer;
+use shrimp_core::preview::{Fault, Header, Reply};
 use shrimp_core::protocol::{
     Edge, Event as HubEvent, Hello, HubMessage, ScenePeek, PROTOCOL_VERSION,
 };
@@ -135,6 +142,53 @@ pub enum Event {
     Tune(String),
     /// Serial command `bench`: render what is on screen again, timed by kind of command.
     Bench,
+    /// Serial command `preview 480 480 <crc>`: an image for the panel follows.
+    PreviewBegin(Header),
+    /// The next chunk of it (the image is complete with `last`).
+    PreviewChunk {
+        seq: u16,
+        data: Vec<u8>,
+        last: bool,
+    },
+    /// The transfer broke.
+    PreviewFault(Fault),
+    /// Serial command `preview off`.
+    PreviewOff,
+}
+
+/// A panel preview on screen.
+struct Preview {
+    /// When its transfer started (µs).
+    t0: i64,
+    /// Its bytes still arrive.
+    receiving: bool,
+}
+
+/// A preview reply for the host on the console (plain stdout, not the log: no prefix).
+fn reply(r: Reply) {
+    println!("{}", r.line());
+}
+
+/// Ends a preview if one shows: the rest of its transfer dropped, the screen back to the idle
+/// rules, the next draw complete. True if there was one (then redraw).
+fn end_preview(
+    why: &str,
+    preview: &mut Option<Preview>,
+    screen: &mut screen::Screen,
+    idle: &mut Idle,
+    now_ms: i64,
+) -> bool {
+    let Some(p) = preview.take() else {
+        return false;
+    };
+    if p.receiving {
+        console::cancel_preview();
+    }
+    screen.preview_end();
+    idle.keep_lit(false, now_ms);
+    log::info!("preview: ended ({why}); the scene is drawn again");
+    reply(Reply::End(why.into()));
+    true
 }
 
 /// How moves are drawn; the serial command `tune` changes it for measuring (not kept). The
@@ -404,6 +458,8 @@ fn main() -> anyhow::Result<()> {
     let mut waking = false;
     // What the hub's scene shows, for news (a widget new on screen or newly wanting attention).
     let mut seen = Seen::default();
+    // A panel preview on screen (nothing else is drawn meanwhile).
+    let mut preview: Option<Preview> = None;
 
     let (tx, rx) = mpsc::channel::<Event>();
     if let Err(e) = console::start(tx.clone()) {
@@ -483,7 +539,7 @@ fn main() -> anyhow::Result<()> {
         let mut wake = now + 1_000_000;
         if let Some(m) = &moving {
             wake = wake.min(m.next_at());
-        } else if let Some(t) = tick_at.filter(|_| panel_awake) {
+        } else if let Some(t) = tick_at.filter(|_| panel_awake && preview.is_none()) {
             wake = wake.min(t);
         }
         if let Some(t) = idle.next_at(now / 1000, FADE_STEP_MS) {
@@ -529,6 +585,78 @@ fn main() -> anyhow::Result<()> {
                     screen.bench();
                     continue;
                 }
+                Event::PreviewBegin(_) => {
+                    if let Some(m) = moving.take() {
+                        m.log("interrupted");
+                    }
+                    // Dark or still waking: the panel comes on now, at full brightness.
+                    let dark = !panel_awake;
+                    if dark {
+                        if let Err(e) = screen.wake() {
+                            log::warn!("preview: panel wake failed: {e}");
+                        }
+                        panel_awake = true;
+                    }
+                    if dark || waking {
+                        waking = false;
+                        if let Err(e) = screen.display_on() {
+                            log::warn!("preview: display on failed: {e}");
+                        }
+                    }
+                    idle.keep_lit(true, ms_now());
+                    screen.preview_begin();
+                    log::info!(
+                        "preview: {} image arrives over USB (any button ends it)",
+                        if preview.is_some() { "another" } else { "an" }
+                    );
+                    preview = Some(Preview {
+                        t0: now_us(),
+                        receiving: true,
+                    });
+                    reply(Reply::Ready);
+                    continue;
+                }
+                Event::PreviewChunk { seq, data, last } => {
+                    let Some(p) = preview.as_mut().filter(|p| p.receiving) else {
+                        continue; // in flight when the preview ended
+                    };
+                    if let Err(e) = screen.preview_write(&data) {
+                        log::warn!("preview: panel write failed: {e}");
+                    }
+                    reply(Reply::Ack(seq));
+                    if last {
+                        p.receiving = false;
+                        let ms = (now_us() - p.t0) / 1000;
+                        log::info!(
+                            "NUM|preview|shown|bytes={}|ms={ms}",
+                            shrimp_core::preview::IMAGE_BYTES
+                        );
+                        reply(Reply::Done);
+                    }
+                    continue;
+                }
+                Event::PreviewFault(f) => {
+                    if preview.as_ref().is_some_and(|p| p.receiving) {
+                        log::warn!("preview: transfer failed ({})", f.name());
+                        reply(Reply::Error(f.name().into()));
+                        // The console drops the rest itself.
+                        if let Some(p) = preview.as_mut() {
+                            p.receiving = false;
+                        }
+                        if end_preview(f.name(), &mut preview, &mut screen, &mut idle, ms_now()) {
+                            dirty = true;
+                        }
+                    }
+                    continue;
+                }
+                Event::PreviewOff => {
+                    if end_preview("off", &mut preview, &mut screen, &mut idle, ms_now()) {
+                        dirty = true;
+                    } else {
+                        reply(Reply::End("none".into()));
+                    }
+                    continue;
+                }
                 Event::Tune(args) => {
                     if tune.set(&mut screen, &mut settings, &args) {
                         idle.set(settings.idle, ms_now());
@@ -550,7 +678,7 @@ fn main() -> anyhow::Result<()> {
                         .map_or_else(|e| format!("battery=? ({e})"), |b| b.fields());
                     let t = ms_now();
                     log::info!(
-                        "NUM|status|uptime_s={}|link={link:?}|showing={showing:?}|clock={:?}|pending_events={}|answers={}|widgets={}|moving={}|ticks={ticks}|free={free}|min_free={min}|idle={:?}|quiet_s={}|bright={panel_level}|{battery}",
+                        "NUM|status|uptime_s={}|link={link:?}|showing={showing:?}|clock={:?}|pending_events={}|answers={}|widgets={}|moving={}|ticks={ticks}|free={free}|min_free={min}|idle={:?}|quiet_s={}|bright={panel_level}|preview={}|{battery}",
                         (now_us() - t_boot) / 1_000_000,
                         clock.source,
                         outbox.pending().len(),
@@ -559,12 +687,23 @@ fn main() -> anyhow::Result<()> {
                         moving.is_some(),
                         idle.power(),
                         idle.quiet(t) / 1000,
+                        match &preview {
+                            None => "off",
+                            Some(p) if p.receiving => "receiving",
+                            Some(_) => "shown",
+                        },
                     );
                     continue;
                 }
                 Event::Button(b, long, t) => {
                     presses += 1;
                     let ms = t / 1000;
+                    // A preview shows: any button ends it, and does nothing else.
+                    if end_preview("button", &mut preview, &mut screen, &mut idle, ms) {
+                        log::info!("input: {} ends the preview (not sent)", b.name());
+                        dirty = true;
+                        continue;
+                    }
                     // Dimmed or dark: the press only wakes the screen.
                     if idle.press(ms) {
                         log::info!(
@@ -625,16 +764,9 @@ fn main() -> anyhow::Result<()> {
                         continue;
                     }
                     let live = link == Link::Live;
-                    // Up opens the pane above even where the hub's OS reads `top` as "the last
-                    // pane" (nothing open in a stack): `shrimp_core::buttons::to_hub`.
-                    let sent = if long {
-                        b
-                    } else {
-                        to_hub(b, hub.scene.as_ref())
-                    };
                     let json = outbox.push(
                         HubEvent::Button {
-                            button: sent.name(),
+                            button: b.name(),
                             long,
                         },
                         ms,
@@ -644,14 +776,9 @@ fn main() -> anyhow::Result<()> {
                         sent_events += 1;
                     }
                     log::info!(
-                        "input: button {} {} to the hub{}{}",
+                        "input: button {} {} to the hub{}",
                         b.name(),
                         if long { "long" } else { "short" },
-                        if sent != b {
-                            format!(" as {} (nothing open: up is the first pane)", sent.name())
-                        } else {
-                            String::new()
-                        },
                         if live { "" } else { " (waits for the link)" }
                     );
                     continue;
@@ -856,6 +983,12 @@ fn main() -> anyhow::Result<()> {
             let next = idle::seen(scene, &|id| hub.widget(id).map(|w| w.status));
             if next != seen {
                 let n = idle::news(&seen, &next);
+                // Nobody must miss an ask: attention ends a preview.
+                if n == News::Attention
+                    && end_preview("attention", &mut preview, &mut screen, &mut idle, now_ms)
+                {
+                    dirty = true;
+                }
                 if n == News::Attention && idle.power() != Power::Active {
                     log::info!("idle: a widget wants attention; waking");
                 }
@@ -995,8 +1128,8 @@ fn main() -> anyhow::Result<()> {
             if let Some(m) = moving.take() {
                 m.log("interrupted");
             }
-            // Asleep or waking: nothing to move, the wake draws the rest frame at once.
-            if hub_to_hub && panel_awake && !waking {
+            // Asleep, waking or a preview: nothing to move, the next draw is the rest frame.
+            if hub_to_hub && panel_awake && !waking && preview.is_none() {
                 moving = Move::new(
                     on_screen.clone(),
                     next.clone(),
@@ -1010,9 +1143,9 @@ fn main() -> anyhow::Result<()> {
                     moves += 1;
                 }
             }
-            if !panel_awake {
-                // Nothing is drawn while dark: the panel's picture is redrawn in full on waking,
-                // so widgets the hub forgot meanwhile need not stay drawable.
+            if !panel_awake || preview.is_some() {
+                // Nothing is drawn while dark or previewing: the panel's picture is redrawn in
+                // full afterwards, so widgets the hub forgot meanwhile need not stay drawable.
                 on_screen = next.clone();
                 hub.settled(&on_screen);
             }
@@ -1022,7 +1155,7 @@ fn main() -> anyhow::Result<()> {
 
         let ticked = tick_at.is_some_and(|t| now >= t);
         let frame_due = moving.as_ref().is_some_and(|m| now >= m.next_at());
-        let draw = if !panel_awake {
+        let draw = if !panel_awake || preview.is_some() {
             false
         } else if moving.is_some() {
             frame_due
@@ -1070,6 +1203,8 @@ fn main() -> anyhow::Result<()> {
                 if let Err(e) = screen.display_on() {
                     log::warn!("idle: display on failed: {e}");
                 }
+                // The fade up starts now that the scene is on the panel (not at the press).
+                idle.shown(ms_now());
                 log::info!("NUM|idle|shown|draw_us={}", t2 - t0);
             }
             on_screen = frame;

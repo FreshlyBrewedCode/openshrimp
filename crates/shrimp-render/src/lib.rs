@@ -9,6 +9,10 @@
 //! - `cargo run --release -p shrimp-render --bin bench`: time per frame in strips, peak stack
 //!   and heap, flash of the baked bitmaps.
 //! - `scripts/core-vs-lab.sh`: the core's PNGs next to the lab's screenshots of the same scenes.
+//! - `cargo run --release -p shrimp-render --bin shrimp-preview -- <image> --port <port>`: any
+//!   PNG or JPEG on the board's panel over USB ([`preview`]; `crates/shrimp-firmware/preview.sh`).
+
+pub mod preview;
 
 use serde_json::Value;
 use shrimp_core::display::{compose_answered, DisplayList};

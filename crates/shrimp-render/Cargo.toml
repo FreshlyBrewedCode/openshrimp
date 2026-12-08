@@ -1,6 +1,6 @@
 [package]
 name = "shrimp-render"
-description = "Host renders of the device core: shared scenarios to PNG through the device's strip path, and a benchmark."
+description = "Host renders of the device core: shared scenarios to PNG through the device's strip path, a benchmark, and the panel preview's host side."
 version.workspace = true
 edition.workspace = true
 license-file = "../../LICENSE.md"
@@ -11,3 +11,6 @@ default-run = "shrimp-render"
 shrimp-core = { path = "../shrimp-core", features = ["raster"] }
 serde_json = "1"
 png = "0.17"
+# shrimp-preview: JPEG boards (pure Rust, no threads), and the serial port's raw mode.
+jpeg-decoder = { version = "0.3", default-features = false }
+libc = "0.2"

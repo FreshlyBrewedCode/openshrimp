@@ -76,7 +76,7 @@ describe("--allow-host", () => {
     // The warning says what is open.
     const warning = lines.find((l) => l.includes("WARNING"))!;
     expect(warning).toContain(PROXY);
-    expect(warning).toContain("no authentication");
+    expect(warning).toContain("unsigned devices");
   });
 
   test("a device socket from the allowed origin connects; the hub still binds loopback only", async () => {

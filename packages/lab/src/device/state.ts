@@ -88,6 +88,10 @@ const hold = (define: Define): Held => ({ define, spec: renderable(define) });
 /** Apply one message from the hub; `deviceNow` is the device clock when it arrived (ms). */
 export function receive(s: DeviceState, m: HubMessage, deviceNow: number): DeviceState {
   switch (m.t) {
+    // The simulator doesn't sign in yet (it pairs with step 2, ADR 0009): an unsigned hello
+    // gets in on loopback, so the challenge needs no answer.
+    case "challenge":
+      return s;
     case "welcome":
       return {
         ...s,

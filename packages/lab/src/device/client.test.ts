@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { encode, parseDeviceMessage, type HubMessage } from "@openshrimp/protocol";
+import {
+  encode,
+  parseDeviceMessage,
+  PROTOCOL_VERSION,
+  type HubMessage,
+} from "@openshrimp/protocol";
 import { DeviceClient, type Socket } from "./client.ts";
 import { agentDefine, focusScene } from "./fixtures.ts";
 
@@ -55,7 +60,12 @@ function setup() {
   return { client, sockets, timers, fire, at: (ms: number) => (t = ms) };
 }
 
-const welcome = (now = 2_000_000): HubMessage => ({ t: "welcome", v: 1, hub: "9.9.9", now });
+const welcome = (now = 2_000_000): HubMessage => ({
+  t: "welcome",
+  v: PROTOCOL_VERSION,
+  hub: "9.9.9",
+  now,
+});
 
 describe("DeviceClient", () => {
   test("says hello as the square-240 simulator, then follows the hub", () => {
@@ -65,7 +75,7 @@ describe("DeviceClient", () => {
     expect(sockets[0]!.messages).toEqual([
       {
         t: "hello",
-        v: 1,
+        v: PROTOCOL_VERSION,
         device: "lab-test",
         profile: "square-240",
         catalog: 1,

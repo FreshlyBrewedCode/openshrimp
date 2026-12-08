@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { SCHEMA_VERSION } from "@openshrimp/schema";
+import { createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 import { generatedFiles } from "./json-schema.ts";
 import {
   encode,
@@ -10,6 +11,13 @@ import {
   type DeviceMessage,
   type HubMessage,
 } from "./messages.ts";
+import {
+  formatFingerprint,
+  fromBase64url,
+  SIGN_IN_PAYLOAD_BYTES,
+  signInPayload,
+  toBase64url,
+} from "./sign-in.ts";
 
 const hello: DeviceMessage = {
   t: "hello",
@@ -26,6 +34,11 @@ const hello: DeviceMessage = {
 const deviceMessages: DeviceMessage[] = [
   hello,
   { ...hello, elements: ["Label", "Value", "Bar"] } as DeviceMessage,
+  {
+    ...hello,
+    key: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+    sig: "CGvpo81dsS4kCY2e42BeuW7FF1PXkeZ0cse7CCNvXn6PKHgPvZ4HPVg6kBW5IdivVCJgGyiGOk4puDpezW1KDQ",
+  } as DeviceMessage,
   { t: "event", kind: "button", button: "middle", press: "long" },
   { t: "event", n: 7, kind: "choose", widget: "w-1", element: "choice", value: "yes" },
   { t: "event", kind: "toggle", widget: "w-1", element: "lamp", value: true },
@@ -33,6 +46,12 @@ const deviceMessages: DeviceMessage[] = [
 ];
 
 const hubMessages: HubMessage[] = [
+  {
+    t: "challenge",
+    v: PROTOCOL_VERSION,
+    hubId: "oKGio6SlpqeoqaqrrK2urw",
+    nonce: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  },
   { t: "welcome", v: PROTOCOL_VERSION, hub: "0.0.0", now: 1_780_000_000_000 },
   {
     t: "define",
@@ -67,6 +86,7 @@ const hubMessages: HubMessage[] = [
   { t: "forget", id: "agent-1" },
   { t: "ack", n: 7 },
   { t: "error", code: "version", message: "speak version 1", fatal: true },
+  { t: "error", code: "not-paired", message: "not paired: key 21fe-31df-a154", fatal: true },
 ];
 
 describe("round trips", () => {
@@ -97,6 +117,13 @@ describe("rejects", () => {
   });
   test("a device id with spaces", () => {
     bad(encode({ ...hello, device: "my desk" }));
+  });
+  test("a key that is not 32 bytes of base64url", () => {
+    bad(encode({ ...hello, key: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHUR" } as never));
+    bad(encode({ ...hello, key: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo=" } as never));
+    bad(encode({ ...hello, key: "11qYAYKxCrfVS+7TyWQHOg7hcvPapiMlrwIaaPcHURo" } as never));
+    // The last character carries stray bits: not canonical, refused.
+    bad(encode({ ...hello, key: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURp" } as never));
   });
   test("an event with the wrong value type", () => {
     bad(`{"t":"event","kind":"toggle","widget":"w","element":"t","value":"on"}`);
@@ -153,5 +180,88 @@ describe("generated JSON Schemas", () => {
       expect(all.length).toBeGreaterThan(1);
       for (const leaf of all) expect(typeof leaf.properties?.t?.const).toBe("string");
     }
+  });
+});
+
+// The test vector in the README ("Sign-in"). The seed is RFC 8032's test 1 key, so its public
+// key can be checked against the RFC; hub id and nonce are counting bytes. Nothing real.
+const VECTOR = {
+  seed: "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+  publicKeyHex: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+  key: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+  v: 2,
+  hubId: "oKGio6SlpqeoqaqrrK2urw",
+  nonce: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  payload:
+    "6f70656e736872696d702f6465766963652d7369676e2d696e00" +
+    "00000002" +
+    "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf" +
+    "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f" +
+    "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+  sig: "CGvpo81dsS4kCY2e42BeuW7FF1PXkeZ0cse7CCNvXn6PKHgPvZ4HPVg6kBW5IdivVCJgGyiGOk4puDpezW1KDQ",
+  sigHex:
+    "086be9a3cd5db12e24098d9ee3605eb96ec51753d791e67472c7bb08236f5e7e" +
+    "8f28780fbd9e073d583a9015b921d8af5422601b28863a4e29b83a5ecd6d4a0d",
+  fingerprint: "21fe-31df-a154",
+};
+
+describe("sign-in (the README's test vector)", () => {
+  const priv = createPrivateKey({
+    key: Buffer.from(`302e020100300506032b657004220420${VECTOR.seed}`, "hex"),
+    format: "der",
+    type: "pkcs8",
+  });
+  const pub = createPublicKey(priv).export({ format: "der", type: "spki" }).subarray(12);
+  const payload = () =>
+    signInPayload({
+      v: VECTOR.v,
+      hubId: fromBase64url(VECTOR.hubId, 16)!,
+      nonce: fromBase64url(VECTOR.nonce, 32)!,
+      key: fromBase64url(VECTOR.key, 32)!,
+    });
+
+  test("the seed gives RFC 8032's public key, and `key` is it in base64url", () => {
+    expect(Buffer.from(pub).toString("hex")).toBe(VECTOR.publicKeyHex);
+    expect(toBase64url(pub)).toBe(VECTOR.key);
+  });
+  test("the payload, byte for byte", () => {
+    expect(SIGN_IN_PAYLOAD_BYTES).toBe(110);
+    expect(Buffer.from(payload()).toString("hex")).toBe(VECTOR.payload);
+  });
+  test("the signature (Ed25519 is deterministic) and it verifies", () => {
+    const sig = sign(null, payload(), priv);
+    expect(sig.toString("hex")).toBe(VECTOR.sigHex);
+    expect(toBase64url(sig)).toBe(VECTOR.sig);
+    expect(verify(null, payload(), createPublicKey(priv), sig)).toBe(true);
+  });
+  test("the fingerprint", () => {
+    expect(formatFingerprint(createHash("sha256").update(pub).digest())).toBe(VECTOR.fingerprint);
+  });
+  test("every field changes the payload", () => {
+    const base = Buffer.from(payload()).toString("hex");
+    const other = (change: Partial<Parameters<typeof signInPayload>[0]>) =>
+      Buffer.from(
+        signInPayload({
+          v: VECTOR.v,
+          hubId: fromBase64url(VECTOR.hubId)!,
+          nonce: fromBase64url(VECTOR.nonce)!,
+          key: fromBase64url(VECTOR.key)!,
+          ...change,
+        }),
+      ).toString("hex");
+    expect(other({ v: 1 })).not.toBe(base);
+    expect(other({ hubId: new Uint8Array(16) })).not.toBe(base);
+    expect(other({ nonce: new Uint8Array(32) })).not.toBe(base);
+    expect(other({ key: new Uint8Array(32) })).not.toBe(base);
+    expect(() => other({ nonce: new Uint8Array(31) })).toThrow();
+  });
+  test("base64url round trips and refuses padding and the standard alphabet", () => {
+    for (const n of [0, 1, 2, 3, 16, 32, 64]) {
+      const bytes = Uint8Array.from({ length: n }, (_, i) => (i * 37 + 250) & 0xff);
+      expect(fromBase64url(toBase64url(bytes))).toEqual(bytes);
+    }
+    expect(fromBase64url("AA==")).toBeNull();
+    expect(fromBase64url("+/8")).toBeNull();
+    expect(fromBase64url("AAECAw", 3)).toBeNull();
   });
 });

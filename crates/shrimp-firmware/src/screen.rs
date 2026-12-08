@@ -127,6 +127,9 @@ pub struct Screen {
     /// Where a preview's next byte goes, and the buffer it fills.
     preview: Cursor,
     preview_buf: usize,
+    /// Corner insets remembered across strips and frames (`raster::draw_in`: the same pixels,
+    /// fewer square roots; 3 KB).
+    memo: Box<raster::Memo>,
 }
 
 /// What one redraw cost.
@@ -165,6 +168,7 @@ impl Screen {
             skip_fill: true,
             preview: Cursor::default(),
             preview_buf: 0,
+            memo: Box::default(),
         })
     }
 
@@ -244,12 +248,14 @@ impl Screen {
 
     /// Draws `list`, only the strips that changed. Returns when the last pixel is on the wire.
     /// `filter`: how scaled text is drawn (nearest while moving); `paced`: hold each strip until
-    /// the scan has passed it ([`COLUMN_SCAN_NS`] per column).
+    /// the scan has passed it ([`COLUMN_SCAN_NS`] per column); `moving`: a frame of a move over
+    /// its budget, drawn with `raster::draw_moving` (faint draws left out; never at rest).
     pub fn show(
         &mut self,
         mut list: DisplayList,
         filter: Filter,
         paced: bool,
+        moving: bool,
     ) -> anyhow::Result<Drawn> {
         let t0 = now_us();
         let mut d = Drawn::default();
@@ -299,7 +305,7 @@ impl Screen {
                 // to leave the wire, so the buffer is free by now.
                 let buf = unsafe { core::slice::from_raw_parts_mut(self.bufs[flip], STRIP_PX) };
                 let t = now_us();
-                raster::draw(&list, area, buf, &opts);
+                raster::draw_in(&list, area, buf, &opts, moving, &self.memo);
                 d.render_us += now_us() - t;
                 if paced {
                     let at = t0 + i as i64 * pace;

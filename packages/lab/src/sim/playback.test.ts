@@ -75,7 +75,7 @@ describe("playback", () => {
   test("button presses go to the reducer at the playback's time", () => {
     let pb = advance(startPlayback(scenario("accordion-in-motion")), 1000);
     expect(sceneNow(pb).layout).toBe("stack");
-    pb = send(pb, { type: "button", button: "bottom" });
+    pb = send(pb, { type: "button", button: "top" });
     expect(sceneNow(pb).panes[0]).toMatchObject({ widget: "pasta", open: true });
     // A press that changes nothing returns the same playback.
     const focused = send(pb, { type: "button", button: "middle" });

@@ -301,9 +301,12 @@ function unpark(s: Work) {
 // --- buttons ------------------------------------------------------------------------------
 
 /**
- * The proposed mapping (docs/design/README.md, not yet confirmed by the user):
- * - top / bottom: in a stack, move the open pane up / down (from nothing open, bottom opens the
- *   first pane and top the last; moving past the end closes it again, except in an accordion,
+ * The mapping (docs/design/README.md; confirmed on the device 2026-12-07 except the nothing-open
+ * rule below, which that playtest changed). On the case, left is `top` and right `bottom`: left
+ * always means up / the pane above / the first / the previous widget, right down / the pane below
+ * / the last / the next one.
+ * - top / bottom: in a stack, move the open pane up / down (from nothing open, top opens the
+ *   first pane and bottom the last; moving past the end closes it again, except in an accordion,
  *   which always has an open pane). In focus, page to the previous / next widget.
  * - middle: focus the open pane (or the most urgent one) full screen; again: back to the stack.
  * - long middle: dismiss a notice ("seen"); never an ask, never a calm or working widget.
@@ -348,8 +351,8 @@ function button(s: Work, b: "top" | "middle" | "bottom", press: "short" | "long"
     s.restoreFocus = null;
     return;
   }
-  const i = s.open ? vis.findIndex((w) => w.id === s.open!.widget) : step > 0 ? -1 : n;
-  const j = i + step;
+  // Nothing open: up opens the first pane, down the last.
+  const j = s.open ? vis.findIndex((w) => w.id === s.open!.widget) + step : step < 0 ? 0 : n - 1;
   if (j >= 0 && j < n) s.open = { widget: vis[j]!.id, by: "user" };
   else if (n <= limits(s).maxEqualPanes) s.open = null;
 }

@@ -15,7 +15,7 @@ Plain JSON, no comments, no TypeScript-only constructs:
   state, result disc and marks, handoff glyph, phone mark) as arcs, circles, rects and SVG
   paths, each painted with a colour role the renderer maps to the surface.
 - [`scenarios/*.json`](scenarios/): widgets plus a timeline both renderers play.
-- [`generated/`](generated/): JSON Schemas for widgets, scenarios and tokens, and the LLM prompt
+- [`generated/`](generated/): JSON Schemas for widgets, app manifests (`app.schema.json`), scenarios, tokens and glyphs, and the LLM prompt
   (`prompt.md`). Generated from the Zod schemas by `bun run generate`; a test fails when they are
   stale, so they are always committed and current.
 
@@ -30,6 +30,9 @@ Everything is exported from `@openshrimp/schema`:
 - `evaluateTime`, `timeDirectives`: `$countdown`, `$elapsed`, `$progress` (reference version).
 - `resolveWidget`: a widget with bindings and time values resolved at a moment (for the lab).
 - `validateScenario`, `applyStep`, `scenarios`: the scenario files, checked and playable.
+- `checkManifest`, `AppManifestSchema`, `checkParams`, `paramsJsonSchema`, `usedTools`: app
+  manifests ([docs/agents/apps.md](../../docs/agents/apps.md)): the format and every check that
+  needs no sandbox (shapes, templates, wiring, action params, grants derived from the code).
 - `tokens`, `profile`, `bakedFontSizes`: `tokens.json`, typed.
 - `glyphs`, `GlyphsSchema`: `glyphs.json`, typed.
 - `WidgetSpecSchema`, `ScenarioSchema`, `TokensSchema`, `jsonSchemas`: the Zod schemas and the

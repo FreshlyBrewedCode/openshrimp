@@ -27,7 +27,16 @@ How to run it, the HTTP and MCP surface and the security model: [docs/agents/hub
 - `connect.ts`: `openshrimp connect|disconnect claude-code` (token, client file, MCP entry, plugin
   via the `claude` CLI).
 - `data.ts`, `store.ts`, `schedule.ts`, `wallclock.ts`: the data dir (what survives a restart):
-  atomic, capped JSON documents (app stores), versioned ones (app manifests), and the schedule
-  store with its single timer and wall-clock times in the hub's zone.
+  atomic, capped JSON documents (app stores, the runtime's record per app), versioned ones (app
+  manifests), and the schedule store with its single timer and wall-clock times in the hub's zone.
+
+Third-party notices (the sandbox's engine): [NOTICE.md](NOTICE.md).
+
+- `apps/`: the apps runtime (ADR 0007, guide: [docs/agents/apps.md](../../docs/agents/apps.md)).
+  `runtime.ts` (`AppRuntime`: keep, versions, pause, remove, call, the per-app queue, restart),
+  `run.ts` (one run: the store copy, the tools, all-or-nothing effects), `validate.ts` (validation
+  at save and test runs on a draft), `sandbox.ts` + `quickjs.ts` (the sandbox: QuickJS-NG via
+  `quickjs-wasi`, a fresh instance per run, limits, errors as data), `pointer.ts` (JSON Pointers
+  into a store). `test-apps.ts`: the apps the tests use.
 - `tokens.ts`, `config.ts`, `cli.ts`: tokens (hashed, in the config dir, with their grants and
   roles), paths, the CLI.

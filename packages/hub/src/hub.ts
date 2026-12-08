@@ -114,6 +114,8 @@ interface Live {
 }
 
 interface Session {
+  /** A short number for the log, so "connected" and "disconnected" lines can be paired. */
+  id: number;
   link: DeviceLink;
   hello: Hello | null;
   support: Support;
@@ -146,6 +148,7 @@ export class Hub {
   private readonly refusals: RefusalLog;
   private readonly widgets = new Map<string, Live>();
   private readonly devices = new Set<Session>();
+  private nextConnection = 1;
   private readonly waiters = new Map<string, Set<(o: Outcome) => void>>();
   private readonly seen = new Map<string, number[]>();
   private os: OsState = createState({ profile: "square-240" });
@@ -430,6 +433,7 @@ export class Hub {
   connect(link: DeviceLink): DeviceHandle {
     const c = challenge(this.signIn.directory.hubId);
     const d: Session = {
+      id: this.nextConnection++,
       link,
       hello: null,
       support: FULL_SUPPORT,
@@ -450,7 +454,7 @@ export class Hub {
       closed: () => {
         d.cancelHello?.();
         if (this.devices.delete(d) && d.who) {
-          this.log(`device ${describeDevice(d.who)} disconnected`);
+          this.log(`device ${describeDevice(d.who)} disconnected (connection #${d.id})`);
           if (d.who.key) this.signIn.directory.seen?.(d.who.key, this.clock.now());
         }
       },
@@ -558,12 +562,25 @@ export class Hub {
     const again = d.hello !== null;
     d.hello = m;
     d.who = verdict.who;
+    // After a Wi-Fi drop the board comes back before the hub has noticed that its old socket is
+    // dead. One key is one device: close the older connection first, so its late close is not
+    // read as the board dropping again.
+    if (d.who.key)
+      for (const old of [...this.devices]) {
+        if (old === d || old.who?.key !== d.who.key) continue;
+        this.log(
+          `device ${describeDevice(d.who)} signed in again (connection #${d.id}): closing its earlier connection #${old.id}`,
+        );
+        old.cancelHello?.();
+        this.devices.delete(old);
+        old.link.close(4001, "replaced");
+      }
     d.support = m.elements ? new Set(m.elements) : FULL_SUPPORT;
     d.sent.clear();
     d.lastScene = "";
     if (!again) {
       this.log(
-        `device ${describeDevice(d.who)} connected (${m.profile}, firmware ${m.firmware}${d.link.remote ? `, from ${d.link.remote}` : ""}${d.link.lan ? ", LAN" : ""})`,
+        `device ${describeDevice(d.who)} connected (connection #${d.id}, ${m.profile}, firmware ${m.firmware}${d.link.remote ? `, from ${d.link.remote}` : ""}${d.link.lan ? ", LAN" : ""})`,
       );
       if (verdict.unsignedOnLan)
         this.log(`WARNING: device ${m.device} is in UNSIGNED on the LAN (--lan-allow-unsigned)`);

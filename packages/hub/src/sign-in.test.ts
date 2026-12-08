@@ -53,6 +53,50 @@ describe("the challenge", () => {
   });
 });
 
+describe("the same key signing in again (a Wi-Fi drop)", () => {
+  test("closes the older connection first and logs it; its late close is not a second drop", () => {
+    const { hub, lines } = setup({ paired: [{ name: "desk", key: desk.key }] });
+    const first = new FakeDevice(hub, { lan: true });
+    first.signIn(desk);
+    expect(first.closed).toBeNull();
+    // The board is back before the hub noticed the old socket died.
+    const second = new FakeDevice(hub, { lan: true });
+    second.signIn(desk);
+    expect(first.closed).toEqual({ code: 4001, reason: "replaced" });
+    expect(second.closed).toBeNull();
+    expect(second.take()[0]).toMatchObject({ t: "welcome" });
+    expect(hub.connectedDevices()).toHaveLength(1);
+    // The old socket's close arrives late.
+    first.handle.closed();
+    const log = lines.join("\n");
+    expect(log).toContain(`device desk (${desk.fingerprint}) connected (connection #1`);
+    expect(log).toContain(`device desk (${desk.fingerprint}) connected (connection #2`);
+    expect(log).toContain("signed in again (connection #2): closing its earlier connection #1");
+    expect(log).not.toContain("disconnected");
+    // The live one still counts: its own close is logged, with its number.
+    second.handle.closed();
+    expect(lines.at(-1)).toBe(`device desk (${desk.fingerprint}) disconnected (connection #2)`);
+    expect(hub.connectedDevices()).toEqual([]);
+  });
+
+  test("another key, or an unsigned device, does not close anything", () => {
+    const other = deviceKey();
+    const { hub } = setup({
+      paired: [
+        { name: "desk", key: desk.key },
+        { name: "shelf", key: other.key },
+      ],
+    });
+    const a = new FakeDevice(hub, { lan: true });
+    a.signIn(desk);
+    const b = new FakeDevice(hub, { lan: true });
+    b.signIn(other);
+    expect(a.closed).toBeNull();
+    expect(b.closed).toBeNull();
+    expect(hub.connectedDevices()).toHaveLength(2);
+  });
+});
+
 describe("a signed hello", () => {
   test("a paired key with a good signature gets in, by name", () => {
     const { hub, lines, seen } = setup({ paired: [{ name: "desk", key: desk.key }] });

@@ -471,54 +471,104 @@ fn morph_bench(heap: &mut usize) {
     }
 }
 
-/// What the board measured on #68 (#78's pacing table, the core before this estimate existed):
-/// busy p50 / p95 ms per frame, `speed=2`, `nearest=1`, `morph=all` (most of the split's and
-/// the full-screen move's frames fell back to crisp).
-const BOARD: [(f64, f64); 4] = [(47.0, 53.0), (55.0, 78.0), (23.0, 42.0), (18.0, 44.0)];
+/// What the board measured (busy p50 / p95 ms per frame, `speed=2`, `nearest=1`,
+/// `morph=all`): on #78 (`d5b608d`, before the estimate) and on #79 (`d9d9338`, the first
+/// changes it led to). The ask leaving was measured only once (busy 56, 55, 56, 52, 62).
+const BOARD: [(&str, &str); 5] = [
+    ("47 / 53", "43 / 49"),
+    ("55 / 78", "50 / 69"),
+    ("23 / 42", "23 / 53"),
+    ("—", "56 / 62"),
+    ("18 / 44", "—"),
+];
 
-/// The C6 estimate: busy ms per frame of the board's moves (`c6::board_moves`), each frame
-/// drawn after the one before (partial redraw), nearest neighbour while moving.
+/// The C6 estimate: busy ms per frame of the board's moves (`c6::board_moves`) on the
+/// firmware's schedule, each frame drawn after the one before, nearest neighbour while moving.
 fn c6_estimate() {
     use shrimp_core::morph::{Options as MorphOptions, Scope};
-    use shrimp_render::c6::{self, Weights};
+    use shrimp_render::c6::{self, Run, Weights};
     let w = Weights::C6;
-    let nn = Options {
-        filter: Filter::Nearest,
-    };
-    println!("C6 estimate: busy ms per frame (compose + render + wire), p50 / max over a move's frames at 20 fps, speed 2, nearest while moving\n");
-    println!("| Move | Morph `all` | Morph `crisp` | Snapping (`interpolate`) | Board before (#78), p50 / p95 |");
-    println!("|---|---|---|---|---|");
-    for ((name, a, b), board) in c6::board_moves().into_iter().zip(BOARD) {
-        let all = c6::move_frames(&a, &b, MorphOptions { scope: Scope::All }, &nn, &w);
-        let crisp = c6::move_frames(
-            &a,
-            &b,
-            MorphOptions {
-                scope: Scope::Crisp,
+    let runs = [
+        ("as the firmware draws", Run::BOARD),
+        (
+            "morph, no fallback",
+            Run {
+                fallback: false,
+                ..Run::BOARD
             },
-            &nn,
-            &w,
-        );
-        let snap = c6::frames_of(&a, &b, &mut |t| between(&a, &b, t), &nn, &w);
-        let cell = |f: &[c6::Frame]| {
-            let (p50, max) = c6::busy_p50_max(f);
-            format!("{p50:.1} / {max:.1}")
-        };
+        ),
+        (
+            "`crisp`",
+            Run {
+                scope: MorphOptions {
+                    scope: Scope::Crisp,
+                },
+                fallback: false,
+                ..Run::BOARD
+            },
+        ),
+        (
+            "morph, `draw_moving`",
+            Run {
+                floor: true,
+                fallback: false,
+                ..Run::BOARD
+            },
+        ),
+    ];
+    println!("C6 estimate: busy ms per frame (compose + render + wire), p50 / max over a move's frames on the firmware's schedule (speed 2, nearest while moving)\n");
+    let head: Vec<&str> = runs.iter().map(|r| r.0).collect();
+    println!(
+        "| Move | {} | Board #78 | Board #79 (`d9d9338`) |",
+        head.join(" | ")
+    );
+    println!("|---|---|---|---|---|---|---|");
+    let moves = c6::board_moves();
+    for ((name, a, b), board) in moves.iter().zip(BOARD) {
+        let cells: Vec<String> = runs
+            .iter()
+            .map(|(_, run)| {
+                let f = c6::move_frames(a, b, *run, &w);
+                let (p50, max) = c6::busy_p50_max(&f);
+                let fell = f.iter().position(|f| f.crisp);
+                format!(
+                    "{p50:.1} / {max:.1}{}",
+                    fell.map_or(String::new(), |i| format!(", crisp from frame {}", i + 1))
+                )
+            })
+            .collect();
         println!(
-            "| {name} | {} | {} | {} | {:.0} / {:.0} |",
-            cell(&all),
-            cell(&crisp),
-            cell(&snap),
+            "| {name} | {} | {} | {} |",
+            cells.join(" | "),
             board.0,
             board.1
         );
     }
+    println!("\nFrame by frame (t: busy ms; * crisp), as the firmware draws\n");
+    for (name, a, b) in &moves {
+        let f = c6::move_frames(a, b, Run::BOARD, &w);
+        let cells: Vec<String> = f
+            .iter()
+            .map(|f| {
+                format!(
+                    "{:.2}: {:.0}{}",
+                    f.t,
+                    f.frame.busy_ms,
+                    if f.crisp { "*" } else { "" }
+                )
+            })
+            .collect();
+        println!("- {name}: {}", cells.join(", "));
+    }
+    let nn = Options {
+        filter: Filter::Nearest,
+    };
     println!("\nWhere the time goes, half-way through each move (morph `all`, nearest), ms of render for the whole screen\n");
     println!("| Move | Fills and strokes | Opaque text | Text with alpha | Glyphs | All (with the clear) |");
     println!("|---|---|---|---|---|---|");
-    for (name, a, b) in c6::board_moves() {
-        let mut m = morph(&a, &b, MorphOptions { scope: Scope::All });
-        let list = morph_at(&mut m, &a, &b, 0.5);
+    for (name, a, b) in &moves {
+        let mut m = morph(a, b, MorphOptions { scope: Scope::All });
+        let list = morph_at(&mut m, a, b, 0.5);
         let cells: Vec<String> = c6::by_kind(&list, &nn, &w)
             .iter()
             .map(|(_, f)| format!("{:.1}", f.render_ms))

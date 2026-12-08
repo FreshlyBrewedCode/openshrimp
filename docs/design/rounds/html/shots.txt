@@ -1,3 +1,10 @@
+Cc2aHold 720 3112
+Cc2bTiles 720 1692
+Cc2cActions 720 3378
+Cc2dMoments 720 2210
+Cc2eDots 720 3068
+Cc2fPress 720 2913
+Cc2gIcons 720 1684
 CcDots 720 3438
 CcFirst 720 2361
 CcKeys 720 2516

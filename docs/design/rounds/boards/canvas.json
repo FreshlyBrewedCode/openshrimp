@@ -65,7 +65,14 @@
     "CcKeys.dc.html": {"h": 2516, "title": "Control centre A: Three keys", "w": 720, "x": 800, "y": 18100, "page": "r5"},
     "CcList.dc.html": {"h": 2480, "title": "Control centre B: The list", "w": 720, "x": 1600, "y": 18100, "page": "r5"},
     "CcTiles.dc.html": {"h": 2444, "title": "Control centre C: Tiles", "w": 720, "x": 2400, "y": 18100, "page": "r5"},
-    "CcDots.dc.html": {"h": 3438, "title": "Position dots in full screen", "w": 720, "x": 3200, "y": 18100, "page": "r5"}
+    "CcDots.dc.html": {"h": 3438, "title": "Position dots in full screen", "w": 720, "x": 3200, "y": 18100, "page": "r5"},
+    "Cc2aHold.dc.html": {"h": 3112, "title": "Chosen 1: the hold", "w": 720, "x": 0, "y": 21800, "page": "r5"},
+    "Cc2bTiles.dc.html": {"h": 1692, "title": "Chosen 2: the tiles", "w": 720, "x": 800, "y": 21800, "page": "r5"},
+    "Cc2cActions.dc.html": {"h": 3378, "title": "Chosen 3: pressing a tile", "w": 720, "x": 1600, "y": 21800, "page": "r5"},
+    "Cc2dMoments.dc.html": {"h": 2210, "title": "Chosen 4: a question, leaving, no hub", "w": 720, "x": 2400, "y": 21800, "page": "r5"},
+    "Cc2eDots.dc.html": {"h": 3068, "title": "Chosen 5: the dots", "w": 720, "x": 3200, "y": 21800, "page": "r5"},
+    "Cc2fPress.dc.html": {"h": 2913, "title": "Chosen 6: holding left or right", "w": 720, "x": 4000, "y": 21800, "page": "r5"},
+    "Cc2gIcons.dc.html": {"h": 1684, "title": "Chosen 7: the icons", "w": 720, "x": 4800, "y": 21800, "page": "r5"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],

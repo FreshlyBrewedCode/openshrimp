@@ -307,9 +307,14 @@ ${rules(
 // ---- write -----------------------------------------------------------------------------------
 // Board heights are measured from the rendered pages; a board that grows needs its height here
 // and in boards/canvas.json. CC_HEIGHTS (JSON) overrides them while measuring.
+if (require.main === module) {
 const HEIGHTS = { CcKeys: 2516, CcList: 2480, CcTiles: 2444, CcFirst: 2361, CcDots: 3438 };
 if (process.env.CC_HEIGHTS) Object.assign(HEIGHTS, JSON.parse(process.env.CC_HEIGHTS));
 for (const b of boards) {
   fs.writeFileSync(path.join(OUT, `${b.file}.dc.html`), board(b.title, b.w, HEIGHTS[b.file], b.over, b.h1, b.sub, b.body).replace(CSS0, CSS));
 }
 console.log(boards.length, 'boards written:', boards.map((b) => b.file).join(' '));
+}
+
+// The pieces the second pass builds on (cc2-boards.cjs).
+module.exports = { fits, DEVICE, GLYPH, glyph, badged, keys, hint, line, tm, v15, big, det, pair, pips, full, api, docsAsk, fw, pasta, mail, peek, confirmOff, QUIET };

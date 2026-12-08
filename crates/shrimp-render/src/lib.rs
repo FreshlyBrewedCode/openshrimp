@@ -15,6 +15,7 @@
 //! - `cargo run --release -p shrimp-render --bin shrimp-preview -- <image> --port <port>`: any
 //!   PNG or JPEG on the board's panel over USB ([`preview`]; `crates/shrimp-firmware/preview.sh`).
 
+pub mod c6;
 pub mod preview;
 
 use serde_json::Value;

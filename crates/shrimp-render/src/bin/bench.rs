@@ -13,6 +13,9 @@
 //! - Stack: the peak of one `draw` call, measured by painting the stack (x86-64; RISC-V frames
 //!   are smaller, pointers are half as wide).
 //! - Flash: the baked bitmaps per size.
+//! - **The C6 estimate** (first, and alone with `-- c6`): the board's moves (#78) frame by
+//!   frame as the firmware draws them, costed with the work the rasterizer counts and the C6's
+//!   measured cost per unit (`shrimp_render::c6`), next to what the board measured.
 
 use shrimp_core::display::{Cmd, DisplayList};
 use shrimp_core::raster::{baked, draw, Area, Filter, Options, STACK_BYTES};
@@ -184,6 +187,10 @@ fn stack_peak(f: &dyn Fn()) -> usize {
 }
 
 fn main() {
+    c6_estimate();
+    if std::env::args().any(|a| a == "c6") {
+        return;
+    }
     let agents = scenario("agents-and-timer");
     let ladder = scenario("ladder-agent");
     let accordion = six();
@@ -462,4 +469,61 @@ fn morph_bench(heap: &mut usize) {
             m.heap_bytes()
         );
     }
+}
+
+/// What the board measured on #68 (#78's pacing table, the core before this estimate existed):
+/// busy p50 / p95 ms per frame, `speed=2`, `nearest=1`, `morph=all` (most of the split's and
+/// the full-screen move's frames fell back to crisp).
+const BOARD: [(f64, f64); 4] = [(47.0, 53.0), (55.0, 78.0), (23.0, 42.0), (18.0, 44.0)];
+
+/// The C6 estimate: busy ms per frame of the board's moves (`c6::board_moves`), each frame
+/// drawn after the one before (partial redraw), nearest neighbour while moving.
+fn c6_estimate() {
+    use shrimp_core::morph::{Options as MorphOptions, Scope};
+    use shrimp_render::c6::{self, Weights};
+    let w = Weights::C6;
+    let nn = Options {
+        filter: Filter::Nearest,
+    };
+    println!("C6 estimate: busy ms per frame (compose + render + wire), p50 / max over a move's frames at 20 fps, speed 2, nearest while moving\n");
+    println!("| Move | Morph `all` | Morph `crisp` | Snapping (`interpolate`) | Board before (#78), p50 / p95 |");
+    println!("|---|---|---|---|---|");
+    for ((name, a, b), board) in c6::board_moves().into_iter().zip(BOARD) {
+        let all = c6::move_frames(&a, &b, MorphOptions { scope: Scope::All }, &nn, &w);
+        let crisp = c6::move_frames(
+            &a,
+            &b,
+            MorphOptions {
+                scope: Scope::Crisp,
+            },
+            &nn,
+            &w,
+        );
+        let snap = c6::frames_of(&a, &b, &mut |t| between(&a, &b, t), &nn, &w);
+        let cell = |f: &[c6::Frame]| {
+            let (p50, max) = c6::busy_p50_max(f);
+            format!("{p50:.1} / {max:.1}")
+        };
+        println!(
+            "| {name} | {} | {} | {} | {:.0} / {:.0} |",
+            cell(&all),
+            cell(&crisp),
+            cell(&snap),
+            board.0,
+            board.1
+        );
+    }
+    println!("\nWhere the time goes, half-way through each move (morph `all`, nearest), ms of render for the whole screen\n");
+    println!("| Move | Fills and strokes | Opaque text | Text with alpha | Glyphs | All (with the clear) |");
+    println!("|---|---|---|---|---|---|");
+    for (name, a, b) in c6::board_moves() {
+        let mut m = morph(&a, &b, MorphOptions { scope: Scope::All });
+        let list = morph_at(&mut m, &a, &b, 0.5);
+        let cells: Vec<String> = c6::by_kind(&list, &nn, &w)
+            .iter()
+            .map(|(_, f)| format!("{:.1}", f.render_ms))
+            .collect();
+        println!("| {name} | {} |", cells.join(" | "));
+    }
+    println!();
 }

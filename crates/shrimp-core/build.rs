@@ -794,9 +794,30 @@ fn gen_face(weight: u16, data: &[u8]) -> String {
         .iter()
         .map(|(a, b, v)| format!("({}, {}, {v})", code(*a), code(*b)))
         .collect();
+    // The smallest step from one glyph's origin to the next: the narrowest advance, or a
+    // kerned pair's advance and adjustment (characters without width left out: the rasterizer
+    // checks a run for them).
+    let adv_of = |c: char| {
+        chars
+            .iter()
+            .find(|(x, _)| *x == c)
+            .map_or(fallback as i32, |(_, g)| advance(*g) as i32)
+    };
+    let min_step = chars
+        .iter()
+        .map(|(_, g)| advance(*g) as i32)
+        .filter(|a| *a > 0)
+        .chain([fallback as i32])
+        .chain(
+            kern.iter()
+                .filter(|(a, _, _)| adv_of(*a) > 0)
+                .map(|(a, _, v)| adv_of(*a) + *v as i32),
+        )
+        .min()
+        .unwrap_or(0);
     writeln!(
         s,
-        "/// Space Grotesk {weight}: {} characters, {} kerning pairs.\npub static FACE_{weight}: FaceMetrics = FaceMetrics {{ weight: {weight}, units_per_em: {}, ascent: {}, descent: {}, fallback_advance: {fallback}, advances: &[{}], kerning: &[{}] }};",
+        "/// Space Grotesk {weight}: {} characters, {} kerning pairs.\npub static FACE_{weight}: FaceMetrics = FaceMetrics {{ weight: {weight}, units_per_em: {}, ascent: {}, descent: {}, fallback_advance: {fallback}, min_step: {min_step}, advances: &[{}], kerning: &[{}] }};",
         chars.len(),
         kern.len(),
         face.units_per_em(),

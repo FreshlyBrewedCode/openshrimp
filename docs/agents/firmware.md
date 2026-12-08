@@ -475,6 +475,13 @@ read as image data. The board's replies are plain lines on the console between t
 the host picks them out by their `PREVIEW|` prefix. The log says `preview: …` and
 `NUM|preview|shown|bytes=460800|ms=…`; `status` has `preview=off|receiving|shown`.
 
+**Orientation and colours:** `crates/shrimp-firmware/testcard.png` (480 × 480): red, green,
+blue and white quadrants (top-left, top-right, bottom-left, bottom-right; the white one ends at
+the band), a black arrow pointing **right** in the red quadrant, a small white square in the
+top-left corner, and along the bottom an orange, yellow, magenta and cyan band and an 8-step grey
+ramp (black to light grey, left to right). On the panel it must look exactly so: a mirrored or
+rotated picture, or blue where red should be (byte order), is a bug.
+
 **Measured** (#63, on the board): **3.3 to 3.5 s an image, 127 to 136 KB/s** (the board's own
 `ms=` 3.29 to 3.53 s from the `preview` line to the last strip), the same for a 480 × 480 crop and
 a letterboxed board, a second image over the first, and an image sent to a dark screen (it wakes

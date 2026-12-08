@@ -1005,7 +1005,7 @@ fn main() -> anyhow::Result<()> {
                         .map_or_else(|e| format!("battery=? ({e})"), |b| b.fields());
                     let t = ms_now();
                     log::info!(
-                        "NUM|status|uptime_s={}|link={link:?}|showing={showing:?}|clock={:?}|pending_events={}|answers={}|widgets={}|moving={}|ticks={ticks}|free={free}|min_free={min}|idle={:?}|quiet_s={}|bright={panel_level}|preview={}|{battery}",
+                        "NUM|status|uptime_s={}|link={link:?}|showing={showing:?}|clock={:?}|pending_events={}|answers={}|widgets={}|moving={}|ticks={ticks}|free={free}|min_free={min}|idle={:?}|quiet_s={}|bright={panel_level}|preview={}|budget={}|floor={}|{battery}",
                         (now_us() - t_boot) / 1_000_000,
                         clock.source,
                         outbox.pending().len(),
@@ -1019,6 +1019,8 @@ fn main() -> anyhow::Result<()> {
                             Some(p) if p.receiving => "receiving",
                             Some(_) => "shown",
                         },
+                        settings.budget,
+                        if tune.floor { "on" } else { "off" },
                     );
                     continue;
                 }
@@ -1593,6 +1595,7 @@ fn main() -> anyhow::Result<()> {
             ease: settings.ease,
             scope: settings.morph.scope(),
             floor: tune.floor,
+            budget_us: settings.budget as i64 * 1000,
             clock: clock.now().unwrap_or(0),
         };
         if next != target {

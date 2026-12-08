@@ -237,7 +237,8 @@ square roots), so `bench` starts with an **estimate of the board's busy time per
   at 105 ns a pixel) plus 2 ms of compose and 12 ms more per frame in motion (the last strip on
   the wire, the strip compares, the morph's frame: #35's snapping frames had 7, #79's morph
   frames 11 to 14), and with the firmware's steps down (`c6::Run::BOARD`: `draw_moving`, then
-  crisp; `Run::CRISP_ONLY` is `tune floor=off`, `Run::AC0226B` the firmware before the memo).
+  crisp, over `budget` 55 ms; `Run::BUDGET_50` is `tune budget=50`, `Run::CRISP_ONLY` is
+  `tune floor=off`, `Run::AC0226B` the firmware before the memo).
   `c6::board_moves` are the board's moves with the widgets of #79's second run (agents with
   project, headline and detail; an ask through MCP): a full-screen move, the split settling, an
   accordion of six, the ask leaving, a peek rising. `c6::by_command` costs each command of a
@@ -299,15 +300,18 @@ pane fills (7), the question (6), the name, time and glyphs (5). Nothing in them
 `FADE_FLOOR`, so `draw_moving` changes no pixel there and saves nothing.
 
 **The firmware's steps down** (`crates/shrimp-firmware/src/motion.rs`): two frames in a row over
-50 ms at 20 fps switch the rest of the move to `raster::draw_moving`, two more to crisp
-(`tune floor=off` goes straight to crisp, as before). The estimate, as the firmware draws now
-(memo and steps):
+`budget` at 20 fps switch the rest of the move to `raster::draw_moving`, two more to crisp
+(`tune floor=off` goes straight to crisp, as before). `budget` is a kept setting, 55 ms by
+default (the user's choice on #79; it was 50, the 20 fps period, up to `8e03d13`): a frame of 50
+to 55 ms runs late on the absolute schedule instead of stepping down. `c6::Run` carries it
+(`budget_ms`; `Run::BUDGET_50` is `8e03d13`). The estimate, as the firmware draws now (memo and
+steps):
 
-| Move                                     | Frames (busy ms; ~ `draw_moving`, * crisp)        | Outcome                                                                                               |
-| ---------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| split settling                           | 49, 49, 48, 46, **74**, 52, 50~, 50~, 49~\*, 46\* | 19.2 fps; still steps down: `draw_moving` from frame 7 (no pixel changes there), crisp from 9 (was 7) |
-| the ask leaving                          | 49, 51, 51, 52~, 51~, 49~\*, 42 …                 | 21.1 fps (19.2); max 52 (67): `draw_moving` from frame 4 takes the spike, crisp from 6 (was 4)        |
-| full-screen move, accordion of six, peek | unchanged                                         | no step down                                                                                          |
+| Move                                     | `budget=50` (`8e03d13`): frames (busy ms; ~ `draw_moving`, * crisp) | `budget=55` (now)                                                                    |
+| ---------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| split settling                           | 49, 49, 48, 46, **74**, 52, 50~, 50~, 49~\*, 46\*; 19.2 fps         | 49, 49, 48, 46, **74**, 52, 50, 50, 50, 46; 19.2 fps, **no step down**               |
+| the ask leaving                          | 49, 51, 51, 52~, 51~, 49~\*, 42 …; 21.1 fps, max 52                 | 49, 51, 51, 52, **67**, 47 …; 19.8 fps, no step down: the spike stays one late frame |
+| full-screen move, accordion of six, peek | no step down                                                        | unchanged                                                                            |
 
 **What is left for the split**: its frames 6 to 8 sit 0 to 2 ms over 50 (by an estimate that is
 3 to 6 ms high on the frames around the spike), and the spike itself is 24 ms over. Pixel-exact

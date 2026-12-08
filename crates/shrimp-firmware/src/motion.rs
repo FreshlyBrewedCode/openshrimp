@@ -15,7 +15,11 @@
 //! rest of the move and in the log (`NUM|move`: `morph=all>moving>crisp`, `moving_at`,
 //! `crisp_at`):
 //!
-//! 1. two frames in a row over budget: drawn with `raster::draw_moving` (draws fainter than
+//! A frame is over budget when it takes longer than `budget` (a kept setting, 55 ms by default:
+//! above the slower rate's 50 ms period, so a frame of 50 to 55 ms just runs late on the
+//! absolute schedule instead of stepping down; #79).
+//!
+//! 1. two frames in a row over budget at the slower rate: drawn with `raster::draw_moving` (draws fainter than
 //!    10 % left out: a fade ends a little early or starts a little late; #79 found that the
 //!    frames over budget are the ones where every fade of a move overlaps). `tune floor=off`
 //!    skips this step (for comparing);
@@ -54,6 +58,8 @@ pub struct Start {
     pub scope: Option<Scope>,
     /// Frames over budget step down to `raster::draw_moving` first (`tune floor`).
     pub floor: bool,
+    /// A frame over this (µs) at the slower rate counts towards a step down (`tune budget`).
+    pub budget_us: i64,
     /// The device clock (epoch ms) for laying the ends out.
     pub clock: Ms,
 }
@@ -82,8 +88,10 @@ pub struct Move {
     render_us: i64,
     /// The eased progress of the frame drawn last (for a snapshot).
     last_k: f32,
-    /// Frames in a row over the slower rate's budget (since the last step down).
+    /// Frames in a row over budget at the slower rate (since the last step down).
     over_slow: u32,
+    /// A frame over this (µs) at the slower rate counts towards a step down.
+    budget_us: i64,
     /// Whether frames over budget step down to `draw_moving` before crisp.
     floor: bool,
     /// The frame after which it draws with `raster::draw_moving` (the first step down).
@@ -223,6 +231,7 @@ impl Move {
             render_us: 0,
             last_k: 0.0,
             over_slow: 0,
+            budget_us: s.budget_us,
             floor: s.floor,
             moving_at: None,
             crisp_at: None,
@@ -265,7 +274,7 @@ impl Move {
     }
 
     /// A frame started at `start` took `busy` µs (see `Timeline::drawn` for the 20 fps
-    /// fallback). Two frames in a row over the slower rate's budget step down once: to
+    /// fallback). Two frames in a row over `budget` at the slower rate step down once: to
     /// `draw_moving`, then (two more) a morph to crisp (the module's doc).
     pub fn drawn(&mut self, start: i64, busy: i64, compose: i64, render: i64) {
         self.compose_us += compose;
@@ -278,8 +287,8 @@ impl Move {
         self.last_start = Some(start);
         self.busy
             .push((busy / 1000).clamp(0, u16::MAX as i64) as u16);
-        let slow_budget = self.timeline.period();
-        self.over_slow = if self.timeline.slowed && busy > slow_budget {
+        let budget = self.budget_us;
+        self.over_slow = if self.timeline.slowed && busy > budget {
             self.over_slow + 1
         } else {
             0
@@ -292,7 +301,7 @@ impl Move {
             self.over_slow = 0;
             log::info!(
                 "morph: frames over {} ms at the slower rate; faint draws left out for the rest of {} (from frame {})",
-                slow_budget / 1000,
+                budget / 1000,
                 self.what,
                 self.busy.len()
             );
@@ -307,7 +316,7 @@ impl Move {
             self.crisp_at = Some(self.busy.len());
             log::info!(
                 "morph: frames over {} ms at the slower rate; crisp for the rest of {} (from frame {})",
-                slow_budget / 1000,
+                budget / 1000,
                 self.what,
                 self.busy.len()
             );
@@ -344,11 +353,12 @@ impl Move {
             }
         );
         log::info!(
-            "NUM|move|{}|{how}|ms={}|ease={}|morph={morph}|floor={}|moving_at={}|crisp_at={}|slowed={}|frames={}|late={}|compose_avg_us={}|render_avg_us={}|prepare_us={}|morph_heap={}|free={free}|min_free={min_free}|iv={}|busy={}",
+            "NUM|move|{}|{how}|ms={}|ease={}|morph={morph}|floor={}|budget={}|moving_at={}|crisp_at={}|slowed={}|frames={}|late={}|compose_avg_us={}|render_avg_us={}|prepare_us={}|morph_heap={}|free={free}|min_free={min_free}|iv={}|busy={}",
             self.what,
             self.ms,
             self.ease.name(),
             if self.floor { "on" } else { "off" },
+            self.budget_us / 1000,
             self.moving_at.map_or(-1, |f| f as i64),
             self.crisp_at.map_or(-1, |f| f as i64),
             self.timeline.slowed,

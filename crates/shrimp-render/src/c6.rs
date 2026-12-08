@@ -388,12 +388,15 @@ pub struct Run {
     pub opts: Options,
     /// Every frame in motion through `raster::draw_moving` (the fade floor).
     pub floor: bool,
-    /// The firmware's steps down (`motion.rs`): two frames in a row over 50 ms, once at
+    /// The firmware's steps down (`motion.rs`): two frames in a row over `budget_ms`, once at
     /// 20 fps, switch the rest of the move to `raster::draw_moving` (with `floor_step`), then
     /// two more to `Scope::Crisp` (without `floor_step`: straight to crisp).
     pub fallback: bool,
     /// `tune floor=on`: the first step down is `draw_moving`.
     pub floor_step: bool,
+    /// `tune budget`: a frame over this (ms) at 20 fps counts towards a step down (the
+    /// firmware's default `settings::BUDGET_DEFAULT`; 50 before it was a setting).
+    pub budget_ms: u32,
     /// Corner insets remembered across the move's strips and frames (`raster::draw_in` with
     /// the screen's `Memo`); without, every strip on its own (`raster::draw`, `ac0226b`).
     pub memo: bool,
@@ -412,7 +415,14 @@ impl Run {
         floor: false,
         fallback: true,
         floor_step: true,
+        budget_ms: shrimp_core::settings::BUDGET_DEFAULT,
         memo: true,
+    };
+
+    /// `tune budget=50`: the firmware at `8e03d13` (steps down past the 20 fps period).
+    pub const BUDGET_50: Run = Run {
+        budget_ms: 50,
+        ..Run::BOARD
     };
 
     /// `tune floor=off`: straight to crisp.
@@ -421,9 +431,11 @@ impl Run {
         ..Run::BOARD
     };
 
-    /// The firmware the board ran on #79's second run (`ac0226b`): straight to crisp, no memo.
+    /// The firmware the board ran on #79's second run (`ac0226b`): straight to crisp, no memo,
+    /// over budget at 50 ms.
     pub const AC0226B: Run = Run {
         floor_step: false,
+        budget_ms: 50,
         memo: false,
         ..Run::BOARD
     };
@@ -501,7 +513,7 @@ pub fn frames_of(
         }
         let busy = (f.busy_ms * 1000.0) as i64;
         tl.drawn(busy);
-        over = if tl.slowed && busy > tl.period() {
+        over = if tl.slowed && busy > run.budget_ms as i64 * 1000 {
             over + 1
         } else {
             0

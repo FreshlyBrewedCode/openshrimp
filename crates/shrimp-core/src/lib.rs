@@ -11,6 +11,9 @@
 //!   ([`display::compose`]).
 //! - [`input`] says which Choice a device's buttons answer and keeps the numbered events
 //!   until the hub acknowledges them.
+//! - [`buttons`] is the one table from a physical button to what it does; [`idle`] dims the
+//!   screen and turns it off; [`pace`] times a device's moves (speed, easing, the frame
+//!   schedule); [`settings`] are what a person tunes on the device and it keeps.
 //! - [`sign_in`] signs the hub's challenge with the device's Ed25519 key (ADR 0009).
 //! - [`raster`] (feature `raster`) draws any rectangle of a display list into an RGB565
 //!   buffer, with glyph bitmaps baked at build time: column strips on the device.
@@ -21,15 +24,19 @@
 
 extern crate alloc;
 
+pub mod buttons;
 pub mod display;
 pub mod font;
 pub mod frame;
+pub mod idle;
 pub mod input;
 pub mod layout;
 pub mod num;
+pub mod pace;
 pub mod protocol;
 #[cfg(feature = "raster")]
 pub mod raster;
+pub mod settings;
 pub mod sign_in;
 pub mod time;
 pub mod tokens;

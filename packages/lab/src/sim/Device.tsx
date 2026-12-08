@@ -20,9 +20,9 @@ export const DEVICE = { w: CASE.w, h: CASE.h + LIP };
 export const TOUCH_MIN = 44;
 
 /**
- * The three buttons on the top edge, left to right: up, select, down (the order is the
- * proposed mapping; which physical button does what is a proposal until the firmware spike,
- * #9). Centres as a fraction of the case's width, kept clear of the rounded corners.
+ * The three buttons on the top edge, left to right: up (`top`), select, down (`bottom`), as on
+ * the board (confirmed 2026-12-07): left is always up, right always down. Centres as a fraction
+ * of the case's width, kept clear of the rounded corners.
  */
 const BUTTONS: { button: DeviceButton; label: string; at: number }[] = [
   { button: "top", label: "up", at: 0.3 },

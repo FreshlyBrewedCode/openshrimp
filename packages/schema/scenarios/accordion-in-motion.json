@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "accordion-in-motion",
   "title": "Accordion in motion",
-  "description": "R3Motion as the OS plays it: four widgets in equal panes; the bottom button opens them one after another, api grows full screen and stays white, docs asks and opens, and its answer folds the stack back to equal panes.",
+  "description": "R3Motion as the OS plays it: four widgets in equal panes; the top button opens the first, the bottom button the next, api grows full screen and stays white, docs asks and opens, and its answer folds the stack back to equal panes.",
   "profile": "square-240",
   "start": "2026-12-04T18:00:00Z",
   "sceneHint": {
@@ -267,8 +267,8 @@
     {
       "at": 3000,
       "type": "button",
-      "button": "bottom",
-      "note": "bottom: the timer opens"
+      "button": "top",
+      "note": "top: the first one, the timer, opens"
     },
     {
       "at": 5500,

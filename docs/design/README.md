@@ -215,19 +215,26 @@ text run with its position, **a scale and an origin**, and an opacity.
 
 ### Buttons
 
-The device has three physical buttons on its **top edge** (per the hardware; the simulator draws
-them there, left to right: up, select, down). Which physical button maps to which action below is
-**still a proposal**, to be settled with the firmware spike (#9): the simplest mapping that works
-one-handed. "Top", "middle" and "bottom" name the actions (previous, select, next), not
-positions on the case.
+The device has three physical buttons on its **top edge**, left to right: **left**, **middle**,
+**right** (the simulator draws them the same way). **Confirmed on the device (2026-12-07), except
+the nothing-open rule in the first two rows, which that playtest changed and is still to be
+checked on the board.** One rule runs through every layout: **left means up** (the pane above,
+the previous widget, the first one or option), **right means down** (the pane below, the next
+widget, the last one or the second option). The reducer calls them `top` and `bottom`; they are
+names for the directions, left = `top`, right = `bottom`, in every state.
 
-| Button                | Stack or accordion                                                                                                                              | Focus                       | While a peek rises       |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |
-| top                   | open the pane above (nothing open: the last one); past the first, back to equal panes (an accordion stops at the end, it always keeps one open) | previous widget full screen | settle it into the split |
-| bottom                | open the pane below (nothing open: the first one); past the last, back to equal panes (an accordion stops at the end)                           | next widget full screen     | settle it into the split |
-| middle                | focus the open pane full screen (nothing open: the most urgent one)                                                                             | back to the stack, it open  | look at it (focus)       |
-| long middle           | dismiss the open pane if it is a notice ("seen")                                                                                                | dismiss it if a notice      | dismiss it if a notice   |
-| long top, long bottom | not assigned (kept free, e.g. for push-to-talk)                                                                                                 |                             |                          |
+| Button                | Stack or accordion                                                                                                                                 | Focus                       | While a peek rises       |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |
+| left (`top`)          | open the pane above (nothing open: the first one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen | settle it into the split |
+| right (`bottom`)      | open the pane below (nothing open: the last one); past the last, back to equal panes (an accordion stops at the last)                              | next widget full screen     | settle it into the split |
+| middle                | focus the open pane full screen (nothing open: the most urgent one)                                                                                | back to the stack, it open  | look at it (focus)       |
+| long middle           | dismiss the open pane if it is a notice ("seen")                                                                                                   | dismiss it if a notice      | dismiss it if a notice   |
+| long left, long right | not assigned (kept free, e.g. for push-to-talk)                                                                                                    |                             |                          |
+
+**Answering uses the same two buttons.** While exactly one unanswered question shows its
+buttons (a lone ask in focus, or the open pane of an accordion), **left picks the first option
+and right the second**, the way they sit on screen. In a split the pane has no room for the
+buttons: the press navigates as above (middle focuses the ask, then left and right answer).
 
 Asks are never dismissed with a button (answer them), nor are calm or working widgets (their
 owner removes them). Touching a choice on a peeking widget settles the peek.

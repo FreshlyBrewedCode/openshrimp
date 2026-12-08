@@ -162,7 +162,7 @@ animates by matching panes by widget id. No panes is the empty screen.
   stays until then (`ANSWERED_MS`), so the device can show the choice confirmed before it goes.
 - **Dismissing gives the screen back:** the focus a peek interrupted returns once nothing on
   screen wants attention; the last widget left is full screen.
-- **Buttons:** see the proposed mapping in [design/README.md](design/README.md#buttons).
+- **Buttons:** left / middle / right on the top edge; left (`top`) is always up, right (`bottom`) always down, in navigation and in answering. The table is in [design/README.md](design/README.md#buttons).
 
 ## Rendering
 

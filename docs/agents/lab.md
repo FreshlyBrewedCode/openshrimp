@@ -24,9 +24,11 @@ pixels and at its real size (the screen is 39 mm wide, drawn in CSS millimetres:
 the monitor's DPI is what the browser assumes), scenes from `packages/os`, animated.
 
 - **Buttons:** the real hardware has three buttons on the device's **top edge**, so the frame
-  draws them there, in a row, left to right: up, select, down (click or tap; hold for a long
-  press), or the keyboard: ↑ top, Enter (or →) middle, ↓ bottom; hold 500 ms for a long press.
-  Which physical button maps to which action is still a proposal until the firmware spike (#9).
+  draws them there, in a row, left to right: up (`top`), select (`middle`), down (`bottom`)
+  (click or tap; hold for a long press), or the keyboard: ↑ top, Enter (or →) middle, ↓ bottom;
+  hold 500 ms for a long press. The order is the real board's (confirmed on the device
+  2026-12-07): left is up, right is down; from an even split, left opens the first pane and
+  right the last. The table is in `docs/design/README.md#buttons`.
   Space plays and pauses, `r` restarts. Touching a Choice button or a Toggle in a pane sends the
   `input`. An answered choice shows confirmed (the chosen button filled with a check, the other
   dimmed) while the OS holds the widget 1 s before it goes (the "got it"). A pane you opened or

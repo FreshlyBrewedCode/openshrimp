@@ -50,14 +50,14 @@ pub fn widgets_of(scene: &Value) -> BTreeMap<String, Widget> {
         .collect()
 }
 
-/// A draw's key as the lab writes it (`shrimp/body`, `state@0`, `choice/option1/text@0`).
+/// A draw's key as the lab writes it (`byline/icon`, `headline@0`, `choice/option1/text@0`).
 pub fn lab_key(w: &Widget, k: &Key) -> String {
-    let el = &w.elements[k.element as usize].key;
+    let el = k.element_key(w);
     match k.part {
         Part::Line(i) => format!("{el}@{i}"),
-        Part::Body => format!("{el}/body"),
-        Part::Eye(g) | Part::DiscMark(g) | Part::Mark(g) => format!("{el}/{}", g.name()),
-        Part::Disc => format!("{el}/disc"),
+        Part::Icon => format!("{el}/icon"),
+        Part::Badge => format!("{el}/badge"),
+        Part::Time => format!("{el}/time@0"),
         Part::Track => format!("{el}/track"),
         Part::Fill => format!("{el}/fill"),
         Part::Edge => format!("{el}/edge"),
@@ -238,9 +238,9 @@ pub fn item_key(k: &shrimp_core::morph::ItemKey) -> String {
     match k.part {
         Part::Line(_) => el.clone(),
         Part::ButtonText(i) => format!("{el}/option{i}/text"),
-        Part::Body => format!("{el}/body"),
-        Part::Eye(g) | Part::DiscMark(g) | Part::Mark(g) => format!("{el}/{}", g.name()),
-        Part::Disc => format!("{el}/disc"),
+        Part::Icon => format!("{el}/icon"),
+        Part::Badge => format!("{el}/badge"),
+        Part::Time => format!("{el}/time"),
         Part::Track => format!("{el}/track"),
         Part::Fill => format!("{el}/fill"),
         Part::Edge => format!("{el}/edge"),

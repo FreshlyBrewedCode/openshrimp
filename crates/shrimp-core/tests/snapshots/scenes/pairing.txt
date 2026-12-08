@@ -3,7 +3,8 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #F4EFE8
-    text 60,220 lh40 w186+3/16 32@600 #5A5652 "Scan to pair"
+    glyph kindDevice 60,218 44x44 #000000/#F4EFE8
+    text 122,221 lh38 w174+9/16 30@600 #000000 "Scan to pair"
   unclip
 unclip
 == scene 1 at 10000 ms
@@ -11,13 +12,14 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    text 60,82 lh40 w335+11/16 32@600 #8A8580 "Same on your phone?"
-    text 60,122 lh152 w312+3/16 144@700 #F4EFE8 "4815"
-    stroke 60,306 170x92 r46 w4 #F4EFE8
-    text 123+4/16,332 lh40 w43+9/16 34@600 #F4EFE8 "No"
-    fill 250,306 170x92 r46 #FF6A3D
-    stroke 250,306 170x92 r46 w4 #FF6A3D
-    text 307+2/16,332 lh40 w55+12/16 34@600 #000000 "Yes"
+    glyph kindDevice 60,112 44x44 #F4EFE8/#000000
+    text 122,115 lh38 w284+5/16 30@600 #F4EFE8 "Same on your pho…"
+    text 60,172 lh76 w156+2/16 72@700 #F4EFE8 "4815"
+    stroke 60,276 170x92 r46 w4 #F4EFE8
+    text 123+4/16,302 lh40 w43+9/16 34@600 #F4EFE8 "No"
+    fill 250,276 170x92 r46 #FF6A3D
+    stroke 250,276 170x92 r46 w4 #FF6A3D
+    text 307+2/16,302 lh40 w55+12/16 34@600 #000000 "Yes"
   unclip
 unclip
 == scene 2 at 16000 ms
@@ -25,13 +27,14 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    text 60,82 lh40 w335+11/16 32@600 #8A8580 "Same on your phone?"
-    text 60,122 lh152 w312+3/16 144@700 #F4EFE8 "4815"
-    stroke 60,306 170x92 r46 w4 #F4EFE8
-    text 123+4/16,332 lh40 w43+9/16 34@600 #F4EFE8 "No"
-    fill 250,306 170x92 r46 #FF6A3D
-    stroke 250,306 170x92 r46 w4 #FF6A3D
-    text 307+2/16,332 lh40 w55+12/16 34@600 #000000 "Yes"
+    glyph kindDevice 60,112 44x44 #F4EFE8/#000000
+    text 122,115 lh38 w284+5/16 30@600 #F4EFE8 "Same on your pho…"
+    text 60,172 lh76 w156+2/16 72@700 #F4EFE8 "4815"
+    stroke 60,276 170x92 r46 w4 #F4EFE8
+    text 123+4/16,302 lh40 w43+9/16 34@600 #F4EFE8 "No"
+    fill 250,276 170x92 r46 #FF6A3D
+    stroke 250,276 170x92 r46 w4 #FF6A3D
+    text 307+2/16,302 lh40 w55+12/16 34@600 #000000 "Yes"
   unclip
 unclip
 == scene 3 at 17000 ms
@@ -39,10 +42,9 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    glyph disc 60,91 104x104 #F4EFE8
-    glyph discCheck 60,91 104x104 #000000
-    text 60,215 lh126 w342+2/16 120@700 #F4EFE8 "Paired"
-    text 60,349 lh40 w273+8/16 32@500 #8A8580 "Phone connected"
+    glyph kindDevice 60,135 44x44 #F4EFE8/#000000
+    text 60,199 lh92 w250+14/16 88@700 #F4EFE8 "Paired"
+    text 60,305 lh40 w273+8/16 32@500 #8A8580 "Phone connected"
   unclip
 unclip
 == scene 4 at 22000 ms

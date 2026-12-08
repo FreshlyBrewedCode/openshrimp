@@ -11,7 +11,7 @@ use shrimp_core::layout::{
 use shrimp_core::protocol::HubMessage;
 use shrimp_core::time::parse_timestamp;
 use shrimp_core::tokens::{Form, GlyphId, Step};
-use shrimp_core::widget::Widget;
+use shrimp_core::widget::{Badge, Widget};
 
 fn widget(json: &str) -> Widget {
     match HubMessage::parse(json).unwrap() {
@@ -68,28 +68,26 @@ fn widgets() -> Vec<(&'static str, Widget)> {
         (
             "agent-working",
             widget(
-                r#"{"t":"define","id":"a","rev":0,"status":"working","elements":[
-                {"key":"state","type":"Value","props":{"text":"Working"}},
-                {"key":"name","type":"Label","props":{"text":"openshrimp · core","short":"openshrimp"}},
-                {"key":"shrimp","type":"Shrimp","props":{"state":"working"}},
+                r#"{"t":"define","id":"a","rev":0,"status":"working","kind":"agent","since":{"$elapsed":"2026-12-04T17:57:46Z"},"elements":[
+                {"key":"headline","type":"Headline","props":{"text":"Fixing the login redirect"}},
+                {"key":"name","type":"Label","props":{"text":"openshrimp"}},
                 {"key":"detail","type":"Detail","props":{"text":["cargo test",{"$elapsed":"2026-12-04T17:58:10Z"}]}}]}"#,
             ),
         ),
         (
             "agent-needs-you",
             widget(
-                r#"{"t":"define","id":"b","rev":0,"status":"needs-you","elements":[
-                {"key":"state","type":"Value","props":{"text":"Needs you","short":"asks"}},
+                r#"{"t":"define","id":"b","rev":0,"status":"needs-you","kind":"agent","since":"4m","elements":[
+                {"key":"headline","type":"Headline","props":{"text":"Waiting for your answer"}},
                 {"key":"name","type":"Label","props":{"text":"docs"}},
-                {"key":"detail","type":"Detail","props":{"text":["Allow Bash",{"$elapsed":"2026-12-04T17:59:30Z"}]}},
-                {"key":"shrimp","type":"Shrimp","props":{"state":"asks"}}]}"#,
+                {"key":"detail","type":"Detail","props":{"text":["Allow Bash",{"$elapsed":"2026-12-04T17:59:30Z"}]}}]}"#,
             ),
         ),
         (
             "ask",
             widget(
-                r#"{"t":"define","id":"c","rev":0,"status":"needs-you","elements":[
-                {"key":"question","type":"Value","props":{"text":"Run the migration on staging?","short":"asks"}},
+                r#"{"t":"define","id":"c","rev":0,"status":"needs-you","kind":"agent","since":"1m","elements":[
+                {"key":"question","type":"Headline","props":{"text":"Run the migration on the staging server?"}},
                 {"key":"name","type":"Label","props":{"text":"docs"}},
                 {"key":"choice","type":"Choice","props":{"options":[{"label":"No","value":"no"},{"label":"Yes","value":"yes"}]}}]}"#,
             ),
@@ -97,8 +95,8 @@ fn widgets() -> Vec<(&'static str, Widget)> {
         (
             "ask-short",
             widget(
-                r#"{"t":"define","id":"c2","rev":0,"status":"needs-you","elements":[
-                {"key":"question","type":"Value","props":{"text":"Push to main?","short":"asks"}},
+                r#"{"t":"define","id":"c2","rev":0,"status":"needs-you","kind":"agent","elements":[
+                {"key":"question","type":"Headline","props":{"text":"Push to main?"}},
                 {"key":"name","type":"Label","props":{"text":"api"}},
                 {"key":"choice","type":"Choice","props":{"options":[{"label":"Later","value":"later"},{"label":"Push","value":"push"}],"primary":1}}]}"#,
             ),
@@ -106,9 +104,8 @@ fn widgets() -> Vec<(&'static str, Widget)> {
         (
             "done",
             widget(
-                r#"{"t":"define","id":"d","rev":0,"status":"notice","elements":[
-                {"key":"state","type":"Value","props":{"text":"Done"}},
-                {"key":"result","type":"Result","props":{"mark":"check"}},
+                r#"{"t":"define","id":"d","rev":0,"status":"notice","kind":"agent","mark":"check","since":"2m","elements":[
+                {"key":"headline","type":"Headline","props":{"text":"Tests pass"}},
                 {"key":"name","type":"Label","props":{"text":"api"}},
                 {"key":"detail","type":"Detail","props":{"text":["12 files","tests pass"]}}]}"#,
             ),
@@ -116,16 +113,15 @@ fn widgets() -> Vec<(&'static str, Widget)> {
         (
             "failed",
             widget(
-                r#"{"t":"define","id":"e","rev":0,"status":"notice","elements":[
-                {"key":"state","type":"Value","props":{"text":"Failed"}},
-                {"key":"result","type":"Result","props":{"mark":"cross"}},
+                r#"{"t":"define","id":"e","rev":0,"status":"notice","surface":"black","kind":"agent","mark":"cross","elements":[
+                {"key":"headline","type":"Headline","props":{"text":"Build failed"}},
                 {"key":"name","type":"Label","props":{"text":"web · e2e"}}]}"#,
             ),
         ),
         (
             "timer",
             widget(
-                r#"{"t":"define","id":"f","rev":0,"status":"calm","elements":[
+                r#"{"t":"define","id":"f","rev":0,"status":"calm","kind":"timer","elements":[
                 {"key":"value","type":"Value","props":{"text":{"$countdown":"2026-12-04T18:12:40Z"}}},
                 {"key":"label","type":"Label","props":{"text":"Pasta"}},
                 {"key":"bar","type":"Bar","props":{"value":{"$progress":"2026-12-04T17:52:40Z","to":"2026-12-04T18:12:40Z","remaining":true}}},
@@ -188,52 +184,53 @@ fn the_drop_table_decides_the_forms() {
     let ps = panes();
     let pane = |n: &str| ps.iter().find(|(x, _)| *x == n).unwrap().1;
 
-    // The value never drops; the label stays at every size.
+    // The hero never drops above the strip; the name stays at every size but in the compact
+    // ask (a half or a third: the icon and the question over the buttons); the kind icon is
+    // on every pane but a narrow column.
+    let hero = |w: &Widget, l: &PaneLayout| {
+        form_of(w, l, "Value")
+            .or(form_of(w, l, "Headline"))
+            .is_some()
+    };
     for (name, w) in &ws {
         for (size, p) in &ps {
             let l = lay(w, p);
-            assert!(
-                form_of(w, &l, "Value").is_some(),
-                "{name} at {size}: no value"
-            );
-            assert!(
+            if *size != "strip" {
+                assert!(hero(w, &l), "{name} at {size}: no hero");
+            }
+            let compact = l.arrangement == Arrangement::Ask && matches!(*size, "half" | "third");
+            assert_eq!(
                 form_of(w, &l, "Label").is_some(),
-                "{name} at {size}: no label"
+                !compact,
+                "{name} at {size}: the name"
+            );
+            assert_eq!(
+                l.draws.iter().any(|d| d.key.part == Part::Icon),
+                *size != "narrow",
+                "{name} at {size}: the icon"
             );
         }
     }
     let agent = find("agent-working");
     assert_eq!(lay(&agent, &pane("full")).step, Step::Full);
+    // The detail gives way first, before the headline steps down: a headline on three lines
+    // leaves it no room. A value leaves room; the detail is at full screen only.
+    assert_eq!(form_of(&agent, &lay(&agent, &pane("full")), "Detail"), None);
+    let timer = find("timer");
     assert_eq!(
-        form_of(&agent, &lay(&agent, &pane("third")), "Shrimp"),
+        form_of(&timer, &lay(&timer, &pane("full")), "Detail"),
         Some(Form::Show)
     );
-    assert_eq!(
-        form_of(&agent, &lay(&agent, &pane("quarter")), "Shrimp"),
-        None
-    );
-    assert_eq!(
-        form_of(&agent, &lay(&agent, &pane("full")), "Detail"),
-        Some(Form::Show)
-    );
-    assert_eq!(
-        form_of(&agent, &lay(&agent, &pane("third")), "Detail"),
-        None
-    );
+    assert_eq!(form_of(&timer, &lay(&timer, &pane("half")), "Detail"), None);
 
-    // An ask keeps its buttons at full and in an accordion's open pane (132 of 240). In a
-    // pane of an equal split (119) label, value and buttons need 98 of its 87 units, so the
-    // buttons drop, in the lab too: the OS opens an ask instead (design round 5 may change it).
+    // An ask keeps its two buttons down to a third (round 5); the OS never leaves an open ask
+    // below a third.
     let ask = find("ask-short");
-    let mut open = pane("half");
-    open.size.h = 132.0;
-    assert!(form_of(&ask, &lay(&ask, &open), "Choice").is_some());
-    let long = find("ask");
-    assert!(form_of(&long, &lay(&long, &pane("full")), "Choice").is_some());
     for (size, has) in [
         ("full", true),
-        ("half", false),
-        ("third", false),
+        ("half", true),
+        ("third", true),
+        ("quarter", false),
         ("strip", false),
     ] {
         let l = lay(&ask, &pane(size));
@@ -243,25 +240,22 @@ fn the_drop_table_decides_the_forms() {
             "choice at {size}"
         );
         assert_eq!(l.hits.len(), if has { 2 } else { 0 }, "hits at {size}");
+        // The OS adds the question badge to an ask whose headline asks a question.
+        assert_eq!(l.badge, Some(Badge::Question), "badge at {size}");
     }
-    // At the strip the question becomes its short form.
-    let strip = lay(&ask, &pane("strip"));
-    assert!(strip
-        .draws
-        .iter()
-        .any(|d| matches!(&d.draw, Draw::Text(t) if t.text == "asks")));
+    let long = find("ask");
+    assert!(form_of(&long, &lay(&long, &pane("full")), "Choice").is_some());
 
+    // A done agent at full screen is an outcome (the big icon with its check); in a row its
+    // badge says it.
     let done = find("done");
-    assert_eq!(
-        form_of(&done, &lay(&done, &pane("full")), "Result"),
-        Some(Form::Disc)
-    );
-    assert_eq!(
-        form_of(&done, &lay(&done, &pane("third")), "Result"),
-        Some(Form::Mark)
-    );
+    let full = lay(&done, &pane("full"));
+    assert_eq!(full.arrangement, Arrangement::Outcome);
+    assert_eq!(full.badge, Some(Badge::Check));
+    let third = lay(&done, &pane("third"));
+    assert_eq!(third.arrangement, Arrangement::Row);
+    assert!(third.draws.iter().any(|d| d.key.part == Part::Badge));
 
-    let timer = find("timer");
     for (size, form) in [
         ("full", Form::Bar),
         ("half", Form::Bar),
@@ -330,10 +324,10 @@ fn an_answered_choice_shows_the_answer_and_takes_no_touches() {
             _ => None,
         })
         .collect();
-    // The chosen one filled in the accent, the other dimmed.
+    // The chosen one filled in the accent, the other in the opaque `off` colour.
     assert_eq!(
         buttons,
-        [(Some(c.accent.0), c.accent.0), (None, c.dim.0)],
+        [(Some(c.accent.0), c.accent.0), (None, c.off.0)],
         "{buttons:?}"
     );
     let check: Vec<_> = l
@@ -350,20 +344,36 @@ fn an_answered_choice_shows_the_answer_and_takes_no_touches() {
     };
     assert_eq!(*glyph, GlyphId::MarkCheck);
     assert_eq!(colors[0], c.background);
-    // The label follows the check, and the two are centred in the button together.
+    // The label follows the check, and the two are centred in the button together; when both
+    // do not fit, the check is alone ("Later" at full: 18 + 5 + its width is over the 65 inside).
     let text = |i: u8| {
-        l.draws
-            .iter()
-            .find_map(|d| match (&d.key.part, &d.draw) {
-                (Part::ButtonText(j), Draw::Text(t)) if *j == i => Some(t.clone()),
-                _ => None,
-            })
-            .unwrap()
+        l.draws.iter().find_map(|d| match (&d.key.part, &d.draw) {
+            (Part::ButtonText(j), Draw::Text(t)) if *j == i => Some(t.clone()),
+            _ => None,
+        })
     };
-    let later = text(0);
-    assert!(later.x > *x);
-    assert_eq!(later.color, c.background);
-    assert_eq!(text(1).color, c.dim);
+    match text(0) {
+        Some(later) => {
+            assert!(later.x > *x);
+            assert_eq!(later.color, c.background);
+        }
+        None => {
+            let Some(b) = l.draws.iter().find(|d| d.key.part == Part::Button(0)) else {
+                panic!("no button")
+            };
+            let Draw::Rect { x: bx, w: bw, .. } = b.draw else {
+                panic!()
+            };
+            let Draw::Glyph { w: gw, .. } = check[0].draw else {
+                panic!()
+            };
+            assert!(
+                (x + gw / 2.0 - (bx + bw / 2.0)).abs() < 0.01,
+                "centred alone"
+            );
+        }
+    }
+    assert_eq!(text(1).unwrap().color, c.off);
     // Another element's answer, or none, leaves the choice open.
     let other = Pane {
         answer: Some(Answer {

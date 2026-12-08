@@ -480,18 +480,6 @@
         }
       ]
     },
-    "discCheck": {
-      "viewBox": [0, 0, 48, 48],
-      "parts": [
-        {
-          "path": "M14 25l7 7 13-15",
-          "stroke": "mark",
-          "width": 5,
-          "cap": "round",
-          "join": "round"
-        }
-      ]
-    },
     "discCross": {
       "viewBox": [0, 0, 48, 48],
       "parts": [
@@ -499,17 +487,6 @@
           "path": "M16 16l16 16M32 16l-16 16",
           "stroke": "mark",
           "width": 5,
-          "cap": "round"
-        }
-      ]
-    },
-    "markCross": {
-      "viewBox": [0, 0, 24, 24],
-      "parts": [
-        {
-          "path": "M5 5l14 14M19 5l-14 14",
-          "stroke": "mark",
-          "width": 3.4,
           "cap": "round"
         }
       ]

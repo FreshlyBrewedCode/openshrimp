@@ -75,7 +75,6 @@ fn compare_frame(f: &Frame, want: &Value, at: &str, errors: &mut Vec<String>) {
 }
 
 #[test]
-#[ignore = "headline: the core follows in #68"]
 fn scenes_and_layouts_match_the_lab() {
     let mut errors = Vec::new();
     let mut known: Vec<(usize, usize)> = KNOWN.iter().map(|_| (0, 0)).collect();

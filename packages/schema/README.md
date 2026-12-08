@@ -14,8 +14,7 @@ Plain JSON, no comments, no TypeScript-only constructs:
 - [`glyphs.json`](glyphs.json): the shapes lifted from the boards (the kind icons `kind*`, the
   five badges `badge*`, the shrimp and its eyes, the answered check, handoff glyph, phone mark)
   as arcs, circles, rects and SVG paths (moves, lines and curves: no arcs, the Rust baker draws
-  none), each painted with a colour role the renderer maps to the surface. `disc*` and
-  `markCross` are version 1's result marks, kept until the Rust core follows (#68).
+  none), each painted with a colour role the renderer maps to the surface.
 - [`scenarios/*.json`](scenarios/): widgets plus a timeline both renderers play.
 - [`generated/`](generated/): JSON Schemas for widgets, app manifests (`app.schema.json`), scenarios, tokens and glyphs, and the LLM prompt
   (`prompt.md`). Generated from the Zod schemas by `bun run generate`; a test fails when they are

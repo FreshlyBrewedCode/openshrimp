@@ -2,11 +2,13 @@
 clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
-    fill 0,0 480x480 r92 #000000
-    glyph disc 60,78 104x104 #F4EFE8
-    glyph discCheck 60,78 104x104 #000000
-    text 60,202 lh152 w305+7/16 144@700 #F4EFE8 "Sent"
-    text 60,362 lh40 w327+5/16 32@500 #8A8580 "Message to the team"
+    fill 0,0 480x480 r92 #F4EFE8
+    glyph kindMail 60,60 112x112 #000000/#F4EFE8
+    glyph badgeCheck 133+12/16,129+12/16 62+8/16x62+8/16 #F4EFE8/#000000/#F4EFE8
+    text 60,194 lh38 w59+5/16 30@600 #000000 "Mail"
+    text 363+9/16,194 lh38 w56+7/16 28@500 #5A5652 "now"
+    text 60,236 lh92 w358+11/16 88@700 #000000 "Message"
+    text 60,328 lh92 w179+7/16 88@700 #000000 "sent"
   unclip
 unclip
 == scene 1 at 4000 ms
@@ -18,10 +20,12 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    glyph disc 60,91 104x104 #FF6A3D
-    glyph discCross 60,91 104x104 #000000
-    text 60,215 lh126 w320+8/16 120@700 #F4EFE8 "Failed"
-    text 60,349 lh40 w313+15/16 32@500 #8A8580 "Build · 3 tests failing"
+    glyph kindAgentLarge 60,60 112x112 #8A8580/#000000
+    glyph badgeCross 133+12/16,129+12/16 62+8/16x62+8/16 #000000/#FF6A3D/#000000
+    text 60,194 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 363+9/16,194 lh38 w56+7/16 28@500 #8A8580 "now"
+    text 60,236 lh92 w278+3/16 88@700 #F4EFE8 "3 tests"
+    text 60,328 lh92 w124+13/16 88@700 #F4EFE8 "fail"
   unclip
 unclip
 == scene 3 at 8000 ms
@@ -33,16 +37,18 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #FF6A3D
-    glyph disc 60,62 60x60 #000000
-    glyph discCross 60,62 60x60 #FF6A3D
-    text 140,77 lh30 w98+4/16 24@700 #000000 "DEPLOY"
-    text 60,142 lh76 w276 72@700 #000000 "Failed at"
-    text 60,218 lh76 w251+3/16 72@700 #000000 "migrate"
-    stroke 60,326 170x92 r46 w4 #000000
-    text 106+1/16,352 lh40 w77+14/16 34@600 #000000 "Drop"
-    fill 250,326 170x92 r46 #000000
-    stroke 250,326 170x92 r46 w4 #000000
-    text 289+13/16,352 lh40 w90+6/16 34@600 #FF6A3D "Retry"
+    glyph kindApp 60,63 44x44 #000000
+    glyph badgeCross 85,86 30x30 #FF6A3D/#000000/#FF6A3D
+    text 122,66 lh38 w100+7/16 30@600 #000000 "deploy"
+    text 387+4/16,67 lh36 w32+12/16 28@500 #000000 "0s"
+    text 60,123 lh58 w335+9/16 56@700 #000000 "Deploy failed"
+    text 60,181 lh58 w275+2/16 56@700 #000000 "at migrate."
+    text 60,239 lh58 w171+5/16 56@700 #000000 "Retry?"
+    stroke 60,325 170x92 r46 w4 #000000
+    text 106+1/16,351 lh40 w77+14/16 34@600 #000000 "Drop"
+    fill 250,325 170x92 r46 #000000
+    stroke 250,325 170x92 r46 w4 #000000
+    text 289+13/16,351 lh40 w90+6/16 34@600 #FF6A3D "Retry"
   unclip
 unclip
 == scene 5 at 12000 ms
@@ -50,16 +56,18 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #FF6A3D
-    glyph disc 60,62 60x60 #000000
-    glyph discCross 60,62 60x60 #FF6A3D
-    text 140,77 lh30 w98+4/16 24@700 #000000 "DEPLOY"
-    text 60,142 lh76 w276 72@700 #000000 "Failed at"
-    text 60,218 lh76 w251+3/16 72@700 #000000 "migrate"
-    stroke 60,326 170x92 r46 w4 #000000
-    text 106+1/16,352 lh40 w77+14/16 34@600 #000000 "Drop"
-    fill 250,326 170x92 r46 #000000
-    stroke 250,326 170x92 r46 w4 #000000
-    text 289+13/16,352 lh40 w90+6/16 34@600 #FF6A3D "Retry"
+    glyph kindApp 60,63 44x44 #000000
+    glyph badgeCross 85,86 30x30 #FF6A3D/#000000/#FF6A3D
+    text 122,66 lh38 w100+7/16 30@600 #000000 "deploy"
+    text 387+4/16,67 lh36 w32+12/16 28@500 #000000 "0s"
+    text 60,123 lh58 w335+9/16 56@700 #000000 "Deploy failed"
+    text 60,181 lh58 w275+2/16 56@700 #000000 "at migrate."
+    text 60,239 lh58 w171+5/16 56@700 #000000 "Retry?"
+    stroke 60,325 170x92 r46 w4 #000000
+    text 106+1/16,351 lh40 w77+14/16 34@600 #000000 "Drop"
+    fill 250,325 170x92 r46 #000000
+    stroke 250,325 170x92 r46 w4 #000000
+    text 289+13/16,351 lh40 w90+6/16 34@600 #FF6A3D "Retry"
   unclip
 unclip
 == scene 6 at 12000 ms
@@ -67,16 +75,18 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #FF6A3D
-    glyph disc 60,62 60x60 #000000
-    glyph discCross 60,62 60x60 #FF6A3D
-    text 140,77 lh30 w98+4/16 24@700 #000000 "DEPLOY"
-    text 60,142 lh76 w276 72@700 #000000 "Failed at"
-    text 60,218 lh76 w251+3/16 72@700 #000000 "migrate"
-    stroke 60,326 170x92 r46 w4 #000000
-    text 106+1/16,352 lh40 w77+14/16 34@600 #000000 "Drop"
-    fill 250,326 170x92 r46 #000000
-    stroke 250,326 170x92 r46 w4 #000000
-    text 289+13/16,352 lh40 w90+6/16 34@600 #FF6A3D "Retry"
+    glyph kindApp 60,63 44x44 #000000
+    glyph badgeCross 85,86 30x30 #FF6A3D/#000000/#FF6A3D
+    text 122,66 lh38 w100+7/16 30@600 #000000 "deploy"
+    text 387+4/16,67 lh36 w32+12/16 28@500 #000000 "0s"
+    text 60,123 lh58 w335+9/16 56@700 #000000 "Deploy failed"
+    text 60,181 lh58 w275+2/16 56@700 #000000 "at migrate."
+    text 60,239 lh58 w171+5/16 56@700 #000000 "Retry?"
+    stroke 60,325 170x92 r46 w4 #000000
+    text 106+1/16,351 lh40 w77+14/16 34@600 #000000 "Drop"
+    fill 250,325 170x92 r46 #000000
+    stroke 250,325 170x92 r46 w4 #000000
+    text 289+13/16,351 lh40 w90+6/16 34@600 #FF6A3D "Retry"
   unclip
 unclip
 == scene 7 at 12000 ms
@@ -85,19 +95,20 @@ clip 0,0 480x480 r92
   fill 0,238 480x4 #000000
   clip 0,0 480x238 r92/92/0/0
     fill 0,0 480x238 r92/92/0/0 #FF6A3D
-    text 60,52 lh46 w332 44@700 #000000 "Failed at migrate"
-    stroke 60,118 170x92 r46 w4 #000000
-    text 106+1/16,144 lh40 w77+14/16 34@600 #000000 "Drop"
-    fill 250,118 170x92 r46 #000000
-    stroke 250,118 170x92 r46 w4 #000000
-    text 289+13/16,144 lh40 w90+6/16 34@600 #FF6A3D "Retry"
+    glyph kindApp 60,62 44x44 #000000
+    glyph badgeCross 85,85 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,48 lh36 w254+2/16 34@700 #000000 "Deploy failed at"
+    text 128,84 lh36 w248+5/16 34@700 #000000 "migrate. Retry?"
+    stroke 60,134 170x80 r40 w4 #000000
+    text 106+1/16,154 lh40 w77+14/16 34@600 #000000 "Drop"
+    fill 250,134 170x80 r40 #000000
+    stroke 250,134 170x80 r40 w4 #000000
+    text 289+13/16,154 lh40 w90+6/16 34@600 #FF6A3D "Retry"
   unclip
   clip 0,242 480x238 r0/0/92/92
     fill 0,242 480x238 r0/0/92/92 #000000
-    glyph disc 60,292 68x68 #F4EFE8
-    glyph discCheck 60,292 68x68 #000000
-    text 148,292 lh68 w224+10/16 64@700 #F4EFE8 "Merged"
-    text 60,368 lh38 w194+13/16 30@500 #8A8580 "#482 fix auth"
+    glyph kindAgent 60,288 44x44 #F4EFE8/#000000
+    text 60,342 lh68 w224+10/16 64@700 #F4EFE8 "Merged"
   unclip
 unclip
 == scene 8 at 13000 ms
@@ -105,10 +116,9 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    glyph disc 60,108 104x104 #F4EFE8
-    glyph discCheck 60,108 104x104 #000000
-    text 60,232 lh92 w308+14/16 88@700 #F4EFE8 "Merged"
-    text 60,332 lh40 w207+13/16 32@500 #8A8580 "#482 fix auth"
+    glyph kindAgent 60,135 44x44 #F4EFE8/#000000
+    text 60,199 lh92 w308+14/16 88@700 #F4EFE8 "Merged"
+    text 60,305 lh40 w207+13/16 32@500 #8A8580 "#482 fix auth"
   unclip
 unclip
 == scene 9 at 16000 ms
@@ -120,10 +130,12 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #F4EFE8
-    glyph disc 60,78 104x104 #000000
-    glyph discCheck 60,78 104x104 #F4EFE8
-    text 60,202 lh152 w338+9/16 144@700 #000000 "Done"
-    text 60,362 lh40 w320+14/16 32@500 #5A5652 "api · 12 files changed"
+    glyph kindBattery 60,60 112x112 #000000/#F4EFE8
+    glyph badgeWarning 133+12/16,129+12/16 62+8/16x62+8/16 #F4EFE8/#000000/#F4EFE8
+    text 60,194 lh38 w139+8/16 30@600 #000000 "ShrimpOS"
+    text 363+9/16,194 lh38 w56+7/16 28@500 #5A5652 "now"
+    text 60,236 lh92 w294+11/16 88@700 #000000 "Battery"
+    text 60,328 lh92 w253+1/16 88@700 #000000 "at 12%"
   unclip
 unclip
 == scene 11 at 20000 ms
@@ -134,15 +146,34 @@ unclip
 clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
-    fill 0,0 480x480 r92 #000000
-    text 60,111 lh40 w92+4/16 32@600 #8A8580 "Setup"
-    text 60,151 lh126 w330+2/16 120@700 #F4EFE8 "All set"
-    fill 60,297 240x12 r6 #2A2826
-    fill 60,297 240x12 r6 #F4EFE8
-    text 60,329 lh40 w257+5/16 32@500 #8A8580 "Ask me anything"
+    fill 0,0 480x480 r92 #F4EFE8
+    glyph kindDevice 60,60 112x112 #000000/#F4EFE8
+    glyph badgeInfo 133+12/16,129+12/16 62+8/16x62+8/16 #F4EFE8/#000000
+    text 60,194 lh38 w139+8/16 30@600 #000000 "ShrimpOS"
+    text 363+9/16,194 lh38 w56+7/16 28@500 #5A5652 "now"
+    text 60,236 lh92 w292+10/16 88@700 #000000 "Update"
+    text 60,328 lh92 w231+3/16 88@700 #000000 "ready"
   unclip
 unclip
 == scene 13 at 24000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+unclip
+== scene 14 at 24000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #F4EFE8
+    glyph kindDevice 60,116 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,139 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,119 lh38 w86+8/16 30@600 #000000 "Setup"
+    text 60,180 lh92 w242+1/16 88@700 #000000 "All set"
+    fill 60,292 360x12 r6 #DDD7CF
+    fill 60,292 360x12 r6 #000000
+    text 60,324 lh40 w257+5/16 32@500 #5A5652 "Ask me anything"
+  unclip
+unclip
+== scene 15 at 28000 ms
 clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
 unclip

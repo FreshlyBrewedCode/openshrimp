@@ -45,7 +45,15 @@
     "R5bGrid.dc.html": {"h": 1946, "title": "The multi-entity grid", "w": 1016, "x": 2400, "y": 8700, "page": "r5"},
     "R5bGridHalf.dc.html": {"h": 2004, "title": "The grid in a half pane", "w": 720, "x": 3496, "y": 8700, "page": "r5"},
     "R5bIcons.dc.html": {"h": 2115, "title": "Icons and badges", "w": 1016, "x": 4296, "y": 8700, "page": "r5"},
-    "R5bMoments.dc.html": {"h": 2052, "title": "Asking, answering, speaking", "w": 720, "x": 5392, "y": 8700, "page": "r5"}
+    "R5bMoments.dc.html": {"h": 2052, "title": "Asking, answering, speaking", "w": 720, "x": 5392, "y": 8700, "page": "r5"},
+    "R5cGrid0Compare.dc.html": {"h": 2164, "title": "The grid: three directions", "w": 920, "x": 0, "y": 11400, "page": "r5"},
+    "R5cGrid1Badges.dc.html": {"h": 3366, "title": "G1 Badge grid", "w": 720, "x": 1000, "y": 11400, "page": "r5"},
+    "R5cGrid2Hero.dc.html": {"h": 3328, "title": "G2 Hero and roster", "w": 720, "x": 1800, "y": 11400, "page": "r5"},
+    "R5cGrid3Marks.dc.html": {"h": 3350, "title": "G3 State marks", "w": 720, "x": 2600, "y": 11400, "page": "r5"},
+    "R5cOver0Compare.dc.html": {"h": 1802, "title": "The overlay: three directions", "w": 920, "x": 3400, "y": 11400, "page": "r5"},
+    "R5cOver1Described.dc.html": {"h": 3092, "title": "O1 As described", "w": 720, "x": 4400, "y": 11400, "page": "r5"},
+    "R5cOver2Sheet.dc.html": {"h": 2946, "title": "O2 The sheet", "w": 720, "x": 5200, "y": 11400, "page": "r5"},
+    "R5cOver3Stage.dc.html": {"h": 3016, "title": "O3 The stage", "w": 720, "x": 6000, "y": 11400, "page": "r5"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
@@ -56,7 +64,8 @@
     "title3": {"kind": "title1", "maxW": 4204, "text": "Round 3: stacks by the system, widgets that collapse", "x": 0, "y": -300, "page": "r3"},
     "title4": {"kind": "title1", "maxW": 3856, "text": "Round 4: good endings, bad endings and the phone", "x": 0, "y": -300, "page": "r4"},
     "title5": {"kind": "title1", "maxW": 3920, "text": "Round 5: what deserves the space (four directions and today)", "x": 0, "y": -300, "page": "r5"},
-    "title5b": {"kind": "title1", "maxW": 3920, "text": "Round 5, refined: Headline with a kind icon, a state badge and the grid", "x": 0, "y": 5980, "page": "r5"}
+    "title5b": {"kind": "title1", "maxW": 3920, "text": "Round 5, refined: Headline with a kind icon, a state badge and the grid", "x": 0, "y": 5980, "page": "r5"},
+    "title5c": {"kind": "title1", "maxW": 3920, "text": "Round 5, grid and overlay: three directions each", "x": 0, "y": 11180, "page": "r5"}
   },
   "order": [
     "Main.dc.html",
@@ -102,7 +111,15 @@
     "R5bGrid.dc.html",
     "R5bGridHalf.dc.html",
     "R5bIcons.dc.html",
-    "R5bMoments.dc.html"
+    "R5bMoments.dc.html",
+    "R5cGrid0Compare.dc.html",
+    "R5cGrid1Badges.dc.html",
+    "R5cGrid2Hero.dc.html",
+    "R5cGrid3Marks.dc.html",
+    "R5cOver0Compare.dc.html",
+    "R5cOver1Described.dc.html",
+    "R5cOver2Sheet.dc.html",
+    "R5cOver3Stage.dc.html"
   ],
   "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}],
   "title": "OpenShrimp UI Atlases"

@@ -11,6 +11,7 @@
 | [0007](0007-apps-on-the-hub.md)                  | Apps on the hub: a manifest of widget templates and sandboxed functions, run without a model | accepted                          |
 | [0008](0008-integrations-plugins-and-secrets.md) | The hub as MCP client and gateway, plugins with trust tiers, secrets encrypted at rest       | accepted                          |
 | [0009](0009-device-identity-and-pairing.md)      | A key pair per device; pairing by hand first, then QR plus short code                        | accepted                          |
+| [0010](0010-device-pairing-flow-and-link-encryption.md) | Pairing by a compared code over a Noise handshake; the device link encrypted with Noise | proposed |
 | [0011](0011-widget-order-per-owner.md)           | Widget order per owner; the agents ordered by attention by default                           | accepted                          |
 | [0012](0012-the-brain-over-acp.md)               | The brain you bring, over ACP; a provider abstraction with two roles                         | accepted (login default proposed) |
 | [0013](0013-the-secret-store.md)                 | The secret store: one interface, the strongest backend per platform                          | accepted                          |

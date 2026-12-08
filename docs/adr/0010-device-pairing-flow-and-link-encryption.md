@@ -1,7 +1,9 @@
 # 0010: Device pairing flow and link encryption
 
 - Status: proposed (2026-12-08), for the user to decide; builds on
-  [ADR 0009](0009-device-identity-and-pairing.md) (step 1 is built)
+  [ADR 0009](0009-device-identity-and-pairing.md) (step 1 is built). Measured on the board in
+  spike [#83](https://github.com/FreshlyBrewedCode/openshrimp/issues/83) (2026-12-08): the
+  numbers below are the spike's, not estimates
 
 ## Questions for the user
 
@@ -9,8 +11,10 @@ Each with the recommendation in one line. Everything below assumes the recommend
 
 1. **Link encryption: Noise or TLS?** Noise (`NK` to connect, `NX` to pair) through the `snow`
    crate, built once in Rust for the board, the hub and the browser. It is the only option the
-   browser simulator and Bluetooth can use as well, and it needs a few KB of heap where TLS needs
-   22 to 42 KB.
+   browser simulator and Bluetooth can use as well. Measured on the C6 (#83): a connect takes
+   70 ms against TLS's 274 ms, 4 KB of peak heap against 36 KB, and 64 B per session against
+   26 KB. Its one cost is flash: **+172 KB**, where TLS adds 3 KB because the WebSocket client
+   already links it.
 2. **How long is the code?** Six digits shown as `481 516` instead of the boards' four (`4815`):
    one chance in a million for an attacker in the middle rather than one in ten thousand, as in
    Bluetooth's numeric comparison. The Pair 2 board needs a smaller size for the code.
@@ -141,9 +145,19 @@ payload keeps its layout, and step 1's identity, fingerprint and `devices.json` 
 Binding the signature to `h` also closes the relay that step 1 could not stop: a signature made
 inside a connection to the wrong peer is worthless at the right hub.
 
-**Cipher suite: ChaChaPoly and SHA-256.** ChaCha20 is fast in software on a 32-bit core (about
-2.3 MB/s on the C6, [Oryx C6 benchmark](https://oryx-embedded.com/benchmark/espressif/crypto-esp32-c6.html)).
-SHA-256 is already used for fingerprints and is available everywhere. It is the suite ESPHome's
+**Cipher suite: ChaChaPoly and SHA-256.** ChaChaPoly in software encrypts a 4 KB scene in
+1.62 ms on the C6 (about 2.5 MB/s with Poly1305), 3 % of the 55 ms frame budget, and 200 B in
+0.11 ms (#83). SHA-256 is already in the image (fingerprints, Ed25519). The C6's hardware does not
+change the choice:
+
+- its **AES engine is slower** than ChaCha in software at our sizes: AES-256-GCM takes 1.89 ms
+  for 4 KB (ChaChaPoly 1.62) and 0.162 ms for 200 B (0.111);
+- its **SHA engine** hashes 4 KB in 0.137 ms against 1.92 ms in Rust, but a handshake hashes
+  little, so it would save a few of 66 ms;
+- its **ECC engine** does P-256 only, not X25519 (it is what keeps TLS at 274 ms).
+
+BLAKE2s makes a handshake 2.7 ms faster (63.8 against 66.5 ms, NK), 4 %: not worth a second hash
+in the image. It is the suite ESPHome's
 native API uses on ESP32s
 ([`Noise_NNpsk0_25519_ChaChaPoly_SHA256`](https://developers.esphome.io/architecture/api/protocol_details/)),
 which shows the approach works on the same chips and that independent implementations of this
@@ -155,9 +169,46 @@ the commit-reveal and the code. It is built natively for the firmware and to Web
 hub (Bun) and the lab (browser). The repo already builds `shrimp-core` for `wasm32-unknown-unknown`
 and has `wasm-bindgen` in the dev shell. `snow`'s default resolver uses pure-Rust primitives
 (`curve25519-dalek` is already in the firmware through `ed25519-dalek`; `chacha20poly1305`,
-`sha2`). On WebAssembly it needs `getrandom` with its JavaScript backend
+`sha2`). On WebAssembly it needs `getrandom` 0.4 with its `wasm_js` feature
 ([`snow` README](https://raw.githubusercontent.com/mcginty/snow/main/README.md),
 [`getrandom`](https://github.com/rust-random/getrandom)).
+
+**Dependencies.** `snow` is pinned exactly (`=0.10.3`, the version the spike measured).
+It brings `curve25519-dalek` 5.1 and `sha2` 0.11, while `shrimp-core`'s `ed25519-dalek` 2.2 uses
+`curve25519-dalek` 4.1 and `sha2` 0.10: the image carries **two copies of each**, and they are part
+of the measured +172 KB. Task 1 aligns them where it can: an `ed25519-dalek` on dalek 5 once one
+is released, or a `snow` resolver over the crates `shrimp-core` already has. Until then the
+duplicates are accepted.
+
+**What the spike measured** (#83; ESP32-C6 at 160 MHz, release build with fat LTO, the link up,
+the screen off; medians, min to max in the issue):
+
+| On the board                  | Noise (`snow`, NK / NX, 25519 + ChaChaPoly + SHA-256)                      | TLS (esp-tls, mbedTLS 3.6, ESP-IDF 5.5.2 defaults, pinned P-256 cert)   |
+| ----------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Connect over the LAN          | NK **70.5 ms**, NX 71.0 ms (the device's own work 68 ms)                   | **274 ms** (TLS 1.2, ECDHE-ECDSA-AES256-GCM-SHA384)                     |
+| Peak heap in the handshake    | **4.0 KB** system-wide (lwIP's socket buffers included; Rust's own 0.7 KB) | **35.9 KB**                                                             |
+| Heap per session              | **64 B** of transport state (0.2 KB with buffers kept)                     | **26.3 KB** (16 KB in + 4 KB out record buffers, context, cert)         |
+| Flash added (4.66 MB image)   | **+171,936 B** (NX + NK, SHA-256, the network code)                        | **+2,992 B** (`esp_websocket_client` links esp-tls and mbedTLS already) |
+| A 4 KB scene, encrypt         | 1.62 ms                                                                    | 3.27 ms (write)                                                         |
+| Echo over Wi-Fi, 200 B / 4 KB | 2.6 / 8.8 ms                                                               | 2.6 / 9.6 ms                                                            |
+| Stack                         | 7.3 KB (10.5 KB with the benchmark)                                        | inside esp-tls, not measured                                            |
+
+X25519 costs 20.5 ms for a key pair and 20.0 ms for a DH; the device does three per handshake,
+about 60 of its 66 ms. The Ed25519 signature over `h` (28 ms, #34) comes on top, so **a reconnect
+costs about 100 ms of device CPU**. The board had 97 to 137 KB of free heap during the runs.
+
+**Flash is the one axis where TLS wins.** Noise adds about 172 KB, bringing the image to 4.83 MB,
+57.6 % of the 8 MB app partition; TLS is nearly free because the WebSocket client already pulls
+it in, even for `ws://`. With 3.5 MB left that is affordable, and it would shrink by the
+duplicates above.
+
+**WebAssembly and interop.** The same crate as WebAssembly is 185 KB with `wasm-opt -Oz` (73 KB
+gzipped) and instantiates in 2.2 ms in Bun and 2.5 ms in Chromium. A handshake takes about 0.44
+ms a side in Bun and 0.3 ms in Chromium. Board ↔ Bun over the LAN: 3 of 3 pairings with matching
+codes, 20 of 20 NK connects. Board ↔ Python `noiseprotocol` 0.3.1 (an independent implementation)
+as the hub: the NX pairing with the code and an NK connect both worked. So firmware or hubs
+written elsewhere can speak this (principle 7), and the test vectors have a second implementation
+to be checked against.
 
 #### Alternatives considered
 
@@ -175,11 +226,12 @@ check, since the device reaches the hub by an mDNS address. Bun serves TLS with 
 - **Bluetooth needs another scheme.** TLS wants a byte stream and has no natural mapping onto GATT
   writes; we would end up with two security schemes. Noise messages are self-contained and map
   onto one GATT write each (with fragmentation, as any 1 KB message needs).
-- **Heap.** ESP-IDF's own table for a TLS client with server validation: about **42 KB** by
-  default, about **22 KB** with dynamic buffers
-  ([ESP-IDF mbedTLS, reducing heap usage, C6](https://docs.espressif.com/projects/esp-idf/en/v5.2/esp32c6/api-reference/protocols/mbedtls.html)).
-  That is 15 to 35 % of the free heap the board has while it draws. Noise keeps a handful of
-  32-byte keys and two cipher states.
+- **Heap.** Measured with ESP-IDF's defaults (#83): **36 KB** at the handshake's peak and
+  **26 KB** for as long as the session lives, 20 to 35 % of the free heap the board has while it
+  draws. Noise: 4 KB at the peak and 64 B per session. ESP-IDF documents dynamic buffers and a
+  smaller `SSL_IN_CONTENT_LEN` to cut TLS's heap (about 22 KB in its own table,
+  [ESP-IDF mbedTLS, reducing heap usage, C6](https://docs.espressif.com/projects/esp-idf/en/v5.2/esp32c6/api-reference/protocols/mbedtls.html));
+  that was not measured.
 - **Pairing over TLS is awkward.** The device has to accept an unknown certificate once. ESP-TLS
   does that only with the build-wide `CONFIG_ESP_TLS_INSECURE` and
   `CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY`, documented as for testing only
@@ -190,14 +242,13 @@ check, since the device reaches the hub by an mDNS address. Bun serves TLS with 
   A code over the certificate's hash would work without one, but it all adds up.
 - **Two key types and certificates to manage.** mbedTLS 3.6 has no EdDSA in TLS
   ([roadmap](https://mbed-tls.readthedocs.io/en/latest/roadmap/)), so the hub would need an ECDSA
-  P-256 certificate with expiry and renewal. A P-256 handshake on the C6 also costs more: ECDSA
-  P-256 about 73 to 80 ms and P-256 ECDH about 306 ms in software
-  ([Oryx](https://oryx-embedded.com/benchmark/espressif/crypto-esp32-c6.html),
-  [wolfSSL on the C6](https://www.wolfssl.com/?p=41358)), against about 17 ms for X25519 (Oryx,
-  optimised C).
+  P-256 certificate with expiry and renewal. A TLS 1.2 handshake with P-256 on the C6 takes
+  **274 ms** even with mbedTLS's ECC and MPI accelerators on, against 70 ms for Noise NK (#83).
 
-TLS would win only if the device were the only client and Bluetooth never came. It stays the
-fallback if the spike below finds Noise too slow or too large on the C6.
+**Where TLS wins: flash.** It costs about 3 KB, since the WebSocket client links esp-tls and
+mbedTLS already; Noise costs about 172 KB. TLS would win overall only if the device were the
+only client, Bluetooth never came, and flash were short. The spike found none of the thresholds
+that would bring it back (500 ms per handshake, 20 KB of heap).
 
 **WebSocket with signed or encrypted application messages of our own.** This means designing a
 key exchange, a key schedule, nonces, replay protection and ordering: a new channel protocol, which
@@ -275,10 +326,10 @@ device (unpaired)                                       hub (window open)
  │ ── 0x03 0x02 ‖ NX msg 1: e ────────────────────────────▶ │
  │ ◀──────── NX msg 2: e, ee, s, es, payload hub{…} ────── │  hub's static key, encrypted
  │ ── pair {key, sig over h} ─────────────────────────────▶ │  the device's Ed25519 identity
- │ ◀──────────────────────── pair-commit {c = H(h‖Nh)} ─── │  the hub commits first
+ │ ◀──────────────────────── pair-commit {c} ───────────── │  the hub commits first
  │ ── pair-nonce {Nd} ────────────────────────────────────▶ │
  │ ◀──────────────────────────────── pair-reveal {Nh} ──── │  the device checks c
- │      code = H(h ‖ Nd ‖ Nh) mod 10⁶ on both sides; the shrimp and the CLI show it
+ │      code from h, Nd, Nh on both sides (below); the shrimp and the CLI show it
  │ ── pair-answer {yes} ──────────────────────────────────▶ │  "Yes" on the shrimp
  │ ◀──────────────────────────────── pair-answer {yes} ─── │  "y" in the CLI; the CLI writes devices.json
  │ ◀──────────────────────────────────── paired {name} ─── │  the device pins the hub's key, celebrates
@@ -463,9 +514,9 @@ module in 240 units.
 | `hub`         | hub → device | the payload of handshake message 2: `v`, `hubId`, `name`, `pairing` (pair mode: is a window open)           |
 | `hello`       | device → hub | as in version 2, with `key` and `sig` required; `sig` over the v3 payload (below)                           |
 | `pair`        | device → hub | pair mode: `v`, `device`, `profile`, `firmware`, `key`, `sig` (separator `openshrimp/device-pairing`)       |
-| `pair-commit` | hub → device | `c`: SHA-256(`openshrimp/pair-commit` · `h` · `Nh`), 32 bytes                                               |
-| `pair-nonce`  | device → hub | `n`: `Nd`, 32 random bytes                                                                                  |
-| `pair-reveal` | hub → device | `n`: `Nh`, 32 random bytes                                                                                  |
+| `pair-commit` | hub → device | `c`: SHA-256(`commit` · `h` · `Nh`), 32 bytes (below)                                                       |
+| `pair-nonce`  | device → hub | `n`: `Nd`, 16 random bytes                                                                                  |
+| `pair-reveal` | hub → device | `n`: `Nh`, 16 random bytes                                                                                  |
 | `pair-answer` | both         | `yes`: true or false. Each side sends its own once                                                          |
 | `paired`      | hub → device | `name`: the device is in `devices.json`; pin the hub and reconnect                                          |
 | `unpair`      | device → hub | the user forgot this hub on the device                                                                      |
@@ -485,9 +536,25 @@ version change:
 | 46     | 32    | `h`, the handshake hash                                                                          |
 | 78     | 32    | the device's public key                                                                          |
 
-**The code:** the first 4 bytes of SHA-256(`openshrimp/pair-code` · `h` · `Nd` · `Nh`) as an
-unsigned big-endian integer, modulo 1,000,000, six digits with leading zeros, shown `ddd ddd`. The
-bias of 2³² modulo 10⁶ is below one in 4,000 and does not matter here.
+**The commitment and the code,** byte for byte as the spike built and checked them (the board,
+Bun and Python agreed on every pairing):
+
+- `c` = SHA-256(ASCII `commit` · `h` · `Nh`): 6 + 32 + 16 bytes in, 32 out.
+- `code` = the first **8** bytes of SHA-256(ASCII `code` · `h` · `Nd` · `Nh`) (4 + 32 + 16 + 16
+  bytes in) as an unsigned big-endian integer, modulo 1,000,000: six digits with leading zeros,
+  shown `ddd ddd`. The bias of 2⁶⁴ modulo 10⁶ is below 10⁻¹³.
+- The labels are short because `h` already binds everything to this protocol (the prologue); they
+  only keep the two hashes apart.
+- **Test vector** (also in the protocol README and the crate's tests with task 1):
+
+  | Input                          | Bytes (hex)                                                        |
+  | ------------------------------ | ------------------------------------------------------------------ |
+  | `h`                            | `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f` |
+  | `Nd`                           | `a0a1a2a3a4a5a6a7a8a9aaabacadaeaf`                                 |
+  | `Nh`                           | `b0b1b2b3b4b5b6b7b8b9babbbcbdbebf`                                 |
+  | `c`                            | `b8865ca98b8e97fc66e7eda103d3fed4970dbf707658fa3f770b88314f474362` |
+  | first 8 bytes of the code hash | `4514584a6a21c1d2`                                                 |
+  | code                           | `662098`, shown `662 098`                                          |
 
 **The hub's checks on `hello`** stay those of version 2 (signature, then paired, one attempt per
 connection, a delay before a refusal). A `hello` that is not the first transport message, or a
@@ -533,13 +600,19 @@ WebAssembly build, TypeScript).
   hub's name, its key's fingerprint, "encrypted", and "Forget hub".
 - Serial commands `wifi`, `hub`, `hub-key` (by hand), `setup-status`. Build-time Wi-Fi and hub URL
   removed.
-- **Heap and flash,** to measure (spike): `snow`'s state is a few hundred bytes, and messages are
-  encrypted in their existing buffers (+16 bytes each). The `mdns` component's heap is unknown.
-  Flash grows by `snow`, `chacha20poly1305` and `x25519` (sharing `curve25519-dalek` and `sha2`
-  with the signature code) plus `mdns`, an estimated 50 to 150 KB in a partition with more than
-  3 MB free. Time: one fixed-base and two variable-base X25519 operations per connection, an
-  estimated 50 to 200 ms with `curve25519-dalek` on this core (17 ms each in optimised C, Oryx).
-  That matters at reconnects, not while drawing.
+- **Heap, flash and time, measured (#83):** 4 KB of peak heap in a handshake, 64 B per session,
+  messages encrypted in their existing buffers (+16 bytes each). Flash +172 KB for `snow` and its
+  crates (with the duplicates above), 4.83 MB of the 8 MB partition. About 100 ms of CPU per
+  reconnect (the handshake 66 ms, the signature 28 ms); a 4 KB scene costs 1.6 ms to decrypt.
+  The `mdns` component's heap and flash are not measured yet.
+- **Which task runs the handshake:** not the main task, and not the WebSocket client's event
+  task. The handshake and the signature over `h` need about **7 to 10 KB of stack** (7.3 KB
+  measured on the network path, 10.5 KB with the benchmark). The main task has 16 KB and the
+  drawing already uses part of it; the WebSocket client's event task has 4 KB by default. So a
+  short-lived **link thread** with a 12 KB stack (taken from the heap only for the ~100 ms a
+  handshake lasts, as the spike ran it) does the handshake and hands the transport state to the
+  main loop over the existing event channel. Encrypting and decrypting then run on the main task
+  at 1.6 ms per 4 KB, on small buffers. The main loop never stalls for a reconnect.
 
 #### Lab
 
@@ -556,12 +629,10 @@ consequences pointing here, and this ADR accepted with the measured numbers.
 
 #### Order: one PR each
 
-0. **Spike: Noise on the C6** (½ to 1 day, `spike/<n>-noise-c6`, never merged). It removes the
-   risk the whole recommendation rests on. `snow` NK as initiator on the board against a host
-   responder. Measure: X25519 and full handshake in ms, minimum free heap during a handshake while
-   a move is drawing, flash added (`snow` plus `mdns`), the `mdns` browse on the real network, and
-   `snow` built for `wasm32` running a handshake in Bun and in Chrome. Verdict on the issue. Over
-   500 ms per handshake or 20 KB of heap brings TLS back to the table.
+0. **Spike: Noise on the C6:** done, [#83](https://github.com/FreshlyBrewedCode/openshrimp/issues/83)
+   (code at `spike/83-noise-on-c6`). Verdict: Noise, with the numbers in section 1. Neither
+   threshold (500 ms per handshake, 20 KB of heap) was near. Left for the tasks: the `mdns` browse
+   and its cost, and a handshake while a move is drawing.
 1. **`shrimp-link` and the version 3 spec:** the crate (framing, NK/NX, payloads, commit-reveal,
    code), host tests, test vectors, WebAssembly build, the protocol README's draft sections. No
    device.
@@ -582,8 +653,9 @@ consequences pointing here, and this ADR accepted with the measured numbers.
 
 #### On the real board
 
-- Handshake time and heap (task 0, again in 3 and 6 with the real firmware): minimum free heap
-  with the link up while moves run, no drop in frame rate.
+- Handshake time and heap again in tasks 3 and 6 with the real firmware (#83 measured them with
+  the screen off): minimum free heap with the link up while moves run, no drop in frame rate, and
+  the link thread's stack high-water mark.
 - An hour's soak as in the firmware guide, with `wifi-drop` and a hub restart: reconnects with NK
   within the backoff, no leak.
 - mDNS on the real network: discovery, a hub that changes address (DHCP), two hubs advertising, a
@@ -629,8 +701,10 @@ consequences pointing here, and this ADR accepted with the measured numbers.
 
 - Protocol version 3 replaces the clear-text link. Every peer (the board, the hub, the simulator)
   is updated in the same stack, and version 2 is refused with a message that says so.
-- The project takes on `snow` as a security dependency and a WebAssembly build of a Rust crate in
-  the hub. The hub's start-up loads it once.
+- The project takes on `snow` (pinned `=0.10.3`) as a security dependency and a WebAssembly
+  build of a Rust crate in the hub (185 KB, 2 ms to instantiate). The hub's start-up loads it once.
+- The firmware image grows by about 172 KB, where TLS would have cost about 3 KB: the price of one
+  scheme for the board, the browser and Bluetooth.
 - The hub holds its first secret of its own (the link key), and its config dir becomes worth
   backing up.
 - Setting up a shrimp needs a computer with a USB port until the phone app exists.
@@ -639,15 +713,23 @@ consequences pointing here, and this ADR accepted with the measured numbers.
 
 ## What could not be verified here
 
-- No measurement on the C6: handshake time, heap, flash and `mdns` cost are estimates until the
-  spike (task 0).
-- Whether mbedTLS accepts a pinned self-signed leaf certificate as its only trust anchor (it
-  matters only for the TLS fallback).
-- The exact semantics of `cert_common_name` in the ESP WebSocket client (also only for the
-  fallback).
+Measured in #83: everything in section 1's table, the WebAssembly build in Bun and Chromium, and
+interop with an independent implementation. Not measured:
+
+- Noise inside WebSocket frames (the spike used raw TCP with length-prefixed frames), and the
+  "stuck first frame" with the device speaking first.
+- A handshake while a move is drawing (the spike ran with the screen off), and the `mdns`
+  component's heap, flash and browse on the real network.
+- The board ↔ browser over a network (the browser was measured in-process only), and Bluetooth.
+- TLS 1.3 (not on in our sdkconfig), mbedTLS's dynamic buffers or a smaller
+  `SSL_IN_CONTENT_LEN`, TLS on the hub side, and TLS's flash cost if the WebSocket client ever
+  dropped esp-tls: they matter only for the fallback.
+- In the spike the TCP direction was reversed (the peers connected to the board, since the
+  hub's machine admits the board only on the hub's own port). The Noise roles were as designed.
+- Whether mbedTLS accepts a pinned self-signed leaf certificate as its only trust anchor in the
+  WebSocket client, and the exact semantics of its `cert_common_name` (fallback only; the spike
+  pinned through esp-tls directly).
 - Which mDNS responder works for the hub next to Avahi.
-- `snow` on `wasm32-unknown-unknown` in Bun and browsers (expected from its pure-Rust resolver and
-  `getrandom`'s JavaScript backend, not tried).
 - Opening the board's USB serial port from Bun for `device setup` (the repo uses Python for that
   today).
 - Whether React Native's engine runs WebAssembly (only matters for pocket mode).

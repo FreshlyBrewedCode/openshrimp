@@ -525,7 +525,11 @@ fn c6_estimate() {
     use shrimp_render::c6::{self, Run, Weights};
     let w = Weights::C6;
     let runs = [
-        ("firmware now: `draw_moving`, then crisp", Run::BOARD),
+        (
+            "firmware now (`budget=55`): `draw_moving`, then crisp",
+            Run::BOARD,
+        ),
+        ("`budget=50` (`8e03d13`)", Run::BUDGET_50),
         ("`tune floor=off`: straight to crisp", Run::CRISP_ONLY),
         ("`ac0226b` (no memo, straight to crisp)", Run::AC0226B),
         ("morph, no step down", Run::NO_FALLBACK),
@@ -549,7 +553,7 @@ fn c6_estimate() {
     println!("C6 estimate: frames a second, busy ms per frame (compose + render + wire) p50 / max over a move's frames on the firmware's schedule (speed 2, nearest while moving); ~ = from that frame `draw_moving`, * = crisp\n");
     let head: Vec<&str> = runs.iter().map(|r| r.0).collect();
     println!("| Move | {} | Board `ac0226b` |", head.join(" | "));
-    println!("|---|---|---|---|---|---|---|---|");
+    println!("|{}", "---|".repeat(runs.len() + 2));
     let moves = c6::board_moves();
     let steps = |f: &[c6::MoveFrame]| {
         let at = |p: &dyn Fn(&c6::MoveFrame) -> bool, s: &str| {
@@ -573,7 +577,8 @@ fn c6_estimate() {
     }
     for (what, run) in [
         ("`ac0226b`, against the board", Run::AC0226B),
-        ("firmware now", Run::BOARD),
+        ("`budget=50`", Run::BUDGET_50),
+        ("firmware now (`budget=55`)", Run::BOARD),
     ] {
         println!("\nFrame by frame, {what} (t: busy ms; ~ `draw_moving`, * crisp)\n");
         for ((name, a, b), board) in moves.iter().zip(BOARD) {

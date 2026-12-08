@@ -1,0 +1,6 @@
+# Name,   Type, SubType, Offset,  Size
+# 16 MB of flash: the app gets 8 MB (the baked glyphs make it about 4 MB today); the rest is
+# free for an OTA slot or assets later.
+nvs,      data, nvs,     0x9000,  0x6000
+phy_init, data, phy,     0xf000,  0x1000
+factory,  app,  factory, 0x10000, 0x800000

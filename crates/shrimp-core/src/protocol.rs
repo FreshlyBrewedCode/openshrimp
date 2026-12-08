@@ -12,7 +12,7 @@ use crate::tokens::{Status, Step, Surface};
 use crate::widget::{Element, Widget};
 
 /// The protocol version this core speaks (`PROTOCOL_VERSION`).
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 fn by_name<'de, D, T>(d: D, f: fn(&str) -> Option<T>, what: &str) -> Result<T, D::Error>
 where
@@ -121,6 +121,12 @@ struct RawElement {
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 enum Raw {
+    Challenge {
+        v: u32,
+        #[serde(rename = "hubId")]
+        hub_id: String,
+        nonce: String,
+    },
     Welcome {
         v: u32,
         hub: String,
@@ -161,6 +167,13 @@ enum Raw {
 /// A message from the hub.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HubMessage {
+    /// The first message on every connection (version 2): what a signed `hello` signs. The ids
+    /// are unpadded base64url, as on the wire.
+    Challenge {
+        v: u32,
+        hub_id: String,
+        nonce: String,
+    },
     Welcome {
         v: u32,
         hub: String,
@@ -193,6 +206,7 @@ impl HubMessage {
     pub fn parse(json: &str) -> Result<HubMessage, String> {
         let raw: Raw = serde_json::from_str(json).map_err(|e| e.to_string())?;
         Ok(match raw {
+            Raw::Challenge { v, hub_id, nonce } => HubMessage::Challenge { v, hub_id, nonce },
             Raw::Welcome { v, hub, now } => HubMessage::Welcome { v, hub, now },
             Raw::Define {
                 id,
@@ -245,6 +259,12 @@ pub struct Hello<'a> {
     pub audio: bool,
     pub buttons: u8,
     pub firmware: &'a str,
+    /// The device's public key and its signature of the challenge (unpadded base64url); both
+    /// or neither. Unsigned devices get in on the hub's loopback listener only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sig: Option<&'a str>,
 }
 
 impl<'a> Hello<'a> {
@@ -261,6 +281,8 @@ impl<'a> Hello<'a> {
             audio: false,
             buttons: 3,
             firmware,
+            key: None,
+            sig: None,
         }
     }
 
@@ -425,6 +447,17 @@ mod tests {
             }
         );
         assert_eq!(
+            HubMessage::parse(
+                r#"{"t":"challenge","v":2,"hubId":"oKGio6SlpqeoqaqrrK2urw","nonce":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}"#
+            )
+            .unwrap(),
+            HubMessage::Challenge {
+                v: 2,
+                hub_id: "oKGio6SlpqeoqaqrrK2urw".into(),
+                nonce: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".into()
+            }
+        );
+        assert_eq!(
             HubMessage::parse(r#"{"t":"audio","x":1}"#).unwrap(),
             HubMessage::Unknown
         );
@@ -435,10 +468,20 @@ mod tests {
     #[test]
     fn writes_hello_and_events() {
         let h = Hello::new("desk", "0.0.0").to_json();
-        assert!(h.starts_with(r#"{"t":"hello","v":1,"device":"desk","profile":"square-240""#));
+        assert!(h.starts_with(r#"{"t":"hello","v":2,"device":"desk","profile":"square-240""#));
         assert!(
             h.contains(r#""elements":["Label","Value","Detail","Bar","Choice","Shrimp","Result"]"#)
         );
+        assert!(
+            !h.contains("key") && !h.contains("sig"),
+            "unsigned: no key, no sig"
+        );
+        let signed = Hello {
+            key: Some("k"),
+            sig: Some("s"),
+            ..Hello::new("desk", "0.0.0")
+        };
+        assert!(signed.to_json().ends_with(r#""key":"k","sig":"s"}"#));
         let e = Event::Choose {
             widget: "w".into(),
             element: "choice".into(),

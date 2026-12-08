@@ -37,7 +37,7 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 | `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                  |
 | `motion.rs`           | A move between two frames: `interpolate` on an absolute frame schedule, and its numbers                                                  |
 | `keys.rs`             | The device key (Ed25519 seed in NVS) and the hub it is bound to                                                                          |
-| `console.rs`          | Serial commands from the USB port: `forget-hub`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`                                  |
+| `console.rs`          | Serial commands from the USB port: `forget-hub`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then)  |
 | `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                               |
 | `screens.rs`          | The device's own screens, made of the same widgets: boot, "no hub", "not paired", "sign-in failed", "other hub", the "No hub" strip      |
 | `screen.rs`           | Draws a display list in column strips, right to left; skips strips (and rows) whose commands did not change                              |
@@ -144,6 +144,7 @@ they are harmless, and agents and the playtest use them.
 | `status`                | one `NUM\|status\|…` line: link, screen, clock source, events waiting, answers, ticks, heap, idle state and brightness, battery                                                                                                                                                  |
 | `tune key=value …`      | the kept settings (below: `speed`, `ease`, `dim_after`, `off_after`, `bright`, `dim`, `fade`; `tune reset` for the defaults) and the drawing switches for measuring moves (`nearest`, `fill`, `paced` 0/1, `fps`, `slow_fps`, `strip`; not kept). `tune` alone logs them all     |
 | `bench`                 | render what is on screen again (not to the panel), timed by kind of command, plus synthetic fills                                                                                                                                                                                |
+| `preview 480 480 <crc>` | an image for the panel follows as binary chunks: sent by `preview.sh` ([Panel preview](#panel-preview-a-design-on-the-panel)), not by hand. `preview off` ends a preview                                                                                                         |
 
 `flash.sh --send <command> $PORT [seconds]` sends one with `serial.py` (Python stdlib, no reset:
 it opens the port without touching DTR/RTS, unlike `espflash monitor`) and logs the answer,
@@ -193,11 +194,9 @@ for navigating and for answering, and the simulator's three buttons in the same 
 **The order is confirmed** by the first playtest on the board (#58): the log said `boot` for
 the left button and `key` for the right one, and an ask answered with the left button took the
 first option. What looked mirrored was one rule of the hub's OS: with **nothing open in a stack**
-(an even split), its `top` opens the _last_ pane and `bottom` the _first_ (the design README's
-table: "up" enters the stack from below). The board now sends the other name in exactly that
-state (`buttons::to_hub`, logged as `input: button top short to the hub as bottom`), so up opens
-the upper pane and down the lower one, as everywhere else. The simulator still has the OS's rule
-until the OS changes (then `to_hub` goes).
+(an even split), its `top` opened the _last_ pane. #59 bridged that on the board; the OS now
+opens the **first** pane on `top` and the last on `bottom`, so the board sends the names as they
+are in every state (#60: flash it only against a hub with that OS change).
 
 A press held for 500 ms (the lab's `LONG_PRESS_MS`) fires as long while still held; a shorter
 one fires as short on the release. Every edge is logged (`button: key (right) down`). PWR is the
@@ -245,7 +244,9 @@ starts after it and ignores a button that is already held.
 - **Off** is the panel asleep, as spike #9 did it (confirmed on the board then): brightness 0,
   display off (0x28), sleep in (0x10). Nothing is drawn (no moves, no ticks); the link, the
   clock, the outbox and the hub's scene stay up. **Waking** sleeps out (0x11, 130 ms), draws the
-  current scene in full while the display is still off, then display on (0x29) and fades up.
+  current scene in full while the display is still off, then display on (0x29) and fades up;
+  the fade starts once that redraw is on the panel (`Idle::shown`), not at the press, so
+  it is not spent in the dark.
 - **Activity:** a button press (on a dimmed or dark screen the first press **only wakes**: not
   sent, answers nothing); a widget that **newly wants attention** (its status becomes notice or
   needs-you, or a peek rises) wakes the screen from dimmed or off; a widget **new on screen**
@@ -366,6 +367,67 @@ agent changes every 3 to 5 s (working, needs you, done, gone), a button press ev
 (some long), an `ask` every 3 minutes answered with `press middle` then `press bottom`, a
 `wifi-drop 20` every 10 minutes and one hub restart half-way. Afterwards: no `panic`, `Guru`,
 `rst:` or watchdog line in the log, one boot, and the `NUM|steady` lines' `free` flat.
+
+## Panel preview: a design on the panel
+
+A design tool: any PNG or JPEG, full screen on the real AMOLED at true size, sent over the
+USB serial console. For judging a design round's boards (one device screen is 240 design units
+= 480 px) on the panel before the design is built. USB only: nothing goes to or comes from the
+hub, and the protocol with the hub is untouched.
+
+```sh
+# From the repo root's dev shell (stable Rust), with the preview firmware on the board:
+nix develop -c crates/shrimp-firmware/preview.sh $PORT docs/design/rounds/png/DotMatrix.png
+nix develop -c crates/shrimp-firmware/preview.sh $PORT board.png --crop 960,0,480,480
+nix develop -c crates/shrimp-firmware/preview.sh $PORT off     # or press any button
+# Without a board: what the panel would show, as a PNG.
+nix develop -c cargo run --release -p shrimp-render --bin shrimp-preview -- board.png --out /tmp/shown.png
+```
+
+- **The picture:** read (PNG of any colour type, alpha over black; JPEG grey, RGB or CMYK), cut
+  out with `--crop x,y,w,h` (the file's pixels), scaled to fit 480 × 480 (area average when
+  shrinking, linear when growing; a 480 × 480 screen goes through untouched), letterboxed in
+  black, then RGB565 big-endian, rounded as the rasterizer rounds. `--out FILE.png` writes it as
+  the panel will show it. `--log` prints the board's log meanwhile (it can hold addresses: never
+  paste it into the repo). The host side is `shrimp-render`'s `preview` module and the
+  `shrimp-preview` binary (`preview.sh` runs it); the wire format is `shrimp_core::preview`,
+  shared with the board and host-tested in the root gate.
+- **On the board:** the image arrives in the panel's own order, **ten 48-px column strips right
+  to left**, each strip row by row from the top: the bytes go into the two strip buffers the
+  scene is drawn with, and each full strip is one window push. Nothing more is held (no frame
+  buffer). While it shows, the hub's messages are still applied (state stays current) but
+  nothing is drawn, the screen is at **full brightness** (255, not `bright`) and does not dim or
+  go off. **Any button** ends it (the press does nothing else), so do `preview off`, a broken
+  transfer and a widget that **newly wants attention** (an ask must not be missed); then the
+  scene is drawn again in full and the idle count starts over. A second image replaces the
+  first without leaving the preview. A preview sent to a dark screen wakes it at once (the old
+  picture can show for the second the strips take).
+
+**The wire** (`shrimp_core::preview`):
+
+1. Host: `preview 480 480 <crc32>\n` (the CRC-32 of the whole image, 8 hex digits). Board:
+   `PREVIEW|ready`.
+2. Host: chunks of up to 1024 payload bytes, each `"SP"`, the chunk number (u16 LE, from 0), the
+   length (u16 LE), the payload, the CRC-32 of number, length and payload (u32 LE). 450 chunks
+   for an image.
+3. Board: `PREVIEW|ack|<n>` once a chunk's bytes are on their way to the panel. The host keeps at
+   most **4 chunks** unanswered; the board's USB receive buffer (4.6 KB) holds them, so it
+   cannot overrun. After the last chunk (and the whole image's CRC checked): `PREVIEW|done`.
+4. Anything wrong (no `SP`, a wrong number or length, a chunk's CRC, the image's CRC, no byte
+   for **3 s**): `PREVIEW|error|<why>`, the board drops what is still in flight (until the port
+   is quiet for 200 ms) and draws the scene again. `PREVIEW|end|<why>` says a preview ended
+   (`button`, `off`, `attention`, or the error).
+
+After the `preview` line the console reads the port as chunks only, so nothing typed in between
+is taken as a command, and the ESP-IDF log only goes the other way (board to host): it cannot be
+read as image data. The board's replies are plain lines on the console between the log lines;
+the host picks them out by their `PREVIEW|` prefix. The log says `preview: …` and
+`NUM|preview|shown|bytes=460800|ms=…`; `status` has `preview=off|receiving|shown`.
+
+**Expected time:** 460,800 bytes plus 4.5 KB of framing over the USB-Serial-JTAG (full speed,
+in practice a few hundred KB/s with the window): about **1 to 2 s** an image, not measured yet
+(the tool prints the time and KB/s; if it is slow, a larger window and receive buffer are the
+knob).
 
 ## Toolchain (Nix, no global installs)
 

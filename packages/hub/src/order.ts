@@ -18,11 +18,15 @@ export type WidgetOrder = (typeof WIDGET_ORDERS)[number];
 /** The order per owner; an owner not named is `fixed`. */
 export type OrderSettings = Readonly<Record<string, WidgetOrder>>;
 
-/** What the attention order reads of a widget: its OS status and its root's mark. */
+/**
+ * What the attention order reads of a widget: its OS status, its root's mark and, when the root
+ * has one, its `since` (ms; the time its state began, which the agents keep across a restart).
+ */
 export interface Ranked {
   id: string;
   status: Status;
   mark?: string;
+  since?: number;
 }
 
 /**
@@ -45,8 +49,9 @@ export function attentionTier(w: Ranked): number {
 
 /**
  * The attention order of one owner's widgets. Within a tier:
- * - asks: the oldest first (by when it began asking), so a new ask queues below the one the
- *   user is on and the oldest stays at the top;
+ * - asks: the oldest first (by when it began asking: the widget's own `since` when it has one,
+ *   so the order holds across a hub restart; else when the order first saw it in the tier), so
+ *   a new ask queues below the one the user is on and the oldest stays at the top;
  * - news (failed, done): the newest first, so what just finished is the next thing to read;
  * - working and calm: as they are. Only a widget whose tier changed moves; working widgets never
  *   swap among themselves (a calmer screen than "most recently changed first": a working agent
@@ -63,10 +68,13 @@ export class AttentionOrder {
       const tier = attentionTier(w);
       let e = this.entered.get(w.id);
       if (!e || e.tier !== tier) this.entered.set(w.id, (e = { tier, at: now }));
-      const time = tier === 0 ? e.at : tier <= 2 ? -e.at : 0;
-      return { id: w.id, tier, time };
+      // Asks oldest first, news newest first; `since` is in whole seconds, `at` breaks its ties.
+      const sign = tier === 0 ? 1 : tier <= 2 ? -1 : 0;
+      return { id: w.id, tier, since: sign * (w.since ?? e.at), at: sign * e.at };
     });
-    return keyed.sort((a, b) => a.tier - b.tier || a.time - b.time).map((w) => w.id);
+    return keyed
+      .sort((a, b) => a.tier - b.tier || a.since - b.since || a.at - b.at)
+      .map((w) => w.id);
   }
 
   /** The widget is gone. */

@@ -5,6 +5,7 @@ import {
   createState,
   nextDeadline,
   NOTICE_CALM_MS,
+  ORDER_CALM_MS,
   orderHold,
   PEEK_MS,
   reduce,
@@ -826,5 +827,35 @@ describe("arrange (the hub's attention order, #86)", () => {
     expect(orderHold(o.state, 100 + ANSWERED_MS)).toBeNull();
     arrange(o, "w3", "w1", "w2");
     expect(order(o)).toEqual(["w3", "w1", "w2"]);
+  });
+
+  test("the calm period: a user hold ends ORDER_CALM_MS after the last press that changed something", () => {
+    const o = many(3).press("middle");
+    expect(o.scene.layout).toBe("focus");
+    expect(orderHold(o.state, 0)).toEqual({ until: ORDER_CALM_MS });
+    // A press that changes nothing (long middle) does not extend it; one that pages does.
+    o.at(10_000).press("middle", "long");
+    expect(orderHold(o.state, 10_000)).toEqual({ until: ORDER_CALM_MS });
+    o.at(20_000).press("bottom");
+    expect(orderHold(o.state, 20_000)).toEqual({ until: 20_000 + ORDER_CALM_MS });
+    arrange(o, "w3", "w2", "w1");
+    expect(order(o)).toEqual(["w1", "w2", "w3"]);
+    // Nobody presses: the hold is over, and the order lands with the next input (the hub ticks).
+    expect(orderHold(o.state, 20_000 + ORDER_CALM_MS)).toBeNull();
+    o.at(20_000 + ORDER_CALM_MS);
+    arrange(o, "w3", "w2", "w1");
+    expect(order(o)).toEqual(["w3", "w2", "w1"]);
+    expect(o.scene.panes[0]!.widget).toBe("w2"); // the full screen one stays
+    // Not a deadline of the OS: scenarios play as before.
+    expect(nextDeadline(o.state)).toBeNull();
+  });
+
+  test("a focus nobody pressed for (the hint) holds nothing; a pane the user opened does, for the calm", () => {
+    const hinted = os({ focus: "w1" }).add("w1").add("w2");
+    expect(hinted.scene.layout).toBe("focus");
+    expect(orderHold(hinted.state, 0)).toBeNull();
+    const opened = many(3).at(500).press("top");
+    expect(opened.state.open).toEqual({ widget: "w1", by: "user" });
+    expect(orderHold(opened.state, 500)).toEqual({ until: 500 + ORDER_CALM_MS });
   });
 });

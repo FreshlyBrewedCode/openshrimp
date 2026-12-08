@@ -58,6 +58,11 @@ export interface OsState {
   peek: { widget: string; since: number } | null;
   /** The focus a peek interrupted; it comes back when the screen is quiet again. */
   restoreFocus: string | null;
+  /**
+   * When the user last changed something with a button or a choice (ms): a press that changes
+   * nothing leaves it. Unset until then. Read by `orderHold` only (the calm period, ADR 0011).
+   */
+  touched?: number;
 }
 
 /** Policy timings (ms). */
@@ -65,6 +70,12 @@ export const PEEK_MS = 2000;
 export const NOTICE_CALM_MS = 5 * 60_000;
 /** How long an answered widget stays after its choice before a dismissal takes it away. */
 export const ANSWERED_MS = 1000;
+/**
+ * The calm period (ADR 0011): a hold of the attention order that is only "the user is on a
+ * widget" ends this long after their last press. Under the device's default dimming (2 min), so
+ * the order has landed before the screen dims, and long enough to read a widget full screen.
+ */
+export const ORDER_CALM_MS = 60_000;
 
 /** needs-you > notice > working > calm. A quiet notice ranks as calm. */
 export const PRIORITY: Record<Status, number> = { calm: 0, working: 1, notice: 2, "needs-you": 3 };

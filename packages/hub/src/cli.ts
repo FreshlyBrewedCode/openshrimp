@@ -69,7 +69,8 @@ Options:
                       minutes after it finished (default 10, env OPENSHRIMP_AGENTS_DONE_AFTER; 0 keeps it)
   --agents-order fixed|attention  serve: how the agents are ordered on the screen. fixed (the
                       default): by arrival. attention (an experiment): asks first (the oldest on
-                      top), then failed, done, working (env OPENSHRIMP_AGENTS_ORDER)
+                      top), then failed, done, working (env OPENSHRIMP_AGENTS_ORDER). Another
+                      value refuses to start; in the env it falls back to fixed with a warning
   --role <role>       assistant (composes the screen) or watched (reports status only)
   --headline on|off   connect: whether the hooks send a headline (the session's title or the
                       prompt's first line, 40 characters) and Claude's questions to the screen
@@ -284,6 +285,9 @@ async function main(argv: string[]): Promise<number> {
     const data = dataDir(values["data-dir"]);
     const lan = lanListen(values.lan);
     if (values["lan-allow-unsigned"] && !lan) throw new Error("--lan-allow-unsigned needs --lan");
+    const order = agentsOrder(values["agents-order"], process.env, (line) =>
+      console.error(`openshrimp: ${line}`),
+    );
     const devices = new DeviceStore(configDir(values["config-dir"]));
     const serving = serve({
       port,
@@ -297,7 +301,7 @@ async function main(argv: string[]): Promise<number> {
       lan,
       lanAllowUnsigned: values["lan-allow-unsigned"],
       agentsDoneAfterMs: agentsDoneAfter(values["agents-done-after"]),
-      agentsOrder: agentsOrder(values["agents-order"]),
+      agentsOrder: order,
     });
     // Handlers first: a SIGTERM right after the banner (a test, a supervisor) stops it cleanly.
     const stopped = new Promise<number>((resolve) => {
@@ -312,7 +316,7 @@ async function main(argv: string[]): Promise<number> {
         : "  lab     not built: run `bun run lab:build` to serve the simulator here (or `bun run demo`)",
     );
     console.log(`  device  ws://127.0.0.1:${serving.port}/device`);
-    if (agentsOrder(values["agents-order"]) === "attention")
+    if (order === "attention")
       console.log("  order   agents by attention (an experiment, ADR 0011; --agents-order fixed)");
     if (serving.lanUrl)
       console.log(

@@ -566,8 +566,16 @@ export class Hub {
       const mine = s.widgets.flatMap((w) => {
         const live = this.widgets.get(w.id);
         if (live?.owner !== owner) return [];
-        const mark = rootProps(live.spec).mark;
-        return [{ id: w.id, status: w.status, ...(mark ? { mark } : {}) }];
+        const { mark, since } = rootProps(live.spec);
+        const began = elapsedFrom(since);
+        return [
+          {
+            id: w.id,
+            status: w.status,
+            ...(mark ? { mark } : {}),
+            ...(began !== undefined ? { since: began } : {}),
+          },
+        ];
       });
       if (mine.length)
         s = reduce(s, { type: "arrange", widgets: this.attention.order(mine, now) }, now);
@@ -579,7 +587,7 @@ export class Hub {
     return Object.values(this.order).includes("attention");
   }
 
-  /** Tick at the OS's next deadline, or when the got-it beat stops holding the order. */
+  /** Tick at the OS's next deadline, or when a hold of the order ends (the calm, the got-it beat). */
   private armTick() {
     this.cancelTick?.();
     this.cancelTick = null;
@@ -882,6 +890,13 @@ export class Hub {
     }
     this.devices.clear();
   }
+}
+
+/** A root `since` of `{ $elapsed: <ISO time> }` in ms (when the widget's state began), if it is one. */
+function elapsedFrom(since: unknown): number | undefined {
+  if (typeof since !== "object" || since === null || !("$elapsed" in since)) return undefined;
+  const ms = Date.parse(String((since as { $elapsed: unknown }).$elapsed));
+  return Number.isFinite(ms) ? ms : undefined;
 }
 
 function rootProps(spec: WidgetSpec) {

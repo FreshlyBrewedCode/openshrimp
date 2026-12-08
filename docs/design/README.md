@@ -128,7 +128,8 @@ show, decided while building `packages/os` and **proposed, not yet confirmed by 
 - **Order by attention (an experiment, the user's, off by default):** widgets keep their place,
   except the agents when the hub is set to order them by attention: an agent that asks moves to
   the top (below an older ask), a finished one above the working ones, an answered one back
-  down. Never while the user is on a widget (full screen, a pane they opened, the got-it beat).
+  down. Never while the user is on a widget (full screen, a pane they opened, the got-it beat);
+  a minute after their last press they count as gone, and the order lands.
   The rule, the exception and what would make it stay: [ADR 0011](../adr/0011-widget-order-per-owner.md).
   The morph today slides a pane that moves up _under_ the others (a black gap where it is going
   for about a third of the move); keeping the experiment means drawing it over them.

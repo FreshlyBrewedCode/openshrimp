@@ -1,9 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { ANSWERED_MS, PEEK_MS } from "@openshrimp/os";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ANSWERED_MS, ORDER_CALM_MS, PEEK_MS } from "@openshrimp/os";
 import { Agents, type AgentState } from "./agents.ts";
 import { agentsOrder } from "./config.ts";
+import { MAX_AGENT_BYTES } from "./data.ts";
 import { Hub } from "./hub.ts";
 import { AttentionOrder, attentionTier, type WidgetOrder } from "./order.ts";
+import { DocStore } from "./store.ts";
 import { cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
 
 // The attention order (#86, the user's experiment): the agents domain orders its widgets by
@@ -72,7 +77,37 @@ describe("the attention order", () => {
     expect(agentsOrder(undefined, {})).toBe("fixed");
     expect(agentsOrder("attention", {})).toBe("attention");
     expect(agentsOrder(undefined, { OPENSHRIMP_AGENTS_ORDER: "attention" })).toBe("attention");
-    expect(() => agentsOrder("urgent", {})).toThrow(/fixed or attention/);
+    expect(agentsOrder("fixed", { OPENSHRIMP_AGENTS_ORDER: "attention" })).toBe("fixed");
+  });
+
+  test("a bad flag refuses to start; a bad environment value falls back to fixed with a warning", () => {
+    expect(() => agentsOrder("urgent", {})).toThrow(
+      '--agents-order: "urgent" is not fixed or attention',
+    );
+    const warned: string[] = [];
+    expect(
+      agentsOrder(undefined, { OPENSHRIMP_AGENTS_ORDER: "atention" }, (l) => warned.push(l)),
+    ).toBe("fixed");
+    expect(warned).toEqual([
+      'OPENSHRIMP_AGENTS_ORDER: "atention" is not fixed or attention; the agents are ordered fixed',
+    ]);
+  });
+
+  test("an ask's own `since` orders the asks (it survives a restart); ties fall back to when seen", () => {
+    const o = new AttentionOrder();
+    const ask = (id: string, since?: number) => ({
+      id,
+      status: "needs-you" as const,
+      ...(since !== undefined ? { since } : {}),
+    });
+    // Seen at the same moment (a restart), listed newest first: the oldest `since` goes first.
+    expect(o.order([ask("new", 5000), ask("old", 1000), ask("mid", 3000)], 9000)).toEqual([
+      "old",
+      "mid",
+      "new",
+    ]);
+    // Without a `since`, when the order saw it.
+    expect(o.order([ask("x"), ask("old", 1000)], 9500)).toEqual(["old", "x"]);
   });
 });
 
@@ -220,5 +255,85 @@ describe("agents ordered by attention in the hub", () => {
     expect(order()).toEqual(["a", "q", "b"]);
     clock.advance(ANSWERED_MS);
     expect(order()).toEqual(["b", "q", "a"]);
+  });
+});
+
+describe("the calm period and restarts (#87's review)", () => {
+  test("a full screen nobody touches holds the order for a minute after the last press, no longer", () => {
+    const { report, order, press, clock, scene, d } = setup("attention");
+    report("a", "working");
+    report("b", "working");
+    report("c", "done");
+    clock.advance(PEEK_MS);
+    report("a", "needs-you", { question: "Run it?", choices: ["Yes", "No"] });
+    expect(order()).toEqual(["a", "c", "b"]);
+    // The user pages to b full screen and walks away.
+    press("middle");
+    press("bottom");
+    press("bottom");
+    expect(scene().layout).toBe("focus");
+    expect(scene().panes[0]!.widget).toBe("agent-b");
+    const lastPress = clock.now();
+    // a's ask is answered in the terminal: no touch on the board.
+    clock.advance(5000);
+    report("a", "working");
+    expect(order()).toEqual(["a", "c", "b"]);
+    const scenes = d.of("scene").length;
+    clock.advance(lastPress + ORDER_CALM_MS - clock.now() - 1);
+    expect(order()).toEqual(["a", "c", "b"]);
+    clock.advance(1);
+    // The order lands by itself, in a scene of its own; b stays full screen.
+    expect(order()).toEqual(["c", "a", "b"]);
+    expect(d.of("scene").length).toBe(scenes + 1);
+    expect(scene().panes[0]!.widget).toBe("agent-b");
+  });
+
+  test("with the order fixed (the default) the calm period changes nothing", () => {
+    const { report, order, press, clock } = setup();
+    report("a", "working");
+    report("b", "working");
+    report("b", "needs-you", { question: "Run it?", choices: ["Yes", "No"] });
+    press("middle");
+    clock.advance(ORDER_CALM_MS * 2);
+    report("b", "working");
+    expect(order()).toEqual(["a", "b"]);
+  });
+
+  test("after a restart the asks are ordered by when they began asking", () => {
+    const dir = mkdtempSync(join(tmpdir(), "openshrimp-order-"));
+    try {
+      const clock = new ManualClock();
+      const run = () => {
+        const hub = new Hub({ clock, order: { agents: "attention" } });
+        const store = new DocStore(join(dir, "agents"), { maxBytes: MAX_AGENT_BYTES });
+        const agents = new Agents(hub, clock, { store, doneAfterMs: 0 });
+        const order = () => hub.ids().map((id) => id.replace(/^agent-/, ""));
+        return { hub, agents, order, stop: () => (agents.close(), hub.close()) };
+      };
+      const a = run();
+      const ask = (id: string) =>
+        a.agents.report(id, { project: id, state: "needs-you", question: `${id}?` });
+      a.agents.report("x", { project: "x", state: "working" });
+      a.agents.report("y", { project: "y", state: "working" });
+      a.agents.report("z", { project: "z", state: "working" });
+      clock.advance(5000);
+      ask("z");
+      clock.advance(5000);
+      ask("x");
+      clock.advance(5000);
+      ask("y");
+      clock.advance(PEEK_MS * 3);
+      expect(a.order()).toEqual(["z", "x", "y"]);
+      a.stop();
+      clock.advance(60_000);
+      // The documents keep the places the widgets were added in (x, y, z); the asks' `since`
+      // puts the oldest first again once the restored asks' peeks have settled.
+      const b = run();
+      clock.advance(PEEK_MS * 3);
+      expect(b.order()).toEqual(["z", "x", "y"]);
+      b.stop();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

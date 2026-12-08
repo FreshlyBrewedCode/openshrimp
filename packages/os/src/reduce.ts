@@ -5,6 +5,7 @@ import {
   focusTarget,
   limits,
   NOTICE_CALM_MS,
+  ORDER_CALM_MS,
   PEEK_MS,
   PRIORITY,
   rank,
@@ -76,16 +77,21 @@ export function reduce(state: OsState, input: OsInput, now: number): OsState {
     case "dismiss":
       dismiss(s, input.widget);
       break;
-    case "button":
+    case "button": {
+      const before = JSON.stringify(s);
       button(s, input.button, input.press ?? "short");
+      if (JSON.stringify(s) !== before) s.touched = now;
       break;
+    }
     case "input": {
       // Touching a peeking widget's choice settles the peek; the answer itself comes back from
       // the hub as a status change or a dismissal, which waits a moment (`ANSWERED_MS`).
       if (s.peek) settlePeek(s);
       const w = find(s, input.widget);
-      if (w && input.event === "choose" && typeof input.value === "string")
+      if (w && input.event === "choose" && typeof input.value === "string") {
         w.answered = { element: input.element, value: input.value, at: now };
+        s.touched = now;
+      }
       break;
     }
     case "arrange":
@@ -315,23 +321,29 @@ function unpark(s: Work) {
 
 /**
  * Whether the stack order must stay as it is because the user is on a widget (#86), and until
- * when: null when nothing holds it.
- * - a widget is full screen with others to page to (focus, also while a peek rises over it):
- *   left / right and the position dots step through the order, so it must not change under them;
- * - the user opened the accordion's pane themselves (they are moving through the stack);
+ * when: null when nothing holds it. Every hold ends by itself (`until`), so an order never stays
+ * stale while nobody touches the device:
+ * - the user is on a widget: one full screen with others to page to (also while a peek rises
+ *   over it; left / right and the position dots step through the order), or a pane of the
+ *   accordion they opened themselves. Held until {@link ORDER_CALM_MS} after their last press
+ *   (`touched`), and while a peek rises over it: a user who walked away, or a focus nobody
+ *   pressed for (a hint), holds nothing, so an ask answered elsewhere leaves the top within a
+ *   minute without a touch;
  * - a choice was just made on a device: the answer shows confirmed in its place for the got-it
- *   beat (`ANSWERED_MS`); `until` is when that ends (not a deadline of the OS's own: nothing
- *   else changes then, so scenarios play as before).
- * `until` is null while the hold lasts until the user moves. An ask the OS opened is no hold:
- * the oldest ask is first anyway, so it does not move.
+ *   beat (`ANSWERED_MS`).
+ * `until` is when the last of them ends; it is not a deadline of the OS's own (nothing else
+ * changes then, so scenarios play as before): the hub ticks then. An ask the OS opened is no
+ * hold: the oldest ask is first anyway, so it does not move.
  */
-export function orderHold(s: OsState, now: number): { until: number | null } | null {
-  if (focusTarget(s) && visible(s).length >= 2) return { until: null };
-  if (s.open?.by === "user") return { until: null };
-  const beats = s.widgets
-    .filter((w) => w.answered && now < w.answered.at + ANSWERED_MS)
-    .map((w) => w.answered!.at + ANSWERED_MS);
-  return beats.length ? { until: Math.max(...beats) } : null;
+export function orderHold(s: OsState, now: number): { until: number } | null {
+  const ends: number[] = [];
+  const onWidget = (focusTarget(s) && visible(s).length >= 2) || s.open?.by === "user";
+  const calm = (s.touched ?? -Infinity) + ORDER_CALM_MS;
+  if (onWidget && now < calm) ends.push(calm);
+  if (onWidget && s.peek) ends.push(s.peek.since + PEEK_MS);
+  for (const w of s.widgets)
+    if (w.answered && now < w.answered.at + ANSWERED_MS) ends.push(w.answered.at + ANSWERED_MS);
+  return ends.length ? { until: Math.max(...ends) } : null;
 }
 
 /**

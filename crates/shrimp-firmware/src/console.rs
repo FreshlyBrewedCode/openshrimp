@@ -4,10 +4,11 @@
 //! - `forget-hub`: forget the hub this board is bound to (the key stays), so it can be paired
 //!   with another hub. The same as holding KEY for 3 s at boot.
 //! - `key`: print the public key line again (the one `flash.sh` reads).
-//! - `press <button> [long]`: a press of `top`, `middle` or `bottom` (also `left`, `right`, `up`,
-//!   `down`, `select`, or the pins `boot`, `pwr`, `key`), exactly as if the button had been
-//!   pressed (`top` is the left button): for testing asks without hands. Like a real press, the
-//!   first one on a dimmed or dark screen only wakes it.
+//! - `press <button> [long|hold=<ms>]`: a press of `top`, `middle` or `bottom` (also `left`,
+//!   `right`, `up`, `down`, `select`, or the pins `boot`, `pwr`, `key`): the button goes down
+//!   now and up after the hold (60 ms; `long` 1200 ms; `hold=` 1 to 15000 ms), as the same two
+//!   edges a real button sends (`top` is the left button): for testing asks and the hold without
+//!   hands. Like a real press, the first one on a dimmed or dark screen only wakes it.
 //! - `wifi-drop <seconds>`: disconnect the Wi-Fi station for that long (1 to 600 s), then let it
 //!   rejoin: for testing link loss without touching the network.
 //! - `status`: one `NUM|status|…` line (link, screen, clock, events waiting, idle state,
@@ -126,6 +127,10 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
                                 }
                                 continue;
                             };
+                            if let Event::Press(b, hold) = ev {
+                                press(&tx, b, hold);
+                                continue;
+                            }
                             if let Event::PreviewBegin(h) = ev {
                                 CANCEL.store(false, Ordering::Release);
                                 mode = Mode::Preview(Box::new(Receiver::new(h)));
@@ -156,6 +161,23 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A simulated press: the button's down edge now, its up edge after `hold` ms, on their own
+/// thread so the console keeps reading.
+fn press(tx: &Sender<Event>, b: Button, hold: u32) {
+    let tx = tx.clone();
+    let spawned = std::thread::Builder::new()
+        .name("press".into())
+        .stack_size(2048)
+        .spawn(move || {
+            let _ = tx.send(Event::Edge(b, true, now_us()));
+            std::thread::sleep(std::time::Duration::from_millis(hold as u64));
+            let _ = tx.send(Event::Edge(b, false, now_us()));
+        });
+    if let Err(e) = spawned {
+        log::warn!("console: press not simulated ({e})");
+    }
+}
+
 /// One command line as an event; None if it is not a command.
 fn parse(cmd: &str) -> Option<Event> {
     let mut words = cmd.split_whitespace();
@@ -167,17 +189,17 @@ fn parse(cmd: &str) -> Option<Event> {
         "tune" => return Some(Event::Tune(words.collect::<Vec<_>>().join(" "))),
         "press" => {
             let b = Button::parse(words.next()?)?;
-            let long = match words.next() {
-                None | Some("short") => false,
-                Some("long") => true,
-                Some(_) => return None,
+            let hold = match words.next() {
+                None | Some("short") => 60,
+                Some("long") => 1200,
+                Some(w) => w
+                    .strip_prefix("hold=")?
+                    .parse::<u32>()
+                    .ok()?
+                    .clamp(1, 15_000),
             };
-            log::info!(
-                "console: press {} {}",
-                b.name(),
-                if long { "long" } else { "short" }
-            );
-            Event::Button(b, long, now_us())
+            log::info!("console: press {} hold={hold}", b.name());
+            Event::Press(b, hold)
         }
         "preview" => match preview::parse_command(&words.by_ref().collect::<Vec<_>>())? {
             Command::Begin(h) => Event::PreviewBegin(h),

@@ -184,6 +184,15 @@ impl Idle {
         asleep
     }
 
+    /// Screen off now (the control centre's Sleep): off at once, fading to dark; the usual
+    /// wake (a press, a widget that wants attention).
+    pub fn sleep(&mut self, now: Ms) {
+        if self.held {
+            return;
+        }
+        self.go(Power::Off, now);
+    }
+
     /// What a new scene brought ([`news`]).
     pub fn news(&mut self, n: News, now: Ms) {
         match n {
@@ -313,6 +322,18 @@ mod tests {
     use super::*;
     use crate::protocol::HubMessage;
     use alloc::format;
+
+    #[test]
+    fn sleep_turns_the_screen_off_at_once_and_a_press_wakes_it() {
+        let mut i = idle();
+        i.sleep(1000);
+        assert_eq!(i.power(), Power::Off);
+        assert!(i.lit(1100));
+        assert!(!i.lit(1000 + i.settings.fade));
+        assert!(i.press(5000));
+        assert_eq!(i.power(), Power::Active);
+        assert_eq!(i.update(5000 + MIN), None);
+    }
 
     const MIN: Ms = 60_000;
 

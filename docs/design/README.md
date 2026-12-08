@@ -223,36 +223,42 @@ the previous widget, the first one or option), **right means down** (the pane be
 widget, the last one or the second option). The reducer calls them `top` and `bottom`; they are
 names for the directions, left = `top`, right = `bottom`, in every state.
 
-| Button                | Stack or accordion                                                                                                                                 | Focus                       | While a peek rises       |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |
-| left (`top`)          | open the pane above (nothing open: the first one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen | settle it into the split |
-| right (`bottom`)      | open the pane below (nothing open: the last one); past the last, back to equal panes (an accordion stops at the last)                              | next widget full screen     | settle it into the split |
-| middle                | focus the open pane full screen (nothing open: the most urgent one)                                                                                | back to the stack, it open  | look at it (focus)       |
-| long middle           | dismiss the open pane if it is a notice ("seen")                                                                                                   | dismiss it if a notice      | dismiss it if a notice   |
-| long left, long right | not assigned (kept free, e.g. for push-to-talk)                                                                                                    |                             |                          |
+| Button           | Stack or accordion                                                                                                                                 | Focus                       | While a peek rises       |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |
+| left (`top`)     | open the pane above (nothing open: the first one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen | settle it into the split |
+| right (`bottom`) | open the pane below (nothing open: the last one); past the last, back to equal panes (an accordion stops at the last)                              | next widget full screen     | settle it into the split |
+| middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                                | back to the stack, it open  | look at it (focus)       |
+| long left        | on the widget you look at: an unanswered ask's first option; a notice: "seen" (dismiss it)                                                         | the same                    | the same, on the peek    |
+| long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                    | the same                    | the same, on the peek    |
+| long middle      | the device's own: the control centre at 1 s, then power off (never sent to the hub)                                                                | the same                    | the same                 |
 
-**Answering uses the same two buttons.** While exactly one unanswered question shows its
-buttons (a lone ask in focus, or the open pane of an accordion), **left picks the first option
-and right the second**, the way they sit on screen. In a split the pane has no room for the
-buttons: the press navigates as above (middle focuses the ask, then left and right answer).
+**One clock for every press** (#69, `control-centre.md`): under 0.3 s a press is short and fires
+on release; from 0.3 s a hold shows a mark under the held button and a release does nothing; left
+and right act at **0.8 s** while still down, where a hold means something; the middle button opens
+the control centre at 1 s, says "Keep holding to power off" at 2 s and powers off just before the
+power chip would. Where a hold means nothing (left or right on a calm or working widget, in the
+tiles, right on a notice) nothing shows and the release is a short press however long it took.
+
+**Short presses always navigate. Answering is a long press** on the widget you look at: the
+focused widget, the open pane of a stack, or the peek; in an even split (nothing open) the only
+unanswered ask on screen, if there is exactly one. While left or right is held on an ask, the
+option it picks fills from the held button's side and the other dims; at 0.8 s it is chosen and
+shows "got it". The first option is the left one on screen, so the left button takes it.
 
 Asks are never dismissed with a button (answer them), nor are calm or working widgets (their
 owner removes them). Touching a choice on a peeking widget settles the peek.
 
-**A device without touch answers with the buttons** (the C6 board; the simulator has touch and
-needs no such rule). While exactly one unanswered Choice shows its buttons on screen, **top**
-chooses its first option and **bottom** its second (the left and the right one on screen), on
-the device at once ("got it"); middle and the long presses keep their meaning above. Anything
-else, two Choices on screen, or a Choice in a pane too small for its buttons (a half, a third or
-a strip), leaves top and bottom to the table: middle first focuses the ask, then top or bottom
-answers it. The first option is the left one on screen (stacked: the upper one), so the left
-button takes it. _Proposed, from the C6 firmware (#35); that the left button took the first
-option is confirmed on the board (#58)._ On the C6 the buttons are, left to right on the top
-edge, BOOT, PWR, KEY.
+**A device without touch answers on the device itself:** the C6 board decides from the scene
+whether a hold means something (the looked-at pane holds an unanswered Choice whose buttons
+show, or it is a notice), shows the hold at once, and at 0.8 s chooses the option itself ("got
+it") and sends `choose`; for a notice it sends the long `top` and the hub's OS dismisses it. Long
+middle stays on the device. _From the C6 firmware (#69); replaces the rule of #35 that a short left /
+right answered a lone ask._ On the C6 the buttons are, left to right on the top edge, BOOT, PWR,
+KEY.
 
 **A dimmed or dark screen** (the device dims after a while without a press or news, then turns
 off): the first press only wakes it and does nothing else; a widget that newly wants attention
-wakes it too. _Proposed, from the C6 firmware (#58)._
+wakes it too. The middle button's hold counts on from a dark screen (the control centre at 1 s). _From the C6 firmware (#58, #69)._
 
 **A pane you opened stays yours.** The OS folds back only what it opened itself: a pane opened
 or focused with the buttons stays when the ask that came along is answered or goes, until you

@@ -25,11 +25,11 @@
 pub mod baked;
 mod shape;
 
-use crate::display::{Cmd, DisplayList, PxRect, TextCmd};
+use crate::display::{Cmd, DisplayList, Fx, PxRect, TextCmd};
 use crate::tokens::{Color, GlyphId};
 use baked::{texel, BakedFont, Mask};
 use core::cell::Cell;
-use shape::{RRect, Span};
+use shape::{ceil16, floor16, RRect, Span};
 
 /// How deep clips nest (the screen, a pane, and room to spare).
 pub const MAX_CLIPS: usize = 6;
@@ -267,6 +267,21 @@ impl Canvas<'_> {
                 }
             }
             Cmd::Text(t) => self.text(t),
+            Cmd::Arc {
+                cx,
+                cy,
+                r,
+                width,
+                end,
+                color,
+                alpha,
+            } => {
+                if let Some(b) = cmd.bounds() {
+                    if self.area.touches(&b, 1) {
+                        self.arc(*cx, *cy, *r, *width, *end, *color, cov8(*alpha));
+                    }
+                }
+            }
             Cmd::Glyph {
                 glyph,
                 rect,
@@ -461,6 +476,40 @@ impl Canvas<'_> {
         } else {
             for p in run {
                 *p = blend(*p, src, alpha);
+            }
+        }
+    }
+
+    /// Part of a ring (`Cmd::Arc`): anti-aliased across the line, cut sharp along the radius at
+    /// both ends (round ends are discs the caller adds).
+    #[allow(clippy::too_many_arguments)]
+    fn arc(&mut self, cx: Fx, cy: Fx, r: Fx, width: Fx, end: i32, color: Color, alpha: u32) {
+        if alpha < 8 || end <= 0 {
+            return;
+        }
+        let src = u16::from_be(rgb565(color)) as u32;
+        let (ro, ri) = (r + width / 2, (r - width / 2).max(0));
+        let y0 = floor16(cy - ro).max(self.area.y);
+        let y1 = ceil16(cy + ro).min(self.area.y1());
+        let x0 = floor16(cx - ro).max(self.area.x);
+        let x1 = ceil16(cx + ro).min(self.area.x1());
+        for y in y0..y1 {
+            let base = self.row_base(y);
+            let dy = y * 16 + 8 - cy;
+            for x in x0..x1 {
+                let dx = x * 16 + 8 - cx;
+                let d = shape::isqrt((dx * dx + dy * dy) as u32) as i32;
+                // 1/16 px of the pixel inside the line, on each side.
+                let co = (ro - d + 8).clamp(0, 16);
+                let ci = (d - ri + 8).clamp(0, 16);
+                if co == 0 || ci == 0 {
+                    continue;
+                }
+                if end < 4096 && crate::display::pseudo_angle(dx, dy) > end {
+                    continue;
+                }
+                let a = (((co * ci) as u32) * self.clip_cov(x, y, false)) >> 8;
+                self.put((base + x as isize) as usize, src, (a * alpha) >> 8);
             }
         }
     }

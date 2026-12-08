@@ -41,39 +41,50 @@ fn reach(c: &Cmd) -> i32 {
     }
 }
 
-/// The commands that can change the pixels of `strip` (1/16 px), clip markers included.
-fn near<'a>(list: &'a DisplayList, strip: &'a PxRect) -> impl Iterator<Item = &'a Cmd> + 'a {
-    list.cmds.iter().filter(move |c| match c.bounds() {
-        None => true, // Unclip
-        Some(_) if matches!(c, Cmd::Clip { .. }) => true,
-        Some(b) => {
-            let m = reach(c);
-            let grown = PxRect {
-                x: b.x - m,
-                y: b.y - m,
-                w: b.w + 2 * m,
-                h: b.h + 2 * m,
-            };
-            grown.intersects(strip)
+/// The commands that can change the pixels of `strip` (1/16 px), clip markers included. A clip
+/// that does not reach the strip hides everything inside it there, so where its rectangle is
+/// does not matter for this strip: it stands as `None` (a clip that moves elsewhere on screen,
+/// such as an option's fill while a button is held, leaves the other strips alone).
+fn near<'a>(
+    list: &'a DisplayList,
+    strip: &'a PxRect,
+) -> impl Iterator<Item = Option<&'a Cmd>> + 'a {
+    let grown = |b: PxRect, m: i32| PxRect {
+        x: b.x - m,
+        y: b.y - m,
+        w: b.w + 2 * m,
+        h: b.h + 2 * m,
+    };
+    list.cmds.iter().filter_map(move |c| match c.bounds() {
+        None => Some(Some(c)), // Unclip
+        Some(b) if matches!(c, Cmd::Clip { .. }) => {
+            Some(grown(b, 16).intersects(strip).then_some(c))
         }
+        Some(b) => grown(b, reach(c)).intersects(strip).then_some(Some(c)),
     })
 }
 
+/// Row ranges of a strip closer than this (device px) are drawn as one.
+const ROW_GAP: i32 = 48;
+
 /// The rows of `strip` (device px, `[y0, y1)`, even, as the panel wants) that differ between
-/// `old` and `new`; None when nothing differs.
-fn changed_rows(old: &DisplayList, new: &DisplayList, strip: &PxRect) -> Option<(i32, i32)> {
-    let a: Vec<&Cmd> = near(old, strip).collect();
-    let b: Vec<&Cmd> = near(new, strip).collect();
+/// `old` and `new`, as ranges top to bottom (changes far apart, such as the hold mark at the top
+/// edge and an option filling lower down, are separate ranges); None when nothing differs.
+fn changed_rows(old: &DisplayList, new: &DisplayList, strip: &PxRect) -> Option<Vec<(i32, i32)>> {
+    let a: Vec<Option<&Cmd>> = near(old, strip).collect();
+    let b: Vec<Option<&Cmd>> = near(new, strip).collect();
     if a == b {
         return None;
     }
-    let full = Some((strip.y >> 4, (strip.y + strip.h) >> 4));
+    let (top, bottom) = (strip.y >> 4, (strip.y + strip.h) >> 4);
+    let full = Some(vec![(top, bottom)]);
     if a.len() != b.len() {
         return full;
     }
-    let (mut y0, mut y1) = (i32::MAX, i32::MIN);
+    let mut ranges: Vec<(i32, i32)> = Vec::new();
     for (x, y) in a.iter().zip(&b).filter(|(x, y)| x != y) {
-        for c in [*x, *y] {
+        // A clip that reaches the strip on one side only: its rows there.
+        for c in [*x, *y].into_iter().flatten() {
             // A clip that moved changes what shows inside its old and its new rectangle (the
             // commands under it draw only there): those rows. Clips always pair up in place.
             let Some(r) = c.bounds() else {
@@ -84,14 +95,22 @@ fn changed_rows(old: &DisplayList, new: &DisplayList, strip: &PxRect) -> Option<
             } else {
                 reach(c)
             };
-            y0 = y0.min((r.y - m) >> 4);
-            y1 = y1.max((r.y + r.h + m + 15) >> 4);
+            let y0 = ((r.y - m) >> 4).max(top) & !1;
+            let y1 = ((((r.y + r.h + m + 15) >> 4).min(bottom) + 1) & !1).min(bottom);
+            if y1 > y0 {
+                ranges.push((y0, y1));
+            }
         }
     }
-    let (top, bottom) = full?;
-    let y0 = y0.max(top) & !1;
-    let y1 = ((y1.min(bottom) + 1) & !1).min(bottom);
-    (y1 > y0).then_some((y0, y1))
+    ranges.sort_unstable();
+    let mut merged: Vec<(i32, i32)> = Vec::new();
+    for (y0, y1) in ranges {
+        match merged.last_mut() {
+            Some(last) if y0 <= last.1 + ROW_GAP => last.1 = last.1.max(y1),
+            _ => merged.push((y0, y1)),
+        }
+    }
+    (!merged.is_empty()).then_some(merged)
 }
 
 pub struct Screen {
@@ -254,8 +273,8 @@ impl Screen {
         }
         let pace = self.strip_w as i64 * COLUMN_SCAN_NS / 1000;
         for (i, strip) in Area::screen().columns(self.strip_w).enumerate() {
-            let area = match &self.shown {
-                None => strip,
+            let areas: Vec<Area> = match &self.shown {
+                None => vec![strip],
                 Some(old) => {
                     let px = PxRect {
                         x: strip.x * 16,
@@ -263,33 +282,37 @@ impl Screen {
                         w: strip.w * 16,
                         h: strip.h * 16,
                     };
-                    let Some((y0, y1)) = changed_rows(old, &list, &px) else {
+                    let Some(rows) = changed_rows(old, &list, &px) else {
                         continue;
                     };
-                    Area {
-                        y: y0,
-                        h: y1 - y0,
-                        ..strip
-                    }
+                    rows.into_iter()
+                        .map(|(y0, y1)| Area {
+                            y: y0,
+                            h: y1 - y0,
+                            ..strip
+                        })
+                        .collect()
                 }
             };
-            // This buffer's last push was two strips ago; `push` below waits for the one before
-            // to leave the wire, so the buffer is free by now.
-            let buf = unsafe { core::slice::from_raw_parts_mut(self.bufs[flip], STRIP_PX) };
-            let t = now_us();
-            raster::draw(&list, area, buf, &opts);
-            d.render_us += now_us() - t;
-            if paced {
-                let at = t0 + i as i64 * pace;
-                while now_us() < at {
-                    core::hint::spin_loop();
+            for area in areas {
+                // This buffer's last push was two strips ago; `push` below waits for the one before
+                // to leave the wire, so the buffer is free by now.
+                let buf = unsafe { core::slice::from_raw_parts_mut(self.bufs[flip], STRIP_PX) };
+                let t = now_us();
+                raster::draw(&list, area, buf, &opts);
+                d.render_us += now_us() - t;
+                if paced {
+                    let at = t0 + i as i64 * pace;
+                    while now_us() < at {
+                        core::hint::spin_loop();
+                    }
                 }
+                self.panel
+                    .push(area.x, area.y, area.w, area.h, &buf[..area.pixels()])?;
+                flip ^= 1;
+                d.strips += 1;
+                d.rows += area.h as u32;
             }
-            self.panel
-                .push(area.x, area.y, area.w, area.h, &buf[..area.pixels()])?;
-            flip ^= 1;
-            d.strips += 1;
-            d.rows += area.h as u32;
         }
         self.panel.wait_idle();
         d.total_us = now_us() - t0;

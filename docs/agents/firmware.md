@@ -146,7 +146,7 @@ they are harmless, and agents and the playtest use them.
 | `press <button> [long\|hold=<ms>]` | a press of `top`, `middle`, `bottom`: the button's down edge now and its up edge after the hold (timed by the main loop: a thread per press leaked about 200 bytes each on ESP-IDF, 70 KB in the first soak) (60 ms; `long` 1200 ms; `hold=` 1 to 15000 ms), the same two edges a real button sends, so a hold of any length runs exactly as a finger would; also by place (`left`, `right`), by what it does (`up`, `select`, `down`) or by pin (`boot`, `pwr`, `key`). `top` = `left`. The first press on a dimmed or dark screen only wakes it, as a real one |
 | `wifi-drop <seconds>`              | disconnect the station for 1 to 600 s, then let it rejoin: link loss without touching the network                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `status`                           | one `NUM\|status\|…` line: link, screen, clock source, events waiting, answers, ticks, heap, idle state and brightness, battery                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `tune key=value …`                 | the kept settings (below: `speed`, `ease`, `dim_after`, `off_after`, `bright`, `dim`, `fade`, `morph`, `poweroff`; `tune reset` for the defaults) and the drawing switches for measuring moves (`nearest`, `fill`, `paced` 0/1, `fps`, `slow_fps`, `strip`; not kept). `tune` alone logs them all                                                                                                                                                                                                                                                                |
+| `tune key=value …`                 | the kept settings (below: `speed`, `ease`, `dim_after`, `off_after`, `bright`, `dim`, `fade`, `morph`, `poweroff`; `tune reset` for the defaults) and the drawing switches for measuring moves (`nearest`, `fill`, `paced` 0/1, `floor` on/off, `fps`, `slow_fps`, `strip`; not kept). `tune` alone logs them all                                                                                                                                                                                                                                                |
 | `bench`                            | render what is on screen again (not to the panel), timed by kind of command, plus synthetic fills                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `preview 480 480 <crc>`            | an image for the panel follows as binary chunks: sent by `preview.sh` ([Panel preview](#panel-preview-a-design-on-the-panel)), not by hand. `preview off` ends a preview                                                                                                                                                                                                                                                                                                                                                                                         |
 
@@ -431,12 +431,23 @@ three are `tune` settings (above). `motion.rs`, with the schedule in the core's 
   that moment; a frame that runs over skips to the next free slot (counted in `late`). Once two
   frames in a row do not fit, the rest of the move runs at **20 fps**, still on an absolute
   schedule (spike #22: 20 and 30 fps were hard to tell apart).
-- **Crisp fallback:** when two frames in a row do not fit even at 20 fps (over 50 ms), the rest of
-  the move drops to `Scope::Crisp` (text moves at its baked sizes, its size changes at
-  halfway in one step) and the log says `morph: frames over 50 ms at the slower rate; crisp for
-the rest of …`. `tune morph=crisp` starts every move crisp; `tune morph=off` draws moves as
-  before the morph (`interpolate`: sizes snap, content cross-fades; a widget that changes in
-  place is redrawn at once).
+- **Steps down when frames do not fit** (#79), each for the rest of the move:
+  1. two frames in a row over 50 ms at 20 fps: drawn with **`raster::draw_moving`**, which leaves
+     out every draw fainter than 10 % (`FADE_FLOOR`): a fade ends a little early or starts a
+     little late, everything else draws as before. Log: `morph: frames over 50 ms at the slower
+rate; faint draws left out for the rest of …`. `tune floor=off` skips this step (not kept,
+     default `on`), for comparing with the firmware before it;
+  2. two more frames in a row over 50 ms after that: **`Scope::Crisp`** (text moves at its baked
+     sizes, its size changes at halfway in one step), for a move that morphs with `all`. Log:
+     `… crisp for the rest of …`.
+
+  `tune morph=crisp` starts every move crisp; `tune morph=off` draws moves as before the morph
+  (`interpolate`: sizes snap, content cross-fades; a widget that changes in place is redrawn at
+  once). Both still take step 1.
+
+- **Corner insets are remembered** across strips and frames (`raster::draw_in` with a 3 KB
+  `Memo` in `Screen`): a button's pill and its outline take their row ends' square roots once,
+  not in every strip they cross. The same pixels as `raster::draw`.
 - **The last frame is always the rest frame**, drawn at the move's end (or the first slot after
   it) through the ordinary rest path. At 20 fps a 480 ms move is 10 frames. A move shorter than
   two frames (at speed 4, or `fps` turned down) is not made: it cuts to the new scene.
@@ -493,8 +504,10 @@ shrimp glyph (7 to 10 ms).
 **Measure it yourself:** `tune morph=crisp nearest=0 speed=1` (or `fps=30 slow_fps=30 fill=1`)
 and so on, feed the hub scenes, and read the `NUM|move|…` lines: per move the frame intervals
 (`iv`) and busy times (`busy`), the averages of compose and render, `late`, whether it `slowed`,
-`morph` (`all`, `crisp`, `all>crisp` with `crisp_at` the frame it fell back at, or `off`),
-`prepare_us`, `morph_heap` and the free heap after it.
+`morph` (the scope it started with, `all`, `crisp` or `off`, then the steps down it took:
+`all>moving`, `all>moving>crisp`, `all>crisp` with `floor=off`), `floor` (`on`/`off`),
+`moving_at` and `crisp_at` (the frame each step was taken after; −1: not taken), `prepare_us`,
+`morph_heap` and the free heap after it.
 
 ## A soak
 
@@ -675,31 +688,31 @@ curl -s -X PUT http://127.0.0.1:7978/api/agents/demo -H "Authorization: Bearer $
 
 Lines starting with `NUM|` carry the numbers (grep them out of the redacted log):
 
-| Line                                                                    | Says                                                                                                                                                                                             |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `NUM\|heap\|<when>\|free=…\|min_free=…`                                 | free heap at boot, after the screen, Wi-Fi up, socket open                                                                                                                                       |
-| `NUM\|boot_screen\|…`                                                   | compose, render and draw time of the boot screen                                                                                                                                                 |
-| `NUM\|wifi_up_ms\|since_boot=…`                                         | Wi-Fi joined (and `wifi_up_again` after a drop); `wifi_disconnected` with the reason code                                                                                                        |
-| `NUM\|ws_open\|…`, `NUM\|challenge_ms\|…`                               | socket open, and how long the hub's challenge took to arrive                                                                                                                                     |
-| `NUM\|signed_hello\|…`                                                  | the challenge signed and `hello` sent: `sign_us` (Ed25519), `total_us` (with encoding and send)                                                                                                  |
-| `NUM\|first_welcome\|…`, `NUM\|reconnect_ms\|…`                         | in at the hub; after a drop, from the drop to `welcome`                                                                                                                                          |
-| `NUM\|msg_to_flush_us\|…`                                               | from a hub message's arrival to the last strip on the wire, with compose / render / draw time and strips drawn                                                                                   |
-| `NUM\|redraw\|…`                                                        | a redraw without a message (screen change)                                                                                                                                                       |
-| `NUM\|steady\|…`                                                        | every minute: uptime, heap, link, clock, widgets, messages, redraws, ticks, moves (`morphs`, `in_place`, `crisp_fallbacks`), presses, events sent/acked                                          |
-| `NUM\|move\|<from>-><to>\|…`                                            | a move (`<frame>:in-place`: content in place): `done` or `interrupted`, `morph`, `crisp_at`, frames, `late`, `slowed`, compose/render averages, `prepare_us`, `morph_heap`, `free`, `iv`, `busy` |
-| `morph: frames over …`                                                  | a move fell back to crisp                                                                                                                                                                        |
-| `NUM\|clock\|…`                                                         | SNTP took over (`step_ms`: how far the hub's clock was off), or how far a later `welcome` is off                                                                                                 |
-| `NUM\|resend\|events=…`                                                 | events sent again after a `welcome`                                                                                                                                                              |
-| `NUM\|wifi_drop\|…`, `NUM\|status\|…`                                   | the serial commands `wifi-drop` and `status`                                                                                                                                                     |
-| `NUM\|bench\|…`, `NUM\|tune\|…`                                         | the serial commands `bench` and `tune`                                                                                                                                                           |
-| `button: <boot\|pwr\|key> (<left\|middle\|right>) down\|up`, `input: …` | a button edge; what a press did (woke the screen, answered a Choice, went to the hub, as which name, waits for the link, ignored)                                                                |
-| `NUM\|idle\|…`, `idle: …`                                               | the screen dims, goes off, wakes (sleep-out time, the first draw)                                                                                                                                |
-| `NUM\|battery\|…`                                                       | at boot and every 5 minutes: USB, battery, charger phase, percent, mV                                                                                                                            |
-| `NUM\|press\|<act>`, `NUM\|hold_frame\|…`, `NUM\|os_frame\|…`           | what a press did (`Short`, `Long`, `Tiles`, `KeepHolding`, `StayOn`, `Off`, `PowerOff`); a frame of a hold over the hub's scene; a frame of the control centre or the hold's screens             |
-| `NUM\|pmic\|power_key\|…`, `NUM\|power_off\|…`, `control: …`            | REG 27H / 22H at boot and T; the power-off (`dry` or `real`, the register read and written); what the tiles did and show                                                                         |
-| `settings: …`                                                           | the kept `tune` settings loaded at boot                                                                                                                                                          |
-| `KEY\|<key>\|fingerprint=…`, `keys: …`                                  | the public key (redacted to `<key>` by `flash.sh`), the fingerprint, the hub the board is bound to                                                                                               |
-| `hub: NOT PAIRED`, `SIGN-IN FAILED`, `OTHER HUB`                        | why the board is not in, with the fingerprint or the two hub ids                                                                                                                                 |
+| Line                                                                    | Says                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NUM\|heap\|<when>\|free=…\|min_free=…`                                 | free heap at boot, after the screen, Wi-Fi up, socket open                                                                                                                                                             |
+| `NUM\|boot_screen\|…`                                                   | compose, render and draw time of the boot screen                                                                                                                                                                       |
+| `NUM\|wifi_up_ms\|since_boot=…`                                         | Wi-Fi joined (and `wifi_up_again` after a drop); `wifi_disconnected` with the reason code                                                                                                                              |
+| `NUM\|ws_open\|…`, `NUM\|challenge_ms\|…`                               | socket open, and how long the hub's challenge took to arrive                                                                                                                                                           |
+| `NUM\|signed_hello\|…`                                                  | the challenge signed and `hello` sent: `sign_us` (Ed25519), `total_us` (with encoding and send)                                                                                                                        |
+| `NUM\|first_welcome\|…`, `NUM\|reconnect_ms\|…`                         | in at the hub; after a drop, from the drop to `welcome`                                                                                                                                                                |
+| `NUM\|msg_to_flush_us\|…`                                               | from a hub message's arrival to the last strip on the wire, with compose / render / draw time and strips drawn                                                                                                         |
+| `NUM\|redraw\|…`                                                        | a redraw without a message (screen change)                                                                                                                                                                             |
+| `NUM\|steady\|…`                                                        | every minute: uptime, heap, link, clock, widgets, messages, redraws, ticks, moves (`morphs`, `in_place`, `crisp_fallbacks`, `moving_fallbacks`), presses, events sent/acked                                            |
+| `NUM\|move\|<from>-><to>\|…`                                            | a move (`<frame>:in-place`: content in place): `done` or `interrupted`, `morph`, `floor`, `moving_at`, `crisp_at`, frames, `late`, `slowed`, compose/render averages, `prepare_us`, `morph_heap`, `free`, `iv`, `busy` |
+| `morph: frames over …`                                                  | a move fell back to crisp                                                                                                                                                                                              |
+| `NUM\|clock\|…`                                                         | SNTP took over (`step_ms`: how far the hub's clock was off), or how far a later `welcome` is off                                                                                                                       |
+| `NUM\|resend\|events=…`                                                 | events sent again after a `welcome`                                                                                                                                                                                    |
+| `NUM\|wifi_drop\|…`, `NUM\|status\|…`                                   | the serial commands `wifi-drop` and `status`                                                                                                                                                                           |
+| `NUM\|bench\|…`, `NUM\|tune\|…`                                         | the serial commands `bench` and `tune`                                                                                                                                                                                 |
+| `button: <boot\|pwr\|key> (<left\|middle\|right>) down\|up`, `input: …` | a button edge; what a press did (woke the screen, answered a Choice, went to the hub, as which name, waits for the link, ignored)                                                                                      |
+| `NUM\|idle\|…`, `idle: …`                                               | the screen dims, goes off, wakes (sleep-out time, the first draw)                                                                                                                                                      |
+| `NUM\|battery\|…`                                                       | at boot and every 5 minutes: USB, battery, charger phase, percent, mV                                                                                                                                                  |
+| `NUM\|press\|<act>`, `NUM\|hold_frame\|…`, `NUM\|os_frame\|…`           | what a press did (`Short`, `Long`, `Tiles`, `KeepHolding`, `StayOn`, `Off`, `PowerOff`); a frame of a hold over the hub's scene; a frame of the control centre or the hold's screens                                   |
+| `NUM\|pmic\|power_key\|…`, `NUM\|power_off\|…`, `control: …`            | REG 27H / 22H at boot and T; the power-off (`dry` or `real`, the register read and written); what the tiles did and show                                                                                               |
+| `settings: …`                                                           | the kept `tune` settings loaded at boot                                                                                                                                                                                |
+| `KEY\|<key>\|fingerprint=…`, `keys: …`                                  | the public key (redacted to `<key>` by `flash.sh`), the fingerprint, the hub the board is bound to                                                                                                                     |
+| `hub: NOT PAIRED`, `SIGN-IN FAILED`, `OTHER HUB`                        | why the board is not in, with the fingerprint or the two hub ids                                                                                                                                                       |
 
 ## Board facts (ESP32-C6-Touch-AMOLED-2.16)
 

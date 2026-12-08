@@ -220,6 +220,9 @@ struct Tune {
     /// A move's frame rate, and the rate it falls back to once a frame does not fit.
     fps: u32,
     slow_fps: u32,
+    /// Frames over budget step down to `raster::draw_moving` before crisp (`floor=on|off`;
+    /// `motion`'s doc).
+    floor: bool,
 }
 
 impl Tune {
@@ -248,6 +251,14 @@ impl Tune {
                     continue;
                 }
                 Err(SetError::UnknownKey) => {}
+            }
+            if k == "floor" {
+                match v {
+                    "on" | "1" => self.floor = true,
+                    "off" | "0" => self.floor = false,
+                    _ => log::warn!("tune: floor: on or off"),
+                }
+                continue;
             }
             let Ok(n) = v.parse::<u32>() else {
                 log::warn!("tune: {k}: unknown key or value");
@@ -527,7 +538,7 @@ fn main() -> anyhow::Result<()> {
         &FontMeasure,
     );
     let compose_us = now_us() - t;
-    let d = screen.show(list, Filter::Bilinear, false)?;
+    let d = screen.show(list, Filter::Bilinear, false, false)?;
     log::info!(
         "NUM|boot_screen|compose_us={compose_us}|render_us={}|draw_us={}|strips={}",
         d.render_us,
@@ -540,6 +551,7 @@ fn main() -> anyhow::Result<()> {
         paced: true,
         fps: 30,
         slow_fps: 20,
+        floor: true,
     };
     let forget_at_boot = key_held_at_boot();
     let mut store = store::Store::open(nvs.clone())?;
@@ -657,6 +669,8 @@ fn main() -> anyhow::Result<()> {
     // Moves with the content morph, of them in place (a widget changed without a new scene),
     // and how many fell back to crisp.
     let (mut morphs, mut in_place, mut crisp_fallbacks) = (0u32, 0u32, 0u32);
+    // Moves that stepped down to `draw_moving` (frames over budget).
+    let mut moving_fallbacks = 0u32;
 
     // A button event to the hub (numbered, waits for the link).
     macro_rules! to_hub {
@@ -1578,6 +1592,7 @@ fn main() -> anyhow::Result<()> {
             speed: settings.speed,
             ease: settings.ease,
             scope: settings.morph.scope(),
+            floor: tune.floor,
             clock: clock.now().unwrap_or(0),
         };
         if next != target {
@@ -1746,7 +1761,7 @@ fn main() -> anyhow::Result<()> {
                 }
             }
             let t1 = now_us();
-            let d = screen.show(list, Filter::Bilinear, false)?;
+            let d = screen.show(list, Filter::Bilinear, false, false)?;
             let t2 = now_us();
             if waking {
                 waking = false;
@@ -1858,7 +1873,8 @@ fn main() -> anyhow::Result<()> {
             } else {
                 Filter::Bilinear
             };
-            let d = screen.show(list, filter, in_motion && tune.paced)?;
+            let faint_out = in_motion && moving.as_ref().is_some_and(|m| m.moving());
+            let d = screen.show(list, filter, in_motion && tune.paced, faint_out)?;
             let t2 = now_us();
             if waking {
                 // Drawn while the display was off: show it, then fade up.
@@ -1890,6 +1906,7 @@ fn main() -> anyhow::Result<()> {
                 if last {
                     m.log("done");
                     crisp_fallbacks += m.crisp_at.is_some() as u32;
+                    moving_fallbacks += m.moving_at.is_some() as u32;
                     moving = None;
                 }
             }
@@ -1946,7 +1963,7 @@ fn main() -> anyhow::Result<()> {
             t_steady = now;
             let (free, min) = heap();
             log::info!(
-                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|clock={:?}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}|tick_max_rows={}|moves={moves}|morphs={morphs}|in_place={in_place}|crisp_fallbacks={crisp_fallbacks}|presses={presses_n}|os_frames={os_frames}|cc={}|events_sent={sent_events}|acks={acks}|pending={}",
+                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|clock={:?}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}|tick_max_rows={}|moves={moves}|morphs={morphs}|in_place={in_place}|crisp_fallbacks={crisp_fallbacks}|moving_fallbacks={moving_fallbacks}|presses={presses_n}|os_frames={os_frames}|cc={}|events_sent={sent_events}|acks={acks}|pending={}",
                 (now - t_boot) / 1_000_000,
                 net.as_ref().is_some_and(|n| n.wifi_up()),
                 clock.source,

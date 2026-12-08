@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::tokens::{Status, Step, Surface};
-use crate::widget::{Element, Widget};
+use crate::widget::{text_of, Badge, Element, Widget, WidgetKind};
 
 /// The protocol version this core speaks (`PROTOCOL_VERSION`).
 pub const PROTOCOL_VERSION: u32 = 2;
@@ -138,6 +138,12 @@ enum Raw {
         status: Status,
         #[serde(default)]
         surface: Option<Surface>,
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        mark: Option<String>,
+        #[serde(default)]
+        since: Option<Value>,
         elements: Vec<RawElement>,
     },
     Patch {
@@ -213,12 +219,25 @@ impl HubMessage {
                 rev,
                 status,
                 surface,
+                kind,
+                mark,
+                since,
                 elements,
             } => HubMessage::Define(Widget {
                 id,
                 rev,
                 status,
                 surface,
+                // A kind or mark this core does not know (a newer catalog) draws as the default.
+                kind: kind
+                    .as_deref()
+                    .and_then(WidgetKind::from_name)
+                    .unwrap_or_default(),
+                mark: mark.as_deref().and_then(Badge::from_mark),
+                since: since
+                    .as_ref()
+                    .map(|v| text_of(Some(v)).ok_or("since is not a text"))
+                    .transpose()?,
                 elements: elements
                     .into_iter()
                     .map(|e| Element::new(&e.key, &e.ty, e.props))
@@ -275,7 +294,7 @@ impl<'a> Hello<'a> {
             v: PROTOCOL_VERSION,
             device,
             profile: crate::tokens::profile::ID,
-            catalog: 1,
+            catalog: crate::widget::CATALOG,
             elements: &crate::widget::DRAWN,
             touch: true,
             audio: false,
@@ -368,9 +387,9 @@ mod tests {
     #[test]
     fn parses_a_define_with_time_values_and_unknown_elements() {
         let m = HubMessage::parse(
-            r#"{"t":"define","id":"agent-1","rev":2,"status":"working","elements":[
-              {"key":"state","type":"Value","props":{"text":"Working"}},
-              {"key":"name","type":"Label","props":{"text":"api","short":"api"}},
+            r#"{"t":"define","id":"agent-1","rev":2,"status":"working","kind":"agent","since":{"$elapsed":"2026-12-04T17:58:10Z"},"elements":[
+              {"key":"headline","type":"Headline","props":{"text":"Fixing the login redirect"}},
+              {"key":"name","type":"Label","props":{"text":"api"}},
               {"key":"detail","type":"Detail","props":{"text":["cargo test",{"$elapsed":"2026-12-04T17:58:10Z"}]}},
               {"key":"trend","type":"Trend","props":{"values":[1,2]}}]}"#,
         )
@@ -381,6 +400,12 @@ mod tests {
         assert_eq!(w.id, "agent-1");
         assert_eq!(w.status, Status::Working);
         assert_eq!(w.own_surface(), Surface::Grey);
+        assert_eq!(w.kind, WidgetKind::Agent);
+        assert_eq!(w.mark, None);
+        assert!(matches!(
+            w.since,
+            Some(Text::Time(TimeText::Elapsed { .. }))
+        ));
         assert_eq!(w.elements.len(), 4);
         let Kind::Detail { parts } = &w.elements[2].kind else {
             panic!()
@@ -398,7 +423,7 @@ mod tests {
     #[test]
     fn applies_a_patch_to_its_rev_only() {
         let HubMessage::Define(mut w) = HubMessage::parse(
-            r#"{"t":"define","id":"w","rev":1,"status":"calm","elements":[{"key":"v","type":"Value","props":{"text":"21","short":"x"}}]}"#,
+            r#"{"t":"define","id":"w","rev":1,"status":"calm","elements":[{"key":"v","type":"Value","props":{"text":"21"}}]}"#,
         )
         .unwrap() else {
             panic!()
@@ -414,7 +439,6 @@ mod tests {
             w.elements[0].kind,
             Kind::Value {
                 text: Text::Plain("22.5".into()),
-                short: Some("x".into())
             }
         );
         let mut other = set.clone();
@@ -469,9 +493,8 @@ mod tests {
     fn writes_hello_and_events() {
         let h = Hello::new("desk", "0.0.0").to_json();
         assert!(h.starts_with(r#"{"t":"hello","v":2,"device":"desk","profile":"square-240""#));
-        assert!(
-            h.contains(r#""elements":["Label","Value","Detail","Bar","Choice","Shrimp","Result"]"#)
-        );
+        assert!(h.contains(r#""catalog":2"#));
+        assert!(h.contains(r#""elements":["Label","Headline","Value","Detail","Bar","Choice"]"#));
         assert!(
             !h.contains("key") && !h.contains("sig"),
             "unsigned: no key, no sig"

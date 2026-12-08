@@ -338,11 +338,13 @@ fn stroke(l: &mut DisplayList, x: f32, y: f32, w: f32, h: f32, r: f32, width: f3
     });
 }
 
+/// A glyph in a `size` box, its colours in the order of its roles (the device's glyphs have at
+/// most two; the third is unused).
 fn glyph(l: &mut DisplayList, g: GlyphId, x: f32, y: f32, size: f32, colors: [Color; 2]) {
     l.cmds.push(Cmd::Glyph {
         glyph: g,
         rect: rect(x, y, size, size),
-        colors,
+        colors: [colors[0], colors[1], colors[1]],
         alpha: 255,
     });
 }

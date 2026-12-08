@@ -3,11 +3,12 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #2A2826
-    glyph shrimp 60,70 152x152 #F4EFE8
-    glyph shrimpEyeOpen 60,70 152x152 #2A2826
-    text 60,230 lh40 w125+4/16 32@600 #8A8580 "fix-auth"
-    text 60,270 lh92 w332+2/16 88@700 #F4EFE8 "Working"
-    text 60,370 lh40 w268+13/16 32@500 #8A8580 "npm test · 1m 30s"
+    glyph kindAgent 60,70 44x44 #F4EFE8/#2A2826
+    text 122,73 lh38 w117+7/16 30@600 #F4EFE8 "fix-auth"
+    text 326+15/16,74 lh36 w93+1/16 28@500 #8A8580 "1m 30s"
+    text 60,134 lh92 w333+8/16 88@700 #F4EFE8 "Running"
+    text 60,226 lh92 w344+8/16 88@700 #F4EFE8 "the auth"
+    text 60,318 lh92 w207+9/16 88@700 #F4EFE8 "tests"
   unclip
 unclip
 == scene 1 at 20000 ms
@@ -15,23 +16,25 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #2A2826
-    glyph shrimp 60,70 152x152 #F4EFE8
-    glyph shrimpEyeOpen 60,70 152x152 #2A2826
-    text 60,230 lh40 w125+4/16 32@600 #8A8580 "fix-auth"
-    text 60,270 lh92 w332+2/16 88@700 #F4EFE8 "Working"
-    text 60,370 lh40 w240+2/16 32@500 #8A8580 "Edit auth.ts · 0s"
+    glyph kindAgent 60,70 44x44 #F4EFE8/#2A2826
+    text 122,73 lh38 w117+7/16 30@600 #F4EFE8 "fix-auth"
+    text 387+4/16,74 lh36 w32+12/16 28@500 #8A8580 "0s"
+    text 60,134 lh92 w240+7/16 88@700 #F4EFE8 "Fixing"
+    text 60,226 lh92 w354+12/16 88@700 #F4EFE8 "the login"
+    text 60,318 lh92 w316+13/16 88@700 #F4EFE8 "redirect"
   unclip
 unclip
 == scene 2 at 45000 ms
 clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
-    fill 0,0 480x480 r92 #2A2826
-    glyph shrimp 60,78 152x152 #FF6A3D
-    glyph shrimpEyeAsks 60,78 152x152 #2A2826
-    text 60,238 lh40 w125+4/16 32@600 #8A8580 "fix-auth"
-    text 60,278 lh76 w346+10/16 72@700 #F4EFE8 "Needs you"
-    text 60,362 lh40 w227 32@500 #8A8580 "Bash · git push"
+    fill 0,0 480x480 r92 #FF6A3D
+    glyph kindAgent 60,89 44x44 #000000/#FF6A3D
+    text 122,92 lh38 w117+7/16 30@600 #000000 "fix-auth"
+    text 387+4/16,93 lh36 w32+12/16 28@500 #000000 "0s"
+    text 60,153 lh92 w303+15/16 88@700 #000000 "Push to"
+    text 60,245 lh92 w278+4/16 88@700 #000000 "origin?"
+    text 60,351 lh40 w227 32@500 #000000 "Bash · git push"
   unclip
 unclip
 == scene 3 at 45000 ms
@@ -39,23 +42,25 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #FF6A3D
-    glyph shrimp 60,78 152x152 #000000
-    glyph shrimpEyeAsks 60,78 152x152 #FF6A3D
-    text 60,238 lh40 w125+4/16 32@600 #000000 "fix-auth"
-    text 60,278 lh76 w346+10/16 72@700 #000000 "Needs you"
-    text 60,362 lh40 w227 32@500 #000000 "Bash · git push"
+    glyph kindAgent 60,89 44x44 #000000/#FF6A3D
+    text 122,92 lh38 w117+7/16 30@600 #000000 "fix-auth"
+    text 387+4/16,93 lh36 w32+12/16 28@500 #000000 "0s"
+    text 60,153 lh92 w303+15/16 88@700 #000000 "Push to"
+    text 60,245 lh92 w278+4/16 88@700 #000000 "origin?"
+    text 60,351 lh40 w227 32@500 #000000 "Bash · git push"
   unclip
 unclip
 == scene 4 at 75000 ms
 clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
-    fill 0,0 480x480 r92 #FF6A3D
-    glyph shrimp 60,70 152x152 #000000
-    glyph shrimpEyeOpen 60,70 152x152 #FF6A3D
-    text 60,230 lh40 w125+4/16 32@600 #000000 "fix-auth"
-    text 60,270 lh92 w332+2/16 88@700 #000000 "Working"
-    text 60,370 lh40 w188+6/16 32@500 #000000 "git push · 0s"
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindAgent 60,89 44x44 #F4EFE8/#2A2826
+    text 122,92 lh38 w117+7/16 30@600 #F4EFE8 "fix-auth"
+    text 387+4/16,93 lh36 w32+12/16 28@500 #8A8580 "0s"
+    text 60,153 lh92 w322+15/16 88@700 #F4EFE8 "Pushing"
+    text 60,245 lh92 w260+6/16 88@700 #F4EFE8 "the fix"
+    text 60,351 lh40 w128+2/16 32@500 #8A8580 "git push"
   unclip
 unclip
 == scene 5 at 75000 ms
@@ -63,23 +68,26 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #2A2826
-    glyph shrimp 60,70 152x152 #F4EFE8
-    glyph shrimpEyeOpen 60,70 152x152 #2A2826
-    text 60,230 lh40 w125+4/16 32@600 #8A8580 "fix-auth"
-    text 60,270 lh92 w332+2/16 88@700 #F4EFE8 "Working"
-    text 60,370 lh40 w188+6/16 32@500 #8A8580 "git push · 0s"
+    glyph kindAgent 60,89 44x44 #F4EFE8/#2A2826
+    text 122,92 lh38 w117+7/16 30@600 #F4EFE8 "fix-auth"
+    text 387+4/16,93 lh36 w32+12/16 28@500 #8A8580 "0s"
+    text 60,153 lh92 w322+15/16 88@700 #F4EFE8 "Pushing"
+    text 60,245 lh92 w260+6/16 88@700 #F4EFE8 "the fix"
+    text 60,351 lh40 w128+2/16 32@500 #8A8580 "git push"
   unclip
 unclip
 == scene 6 at 120000 ms
 clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
-    fill 0,0 480x480 r92 #2A2826
-    glyph shrimp 60,70 152x152 #FF6A3D
-    glyph shrimpEyeOpen 60,70 152x152 #2A2826
-    text 60,230 lh40 w125+4/16 32@600 #8A8580 "fix-auth"
-    text 60,270 lh92 w206+14/16 88@700 #F4EFE8 "Done"
-    text 60,370 lh40 w344+3/16 32@500 #8A8580 "12 files changed · 3m…"
+    fill 0,0 480x480 r92 #F4EFE8
+    glyph kindAgentLarge 60,71 112x112 #000000/#F4EFE8
+    glyph badgeCheck 133+12/16,140+12/16 62+8/16x62+8/16 #F4EFE8/#000000/#F4EFE8
+    text 60,205 lh38 w117+7/16 30@600 #000000 "fix-auth"
+    text 363+9/16,205 lh38 w56+7/16 28@500 #5A5652 "now"
+    text 60,247 lh58 w355+8/16 56@700 #000000 "Login redirect"
+    text 60,305 lh58 w128+12/16 56@700 #000000 "fixed"
+    text 60,369 lh40 w344+3/16 32@500 #5A5652 "12 files changed · 3m…"
   unclip
 unclip
 == scene 7 at 120000 ms
@@ -87,10 +95,12 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #F4EFE8
-    glyph shrimp 60,70 152x152 #FF6A3D
-    glyph shrimpEyeOpen 60,70 152x152 #F4EFE8
-    text 60,230 lh40 w125+4/16 32@600 #5A5652 "fix-auth"
-    text 60,270 lh92 w206+14/16 88@700 #000000 "Done"
-    text 60,370 lh40 w344+3/16 32@500 #5A5652 "12 files changed · 3m…"
+    glyph kindAgentLarge 60,71 112x112 #000000/#F4EFE8
+    glyph badgeCheck 133+12/16,140+12/16 62+8/16x62+8/16 #F4EFE8/#000000/#F4EFE8
+    text 60,205 lh38 w117+7/16 30@600 #000000 "fix-auth"
+    text 363+9/16,205 lh38 w56+7/16 28@500 #5A5652 "now"
+    text 60,247 lh58 w355+8/16 56@700 #000000 "Login redirect"
+    text 60,305 lh58 w128+12/16 56@700 #000000 "fixed"
+    text 60,369 lh40 w344+3/16 32@500 #5A5652 "12 files changed · 3m…"
   unclip
 unclip

@@ -69,6 +69,70 @@ fn in_motion(list: &DisplayList) -> DisplayList {
     out
 }
 
+/// An accordion of six (no shared scenario has one): an open ask of 80 over five strips of 30,
+/// agents working and a timer. `main`'s bench runs the same panes with version-1 widgets.
+fn six() -> Step {
+    use shrimp_core::protocol::{HubMessage, Scene};
+    let since = "{\"$elapsed\":\"2026-12-04T17:57:46Z\"}";
+    let agent = |id: &str, name: &str, headline: &str| {
+        format!(
+            r#"{{"t":"define","id":"{id}","rev":0,"status":"working","kind":"agent","since":{since},"elements":[
+            {{"key":"headline","type":"Headline","props":{{"text":"{headline}"}}}},
+            {{"key":"name","type":"Label","props":{{"text":"{name}"}}}}]}}"#
+        )
+    };
+    let defines = [
+        r#"{"t":"define","id":"ask","rev":0,"status":"needs-you","kind":"agent","since":"1m","elements":[
+            {"key":"question","type":"Headline","props":{"text":"Run the migration on staging?"}},
+            {"key":"name","type":"Label","props":{"text":"api"}},
+            {"key":"choice","type":"Choice","props":{"options":[{"label":"No","value":"no"},{"label":"Yes","value":"yes"}]}}]}"#.to_string(),
+        agent("a", "openshrimp", "Fixing the login redirect"),
+        agent("b", "docs", "Writing the guide"),
+        agent("c", "web", "Running the e2e tests"),
+        agent("d", "infra", "Updating the flake"),
+        r#"{"t":"define","id":"t","rev":0,"status":"calm","kind":"timer","elements":[
+            {"key":"value","type":"Value","props":{"text":{"$countdown":"2026-12-04T18:12:40Z"}}},
+            {"key":"label","type":"Label","props":{"text":"Pasta"}}]}"#.to_string(),
+    ];
+    let widgets = defines
+        .iter()
+        .map(|d| match HubMessage::parse(d).unwrap() {
+            HubMessage::Define(w) => (w.id.clone(), w),
+            m => panic!("{m:?}"),
+        })
+        .collect();
+    let pane = |id: &str, size: &str, length: u32, surface: &str| {
+        format!(r#"{{"widget":"{id}","size":"{size}","length":{length},"surface":"{surface}"}}"#)
+    };
+    let panes = [
+        pane("ask", "third", 80, "orange"),
+        pane("a", "strip", 30, "grey"),
+        pane("b", "strip", 30, "calm2"),
+        pane("c", "strip", 30, "grey"),
+        pane("d", "strip", 30, "calm2"),
+        pane("t", "strip", 30, "black"),
+    ];
+    let scene = format!(
+        r#"{{"profile":"square-240","layout":"stack","direction":"vertical","panes":[{}]}}"#,
+        panes.join(",")
+    );
+    Step {
+        at: 0,
+        now: shrimp_core::time::parse_timestamp("2026-12-04T18:00:00Z").unwrap(),
+        frame: shrimp_core::frame::frame_of(&Scene::parse(&scene).unwrap()),
+        widgets,
+        answers: Default::default(),
+    }
+}
+
+/// The first scene of a scenario with `n` panes.
+fn by_panes(steps: &[Step], n: usize) -> &Step {
+    steps
+        .iter()
+        .find(|s| s.frame.panes.len() == n)
+        .unwrap_or_else(|| panic!("no scene with {n} panes"))
+}
+
 /// Median ms per frame over `n` frames, and the allocations made while drawing.
 fn time(list: &DisplayList, cut: Cut, opts: &Options, n: usize) -> (f64, usize) {
     let areas: Vec<Area> = cut.areas().collect();
@@ -120,14 +184,15 @@ fn stack_peak(f: &dyn Fn()) -> usize {
 }
 
 fn main() {
-    let steps = scenario("agents-and-timer");
-    let by_panes = |n: usize| {
-        steps
-            .iter()
-            .find(|s| s.frame.panes.len() == n)
-            .unwrap_or_else(|| panic!("no scene with {n} panes"))
-    };
-    let scenes = [("two panes", by_panes(2)), ("four panes", by_panes(4))];
+    let agents = scenario("agents-and-timer");
+    let ladder = scenario("ladder-agent");
+    let accordion = six();
+    let scenes = [
+        ("full-screen agent", by_panes(&ladder, 1)),
+        ("two panes", by_panes(&agents, 2)),
+        ("four panes", by_panes(&agents, 4)),
+        ("accordion of six", &accordion),
+    ];
     let cuts = [
         ("columns 16", Cut::Columns(16)),
         ("columns 32", Cut::Columns(32)),
@@ -158,42 +223,43 @@ fn main() {
             );
         }
     }
-    // Where the time goes: the four-pane scene at rest with one kind of command at a time.
-    let full = scenes[1].1.list();
-    let only = |f: &dyn Fn(&Cmd) -> bool| DisplayList {
-        cmds: full
-            .cmds
-            .iter()
-            .filter(|c| matches!(c, Cmd::Clip { .. } | Cmd::Unclip) || f(c))
-            .cloned()
-            .collect(),
-    };
-    println!("\nFour panes at rest by kind of command, ms per frame\n");
-    println!("| Commands | Columns 16 | Columns 32 | Bands 32 |");
-    println!("|---|---|---|---|");
-    for (name, list) in [
-        (
-            "fills (rounded rectangles)",
-            only(&|c| matches!(c, Cmd::Fill { .. })),
-        ),
-        (
-            "strokes and glyphs",
-            only(&|c| matches!(c, Cmd::Stroke { .. } | Cmd::Glyph { .. })),
-        ),
-        ("text", only(&|c| matches!(c, Cmd::Text(_)))),
-    ] {
-        let t: Vec<String> = [Cut::Columns(16), Cut::Columns(32), Cut::Bands(32)]
-            .iter()
-            .map(|c| format!("{:.3}", time(&list, *c, &bil, 200).0))
-            .collect();
-        println!("| {name} | {} |", t.join(" | "));
+    // Where the time goes: the four-pane scene and the accordion of six at rest, one kind of
+    // command at a time.
+    for (what, i) in [("Four panes", 2), ("The accordion of six", 3)] {
+        let full = scenes[i].1.list();
+        let only = |f: &dyn Fn(&Cmd) -> bool| DisplayList {
+            cmds: full
+                .cmds
+                .iter()
+                .filter(|c| matches!(c, Cmd::Clip { .. } | Cmd::Unclip) || f(c))
+                .cloned()
+                .collect(),
+        };
+        println!("\n{what} at rest by kind of command, ms per frame\n");
+        println!("| Commands | Columns 16 | Columns 32 | Bands 32 |");
+        println!("|---|---|---|---|");
+        for (name, list) in [
+            (
+                "fills (rounded rectangles)",
+                only(&|c| matches!(c, Cmd::Fill { .. })),
+            ),
+            ("strokes", only(&|c| matches!(c, Cmd::Stroke { .. }))),
+            ("glyphs", only(&|c| matches!(c, Cmd::Glyph { .. }))),
+            ("text", only(&|c| matches!(c, Cmd::Text(_)))),
+        ] {
+            let t: Vec<String> = [Cut::Columns(16), Cut::Columns(32), Cut::Bands(32)]
+                .iter()
+                .map(|c| format!("{:.3}", time(&list, *c, &bil, 200).0))
+                .collect();
+            println!("| {name} ({}) | {} |", list.cmds.len(), t.join(" | "));
+        }
     }
     println!("\nHeap allocations while drawing: {heap}");
 
     morph_bench(&mut heap);
 
     // Stack: in a thread of its own, so the painted region is fresh.
-    let four = in_motion(&scenes[1].1.list());
+    let four = in_motion(&scenes[2].1.list());
     let peak = std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)
         .spawn(move || {

@@ -3,11 +3,12 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    text 60,111 lh40 w86+14/16 32@600 #8A8580 "Pasta"
-    text 60,151 lh126 w297+6/16 120@700 #F4EFE8 "12:40"
-    fill 60,297 240x12 r6 #2A2826
-    fill 60,297 152x12 r6 #F4EFE8
-    text 60,329 lh40 w144+9/16 32@500 #8A8580 "of 20 min"
+    glyph kindTimer 60,101 44x44 #F4EFE8/#000000
+    text 122,104 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,161 lh126 w297+6/16 120@700 #F4EFE8 "12:40"
+    fill 60,307 240x12 r6 #2A2826
+    fill 60,307 152x12 r6 #F4EFE8
+    text 60,339 lh40 w144+9/16 32@500 #8A8580 "of 20 min"
   unclip
 unclip
 == scene 1 at 0 ms
@@ -16,17 +17,19 @@ clip 0,0 480x480 r92
   fill 0,238 480x4 #000000
   clip 0,0 480x238 r92/92/0/0
     fill 0,0 480x238 r92/92/0/0 #000000
-    text 60,50 lh38 w81+7/16 30@600 #8A8580 "Pasta"
-    text 60,88 lh100 w237+14/16 96@700 #F4EFE8 "12:40"
-    fill 60,200 240x12 r6 #2A2826
-    fill 60,200 152x12 r6 #F4EFE8
+    glyph kindTimer 60,44 44x44 #F4EFE8/#000000
+    text 122,47 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,94 lh100 w237+14/16 96@700 #F4EFE8 "12:40"
+    fill 60,206 240x12 r6 #2A2826
+    fill 60,206 152x12 r6 #F4EFE8
   unclip
   clip 0,242 480x238 r0/0/92/92
     fill 0,242 480x238 r0/0/92/92 #2A2826
-    text 60,296 lh38 w44+5/16 30@600 #8A8580 "api"
-    text 60,334 lh68 w241+9/16 64@700 #F4EFE8 "Working"
-    glyph shrimp 312,295 108x108 #F4EFE8
-    glyph shrimpEyeOpen 312,295 108x108 #2A2826
+    glyph kindAgent 60,264 44x44 #F4EFE8/#2A2826
+    text 122,267 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 327+2/16,268 lh36 w92+14/16 28@500 #8A8580 "1m 50s"
+    text 60,318 lh58 w252+13/16 56@700 #F4EFE8 "Fixing the"
+    text 60,376 lh58 w340+1/16 56@700 #F4EFE8 "login redirect"
   unclip
 unclip
 == scene 2 at 0 ms
@@ -36,24 +39,25 @@ clip 0,0 480x480 r92
   fill 0,320 480x4 #000000
   clip 0,0 480x158 r92/92/0/0
     fill 0,0 480x158 r92/92/0/0 #000000
-    text 60,62 lh38 w81+7/16 30@600 #8A8580 "Pasta"
+    glyph kindTimer 60,59 44x44 #F4EFE8/#000000
+    text 122,62 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
     text 281+4/16,52 lh58 w138+12/16 56@700 #F4EFE8 "12:40"
     fill 60,122 360x8 r4 #2A2826
     fill 60,122 228x8 r4 #F4EFE8
   unclip
   clip 0,162 480x158
     fill 0,162 480x158 #2A2826
-    glyph shrimp 32,205 72x72 #F4EFE8
-    glyph shrimpEyeOpen 32,205 72x72 #2A2826
-    text 112,222 lh38 w44+5/16 30@600 #8A8580 "api"
-    text 208+10/16,212 lh58 w211+6/16 56@700 #F4EFE8 "Working"
+    glyph kindAgent 60,193 44x44 #F4EFE8/#2A2826
+    text 122,196 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 327+2/16,197 lh36 w92+14/16 28@500 #8A8580 "1m 50s"
+    text 60,243 lh46 w341+4/16 44@700 #F4EFE8 "Fixing the login…"
   unclip
   clip 0,324 480x156 r0/0/92/92
     fill 0,324 480x156 r0/0/92/92 #2A2826
-    glyph shrimp 32,354 72x72 #F4EFE8
-    glyph shrimpEyeOpen 32,354 72x72 #2A2826
-    text 112,371 lh38 w60+2/16 30@600 #8A8580 "web"
-    text 208+10/16,361 lh58 w211+6/16 56@700 #F4EFE8 "Working"
+    glyph kindAgent 60,342 44x44 #F4EFE8/#2A2826
+    text 122,345 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 370+8/16,346 lh36 w49+8/16 28@500 #8A8580 "20s"
+    text 60,392 lh46 w344+4/16 44@700 #F4EFE8 "Moving the hea…"
   unclip
 unclip
 == scene 3 at 0 ms
@@ -64,24 +68,31 @@ clip 0,0 480x480 r92
   fill 0,360 480x4 #000000
   clip 0,0 480x118 r92/92/0/0
     fill 0,0 480x118 r92/92/0/0 #000000
-    text 60,52 lh38 w81+7/16 30@600 #8A8580 "Pasta"
+    glyph kindTimer 60,49 44x44 #F4EFE8/#000000
+    text 122,52 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
     text 301+1/16,46 lh50 w118+15/16 48@700 #F4EFE8 "12:40"
     fill 0,112 304x6 #F4EFE8
   unclip
   clip 0,122 480x118
     fill 0,122 480x118 #2A2826
-    text 60,162 lh38 w44+5/16 30@600 #8A8580 "api"
-    text 238+14/16,156 lh50 w181+2/16 48@700 #F4EFE8 "Working"
+    glyph kindAgent 60,140 44x44 #F4EFE8/#2A2826
+    text 122,143 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 327+2/16,144 lh36 w92+14/16 28@500 #8A8580 "1m 50s"
+    text 60,186 lh36 w355+12/16 34@700 #F4EFE8 "Fixing the login redir…"
   unclip
   clip 0,244 480x116
     fill 0,244 480x116 #2A2826
-    text 60,283 lh38 w60+2/16 30@600 #8A8580 "web"
-    text 238+14/16,277 lh50 w181+2/16 48@700 #F4EFE8 "Working"
+    glyph kindAgent 60,261 44x44 #F4EFE8/#2A2826
+    text 122,264 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 370+8/16,265 lh36 w49+8/16 28@500 #8A8580 "20s"
+    text 60,307 lh36 w353+1/16 34@700 #F4EFE8 "Moving the header t…"
   unclip
   clip 0,364 480x116 r0/0/92/92
     fill 0,364 480x116 r0/0/92/92 #2A2826
-    text 60,391 lh38 w71 30@600 #8A8580 "docs"
-    text 238+14/16,385 lh50 w181+2/16 48@700 #F4EFE8 "Working"
+    glyph kindAgent 60,369 44x44 #F4EFE8/#2A2826
+    text 122,372 lh38 w71 30@600 #F4EFE8 "docs"
+    text 343+15/16,373 lh36 w76+1/16 28@500 #8A8580 "1m 0s"
+    text 60,415 lh36 w359+14/16 34@700 #F4EFE8 "Writing the setup gu…"
   unclip
 unclip
 == scene 4 at 8000 ms
@@ -92,25 +103,32 @@ clip 0,0 480x480 r92
   fill 0,360 480x4 #000000
   clip 0,0 480x118 r92/92/0/0
     fill 0,0 480x118 r92/92/0/0 #000000
-    text 60,52 lh38 w81+7/16 30@600 #8A8580 "Pasta"
+    glyph kindTimer 60,49 44x44 #F4EFE8/#000000
+    text 122,52 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
     text 305,46 lh50 w115 48@700 #F4EFE8 "12:32"
     fill 0,112 300+13/16x6 #F4EFE8
   unclip
   clip 0,122 480x118
     fill 0,122 480x118 #F4EFE8
-    text 60,162 lh38 w44+5/16 30@600 #5A5652 "api"
-    text 307+2/16,156 lh50 w112+14/16 48@700 #000000 "Done"
-    glyph markCheck 257+2/16,163 36x36 #000000
+    glyph kindAgent 60,140 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,157 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,143 lh38 w44+5/16 30@600 #000000 "api"
+    text 363+9/16,144 lh36 w56+7/16 28@500 #5A5652 "now"
+    text 60,186 lh36 w315+3/16 34@700 #000000 "Login redirect fixed"
   unclip
   clip 0,244 480x116
     fill 0,244 480x116 #2A2826
-    text 60,283 lh38 w60+2/16 30@600 #8A8580 "web"
-    text 238+14/16,277 lh50 w181+2/16 48@700 #F4EFE8 "Working"
+    glyph kindAgent 60,261 44x44 #F4EFE8/#2A2826
+    text 122,264 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 371+7/16,265 lh36 w48+9/16 28@500 #8A8580 "28s"
+    text 60,307 lh36 w353+1/16 34@700 #F4EFE8 "Moving the header t…"
   unclip
   clip 0,364 480x116 r0/0/92/92
     fill 0,364 480x116 r0/0/92/92 #2A2826
-    text 60,391 lh38 w71 30@600 #8A8580 "docs"
-    text 238+14/16,385 lh50 w181+2/16 48@700 #F4EFE8 "Working"
+    glyph kindAgent 60,369 44x44 #F4EFE8/#2A2826
+    text 122,372 lh38 w71 30@600 #F4EFE8 "docs"
+    text 344+14/16,373 lh36 w75+2/16 28@500 #8A8580 "1m 8s"
+    text 60,415 lh36 w359+14/16 34@700 #F4EFE8 "Writing the setup gu…"
   unclip
 unclip
 == scene 5 at 15000 ms
@@ -121,26 +139,35 @@ clip 0,0 480x480 r92
   fill 0,212 480x4 #000000
   clip 0,0 480x68 r92/92/0/0
     fill 0,0 480x68 r92/92/0/0 #000000
-    text 60,28 lh36 w76 28@600 #8A8580 "Pasta"
+    glyph kindTimer 60,24 44x44 #F4EFE8/#000000
+    text 122,27 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
     text 348+6/16,30 lh32 w71+10/16 30@700 #F4EFE8 "12:25"
     fill 0,64 298x4 #F4EFE8
   unclip
   clip 0,72 480x68
     fill 0,72 480x68 #F4EFE8
-    text 60,88 lh36 w41+6/16 28@600 #5A5652 "api"
-    text 349+8/16,90 lh32 w70+8/16 30@700 #000000 "Done"
-    glyph markCheck 299+8/16,88 36x36 #000000
+    glyph kindAgent 60,84 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,101 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,87 lh38 w44+5/16 30@600 #000000 "api"
+    text 197+8/16,90 lh32 w222+8/16 30@700 #000000 "Login redirect…"
   unclip
   clip 0,144 480x68
     fill 0,144 480x68 #2A2826
-    text 60,160 lh36 w56+2/16 28@600 #8A8580 "web"
-    text 306+12/16,162 lh32 w113+4/16 30@700 #F4EFE8 "Working"
+    glyph kindAgent 60,156 44x44 #F4EFE8/#2A2826
+    text 122,159 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 210+5/16,162 lh32 w209+11/16 30@700 #F4EFE8 "Moving the h…"
   unclip
   clip 0,216 480x264 r0/0/92/92
     fill 0,216 480x264 r0/0/92/92 #FF6A3D
-    text 60,273 lh30 w69+14/16 24@700 #000000 "DOCS"
-    text 60,307 lh46 w358+6/16 44@700 #000000 "Run the migration"
-    text 60,353 lh46 w238+12/16 44@700 #000000 "on staging?"
+    glyph kindAgent 60,267 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,290 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,253 lh36 w288+8/16 34@700 #000000 "Run the migration"
+    text 128,289 lh36 w191+15/16 34@700 #000000 "on staging?"
+    stroke 60,339 170x80 r40 w4 #000000
+    text 123+4/16,359 lh40 w43+9/16 34@600 #000000 "No"
+    fill 250,339 170x80 r40 #000000
+    stroke 250,339 170x80 r40 w4 #000000
+    text 303+6/16,359 lh40 w63+5/16 34@600 #FF6A3D "Run"
   unclip
 unclip
 == scene 6 at 24000 ms
@@ -151,26 +178,35 @@ clip 0,0 480x480 r92
   fill 0,212 480x4 #000000
   clip 0,0 480x68 r92/92/0/0
     fill 0,0 480x68 r92/92/0/0 #000000
-    text 60,28 lh36 w76 28@600 #8A8580 "Pasta"
+    glyph kindTimer 60,24 44x44 #F4EFE8/#000000
+    text 122,27 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
     text 352+1/16,30 lh32 w67+15/16 30@700 #F4EFE8 "12:16"
     fill 0,64 294+6/16x4 #F4EFE8
   unclip
   clip 0,72 480x68
     fill 0,72 480x68 #F4EFE8
-    text 60,88 lh36 w41+6/16 28@600 #5A5652 "api"
-    text 349+8/16,90 lh32 w70+8/16 30@700 #000000 "Done"
-    glyph markCheck 299+8/16,88 36x36 #000000
+    glyph kindAgent 60,84 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,101 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,87 lh38 w44+5/16 30@600 #000000 "api"
+    text 197+8/16,90 lh32 w222+8/16 30@700 #000000 "Login redirect…"
   unclip
   clip 0,144 480x68
     fill 0,144 480x68 #2A2826
-    text 60,160 lh36 w56+2/16 28@600 #8A8580 "web"
-    text 306+12/16,162 lh32 w113+4/16 30@700 #F4EFE8 "Working"
+    glyph kindAgent 60,156 44x44 #F4EFE8/#2A2826
+    text 122,159 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 210+5/16,162 lh32 w209+11/16 30@700 #F4EFE8 "Moving the h…"
   unclip
   clip 0,216 480x264 r0/0/92/92
     fill 0,216 480x264 r0/0/92/92 #FF6A3D
-    text 60,273 lh30 w69+14/16 24@700 #000000 "DOCS"
-    text 60,307 lh46 w358+6/16 44@700 #000000 "Run the migration"
-    text 60,353 lh46 w238+12/16 44@700 #000000 "on staging?"
+    glyph kindAgent 60,267 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,290 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,253 lh36 w288+8/16 34@700 #000000 "Run the migration"
+    text 128,289 lh36 w191+15/16 34@700 #000000 "on staging?"
+    stroke 60,339 170x80 r40 w4 #000000
+    text 123+4/16,359 lh40 w43+9/16 34@600 #000000 "No"
+    fill 250,339 170x80 r40 #000000
+    stroke 250,339 170x80 r40 w4 #000000
+    text 303+6/16,359 lh40 w63+5/16 34@600 #FF6A3D "Run"
   unclip
 unclip
 == scene 7 at 25000 ms
@@ -181,25 +217,32 @@ clip 0,0 480x480 r92
   fill 0,360 480x4 #000000
   clip 0,0 480x118 r92/92/0/0
     fill 0,0 480x118 r92/92/0/0 #000000
-    text 60,52 lh38 w81+7/16 30@600 #8A8580 "Pasta"
+    glyph kindTimer 60,49 44x44 #F4EFE8/#000000
+    text 122,52 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
     text 312+3/16,46 lh50 w107+13/16 48@700 #F4EFE8 "12:15"
     fill 0,112 294x6 #F4EFE8
   unclip
   clip 0,122 480x118
     fill 0,122 480x118 #F4EFE8
-    text 60,162 lh38 w44+5/16 30@600 #5A5652 "api"
-    text 307+2/16,156 lh50 w112+14/16 48@700 #000000 "Done"
-    glyph markCheck 257+2/16,163 36x36 #000000
+    glyph kindAgent 60,140 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,157 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,143 lh38 w44+5/16 30@600 #000000 "api"
+    text 363+9/16,144 lh36 w56+7/16 28@500 #5A5652 "now"
+    text 60,186 lh36 w315+3/16 34@700 #000000 "Login redirect fixed"
   unclip
   clip 0,244 480x116
     fill 0,244 480x116 #2A2826
-    text 60,283 lh38 w60+2/16 30@600 #8A8580 "web"
-    text 238+14/16,277 lh50 w181+2/16 48@700 #F4EFE8 "Working"
+    glyph kindAgent 60,261 44x44 #F4EFE8/#2A2826
+    text 122,264 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 370+14/16,265 lh36 w49+2/16 28@500 #8A8580 "45s"
+    text 60,307 lh36 w353+1/16 34@700 #F4EFE8 "Moving the header t…"
   unclip
   clip 0,364 480x116 r0/0/92/92
     fill 0,364 480x116 r0/0/92/92 #2A2826
-    text 60,391 lh38 w71 30@600 #8A8580 "docs"
-    text 238+14/16,385 lh50 w181+2/16 48@700 #F4EFE8 "Working"
+    glyph kindAgent 60,369 44x44 #F4EFE8/#2A2826
+    text 122,372 lh38 w71 30@600 #F4EFE8 "docs"
+    text 387+4/16,373 lh36 w32+12/16 28@500 #8A8580 "0s"
+    text 60,415 lh36 w359+14/16 34@700 #F4EFE8 "Writing the setup gu…"
   unclip
 unclip
 == scene 8 at 40000 ms
@@ -209,23 +252,24 @@ clip 0,0 480x480 r92
   fill 0,320 480x4 #000000
   clip 0,0 480x158 r92/92/0/0
     fill 0,0 480x158 r92/92/0/0 #000000
-    text 60,62 lh38 w81+7/16 30@600 #8A8580 "Pasta"
+    glyph kindTimer 60,59 44x44 #F4EFE8/#000000
+    text 122,62 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
     text 280+9/16,52 lh58 w139+7/16 56@700 #F4EFE8 "12:00"
     fill 60,122 360x8 r4 #2A2826
     fill 60,122 216x8 r4 #F4EFE8
   unclip
   clip 0,162 480x158
     fill 0,162 480x158 #2A2826
-    glyph shrimp 32,205 72x72 #F4EFE8
-    glyph shrimpEyeOpen 32,205 72x72 #2A2826
-    text 112,222 lh38 w60+2/16 30@600 #8A8580 "web"
-    text 208+10/16,212 lh58 w211+6/16 56@700 #F4EFE8 "Working"
+    glyph kindAgent 60,193 44x44 #F4EFE8/#2A2826
+    text 122,196 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 343+15/16,197 lh36 w76+1/16 28@500 #8A8580 "1m 0s"
+    text 60,243 lh46 w344+4/16 44@700 #F4EFE8 "Moving the hea…"
   unclip
   clip 0,324 480x156 r0/0/92/92
     fill 0,324 480x156 r0/0/92/92 #2A2826
-    glyph shrimp 32,354 72x72 #F4EFE8
-    glyph shrimpEyeOpen 32,354 72x72 #2A2826
-    text 112,371 lh38 w71 30@600 #8A8580 "docs"
-    text 208+10/16,361 lh58 w211+6/16 56@700 #F4EFE8 "Working"
+    glyph kindAgent 60,342 44x44 #F4EFE8/#2A2826
+    text 122,345 lh38 w71 30@600 #F4EFE8 "docs"
+    text 376+6/16,346 lh36 w43+10/16 28@500 #8A8580 "15s"
+    text 60,392 lh46 w358+1/16 44@700 #F4EFE8 "Writing the setu…"
   unclip
 unclip

@@ -84,19 +84,15 @@ describe("tokens", () => {
       for (const ref of Object.values(surface)) expect(tokens.colors[ref]).toBeDefined();
   });
 
-  /** Version-1 elements whose tokens the Rust core still reads until it follows (#68). */
-  const CORE_LEGACY = ["Shrimp", "Result"];
-
   test("the column order names elements of the catalog, each once", () => {
     const p = profile("square-240");
-    for (const t of p.columnOrder)
-      expect([...ELEMENT_TYPES, ...CORE_LEGACY] as readonly string[]).toContain(t);
+    for (const t of p.columnOrder) expect(ELEMENT_TYPES as readonly string[]).toContain(t);
     expect(new Set(p.columnOrder).size).toBe(p.columnOrder.length);
   });
 
   test("the drop table covers every element and every pane", () => {
     const p = profile();
-    expect(Object.keys(p.drop).sort()).toEqual([...ELEMENT_TYPES, ...CORE_LEGACY].sort());
+    expect(Object.keys(p.drop).sort()).toEqual([...ELEMENT_TYPES].sort());
     for (const row of Object.values(p.drop))
       expect(Object.keys(row).sort()).toEqual([...PANE_NAMES].sort());
     expect(p.panes.map((x) => x.name)).toEqual([...PANE_NAMES]);

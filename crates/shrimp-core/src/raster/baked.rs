@@ -139,7 +139,9 @@ mod tests {
             type_scale::LABEL,
             type_scale::DETAIL,
             type_scale::BUTTON,
-            type_scale::OVERLINE,
+            type_scale::HEADLINE,
+            type_scale::HEADLINE_SMALL,
+            type_scale::TIME,
         ] {
             for step in Step::ALL {
                 for s in style.sizes(step) {
@@ -179,22 +181,49 @@ mod tests {
 
     #[test]
     fn every_glyph_role_has_a_ladder() {
-        for g in [
-            GlyphId::Shrimp,
-            GlyphId::ShrimpEyeOpen,
-            GlyphId::Disc,
-            GlyphId::DiscCheck,
-            GlyphId::MarkCheck,
-            GlyphId::MarkCross,
-            GlyphId::Handoff,
+        use crate::tokens::metrics;
+        let px = |units: f32| (units * 2.0 - 1e-3).ceil() as u16;
+        let ring = |b: f32| b * 60.0 / 48.0;
+        let (icon, large) = (px(metrics::ICON.size), px(metrics::ICON.large));
+        let (badge, badge_large) = (
+            px(ring(metrics::BADGE.size)),
+            px(ring(metrics::BADGE.large)),
+        );
+        // Every role of a glyph that scales in a morph: its two rest sizes and rungs between.
+        for (g, lo, hi) in [
+            (GlyphId::KindTimer, icon, large),
+            (GlyphId::KindApp, icon, large),
+            (GlyphId::BadgeCheck, badge, badge_large),
+            (GlyphId::BadgeQuestion, badge, badge_large),
         ] {
             for r in 0..g.roles().len() as u8 {
                 let rungs: alloc::vec::Vec<u16> = icons_of(g, r).map(|i| i.px).collect();
-                assert!(rungs.len() > 4, "{g:?}");
+                assert_eq!(rungs.first(), Some(&lo), "{g:?}");
+                assert_eq!(rungs.last(), Some(&hi), "{g:?}");
+                assert!(rungs.len() > 4, "{g:?}: {rungs:?}");
                 assert!(rungs.windows(2).all(|p| p[0] < p[1]));
             }
         }
-        let shrimp = icons_of(GlyphId::Shrimp, 0).last().unwrap();
-        assert!(shrimp.mask.w > shrimp.px / 2 && !shrimp.bytes().is_empty());
+        // The shrimp's two cuts, each at its size; glyphs nothing draws: none; the device's own
+        // (the control centre, its screens) on the whole ladder, 192 px down by 2^(1/4) (17 the last).
+        let at = |g| icons_of(g, 0).map(|i| i.px).collect::<alloc::vec::Vec<_>>();
+        assert_eq!(at(GlyphId::KindAgent), [icon]);
+        assert_eq!(at(GlyphId::KindAgentLarge), [large]);
+        assert!(at(GlyphId::Handoff).is_empty() && at(GlyphId::Phone).is_empty());
+        for g in [
+            GlyphId::Shrimp,
+            GlyphId::Moon,
+            GlyphId::Disc,
+            GlyphId::HoldApp,
+        ] {
+            let rungs = at(g);
+            assert_eq!(
+                (rungs.first(), rungs.last()),
+                (Some(&17), Some(&192)),
+                "{g:?}"
+            );
+        }
+        let check = icons_of(GlyphId::MarkCheck, 0).last().unwrap();
+        assert!(check.mask.w > check.px / 2 && !check.bytes().is_empty());
     }
 }

@@ -26,6 +26,7 @@ export const AGENTS_PATH = "/api/agents/";
  *   POST /mcp               MCP, streamable HTTP, stateless; bearer token (the compose tools
  *                           need the token's compose grant; a watched token sees none)
  *   PUT  /api/agents/:id    agent status from harness hooks; bearer token
+ *   GET  /api/agents/:id    its state and an ask's answer
  *   DELETE /api/agents/:id
  *
  * Safe by default (principle 5): loopback only; every request must name a loopback host (no DNS
@@ -75,6 +76,8 @@ export interface ServeOptions {
   dataDir?: string;
   /** The zone for wall-clock schedules; the hub's local zone by default. */
   timeZone?: string;
+  /** A done or failed agent leaves this long after it finished (default ten minutes; 0 keeps it). */
+  agentsDoneAfterMs?: number;
   /** Install the built-in apps (Reminders); true by default. */
   builtins?: boolean;
   /** `show` with the whole widget schema in the tool list (config.ts `mcpFullSchema`). */
@@ -122,7 +125,7 @@ export function serve(opts: ServeOptions): Serving {
     lanAllowUnsigned: opts.lanAllowUnsigned,
     signInFailDelayMs: opts.signInFailDelayMs,
   });
-  const agents = new Agents(hub, clock);
+  const agents = new Agents(hub, clock, { doneAfterMs: opts.agentsDoneAfterMs, log });
   const data = opts.dataDir
     ? openData(opts.dataDir, { clock, log, timeZone: opts.timeZone })
     : null;
@@ -235,11 +238,15 @@ export function serve(opts: ServeOptions): Serving {
           const r = agents.report(id, body);
           return r.ok ? json({ widget: r.widget }) : json({ error: r.error }, 400);
         }
+        if (req.method === "GET") {
+          const status = agents.status(id);
+          return status ? json(status) : json({ error: `no agent "${id}"` }, 404);
+        }
         if (req.method === "DELETE") {
           agents.remove(id);
           return new Response(null, { status: 204 });
         }
-        return json({ error: "use PUT or DELETE" }, 405, { Allow: "PUT, POST, DELETE" });
+        return json({ error: "use PUT, GET or DELETE" }, 405, { Allow: "PUT, POST, GET, DELETE" });
       }
 
       if (labDir) {

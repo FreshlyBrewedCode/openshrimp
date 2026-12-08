@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "paused": false,
+  "approved": ["schedule", "screen", "store"],
+  "builtin": 2,
+  "showing": {
+    "reminders.due.r2": {
+      "template": "due",
+      "key": "r2",
+      "state": {
+        "text": "Water the plants"
+      }
+    },
+    "reminders.done.r1": {
+      "template": "done",
+      "key": "r1",
+      "state": {
+        "text": "Trash"
+      }
+    }
+  }
+}

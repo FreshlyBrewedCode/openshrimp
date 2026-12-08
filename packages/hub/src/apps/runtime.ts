@@ -18,6 +18,7 @@ import {
   type ScheduleOp,
 } from "../schedule.ts";
 import { mergePatch, setAt } from "./pointer.ts";
+import { BUILTIN_APPS } from "./builtins.ts";
 import { createQuickJsRunner } from "./quickjs.ts";
 import {
   buildWidget,
@@ -288,7 +289,14 @@ export class AppRuntime {
   private markBroken(b: BrokenApp) {
     this.broken.set(b.id, b);
     const why = b.errors.slice(0, 5).join("; ");
-    if (b.record.builtin !== undefined || this.reserved.has(b.id))
+    const release = BUILTIN_APPS.find((a) => a.id === b.id)?.release;
+    if (b.record.builtin !== undefined && release !== undefined && b.record.builtin < release)
+      // An older release that this hub's rules no longer read (a catalog upgrade): the installer
+      // puts this hub's release over it next, with the user's store. Not a bug.
+      this.log(
+        `app ${b.id}: built-in release ${b.record.builtin} does not check with this hub; release ${release} replaces it, the user's store is kept (${b.errors.length === 1 ? "1 error" : `${b.errors.length} errors`})`,
+      );
+    else if (b.record.builtin !== undefined || this.reserved.has(b.id))
       this.log(
         `ERROR: the built-in app ${b.id} (version ${b.version}) does not check, a bug in the hub: ${why}. It does not run; the user's store is kept.`,
       );
@@ -419,7 +427,7 @@ export class AppRuntime {
       this.saveRecord(app);
       const pending = this.pending(app);
       this.log(
-        `app ${app.id}: kept version ${version}${existing ? "" : " (new)"}${pending.length ? `; waiting for approval of ${pending.join(", ")}` : ""}`,
+        `app ${app.id}: kept version ${version}${existing ? "" : broken ? " (repaired)" : " (new)"}${pending.length ? `; waiting for approval of ${pending.join(", ")}` : ""}`,
       );
       // A changed app gets another chance at the firings it missed.
       const unparked = this.data.schedules.unpark(owner(app.id));
@@ -647,6 +655,11 @@ export class AppRuntime {
    */
   builtinRelease(id: string): number | undefined {
     return this.apps.get(id)?.builtin;
+  }
+
+  /** The release a broken built-in app was installed as (for the installer's log line). */
+  brokenBuiltinRelease(id: string): number | undefined {
+    return this.broken.get(id)?.record.builtin;
   }
 
   /** A built-in app's id (installed or not yet): it cannot be kept, edited or removed. */

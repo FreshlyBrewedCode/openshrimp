@@ -1,0 +1,7 @@
+{
+  "name": "spike-voice",
+  "private": true,
+  "dependencies": {
+    "sherpa-onnx-node": "2.0.3"
+  }
+}

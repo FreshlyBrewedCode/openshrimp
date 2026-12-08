@@ -248,8 +248,8 @@ about 1.4 kB (catalog version 2; 1.2 kB before). The whole design prompt (`packa
 examples is `guide {"topic": "widget"}`'s answer (`widgetGuide()`), which the brief says to read
 before the first widget. Either way the hub validates every widget, and the errors say what to
 change; until the caller has read the widget guide (per token, for an hour), a failed `show` or
-`update` ends with a line pointing at it. An `ask` shows an orange needs-you widget (question,
-Choice, label, shrimp asking), waits for a `choose` from any device, then removes the widget
+`update` ends with a line pointing at it. An `ask` shows an orange needs-you ask (the question as
+its Headline, the Choice, the label as the byline name, the shrimp with the question badge), waits for a `choose` from any device, then removes the widget
 (after the "got it": the OS keeps an answered widget 1 s so the device shows the choice
 confirmed). On timeout it is removed too. An `update` with a different `widget` is news: a
 notice starts its five minutes before going quiet again; `state`-only updates are not. Clients with a 60 s request timeout (the MCP SDK's default) should
@@ -357,33 +357,66 @@ URL `http://127.0.0.1:7970/mcp`, header `Authorization: Bearer <token>`.
 ## The agents API (for harness integrations)
 
 Hooks are tiny fire-and-forget scripts, so this is simpler than MCP: report a session's state,
-the hub builds the agent widget (catalog version 2: `kind: "agent"`, the label as the byline's
-name, the time since the step began, and a headline), so every integration looks the same.
-Until integrations report a headline (#67), the detail stands in for it.
+the hub builds the agent widget (catalog version 2: the shrimp as the kind icon with the state's
+badge, the project as the byline's name, the time since the state began, and a **headline** in
+plain words: what the session is doing), so every integration looks the same.
 
 ```sh
 curl -s -X PUT http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization: Bearer $TOKEN" \
-  -d '{"label":"openshrimp · main","state":"working","detail":"Bash"}'
+  -d '{"project":"openshrimp","state":"working","headline":"Fix the login redirect","detail":"Bash · bun test"}'
+curl -s http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization: Bearer $TOKEN"
 curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization: Bearer $TOKEN"
 ```
 
 - `PUT /api/agents/:id` (`POST` works too), id = 1–57 of `A-Za-z0-9._-` (a session id); the
   widget id is `agent-<id>`. Body (JSON; unknown fields are ignored):
-  - `label` (required): project and branch. Shortened to 24 characters.
-  - `state` (required): `working` (grey), `needs-you` (orange, peeks in) or `done` (white with
-    the check badge; the OS lets it go quiet, calm, after five minutes).
-  - `detail`: the last tool or what it waits for; the widget's headline for now (without one:
-    a plain stand-in such as "On it", never a state word). Shortened to 40 characters.
-  - `startedAt`: ISO 8601 or epoch ms for the elapsed time. Default: since the state or the
-    detail last changed (so it reads "how long this step has taken").
-  - Leaving out `detail` while the state stays the same keeps the detail the agent has (a second
-    signal for the same thing, e.g. Claude Code's "needs your permission" notification after the
-    hook that named the tool, changes nothing). A new state starts without a detail.
+  - `project` (required): the project's name, no branch; the byline's name. Cut at 24 characters.
+  - `state` (required): `working` (grey), `needs-you` (orange, peeks in), `done` (white with the
+    check badge; the OS lets it go quiet after five minutes) or `failed` (black with the cross).
+  - `headline`: what the session is doing, in plain words ("Fix the login redirect"). Cut at a
+    word boundary to 40 characters. **Kept until a report brings another** (an integration sends
+    it once per turn). Never a bare state word: without a headline, or with one such as
+    "Working", the widget shows a stand-in ("On it", "Waiting for your answer", "Turn complete",
+    "Stopped on an error").
+  - `detail`: the last tool or what it waits for; shown at full screen only. Cut at 40.
+  - `question` (needs you): Claude's question; it is the headline while the state stays.
+    `choices` (two strings, with a question): the widget is an **ask** with two buttons; the
+    answer can be read with `GET` (an integration that can act on it polls; the Claude Code
+    plugin sends no choices, as its hooks cannot answer the session).
+  - `startedAt`: ISO 8601 or epoch ms, when the current state began. Default: when the hub saw
+    the state change (so the byline's time reads "how long it has been working / waiting / done").
+  - Leaving out `detail` or `question` while the state stays the same keeps them (a second
+    signal for the same thing changes nothing); a new state starts without them.
   - Answers `200 {"widget":"agent-<id>"}`, or `400 {"error":…}`. Idempotent: the same report
     again changes nothing on the screen, so hooks may report as often as they like.
+  - **The shape from before #67** (`label` "project · branch", no `headline`) still works for one
+    version: the project is the label's first part and the detail stands in for the headline, as
+    it did then. The hub logs once per agent that its integration is old.
+- `GET /api/agents/:id`: `{widget, state, shown, answer?}` (`answer`: `{value, label, choice}`
+  once the user answered the ask), `404` for an agent the hub does not know.
 - `DELETE /api/agents/:id`: removes it. Always `204`, also when it was already gone.
+- **Finished agents leave by themselves:** ten minutes after `done` or `failed` (`serve
+--agents-done-after <minutes>`, env `OPENSHRIMP_AGENTS_DONE_AFTER`; `0` keeps them), unless the
+  user is looking at that agent full screen then: it leaves when they move on. A finished agent
+  that left (or was dismissed on the device) stays away for another `done`; it comes back when it
+  works or needs the user again, at the end of the stack (the OS has no "old place" for a widget
+  yet).
 - An agent the hub hasn't heard from (any report, even an unchanged one) for six hours is
   removed: a session that died without saying goodbye does not stay on the screen for ever.
+- The headline and the question are the user's words: the hub shows them on the screen (and so
+  to `list` and every paired device) but never logs them.
+
+## A device on catalog version 1 (until #68)
+
+The hub speaks catalog version 2 and refuses a device on any other, **except version 1**: the
+board on the desk runs firmware from before the Headline epic until the firmware of #68 is
+flashed. For such a device the hub compiles each widget down to what version 1 draws
+([`catalog1.ts`](../../packages/hub/src/catalog1.ts)): the Headline as its `Value` (or its
+`Detail` when the widget has a Value), the Label as its `Label`, `kind: "agent"` as a `Shrimp`,
+a check or cross mark as a `Result`, `since` as the last part of its `Detail`; `kind`, `mark` and
+`since` leave the root. The log says "speaks catalog version 1" when such a device connects.
+Remove the path (that file, `CATALOG_1_ONLY` in the protocol, the branch in `hello`) once the
+board runs #68's firmware.
 
 ## Other endpoints
 
@@ -394,7 +427,7 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
 - `WS /device`: the device protocol. The hub sends a `challenge` first; the device's first
   message must be a `hello` (signed, for a board); the hub answers with the full state. Try it on
   loopback with any WebSocket client (unsigned): send
-  `{"t":"hello","v":2,"device":"probe","profile":"square-240","catalog":1,"touch":true,"audio":false,"buttons":3,"firmware":"cli"}`.
+  `{"t":"hello","v":2,"device":"probe","profile":"square-240","catalog":2,"touch":true,"audio":false,"buttons":3,"firmware":"cli"}`.
 
 ## Behind a reverse proxy (`--allow-host`)
 

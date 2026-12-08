@@ -39,7 +39,7 @@ const ROW: usize = 384;
 /// scaled-blit row, plus room for locals and frames.
 pub const STACK_BYTES: usize = MAX_CLIPS * core::mem::size_of::<RRect>()
     + ROW
-    + 2 * core::mem::size_of::<Canvas<'static>>()
+    + 2 * core::mem::size_of::<Canvas<'static, false>>()
     + 2048;
 
 /// A rectangle of the screen in device pixels: what one call draws.
@@ -191,11 +191,27 @@ fn cov8(m: u8) -> u32 {
 /// The same pixels come out whatever the area: a strip of a frame is exactly that part of the
 /// whole frame.
 pub fn draw(list: &DisplayList, area: Area, buf: &mut [u16], opts: &Options) {
+    draw_with::<false>(list, area, buf, opts);
+}
+
+/// [`draw`], counting the work it does by kind ([`Work`]): the input of the C6 cost model
+/// (`shrimp-render`'s `bench`). The same pixels as `draw`; the counting is compiled out of
+/// `draw` itself (a const parameter), so the device pays nothing for it.
+pub fn draw_counted(list: &DisplayList, area: Area, buf: &mut [u16], opts: &Options) -> Work {
+    draw_with::<true>(list, area, buf, opts)
+}
+
+fn draw_with<const COUNT: bool>(
+    list: &DisplayList,
+    area: Area,
+    buf: &mut [u16],
+    opts: &Options,
+) -> Work {
     let n = area.pixels();
     assert!(buf.len() >= n, "draw: buffer smaller than the area");
     let buf = &mut buf[..n];
     buf.fill(0);
-    let mut cv = Canvas {
+    let mut cv = Canvas::<COUNT> {
         area,
         px: buf,
         clips: [RRect::new(&PxRect::default(), [0; 4]); MAX_CLIPS],
@@ -203,13 +219,78 @@ pub fn draw(list: &DisplayList, area: Area, buf: &mut [u16], opts: &Options) {
         hidden: 0,
         opts: *opts,
         cache: Default::default(),
+        work: Cell::new(Work {
+            cleared: n as u32,
+            ..Work::default()
+        }),
+        insets: Default::default(),
     };
     for cmd in &list.cmds {
         cv.cmd(cmd);
     }
+    let mut w = cv.work.get();
+    w.sqrts += cv.insets.roots.get();
+    w
 }
 
-struct Canvas<'a> {
+/// The work of one [`draw_counted`] call, by kind: what the C6's cost per unit is known for
+/// (opaque runs, blended pixels, square roots, mask texels), so a frame's cost on the board can
+/// be estimated on the host without trusting the host's own timings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    /// Pixels cleared to black (every pixel of the area).
+    pub cleared: u32,
+    /// Pixels of opaque runs (unrolled 32-bit stores).
+    pub solid: u32,
+    /// Single pixels stored at full coverage (a blit's opaque texel, an edge pixel).
+    pub stores: u32,
+    /// Pixels blended (coverage or opacity below full): runs of a translucent fill and every
+    /// partly covered pixel of an edge, a blit or a stroke.
+    pub blends: u32,
+    /// Coverage evaluations of a rounded rectangle's edge (a shape's or a clip's).
+    pub edges: u32,
+    /// Integer square roots (corner rows outside the screen's table, corner pixels).
+    pub sqrts: u32,
+    /// A rounded rectangle's span worked out on a row through its corners.
+    pub curves: u32,
+    /// Rows a fill, a stroke or an arc walks outside its solid block (each looks up the clips'
+    /// span of its row; a blit's rows are in its texels).
+    pub rows: u32,
+    /// Mask texels read by the crisp blit (empty ones included).
+    pub texels: u32,
+    /// Columns of the scaled blit's vertical pass (one texel each, two when bilinear).
+    pub columns: u32,
+    /// Pixels walked by the scaled blit's horizontal pass (bilinear).
+    pub scaled: u32,
+    /// Pixels walked by the nearest-neighbour blit (one texel each, as the crisp blit).
+    pub nearest: u32,
+    /// Characters of a text run looked at (each finds its mask and position).
+    pub chars: u32,
+    /// Commands that reach the area (clips not counted).
+    pub cmds: u32,
+}
+
+impl Work {
+    /// The sum of two counts.
+    pub fn add(&mut self, o: &Work) {
+        self.cleared += o.cleared;
+        self.solid += o.solid;
+        self.stores += o.stores;
+        self.blends += o.blends;
+        self.edges += o.edges;
+        self.sqrts += o.sqrts;
+        self.curves += o.curves;
+        self.rows += o.rows;
+        self.texels += o.texels;
+        self.columns += o.columns;
+        self.scaled += o.scaled;
+        self.nearest += o.nearest;
+        self.chars += o.chars;
+        self.cmds += o.cmds;
+    }
+}
+
+struct Canvas<'a, const COUNT: bool> {
     area: Area,
     px: &'a mut [u16],
     clips: [RRect; MAX_CLIPS],
@@ -221,9 +302,39 @@ struct Canvas<'a> {
     /// Per `skip_top`: rows `[a, b)` where the open clips are all straight, and their span
     /// there (the same for every such row). Cleared when a clip opens or closes.
     cache: [Cell<Option<(i32, i32, Span)>>; 2],
+    /// What was done (only with `COUNT`).
+    work: Cell<Work>,
+    /// Corner insets of the rows before.
+    insets: shape::Insets,
 }
 
-impl Canvas<'_> {
+impl<const COUNT: bool> Canvas<'_, COUNT> {
+    /// Counts work (compiled out without `COUNT`).
+    #[inline(always)]
+    fn count(&self, f: impl FnOnce(&mut Work)) {
+        if COUNT {
+            let mut w = self.work.get();
+            f(&mut w);
+            self.work.set(w);
+        }
+    }
+
+    /// `r.row(y)`, counted.
+    #[inline(always)]
+    fn rrow(&self, r: &RRect, y: i32) -> Span {
+        if COUNT && r.curved(y) {
+            self.count(|w| w.curves += 1);
+        }
+        r.row_in(y, self.area.x, self.area.x1(), &self.insets)
+    }
+
+    /// `r.cov(x, y)`, counted.
+    #[inline(always)]
+    fn rcov(&self, r: &RRect, x: i32, y: i32) -> u32 {
+        self.count(|w| w.edges += 1);
+        r.cov(x, y)
+    }
+
     fn cmd(&mut self, cmd: &Cmd) {
         match cmd {
             Cmd::Clip { rect, radii } => {
@@ -251,6 +362,7 @@ impl Canvas<'_> {
                 alpha,
             } => {
                 if self.area.touches(rect, 1) {
+                    self.count(|w| w.cmds += 1);
                     self.fill(&RRect::new(rect, *radii), *color, cov8(*alpha));
                 }
             }
@@ -262,6 +374,7 @@ impl Canvas<'_> {
                 alpha,
             } => {
                 if self.area.touches(rect, 1) {
+                    self.count(|w| w.cmds += 1);
                     let outer = RRect::new(rect, [*radius; 4]);
                     self.stroke(&outer, &outer.inset(*width), *color, cov8(*alpha));
                 }
@@ -289,6 +402,7 @@ impl Canvas<'_> {
                 alpha,
             } => {
                 if self.area.touches(rect, 2) {
+                    self.count(|w| w.cmds += 1);
                     self.glyph(*glyph, rect, colors, cov8(*alpha));
                 }
             }
@@ -341,7 +455,7 @@ impl Canvas<'_> {
             s1: self.area.x1(),
         };
         for c in &self.clips[..n] {
-            s = s.and(c.row(y));
+            s = s.and(self.rrow(c, y));
             if s.is_empty() {
                 break;
             }
@@ -354,9 +468,9 @@ impl Canvas<'_> {
         let n = self.depth - usize::from(skip_top && self.depth > 0);
         let mut a = 256;
         for c in &self.clips[..n] {
-            let s = c.row(y);
+            let s = self.rrow(c, y);
             if x < s.s0 || x >= s.s1 {
-                a = (a * c.cov(x, y)) >> 8;
+                a = (a * self.rcov(c, x, y)) >> 8;
                 if a == 0 {
                     break;
                 }
@@ -368,8 +482,10 @@ impl Canvas<'_> {
     #[inline(always)]
     fn put(&mut self, i: usize, src: u32, a: u32) {
         if a >= 256 {
+            self.count(|w| w.stores += 1);
             self.px[i] = (src as u16).to_be();
         } else if a >= 8 {
+            self.count(|w| w.blends += 1);
             self.px[i] = blend(self.px[i], src, a);
         }
     }
@@ -395,10 +511,10 @@ impl Canvas<'_> {
         let (ba, bb) = (sa.max(ca).max(ys), sb.min(cb).min(ye));
         if ba < bb {
             for y in ys..ba {
-                self.fill_row(r, y, r.row(y), src, alpha, skip);
+                self.fill_row(r, y, self.rrow(r, y), src, alpha, skip);
             }
             // `clip` lies within the area, so the shape's span is cut to it too.
-            let s = r.row(ba).and(clip);
+            let s = self.rrow(r, ba).and(clip);
             if !s.is_empty() {
                 if s.o0 < s.s0 || s.s1 < s.o1 {
                     // Fractional sides: row by row.
@@ -410,6 +526,14 @@ impl Canvas<'_> {
                     let n = (s.s1 - s.s0) as usize;
                     let mut at = (self.row_base(ba) + s.s0 as isize) as usize;
                     let v = (src as u16).to_be();
+                    self.count(|w| {
+                        let px = n as u32 * (bb - ba) as u32;
+                        if alpha >= 256 {
+                            w.solid += px;
+                        } else {
+                            w.blends += px;
+                        }
+                    });
                     for _ in ba..bb {
                         let run = &mut self.px[at..at + n];
                         if alpha >= 256 {
@@ -424,11 +548,11 @@ impl Canvas<'_> {
                 }
             }
             for y in bb..ye {
-                self.fill_row(r, y, r.row(y), src, alpha, skip);
+                self.fill_row(r, y, self.rrow(r, y), src, alpha, skip);
             }
         } else {
             for y in ys..ye {
-                self.fill_row(r, y, r.row(y), src, alpha, skip);
+                self.fill_row(r, y, self.rrow(r, y), src, alpha, skip);
             }
         }
     }
@@ -436,6 +560,7 @@ impl Canvas<'_> {
     /// One row of a fill, `own` being the shape's span on it.
     #[inline]
     fn fill_row(&mut self, r: &RRect, y: i32, own: Span, src: u32, alpha: u32, skip: bool) {
+        self.count(|w| w.rows += 1);
         let s = own.and(self.clip_row(y, skip));
         if s.is_empty() {
             return;
@@ -447,20 +572,20 @@ impl Canvas<'_> {
             let n = self.depth - usize::from(skip && self.depth > 0);
             let mut spans = [Span::EMPTY; MAX_CLIPS];
             for (sp, c) in spans.iter_mut().zip(&self.clips[..n]) {
-                *sp = c.row(y);
+                *sp = self.rrow(c, y);
             }
-            let cov = |cv: &Canvas, x: i32| {
+            let cov = |cv: &Self, x: i32| {
                 let mut a = if x >= own.s0 && x < own.s1 {
                     256
                 } else {
-                    r.cov(x, y)
+                    cv.rcov(r, x, y)
                 };
                 for (sp, c) in spans.iter().zip(&cv.clips[..n]) {
                     if a == 0 {
                         break;
                     }
                     if x < sp.s0 || x >= sp.s1 {
-                        a = (a * c.cov(x, y)) >> 8;
+                        a = (a * cv.rcov(c, x, y)) >> 8;
                     }
                 }
                 a
@@ -470,6 +595,14 @@ impl Canvas<'_> {
                 self.put((base + x as isize) as usize, src, (a * alpha) >> 8);
             }
         }
+        self.count(|w| {
+            let px = (s.s1 - s.s0) as u32;
+            if alpha >= 256 {
+                w.solid += px;
+            } else {
+                w.blends += px;
+            }
+        });
         let run = &mut self.px[(base + s.s0 as isize) as usize..(base + s.s1 as isize) as usize];
         if alpha >= 256 {
             fill_px(run, (src as u16).to_be());
@@ -494,9 +627,14 @@ impl Canvas<'_> {
         let x0 = floor16(cx - ro).max(self.area.x);
         let x1 = ceil16(cx + ro).min(self.area.x1());
         for y in y0..y1 {
+            self.count(|w| w.rows += 1);
             let base = self.row_base(y);
             let dy = y * 16 + 8 - cy;
             for x in x0..x1 {
+                self.count(|w| {
+                    w.edges += 1;
+                    w.sqrts += 1;
+                });
                 let dx = x * 16 + 8 - cx;
                 let d = shape::isqrt((dx * dx + dy * dy) as u32) as i32;
                 // 1/16 px of the pixel inside the line, on each side.
@@ -521,12 +659,13 @@ impl Canvas<'_> {
         let src = u16::from_be(rgb565(color)) as u32;
         let (y0, y1) = outer.rows();
         for y in y0.max(self.area.y)..y1.min(self.area.y1()) {
+            self.count(|w| w.rows += 1);
             let clip = self.clip_row(y, false);
-            let so = outer.row(y).and(clip);
+            let so = self.rrow(outer, y).and(clip);
             if so.is_empty() {
                 continue;
             }
-            let si = inner.row(y);
+            let si = self.rrow(inner, y);
             let base = self.row_base(y);
             // Only the ring: the inner shape's solid run is skipped, not walked (a button's
             // stroke is mostly interior).
@@ -539,12 +678,12 @@ impl Canvas<'_> {
                 let co = if x >= so.s0 && x < so.s1 {
                     256
                 } else {
-                    (outer.cov(x, y) * self.clip_cov(x, y, false)) >> 8
+                    (self.rcov(outer, x, y) * self.clip_cov(x, y, false)) >> 8
                 };
                 let ci = if x < si.o0 || x >= si.o1 {
                     0
                 } else {
-                    inner.cov(x, y)
+                    self.rcov(inner, x, y)
                 };
                 let a = co.saturating_sub(ci);
                 self.put((base + x as isize) as usize, src, (a * alpha) >> 8);
@@ -579,14 +718,21 @@ impl Canvas<'_> {
         let op = cov8(t.alpha);
         let base256 = t.baseline256();
         let area = self.area;
-        t.glyphs256(|c, x256| {
+        self.count(|w| w.cmds += 1);
+        // Glyphs that only step right: the walk ends at the first one past the area.
+        let ends = t.glyphs_advance();
+        t.glyphs256_while(|c, x256| {
+            self.count(|w| w.chars += 1);
             // Cheap reject before any lookup: the glyph's cell, generously.
             let gx = x256 >> 8;
-            if gx > area.x1() + 2 || gx + px * 2 < area.x - 2 {
-                return;
+            if gx > area.x1() + 2 {
+                return !ends;
+            }
+            if gx + px * 2 < area.x - 2 {
+                return true;
             }
             let Some((i, m)) = pick(sizes, source, c) else {
-                return;
+                return true;
             };
             let font = sizes[i];
             if Some(i) == exact {
@@ -598,6 +744,7 @@ impl Canvas<'_> {
                 let k = ((t.size as i64) << 12) / font.px as i64;
                 self.blit_scaled(font.bytes(m), m, x256, base256, k as i32, src, op);
             }
+            true
         });
     }
 
@@ -669,6 +816,7 @@ impl Canvas<'_> {
             if cs >= ce {
                 continue;
             }
+            self.count(|w| w.texels += (ce - cs) as u32);
             let r = (yy - y) as usize;
             let row = &data[r * stride..(r + 1) * stride];
             let base = self.row_base(yy);
@@ -734,7 +882,15 @@ impl Canvas<'_> {
             if ra.is_none() && rb.is_none() {
                 continue;
             }
+            if !bil {
+                // Nearest neighbour reads one texel per pixel: no vertical pass.
+                if let Some(ra) = ra {
+                    self.nearest_row(ra, y, (xs, xe), (c0, n, w), (u_at(xs), ik), src, op);
+                }
+                continue;
+            }
             // One vertical pass into `tmp` over the columns needed.
+            self.count(|w| w.columns += n as u32);
             let mut any = 0u8;
             for (j, t) in tmp[..n].iter_mut().enumerate() {
                 let c = c0 + j as i32;
@@ -757,21 +913,18 @@ impl Canvas<'_> {
                 continue;
             }
             let base = self.row_base(y);
+            self.count(|w| w.scaled += (ce - cs) as u32);
             let mut u = u_at(cs);
             for x in cs..ce {
                 let j = ((u >> 16) - c0) as usize;
-                let cov = if bil {
-                    let t0 = tmp.get(j).copied().unwrap_or(0) as u32;
-                    let t1 = tmp.get(j + 1).copied().unwrap_or(0) as u32;
-                    if t0 | t1 == 0 {
-                        u += ik;
-                        continue;
-                    }
-                    let f = ((u >> 8) & 255) as u32;
-                    (t0 * (256 - f) + t1 * f) >> 8
-                } else {
-                    tmp.get(j).copied().unwrap_or(0) as u32
-                };
+                let t0 = tmp.get(j).copied().unwrap_or(0) as u32;
+                let t1 = tmp.get(j + 1).copied().unwrap_or(0) as u32;
+                if t0 | t1 == 0 {
+                    u += ik;
+                    continue;
+                }
+                let f = ((u >> 8) & 255) as u32;
+                let cov = (t0 * (256 - f) + t1 * f) >> 8;
                 u += ik;
                 if cov == 0 {
                     continue;
@@ -782,6 +935,51 @@ impl Canvas<'_> {
                 }
                 self.put((base + x as isize) as usize, src, a);
             }
+        }
+    }
+}
+
+impl<const COUNT: bool> Canvas<'_, COUNT> {
+    /// One row of a nearest-neighbour blit: each pixel of `[xs, xe)` (within the clips) takes
+    /// the texel of source row `ra` at its column (`u` at `xs`, 16.16, advancing `ik` a pixel);
+    /// columns outside `[c0, c0 + n)` or the mask's `w` are empty, as the bilinear path's
+    /// vertical pass leaves them.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn nearest_row(
+        &mut self,
+        ra: &[u8],
+        y: i32,
+        (xs, xe): (i32, i32),
+        (c0, n, w): (i32, usize, i32),
+        (u_xs, ik): (i32, i32),
+        src: u32,
+        op: u32,
+    ) {
+        let clip = self.clip_row(y, false);
+        let (cs, ce) = (xs.max(clip.o0), xe.min(clip.o1));
+        if cs >= ce {
+            return;
+        }
+        let base = self.row_base(y);
+        self.count(|wk| wk.nearest += (ce - cs) as u32);
+        let mut u = u_xs + (cs - xs) * ik;
+        for x in cs..ce {
+            let c = u >> 16;
+            u += ik;
+            let j = c - c0;
+            if j < 0 || j as usize >= n || c < 0 || c >= w {
+                continue;
+            }
+            let cov = texel(ra, c as usize) as u32;
+            if cov == 0 {
+                continue;
+            }
+            let mut a = (cov8(cov as u8) * op) >> 8;
+            if x < clip.s0 || x >= clip.s1 {
+                a = (a * self.clip_cov(x, y, false)) >> 8;
+            }
+            self.put((base + x as isize) as usize, src, a);
         }
     }
 }

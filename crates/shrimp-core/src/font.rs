@@ -17,6 +17,11 @@ pub struct FaceMetrics {
     pub descent: i16,
     /// Advance of a character the face lacks (that of `?`).
     pub fallback_advance: u16,
+    /// The smallest step from a glyph's origin to the next one's (an advance, or an advance
+    /// with its pair's kerning; characters without width, the combining marks, left out),
+    /// font units: while it stays
+    /// positive at a run's size and letter spacing, each glyph starts right of the one before.
+    pub min_step: i32,
     /// (character, advance) sorted by character.
     pub advances: &'static [(u16, u16)],
     /// (left, right, adjustment) sorted by the pair.
@@ -97,6 +102,62 @@ impl FaceMetrics {
     /// letter spacing) in 1/256 px per character; calls `glyph` with each character and the x of
     /// its origin in 1/256 px, relative to the run's start. The same pen as `place`, to 1/256 px.
     pub fn place_fx(&self, text: &str, size: i32, track: i32, mut glyph: impl FnMut(char, i32)) {
+        self.place_fx_while(text, size, track, |c, x| {
+            glyph(c, x);
+            true
+        });
+    }
+
+    /// [`FaceMetrics::place_fx`] until `glyph` returns false. The pen's division is done in
+    /// 32 bits, step by step (exactly the 64-bit one of `place_fx`'s formula: the C6 has no
+    /// 64-bit divide and calls a library routine for it, once per character and strip).
+    pub fn place_fx_while(
+        &self,
+        text: &str,
+        size: i32,
+        track: i32,
+        mut glyph: impl FnMut(char, i32) -> bool,
+    ) {
+        let upm = self.units_per_em as i32;
+        // x = (2 · pen · size · 16 + upm) div (2 · upm), kept as quotient and remainder.
+        let d = 2 * upm;
+        let (mut q, mut rem) = (0i32, upm);
+        let s32 = 32i64 * size as i64;
+        let mut prev: Option<char> = None;
+        for (count, c) in (0i32..).zip(text.chars()) {
+            if let Some(p) = prev {
+                Self::step(&mut q, &mut rem, d, self.kern(p, c) as i64 * s32);
+            }
+            if !glyph(c, q + track * count) {
+                return;
+            }
+            Self::step(&mut q, &mut rem, d, self.advance(c) as i64 * s32);
+            prev = Some(c);
+        }
+    }
+
+    /// Adds `delta` to the numerator `q · d + rem` (0 ≤ rem < d).
+    #[inline]
+    fn step(q: &mut i32, rem: &mut i32, d: i32, delta: i64) {
+        if delta == 0 {
+            return;
+        }
+        if let Ok(delta) = i32::try_from(delta) {
+            *q += delta.div_euclid(d);
+            *rem += delta.rem_euclid(d);
+        } else {
+            *q += delta.div_euclid(d as i64) as i32;
+            *rem += delta.rem_euclid(d as i64) as i32;
+        }
+        if *rem >= d {
+            *q += 1;
+            *rem -= d;
+        }
+    }
+
+    /// The 64-bit formula `place_fx_while` steps through (for its test).
+    #[cfg(test)]
+    fn place_fx_wide(&self, text: &str, size: i32, track: i32, mut glyph: impl FnMut(char, i32)) {
         let upm = self.units_per_em as i64;
         let mut pen: i64 = 0;
         let mut prev: Option<char> = None;
@@ -249,6 +310,44 @@ mod tests {
         let m = FontMeasure;
         let p = style(36.0, 700);
         assert!(m.width("11:11", &p) < m.width("00:00", &p));
+    }
+
+    #[test]
+    fn the_stepped_pen_is_the_64_bit_one() {
+        let texts = [
+            "Working 12:40",
+            "fix-auth · AV",
+            "Fixing the login redirect",
+            "Wo.Ty,AV'j",
+            "",
+        ];
+        for w in [500, 600, 700] {
+            let f = face(w);
+            for text in texts {
+                for size in [1, 17, 272, 480, 1062, 1408, 2304, 40_000, 2_000_000] {
+                    for track in [-700, -1, 0, 3] {
+                        let mut a = alloc::vec::Vec::new();
+                        let mut b = alloc::vec::Vec::new();
+                        f.place_fx_wide(text, size, track, |c, x| a.push((c, x)));
+                        f.place_fx(text, size, track, |c, x| b.push((c, x)));
+                        assert_eq!(a, b, "{w} {text:?} {size} {track}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn glyphs_step_right_at_every_size_and_spacing_the_tokens_have() {
+        // The tightest letter spacing of the type scale (−0.03 em) at the smallest baked size:
+        // the rasterizer may stop a run's walk once a glyph has passed its strip.
+        for w in [500, 600, 700] {
+            let f = face(w);
+            assert!(f.min_step > 0, "{w}: {}", f.min_step);
+            // 17 units (34 px) is the smallest size; a step less a rounding (1/256 px).
+            let step = (f.min_step as f32 / f.units_per_em as f32 - 0.03) * 34.0 * 256.0 - 1.0;
+            assert!(step > 0.0, "{w}: {step}");
+        }
     }
 
     #[test]

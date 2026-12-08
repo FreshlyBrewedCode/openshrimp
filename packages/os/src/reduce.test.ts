@@ -222,6 +222,31 @@ describe("accordion", () => {
     expect(s.panes.reduce((a, p) => a + p.length, 0) + 5 * 2).toBe(240);
   });
 
+  test("an ask in an accordion of six is never left below a third: the strips give way to 30", () => {
+    const o = many(5).add("ask", "needs-you");
+    const s = o.scene;
+    expect(s.panes.map((p) => `${p.widget}:${p.size}:${p.length}${p.open ? "*" : ""}`)).toEqual([
+      "w1:strip:30",
+      "w2:strip:30",
+      "w3:strip:30",
+      "w4:strip:30",
+      "w5:strip:30",
+      "ask:third:80*",
+    ]);
+    expect(s.panes.reduce((a, p) => a + p.length, 0) + 5 * 2).toBe(240);
+    // Answered, it keeps its room for the second the answer shows; back at work, it folds.
+    o.do({ type: "input", widget: "ask", element: "choice", event: "choose", value: "yes" });
+    expect(o.scene.panes.find((p) => p.open)).toMatchObject({ widget: "ask", length: 80 });
+    o.status("ask", "working");
+    expect(o.scene.panes.find((p) => p.widget === "w1")!.length).toBe(34);
+  });
+
+  test("an ask with room enough keeps the strips at 34; a calm open pane never squeezes them", () => {
+    expect(many(4).add("ask", "needs-you").panes).toContain("ask:third:orange*");
+    expect(many(4).add("ask", "needs-you").scene.panes[0]!.length).toBe(34);
+    expect(many(6).scene.panes[0]!.length).toBe(34);
+  });
+
   test("the most urgent widget opens when an accordion forms", () => {
     const o = os().add("a").add("b").add("c").add("d").status("b", "notice").add("e");
     expect(o.panes.find((p) => p.endsWith("*"))).toBe("b:third:white*");
@@ -245,7 +270,7 @@ describe("overflow: a seventh widget", () => {
     const ids = o.scene.panes.map((p) => p.widget);
     expect(ids).toEqual(["w2", "w3", "w4", "w5", "w6", "w7"]);
     expect(o.scene.overflow).toBe(1);
-    expect(o.panes.at(-1)).toBe("w7:quarter:orange*");
+    expect(o.panes.at(-1)).toBe("w7:third:orange*"); // an ask keeps a third (strips of 30)
   });
 
   test("the open and focused widgets are never pushed off; ties go to the oldest", () => {

@@ -37,15 +37,18 @@ import type { ContentLayer } from "./sim/motion.ts";
  * `bun run core:fixtures` writes them; a test fails when they are stale.
  */
 
-/** The elements the core draws (`DRAWN` in `crates/shrimp-core/src/widget.rs`). */
+/**
+ * The elements the fixtures keep: what the core draws (`DRAWN` in
+ * `crates/shrimp-core/src/widget.rs`) in catalog version 2, the Headline included. The core
+ * follows the headline layout in #68; until then its comparisons with these are ignored.
+ */
 export const CORE_ELEMENTS: ReadonlySet<ElementType> = new Set<ElementType>([
   "Label",
+  "Headline",
   "Value",
   "Detail",
   "Bar",
   "Choice",
-  "Shrimp",
-  "Result",
 ]);
 
 /** Where the fixtures go, from the repository root. */

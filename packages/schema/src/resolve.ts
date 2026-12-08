@@ -4,7 +4,7 @@ import type { WidgetSpec } from "./widget.ts";
 
 /**
  * A widget with its bindings resolved. `times` lists the texts that came from a `$countdown` or
- * `$elapsed` (as shown at that moment), so the layout can measure them in their widest form
+ * `$elapsed` (as shown at that moment; the root's `since` too), so the layout can measure them in their widest form
  * (`timeShape`) instead of this second's digits.
  */
 export type ResolvedWidget = WidgetSpec & { times?: string[] };
@@ -30,6 +30,8 @@ export function resolveWidget(
     parts.forEach((p, i) => {
       if (isTimeDirective(p) && typeof shown[i] === "string") times.push(shown[i] as string);
     });
+    // The root's `since` (the byline's time) ticks like a Value.
+    if (isTimeDirective(raw.since) && typeof props.since === "string") times.push(props.since);
     if (el.type === "Detail" && Array.isArray(props.text)) props.text = props.text.join(" · ");
     elements[key] = { ...el, props };
   }

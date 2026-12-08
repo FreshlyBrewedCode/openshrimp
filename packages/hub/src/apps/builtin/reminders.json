@@ -9,23 +9,24 @@
   },
   "widgets": {
     "due": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
           "props": {
-            "status": "needs-you"
+            "status": "needs-you",
+            "kind": "reminder",
+            "since": "now"
           },
           "children": ["text", "choice", "label"]
         },
         "text": {
-          "type": "Value",
+          "type": "Headline",
           "props": {
             "text": {
               "$state": "/text"
-            },
-            "short": "due"
+            }
           }
         },
         "choice": {
@@ -46,41 +47,36 @@
         "label": {
           "type": "Label",
           "props": {
-            "text": "Reminder"
+            "text": "Reminders"
           }
         }
       }
     },
     "done": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
           "props": {
-            "status": "notice"
+            "status": "notice",
+            "kind": "reminder",
+            "mark": "check"
           },
-          "children": ["text", "result", "label"]
+          "children": ["text", "label"]
         },
         "text": {
-          "type": "Value",
+          "type": "Headline",
           "props": {
             "text": {
               "$state": "/text"
-            },
-            "short": "done"
-          }
-        },
-        "result": {
-          "type": "Result",
-          "props": {
-            "mark": "check"
+            }
           }
         },
         "label": {
           "type": "Label",
           "props": {
-            "text": "Reminder"
+            "text": "Reminders"
           }
         }
       }

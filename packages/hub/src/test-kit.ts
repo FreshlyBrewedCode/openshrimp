@@ -149,19 +149,18 @@ export class FakeDevice {
   }
 }
 
-/** The widget of the README / R3Ladder agent column. */
+/** An agent widget: a byline (the shrimp, the name) and a headline. */
 export const agentSpec = (extra: Record<string, unknown> = {}) => ({
   schemaVersion: SCHEMA_VERSION,
   root: "widget",
   elements: {
     widget: {
       type: "Widget",
-      props: { status: "working" },
-      children: ["state", "name", "shrimp", "detail"],
+      props: { status: "working", kind: "agent" },
+      children: ["state", "name", "detail"],
     },
-    state: { type: "Value", props: { text: "Working" } },
+    state: { type: "Headline", props: { text: "Fixing the login redirect" } },
     name: { type: "Label", props: { text: "fix-auth" } },
-    shrimp: { type: "Shrimp", props: { state: "working" } },
     detail: {
       type: "Detail",
       props: { text: ["npm test", { $elapsed: "2026-12-04T09:00:00Z" }] },

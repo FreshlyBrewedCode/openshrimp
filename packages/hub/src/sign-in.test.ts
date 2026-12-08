@@ -290,11 +290,11 @@ describe("who did it", () => {
     const d = new FakeDevice(hub);
     d.signIn(desk);
     const { id } = hub.show({
-      schemaVersion: 1,
+      schemaVersion: 2,
       root: "w",
       elements: {
         w: { type: "Widget", props: { status: "needs-you" }, children: ["q", "c"] },
-        q: { type: "Value", props: { text: "Push?" } },
+        q: { type: "Headline", props: { text: "Push?" } },
         c: {
           type: "Choice",
           props: {

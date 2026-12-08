@@ -43,7 +43,7 @@ describe("receiving", () => {
     const held = s.widgets.a!;
     expect(held.spec.elements.widget).toMatchObject({
       type: "Widget",
-      children: ["state", "name", "shrimp", "detail"],
+      children: ["state", "name", "detail"],
     });
     expect(run(s, agentDefine("a", 0))).toBe(s);
     s = run(s, agentDefine("a", 1, { status: "needs-you" }));

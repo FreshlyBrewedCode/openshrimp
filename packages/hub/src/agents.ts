@@ -1,12 +1,14 @@
-import { SCHEMA_VERSION, type WidgetSpec } from "@openshrimp/schema";
+import { HEADLINE_MAX, SCHEMA_VERSION, type WidgetSpec } from "@openshrimp/schema";
 import { z } from "zod";
 import type { Actor, Clock, Hub, Result } from "./hub.ts";
 
 /**
  * Agent status for harness integrations (the Claude Code plugin's hooks, others later). A hook
- * reports one session's state in a few fields; the hub builds the agent widget from it (the
- * "Agent" column of R3Ladder: Value, Label, Shrimp, Detail with `$elapsed`), so every
- * integration gets the same look and stays a dumb shell script.
+ * reports one session's state in a few fields; the hub builds the agent widget from it (catalog
+ * version 2: the shrimp as the kind icon, the label as the byline's name, the time since the
+ * step began, and a headline), so every integration gets the same look and stays a dumb shell
+ * script. Until integrations report a real headline (#67), the detail (the last tool, or what
+ * the agent waits for) stands in for it.
  *
  *   PUT    /api/agents/:id  { label, state: working | needs-you | done, detail?, startedAt? }
  *   DELETE /api/agents/:id
@@ -54,24 +56,17 @@ export const AgentReport = z.object({
 });
 export type AgentReport = z.infer<typeof AgentReport>;
 
-const VALUE: Record<AgentState, string> = {
-  working: "Working",
-  "needs-you": "Needs you",
-  done: "Done",
-};
-/** One word for the smallest panes, as R3Stack's strips say it ("docs · asks"). */
-const SHORT: Record<AgentState, { short?: string }> = {
-  working: {},
-  "needs-you": { short: "asks" },
-  done: {},
-};
-const SHRIMP: Record<AgentState, "working" | "asks" | "idle"> = {
-  working: "working",
-  "needs-you": "asks",
-  done: "idle",
-};
-/** Done is news (white); the OS lets a notice go quiet (calm) after five minutes. */
+/** Done is news (white, with a check); the OS lets a notice go quiet (calm) after five minutes. */
 const STATUS = { working: "working", "needs-you": "needs-you", done: "notice" } as const;
+/**
+ * The stand-in headline when a report has no detail. Never a bare state word (the catalog
+ * refuses those: the surface and the badge say the state).
+ */
+export const FALLBACK_HEADLINE: Record<AgentState, string> = {
+  working: "On it",
+  "needs-you": "Waiting for your answer",
+  done: "Turn complete",
+};
 
 const shorten = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1)}…`);
 const SEP = " · ";
@@ -89,48 +84,27 @@ function shortenLabel(label: string): string {
   if (room >= 4) return `${project}${SEP}${shorten(label.slice(at + SEP.length), room)}`;
   return shorten(label, LABEL_MAX);
 }
-/** The project alone, the Label's short form for panes where "project · branch" is cut. */
-function labelShort(label: string): string | undefined {
-  const at = label.indexOf(SEP);
-  const project = (at < 0 ? "" : label.slice(0, at)).trim();
-  // The catalog allows 12 characters; a project name cut to fit would only be a worse stub.
-  return project && project.length <= 12 ? project : undefined;
-}
 const iso = (ms: number) =>
   new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(".000Z", "Z");
 
 /** The agent widget for a report; `since` is the start of the elapsed time (ms). */
 export function agentWidget(r: AgentReport, since: number): WidgetSpec {
-  const detail = r.detail ? shorten(r.detail, 32) : undefined;
-  const parts: unknown[] = [];
-  if (detail) parts.push(detail);
-  if (r.state !== "done") parts.push({ $elapsed: iso(since) });
-  // Keep-order (the widget's call, principle 2): state, name, then for an agent that needs you
-  // what it waits for before the shrimp (a half keeps three elements: "Allow Bash" beats the
-  // mascot), else the shrimp before the detail (R3Ladder's agent).
-  const detailFirst = r.state === "needs-you";
-  const children = [
-    "state",
-    "name",
-    ...(parts.length && detailFirst ? ["detail"] : []),
-    "shrimp",
-    ...(parts.length && !detailFirst ? ["detail"] : []),
-  ];
+  const headline = shorten(r.detail || FALLBACK_HEADLINE[r.state], HEADLINE_MAX);
   return {
     schemaVersion: SCHEMA_VERSION,
     root: "widget",
     elements: {
-      widget: { type: "Widget", props: { status: STATUS[r.state] }, children },
-      state: { type: "Value", props: { text: VALUE[r.state], ...SHORT[r.state] } },
-      name: {
-        type: "Label",
+      widget: {
+        type: "Widget",
         props: {
-          text: shortenLabel(r.label),
-          ...(labelShort(r.label) ? { short: labelShort(r.label) } : {}),
+          status: STATUS[r.state],
+          kind: "agent",
+          ...(r.state === "done" ? { mark: "check" } : { since: { $elapsed: iso(since) } }),
         },
+        children: ["headline", "name"],
       },
-      shrimp: { type: "Shrimp", props: { state: SHRIMP[r.state] } },
-      ...(parts.length ? { detail: { type: "Detail", props: { text: parts } } } : {}),
+      headline: { type: "Headline", props: { text: headline } },
+      name: { type: "Label", props: { text: shortenLabel(r.label) } },
     },
   } as WidgetSpec;
 }

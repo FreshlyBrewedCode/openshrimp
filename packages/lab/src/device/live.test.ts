@@ -92,11 +92,15 @@ function start() {
 }
 
 const noticeSpec = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   root: "widget",
   elements: {
-    widget: { type: "Widget", props: { status: "notice" }, children: ["value", "label"] },
-    value: { type: "Value", props: { text: "Done" } },
+    widget: {
+      type: "Widget",
+      props: { status: "notice", mark: "check" },
+      children: ["value", "label"],
+    },
+    value: { type: "Headline", props: { text: "Backup complete" } },
     label: { type: "Label", props: { text: "Backup" } },
   },
 };

@@ -2,6 +2,8 @@ import {
   glyphs,
   timeShape,
   type ElementType,
+  type Kind,
+  type Mark,
   type PaneName,
   type Status,
   type SurfaceName,
@@ -11,7 +13,6 @@ import type { Draw, Run, TextDraw } from "./draw.ts";
 import type { Measure } from "./measure.ts";
 import {
   formAt,
-  STEPS,
   metric,
   metricAt,
   metricList,
@@ -28,8 +29,14 @@ import {
 /**
  * Widget + pane size -> display list. The widget says what to show and in which keep-order;
  * this decides where (principle 2): which step's rules apply, which elements keep a place and
- * in which form (the drop table, then the space left), how large the value can be, and where
+ * in which form (the drop table, then the space left), how large the hero can be, and where
  * each element goes by its type. Pure: text widths come from the injected `measure`.
+ *
+ * Every pane says, in order (round 5, `docs/design/README.md`): the surface; the kind icon with
+ * its state badge; the headline or the value; the name and the time (the byline, drawn here
+ * from the root's `kind`, `mark` and `since` and the Label); the detail at full screen. The
+ * drop order is the same everywhere: the detail, the seconds of the time, the time, the
+ * headline steps down its sizes, the headline is cut, the name is cut. Every number is a token.
  */
 
 export interface Size {
@@ -55,7 +62,13 @@ export interface LayoutOptions {
   surface?: SurfaceName;
 }
 
-export type Arrangement = "column" | "row" | "narrow" | "celebrate" | "scan";
+export type Arrangement = "column" | "row" | "outcome" | "ask" | "narrow" | "celebrate" | "scan";
+
+/** The forms of an ask by its room (round 5): full, an opened pane, a half, a third. */
+export type AskForm = "full" | "opened" | "half" | "third";
+
+/** A badge on the kind icon: a mark the widget set, or the question the OS adds to an ask. */
+export type BadgeMark = Mark | "question";
 
 /** An element that keeps a place, and the form it takes. */
 export interface Shown {
@@ -67,6 +80,10 @@ export interface Shown {
 export interface Layout {
   step: PaneName;
   arrangement: Arrangement;
+  /** The ask's form, when the arrangement is `ask`. */
+  ask?: AskForm;
+  /** The badge on the kind icon, if any. */
+  badge?: BadgeMark;
   surface: SurfaceName;
   colors: SurfaceColors;
   shown: Shown[];
@@ -98,6 +115,10 @@ interface Ctx {
    * measured in their widest form, so a ticking time keeps its size and its cut.
    */
   times: string[];
+  /** The root's props the OS draws: the kind icon, its badge, the byline's time. */
+  root: { kind: Kind; badge?: BadgeMark; since?: string };
+  /** Set by the ask layout. */
+  askForm?: AskForm;
 }
 
 /**
@@ -120,6 +141,20 @@ export function normalizeCorners(c: number | Corners | undefined): Corners {
   return c;
 }
 
+/**
+ * The OS's question badge: a widget that needs you, sets no mark of its own and asks a
+ * question (its Headline, or Value, ends in "?") with a Choice or PhoneOption. A reminder's
+ * "Take the trash out" with Later / Done asks no question: no badge (R5bMixed).
+ */
+export function asksAQuestion(widget: WidgetSpec, status: Status | undefined): boolean {
+  if (status !== "needs-you") return false;
+  const els = Object.values(widget.elements);
+  const choice = els.some((e) => e.type === "Choice" || e.type === "PhoneOption");
+  const q = els.find((e) => e.type === "Headline") ?? els.find((e) => e.type === "Value");
+  const text = q ? String((q.props as { text?: unknown }).text ?? "") : "";
+  return choice && text.trim().endsWith("?");
+}
+
 export function widgetSurface(widget: WidgetSpec): SurfaceName {
   const root = widget.elements[widget.root];
   const props = (root?.props ?? {}) as { status?: Status; surface?: SurfaceName };
@@ -135,6 +170,17 @@ export function layoutWidget(
   const surface = opts.surface ?? widgetSurface(widget);
   const colors = surfaceColors(surface);
   const corners = normalizeCorners(opts.corners);
+  const rootEl = widget.elements[widget.root];
+  const rootProps = (rootEl?.type === "Widget" ? rootEl.props : {}) as {
+    status?: Status;
+    kind?: Kind;
+    mark?: Mark;
+    since?: unknown;
+  };
+  const since = typeof rootProps.since === "string" ? rootProps.since : undefined;
+  const times = [...(widget.times ?? [])];
+  // A ticking time keeps its widest form in its short form too (`2m 14s` and `2m`).
+  if (since && times.includes(since)) times.push(...timeForms(since).slice(1));
   const top = corners.tl > 0 || corners.tr > 0;
   const bottom = corners.bl > 0 || corners.br > 0;
   const cornerShift = metric("Pane", "cornerShift") / 2;
@@ -149,7 +195,12 @@ export function layoutWidget(
     padY: metric("Pane", "paddingY", stepFor(size)),
     shift: top && !bottom ? cornerShift : bottom && !top ? -cornerShift : 0,
     hits: [],
-    times: [...new Set(widget.times ?? [])].sort((a, b) => b.length - a.length),
+    times: [...new Set(times)].sort((a, b) => b.length - a.length),
+    root: {
+      kind: rootProps.kind ?? "app",
+      badge: rootProps.mark ?? (asksAQuestion(widget, rootProps.status) ? "question" : undefined),
+      since,
+    },
   };
 
   const root = widget.elements[widget.root];
@@ -165,10 +216,14 @@ export function layoutWidget(
 
   const narrow = size.w < size.h && size.w <= P.narrow.maxWidth;
   const has = (t: ElementType) => els.some((e) => e.type === t);
+  const choice = els.find((e) => e.type === "Choice" || e.type === "PhoneOption");
+  const hero = has("Headline") || has("Value");
   let result: { arrangement: Arrangement; shown: El[]; draws: Draw[] };
   if (narrow) result = layoutNarrow(ctx, els);
   else if (step === "full" && has("Celebrate")) result = layoutCelebrate(ctx, els);
   else if (step === "full" && has("ScanCode")) result = layoutScan(ctx, els);
+  else if (choice && (hero || step === "third")) result = layoutAsk(ctx, els, choice);
+  else if (isOutcome(ctx, els)) result = layoutOutcome(ctx, els);
   else if (step === "full" || step === "half") result = layoutColumn(ctx, els);
   else result = layoutRow(ctx, els);
 
@@ -189,6 +244,8 @@ export function layoutWidget(
   return {
     step,
     arrangement: result.arrangement,
+    ...(ctx.askForm ? { ask: ctx.askForm } : {}),
+    ...(ctx.root.badge ? { badge: ctx.root.badge } : {}),
     surface,
     colors,
     shown: result.shown.map(({ key, type, form }) => ({ key, type, form })),
@@ -348,71 +405,76 @@ function unitRun(ctx: Ctx, unit: El, valueSize: number, inRow: boolean): Run {
     symbol || inRow || sizes.length === 0
       ? valueSize
       : (sizes.find((s) => s <= valueSize * ratio) ?? sizes.at(-1) ?? valueSize);
-  const color = inRow ? ctx.colors.text : ctx.colors.accent;
+  const color = ctx.colors.text;
   return run("unit", size, color, symbol ? text : ` ${text}`);
 }
 
 // ---------------------------------------------------------------------------------------------
-// Glyph helpers
+// The kind icon and its badge
 
-function shrimpDraw(state: string, x: number, y: number, size: number, c: SurfaceColors): Draw[] {
-  const s = glyphs.shrimpStates[state] ?? glyphs.shrimpStates.idle!;
-  const body = c[s.body as keyof SurfaceColors] ?? c.text;
-  return [
-    { kind: "glyph", key: "body", glyph: "shrimp", x, y, w: size, h: size, colors: { body } },
+/** The glyph of a kind icon at a size: the shrimp takes its heavier cut below `heavyBelow`. */
+function kindGlyph(kind: Kind, size: number): string {
+  if (kind === "agent") return size < metric("Icon", "heavyBelow") ? "kindAgent" : "kindAgentLarge";
+  return `kind${kind[0]!.toUpperCase()}${kind.slice(1)}`;
+}
+
+const BADGE_GLYPH: Record<BadgeMark, string> = {
+  check: "badgeCheck",
+  cross: "badgeCross",
+  warning: "badgeWarning",
+  info: "badgeInfo",
+  question: "badgeQuestion",
+};
+
+/**
+ * The kind icon at (x, y) with its state badge at its lower right, as two draws keyed
+ * `byline/icon` and `byline/badge` (the same keys at every size, so they morph). The badge
+ * is ringed in the surface colour and overhangs the icon's box by `Badge.right` and
+ * `Badge.below`; the large icon (the full-screen outcome) takes the large badge. With a cross
+ * the icon is pale (the dim colour): it did not make it. All fills are opaque.
+ */
+function iconDraws(ctx: Ctx, x: number, y: number, large = false): Draw[] {
+  const c = ctx.colors;
+  const size = large ? metric("Icon", "large") : metric("Icon", "size");
+  const mark = ctx.root.badge;
+  const out: Draw[] = [
     {
       kind: "glyph",
-      key: s.eye,
-      glyph: s.eye,
+      key: "icon",
+      glyph: kindGlyph(ctx.root.kind, size),
       x,
       y,
       w: size,
       h: size,
-      colors: { eye: c.background },
+      colors: { body: mark === "cross" ? c.dim : c.text, cut: c.background },
     },
   ];
-}
-
-function discDraw(mark: string, x: number, y: number, size: number, c: SurfaceColors): Draw[] {
-  const check = mark === "check";
-  return [
-    {
+  if (mark) {
+    const b = large ? metric("Badge", "large") : metric("Badge", "size");
+    const right = large ? metric("Badge", "largeRight") : metric("Badge", "right");
+    const below = large ? metric("Badge", "largeBelow") : metric("Badge", "below", ctx.step);
+    // The glyph is the badge's core (48) with its ring (6 a side) around it: 60 / 48.
+    const ring = (b * 6) / 48;
+    const cross = mark === "cross";
+    out.push({
       kind: "glyph",
-      key: "disc",
-      glyph: "disc",
-      x,
-      y,
-      w: size,
-      h: size,
-      colors: { disc: check ? c.text : c.accent },
-    },
-    {
-      kind: "glyph",
-      key: check ? "discCheck" : "discCross",
-      glyph: check ? "discCheck" : "discCross",
-      x,
-      y,
-      w: size,
-      h: size,
-      colors: { mark: c.background },
-    },
-  ];
+      key: "badge",
+      glyph: BADGE_GLYPH[mark],
+      x: x + size + right - b - ring,
+      y: y + size + below - b - ring,
+      w: b + 2 * ring,
+      h: b + 2 * ring,
+      colors: {
+        ring: c.background,
+        badge: cross ? c.accent : c.text,
+        ink: cross ? c.onAccent : c.background,
+      },
+    });
+  }
+  return own("byline", out);
 }
 
-function markDraw(mark: string, x: number, y: number, size: number, c: SurfaceColors): Draw {
-  const check = mark === "check";
-  return {
-    kind: "glyph",
-    key: check ? "markCheck" : "markCross",
-    glyph: check ? "markCheck" : "markCross",
-    x,
-    y,
-    w: size,
-    h: size,
-    colors: { mark: check ? c.text : c.accent },
-  };
-}
-
+/** The phone mark (a Handoff in a row). */
 function phoneDraw(x: number, y: number, size: number, color: string): Draw {
   return {
     kind: "glyph",
@@ -423,6 +485,21 @@ function phoneDraw(x: number, y: number, size: number, color: string): Draw {
     w: size,
     h: size,
     colors: { phone: color },
+  };
+}
+
+/** A check in a disc (all Steps done, the celebration): the check badge without its ring. */
+function checkDraw(x: number, y: number, size: number, fill: string, ink: string): Draw {
+  const ring = (size * 6) / 48;
+  return {
+    kind: "glyph",
+    key: "check",
+    glyph: "badgeCheck",
+    x: x - ring,
+    y: y - ring,
+    w: size + 2 * ring,
+    h: size + 2 * ring,
+    colors: { ring: ink, badge: fill, ink },
   };
 }
 
@@ -449,31 +526,7 @@ function stepsDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number)
       fill,
     });
   }
-  if (check) {
-    const cx = x + count * (segW + gap);
-    out.push(
-      {
-        kind: "glyph",
-        key: "disc",
-        glyph: "disc",
-        x: cx,
-        y,
-        w: check,
-        h: check,
-        colors: { disc: c.fill },
-      },
-      {
-        kind: "glyph",
-        key: "discCheck",
-        glyph: "discCheck",
-        x: cx,
-        y,
-        w: check,
-        h: check,
-        colors: { mark: c.background },
-      },
-    );
-  }
+  if (check) out.push(checkDraw(x + count * (segW + gap), y, check, c.fill, c.background));
   return out;
 }
 
@@ -509,7 +562,177 @@ function edgeDraw(ctx: Ctx, value: number): Draw {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Column: full and half. Elements stack top to bottom in an order set by their type.
+// The byline: [icon + badge] name … time
+
+/** The time's forms, longest first: `2m 14s`, then its minutes `2m`. */
+function timeForms(time: string | undefined): string[] {
+  if (!time) return [];
+  const short = /^(\d+[a-z]+) \d+[a-z]+$/.exec(time)?.[1];
+  return short ? [time, short] : [time];
+}
+
+interface BylineFit {
+  name?: Run;
+  time?: Run;
+  /** The name had to be cut. */
+  cut: boolean;
+}
+
+/**
+ * Name and time beside each other in `room`: the time takes its short form, then drops, and only
+ * then the name is cut (round 5's drop order). A ticking time is measured in its widest form.
+ */
+function fitByline(ctx: Ctx, label: El | undefined, room: number): BylineFit {
+  const c = ctx.colors;
+  const nameSize = typeSizes("label", ctx.step)[0] ?? 15;
+  const timeSize = typeSizes("time", ctx.step)[0] ?? 14;
+  const name = label ? run("label", nameSize, c.text, str(label.props.text)) : undefined;
+  const nw = name ? width(ctx, name) : 0;
+  const gap = metric("Byline", "timeGap");
+  for (const t of timeForms(ctx.root.since)) {
+    const time = run("time", timeSize, c.dim, t);
+    if (nw + (name ? gap : 0) + width(ctx, time) <= room) return { name, time, cut: false };
+  }
+  if (!name || nw <= room) return { name, cut: false };
+  return { name: fit(ctx, name, room), cut: true };
+}
+
+/** The byline at the top of a column: icon, name, time; 22 high. */
+function bylineDraws(ctx: Ctx, label: El | undefined, x: number, y: number, w: number): Draw[] {
+  const icon = metric("Icon", "size");
+  const gap = metric("Icon", "gap");
+  const h = metric("Byline", "height");
+  const f = fitByline(ctx, label, w - icon - gap);
+  const out = iconDraws(ctx, x, y);
+  if (f.name && label) {
+    const lh = lineHeight("label", f.name.size);
+    out.push(
+      ...own(label.key, [
+        textDraw(x + icon + gap, y + (h - lh) / 2, width(ctx, f.name) + 1, lh, [[f.name]]),
+      ]),
+    );
+  }
+  if (f.time) {
+    const lh = lineHeight("time", f.time.size);
+    const tw = width(ctx, f.time);
+    out.push({
+      ...textDraw(x + w - tw - 1, y + (h - lh) / 2, tw + 1, lh, [[f.time]], "right"),
+      key: "byline/time",
+    });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The hero: a headline (it steps down its sizes and is cut last) or a value
+
+interface Fitted {
+  lines: Run[][];
+  size: number;
+  lh: number;
+  cut: boolean;
+}
+
+/**
+ * Greedy wrap into at most `maxLines`; beyond them the last line is cut with an ellipsis, and a
+ * word wider than the line is cut too. Always returns lines (for the last, smallest size).
+ */
+function wrapCut(ctx: Ctx, proto: Run, maxW: number, maxLines: number): string[] {
+  const whole = wrap(ctx, proto, maxW, maxLines);
+  if (whole) return whole;
+  const words = proto.text.split(/[ \t\n]+/).filter(Boolean);
+  const lines: string[] = [];
+  let line = "";
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if (!line || width(ctx, { ...proto, text: next }) <= maxW) line = next;
+    else {
+      lines.push(line);
+      line = word;
+    }
+  }
+  if (line) lines.push(line);
+  const kept = lines.slice(0, maxLines);
+  kept[maxLines - 1] = lines.slice(maxLines - 1).join(" ");
+  return kept.map((l, i) => {
+    const r = { ...proto, text: l };
+    if (width(ctx, r) <= maxW && (i < maxLines - 1 || lines.length <= maxLines)) return l;
+    return fit(ctx, { ...r, text: `${l}​` }, maxW).text;
+  });
+}
+
+/**
+ * The largest of `sizes` (each with its line count) at which `text` fits whole; else the
+ * smallest, cut at the end of its last line.
+ */
+function fitText(
+  ctx: Ctx,
+  style: TypeName,
+  text: string,
+  sizes: { size: number; lines: number }[],
+  maxW: number,
+): Fitted {
+  const color = ctx.colors.text;
+  for (const { size, lines } of sizes) {
+    const proto = run(style, size, color, text);
+    const got = wrap(ctx, proto, maxW, lines);
+    if (got)
+      return {
+        lines: got.map((l) => [{ ...proto, text: l }]),
+        size,
+        lh: lineHeight(style, size),
+        cut: false,
+      };
+  }
+  const last = sizes.at(-1)!;
+  const proto = run(style, last.size, color, text);
+  const got = wrapCut(ctx, proto, maxW, last.lines);
+  return {
+    lines: got.map((l) => [{ ...proto, text: l.replace(/​/g, "") }]),
+    size: last.size,
+    lh: lineHeight(style, last.size),
+    cut: true,
+  };
+}
+
+/** Sizes of a type style at this step, each with its line count from `metrics`. */
+function sized(
+  style: TypeName,
+  step: PaneName,
+  linesOf: number[] | number,
+): { size: number; lines: number }[] {
+  return typeSizes(style, step).map((size, i) => ({
+    size,
+    lines: Array.isArray(linesOf) ? (linesOf[i] ?? linesOf.at(-1) ?? 1) : linesOf,
+  }));
+}
+
+/** A one-line value (with its unit) at the largest size that fits `maxW`; else cut. */
+function fitValue(
+  ctx: Ctx,
+  value: El,
+  unit: El | undefined,
+  sizes: number[],
+  maxW: number,
+  inRow: boolean,
+) {
+  const text = str(value.props.text);
+  for (const vs of sizes) {
+    const runs = [run("value", vs, ctx.colors.text, text)];
+    if (unit) runs.push(unitRun(ctx, unit, vs, inRow));
+    if (runs.reduce((s, r) => s + width(ctx, r), 0) <= maxW)
+      return { runs, size: vs, lh: lineHeight("value", vs) };
+  }
+  const vs = sizes.at(-1) ?? 14;
+  return {
+    runs: [fit(ctx, run("value", vs, ctx.colors.text, text), maxW)],
+    size: vs,
+    lh: lineHeight("value", vs),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Column: full and half. The byline, then the hero, then the rest by type.
 
 interface Block {
   h: number;
@@ -518,52 +741,13 @@ interface Block {
   render: (y: number) => Draw[];
 }
 
-/** Visual order of the column, by type (`columnOrder`). Keep-order decides who stays, not where. */
+/**
+ * Visual order of the column after the byline, by type (`columnOrder`). Keep-order decides who
+ * stays, not where.
+ */
 const COLUMN_ORDER = P.columnOrder as ElementType[];
 
-function layoutColumn(ctx: Ctx, all: El[]) {
-  const cap = metricAt("Pane", "maxElements", ctx.step) ?? all.length;
-  const isValue = (e: El) => e.type === "Value";
-  let set = all.slice();
-  // Keep-order: past the cap, drop from the back (the value never drops).
-  while (set.length > cap) {
-    const i = set.findLastIndex((e) => !isValue(e));
-    if (i < 0) break;
-    set.splice(i, 1);
-  }
-  const budget = ctx.size.h - 2 * ctx.padY;
-  const valueSizes = typeSizes("value", ctx.step);
-  // A value of a word or two ("Needs you") takes a smaller size on one line before it wraps;
-  // wrapping is for questions and sentences.
-  const valueEl = set.find(isValue);
-  const words = valueEl ? str(valueEl.props.text).split(/\s+/).filter(Boolean).length : 0;
-  const passes = words > 1 && words <= metric("Value", "oneLineWords") ? [1, 0] : [0];
-  for (;;) {
-    const discSizes = discCandidates(ctx, set);
-    const sizes = set.some(isValue) ? valueSizes : [0];
-    for (const lines of passes) {
-      for (const vs of sizes) {
-        for (const ds of discSizes) {
-          const blocks = columnBlocks(ctx, set, vs, ds, false, lines);
-          if (blocks && total(blocks) <= budget) return placeColumn(ctx, set, blocks);
-        }
-      }
-    }
-    const i = set.findLastIndex((e) => !isValue(e));
-    if (i < 0) break;
-    set.splice(i, 1);
-  }
-  // Nothing fits (a tiny in-between pane): the value alone at the smallest size, clipped.
-  const last = set.filter(isValue);
-  const blocks = columnBlocks(ctx, last, valueSizes.at(-1) ?? 14, 0, true) ?? [];
-  return placeColumn(ctx, last, blocks);
-}
-
-function discCandidates(ctx: Ctx, set: El[]): number[] {
-  if (!set.some((e) => e.type === "Result" && e.form === "disc")) return [0];
-  const main = metric("Result", "disc", ctx.step);
-  return ctx.step === "full" ? [main, metric("Result", "discSmall")] : [main];
-}
+const isHero = (e: El) => e.type === "Headline" || e.type === "Value" || e.type === "Label";
 
 function total(blocks: Block[]): number {
   let t = 0;
@@ -574,47 +758,86 @@ function total(blocks: Block[]): number {
   return t;
 }
 
-function placeColumn(ctx: Ctx, set: El[], blocks: Block[]) {
-  const h = total(blocks);
-  let y = (ctx.size.h - h) / 2 + ctx.shift;
+function place(ctx: Ctx, blocks: Block[]): Draw[] {
+  let y = (ctx.size.h - total(blocks)) / 2 + ctx.shift;
   const draws: Draw[] = [];
   blocks.forEach((b, i) => {
     if (i > 0) y += Math.max(blocks[i - 1]!.below, b.above);
     draws.push(...b.render(y));
     y += b.h;
   });
-  const order = (e: El) => COLUMN_ORDER.indexOf(e.type);
-  return {
-    arrangement: "column" as const,
-    shown: set.slice().sort((a, b) => order(a) - order(b)),
-    draws,
-  };
+  return draws;
 }
 
-/**
- * The column's blocks with the value at size `vs` (and a result disc at `ds`); null when it
- * doesn't fit that way. `lines` caps the value's lines (0: as many as the step allows).
- */
+const columnOrder = (set: El[]) =>
+  set.slice().sort((a, b) => COLUMN_ORDER.indexOf(a.type) - COLUMN_ORDER.indexOf(b.type));
+
+function layoutColumn(ctx: Ctx, all: El[]) {
+  const cap = metricAt("Pane", "maxElements", ctx.step) ?? all.length;
+  const budget = ctx.size.h - 2 * ctx.padY;
+  // Details give way first, before the hero steps down (round 5's drop order); they come back
+  // only where room is left.
+  const details = all.filter((e) => e.type === "Detail");
+  let set = all.filter((e) => e.type !== "Detail");
+  while (set.length > cap) {
+    const i = set.findLastIndex((e) => !isHero(e));
+    if (i < 0) break;
+    set.splice(i, 1);
+  }
+  const heroOptions = heroSizes(ctx);
+  for (;;) {
+    for (let h = 0; h < heroOptions.length; h++) {
+      const blocks = columnBlocks(ctx, set, heroOptions, h);
+      if (
+        total(blocks) <= budget ||
+        (h === heroOptions.length - 1 && !set.some((e) => !isHero(e)))
+      ) {
+        // Details while the room lasts (and the cap allows).
+        const shown = set.slice();
+        for (const d of details) {
+          if (shown.length >= cap) break;
+          const next = columnBlocks(ctx, [...shown, d], heroOptions, h);
+          if (total(next) > budget) break;
+          shown.push(d);
+        }
+        const final = columnBlocks(ctx, shown, heroOptions, h);
+        return {
+          arrangement: "column" as const,
+          shown: columnOrder(shown),
+          draws: place(ctx, final),
+        };
+      }
+    }
+    const i = set.findLastIndex((e) => !isHero(e));
+    if (i < 0) break;
+    set.splice(i, 1);
+  }
+  const blocks = columnBlocks(ctx, set, heroOptions, heroOptions.length - 1);
+  return { arrangement: "column" as const, shown: columnOrder(set), draws: place(ctx, blocks) };
+}
+
+/** The headline's sizes at this step with their line counts. */
+function heroSizes(ctx: Ctx): { size: number; lines: number }[] {
+  return sized("headline", ctx.step, metricList("Headline", "lines", ctx.step));
+}
+
+/** The column's blocks with the headline at option `h` of `options` (cut at the last). */
 function columnBlocks(
   ctx: Ctx,
   set: El[],
-  vs: number,
-  ds: number,
-  force = false,
-  lines = 0,
-): Block[] | null {
+  options: { size: number; lines: number }[],
+  h: number,
+): Block[] {
   const { step, colors: c, padX } = ctx;
-  const full = step === "full";
   const contentW = ctx.size.w - 2 * padX;
   const x = padX;
   const find = (t: ElementType) => set.find((e) => e.type === t);
+  const label = find("Label");
+  const headline = find("Headline");
   const value = find("Value");
   const unit = value ? find("Unit") : undefined;
-  const label = find("Label");
   const list = find("List");
   const steps = find("Steps");
-  const result = find("Result");
-  const shrimp = find("Shrimp");
   const handoff = find("Handoff");
   const shortCode = find("ShortCode");
   const bar = find("Bar");
@@ -622,99 +845,24 @@ function columnBlocks(
   const toggle = find("Toggle");
   const choice = find("Choice") ?? find("PhoneOption");
   const details = set.filter((e) => e.type === "Detail");
-
-  const discInline = !!result && result.form === "disc" && !full;
-  const resultRow = !!result && result.form === "disc" && full;
-  const listOverline = !!list && !!label;
-  const gapSide = metric("Shrimp", "gapSide");
-
-  // The value: largest size whose words fit in the lines this step allows, in `textW`.
-  const valueOf = (textW: number): { lines: Run[][]; lh: number } | null => {
-    if (!value || listOverline) return { lines: [], lh: 0 };
-    const valueW = textW - (discInline ? ds + metric("Result", "inlineGap") : 0);
-    const proto = run("value", vs, c.text, str(value.props.text));
-    const uRun = unit ? unitRun(ctx, unit, vs, false) : undefined;
-    const maxLines = force ? 1 : lines || metric("Value", "maxLines", step);
-    let wrapped = wrap(ctx, proto, valueW, maxLines);
-    if (!wrapped && force) wrapped = [proto.text];
-    if (!wrapped) return null;
-    if (uRun && wrapped.length === 1) {
-      const w = width(ctx, { ...proto, text: wrapped[0]! }) + width(ctx, uRun);
-      if (w > valueW && !force) return null;
-      return { lines: [[{ ...proto, text: wrapped[0]! }, uRun]], lh: lineHeight("value", vs) };
-    }
-    return { lines: wrapped.map((l) => [{ ...proto, text: l }]), lh: lineHeight("value", vs) };
-  };
-
-  // The shrimp at half sits beside the text, never taking width the label (earlier in
-  // keep-order) needs: beside label and value when the label fits next to it (R3Ladder's
-  // half), else beside the value alone, as large as the value's lines allow (its size at this
-  // step or a smaller one's), else it doesn't fit this way.
-  const labelSize = typeSizes("label", step)[0] ?? 15;
-  const labelW = label ? width(ctx, run("label", labelSize, c.dim, str(label.props.text))) : 0;
-  let shrimpSize = shrimp ? metric("Shrimp", "size", step) : 0;
-  let shrimpBy: "none" | "text" | "value" = shrimp && !full ? "text" : "none";
-  let textW = contentW - (shrimpBy === "text" ? shrimpSize + gapSide : 0);
-  let valueW = textW;
-  let v: { lines: Run[][]; lh: number } | null;
-  if (shrimpBy === "text" && labelW > textW) {
-    shrimpBy = "value";
-    textW = contentW;
-    const fallbacks = STEPS.slice(STEPS.findIndex((s) => s.name === step))
-      .map((s) => metricAt("Shrimp", "size", s.name))
-      .filter((n): n is number => n !== undefined);
-    v = null;
-    for (const size of fallbacks) {
-      const got = valueOf(contentW - size - gapSide);
-      if (got && got.lines.length && got.lines.length * got.lh >= size) {
-        shrimpSize = size;
-        valueW = contentW - size - gapSide;
-        v = got;
-        break;
-      }
-    }
-    if (!v) return null;
-  } else v = valueOf(valueW);
-  if (!v) return null;
-  const valueLines = v.lines;
-  const valueLH = v.lh;
-
-  const overline =
-    !!label && (!!list || !!steps || !!shortCode || valueLines.length > 1 || resultRow);
   const blocks: Block[] = [];
 
+  blocks.push({
+    h: metric("Byline", "height"),
+    above: 0,
+    below: value ? metric("Value", "gapAbove", step) : metric("Byline", "gapBelow", step),
+    render: (y) => bylineDraws(ctx, label, x, y, contentW),
+  });
+
   if (steps) {
-    const h = metric("Steps", "height", step);
-    const check = steps.props.done !== undefined && num(steps.props.done) >= num(steps.props.count);
-    const rowH = check ? Math.max(h, metric("Steps", "check")) : h;
+    const sh = metric("Steps", "height", step);
+    const check = num(steps.props.done) >= num(steps.props.count);
+    const rowH = check ? Math.max(sh, metric("Steps", "check")) : sh;
     blocks.push({
       h: rowH,
       above: 0,
       below: metric("Steps", "gapBelow"),
-      render: (y) => own(steps.key, stepsDraw(ctx, steps, x, y, contentW, h)),
-    });
-  }
-
-  const overlineSize = typeSizes("overline", step)[0] ?? 12;
-  const overlineRun = (text: string) => run("overline", overlineSize, c.dim, text);
-
-  if (resultRow && result) {
-    blocks.push({
-      h: ds,
-      above: 0,
-      below: metric("Result", "gapBelow"),
-      render: (y) => {
-        const out = own(result.key, discDraw(str(result.props.mark), x, y, ds, c));
-        if (label && overline) {
-          const lh = lineHeight("overline", overlineSize);
-          const lx = x + ds + metric("Result", "inlineGap");
-          const r = fit(ctx, overlineRun(str(label.props.text)), contentW - (lx - x));
-          out.push(
-            ...own(label.key, [textDraw(lx, y + (ds - lh) / 2, contentW - (lx - x), lh, [[r]])]),
-          );
-        }
-        return out;
-      },
+      render: (y) => own(steps.key, stepsDraw(ctx, steps, x, y, contentW, sh)),
     });
   }
 
@@ -740,143 +888,71 @@ function columnBlocks(
     });
   }
 
-  // A disc without a value to sit before: it stands on its own.
-  if (discInline && result && !valueLines.length) {
+  if (shortCode) {
+    const sizes = typeSizes("shortCode", step);
+    const code = str(shortCode.props.code);
+    const size =
+      sizes.find((s) => width(ctx, run("shortCode", s, c.text, code)) <= contentW) ??
+      sizes.at(-1) ??
+      28;
+    const lh = lineHeight("shortCode", size);
     blocks.push({
-      h: ds,
-      above: 0,
-      below: metric("Result", "gapBelow"),
-      render: (y) => own(result.key, discDraw(str(result.props.mark), x, y, ds, c)),
-    });
-  }
-
-  if (shrimp && shrimpBy === "none") {
-    blocks.push({
-      h: shrimpSize,
-      above: 0,
-      below: metric("Shrimp", "gapBelow"),
-      render: (y) => own(shrimp.key, shrimpDraw(str(shrimp.props.state), x, y, shrimpSize, c)),
-    });
-  }
-
-  // Label (or overline) and value; with the shrimp beside them at half.
-  const labelText = label ? str(label.props.text) : "";
-  let labelBlock: { h: number; run: Run; lh: number } | undefined;
-  if (label && !(resultRow && overline)) {
-    if (overline) {
-      const text = listOverline && value ? `${labelText} · ${str(value.props.text)}` : labelText;
-      labelBlock = {
-        h: lineHeight("overline", overlineSize),
-        lh: lineHeight("overline", overlineSize),
-        run: fit(ctx, overlineRun(text), textW),
-      };
-    } else {
-      const size = typeSizes("label", step)[0] ?? 15;
-      let r = run("label", size, c.dim, labelText);
-      const short = str(label.props.short);
-      if (short && width(ctx, r) > textW) r = { ...r, text: short };
-      labelBlock = {
-        h: lineHeight("label", size),
-        lh: lineHeight("label", size),
-        run: fit(ctx, r, textW),
-      };
-    }
-  }
-
-  const valueBlockH = valueLines.length
-    ? Math.max(valueLines.length * valueLH, discInline ? ds : 0)
-    : 0;
-  const renderValue = (y: number): Draw[] => {
-    if (!valueLines.length) return [];
-    const out: Draw[] = [];
-    let vx = x;
-    if (discInline && result) {
-      out.push(
-        ...own(result.key, discDraw(str(result.props.mark), x, y + (valueBlockH - ds) / 2, ds, c)),
-      );
-      vx += ds + metric("Result", "inlineGap");
-    }
-    const vy = y + (valueBlockH - valueLines.length * valueLH) / 2;
-    out.push(...own(value!.key, [textDraw(vx, vy, valueW - (vx - x), valueLH, valueLines)]));
-    return out;
-  };
-
-  if (shrimpBy !== "none" && shrimp) {
-    const lb = labelBlock;
-    const textH = (lb?.h ?? 0) + valueBlockH;
-    const h = Math.max(textH, shrimpSize);
-    // Beside the text: centred on label and value. Beside the value: centred on its lines.
-    const sy = (y: number) =>
-      shrimpBy === "text"
-        ? y + (h - shrimpSize) / 2
-        : y + (h - textH) / 2 + (lb?.h ?? 0) + (valueBlockH - shrimpSize) / 2;
-    blocks.push({
-      h,
+      h: lh,
       above: 0,
       below: 0,
-      render: (y) => {
-        const ty = y + (h - textH) / 2;
-        const out: Draw[] = [];
-        if (lb && label) out.push(...own(label.key, [textDraw(x, ty, textW, lb.lh, [[lb.run]])]));
-        out.push(...renderValue(ty + (lb?.h ?? 0)));
-        out.push(
-          ...own(
-            shrimp.key,
-            shrimpDraw(str(shrimp.props.state), x + contentW - shrimpSize, sy(y), shrimpSize, c),
-          ),
-        );
-        return out;
-      },
+      render: (y) =>
+        own(shortCode.key, [
+          textDraw(x, y, contentW, lh, [[run("shortCode", size, c.text, code)]]),
+        ]),
     });
-  } else {
-    if (labelBlock && label) {
-      const lb = labelBlock;
-      blocks.push({
-        h: lb.h,
-        above: metric("Label", "gapAbove"),
-        below: overline ? metric("Overline", "gapBelow") : 0,
-        render: (y) => own(label.key, [textDraw(x, y, textW, lb.lh, [[lb.run]])]),
-      });
-    }
-    if (shortCode) {
-      const sizes = typeSizes("shortCode", step);
-      const code = str(shortCode.props.code);
-      const size =
-        sizes.find((s) => width(ctx, run("shortCode", s, c.text, code)) <= contentW) ??
-        sizes.at(-1) ??
-        28;
-      const lh = lineHeight("shortCode", size);
-      blocks.push({
-        h: lh,
-        above: 0,
-        below: 0,
-        render: (y) =>
-          own(shortCode.key, [
-            textDraw(x, y, contentW, lh, [[run("shortCode", size, c.text, code)]]),
-          ]),
-      });
-    }
-    if (valueLines.length) blocks.push({ h: valueBlockH, above: 0, below: 0, render: renderValue });
+  }
+
+  if (headline) {
+    const f = fitText(ctx, "headline", str(headline.props.text), options.slice(h), contentW);
+    blocks.push({
+      h: f.lines.length * f.lh,
+      above: 0,
+      below: 0,
+      render: (y) => own(headline.key, [textDraw(x, y, contentW, f.lh, f.lines)]),
+    });
+  } else if (value) {
+    const sizes = typeSizes("value", step);
+    // The value steps down like the headline: option h picks how far.
+    const v = fitValue(
+      ctx,
+      value,
+      unit,
+      sizes.slice(Math.min(h, sizes.length - 1)),
+      contentW,
+      false,
+    );
+    blocks.push({
+      h: v.lh,
+      above: 0,
+      below: 0,
+      // The unit rides in the value's line, on its baseline.
+      render: (y) => own(value.key, [textDraw(x, y, contentW, v.lh, [v.runs])]),
+    });
   }
 
   if (bar) {
-    const h = metric("Bar", "height", step);
+    const bh = metric("Bar", "height", step);
     const w = value ? Math.min(contentW, metric("Bar", "fullWidth")) : contentW;
     blocks.push({
-      h,
+      h: bh,
       above: metric("Bar", "gapAbove", step),
       below: metric("Bar", "gapBelow"),
-      render: (y) => own(bar.key, barDraw(ctx, num(bar.props.value), x, y, w, h)),
+      render: (y) => own(bar.key, barDraw(ctx, num(bar.props.value), x, y, w, bh)),
     });
   }
 
   for (const d of details) {
-    const size = typeSizes("detail", step)[0] ?? 15;
+    const size = typeSizes("detail", step)[0] ?? 16;
     const lh = lineHeight("detail", size);
     const r = fit(ctx, run("detail", size, c.dim, str(d.props.text)), contentW);
     blocks.push({
       h: lh,
-      above: metric("Detail", "gapAbove"),
+      above: headline ? metric("Headline", "detailGap") : metric("Detail", "gapAbove"),
       below: 0,
       render: (y) => own(d.key, [textDraw(x, y, contentW, lh, [[r]])]),
     });
@@ -894,10 +970,9 @@ function columnBlocks(
     const size = typeSizes("listRow", step)[0] ?? 20;
     const lh = lineHeight("listRow", size);
     const gap = metric("List", "rowGap", step);
-    const h = shownRows.length * lh + (shownRows.length - 1) * gap;
     blocks.push({
-      h,
-      above: overline ? gap : metric("List", "gapAbove", step),
+      h: shownRows.length * lh + (shownRows.length - 1) * gap,
+      above: metric("List", "gapAbove", step),
       below: 0,
       render: (y) =>
         own(
@@ -910,42 +985,511 @@ function columnBlocks(
   }
 
   if (trend) {
-    const h = metric("Trend", "height");
+    const th = metric("Trend", "height");
     blocks.push({
-      h,
+      h: th,
       above: metric("Trend", "gapAbove"),
       below: 0,
-      render: (y) => own(trend.key, trendDraw(ctx, trend, x, y, contentW, h)),
+      render: (y) => own(trend.key, trendDraw(ctx, trend, x, y, contentW, th)),
     });
   }
 
   if (toggle) {
-    const h = metric("Toggle", "height");
+    const th = metric("Toggle", "height");
     blocks.push({
-      h,
+      h: th,
       above: metric("Toggle", "gapAbove"),
       below: 0,
       render: (y) => {
         const on = !!toggle.props.on;
         const w = metric("Toggle", "width");
-        ctx.hits.push({ key: toggle.key, event: "toggle", value: !on, x, y, w, h });
+        ctx.hits.push({ key: toggle.key, event: "toggle", value: !on, x, y, w, h: th });
         return own(toggle.key, toggleDraw(ctx, on, x, y));
       },
     });
   }
 
   if (choice) {
-    const h = metric("Choice", "height");
+    const bh = metric("Choice", "height", step);
     blocks.push({
-      h,
+      h: bh,
       above: metric("Choice", "gapAbove", step),
       below: 0,
-      render: (y) => own(choice.key, choiceDraw(ctx, choice, x, y, contentW, h)),
+      render: (y) => own(choice.key, choiceDraw(ctx, choice, x, y, contentW, bh)),
     });
   }
 
   return blocks;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Outcome: a check, cross, warning or info at full screen takes the big icon (round 5, B's form)
+
+/** Elements the outcome form draws; a widget with anything else keeps the ordinary column. */
+const OUTCOME_ELEMENTS: ElementType[] = [
+  "Label",
+  "Headline",
+  "Value",
+  "Unit",
+  "Detail",
+  "EdgeGauge",
+];
+
+function isOutcome(ctx: Ctx, els: El[]): boolean {
+  const m = ctx.root.badge;
+  return (
+    ctx.step === "full" &&
+    !!m &&
+    m !== "question" &&
+    els.every((e) => OUTCOME_ELEMENTS.includes(e.type)) &&
+    els.some((e) => e.type === "Headline" || e.type === "Value")
+  );
+}
+
+function layoutOutcome(ctx: Ctx, all: El[]) {
+  const c = ctx.colors;
+  const x = ctx.padX;
+  const W = ctx.size.w - 2 * ctx.padX;
+  const budget = ctx.size.h - 2 * ctx.padY;
+  const label = all.find((e) => e.type === "Label");
+  const hero = all.find((e) => e.type === "Headline" || e.type === "Value")!;
+  const unit = hero.type === "Value" ? all.find((e) => e.type === "Unit") : undefined;
+  const detail = all.find((e) => e.type === "Detail");
+  const big = metric("Icon", "large");
+  const gap = metric("Icon", "largeGap");
+  const nameSize = typeSizes("label", "full")[0] ?? 15;
+  const nameLH = lineHeight("label", nameSize);
+  const nameGap = metric("Outcome", "nameGap");
+  const sizes = metricList("Outcome", "sizes");
+  const lines = metricList("Outcome", "lines");
+  let hf: Fitted;
+  let heroRuns: Run[] | undefined;
+  if (hero.type === "Headline") {
+    hf = fitText(
+      ctx,
+      "headline",
+      str(hero.props.text),
+      sizes.map((size, i) => ({ size, lines: lines[i] ?? 1 })),
+      W,
+    );
+  } else {
+    const v = fitValue(ctx, hero, unit, sizes, W, false);
+    heroRuns = v.runs;
+    hf = { lines: [[v.runs[0]!]], size: v.size, lh: v.lh, cut: false };
+  }
+  const heroH = hf.lines.length * hf.lh;
+  const head = big + gap + nameLH + nameGap + heroH;
+  const detailLH = lineHeight("detail", typeSizes("detail", "full")[0] ?? 16);
+  const withDetail = !!detail && budget - head >= metric("Outcome", "detailRoom");
+  const totalH = head + (withDetail ? metric("Outcome", "detailGap") + detailLH : 0);
+  let y = (ctx.size.h - totalH) / 2 + ctx.shift;
+  const draws: Draw[] = iconDraws(ctx, x, y, true);
+  y += big + gap;
+  // The name with the time at the right: the time gives way first, then the name is cut.
+  const f = fitByline(ctx, label, W);
+  if (f.name && label)
+    draws.push(...own(label.key, [textDraw(x, y, width(ctx, f.name) + 1, nameLH, [[f.name]])]));
+  if (f.time) {
+    const tw = width(ctx, f.time);
+    draws.push({
+      ...textDraw(x + W - tw - 1, y, tw + 1, nameLH, [[f.time]], "right"),
+      key: "byline/time",
+    });
+  }
+  y += nameLH + nameGap;
+  draws.push(...own(hero.key, [textDraw(x, y, W, hf.lh, heroRuns ? [heroRuns] : hf.lines)]));
+  y += heroH;
+  const shown = [label, hero, unit].filter((e): e is El => !!e);
+  if (withDetail && detail) {
+    y += metric("Outcome", "detailGap");
+    const r = fit(ctx, run("detail", detailLH / 1.25, c.dim, str(detail.props.text)), W);
+    draws.push(...own(detail.key, [textDraw(x, y, W, detailLH, [[r]])]));
+    shown.push(detail);
+  }
+  const gauge = all.find((e) => e.type === "EdgeGauge");
+  if (gauge) shown.push(gauge);
+  return { arrangement: "outcome" as const, shown: columnOrder(shown), draws };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ask: the buttons never drop, down to a third (round 5)
+
+/** The question an ask asks: its Headline, else its Value, else its Label. */
+const questionOf = (els: El[]) =>
+  els.find((e) => e.type === "Headline") ??
+  els.find((e) => e.type === "Value") ??
+  els.find((e) => e.type === "Label");
+
+function layoutAsk(ctx: Ctx, all: El[], choice: El) {
+  const { step } = ctx;
+  const x = ctx.padX;
+  const W = ctx.size.w - 2 * ctx.padX;
+  const usable = ctx.size.h - 2 * ctx.padY;
+  const label = all.find((e) => e.type === "Label");
+  const question = questionOf(all);
+  const qText = question ? str(question.props.text) : "";
+  const blocks: Block[] = [];
+  const shown: El[] = [choice];
+  const questionBlock = (f: Fitted, qx: number, qw: number): Block => ({
+    h: f.lines.length * f.lh,
+    above: 0,
+    below: 0,
+    render: (y) => own(question!.key, [textDraw(qx, y, qw, f.lh, f.lines)]),
+  });
+  const buttons = (bh: number, above: number): Block => ({
+    h: bh,
+    above,
+    below: 0,
+    render: (y) => own(choice.key, choiceDraw(ctx, choice, x, y, W, bh)),
+  });
+  let form: "full" | "opened" | "half" | "third";
+  if (step === "full" || usable >= metric("Ask", "openedMin")) {
+    form = step === "full" ? "full" : "opened";
+    const byline: Block = {
+      h: metric("Byline", "height"),
+      above: 0,
+      below: metric("Ask", form === "full" ? "gapFull" : "gapOpened"),
+      render: (y) => bylineDraws(ctx, label, x, y, W),
+    };
+    blocks.push(byline);
+    if (label) shown.push(label);
+    let bh = metric("Choice", "height", form === "full" ? "full" : "half");
+    let gap = metric("Ask", form === "full" ? "buttonsGapFull" : "buttonsGapOpened");
+    if (question && question !== label) {
+      const sizes = metricList("Ask", form === "full" ? "fullSizes" : "openedSizes");
+      const lines =
+        form === "full"
+          ? metricList("Ask", "fullLines")
+          : sizes.map(() => metric("Ask", "openedLines"));
+      let f = fitText(
+        ctx,
+        "headline",
+        qText,
+        sizes.map((size, i) => ({ size, lines: lines[i] ?? 1 })),
+        W,
+      );
+      if (f.cut && form === "full") {
+        // A question still cut takes the smallest size on more lines and the shorter buttons.
+        f = fitText(
+          ctx,
+          "headline",
+          qText,
+          [{ size: f.size, lines: metric("Ask", "cutLines") }],
+          W,
+        );
+        bh = metric("Choice", "heightCut");
+        gap = metric("Ask", "buttonsGapCut");
+      }
+      blocks.push(questionBlock(f, x, W));
+      shown.push(question);
+    }
+    blocks.push(buttons(bh, gap));
+  } else {
+    // Compact: no name, no time; the icon and beside it the question.
+    form = step === "third" ? "third" : "half";
+    const icon = metric("Icon", "size");
+    const qx = x + icon + metric("Ask", "compactGap");
+    const qw = W - (qx - x);
+    const lines = form === "half" ? metric("Ask", "compactLines") : 1;
+    const f = fitText(ctx, "headlineSmall", qText, sized("headlineSmall", step, lines), qw);
+    const rowH = form === "half" ? metric("Ask", "compactHeight") : icon;
+    blocks.push({
+      h: rowH,
+      above: 0,
+      below: metric("Ask", form === "half" ? "buttonsGapHalf" : "buttonsGapThird"),
+      render: (y) => [
+        ...iconDraws(ctx, x, y + (rowH - icon) / 2),
+        ...(question
+          ? own(question.key, [
+              textDraw(qx, y + (rowH - f.lines.length * f.lh) / 2, qw, f.lh, f.lines),
+            ])
+          : []),
+      ],
+    });
+    if (question) shown.push(question);
+    blocks.push(buttons(metric("Choice", "height", step), 0));
+  }
+  ctx.askForm = form;
+  return { arrangement: "ask" as const, shown: columnOrder(shown), draws: place(ctx, blocks) };
+}
+
+/**
+ * The two buttons. Labels are 17 (15 in a third); when the longer one does not fit its button
+ * with `labelPad` each side, both step down. Answered (`chosen`, a draw-only prop:
+ * `render/answered.ts`), the chosen one is filled and wears a check before its label (the check
+ * alone when both do not fit), the other one is dimmed to the surface's opaque `off` colour, and
+ * neither takes touches any more: the "got it" while the OS holds the widget a moment.
+ */
+function choiceDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number): Draw[] {
+  const c = ctx.colors;
+  const options = (el.props.options ?? []) as { label: string; value: string; phone?: boolean }[];
+  const phoneIndex = options.findIndex((o) => o.phone);
+  const chosen = typeof el.props.chosen === "string" ? el.props.chosen : undefined;
+  const chosenIndex = chosen === undefined ? -1 : options.findIndex((o) => o.value === chosen);
+  const answered = chosenIndex >= 0;
+  const primary = answered
+    ? chosenIndex
+    : phoneIndex >= 0
+      ? phoneIndex
+      : num(el.props.primary ?? 1);
+  const gap = metric("Choice", "gap", ctx.step);
+  const border = metric("Choice", "border");
+  const bw = (w - gap) / 2;
+  const inner = bw - 2 * border - 2 * metric("Choice", "labelPad");
+  const sizes = typeSizes("button", ctx.step);
+  const size =
+    sizes.find((s) =>
+      options.every((o) => width(ctx, run("button", s, c.text, o.label)) <= inner),
+    ) ??
+    sizes.at(-1) ??
+    15;
+  const lh = lineHeight("button", size);
+  const icon = Math.min(metric("Choice", "icon"), Math.round(size * 1.05));
+  const ig = metric("Choice", "iconGap");
+  const out: Draw[] = [];
+  options.forEach((o, i) => {
+    const bx = x + i * (bw + gap);
+    const isPrimary = i === primary;
+    const dimmed = answered && !isPrimary;
+    if (!answered)
+      ctx.hits.push({ key: el.key, event: "choose", value: o.value, x: bx, y, w: bw, h });
+    out.push({
+      kind: "rect",
+      key: `option${i}/button`,
+      x: bx,
+      y,
+      w: bw,
+      h,
+      r: h / 2,
+      fill: isPrimary ? c.accent : undefined,
+      stroke: isPrimary ? c.accent : dimmed ? c.off : c.text,
+      strokeWidth: border,
+    });
+    const color = isPrimary ? c.background : dimmed ? c.off : c.text;
+    const r = run("button", size, color, o.label);
+    const mark = answered && isPrimary ? "check" : o.phone ? "phone" : undefined;
+    const tw = width(ctx, r);
+    const alone = mark === "check" && icon + ig + tw > inner;
+    if (mark) {
+      const gx = bx + (bw - (alone ? icon : icon + ig + tw)) / 2;
+      const gy = y + (h - icon) / 2;
+      out.push(
+        mark === "phone"
+          ? { ...phoneDraw(gx, gy, icon, color), key: `option${i}/phone` }
+          : {
+              kind: "glyph",
+              key: `option${i}/check`,
+              glyph: "markCheck",
+              x: gx,
+              y: gy,
+              w: icon,
+              h: icon,
+              colors: { mark: color },
+            },
+      );
+      if (!alone)
+        out.push({
+          ...textDraw(gx + icon + ig, y + (h - lh) / 2, tw + 1, lh, [[r]]),
+          key: `option${i}/text`,
+        });
+    } else
+      out.push({
+        ...textDraw(bx, y + (h - lh) / 2, bw, lh, [[r]], "center"),
+        key: `option${i}/text`,
+      });
+  });
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Row: third and quarter (the byline over one line) and the strip (one row)
+
+function layoutRow(ctx: Ctx, all: El[]) {
+  const { step, colors: c, padX } = ctx;
+  const W = ctx.size.w - 2 * padX;
+  const x = padX;
+  const find = (t: ElementType) => all.find((e) => e.type === t);
+  const label = find("Label");
+  const headline = find("Headline");
+  const value = find("Value");
+  const unit = value ? find("Unit") : undefined;
+  const toggle = find("Toggle");
+  const list = find("List");
+  const handoff = find("Handoff");
+  const bar = find("Bar");
+  const steps = find("Steps");
+  const icon = metric("Icon", "size");
+  const iconGap = metric("Icon", "gap");
+  const shown: El[] = [];
+  const draws: Draw[] = [];
+  const show = (e: El | undefined) => e && !shown.includes(e) && shown.push(e);
+
+  const below = bar && bar.form === "thin" ? bar : steps ? steps : undefined;
+  const belowH = below
+    ? below.type === "Bar"
+      ? metric("Bar", "height", step)
+      : metric("Steps", "height", step)
+    : 0;
+  const belowGap = below ? metric("Bar", "gapAbove", step) : 0;
+  const nextRow = list
+    ? (((list.props.rows ?? []) as { text: string; state: string }[]).find(
+        (r) => r.state !== "done",
+      ) ?? ((list.props.rows ?? []) as { text: string; state: string }[]).at(-1))
+    : undefined;
+
+  // A value (or the toggle's words) rides at the row's right end, beside icon and name.
+  const rightValue = value ?? (toggle && !headline ? toggle : undefined);
+  const twoLines = step !== "strip" && !rightValue && (!!headline || !!nextRow);
+
+  if (twoLines) {
+    // The byline over the headline (or the next list row).
+    const gap = metric("Byline", "gapBelow", step);
+    const usable = ctx.size.h - 2 * ctx.padY;
+    let second: { h: number; render: (y: number) => Draw[] };
+    let fitted: Fitted | undefined;
+    if (headline) {
+      const style: TypeName = step === "third" ? "headline" : "headlineSmall";
+      const room = usable - metric("Byline", "height") - gap - (below ? belowGap + belowH : 0);
+      const sizes = sized(style, step, 1).filter(
+        (o, i, a) => i === a.length - 1 || lineHeight(style, o.size) <= room,
+      );
+      fitted = fitText(ctx, style, str(headline.props.text), sizes, W);
+      const f = fitted;
+      second = {
+        h: f.lh,
+        render: (y) => own(headline.key, [textDraw(x, y, W, f.lh, f.lines)]),
+      };
+      show(headline);
+    } else {
+      const size = typeSizes("listRow", step)[0] ?? 17;
+      const lh = lineHeight("listRow", size);
+      second = { h: lh, render: (y) => own(list!.key, listRowDraw(ctx, nextRow!, x, y, W, size)) };
+      show(list);
+    }
+    const bh = metric("Byline", "height");
+    const groupH = bh + gap + second.h + (below ? belowGap + belowH : 0);
+    let y = (ctx.size.h - groupH) / 2 + ctx.shift;
+    draws.push(...bylineDraws(ctx, label, x, y, handoff ? W - phoneSize(step) - iconGap : W));
+    if (handoff) {
+      const ps = phoneSize(step);
+      draws.push(...own(handoff.key, [phoneDraw(x + W - ps, y + (bh - ps) / 2, ps, c.accent)]));
+      show(handoff);
+    }
+    show(label);
+    y += bh + gap;
+    draws.push(...second.render(y));
+    y += second.h;
+    if (below) {
+      y += belowGap;
+      if (below.type === "Bar")
+        draws.push(...own(below.key, barDraw(ctx, num(below.props.value), x, y, W, belowH)));
+      else draws.push(...own(below.key, stepsDraw(ctx, below, x, y, W, belowH)));
+      show(below);
+    }
+  } else {
+    // One row: icon, name … the right slot.
+    const room = W - icon - iconGap;
+    let right: Run[] = [];
+    let rightKey: string | undefined;
+    let name = label
+      ? run("label", typeSizes("label", step)[0] ?? 15, c.text, str(label.props.text))
+      : undefined;
+    const nw = name ? width(ctx, name) : 0;
+    if (rightValue) {
+      // The value is the hero: it shrinks to the strip's sizes before the name is cut.
+      const sizes = [
+        ...typeSizes("value", step),
+        ...typeSizes("value", "strip").filter((s) => s < Math.min(...typeSizes("value", step))),
+      ];
+      const text = value ? str(value.props.text) : toggle!.props.on ? "on" : "off";
+      const runsAt = (vs: number) => {
+        const runs = [run("value", vs, c.text, text)];
+        // In a strip the unit rides at the value's size; above it, smaller.
+        if (unit) runs.push(unitRun(ctx, unit, vs, step === "strip"));
+        return runs;
+      };
+      const rw = (runs: Run[]) => runs.reduce((s, r) => s + width(ctx, r), 0);
+      const gap = metric("Pane", "rowGap");
+      right =
+        sizes.map(runsAt).find((runs) => nw + gap + rw(runs) <= room) ?? runsAt(sizes.at(-1)!);
+      rightKey = (value ?? toggle)!.key;
+      if (name && nw + gap + rw(right) > room)
+        name = fit(ctx, name, Math.max(0, room - gap - rw(right)));
+      show(rightValue);
+      if (unit && right.length > 1) show(unit);
+    } else if (step === "strip") {
+      // The headline stays while at least `stripMinChars` of it show beside the whole name;
+      // else the time takes its place; else the badge alone says the state.
+      if (name && nw > room) name = fit(ctx, name, room);
+      const left = room - Math.min(nw, room) - metric("Headline", "stripGap");
+      if (headline) {
+        const size = typeSizes("headlineSmall", "strip")[0] ?? 15;
+        const r = run("headlineSmall", size, c.text, str(headline.props.text));
+        const cut = width(ctx, r) <= left ? r : left > 0 ? fit(ctx, r, left) : undefined;
+        const kept = cut ? [...cut.text].length - (cut === r ? 0 : 1) : 0;
+        if (
+          cut &&
+          width(ctx, cut) <= left &&
+          (cut === r || kept >= metric("Headline", "stripMinChars"))
+        ) {
+          right = [cut];
+          rightKey = headline.key;
+          show(headline);
+        }
+      }
+      if (!right.length) {
+        const t = timeForms(ctx.root.since).at(-1);
+        const tr = t ? run("time", typeSizes("time", "strip")[0] ?? 14, c.dim, t) : undefined;
+        if (tr && width(ctx, tr) <= left) {
+          right = [tr];
+          rightKey = "byline/time";
+        }
+      }
+    } else if (name && nw > room) name = fit(ctx, name, room);
+    const rowH = Math.max(
+      icon,
+      right.length ? lineHeight(right[0]!.weight === 500 ? "time" : "value", right[0]!.size) : 0,
+    );
+    const groupH = rowH + (below ? belowGap + belowH : 0);
+    const y0 = (ctx.size.h - groupH) / 2 + ctx.shift;
+    const cy = y0 + rowH / 2;
+    draws.push(...iconDraws(ctx, x, cy - icon / 2));
+    if (name && label) {
+      const lh = lineHeight("label", name.size);
+      draws.push(
+        ...own(label.key, [
+          textDraw(x + icon + iconGap, cy - lh / 2, width(ctx, name) + 1, lh, [[name]]),
+        ]),
+      );
+      show(label);
+    }
+    if (right.length && rightKey) {
+      const rw = right.reduce((s, r) => s + width(ctx, r), 0);
+      const lh =
+        rightKey === "byline/time"
+          ? lineHeight("time", right[0]!.size)
+          : lineHeight(rightKey === headline?.key ? "headlineSmall" : "value", right[0]!.size);
+      const d = textDraw(x + W - rw - 1, cy - lh / 2, rw + 1, lh, [right], "right");
+      draws.push(...(rightKey === "byline/time" ? [{ ...d, key: rightKey }] : own(rightKey, [d])));
+    }
+    if (below) {
+      const by = y0 + rowH + belowGap;
+      if (below.type === "Bar")
+        draws.push(...own(below.key, barDraw(ctx, num(below.props.value), x, by, W, belowH)));
+      else draws.push(...own(below.key, stepsDraw(ctx, below, x, by, W, belowH)));
+      show(below);
+    }
+  }
+  if (bar && bar.form === "edge") {
+    draws.push(...own(bar.key, [edgeDraw(ctx, num(bar.props.value))]));
+    show(bar);
+  }
+  const gauge = find("EdgeGauge");
+  if (gauge) show(gauge);
+  return { arrangement: "row" as const, shown: columnOrder(shown), draws };
+}
+
+const phoneSize = (step: PaneName) => metricAt("Handoff", "phoneMark", step) ?? 16;
 
 function listRowDraw(
   ctx: Ctx,
@@ -981,12 +1525,6 @@ function listRowDraw(
   const r = fit(ctx, run("listRow", size, done ? c.dim : c.text, row.text), w - (tx - x));
   out.push({ ...textDraw(tx, y, w - (tx - x), lh, [[r]]), key: `${part}/text` });
   return out;
-}
-
-function listRowWidth(ctx: Ctx, text: string, size: number): number {
-  return (
-    metric("List", "dot") + metric("List", "dotGap") + width(ctx, run("listRow", size, "", text))
-  );
 }
 
 function trendDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number): Draw[] {
@@ -1034,368 +1572,13 @@ function toggleDraw(ctx: Ctx, on: boolean, x: number, y: number): Draw[] {
   ];
 }
 
-/**
- * The two buttons. Answered (`chosen`, a draw-only prop: `render/answered.ts`), the chosen one is
- * drawn confirmed, filled with a check before its label, the other one dimmed, and neither
- * takes touches any more: the "got it" while the OS holds the widget a moment before it goes.
- */
-function choiceDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number): Draw[] {
-  const c = ctx.colors;
-  const options = (el.props.options ?? []) as { label: string; value: string; phone?: boolean }[];
-  const phoneIndex = options.findIndex((o) => o.phone);
-  const chosen = typeof el.props.chosen === "string" ? el.props.chosen : undefined;
-  const chosenIndex = chosen === undefined ? -1 : options.findIndex((o) => o.value === chosen);
-  const answered = chosenIndex >= 0;
-  const primary = answered
-    ? chosenIndex
-    : phoneIndex >= 0
-      ? phoneIndex
-      : num(el.props.primary ?? 1);
-  const gap = metric("Choice", "gap");
-  const border = metric("Choice", "border");
-  const bw = (w - gap) / 2;
-  const size = typeSizes("button", ctx.step)[0] ?? 17;
-  const lh = lineHeight("button", size);
-  const icon = metric("Choice", "icon");
-  const ig = metric("Choice", "iconGap");
-  const out: Draw[] = [];
-  options.forEach((o, i) => {
-    const bx = x + i * (bw + gap);
-    const isPrimary = i === primary;
-    const dimmed = answered && !isPrimary;
-    if (!answered)
-      ctx.hits.push({ key: el.key, event: "choose", value: o.value, x: bx, y, w: bw, h });
-    out.push({
-      kind: "rect",
-      key: `option${i}/button`,
-      x: bx,
-      y,
-      w: bw,
-      h,
-      r: h / 2,
-      fill: isPrimary ? c.accent : undefined,
-      stroke: isPrimary ? c.accent : dimmed ? c.dim : c.text,
-      strokeWidth: border,
-    });
-    const color = isPrimary ? c.background : dimmed ? c.dim : c.text;
-    const r = run("button", size, color, o.label);
-    const mark = answered && isPrimary ? "check" : o.phone ? "phone" : undefined;
-    if (mark) {
-      const tw = width(ctx, r);
-      const gx = bx + (bw - (icon + ig + tw)) / 2;
-      const gy = y + (h - icon) / 2;
-      out.push(
-        mark === "phone"
-          ? { ...phoneDraw(gx, gy, icon, color), key: `option${i}/phone` }
-          : {
-              kind: "glyph",
-              key: `option${i}/check`,
-              glyph: "markCheck",
-              x: gx,
-              y: gy,
-              w: icon,
-              h: icon,
-              colors: { mark: color },
-            },
-      );
-      out.push({
-        ...textDraw(gx + icon + ig, y + (h - lh) / 2, tw + 1, lh, [[r]]),
-        key: `option${i}/text`,
-      });
-    } else
-      out.push({
-        ...textDraw(bx, y + (h - lh) / 2, bw, lh, [[r]], "center"),
-        key: `option${i}/text`,
-      });
-  });
-  return out;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Row: third, quarter and strip. One line: [shrimp] [label or next list row] ... [mark] value.
-
-function layoutRow(ctx: Ctx, all: El[]) {
-  const { step, colors: c, padX } = ctx;
-  const W = ctx.size.w - 2 * padX;
-  const find = (t: ElementType) => all.find((e) => e.type === t);
-  const value = find("Value");
-  const unit = value ? find("Unit") : undefined;
-  const toggle = find("Toggle");
-  const result = find("Result");
-  const handoff = find("Handoff");
-  const bar = find("Bar");
-  const steps = find("Steps");
-  const gap = metric("Pane", "rowGap");
-  const markGap = metric("Result", "markGap");
-
-  // The right side: a mark, then the value (or the toggle's words).
-  const markSize = result
-    ? metric("Result", "mark")
-    : handoff
-      ? metric("Handoff", "phoneMark", step)
-      : 0;
-  const valueText = value ? str(value.props.text) : toggle ? (toggle.props.on ? "on" : "off") : "";
-  const valueShort = value ? str(value.props.short) : "";
-  // In a row the value may step down through the row sizes the tokens define, to the strip's:
-  // the label is what tells agents apart, a word like "Working" reads at any of them.
-  const sizes = [
-    ...typeSizes("value", step),
-    ...typeSizes("value", "strip").filter((s) => s < Math.min(...typeSizes("value", step))),
-  ];
-
-  // Left side candidates in keep-order: the first text item (label or list row) and the shrimp.
-  const leftText = all.find((e) => e.type === "Label" || e.type === "List");
-  const shrimp = find("Shrimp");
-  const innerH = ctx.size.h - 2 * ctx.padY;
-  const shrimpSize =
-    shrimp && metric("Shrimp", "size", step) <= innerH ? metric("Shrimp", "size", step) : 0;
-
-  const labelSizes = typeSizes("label", step);
-  const listSize = typeSizes("listRow", step)[0] ?? 17;
-  const listRows = (leftText?.type === "List" ? leftText.props.rows : []) as {
-    text: string;
-    state: string;
-  }[];
-  const nextRow = listRows.find((r) => r.state !== "done") ?? listRows.at(-1);
-
-  interface Plan {
-    valueRuns: Run[];
-    vs: number;
-    left?: { kind: "label"; run: Run } | { kind: "list"; size: number; w: number };
-    shrimp: boolean;
-    /** How well each left element shows, in keep-order (see `rank`). */
-    score: number[];
-  }
-
-  const rightWidth = (runs: Run[]) =>
-    runs.reduce((s, r) => s + width(ctx, r), 0) + (markSize ? markSize + markGap : 0);
-
-  const labelRun = (size: number, short: boolean): Run | undefined => {
-    if (!leftText || leftText.type !== "Label") return undefined;
-    const t = short ? str(leftText.props.short) : str(leftText.props.text);
-    return t ? run("label", size, c.dim, t) : undefined;
-  };
-
-  // How well a text shows: whole (its text or its short form), cut with an ellipsis but keeping
-  // enough to recognise it, cut to a stub, or not at all. Plans compare these in keep-order.
-  const WHOLE = 4;
-  const SHORT = 3; // whole, but in the short form where the full text was preferred
-  const CUT = 2;
-  const STUB = 1;
-  const minChars = metric("Label", "minChars");
-  const cutLevel = (full: string, cut: Run) => {
-    const kept = [...cut.text].length - 1;
-    // The characters kept break ties inside a level: more of the label wins.
-    return (kept >= Math.min(minChars, [...full].length - 1) ? CUT : STUB) + kept / 1000;
-  };
-
-  // Keep-order of the left side: the first text item (label or list row) and the shrimp.
-  const leftOrder = [leftText, shrimpSize ? shrimp : undefined]
-    .filter((e): e is El => !!e)
-    .sort((a, b) => all.indexOf(a) - all.indexOf(b));
-
-  const plan = (vs: number, text: string): Plan | null => {
-    const valueRuns = text ? [run("value", vs, c.text, text)] : [];
-    if (text && unit && value) valueRuns.push(unitRun(ctx, unit, vs, true));
-    let room = W - (text ? rightWidth(valueRuns) : 0);
-    if (room < 0) return null;
-    let left: Plan["left"];
-    let useShrimp = false;
-    const score: number[] = [];
-    // Keep-order decides who gets the room first, and an element only gets room while every
-    // element before it shows whole: nothing later takes the place of an earlier one.
-    let open = true;
-    for (const e of leftOrder) {
-      let level = 0;
-      const avail = room - gap;
-      if (open && e.type === "Shrimp") {
-        // A leading shrimp may sit in the row's left padding (the glyph is round).
-        const need = shrimpSize + metric("Shrimp", "gapSide") - metric("Shrimp", "rowInset");
-        if (avail >= need) {
-          useShrimp = true;
-          room -= need;
-          level = WHOLE;
-        }
-      } else if (open && e.type === "List" && nextRow) {
-        const need = listRowWidth(ctx, nextRow.text, listSize);
-        const textRoom = avail - (need - width(ctx, run("listRow", listSize, "", nextRow.text)));
-        const r = fit(ctx, run("listRow", listSize, "", nextRow.text), textRoom);
-        if (need <= avail) level = WHOLE;
-        else if (textRoom > 0 && width(ctx, r) <= textRoom) level = cutLevel(nextRow.text, r);
-        if (level) {
-          const w = Math.min(need, avail);
-          left = { kind: "list", size: listSize, w };
-          room -= w;
-        }
-      } else if (open && e.type === "Label") {
-        // The short text first at the strip (not for "project · branch" labels: the full text
-        // is what tells them apart, its short form only stands in when it doesn't fit), else the full text if it fits, else the short;
-        // a label that fits in neither form is cut with an ellipsis, never dropped for a
-        // later element.
-        const preferShort =
-          step === "strip" && !!str(e.props.short) && !str(e.props.text).includes(" · ");
-        let chosen: Run | undefined;
-        // The preferred form at any size first: the full text at the smaller size beats its
-        // short form at the larger.
-        for (const short of preferShort ? [true, false] : [false, true]) {
-          for (const size of labelSizes) {
-            const r = labelRun(size, short);
-            if (r && avail >= width(ctx, r)) {
-              chosen = r;
-              level = short === preferShort ? WHOLE : SHORT;
-              break;
-            }
-          }
-          if (chosen) break;
-        }
-        if (!chosen) {
-          const r0 = labelRun(labelSizes[0] ?? 15, false);
-          const r = r0 && avail > 0 ? fit(ctx, r0, avail) : undefined;
-          if (r0 && r && width(ctx, r) <= avail) {
-            chosen = r;
-            level = cutLevel(r0.text, r);
-          }
-        }
-        if (chosen) {
-          left = { kind: "label", run: chosen };
-          room -= width(ctx, chosen);
-        }
-      }
-      if (level < SHORT) open = false;
-      score.push(level);
-    }
-    return { valueRuns, vs, left, shrimp: useShrimp, score };
-  };
-
-  /** Keep-order first: the plan whose earliest differing element shows better wins. */
-  const better = (a: Plan, b: Plan) => {
-    for (let i = 0; i < a.score.length; i++) {
-      if (a.score[i] !== b.score[i]) return a.score[i]! > b.score[i]!;
-    }
-    return false;
-  };
-
-  // The value shrinks before anything on the left is cut or dropped: its sizes from the
-  // largest to the strip's, then its short form (at the strip the short form comes first: a
-  // question becomes "asks"). Of the plans, the best in keep-order wins: the full label, then
-  // its short form, then the longest cut; on a tie, the larger value.
-  let best: Plan | null = null;
-  const texts = step === "strip" ? [valueShort, valueText] : [valueText, valueShort];
-  for (const text of texts.filter(Boolean)) {
-    for (const vs of sizes) {
-      const p = plan(vs, text);
-      if (p && (!best || better(p, best))) best = p;
-    }
-  }
-  if (!valueText) best = plan(0, "");
-  best ??= {
-    valueRuns: [fit(ctx, run("value", sizes.at(-1) ?? 14, c.text, valueShort || valueText), W)],
-    vs: sizes.at(-1) ?? 14,
-    shrimp: false,
-    score: [],
-  };
-
-  // Vertical: the row, and below it a thin bar or the steps at a third.
-  const valueLH = best.valueRuns.length ? lineHeight("value", best.vs) : 0;
-  const leftLH =
-    best.left?.kind === "label"
-      ? lineHeight("label", best.left.run.size)
-      : best.left?.kind === "list"
-        ? lineHeight("listRow", best.left.size)
-        : 0;
-  const rowH = Math.max(valueLH, leftLH, best.shrimp ? shrimpSize : 0, markSize);
-  const below = bar && bar.form === "thin" ? bar : steps ? steps : undefined;
-  const belowH = below
-    ? below.type === "Bar"
-      ? metric("Bar", "height", step)
-      : metric("Steps", "height", step)
-    : 0;
-  const belowGap = below ? metric("Bar", "gapAbove", step) : 0;
-  const groupH = rowH + (below ? belowGap + belowH : 0);
-  const y0 = (ctx.size.h - groupH) / 2 + ctx.shift;
-  const cy = y0 + rowH / 2;
-  const draws: Draw[] = [];
-  const shown: El[] = [];
-
-  let lx = best.shrimp ? padX - metric("Shrimp", "rowInset") : padX;
-  const order = all.filter((e) => (e === shrimp && best.shrimp) || (e === leftText && best.left));
-  for (const e of order) {
-    if (e === shrimp) {
-      draws.push(
-        ...own(e.key, shrimpDraw(str(e.props.state), lx, cy - shrimpSize / 2, shrimpSize, c)),
-      );
-      lx += shrimpSize + metric("Shrimp", "gapSide");
-    }
-  }
-  if (best.left?.kind === "label" && leftText) {
-    const r = best.left.run;
-    draws.push(
-      ...own(leftText.key, [textDraw(lx, cy - leftLH / 2, width(ctx, r) + 1, leftLH, [[r]])]),
-    );
-  } else if (best.left?.kind === "list" && nextRow && leftText) {
-    draws.push(
-      ...own(
-        leftText.key,
-        listRowDraw(ctx, nextRow, lx, cy - leftLH / 2, best.left.w, best.left.size),
-      ),
-    );
-  }
-
-  const right = padX + W;
-  if (best.valueRuns.length) {
-    const vw = best.valueRuns.reduce((s, r) => s + width(ctx, r), 0);
-    const valueKey = (value ?? toggle)?.key ?? "value";
-    draws.push(
-      ...own(valueKey, [
-        textDraw(right - vw - 1, cy - valueLH / 2, vw + 1, valueLH, [best.valueRuns], "right"),
-      ]),
-    );
-    if (markSize) {
-      const mx = right - vw - markGap - markSize;
-      if (result)
-        draws.push(
-          ...own(result.key, [
-            markDraw(str(result.props.mark), mx, cy - markSize / 2, markSize, c),
-          ]),
-        );
-      else if (handoff)
-        draws.push(...own(handoff.key, [phoneDraw(mx, cy - markSize / 2, markSize, c.accent)]));
-    }
-  }
-
-  if (below) {
-    const by = y0 + rowH + belowGap;
-    if (below.type === "Bar")
-      draws.push(...own(below.key, barDraw(ctx, num(below.props.value), padX, by, W, belowH)));
-    else draws.push(...own(below.key, stepsDraw(ctx, below, padX, by, W, belowH)));
-  }
-  if (bar && bar.form === "edge")
-    draws.push(...own(bar.key, [edgeDraw(ctx, num(bar.props.value))]));
-
-  for (const e of all) {
-    const keep =
-      (e === value && best.valueRuns.length > 0) ||
-      (e === unit && best.valueRuns.length > 1) ||
-      (e === toggle && !value) ||
-      (e === result && markSize > 0) ||
-      (e === handoff && markSize > 0 && !result) ||
-      (e === shrimp && best.shrimp) ||
-      (e === leftText && !!best.left) ||
-      e === bar ||
-      (e === steps && below === steps) ||
-      e.type === "EdgeGauge";
-    if (keep) shown.push(e);
-  }
-  return { arrangement: "row" as const, shown, draws };
-}
-
 // ---------------------------------------------------------------------------------------------
 // Narrow: a column of a horizontal stack. Value over label, centred; nothing else.
 
 function layoutNarrow(ctx: Ctx, all: El[]) {
   const c = ctx.colors;
-  const value = all.find((e) => e.type === "Value");
-  const unit = value ? all.find((e) => e.type === "Unit") : undefined;
+  const value = all.find((e) => e.type === "Value") ?? all.find((e) => e.type === "Headline");
+  const unit = value?.type === "Value" ? all.find((e) => e.type === "Unit") : undefined;
   const label = all.find((e) => e.type === "Label");
   const w = ctx.size.w;
   const inner = w - 2 * P.narrow.inset;
@@ -1404,12 +1587,14 @@ function layoutNarrow(ctx: Ctx, all: El[]) {
   let vh = 0;
   let runs: Run[] = [];
   if (value) {
-    const text = str(value.props.short) || str(value.props.text);
-    for (const vs of P.narrow.value) {
+    const text = str(value.props.text);
+    const sizes = value.type === "Headline" ? P.narrow.label : P.narrow.value;
+    for (const vs of sizes) {
       runs = [run("value", vs, c.text, text)];
       if (unit) runs.push(run("value", vs, c.text, str(unit.props.text)));
       if (runs.reduce((s, r) => s + width(ctx, r), 0) <= inner) break;
     }
+    if (runs.length === 1) runs = [fit(ctx, runs[0]!, inner)];
     vh = lineHeight("value", runs[0]!.size);
     shown.push(value);
     if (unit) shown.push(unit);
@@ -1417,11 +1602,7 @@ function layoutNarrow(ctx: Ctx, all: El[]) {
   let lr: Run | undefined;
   if (label) {
     const size = P.narrow.label[0] ?? 14;
-    lr = fit(
-      ctx,
-      run("label", size, c.dim, str(label.props.short) || str(label.props.text)),
-      inner,
-    );
+    lr = fit(ctx, run("label", size, c.dim, str(label.props.text)), inner);
     shown.push(label);
   }
   const lh = lr ? lineHeight("label", lr.size) : 0;
@@ -1441,7 +1622,7 @@ function layoutCelebrate(ctx: Ctx, all: El[]) {
   const c = ctx.colors;
   const { w, h } = ctx.size;
   const cel = all.find((e) => e.type === "Celebrate")!;
-  const value = all.find((e) => e.type === "Value");
+  const value = all.find((e) => e.type === "Headline") ?? all.find((e) => e.type === "Value");
   const detail = all.find((e) => e.type === "Detail");
   const sx = w / P.canvas.width;
   const sy = h / P.canvas.height;
@@ -1497,24 +1678,26 @@ function layoutCelebrate(ctx: Ctx, all: El[]) {
       rotate: rot,
     },
   );
-  // The badge: a check disc ringed in the background colour, placed relative to the shrimp.
+  // The badge: a check in a disc ringed in the background colour, placed relative to the shrimp.
   const k = size / full;
   const badge = metric("Celebrate", "badge") * k;
   const bx = shrimpX + (metric("Celebrate", "badgeX") - metric("Celebrate", "shrimpX")) * k;
   const by = shrimpY + (metric("Celebrate", "badgeY") - metric("Celebrate", "shrimpY")) * k;
-  const ring = badge * (5 / 58);
-  draws.push({
-    kind: "rect",
-    key: `${cel.key}/badge`,
-    x: bx,
-    y: by,
-    w: badge,
-    h: badge,
-    r: badge / 2,
-    fill: c.background,
-  });
-  draws.push(...own(cel.key, discDraw("check", bx + ring, by + ring, badge - 2 * ring, c)));
-
+  // The glyph's ring is 6 / 60 of its size: `badge` is its outer size, ring included.
+  draws.push(
+    ...own(cel.key, [
+      {
+        kind: "glyph",
+        key: "badge",
+        glyph: "badgeCheck",
+        x: bx,
+        y: by,
+        w: badge,
+        h: badge,
+        colors: { ring: c.background, badge: c.fill, ink: c.background },
+      },
+    ]),
+  );
   const shown: El[] = [cel];
   let ty = metric("Celebrate", "textY") * sy;
   if (value) {
@@ -1546,7 +1729,7 @@ function layoutScan(ctx: Ctx, all: El[]) {
   const c = ctx.colors;
   const { w, h } = ctx.size;
   const code = all.find((e) => e.type === "ScanCode")!;
-  const value = all.find((e) => e.type === "Value");
+  const value = all.find((e) => e.type === "Headline") ?? all.find((e) => e.type === "Value");
   const label = all.find((e) => e.type === "Label");
   const onWhite = ctx.colors.background === surfaceColors("white").background;
   const ink = onWhite ? c.text : surfaceColors("white").text;

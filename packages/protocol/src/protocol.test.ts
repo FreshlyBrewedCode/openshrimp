@@ -58,10 +58,11 @@ const hubMessages: HubMessage[] = [
     id: "agent-1",
     rev: 0,
     status: "working",
+    kind: "agent",
+    since: { $elapsed: "2026-12-04T09:12:30Z" },
     elements: [
-      { key: "state", type: "Value", props: { text: "Working" } },
+      { key: "state", type: "Headline", props: { text: "Fixing the login redirect" } },
       { key: "name", type: "Label", props: { text: "fix-auth" } },
-      { key: "shrimp", type: "Shrimp", props: { state: "working" } },
       {
         key: "detail",
         type: "Detail",

@@ -22,6 +22,7 @@
     "lab:build": "bun run --cwd packages/lab build",
     "demo": "bun run lab:build && bun run hub serve",
     "lab:shots": "packages/lab/scripts/shots.sh",
+    "lab:r5": "packages/lab/scripts/r5-shots.sh",
     "lab:motion": "packages/lab/scripts/motion.sh",
     "lab:frames": "packages/lab/scripts/frames.sh",
     "lab:jumps": "packages/lab/scripts/jumps.sh",

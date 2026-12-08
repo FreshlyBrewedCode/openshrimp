@@ -26,5 +26,8 @@ How to run it, the HTTP and MCP surface and the security model: [docs/agents/hub
 - `lan.ts`: the opt-in LAN listener (`--lan`): `/device` only, no browsers.
 - `connect.ts`: `openshrimp connect|disconnect claude-code` (token, client file, MCP entry, plugin
   via the `claude` CLI).
+- `data.ts`, `store.ts`, `schedule.ts`, `wallclock.ts`: the data dir (what survives a restart):
+  atomic, capped JSON documents (app stores), versioned ones (app manifests), and the schedule
+  store with its single timer and wall-clock times in the hub's zone.
 - `tokens.ts`, `config.ts`, `cli.ts`: tokens (hashed, in the config dir, with their grants and
   roles), paths, the CLI.

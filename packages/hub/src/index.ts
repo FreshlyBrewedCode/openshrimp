@@ -3,6 +3,7 @@ export { compile, convert, diff, shapeOf, type CompiledWidget } from "./compile.
 export {
   allowedHosts,
   configDir,
+  dataDir,
   DEFAULT_LAB_DIR,
   DEFAULT_PORT,
   HOST,
@@ -32,6 +33,22 @@ export {
   type DeviceLink,
   type Outcome,
 } from "./hub.ts";
+export {
+  MANIFEST_VERSIONS_KEPT,
+  MAX_MANIFEST_BYTES,
+  MAX_SCHEDULES_BYTES,
+  MAX_STORE_BYTES,
+  openData,
+  type Data,
+} from "./data.ts";
+export {
+  Scheduler,
+  type Firing,
+  type ScheduleEntry,
+  type ScheduleHandler,
+  type ScheduleInput,
+} from "./schedule.ts";
+export { DocStore, TooLargeError, VersionedStore } from "./store.ts";
 export { callTool, handleMcp, MCP_SERVER_NAME, toolList } from "./mcp.ts";
 export { hasLab, serveStatic } from "./static.ts";
 export { AGENTS_PATH, DEVICE_PATH, MCP_PATH, serve, type Serving } from "./server.ts";

@@ -1,6 +1,7 @@
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { Agents } from "./agents.ts";
 import { HOST, type LanListen } from "./config.ts";
+import { openData, type Data } from "./data.ts";
 import type { DeviceDirectory } from "./device-auth.ts";
 import { Hub, systemClock, tokenOwner, type Clock, type Log } from "./hub.ts";
 import { handleMcp } from "./mcp.ts";
@@ -66,6 +67,10 @@ export interface ServeOptions {
   allowHosts?: string[];
   /** The built design lab to serve at `/`; nothing is served when it has no `index.html`. */
   labDir?: string;
+  /** The data dir (data.ts): apps, stores, schedules. Without one nothing is kept. */
+  dataDir?: string;
+  /** The zone for wall-clock schedules; the hub's local zone by default. */
+  timeZone?: string;
   /** Paired devices and the hub id (a `DeviceStore`; default: nobody paired). */
   devices?: DeviceDirectory & { watch?(onChange: () => void): () => void };
   /** Also listen here for devices (`--lan`): `/device` only, paired devices only. */
@@ -82,6 +87,8 @@ export interface Serving {
   url: string;
   /** The design lab is served at `/`. */
   labServed: boolean;
+  /** What survives a restart; null without a data dir. */
+  data: Data | null;
   /** The LAN listener's device URL, when `lan` was given. */
   lanUrl: string | null;
   stop(): Promise<void>;
@@ -104,6 +111,11 @@ export function serve(opts: ServeOptions): Serving {
     signInFailDelayMs: opts.signInFailDelayMs,
   });
   const agents = new Agents(hub, clock);
+  const data = opts.dataDir
+    ? openData(opts.dataDir, { clock, log, timeZone: opts.timeZone })
+    : null;
+  // The apps runtime registers its handlers by owner; until then entries wait, stored.
+  data?.schedules.start();
   const allowed = (opts.allowHosts ?? []).map((h) => h.toLowerCase());
   for (const h of allowed)
     log(
@@ -223,6 +235,7 @@ export function serve(opts: ServeOptions): Serving {
         logRefusal: (l) => hub.logRefusal(l),
       });
     } catch (e) {
+      void data?.schedules.stop();
       agents.close();
       hub.close();
       void server.stop(true);
@@ -243,9 +256,11 @@ export function serve(opts: ServeOptions): Serving {
     port,
     url: `http://${HOST}:${port}`,
     labServed: labDir !== null,
+    data,
     lanUrl: lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null,
     async stop() {
       stopWatching();
+      await data?.schedules.stop();
       agents.close();
       hub.close();
       await Promise.all([server.stop(true), lan?.stop(true)]);

@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import {
   allowedHosts,
   configDir,
+  dataDir,
   DEFAULT_LAB_DIR,
   DEFAULT_PORT,
   lanListen,
@@ -49,13 +50,23 @@ Options:
   --lan-allow-unsigned  serve: TEMPORARY development switch: unsigned devices get in on the LAN
                       listener too (the firmware's first link check). Goes away with the pairing task (D4, to be filed)
   --config-dir <dir>  Where tokens, paired devices and the hub id live (default ~/.config/openshrimp, env OPENSHRIMP_CONFIG_DIR)
+  --data-dir <dir>    serve: where apps, their stores and schedules live
+                      (default ~/.local/share/openshrimp, env OPENSHRIMP_DATA_DIR)
   --role <role>       assistant (composes the screen) or watched (reports status only)
   --no-mcp            connect: skip the MCP server (status hooks only)
   --no-plugin         connect: skip the plugin (MCP server only)
   -h, --help          This help
 `;
 
-const STRING_OPTIONS = new Set(["port", "config-dir", "name", "role", "allow-host", "lan"]);
+const STRING_OPTIONS = new Set([
+  "port",
+  "config-dir",
+  "data-dir",
+  "name",
+  "role",
+  "allow-host",
+  "lan",
+]);
 const BOOLEAN_OPTIONS = new Set(["no-mcp", "no-plugin", "lan-allow-unsigned", "help"]);
 const LITERAL = "\u0000literal:";
 
@@ -102,6 +113,7 @@ async function main(argv: string[]): Promise<number> {
     options: {
       port: { type: "string" },
       "config-dir": { type: "string" },
+      "data-dir": { type: "string" },
       name: { type: "string" },
       role: { type: "string" },
       "no-mcp": { type: "boolean", default: false },
@@ -220,6 +232,7 @@ async function main(argv: string[]): Promise<number> {
   if (command === "serve" && !action) {
     const labDir = process.env.OPENSHRIMP_LAB_DIR || DEFAULT_LAB_DIR;
     const allowHosts = allowedHosts(values["allow-host"]);
+    const data = dataDir(values["data-dir"]);
     const lan = lanListen(values.lan);
     if (values["lan-allow-unsigned"] && !lan) throw new Error("--lan-allow-unsigned needs --lan");
     const devices = new DeviceStore(configDir(values["config-dir"]));
@@ -229,6 +242,7 @@ async function main(argv: string[]): Promise<number> {
       version: pkg.version,
       allowHosts,
       labDir,
+      dataDir: data,
       devices,
       lan,
       lanAllowUnsigned: values["lan-allow-unsigned"],
@@ -252,6 +266,7 @@ async function main(argv: string[]): Promise<number> {
       );
     console.log(`  MCP     ${serving.url}/mcp  (bearer token)`);
     console.log(`  agents  ${serving.url}/api/agents/<id>  (bearer token)`);
+    console.log(`  data    ${data}`);
     console.log(
       `  tokens  ${tokens.file}${tokens.list().length ? "" : "  (none yet: openshrimp token create)"}`,
     );

@@ -238,8 +238,18 @@ constant that lives only in the lab is a bug: the Rust core reads the same files
 
 1. Catalog and props in `packages/schema/src/catalog.ts`; drop row (form per step) and metrics in
    `tokens.json`; any new shape in `glyphs.json`. Run `bun run generate` in `packages/schema`.
-2. In `layout.ts`: give it a place in `COLUMN_ORDER` and a block in `columnBlocks` (full, half),
-   and a slot in `layoutRow` if it shows at a third or below.
+2. In `layout.ts`: give it a place in `columnOrder` (`tokens.json`) and a block in
+   `columnBlocks` (full, half), and a slot in `layoutRow` if it shows at a third or below.
 3. Add it to the cards in `src/pages/Elements.tsx` and a row in `src/pages/Sizes.tsx`, and a
    collapse test in `layout.test.ts`.
 4. Render the pages, compare, and put the screenshots in the PR.
+
+## Keeping the Rust core in step
+
+The core's tests compare its layouts and frames with the lab's, scene by scene
+(`crates/shrimp-core/tests/fixtures/`, written by `src/core-fixtures.ts`). After changing
+`layout.ts`, `frame.ts`, the tokens or a scenario, run `nix develop -c bun run core:fixtures`;
+a lab test fails while they are stale, and the core's test then shows where the two now differ
+([core.md](core.md)). The recorder plays scenarios the way `sim/playback.ts` does (a widget the
+OS still holds after its dismissal keeps its spec, an answered Choice is drawn with its answer):
+change both together.

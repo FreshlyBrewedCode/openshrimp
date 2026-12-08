@@ -518,24 +518,8 @@ interface Block {
   render: (y: number) => Draw[];
 }
 
-/** Visual order of the column, by type. Keep-order decides who stays, not where. */
-const COLUMN_ORDER: ElementType[] = [
-  "Steps",
-  "Result",
-  "Handoff",
-  "Shrimp",
-  "Label",
-  "ShortCode",
-  "Value",
-  "Unit",
-  "Bar",
-  "Detail",
-  "List",
-  "Trend",
-  "Toggle",
-  "Choice",
-  "PhoneOption",
-];
+/** Visual order of the column, by type (`columnOrder`). Keep-order decides who stays, not where. */
+const COLUMN_ORDER = P.columnOrder as ElementType[];
 
 function layoutColumn(ctx: Ctx, all: El[]) {
   const cap = metricAt("Pane", "maxElements", ctx.step) ?? all.length;
@@ -1414,7 +1398,7 @@ function layoutNarrow(ctx: Ctx, all: El[]) {
   const unit = value ? all.find((e) => e.type === "Unit") : undefined;
   const label = all.find((e) => e.type === "Label");
   const w = ctx.size.w;
-  const inner = w - 8;
+  const inner = w - 2 * P.narrow.inset;
   const draws: Draw[] = [];
   const shown: El[] = [];
   let vh = 0;

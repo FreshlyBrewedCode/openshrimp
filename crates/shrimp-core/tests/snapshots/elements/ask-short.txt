@@ -1,0 +1,26 @@
+== full: full Column on orange · Label:show Value:show Choice:buttons
+  name@0: text 30,34.5 w20.9 lh15 12@700 #000000 "API"
+  question@0: text 30,51.5 w151.98 lh46 44@700 #000000 "Push to"
+  question@1: text 30,97.5 w120.65 lh46 44@700 #000000 "main?"
+  choice/option0/button: rect 30,159.5 85x46 r23 stroke #000000 2
+  choice/option0/text@0: text 51.28,172.5 w42.43 lh20 17@600 #000000 "Later"
+  choice/option1/button: rect 125,159.5 85x46 r23 fill #000000 stroke #000000 2
+  choice/option1/text@0: text 147.46,172.5 w40.09 lh20 17@600 #FF6A3D "Push"
+  hit choice "later": 30,159.5 85x46
+  hit choice "push": 125,159.5 85x46
+== half: half Column on orange · Label:show Value:show
+  name@0: text 30,23 w20.9 lh15 12@700 #000000 "API"
+  question@0: text 30,40 w110.53 lh34 32@700 #000000 "Push to"
+  question@1: text 30,74 w87.74 lh34 32@700 #000000 "main?"
+== third: third Row on orange · Value:show Label:show
+  name@0: text 30,29.84 w22.16 lh19 15@600 #000000 "api"
+  question@0: text 68.76,27.84 w141.24 lh23 22@700 #000000 "Push to main?"
+== quarter: quarter Row on orange · Value:show Label:show
+  name@0: text 30,19.75 w22.16 lh19 15@600 #000000 "api"
+  question@0: text 68.76,17.75 w141.24 lh23 22@700 #000000 "Push to main?"
+== strip: strip Row on orange · Value:show Label:show
+  name@0: text 30,8 w20.68 lh18 14@600 #000000 "api"
+  question@0: text 179.22,9 w30.78 lh16 15@700 #000000 "asks"
+== narrow: third Narrow on orange · Value:show Label:show
+  question@0: text 12.66,96.5 w53.35 lh27 26@700 #000000 "asks"
+  name@0: text 29,125.5 w20.68 lh18 14@600 #000000 "api"

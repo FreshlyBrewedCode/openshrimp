@@ -1,0 +1,452 @@
+//! The device protocol (`packages/protocol`): hub messages parsed from the wire JSON, device
+//! messages written to it. `no_std + alloc` (serde_json without std). Lenient as the protocol
+//! asks: unknown fields and unknown message types are ignored, so a newer hub works with an
+//! older device inside one protocol version.
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
+
+use crate::tokens::{Status, Step, Surface};
+use crate::widget::{Element, Widget};
+
+/// The protocol version this core speaks (`PROTOCOL_VERSION`).
+pub const PROTOCOL_VERSION: u32 = 1;
+
+fn by_name<'de, D, T>(d: D, f: fn(&str) -> Option<T>, what: &str) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let s = String::deserialize(d)?;
+    f(&s).ok_or_else(|| serde::de::Error::custom(alloc::format!("unknown {what} {s:?}")))
+}
+
+impl<'de> Deserialize<'de> for Step {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        by_name(d, Step::from_name, "pane size")
+    }
+}
+impl<'de> Deserialize<'de> for Surface {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        by_name(d, Surface::from_name, "surface")
+    }
+}
+impl<'de> Deserialize<'de> for Status {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        by_name(d, Status::from_name, "status")
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The scene
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    Focus,
+    Stack,
+    Accordion,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    Vertical,
+    Horizontal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    Bottom,
+    Top,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ScenePane {
+    pub widget: String,
+    /// The size class the widget collapses to.
+    pub size: Step,
+    /// Extent along the stack axis, design units.
+    pub length: f32,
+    pub surface: Surface,
+    #[serde(default)]
+    pub open: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ScenePeek {
+    pub widget: String,
+    pub edge: Edge,
+    pub size: Step,
+    pub length: f32,
+    pub surface: Surface,
+}
+
+/// What is on screen (`Scene` in `packages/protocol`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Scene {
+    pub profile: String,
+    pub layout: Layout,
+    #[serde(default)]
+    pub direction: Option<Direction>,
+    pub panes: Vec<ScenePane>,
+    #[serde(default)]
+    pub peek: Option<ScenePeek>,
+    #[serde(default)]
+    pub overflow: Option<u32>,
+}
+
+impl Scene {
+    pub fn parse(json: &str) -> Result<Scene, String> {
+        serde_json::from_str(json).map_err(|e| e.to_string())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Hub → device
+
+#[derive(Deserialize)]
+struct RawElement {
+    key: String,
+    #[serde(rename = "type")]
+    ty: String,
+    #[serde(default)]
+    props: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "t", rename_all = "lowercase")]
+enum Raw {
+    Welcome {
+        v: u32,
+        hub: String,
+        now: i64,
+    },
+    Define {
+        id: String,
+        rev: u32,
+        status: Status,
+        #[serde(default)]
+        surface: Option<Surface>,
+        elements: Vec<RawElement>,
+    },
+    Patch {
+        id: String,
+        rev: u32,
+        set: Map<String, Value>,
+    },
+    Scene {
+        scene: Scene,
+    },
+    Forget {
+        id: String,
+    },
+    Ack {
+        n: u32,
+    },
+    Error {
+        code: String,
+        message: String,
+        #[serde(default)]
+        fatal: bool,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// A message from the hub.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HubMessage {
+    Welcome {
+        v: u32,
+        hub: String,
+        now: i64,
+    },
+    Define(Widget),
+    Patch {
+        id: String,
+        rev: u32,
+        set: Map<String, Value>,
+    },
+    Scene(Scene),
+    Forget {
+        id: String,
+    },
+    Ack {
+        n: u32,
+    },
+    Error {
+        code: String,
+        message: String,
+        fatal: bool,
+    },
+    /// A message type this core does not know (a newer hub): ignore it.
+    Unknown,
+}
+
+impl HubMessage {
+    /// Parses one frame from the hub.
+    pub fn parse(json: &str) -> Result<HubMessage, String> {
+        let raw: Raw = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        Ok(match raw {
+            Raw::Welcome { v, hub, now } => HubMessage::Welcome { v, hub, now },
+            Raw::Define {
+                id,
+                rev,
+                status,
+                surface,
+                elements,
+            } => HubMessage::Define(Widget {
+                id,
+                rev,
+                status,
+                surface,
+                elements: elements
+                    .into_iter()
+                    .map(|e| Element::new(&e.key, &e.ty, e.props))
+                    .collect::<Result<_, _>>()?,
+            }),
+            Raw::Patch { id, rev, set } => HubMessage::Patch { id, rev, set },
+            Raw::Scene { scene } => HubMessage::Scene(scene),
+            Raw::Forget { id } => HubMessage::Forget { id },
+            Raw::Ack { n } => HubMessage::Ack { n },
+            Raw::Error {
+                code,
+                message,
+                fatal,
+            } => HubMessage::Error {
+                code,
+                message,
+                fatal,
+            },
+            Raw::Unknown => HubMessage::Unknown,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Device → hub
+
+/// The first message on every connection.
+#[derive(Clone, Debug, Serialize)]
+pub struct Hello<'a> {
+    t: &'static str,
+    pub v: u32,
+    pub device: &'a str,
+    pub profile: &'a str,
+    pub catalog: u32,
+    /// The elements the device draws; the hub sends fallbacks for the rest.
+    pub elements: &'a [&'a str],
+    pub touch: bool,
+    pub audio: bool,
+    pub buttons: u8,
+    pub firmware: &'a str,
+}
+
+impl<'a> Hello<'a> {
+    /// A `hello` for this core: its protocol version, profile and the elements it draws.
+    pub fn new(device: &'a str, firmware: &'a str) -> Hello<'a> {
+        Hello {
+            t: "hello",
+            v: PROTOCOL_VERSION,
+            device,
+            profile: crate::tokens::profile::ID,
+            catalog: 1,
+            elements: &crate::widget::DRAWN,
+            touch: true,
+            audio: false,
+            buttons: 3,
+            firmware,
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+}
+
+/// Something the user did.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Button {
+        button: &'static str,
+        long: bool,
+    },
+    Choose {
+        widget: String,
+        element: String,
+        value: String,
+    },
+    Toggle {
+        widget: String,
+        element: String,
+        value: bool,
+    },
+    Dismiss {
+        widget: String,
+    },
+}
+
+impl Event {
+    /// The event as it goes on the wire; `n` numbers it for re-sending.
+    pub fn to_json(&self, n: Option<u32>) -> String {
+        let mut m = Map::new();
+        m.insert("t".into(), "event".into());
+        if let Some(n) = n {
+            m.insert("n".into(), n.into());
+        }
+        let mut put = |k: &str, v: Value| {
+            m.insert(k.into(), v);
+        };
+        match self {
+            Event::Button { button, long } => {
+                put("kind", "button".into());
+                put("button", (*button).into());
+                put("press", if *long { "long" } else { "short" }.into());
+            }
+            Event::Choose {
+                widget,
+                element,
+                value,
+            } => {
+                put("kind", "choose".into());
+                put("widget", widget.as_str().into());
+                put("element", element.as_str().into());
+                put("value", value.as_str().into());
+            }
+            Event::Toggle {
+                widget,
+                element,
+                value,
+            } => {
+                put("kind", "toggle".into());
+                put("widget", widget.as_str().into());
+                put("element", element.as_str().into());
+                put("value", (*value).into());
+            }
+            Event::Dismiss { widget } => {
+                put("kind", "dismiss".into());
+                put("widget", widget.as_str().into());
+            }
+        }
+        Value::Object(m).to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::time::{TimeFormat, TimeText};
+    use crate::widget::{Kind, Text};
+
+    #[test]
+    fn parses_a_define_with_time_values_and_unknown_elements() {
+        let m = HubMessage::parse(
+            r#"{"t":"define","id":"agent-1","rev":2,"status":"working","elements":[
+              {"key":"state","type":"Value","props":{"text":"Working"}},
+              {"key":"name","type":"Label","props":{"text":"api","short":"api"}},
+              {"key":"detail","type":"Detail","props":{"text":["cargo test",{"$elapsed":"2026-12-04T17:58:10Z"}]}},
+              {"key":"trend","type":"Trend","props":{"values":[1,2]}}]}"#,
+        )
+        .unwrap();
+        let HubMessage::Define(w) = m else {
+            panic!("not a define")
+        };
+        assert_eq!(w.id, "agent-1");
+        assert_eq!(w.status, Status::Working);
+        assert_eq!(w.own_surface(), Surface::Grey);
+        assert_eq!(w.elements.len(), 4);
+        let Kind::Detail { parts } = &w.elements[2].kind else {
+            panic!()
+        };
+        assert!(matches!(
+            parts[1],
+            Text::Time(TimeText::Elapsed {
+                format: TimeFormat::Short,
+                ..
+            })
+        ));
+        assert_eq!(w.elements[3].kind, Kind::Other("Trend".into()));
+    }
+
+    #[test]
+    fn applies_a_patch_to_its_rev_only() {
+        let HubMessage::Define(mut w) = HubMessage::parse(
+            r#"{"t":"define","id":"w","rev":1,"status":"calm","elements":[{"key":"v","type":"Value","props":{"text":"21","short":"x"}}]}"#,
+        )
+        .unwrap() else {
+            panic!()
+        };
+        let HubMessage::Patch { rev, set, .. } =
+            HubMessage::parse(r#"{"t":"patch","id":"w","rev":1,"set":{"v":{"text":22.5}}}"#)
+                .unwrap()
+        else {
+            panic!()
+        };
+        w.patch(rev, &set).unwrap();
+        assert_eq!(
+            w.elements[0].kind,
+            Kind::Value {
+                text: Text::Plain("22.5".into()),
+                short: Some("x".into())
+            }
+        );
+        let mut other = set.clone();
+        other.insert("v".into(), serde_json::json!({"text": "old"}));
+        w.patch(0, &other).unwrap();
+        assert_eq!(w.elements[0].kind.type_name(), "Value");
+        assert!(
+            matches!(&w.elements[0].kind, Kind::Value { text: Text::Plain(t), .. } if t == "22.5")
+        );
+    }
+
+    #[test]
+    fn parses_scenes_and_the_rest() {
+        let m = HubMessage::parse(
+            r#"{"t":"scene","scene":{"profile":"square-240","layout":"stack","direction":"vertical","panes":[
+              {"widget":"a","size":"half","length":119,"surface":"black"},
+              {"widget":"b","size":"half","length":119,"surface":"orange"}]}}"#,
+        )
+        .unwrap();
+        let HubMessage::Scene(s) = m else { panic!() };
+        assert_eq!(s.layout, Layout::Stack);
+        assert_eq!(s.panes[1].surface, Surface::Orange);
+        assert_eq!(s.panes[0].size, Step::Half);
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"welcome","v":1,"hub":"0.1","now":5}"#).unwrap(),
+            HubMessage::Welcome {
+                v: 1,
+                hub: "0.1".into(),
+                now: 5
+            }
+        );
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"audio","x":1}"#).unwrap(),
+            HubMessage::Unknown
+        );
+        assert!(HubMessage::parse(r#"{"t":"define","id":"w"}"#).is_err());
+        assert!(HubMessage::parse("not json").is_err());
+    }
+
+    #[test]
+    fn writes_hello_and_events() {
+        let h = Hello::new("desk", "0.0.0").to_json();
+        assert!(h.starts_with(r#"{"t":"hello","v":1,"device":"desk","profile":"square-240""#));
+        assert!(
+            h.contains(r#""elements":["Label","Value","Detail","Bar","Choice","Shrimp","Result"]"#)
+        );
+        let e = Event::Choose {
+            widget: "w".into(),
+            element: "choice".into(),
+            value: "yes".into(),
+        };
+        assert_eq!(
+            e.to_json(Some(7)),
+            r#"{"element":"choice","kind":"choose","n":7,"t":"event","value":"yes","widget":"w"}"#
+        );
+    }
+}

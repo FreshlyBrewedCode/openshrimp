@@ -15,6 +15,7 @@ on this machine, which ports are free and what must not be touched.
 | [Apps: manifest, tools, limits, validation, debugging](apps.md)    | written (#39)                              |
 | [Claude Code on the desk (plugin, connect)](claude-code.md)        | written (#8)                               |
 | [Build and flash firmware, back up and restore stock](firmware.md) | written (C6 spike, #9)                     |
+| [The Rust core: layout, scenes, display list, tests](core.md)      | written (#31)                              |
 
 ## Rules that apply everywhere
 

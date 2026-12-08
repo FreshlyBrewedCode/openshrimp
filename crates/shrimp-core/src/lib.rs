@@ -1,22 +1,27 @@
-//! ShrimpOS core. Runs on the device and, compiled to WebAssembly, in the browser,
-//! so it stays `no_std` and only needs an allocator.
+//! ShrimpOS core: what the device draws, as data. Runs on the device and, compiled to
+//! WebAssembly, in the browser, so it stays `no_std` and only needs an allocator.
+//!
+//! The way through it:
+//! - [`protocol`] parses the hub's messages: a `define` becomes a [`widget::Widget`], a `scene`
+//!   a [`protocol::Scene`].
+//! - [`frame`] turns a scene into pane rectangles ([`frame::frame_of`]) and moves between two
+//!   ([`frame::interpolate`]), timed by the motion tokens.
+//! - [`layout`] lays a widget out in a pane: which elements keep a place and where (collapse).
+//! - [`display`] composes a frame into a display list of flat draw commands in device pixels
+//!   ([`display::compose`]); a rasterizer draws any rectangle of it.
+//!
+//! Every size, colour and rule comes from [`tokens`], generated from `packages/schema` at build
+//! time; text is measured with the baked Space Grotesk metrics in [`font`].
 #![no_std]
 
 extern crate alloc;
 
-use alloc::string::String;
-
-/// Placeholder so the crate has something to test; replaced by the real core.
-pub fn name() -> String {
-    String::from("shrimp-core")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_itself() {
-        assert_eq!(name(), "shrimp-core");
-    }
-}
+pub mod display;
+pub mod font;
+pub mod frame;
+pub mod layout;
+pub mod num;
+pub mod protocol;
+pub mod time;
+pub mod tokens;
+pub mod widget;

@@ -1,0 +1,474 @@
+//! The display list: a frame of the screen as flat draw commands in **device pixels, fixed
+//! point (1/16 px)**, ready for a rasterizer that draws any rectangle of the screen into a
+//! buffer (column strips on the C6). Every command knows its bounds, so a strip skips what does
+//! not touch it; clips nest (the screen's rounded corners, then each pane's).
+//!
+//! A full screen is a few tens of commands (every scene of the shared scenarios: at most 29), a few kilobytes of heap;
+//! nothing here needs a frame buffer.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt;
+
+use crate::font::{face, Measure};
+use crate::frame::{corners_of, separators_of, Frame, Rect};
+use crate::layout::{self, Answer, Corners, Draw, Pane, PaneLayout};
+use crate::num::{round, to_fx};
+use crate::time::Ms;
+use crate::tokens::{profile, Color, GlyphId, Surface};
+use crate::widget::Widget;
+
+/// 1/16 of a device pixel.
+pub type Fx = i32;
+
+/// Device pixels per design unit.
+pub const SCALE: f32 = profile::CANVAS_PIXEL_SCALE;
+
+/// A rectangle in 1/16 device pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct PxRect {
+    pub x: Fx,
+    pub y: Fx,
+    pub w: Fx,
+    pub h: Fx,
+}
+
+impl PxRect {
+    /// A rectangle in design units, at `(dx, dy)`. Edges are rounded, not the size, so
+    /// neighbouring rectangles never leave a gap.
+    pub fn from_units(x: f32, y: f32, w: f32, h: f32) -> PxRect {
+        let x0 = to_fx(x, SCALE);
+        let y0 = to_fx(y, SCALE);
+        PxRect {
+            x: x0,
+            y: y0,
+            w: to_fx(x + w, SCALE) - x0,
+            h: to_fx(y + h, SCALE) - y0,
+        }
+    }
+
+    pub fn intersects(&self, o: &PxRect) -> bool {
+        self.x < o.x + o.w && o.x < self.x + self.w && self.y < o.y + o.h && o.y < self.y + self.h
+    }
+
+    /// The whole screen.
+    pub fn screen() -> PxRect {
+        PxRect::from_units(0.0, 0.0, profile::CANVAS_WIDTH, profile::CANVAS_HEIGHT)
+    }
+}
+
+/// Corner radii, 1/16 px: top left, top right, bottom right, bottom left.
+pub type Radii = [Fx; 4];
+
+fn radii(c: Corners) -> Radii {
+    [
+        to_fx(c.tl, SCALE),
+        to_fx(c.tr, SCALE),
+        to_fx(c.br, SCALE),
+        to_fx(c.bl, SCALE),
+    ]
+}
+
+/// Opacity 0…1 as 0…255.
+fn alpha(o: f32) -> u8 {
+    round(o.clamp(0.0, 1.0) * 255.0) as u8
+}
+
+/// A line of text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextCmd {
+    /// Where the ink starts.
+    pub x: Fx,
+    /// Top of the line box; the glyphs are centred vertically in it ([`TextCmd::baseline`]).
+    pub y: Fx,
+    pub line_height: Fx,
+    /// The advance width, for culling.
+    pub w: Fx,
+    /// The font size.
+    pub size: Fx,
+    pub weight: u16,
+    /// In em.
+    pub letter_spacing: f32,
+    pub color: Color,
+    pub alpha: u8,
+    pub text: String,
+}
+
+impl TextCmd {
+    /// The baseline, 1/16 px.
+    pub fn baseline(&self) -> Fx {
+        let f = face(self.weight);
+        self.y + round(f.baseline(self.size as f32, self.line_height as f32)) as Fx
+    }
+
+    /// Each glyph and the x of its origin (1/16 px), on the pen the layout measured with.
+    pub fn glyphs(&self, mut each: impl FnMut(char, Fx)) {
+        face(self.weight).place(&self.text, self.size as f32, self.letter_spacing, |c, x| {
+            each(c, self.x + round(x) as Fx)
+        });
+    }
+}
+
+/// One draw command.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cmd {
+    /// Clips what follows to a rounded rectangle, inside the current clip, until [`Cmd::Unclip`].
+    Clip {
+        rect: PxRect,
+        radii: Radii,
+    },
+    Unclip,
+    /// A filled rounded rectangle.
+    Fill {
+        rect: PxRect,
+        radii: Radii,
+        color: Color,
+        alpha: u8,
+    },
+    /// A rounded rectangle's outline, `width` wide, inside its bounds.
+    Stroke {
+        rect: PxRect,
+        radius: Fx,
+        width: Fx,
+        color: Color,
+        alpha: u8,
+    },
+    Text(TextCmd),
+    /// A glyph of `glyphs.json` scaled into `rect`, one colour per role (`GlyphId::roles`).
+    Glyph {
+        glyph: GlyphId,
+        rect: PxRect,
+        colors: [Color; 2],
+        alpha: u8,
+    },
+}
+
+impl Cmd {
+    /// Where the command draws (None for the clip markers).
+    pub fn bounds(&self) -> Option<PxRect> {
+        match self {
+            Cmd::Clip { rect, .. } => Some(*rect),
+            Cmd::Unclip => None,
+            Cmd::Fill { rect, .. } | Cmd::Stroke { rect, .. } | Cmd::Glyph { rect, .. } => {
+                Some(*rect)
+            }
+            Cmd::Text(t) => Some(PxRect {
+                x: t.x,
+                y: t.y,
+                w: t.w,
+                h: t.line_height,
+            }),
+        }
+    }
+}
+
+/// A frame of the screen.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct DisplayList {
+    pub cmds: Vec<Cmd>,
+}
+
+impl DisplayList {
+    /// The commands a rasterizer needs for `area` (a strip): the clip markers and whatever
+    /// touches it, in order.
+    pub fn touching<'a>(&'a self, area: &'a PxRect) -> impl Iterator<Item = &'a Cmd> + 'a {
+        self.cmds.iter().filter(move |c| match c {
+            Cmd::Clip { .. } | Cmd::Unclip => true,
+            c => c.bounds().is_some_and(|b| b.intersects(area)),
+        })
+    }
+
+    /// Appends a pane's layout, placed at (dx, dy) design units, at opacity `o`.
+    pub fn push_layout(&mut self, l: &PaneLayout, dx: f32, dy: f32, o: f32) {
+        let a = alpha(o);
+        if a == 0 {
+            return;
+        }
+        for k in &l.draws {
+            match &k.draw {
+                Draw::Text(t) => self.cmds.push(Cmd::Text(TextCmd {
+                    x: to_fx(t.x + dx, SCALE),
+                    y: to_fx(t.y + dy, SCALE),
+                    line_height: to_fx(t.line_height, SCALE),
+                    w: to_fx(t.w, SCALE),
+                    size: to_fx(t.size, SCALE),
+                    weight: t.weight,
+                    letter_spacing: t.letter_spacing,
+                    color: t.color,
+                    alpha: a,
+                    text: t.text.clone(),
+                })),
+                Draw::Rect {
+                    x,
+                    y,
+                    w,
+                    h,
+                    r,
+                    fill,
+                    stroke,
+                } => {
+                    let rect = PxRect::from_units(x + dx, y + dy, *w, *h);
+                    let radius = to_fx(*r, SCALE);
+                    if let Some(color) = fill {
+                        self.cmds.push(Cmd::Fill {
+                            rect,
+                            radii: [radius; 4],
+                            color: *color,
+                            alpha: a,
+                        });
+                    }
+                    if let Some((color, width)) = stroke {
+                        self.cmds.push(Cmd::Stroke {
+                            rect,
+                            radius,
+                            width: to_fx(*width, SCALE),
+                            color: *color,
+                            alpha: a,
+                        });
+                    }
+                }
+                Draw::Glyph {
+                    glyph,
+                    x,
+                    y,
+                    w,
+                    h,
+                    colors,
+                } => self.cmds.push(Cmd::Glyph {
+                    glyph: *glyph,
+                    rect: PxRect::from_units(x + dx, y + dy, *w, *h),
+                    colors: *colors,
+                    alpha: a,
+                }),
+            }
+        }
+    }
+}
+
+/// A frame of the screen as a display list: the screen's rounded clip and background, the
+/// lines between panes, then each pane (clipped to its rectangle and corners) with its surface
+/// and its widget laid out at its content size, centred. While a surface cross-fades, the
+/// content is laid out on both surfaces, the new one over the old at the fade's progress.
+/// Panes whose widget `widget` does not know are left out.
+pub fn compose<'w>(
+    frame: &Frame,
+    widget: &dyn Fn(&str) -> Option<&'w Widget>,
+    now: Ms,
+    measure: &dyn Measure,
+) -> DisplayList {
+    compose_answered(frame, widget, &|_| None, now, measure)
+}
+
+/// [`compose`], with the answers chosen on this device (by widget id): an answered Choice is
+/// drawn confirmed ([`Answer`]).
+pub fn compose_answered<'w>(
+    frame: &Frame,
+    widget: &dyn Fn(&str) -> Option<&'w Widget>,
+    answer: &dyn Fn(&str) -> Option<Answer>,
+    now: Ms,
+    measure: &dyn Measure,
+) -> DisplayList {
+    let mut list = DisplayList::default();
+    let screen = PxRect::screen();
+    list.cmds.push(Cmd::Clip {
+        rect: screen,
+        radii: radii(Corners::all(profile::CANVAS_CORNER_RADIUS)),
+    });
+    list.cmds.push(Cmd::Fill {
+        rect: screen,
+        radii: [0; 4],
+        color: Surface::Black.colors().background,
+        alpha: 255,
+    });
+    for s in separators_of(frame) {
+        list.cmds.push(Cmd::Fill {
+            rect: PxRect::from_units(s.x, s.y, s.w, s.h),
+            radii: [0; 4],
+            color: profile::PANE_GAP_COLOR,
+            alpha: 255,
+        });
+    }
+    for p in &frame.panes {
+        let Rect { x, y, w, h } = p.rect;
+        if w < 0.5 || h < 0.5 {
+            continue;
+        }
+        let Some(wd) = widget(&p.widget) else {
+            continue;
+        };
+        let rect = PxRect::from_units(x, y, w, h);
+        let r = radii(corners_of(p.rect));
+        list.cmds.push(Cmd::Clip { rect, radii: r });
+        let fading = p.from.filter(|_| p.mix < 1.0);
+        let fill = |color: Color, o: f32| Cmd::Fill {
+            rect,
+            radii: r,
+            color,
+            alpha: alpha(o),
+        };
+        match fading {
+            Some(from) => {
+                let under = p.from_background.unwrap_or(from.colors().background);
+                list.cmds.push(fill(under, p.opacity));
+                list.cmds
+                    .push(fill(p.surface.colors().background, p.opacity * p.mix));
+            }
+            None => list
+                .cmds
+                .push(fill(p.surface.colors().background, p.opacity)),
+        }
+        let size = p.layout_size();
+        let dx = x + (w - size.w) / 2.0;
+        let dy = y + (h - size.h) / 2.0;
+        let content = p.opacity * p.content;
+        let lay = |surface: Surface| {
+            layout::layout(
+                wd,
+                &Pane {
+                    size,
+                    corners: p.content_corners(),
+                    surface: Some(surface),
+                    step: None,
+                    answer: answer(&p.widget),
+                },
+                now,
+                measure,
+            )
+        };
+        if let Some(from) = fading {
+            list.push_layout(&lay(from), dx, dy, content);
+            list.push_layout(&lay(p.surface), dx, dy, content * p.mix);
+        } else {
+            list.push_layout(&lay(p.surface), dx, dy, content);
+        }
+        list.cmds.push(Cmd::Unclip);
+    }
+    list.cmds.push(Cmd::Unclip);
+    list
+}
+
+// ---------------------------------------------------------------------------------------------
+// A readable form, for snapshots and logs: positions in whole pixels where they are whole.
+
+struct Px(Fx);
+
+impl fmt::Display for Px {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let v = self.0;
+        if v % 16 == 0 {
+            write!(f, "{}", v / 16)
+        } else {
+            let sign = if v < 0 { "-" } else { "" };
+            let a = v.unsigned_abs();
+            write!(f, "{sign}{}+{}/16", a / 16, a % 16)
+        }
+    }
+}
+
+impl fmt::Display for PxRect {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{},{} {}x{}",
+            Px(self.x),
+            Px(self.y),
+            Px(self.w),
+            Px(self.h)
+        )
+    }
+}
+
+fn hex(c: Color) -> String {
+    alloc::format!("#{:06X}", c.0)
+}
+
+fn op(a: u8) -> String {
+    if a == 255 {
+        String::new()
+    } else {
+        alloc::format!(" a{a}")
+    }
+}
+
+impl fmt::Display for Cmd {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let rad = |r: &Radii| {
+            if r.iter().all(|v| *v == 0) {
+                String::new()
+            } else if r.iter().all(|v| *v == r[0]) {
+                alloc::format!(" r{}", Px(r[0]))
+            } else {
+                alloc::format!(" r{}/{}/{}/{}", Px(r[0]), Px(r[1]), Px(r[2]), Px(r[3]))
+            }
+        };
+        match self {
+            Cmd::Clip { rect, radii } => write!(f, "clip {rect}{}", rad(radii)),
+            Cmd::Unclip => write!(f, "unclip"),
+            Cmd::Fill {
+                rect,
+                radii,
+                color,
+                alpha,
+            } => write!(f, "fill {rect}{} {}{}", rad(radii), hex(*color), op(*alpha)),
+            Cmd::Stroke {
+                rect,
+                radius,
+                width,
+                color,
+                alpha,
+            } => write!(
+                f,
+                "stroke {rect} r{} w{} {}{}",
+                Px(*radius),
+                Px(*width),
+                hex(*color),
+                op(*alpha)
+            ),
+            Cmd::Text(t) => write!(
+                f,
+                "text {},{} lh{} w{} {}@{} {}{} {:?}",
+                Px(t.x),
+                Px(t.y),
+                Px(t.line_height),
+                Px(t.w),
+                Px(t.size),
+                t.weight,
+                hex(t.color),
+                op(t.alpha),
+                t.text
+            ),
+            Cmd::Glyph {
+                glyph,
+                rect,
+                colors,
+                alpha,
+            } => {
+                let roles = glyph.roles().len().max(1);
+                let cs: Vec<String> = colors[..roles].iter().map(|c| hex(*c)).collect();
+                write!(
+                    f,
+                    "glyph {} {rect} {}{}",
+                    glyph.name(),
+                    cs.join("/"),
+                    op(*alpha)
+                )
+            }
+        }
+    }
+}
+
+impl fmt::Display for DisplayList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut depth = 0usize;
+        for c in &self.cmds {
+            if matches!(c, Cmd::Unclip) {
+                depth = depth.saturating_sub(1);
+            }
+            writeln!(f, "{:indent$}{c}", "", indent = depth * 2)?;
+            if matches!(c, Cmd::Clip { .. }) {
+                depth += 1;
+            }
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,26 @@
+== full: full Column on white · Result:disc Label:show Value:show Detail:show
+  result/disc: glyph disc 30,39 52x52 #000000
+  result/discCheck: glyph discCheck 30,39 52x52 #F4EFE8
+  name@0: text 92,57.5 w20.9 lh15 12@700 #5A5652 "API"
+  state@0: text 30,101 w169.27 lh76 72@700 #000000 "Done"
+  detail@0: text 30,181 w145.2 lh20 16@500 #5A5652 "12 files · tests pass"
+== half: half Column on white · Result:disc Label:show Value:show
+  name@0: text 30,31 w22.16 lh19 15@600 #5A5652 "api"
+  result/disc: glyph disc 30,58 34x34 #000000
+  result/discCheck: glyph discCheck 30,58 34x34 #F4EFE8
+  state@0: text 74,50 w112.85 lh50 48@700 #000000 "Done"
+== third: third Row on white · Value:show Result:mark Label:show
+  name@0: text 30,29.84 w22.16 lh19 15@600 #5A5652 "api"
+  state@0: text 144.17,24.84 w65.83 lh29 28@700 #000000 "Done"
+  result/markCheck: glyph markCheck 119.17,30.34 18x18 #000000
+== quarter: quarter Row on white · Value:show Result:mark Label:show
+  name@0: text 30,19.75 w22.16 lh19 15@600 #5A5652 "api"
+  state@0: text 153.58,16.75 w56.42 lh25 24@700 #000000 "Done"
+  result/markCheck: glyph markCheck 128.58,20.25 18x18 #000000
+== strip: strip Row on white · Value:show Result:mark Label:show
+  name@0: text 30,8 w20.68 lh18 14@600 #5A5652 "api"
+  state@0: text 174.74,9 w35.27 lh16 15@700 #000000 "Done"
+  result/markCheck: glyph markCheck 149.74,8 18x18 #000000
+== narrow: third Narrow on white · Value:show Label:show
+  state@0: text 8.77,96.5 w61.13 lh27 26@700 #000000 "Done"
+  name@0: text 29,125.5 w20.68 lh18 14@600 #5A5652 "api"

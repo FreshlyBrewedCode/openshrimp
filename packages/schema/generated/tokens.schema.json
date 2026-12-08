@@ -392,15 +392,25 @@
               },
               "gap": {
                 "type": "number"
+              },
+              "inset": {
+                "type": "number"
               }
             },
             "required": [
               "maxWidth",
               "value",
               "label",
-              "gap"
+              "gap",
+              "inset"
             ],
             "additionalProperties": false
+          },
+          "columnOrder": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "drop": {
             "type": "object",
@@ -485,6 +495,7 @@
           "stack",
           "type",
           "narrow",
+          "columnOrder",
           "drop",
           "metrics"
         ],

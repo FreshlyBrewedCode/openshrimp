@@ -1,0 +1,27 @@
+== full: full Column on orange · Label:show Value:show Choice:buttons
+  name@0: text 30,37 w34.94 lh15 12@700 #000000 "DOCS"
+  question@0: text 30,54 w99.6 lh29 28@700 #000000 "Run the"
+  question@1: text 30,83 w161.17 lh29 28@700 #000000 "migration on"
+  question@2: text 30,112 w112.95 lh29 28@700 #000000 "staging?"
+  choice/option0/button: rect 30,157 85x46 r23 stroke #000000 2
+  choice/option0/text@0: text 61.61,170 w21.78 lh20 17@600 #000000 "No"
+  choice/option1/button: rect 125,157 85x46 r23 fill #000000 stroke #000000 2
+  choice/option1/text@0: text 153.57,170 w27.86 lh20 17@600 #FF6A3D "Yes"
+  hit choice "no": 30,157 85x46
+  hit choice "yes": 125,157 85x46
+== half: half Column on orange · Label:show Value:show
+  name@0: text 30,34 w34.94 lh15 12@700 #000000 "DOCS"
+  question@0: text 30,51 w179.19 lh23 22@700 #000000 "Run the migration"
+  question@1: text 30,74 w119.37 lh23 22@700 #000000 "on staging?"
+== third: third Row on orange · Value:show Label:show
+  name@0: text 30,29.84 w35.49 lh19 15@600 #000000 "docs"
+  question@0: text 152.54,24.84 w57.46 lh29 28@700 #000000 "asks"
+== quarter: quarter Row on orange · Value:show Label:show
+  name@0: text 30,19.75 w35.49 lh19 15@600 #000000 "docs"
+  question@0: text 160.75,16.75 w49.25 lh25 24@700 #000000 "asks"
+== strip: strip Row on orange · Value:show Label:show
+  name@0: text 30,8 w33.12 lh18 14@600 #000000 "docs"
+  question@0: text 179.22,9 w30.78 lh16 15@700 #000000 "asks"
+== narrow: third Narrow on orange · Value:show Label:show
+  question@0: text 12.66,96.5 w53.35 lh27 26@700 #000000 "asks"
+  name@0: text 22.77,125.5 w33.12 lh18 14@600 #000000 "docs"

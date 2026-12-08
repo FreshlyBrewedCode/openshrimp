@@ -1,0 +1,44 @@
+== scene 0 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 60,95 lh40 w122+4/16 32@600 #8A8580 "Packing"
+    text 60,135 lh202 w293+6/16 192@700 #F4EFE8 "2/4"
+    text 60,345 lh40 w148+10/16 32@500 #8A8580 "Keys · 2/4"
+  unclip
+unclip
+== scene 1 at 15000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 60,95 lh40 w122+4/16 32@600 #8A8580 "Packing"
+    text 60,135 lh202 w296+1/16 192@700 #F4EFE8 "3/4"
+    text 60,345 lh40 w186+6/16 32@500 #8A8580 "Tickets · 3/4"
+  unclip
+unclip
+== scene 2 at 30000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 60,95 lh40 w122+4/16 32@600 #8A8580 "Packing"
+    text 60,135 lh202 w301+7/16 192@700 #F4EFE8 "4/4"
+    text 60,345 lh40 w187+3/16 32@500 #8A8580 "Tickets · 4/4"
+  unclip
+unclip
+== scene 3 at 30000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #F4EFE8
+    text 60,95 lh40 w122+4/16 32@600 #5A5652 "Packing"
+    text 60,135 lh202 w301+7/16 192@700 #000000 "4/4"
+    text 60,345 lh40 w187+3/16 32@500 #5A5652 "Tickets · 4/4"
+  unclip
+unclip
+== scene 4 at 40000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+unclip

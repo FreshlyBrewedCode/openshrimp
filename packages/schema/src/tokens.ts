@@ -63,7 +63,14 @@ const Profile = z.strictObject({
     value: z.array(z.number().int().positive()).min(1),
     label: z.array(z.number().int().positive()).min(1),
     gap: z.number(),
+    /** Room kept free on each side of the text in a narrow column. */
+    inset: z.number(),
   }),
+  /**
+   * Visual order of the column (full and half), top to bottom, by element type. Keep-order
+   * decides who stays; this decides where (principle 2).
+   */
+  columnOrder: z.array(z.string()),
   /** Per element and pane: the form it takes there, or null where it drops out. */
   drop: z.record(z.string(), z.record(PaneName, z.string().nullable())),
   metrics: z.record(z.string(), z.record(z.string(), Metric)),

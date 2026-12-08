@@ -145,7 +145,8 @@ pub enum Event {
     Text(u32, i64, String),
     /// A button went down (true) or up, from the buttons or the serial command `press`.
     Edge(Button, bool, i64),
-    /// Serial command `press <button> hold=<ms>` (the console turns it into two edges).
+    /// Serial command `press <button> hold=<ms>`: the console sent the down edge; the main loop
+    /// sends the up edge after the hold.
     Press(Button, u32),
     /// Serial command `wifi-drop <seconds>`.
     WifiDrop(u32),
@@ -568,6 +569,8 @@ fn main() -> anyhow::Result<()> {
     let mut last_view: Option<View> = None;
     let mut acts: Vec<Act> = Vec::new();
     let mut swallow: Option<Button> = None;
+    // Simulated presses (`press … hold=`): their up edges, due at (µs).
+    let mut sim_up: Vec<(Button, i64)> = Vec::new();
     // The control centre, the confirm's frame, and the OS's "Off" after the power tile (until
     // the power-off) or after a dry power-off (until it returns to the scene), in ms.
     let mut cc = Control::default();
@@ -845,6 +848,9 @@ fn main() -> anyhow::Result<()> {
         if let Some(t) = net.as_mut().and_then(|n| n.poll()) {
             wake = wake.min(t);
         }
+        for (_, t) in &sim_up {
+            wake = wake.min(*t);
+        }
         let wait = (wake - now).clamp(0, 1_000_000) as u64;
         let mut events = Vec::new();
         if let Ok(e) = rx.recv_timeout(Duration::from_micros(wait)) {
@@ -854,6 +860,16 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
+        // Simulated releases that are due: the same up edge a button sends.
+        let due = now_us();
+        sim_up.retain(|&(b, t)| {
+            if t <= due {
+                events.push(Event::Edge(b, false, t));
+                false
+            } else {
+                true
+            }
+        });
         let had_events = !events.is_empty();
         if had_events {
             layouts.clear();
@@ -1083,7 +1099,10 @@ fn main() -> anyhow::Result<()> {
                     }
                     continue;
                 }
-                Event::Press(..) => continue,
+                Event::Press(b, hold) => {
+                    sim_up.push((b, now_us() + hold as i64 * 1000));
+                    continue;
+                }
                 Event::WifiDrop(s) => {
                     match net.as_mut() {
                         Some(n) => n.drop_wifi(s),

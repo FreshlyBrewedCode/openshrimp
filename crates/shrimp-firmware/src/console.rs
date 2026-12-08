@@ -6,7 +6,7 @@
 //! - `key`: print the public key line again (the one `flash.sh` reads).
 //! - `press <button> [long|hold=<ms>]`: a press of `top`, `middle` or `bottom` (also `left`,
 //!   `right`, `up`, `down`, `select`, or the pins `boot`, `pwr`, `key`): the button goes down
-//!   now and up after the hold (60 ms; `long` 1200 ms; `hold=` 1 to 15000 ms), as the same two
+//!   now and up after the hold (the main loop times the up edge) (60 ms; `long` 1200 ms; `hold=` 1 to 15000 ms), as the same two
 //!   edges a real button sends (`top` is the left button): for testing asks and the hold without
 //!   hands. Like a real press, the first one on a dimmed or dark screen only wakes it.
 //! - `wifi-drop <seconds>`: disconnect the Wi-Fi station for that long (1 to 600 s), then let it
@@ -127,9 +127,12 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
                                 }
                                 continue;
                             };
-                            if let Event::Press(b, hold) = ev {
-                                press(&tx, b, hold);
-                                continue;
+                            if let Event::Press(b, _) = ev {
+                                // The down edge now; the main loop sends the up edge after the
+                                // hold (no thread per press).
+                                if tx.send(Event::Edge(b, true, now_us())).is_err() {
+                                    return;
+                                }
                             }
                             if let Event::PreviewBegin(h) = ev {
                                 CANCEL.store(false, Ordering::Release);
@@ -159,23 +162,6 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
             }
         })?;
     Ok(())
-}
-
-/// A simulated press: the button's down edge now, its up edge after `hold` ms, on their own
-/// thread so the console keeps reading.
-fn press(tx: &Sender<Event>, b: Button, hold: u32) {
-    let tx = tx.clone();
-    let spawned = std::thread::Builder::new()
-        .name("press".into())
-        .stack_size(2048)
-        .spawn(move || {
-            let _ = tx.send(Event::Edge(b, true, now_us()));
-            std::thread::sleep(std::time::Duration::from_millis(hold as u64));
-            let _ = tx.send(Event::Edge(b, false, now_us()));
-        });
-    if let Err(e) = spawned {
-        log::warn!("console: press not simulated ({e})");
-    }
 }
 
 /// One command line as an event; None if it is not a command.

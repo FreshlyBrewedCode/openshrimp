@@ -78,3 +78,49 @@ Options considered:
 - Directive resolvers get no clock in the resolution context; `timeDirectives(now)` binds one.
 - Nothing in the envelope forbids nesting or web-only fields; the strict flat model lives
   entirely in our validation, as this ADR expected.
+
+## Amendment 2 (2026-12-08): catalog version 2, the byline and the headline
+
+Design round 5 ([#27](https://github.com/FreshlyBrewedCode/openshrimp/issues/27),
+`docs/design/rounds/round-5.md`, "Refined direction") changed what a widget says and in which
+order. On 240 units the big state word ("Working", "Done") repeated what the surface colour
+already said, the name took a lot of room, the shrimp came and went with the length of the
+name, and with apps and the assistant on one screen nothing said what kind of thing a pane was.
+The answer is a **byline the OS draws** (a kind icon with a state badge, the name, the time)
+over a **headline in plain words** or a value. That is a catalog change, so the catalog goes to
+**`schemaVersion` 2**.
+
+- **Root props:** `status` and `surface` as before, plus `kind` (which icon: `agent`, `timer`,
+  `reminder`, `mail`, `battery`, `device`, `app`; default `app`; more kinds come as icons are
+  drawn), `mark` (`check`, `cross`, `warning`, `info`; optional) and `since` (the byline's time:
+  an `$elapsed` binding or a short text such as `now`). The root is still the only place for
+  things that are about the whole widget; the OS draws them, the widget only names them.
+- **`mark` is validated against `status`** (round 5's table): a working widget never wears a
+  mark (grey means "not finished"); a check is news (`notice`), never `needs-you`; a cross and a
+  warning are news or need you; an info is calm or news. A notice the OS lets go quiet keeps its
+  mark on the calm surface, but a widget cannot ask for calm with a check, a cross or a warning.
+  `question` is not settable: the OS draws it on a `needs-you` widget whose Choice (or
+  PhoneOption) asks a question (its headline ends in `?`). A failure on black, as the boards
+  draw it, is a notice with `surface: "black"` and the cross.
+- **Elements:** `Headline` is new (a phrase of up to 40 characters, the hero of a widget without
+  a `Value`; it never drops, it steps down its sizes and is cut last). A widget has a `Headline`
+  or a `Value`, not both. `Label` becomes the byline's name, cut, never swapped: `short` goes.
+  `Value` is for numbers, times and one-word measurements (up to 12 characters; no questions,
+  no state words): `short` goes. `Detail` shows at full screen only. `Choice` and `PhoneOption`
+  show down to a third. `Shrimp` goes (the agent is `kind: "agent"`; the state shrimps wait for
+  the multi-entity grid) and `Result` goes (it is `mark`). 18 elements become 17.
+- **Version 1 is refused with a message that says what to change** (`schemaVersion` 1, a
+  `Shrimp`, a `Result`, a `short`, a state word as the `Value`), because the model-facing prompt
+  is generated from the catalog and a model that learnt version 1 will keep writing it for a
+  while. Scenarios are version 2.
+- **On the wire:** a defined widget carries `kind`, `mark` and `since` next to `status` and
+  `surface` (optional fields, so `PROTOCOL_VERSION` stays 1). The device announces the catalog
+  version it draws, and the hub refuses any other one, so a device on version 1 is told to update
+  instead of drawing version-2 widgets wrongly.
+- **Layout stays the OS's:** the order inside a pane (surface, kind icon with badge, headline or
+  value, name, time, detail), the drop order and the ask forms are rules in `tokens.json` and the
+  layout (`docs/design/README.md`), never props.
+
+Consequences: every widget writer (the hub's agent widget, the apps' templates, the MCP guide,
+the scenarios) moves to version 2 in one step; the Rust core and the firmware read the same
+tokens and glyphs and follow; a device and a hub must agree on the catalog version.

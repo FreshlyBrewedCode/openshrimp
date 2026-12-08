@@ -191,6 +191,57 @@ and 1.2 to 1.4 times with nearest neighbour; `Crisp` 1.0 to 1.2 times. All of it
 text costs 3 to 4 times crisp text on the host (on the C6, #22 measured 1.7 to 2.1 times
 bilinear and 1.1 to 1.3 times nearest neighbour); fills and glyphs cost the same.
 
+### The C6 estimate (`bench`)
+
+Host timings rank C6 work wrongly (an x86 core has an FPU, wide stores, fast 64-bit division and
+square roots), so `bench` starts with an **estimate of the board's busy time per frame**
+(`shrimp_render::c6`; `cargo run --release -p shrimp-render --bin bench -- c6` prints only it):
+
+- `raster::draw_counted` draws exactly what `draw` draws and counts the work by kind
+  (`raster::Work`: pixels cleared, opaque run pixels, stored and blended pixels, edge coverage
+  evaluations, square roots, rows through corners, crisp texels, scaled-blit columns and pixels,
+  nearest-neighbour pixels, characters walked, commands). The counting is a const parameter of
+  the canvas: `draw` compiles without it.
+- `c6::Weights::C6` gives each unit its cost on the C6, from the board: the `bench` serial
+  command of #35 (a working agent at full screen, catalog 1: clear 1.2 ms, fills 10, text 12, the
+  scaled shrimp 10 bilinear / 7 nearest), its synthetic fills (an opaque full screen 2.7 ms, a
+  50 % one 46 ms), the corner table's saving (7 ms for 2,968 square roots: 2.4 µs each) and
+  spike #22's ratio of scaled to crisp text. The counts were taken with `main`'s core on the same
+  scene, so the weights reproduce those parts (fills 10.0, text 12.0, glyphs 9.9 / 6.8 ms).
+  Least sure: the split between a crisp texel (320 ns) and a character walked per strip (12 µs);
+  the text total is measured, the split is set so that nearest and bilinear text cost what #22
+  measured against crisp text.
+- A frame is drawn as `screen.rs` draws it (black fill left out, 48-column strips right to left,
+  unchanged strips skipped and changed ones drawn in the rows that changed, two buffers, the
+  wire at 105 ns a pixel, strips held behind the scan) plus 2 ms of compose. `c6::board_moves`
+  are the board's moves of #78 with the hub's agents (full-screen move, split settling,
+  accordion of six, peek), each frame drawn after the one before at 20 fps, speed 2.
+
+**Its error against the board** (the core before #79; board p50 busy ms): catalog 2 (#78):
+full-screen move 42.0 against 47 (−11 %), split settling 63 crisp / 66 morph against 55 (most of
+its frames fell back to crisp; +15 %), peek 18.5 against 18, **accordion of six 40 against 23
+(+75 %: the board's move was lighter than the bench's, or the model overstates it)**. Catalog 1
+(`main`'s core; #56, #70): peek 17.3 against 17, split snapping 31.6 against 38 (−17 %) and
+morphing 33.7 against 45 (−25 %), an accordion opening 40 against 40; render alone per frame
+(#35): peek 7.9 against 8.3, split 22.5 against 28.8, accordion 30.4 against 31.0. So: the ranking
+holds, single moves are off by up to a quarter, and the accordion of six is not trusted. Use it
+to rank and size changes; measure on the board before deciding on margins.
+
+**What it led to** (#79, all pixel-exact: every scene and every morph frame of every scenario
+and board move, `all` and `crisp`, bilinear and nearest, hashed before and after):
+
+- **Square roots on corners** were most of a split's frame (the ask's two pill strokes and its
+  fading primary button: 38 ms of 80 half-way): a coverage needs the distance only within half
+  a pixel of the arc, and then it lies in a 16-value window found by four halvings; a row's
+  corner insets are computed only for the corners that reach the strip (`RRect::row_in`), once
+  for both sides when they are alike, and a row's lower inset is the next row's upper one
+  (`Insets`, a small cache in the canvas).
+- **Nearest neighbour reads one texel per pixel**: no vertical pass into a row buffer first.
+- **A text run's walk ends** at the first glyph past the strip (glyphs only step right: the
+  face's smallest step, `FaceMetrics::min_step`, beats the tightest letter spacing; a run with
+  a combining mark walks to its end), and the pen's division is 32-bit (`place_fx_while`; the
+  C6 calls a library routine for a 64-bit one; not counted by the estimate).
+
 ### Host renders and the lab
 
 ```sh
@@ -302,6 +353,7 @@ dev-dependencies pull `std` into the build and hide a float method `core` lacks.
 - **Rasterizer costs on the C6** (no FPU, no unrolling of `[u16]::fill`): opaque runs are filled
   with unrolled 32-bit stores (`fill_px`), and the rows of a corner with the screen's radius take
   their insets from a table (`SCREEN_INSET`) instead of a square root per row. Both are pixel
-  exact (the goldens). Blending (alpha below 255) is still about 220 ns a pixel there.
+  exact (the goldens). Blending (alpha below 255) is still about 220 ns a pixel there, a square
+  root about 2.4 µs (avoid them per pixel and per row: see the C6 estimate above).
 - Keep the display list small: a full screen is tens of commands, a few kilobytes.
 - The drawing paths (`raster`) stay integer only and allocate nothing; check with the bench.

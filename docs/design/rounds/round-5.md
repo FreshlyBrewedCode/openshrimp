@@ -324,7 +324,9 @@ as its own pane. Below a half it is not a grid any more (the one-line form).
 
 ### The toast (exploratory)
 
-> Superseded by the overlay directions in [round-5-grid-overlay.md](round-5-grid-overlay.md).
+> Not superseded after all: the user chose an overlay (the "shrimp popup") as a **separate**
+> element and left the toast as it is. See
+> [round-5-grid-overlay.md](round-5-grid-overlay.md#against-the-toast).
 
 One first idea on `R5bMoments`: the assistant's orange shrimp leans in from the lower left corner
 with a speech bubble (16 units, up to three lines), in a pane of 96 that rises like a peek while

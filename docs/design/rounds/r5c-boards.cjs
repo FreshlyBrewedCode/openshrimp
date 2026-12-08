@@ -347,8 +347,13 @@ ${q('The dim', 'is a second palette, not a layer: every colour of the tokens at 
 const HEIGHTS = { R5cGrid0Compare: 2164, R5cGrid1Badges: 3366, R5cGrid2Hero: 3328, R5cGrid3Marks: 3350, R5cOver0Compare: 1802, R5cOver1Described: 3092, R5cOver2Sheet: 2946, R5cOver3Stage: 3016 };
 if (process.env.R5C_HEIGHTS) Object.assign(HEIGHTS, JSON.parse(process.env.R5C_HEIGHTS));
 const all = [...gridBoards, ...overBoards];
-for (const b of all) {
-  const html = board(b.title, b.w, HEIGHTS[b.file], b.over, b.h1, b.sub, b.body).replace(B.CSS0, B.CSS);
-  fs.writeFileSync(path.join(OUT, `${b.file}.dc.html`), html);
+if (require.main === module) {
+  for (const b of all) {
+    const html = board(b.title, b.w, HEIGHTS[b.file], b.over, b.h1, b.sub, b.body).replace(B.CSS0, B.CSS);
+    fs.writeFileSync(path.join(OUT, `${b.file}.dc.html`), html);
+  }
+  console.log(all.length, 'boards written:', all.map((b) => b.file).join(' '));
 }
-console.log(all.length, 'boards written:', all.map((b) => b.file).join(' '));
+
+// The pieces the next pass builds on (r5d-boards.cjs).
+module.exports = { QUIET, TONE, AGENTS, HOME, eicon, lead, fit, bar, cellOf, lattice, rows, caption, asWidget, roster, g2, G, GH, dimHex, dimmed, over, ashrimp, at, say, level, dots, TEXT1, TEXT3, ANSWER, bubble, calm, split, asking, peeked, o3 };

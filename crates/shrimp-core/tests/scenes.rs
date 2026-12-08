@@ -155,15 +155,19 @@ fn a_ticking_value_keeps_its_layout_for_the_whole_range() {
 }
 
 #[test]
-fn a_surface_fade_draws_both_surfaces() {
+fn a_surface_fade_is_one_fill_of_the_mixed_colour() {
     let fx = &fixtures()["agents-and-timer"];
     let scenes = fx["scenes"].as_array().unwrap();
-    // Find a transition where a pane changes surface.
+    // Find a transition where an opaque pane changes surface.
     for pair in scenes.windows(2) {
         let a = frame_of(&scene_of(&pair[0]["scene"]));
         let b = frame_of(&scene_of(&pair[1]["scene"]));
         let mid = interpolate(&a, &b, 0.3, transition_ms(&a, &b));
-        let Some(p) = mid.panes.iter().find(|p| p.from.is_some() && p.mix < 1.0) else {
+        let Some(p) = mid
+            .panes
+            .iter()
+            .find(|p| p.from.is_some() && p.mix > 0.0 && p.mix < 1.0 && p.opacity >= 1.0)
+        else {
             continue;
         };
         let widgets = widgets_of(&pair[1]);
@@ -175,6 +179,9 @@ fn a_surface_fade_draws_both_surfaces() {
         );
         let from = p.from.unwrap().colors().background;
         let to = p.surface.colors().background;
+        // The new surface over the old at the fade's alpha paints the mixed colour: one opaque
+        // fill of it (an alpha fill of a whole pane is costly on the device).
+        let mixed = from.mix(to, (p.mix * 255.0).round() / 255.0);
         let fills: Vec<(u32, u8)> = list
             .cmds
             .iter()
@@ -183,9 +190,9 @@ fn a_surface_fade_draws_both_surfaces() {
                 _ => None,
             })
             .collect();
-        assert!(fills.contains(&(from.0, 255)), "{fills:?}");
+        assert!(fills.contains(&(mixed.0, 255)), "{fills:?}");
         assert!(
-            fills.iter().any(|(c, a)| *c == to.0 && *a < 255 && *a > 0),
+            !fills.iter().any(|(c, a)| *c == to.0 && *a < 255),
             "{fills:?}"
         );
         return;

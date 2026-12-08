@@ -494,13 +494,16 @@ describe("every scenario widget lays out at every size", () => {
   });
 });
 
-describe("the hub's agent widget (until #67)", () => {
-  test("its stand-in headline and the shrimp show at every size", () => {
+describe("the hub's agent widget", () => {
+  test("its headline and the shrimp show at every size", () => {
     const now = Date.parse("2026-12-04T18:00:00Z");
-    const spec = agentWidget(
-      { label: "openshrimp · main", state: "working", detail: "Bash · bun test" },
-      now - 90_000,
-    );
+    const spec = agentWidget({
+      project: "openshrimp",
+      state: "working",
+      headline: "Fix the login redirect",
+      detail: "Bash · bun test",
+      since: now - 90_000,
+    });
     for (const st of STEPS) {
       const l = layoutWidget(
         resolveWidget(spec, now),

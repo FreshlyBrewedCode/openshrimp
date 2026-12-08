@@ -19,7 +19,7 @@ export const GUIDE_EXAMPLE = {
         widget: {
           type: "Widget",
           props: { status: "needs-you", kind: "app" },
-          children: ["value", "choice", "label"],
+          children: ["value", "choice", "label", "count"],
         },
         value: { type: "Headline", props: { text: "A glass of water" } },
         choice: {
@@ -31,7 +31,8 @@ export const GUIDE_EXAMPLE = {
             ],
           },
         },
-        label: { type: "Label", props: { text: { $state: "/count" } } },
+        label: { type: "Label", props: { text: "Water" } },
+        count: { type: "Detail", props: { text: { $state: "/count" } } },
       },
     },
   },

@@ -4,7 +4,8 @@
 # Runs for every hook event listed in hooks/hooks.json. Reads the event's JSON on stdin and turns
 # it into one tiny call to the hub's agents API (docs/agents/claude-code.md has the table):
 #
-#   PUT    /api/agents/<session id>  {"label":"project · branch","state":"working|needs-you|done","detail":"…"}
+#   PUT    /api/agents/<session id>  {"project":"…","state":"working|needs-you|done|failed",
+#                                     "headline":"…","detail":"…","question":"…"}
 #   DELETE /api/agents/<session id>  (SessionEnd)
 #
 # Rules this script keeps, always:
@@ -12,28 +13,43 @@
 #   - It is quiet when OpenShrimp is not set up: no client file and no env, no work.
 #   - The call runs in the background with short timeouts, so a session never waits for the hub
 #     (only SessionEnd waits, at most a second, so a late "done" cannot undo the removal).
-#   - It sends only the project and branch name, the state and a short safe hint (the tool's name
-#     plus a program, file or host name). Never prompts, file contents, commands' arguments or
-#     tool output. Only to a loopback URL.
-#   - POSIX sh, curl, awk and head: nothing else has to be installed (no node, bun or jq).
+#   - It sends the project's name, the state, a short safe hint of the tool (its name plus a
+#     program, file or host name) and, unless headline=off, a headline of at most 40 characters:
+#     the session's title, else the first line of the user's prompt; and the question when
+#     Claude asks one. Never file contents, commands' arguments, tool output or the rest of a
+#     prompt. Only to a loopback URL.
+#   - The headline is sent once per user turn (UserPromptSubmit); the hub keeps it until the next.
+#   - POSIX sh, curl, awk, tail and head: nothing else has to be installed (no node, bun or jq).
 #
 # Where it finds the hub: $OPENSHRIMP_CONFIG_DIR (else ${XDG_CONFIG_HOME:-~/.config}/openshrimp)/
-# claude-code.env, written by `openshrimp connect claude-code`, with url= and token= lines.
-# $OPENSHRIMP_URL and $OPENSHRIMP_TOKEN override them.
+# claude-code.env, written by `openshrimp connect claude-code`, with url= and token= lines, and
+# optionally headline=off (no headline and no question leave the session: the hub shows plain
+# stand-ins) and headline_cmd=<command> (see below). $OPENSHRIMP_URL, $OPENSHRIMP_TOKEN,
+# $OPENSHRIMP_HEADLINE and $OPENSHRIMP_HEADLINE_CMD override them.
+#
+# The headline command (unset by default; the place where a small model's summary plugs in
+# later): run at each prompt, in the background, with the hook's JSON on stdin; the first line it
+# prints is the headline (cleaned and cut like a prompt). Empty output: the title or prompt rule.
 
 url=
 token=
+headline=
+headline_cmd=
 file=${OPENSHRIMP_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/openshrimp}/claude-code.env
 if [ -r "$file" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     case $line in
       url=*) url=${line#url=} ;;
       token=*) token=${line#token=} ;;
+      headline=*) headline=${line#headline=} ;;
+      headline_cmd=*) headline_cmd=${line#headline_cmd=} ;;
     esac
   done <"$file"
 fi
 [ -n "$OPENSHRIMP_URL" ] && url=$OPENSHRIMP_URL
 [ -n "$OPENSHRIMP_TOKEN" ] && token=$OPENSHRIMP_TOKEN
+[ -n "$OPENSHRIMP_HEADLINE" ] && headline=$OPENSHRIMP_HEADLINE
+[ -n "$OPENSHRIMP_HEADLINE_CMD" ] && headline_cmd=$OPENSHRIMP_HEADLINE_CMD
 url=${url%/}
 
 # Not set up, or not a loopback URL: nothing to do (and the token never leaves this machine).
@@ -59,8 +75,9 @@ input=$(
   cat >/dev/null
 )
 
-# JSON in, five lines out: method, session id, state, detail, cwd. Nothing when the event is not
-# one we report. The program is plain POSIX awk (no gawk extras). Everything it prints in the
+# JSON in, eight lines out: method, session id, state, detail, cwd, transcript path, what the
+# text is (prompt, question or nothing) and the text: its first line that says something,
+# decoded, not yet cleaned. Nothing when the event is not one we report. The program is plain POSIX awk (no gawk extras). Everything it prints in the
 # detail comes from values it has checked against a strict pattern (tool and file names, hosts),
 # so it holds no quote, backslash or control character and can go into JSON as it is.
 out=$(
@@ -82,6 +99,32 @@ out=$(
       o = o c
     }
     return o
+  }
+  # The first line of a string value that says something (not blank, not in a code block), at
+  # most 2000 bytes of the value read.
+  function line1(key,   s, n, i, c, o, k, lines, l, fence) {
+    if (!match(J, "\"" key "\"[ \t]*:[ \t]*\"")) return ""
+    s = substr(J, RSTART + RLENGTH)
+    n = length(s)
+    for (i = 1; i <= n && length(o) < 2000; i++) {
+      c = substr(s, i, 1)
+      if (c == "\"") break
+      if (c == "\\") {
+        i++
+        c = substr(s, i, 1)
+        if (c == "n" || c == "r") c = "\n"
+        else if (c == "t") c = " "
+        else if (c == "u") { i += 4; c = "" }
+      }
+      o = o c
+    }
+    k = split(o, lines, "\n")
+    for (i = 1; i <= k; i++) {
+      l = lines[i]
+      if (l ~ /^[ \t]*(```|~~~)/) { fence = !fence; continue }
+      if (!fence && l ~ /[A-Za-z0-9\200-\377]/) return l
+    }
+    return ""
   }
   function has(key, val) {
     return match(J, "\"" key "\"[ \t]*:[ \t]*" val) > 0
@@ -169,15 +212,19 @@ out=$(
     ev = str("hook_event_name")
     sid = str("session_id")
     if (sid !~ /^[A-Za-z0-9._-]+$/ || length(sid) > 57) exit
-    method = "PUT"; state = "working"; detail = ""
-    if (ev == "UserPromptSubmit" || ev == "PostToolUse") detail = "Thinking"
+    method = "PUT"; state = "working"; detail = ""; what = ""; text = ""
+    if (ev == "UserPromptSubmit") { detail = "Thinking"; what = "prompt"; text = line1("prompt") }
+    else if (ev == "PostToolUse") detail = "Thinking"
     else if (ev == "PostToolUseFailure") {
       if (has("is_interrupt", "true")) { state = "done"; detail = "Interrupted" }
       else detail = "Thinking"
     }
     else if (ev == "PreToolUse") {
       t = str("tool_name")
-      if (t == "AskUserQuestion" || t == "ExitPlanMode") { state = "needs-you"; detail = needs(t) }
+      if (t == "AskUserQuestion" || t == "ExitPlanMode") {
+        state = "needs-you"; detail = needs(t)
+        if (t == "AskUserQuestion") { what = "question"; text = line1("question") }
+      }
       else detail = tool(t)
     }
     else if (ev == "PermissionRequest") { state = "needs-you"; detail = needs(str("tool_name")) }
@@ -193,7 +240,7 @@ out=$(
     }
     else if (ev == "Stop") state = "done"
     else if (ev == "StopFailure") {
-      state = "done"
+      state = "failed"
       e = str("error")
       gsub(/_/, " ", e)
       detail = e ~ /^[a-z ]+$/ ? "Error · " e : "Error"
@@ -201,6 +248,7 @@ out=$(
     else if (ev == "SessionEnd") method = "DELETE"
     else exit
     print method; print sid; print state; print detail; print str("cwd")
+    print str("transcript_path"); print what; print text
   }'
 )
 [ -n "$out" ] || exit 0
@@ -210,21 +258,22 @@ out=$(
   IFS= read -r state
   IFS= read -r detail
   IFS= read -r cwd
+  IFS= read -r transcript
+  IFS= read -r what
+  IFS= read -r text
 } <<EOF
 $out
 EOF
 
-# The session's label: project directory name and git branch ("openshrimp · main"). Read straight
-# from .git (no git process); in a git worktree it is the main repository's name. The directory
-# is where Claude Code was started (not where it has cd'd to), so the label never jumps.
+# The session's project: the directory's name; in a git worktree the main repository's name.
+# Read straight from .git (no git process). The directory is where Claude Code was started (not
+# where it has cd'd to), so the name never jumps.
 proj=${CLAUDE_PROJECT_DIR:-$cwd}
 proj=${proj%/}
 name=${proj##*/}
-branch=
 d=$proj
 while [ -n "$d" ]; do
   if [ -e "$d/.git" ]; then
-    gitdir=$d/.git
     name=${d##*/}
     if [ -f "$d/.git" ]; then
       read -r gitdir <"$d/.git" || :
@@ -237,24 +286,96 @@ while [ -n "$d" ]; do
           ;;
       esac
     fi
-    if read -r head <"$gitdir/HEAD"; then
-      case $head in "ref: refs/heads/"*) branch=${head#ref: refs/heads/} ;; esac
-    fi
     break
   fi
   d=${d%/*}
 done
 [ -n "$name" ] || name=claude
-if [ -n "$branch" ]; then
-  label="$name · $branch"
-  [ ${#label} -gt 24 ] && label=$(printf '%.14s · %.7s' "$name" "$branch")
-else
-  label=$name
-  [ ${#label} -gt 24 ] && label=$(printf '%.24s' "$name")
-fi
-case $label in
-  *'"'* | *'\'* | *[[:cntrl:]]*) label=$(printf '%s' "$label" | tr -d '"\\[:cntrl:]') ;;
+case $name in
+  *'"'* | *'\'* | *[[:cntrl:]]*) name=$(printf '%s' "$name" | tr -d '"\\[:cntrl:]') ;;
 esac
+[ ${#name} -gt 24 ] && name=$(printf '%.24s' "$name")
+
+# A line of text as a headline: plain words. Markdown marks go (headings, quotes, list bullets,
+# emphasis, code ticks, links keep their text), a URL becomes its host (a query string can hold
+# a secret), white space is one space, " becomes ' and \ and control characters go (the text
+# goes into JSON as it is), and it is cut at a word boundary to 40 characters (UTF-8 aware,
+# with an ellipsis). Empty when nothing is left.
+clean() {
+  LC_ALL=C awk '
+  BEGIN { for (i = 128; i < 192; i++) CONT = CONT sprintf("%c", i) }
+  {
+    s = $0
+    gsub(/[[:cntrl:]]/, " ", s)
+    gsub(/\\/, "", s)
+    gsub(/"/, "\047", s)
+    sub(/^[ ]*((#+|>+|[-*+]|[0-9]+[.)])[ ]+)+/, "", s)
+    sub(/^\[[ xX]\][ ]+/, "", s)
+    while (match(s, /!?\[[^]]*\]\([^)]*\)/)) {
+      t = substr(s, RSTART, RLENGTH)
+      sub(/^!?\[/, "", t); sub(/\]\(.*$/, "", t)
+      s = substr(s, 1, RSTART - 1) t substr(s, RSTART + RLENGTH)
+    }
+    while (match(s, /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^ \/?#]+[^ ]*/)) {
+      t = substr(s, RSTART, RLENGTH)
+      sub(/^[^:]*:\/\//, "", t); sub(/[\/?#].*$/, "", t); sub(/^.*@/, "", t)
+      s = substr(s, 1, RSTART - 1) t substr(s, RSTART + RLENGTH)
+    }
+    gsub(/\*\*|__|~~|`/, "", s)
+    gsub(/(^|[ ])[*_]/, " ", s)
+    gsub(/[*_]([ ]|$)/, " ", s)
+    gsub(/[ ]+/, " ", s)
+    sub(/^ /, "", s); sub(/ $/, "", s)
+    # Count characters, not bytes: a UTF-8 continuation byte is no new character.
+    n = length(s); chars = 0
+    for (i = 1; i <= n; i++) if (!index(CONT, substr(s, i, 1))) chars++
+    if (chars > 40) {
+      chars = 0; cut = 0; space = 0; spacechars = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (!index(CONT, c)) { if (chars == 39) break; chars++ }
+        cut = i
+        if (c == " ") { space = i - 1; spacechars = chars - 1 }
+      }
+      s = substr(s, 1, spacechars >= 20 ? space : cut)
+      sub(/[ ,;:.-]+$/, "", s)
+      s = s "\342\200\246"
+    }
+    print s
+    exit
+  }'
+}
+
+# The session's title, if Claude Code has one in the transcript: one the user (or the app it
+# runs in) gave it, else the one Claude Code generated. Only the transcript's last 256 KB is read.
+title() {
+  [ -f "$transcript" ] && [ -r "$transcript" ] || return 0
+  tail -c 262144 "$transcript" 2>/dev/null | LC_ALL=C awk '
+  function val(key,   s, o, i, n, c) {
+    if (!match($0, "\"" key "\":\"")) return ""
+    s = substr($0, RSTART + RLENGTH); n = length(s)
+    for (i = 1; i <= n && length(o) < 400; i++) {
+      c = substr(s, i, 1)
+      if (c == "\"") break
+      if (c == "\\") { i++; c = substr(s, i, 1); if (c == "n" || c == "t" || c == "r") c = " "; else if (c == "u") { i += 4; c = "" } }
+      o = o c
+    }
+    return o
+  }
+  /"type":"custom-title"/ { t = val("customTitle"); if (t != "") custom = t }
+  /"type":"ai-title"/ { t = val("aiTitle"); if (t != "") ai = t }
+  END { if (custom != "") print custom; else if (ai != "") print ai }'
+}
+
+# The headline (once per turn, at the prompt) or the question (when Claude asks one).
+send_headline=
+question=
+case $headline in off | OFF | Off | no | false | 0) what= ;; esac
+if [ "$what" = question ]; then
+  question=$(printf '%s\n' "$text" | clean)
+elif [ "$what" = prompt ]; then
+  send_headline=1
+fi
 
 # One call to the hub. The config comes on stdin, so the token never shows up in `ps`;
 # -q skips ~/.curlrc and noproxy keeps a configured proxy out of a loopback call.
@@ -272,13 +393,22 @@ connect-timeout = 1
 max-time = $maxtime
 EOF
 }
+# One JSON field for the curl config: ,\"key\":\"value\" (values hold no " or \).
+field() { [ -n "$2" ] && printf ',\\"%s\\":\\"%s\\"' "$1" "$2"; }
 body=
 maxtime=2
 if [ "$method" = PUT ]; then
-  body="data-binary = \"{\\\"label\\\":\\\"$label\\\",\\\"state\\\":\\\"$state\\\""
-  [ -n "$detail" ] && body="$body,\\\"detail\\\":\\\"$detail\\\""
-  body="$body}\""
-  send </dev/null >/dev/null 2>&1 &
+  (
+    hl=
+    if [ -n "$send_headline" ]; then
+      [ -n "$headline_cmd" ] &&
+        hl=$(printf '%s' "$input" | sh -c "$headline_cmd" 2>/dev/null | head -n 1 | clean)
+      [ -n "$hl" ] || hl=$(title | clean)
+      [ -n "$hl" ] || hl=$(printf '%s\n' "$text" | clean)
+    fi
+    body="data-binary = \"{\\\"project\\\":\\\"$name\\\",\\\"state\\\":\\\"$state\\\"$(field headline "$hl")$(field question "$question")$(field detail "$detail")}\""
+    send
+  ) </dev/null >/dev/null 2>&1 &
 else
   maxtime=1
   send </dev/null >/dev/null 2>&1

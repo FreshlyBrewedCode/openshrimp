@@ -6,7 +6,8 @@ import { resolveWidget } from "./resolve.ts";
 import { applyStep, validateScenario, type LiveWidgets, type Scenario } from "./scenario.ts";
 import { scenarios } from "./scenarios.ts";
 import { bakedFontSizes, PANE_NAMES, profile, tokens, TokensSchema } from "./tokens.ts";
-import { formatIssues } from "./widget.ts";
+import { guideExamples, widgetBrief, widgetGuide } from "./prompt.ts";
+import { formatIssues, validateWidget } from "./widget.ts";
 
 const pkg = new URL("../", import.meta.url);
 
@@ -136,6 +137,32 @@ describe("catalog", () => {
     for (const t of ELEMENT_TYPES) expect(prompt).toContain(`- ${t}: `);
     expect(prompt).toContain("keep-order");
     expect(prompt).not.toContain("repeat field");
+  });
+
+  test("the brief (show's description) names every element with its props and text limits", () => {
+    const brief = widgetBrief();
+    for (const t of ELEMENT_TYPES) expect(brief).toContain(`${t}{`);
+    expect(brief).toContain("Label{text≤24, short?≤12}");
+    expect(brief).toContain("List{rows: [{text≤20, state: done|current|todo}]}");
+    expect(brief).toContain("Steps{count: 2-7, done: 0-7}");
+    // Its example is a valid widget, and it stays short: every assistant session carries it.
+    const example = JSON.parse(/^A widget: (.*)$/m.exec(brief)![1]!);
+    expect(validateWidget(example).issues).toEqual([]);
+    expect(brief.length).toBeLessThan(1400);
+  });
+
+  test("the guide is the design prompt plus examples, each a valid widget", () => {
+    expect(widgetGuide()).toStartWith(catalog.prompt());
+    for (const e of guideExamples()) {
+      expect(validateWidget(e.widget).issues).toEqual([]);
+      expect(widgetGuide()).toContain(JSON.stringify(e.widget));
+    }
+  });
+
+  test("a widget sent as text is answered as such", () => {
+    expect(validateWidget('{"schemaVersion":1}').issues[0]!.message).toContain(
+      "pass the JSON object itself",
+    );
   });
 
   test("generated/ is up to date (run `bun run generate` in packages/schema)", () => {

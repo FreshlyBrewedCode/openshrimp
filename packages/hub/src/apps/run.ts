@@ -85,6 +85,8 @@ export interface Env {
 export class Tx {
   effects: Effect[] = [];
   dirty = false;
+  /** `tools.call` runs in flight: each works on a fork that replaces the store when it ends. */
+  calling = 0;
   constructor(public doc: Store) {}
 
   fork(): Tx {
@@ -132,7 +134,10 @@ export function buildWidget(
 ):
   | { ok: true; spec: WidgetSpec & { state: Record<string, unknown> } }
   | { ok: false; error: string } {
-  const t = manifest.widgets?.[template];
+  const t =
+    manifest.widgets && Object.hasOwn(manifest.widgets, template)
+      ? manifest.widgets[template]
+      : undefined;
   if (!t)
     return {
       ok: false,
@@ -152,6 +157,12 @@ interface Budget {
   calls: number;
   /** The top run's wall deadline (epoch ms on the runtime's clock). */
   deadline: number;
+  /**
+   * CPU milliseconds the `tools.call` runs may still use, all of them together. Without one pool,
+   * each of the 20 calls a run may make had its own CPU limit, so one run (or one test run at
+   * save) could compute twenty times longer than the limit says.
+   */
+  cpuLeft: number;
 }
 
 /** Run one function of the app on `tx`. Nested `tools.call` runs share the budget. */
@@ -161,6 +172,8 @@ export async function execute(
   inv: Invocation,
   budget?: Budget,
   depth = 0,
+  /** Limits for this run only (a call's share of the CPU pool). */
+  own?: Partial<Limits>,
 ): Promise<RunReport> {
   const code = functionCode(env.manifest, inv.fn);
   if (code === undefined) {
@@ -171,22 +184,43 @@ export async function execute(
     return { ok: false, error, stats: { ms: 0, cpuMs: 0, toolCalls: 0 }, logs: [], effects: [] };
   }
   const now = env.now();
+  const cpuMs = env.limits?.cpuMs ?? DEFAULT_LIMITS.cpuMs;
   const shared = budget ?? {
     calls: 0,
     deadline: now + (env.limits?.wallMs ?? DEFAULT_LIMITS.wallMs),
+    cpuLeft: cpuMs,
   };
-  const own = tx.effects.length;
+  const first = tx.effects.length;
   const nestedLogs: string[] = [];
-  const tools = makeTools(env, tx, async (fn, params) => {
-    if (depth + 1 >= MAX_CALL_DEPTH) throw new Error(`calls nest at most ${MAX_CALL_DEPTH} deep`);
-    if (++shared.calls > MAX_CALLS_PER_RUN)
-      throw new Error(`a run may call at most ${MAX_CALLS_PER_RUN} functions`);
-    const child = tx.fork();
-    const r = await execute(env, child, { fn, params, via: "call" }, shared, depth + 1);
-    nestedLogs.push(...r.logs.map((l) => `${fn}: ${l}`));
-    if (!r.ok) throw new Error(`${fn} failed: ${formatRunError(r.error)}`);
-    tx.adopt(child);
-    return r.result;
+  // A run's calls take turns: each one starts from the store as the one before it left it (two
+  // at once would each fork the same store and the second would undo the first).
+  let turn: Promise<unknown> = Promise.resolve();
+  const tools = makeTools(env, tx, (fn, params) => {
+    const mine = turn.then(async () => {
+      if (depth + 1 >= MAX_CALL_DEPTH) throw new Error(`calls nest at most ${MAX_CALL_DEPTH} deep`);
+      if (++shared.calls > MAX_CALLS_PER_RUN)
+        throw new Error(`a run may call at most ${MAX_CALLS_PER_RUN} functions`);
+      if (shared.cpuLeft < 1)
+        throw new Error(
+          `the functions it calls computed for more than ${cpuMs} ms in all; is there a loop that never ends?`,
+        );
+      const child = tx.fork();
+      tx.calling++;
+      let r: RunReport;
+      try {
+        const limits = { cpuMs: Math.ceil(shared.cpuLeft) };
+        r = await execute(env, child, { fn, params, via: "call" }, shared, depth + 1, limits);
+      } finally {
+        tx.calling--;
+      }
+      shared.cpuLeft -= r.stats.cpuMs;
+      nestedLogs.push(...r.logs.map((l) => `${fn}: ${l}`));
+      if (!r.ok) throw new Error(`${fn} failed: ${formatRunError(r.error)}`);
+      tx.adopt(child);
+      return r.result;
+    });
+    turn = mine.catch(() => {});
+    return mine;
   });
   const ctx = { now, timeZone: env.timeZone, app: env.manifest.id, via: inv.via, ...inv.ctx };
   const r = await env.runner.run(code, {
@@ -194,10 +228,10 @@ export async function execute(
     ctx,
     tools,
     timeZone: env.timeZone,
-    limits: { ...env.limits, wallMs: Math.max(1, shared.deadline - now) },
+    limits: { ...env.limits, ...own, wallMs: Math.max(1, shared.deadline - now) },
   });
   const logs = [...r.logs, ...nestedLogs];
-  return { ...r, logs, effects: r.ok ? tx.effects.slice(own) : [] };
+  return { ...r, logs, effects: r.ok ? tx.effects.slice(first) : [] };
 }
 
 /** The `tools` object a function gets: only the namespaces the app was granted, and `call`. */
@@ -237,6 +271,10 @@ function makeTools(env: Env, tx: Tx, call: (fn: string, params: Json) => Promise
     };
 
   function write(change: (doc: Store) => Store) {
+    if (tx.calling)
+      throw new Error(
+        "a tools.call is still running and its store would replace this change; await the call first",
+      );
     const next = change(structuredClone(tx.doc));
     const bytes = storeBytes(next);
     if (bytes > MAX_STORE_BYTES)

@@ -99,17 +99,28 @@ export async function applyRequests(dataDir: string, apps: AppRuntime, log: Log)
   const now = Date.now();
   for (const f of readdirSync(dir).sort()) {
     const path = join(dir, f);
-    if (RESULT_FILE.test(f)) {
-      if (now - statSync(path).mtimeMs > RESULT_TTL_MS) rmSync(path, { force: true });
-      continue;
+    // One file that cannot be handled (a directory, gone meanwhile) must not hold up the rest:
+    // requests are taken oldest first, so it would block every later one, every half second.
+    try {
+      if (RESULT_FILE.test(f)) {
+        if (now - statSync(path).mtimeMs > RESULT_TTL_MS) rmSync(path, { force: true });
+        continue;
+      }
+      const m = REQUEST_FILE.exec(f);
+      if (!m) continue;
+      const req = readJson(path);
+      rmSync(path, { force: true });
+      const result = await apply(apps, req);
+      log(`app request ${JSON.stringify(req)}: ${result.message}`);
+      writeAtomic(join(dir, `${m[1]}.result.json`), result);
+    } catch (e) {
+      log(`app requests: ${f}: ${(e as Error).message}; set aside as ${f}.bad`);
+      try {
+        renameSync(path, `${path}.bad`);
+      } catch {
+        // Gone meanwhile (the CLI collected a result): nothing to set aside.
+      }
     }
-    const m = REQUEST_FILE.exec(f);
-    if (!m) continue;
-    const req = readJson(path);
-    rmSync(path, { force: true });
-    const result = await apply(apps, req);
-    log(`app request ${JSON.stringify(req)}: ${result.message}`);
-    writeAtomic(join(dir, `${m[1]}.result.json`), result);
   }
 }
 

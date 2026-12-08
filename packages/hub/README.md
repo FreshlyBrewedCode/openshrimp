@@ -15,10 +15,10 @@ How to run it, the HTTP and MCP surface and the security model: [docs/agents/hub
 - `compile.ts`: spec + state → the `define` for a device: `$state` resolved, fallbacks applied
   (Steps → Bar, List → Detail, …), the shape check that decides patch or new `rev`.
 - `agents.ts`: agent reports (`PUT /api/agents/:id`) → the agent widget.
-- `mcp.ts`: the MCP tools `show`, `update`, `ask`, `dismiss`, `list` (stateless streamable HTTP),
-  all behind the token's compose grant; `list`'s compact answer; the instructions that make a
-  client the shrimp assistant.
-- `mcp-apps.ts`: the app tools (`app_list`, `app_call`, `app_guide`, `app_define`, `app_test`,
+- `mcp.ts`: the MCP tools `show`, `update`, `ask`, `dismiss`, `list`, `guide` (stateless
+  streamable HTTP), all behind the token's compose grant; `show`'s brief and the `guide` manuals;
+  `list`'s compact answer; the instructions that make a client the shrimp assistant.
+- `mcp-apps.ts`: the app tools (`app_list`, `app_call`, `app_define`, `app_test`,
   `app_keep`, `app_edit`, `app_pause`, `app_remove`) and running apps' actions as tools of their
   own (`reminders_add`), up to a budget.
 - `server.ts`: `Bun.serve` on 127.0.0.1 (plus the LAN listener, when asked): `/device`, `/mcp`, `/api/agents/:id`, `/health`, and the
@@ -43,6 +43,6 @@ Third-party notices (the sandbox's engine): [NOTICE.md](NOTICE.md).
   `quickjs-wasi`, a fresh instance per run, limits, errors as data), `pointer.ts` (JSON Pointers
   into a store), `builtins.ts` + `builtin/reminders.json` (the built-in apps, installed and
   upgraded at start), `admin.ts` (the CLI's reading of the data dir and its requests to a running
-  hub), `guide.ts` (what `app_guide` teaches). `test-apps.ts`: the apps the tests use.
+  hub), `guide.ts` (what `guide {"topic": "app"}` teaches). `test-apps.ts`: the apps the tests use.
 - `tokens.ts`, `config.ts`, `cli.ts`, `cli-apps.ts`: tokens (hashed, in the config dir, with
   their grants and roles), paths, the CLI (`openshrimp app …` in `cli-apps.ts`).

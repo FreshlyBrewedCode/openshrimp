@@ -214,26 +214,58 @@ that names the grant and how to get it (`refused mcp … no compose grant` in th
 A compose token gets **instructions** that make it the shrimp assistant (what the shrimp is,
 compose sparingly, read the screen with `list` before changing others' widgets, use an app's
 action for anything that should keep going) and, with a data dir, the **app tools** after the
-screen tools: `app_list`, `app_call`, `app_guide`, `app_define`, `app_test`, `app_keep`,
+screen tools: `app_list`, `app_call`, `app_define`, `app_test`, `app_keep`,
 `app_edit`, `app_pause`, `app_remove`, and running apps' actions as tools of their own
 (`reminders_add`, …) up to a budget. Those are in [apps.md](apps.md#the-mcp-tools), with their
 sizes. The screen tools:
 
-| Tool      | Arguments                                                                                                                                       | Returns                                                                     |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `show`    | `widget`: a widget spec (JSON Schema from the catalog)                                                                                          | its id; or the readable validation errors (`isError`)                       |
-| `update`  | `id`, and a new `widget` and/or `state` values (top-level keys replace); `widget` is a plain object here (its schema is `show`'s, not repeated) | ok, or errors                                                               |
-| `ask`     | `question` (≤ 40), two `options` `{label ≤ 10, value}`, `primary?`, `label?`, `timeout_seconds?` (default 120, max 600)                         | the chosen value (also `structuredContent.answer`), or "no answer within …" |
-| `dismiss` | `id`                                                                                                                                            | ok, or "not on the screen"                                                  |
-| `list`    | `id?`                                                                                                                                           | the screen as compact JSON (below); with `id`, that widget's spec and state |
+| Tool      | Arguments                                                                                                                                       | Returns                                                                            |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `show`    | `widget`: a widget spec (a plain object; the description has the brief, below)                                                                  | its id; or the readable validation errors (`isError`)                              |
+| `update`  | `id`, and a new `widget` and/or `state` values (top-level keys replace); `widget` is a plain object here (its schema is `show`'s, not repeated) | ok, or errors                                                                      |
+| `ask`     | `question` (≤ 40), two `options` `{label ≤ 10, value}`, `primary?`, `label?`, `timeout_seconds?` (default 120, max 600)                         | the chosen value (also `structuredContent.answer`), or "no answer within …"        |
+| `dismiss` | `id`                                                                                                                                            | ok, or "not on the screen"                                                         |
+| `list`    | `id?`                                                                                                                                           | the screen as compact JSON (below); with `id`, that widget's spec and state        |
+| `guide`   | `topic`: `widget`, or `app` with a data dir (`app_guide`, its old name, is still answered)                                                      | the manual: the whole widget catalog with limits and examples, or the app manifest |
 
-`show`'s description carries the whole design prompt (`packages/schema/generated/prompt.md`), so
-a model stays inside the design language. An `ask` shows an orange needs-you widget (question,
+`show`'s description carries a **brief** generated from the catalog (`widgetBrief()` in
+`packages/schema/src/prompt.ts`): the format by a small example, the rules that matter most (flat,
+a Label or Value, no styling, status sets the surface, time values) and every element with its
+props and text limits (`Label{text≤24, short?≤12}`, `List{rows: [{text≤20, state:
+done|current|todo}]}`). The whole design prompt (`packages/schema/generated/prompt.md`) plus more
+examples is `guide {"topic": "widget"}`'s answer (`widgetGuide()`), which the brief says to read
+before the first widget. Either way the hub validates every widget, and the errors say what to
+change; until the caller has read the widget guide (per token, for an hour), a failed `show` or
+`update` ends with a line pointing at it. An `ask` shows an orange needs-you widget (question,
 Choice, label, shrimp asking), waits for a `choose` from any device, then removes the widget
 (after the "got it": the OS keeps an answered widget 1 s so the device shows the choice
 confirmed). On timeout it is removed too. An `update` with a different `widget` is news: a
 notice starts its five minutes before going quiet again; `state`-only updates are not. Clients with a 60 s request timeout (the MCP SDK's default) should
 pass `timeout_seconds` below that.
+
+### What a session carries
+
+Every assistant session pays for the tool list and the instructions, whether it shows anything or
+not, so they stay small (#54). Measured with Reminders installed (bytes: JSON of the definitions;
+tokens: `@anthropic-ai/tokenizer`, the legacy Claude tokenizer, relative rather than exact):
+
+| What                                                                    | Bytes | Tokens |
+| ----------------------------------------------------------------------- | ----: | -----: |
+| `show` (the brief)                                                      | 1,679 |    513 |
+| `update`, `ask`, `dismiss`, `list`, `guide`                             | 2,833 |    694 |
+| the app tools and Reminders' actions ([apps.md](apps.md#the-mcp-tools)) | 4,427 |  1,095 |
+| instructions                                                            |   823 |    195 |
+| **an assistant session**                                                | 9,762 |  2,497 |
+| a watched session (no tools, its instructions)                          |   333 |     79 |
+| `guide` widget's answer (only when called)                              | 7,599 |  2,227 |
+
+Before #54 `show` alone was 24,754 bytes (7,367 tokens): its input schema spelled out the whole
+catalog and its description was the design prompt, and an assistant session came to about 9,550
+tokens. A test (`mcp-apps.test.ts`) fails when an assistant's tool list grows past 9,500 bytes.
+
+For a client that wants the whole schema up front, `serve --mcp-full-schema` (or
+`OPENSHRIMP_MCP_FULL_SCHEMA=1`) puts it back into `show` (about 9,200 tokens a session); off by
+default.
 
 ### Owners
 

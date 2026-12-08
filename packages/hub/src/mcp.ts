@@ -5,10 +5,11 @@ import {
   ListToolsRequestSchema,
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js";
-import { catalog, jsonSchemas, SCHEMA_VERSION } from "@openshrimp/schema";
+import { catalog, jsonSchemas, SCHEMA_VERSION, widgetBrief, widgetGuide } from "@openshrimp/schema";
 import { z } from "zod";
 import { compile } from "./compile.ts";
 import type { Actor, Hub, Snapshot } from "./hub.ts";
+import { APP_GUIDE } from "./apps/guide.ts";
 import { APPS_INSTRUCTIONS, type AppTools } from "./mcp-apps.ts";
 
 /** Claude Code shows the tools as `mcp__openshrimp__<tool>`. */
@@ -16,8 +17,8 @@ export const MCP_SERVER_NAME = "openshrimp";
 
 /**
  * Sent as the MCP `instructions` to a token with the compose grant: they make any MCP client the
- * shrimp assistant (ADR 0006). The design rules ride on the `show` tool's description, the app
- * format on `app_guide`'s answer.
+ * shrimp assistant (ADR 0006). The widget format rides on `show`'s description in brief and on
+ * `guide`'s answer in full, the app format on `guide`'s answer.
  */
 export const MCP_INSTRUCTIONS = `You are the shrimp assistant: OpenShrimp is a small square screen on the user's desk, read from arm's length, and you look after it. Compose it sparingly: show a widget only for something worth a glance (a timer, a result, progress), one widget per thing, few words; update it as it changes, ask for a quick two-way decision, dismiss it when it no longer matters. Anything long belongs in your answer. Before you change or dismiss a widget you did not show, read the screen with list.`;
 
@@ -30,7 +31,35 @@ export function instructions(apps: boolean): string {
 export const WATCHED_INSTRUCTIONS = `OpenShrimp is a small square screen on the user's desk. This connection is a watched agent: its status reaches the screen through the OpenShrimp hooks, and it has no tools here. Composing the screen needs a token with the compose grant (openshrimp token create --role assistant, or openshrimp connect claude-code --role assistant).`;
 
 /** The screen tools. Every tool needs the compose grant (these and the app tools, mcp-apps.ts). */
-export const COMPOSE_TOOLS = ["show", "update", "ask", "dismiss", "list"] as const;
+export const COMPOSE_TOOLS = ["show", "update", "ask", "dismiss", "list", "guide"] as const;
+
+/**
+ * The manuals `guide` returns, by topic. They cost nothing until a model asks; the tool list
+ * carries only `show`'s brief (ADR 0006: the playtest found `show` heavy in every session).
+ */
+export const GUIDE_TOPICS = {
+  widget: widgetGuide,
+  app: () => APP_GUIDE,
+} as const;
+
+/** Appended to a widget's errors until the caller has read the widget guide (for an hour). */
+export const GUIDE_POINTER =
+  'The whole catalog with every limit and examples: guide {"topic": "widget"}.';
+const GUIDE_READ_MS = 3600_000;
+/** When each token last read the widget guide, per hub (a stateless server has no sessions). */
+const guideReads = new WeakMap<Hub, Map<string, number>>();
+
+function readGuideRecently(hub: Hub, owner: string): boolean {
+  const at = guideReads.get(hub)?.get(owner);
+  return at !== undefined && Date.now() - at < GUIDE_READ_MS;
+}
+
+function noteGuideRead(hub: Hub, owner: string) {
+  let reads = guideReads.get(hub);
+  if (!reads) guideReads.set(hub, (reads = new Map()));
+  reads.set(owner, Date.now());
+  if (reads.size > 100) reads.delete(reads.keys().next().value!);
+}
 
 export const ASK_DEFAULT_SECONDS = 120;
 export const ASK_MAX_SECONDS = 600;
@@ -44,42 +73,30 @@ const UpdateArgs = z.object({
   state: z.record(z.string(), z.unknown()).optional(),
 });
 const AskOption = z.strictObject({
-  label: z.string().min(1).max(10).describe("Button text, up to 10 characters."),
-  value: z.string().min(1).max(32).describe("What the tool returns when this is chosen."),
+  label: z.string().min(1).max(10).describe("Button text."),
+  value: z.string().min(1).max(32).describe("Returned when chosen."),
 });
 const AskArgs = z.strictObject({
-  question: z
-    .string()
-    .min(1)
-    .max(40)
-    .describe('The question, up to 40 characters, e.g. "Push to main?".'),
-  options: z.tuple([AskOption, AskOption]).describe("Exactly two options, e.g. No / Yes."),
+  question: z.string().min(1).max(40).describe('E.g. "Push to main?".'),
+  // An array of two rather than a tuple: a tuple spells the option out twice in JSON Schema.
+  options: z.array(AskOption).length(2).describe("Two options, e.g. No / Yes."),
   primary: z
     .union([z.literal(0), z.literal(1)])
     .optional()
-    .describe("Which option is the filled one (default 1, the second)."),
-  label: z
-    .string()
-    .min(1)
-    .max(24)
-    .optional()
-    .describe("Who asks, e.g. the project name. Up to 24 characters."),
+    .describe("The filled option (default 1)."),
+  label: z.string().min(1).max(24).optional().describe("Who asks, e.g. the project."),
   timeout_seconds: z
     .number()
     .int()
     .min(1)
     .max(ASK_MAX_SECONDS)
     .optional()
-    .describe(`How long to wait for the answer (default ${ASK_DEFAULT_SECONDS}).`),
+    .describe(`Default ${ASK_DEFAULT_SECONDS}.`),
 });
 const DismissArgs = z.object({ id: WidgetIdArg });
+const GuideArgs = z.strictObject({ topic: z.enum(["widget", "app"]) });
 const ListArgs = z.strictObject({
-  id: z
-    .string()
-    .min(1)
-    .max(64)
-    .optional()
-    .describe("A widget's id: returns that widget's whole spec and state instead (to update it)."),
+  id: z.string().min(1).max(64).optional().describe("One widget's whole spec and state instead."),
 });
 
 type Json = Record<string, unknown>;
@@ -95,29 +112,61 @@ function argsSchema(schema: z.ZodType): Json {
   return rest;
 }
 
+export interface ToolListOptions {
+  /**
+   * `show` with the whole widget JSON Schema and design prompt up front (about 7,400 tokens),
+   * for clients that want it; off by default (`serve --mcp-full-schema`).
+   */
+  fullSchema?: boolean;
+}
+
 /** The tools as `tools/list` returns them for a caller with or without the compose grant. */
-export function toolList(compose = true, apps?: AppTools | null) {
+export function toolList(compose = true, apps?: AppTools | null, opts: ToolListOptions = {}) {
   if (!compose) return [];
-  return [...composeTools(), ...(apps?.tools(COMPOSE_TOOLS) ?? [])];
+  return [...composeTools(Boolean(apps), opts), ...(apps?.tools(COMPOSE_TOOLS) ?? [])];
+}
+
+const SHOW_INTRO =
+  "Show a widget on the user's desk screen; returns its id. Errors say what to change: fix and show again.";
+
+/**
+ * `show`: by default a loosely typed `widget` and a brief generated from the catalog (the format
+ * by example, the main rules, every element's props); `guide` has the rest. The hub validates
+ * the widget either way, and its errors say what to change.
+ */
+function showTool(opts: ToolListOptions) {
+  if (opts.fullSchema)
+    return {
+      name: "show",
+      description: `${SHOW_INTRO}\n\n${catalog.prompt()}`,
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          widget: { ...widgetSchema(), description: "The widget spec (see the rules above)." },
+        },
+        required: ["widget"],
+      },
+    };
+  return {
+    name: "show",
+    description: `${SHOW_INTRO} Before your first widget, read guide {"topic": "widget"}: all limits, time values, examples.\n\n${widgetBrief()}`,
+    inputSchema: {
+      type: "object" as const,
+      properties: { widget: { type: "object", description: "The widget, as above." } },
+      required: ["widget"],
+    },
+  };
 }
 
 /** The compose tools. Few, with tight descriptions. */
-function composeTools() {
-  const widget = { ...widgetSchema(), description: "The widget spec (see the rules above)." };
+function composeTools(apps: boolean, opts: ToolListOptions) {
+  const topics = apps ? ["widget", "app"] : ["widget"];
   return [
-    {
-      name: "show",
-      description: `Show a widget on the user's desk screen. Returns its id. If the widget breaks a rule, the error says what to change: fix it and call show again.\n\n${catalog.prompt()}`,
-      inputSchema: {
-        type: "object" as const,
-        properties: { widget },
-        required: ["widget"],
-      },
-    },
+    showTool(opts),
     {
       name: "update",
       description:
-        "Change a widget shown earlier: pass a whole new `widget` spec, or only `state` values (top-level keys replace those in the widget's state; every `$state` binding reading them updates on the screen). Value changes reach the screen at most twice a second.",
+        "Change a widget shown earlier: a whole new `widget`, or only `state` values (top-level keys replace those in its state; every `$state` binding reading them updates). The screen takes changes at most twice a second.",
       inputSchema: {
         type: "object" as const,
         properties: {
@@ -152,8 +201,17 @@ function composeTools() {
     {
       name: "list",
       description:
-        "Read the screen: every live widget (id, owner, status, its elements as shown) and the scene (layout, panes with size class and surface; `waiting`: live widgets not on screen now). Owners: token:<name> (an MCP client; yours is your own), agents (agent status), app:<id>, hub. Pass an id for one widget's whole spec and state.",
+        "Read the screen: every live widget (id, owner, status, its elements as shown) and the scene (layout, panes with size and surface; `waiting`: live widgets not on screen). Owners: token:<name> (an MCP client; yours is your own), agents, app:<id>, hub.",
       inputSchema: { ...argsSchema(ListArgs), type: "object" as const },
+    },
+    {
+      name: "guide",
+      description: `A manual: widget (the format, every element with its limits, time values, examples)${apps ? " or app (how to build an app; before app_define)" : ""}.`,
+      inputSchema: {
+        type: "object" as const,
+        properties: { topic: { type: "string", enum: topics } },
+        required: ["topic"],
+      },
     },
   ];
 }
@@ -225,6 +283,14 @@ export interface McpContext extends Actor {
   log?: (line: string) => void;
   /** The app tools, when the hub runs apps (a data dir). */
   apps?: AppTools | null;
+  /** `show` with the whole widget schema up front (ToolListOptions). */
+  fullSchema?: boolean;
+}
+
+/** A widget's errors, with the pointer to the guide for a caller that has not read it. */
+function widgetErrors(hub: Hub, owner: string, head: string, error: string): CallToolResult {
+  const pointer = readGuideRecently(hub, owner) ? "" : `\n${GUIDE_POINTER}`;
+  return text(`${head}\n${error}${pointer}`, true);
 }
 
 /** Run one tool call. `signal` ends a waiting ask. */
@@ -248,7 +314,7 @@ export async function callTool(
       const a = ShowArgs.safeParse(args);
       if (!a.success) return badArgs(a.error);
       const r = hub.show(a.data.widget, by);
-      if (!r.ok) return text(`The widget was not shown.\n${r.error}`, true);
+      if (!r.ok) return widgetErrors(hub, ctx.owner, "The widget was not shown.", r.error);
       return text(
         `Shown as "${r.id}". Pass this id to update or dismiss.${r.warnings ? `\n${r.warnings}` : ""}`,
       );
@@ -259,7 +325,7 @@ export async function callTool(
       if (a.data.widget === undefined && a.data.state === undefined)
         return text("Pass a new `widget`, new `state` values, or both.", true);
       const r = hub.update(a.data.id, { widget: a.data.widget, state: a.data.state }, by);
-      if (!r.ok) return text(`The widget was not changed.\n${r.error}`, true);
+      if (!r.ok) return widgetErrors(hub, ctx.owner, "The widget was not changed.", r.error);
       return text(`Updated "${a.data.id}".${r.warnings ? `\n${r.warnings}` : ""}`);
     }
     case "ask": {
@@ -311,6 +377,16 @@ export async function callTool(
       if (r.ok) return text(`Dismissed "${a.data.id}".`);
       // Already gone is not an error for the caller: the screen is as it wanted.
       return hub.has(a.data.id) ? text(r.error, true) : text(r.error);
+    }
+    case "guide":
+    case "app_guide": {
+      // app_guide: the old name of the app topic, for clients holding an older tool list.
+      const a = GuideArgs.safeParse(name === "app_guide" ? { topic: "app" } : args);
+      if (!a.success) return badArgs(a.error);
+      if (a.data.topic === "app" && !ctx.apps)
+        return text("This hub runs no apps (it has no data dir), so there is no app guide.", true);
+      if (a.data.topic === "widget") noteGuideRead(hub, ctx.owner);
+      return text(GUIDE_TOPICS[a.data.topic]());
     }
     case "list": {
       const a = ListArgs.safeParse(args);
@@ -366,7 +442,7 @@ export async function handleMcp(
       instructions: ctx.compose ? instructions(Boolean(ctx.apps)) : WATCHED_INSTRUCTIONS,
     },
   );
-  const tools = toolList(ctx.compose, ctx.apps);
+  const tools = toolList(ctx.compose, ctx.apps, { fullSchema: ctx.fullSchema });
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, (req, extra) =>
     callTool(hub, req.params.name, req.params.arguments ?? {}, {

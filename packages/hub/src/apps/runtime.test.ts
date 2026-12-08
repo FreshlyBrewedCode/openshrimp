@@ -293,6 +293,10 @@ describe("runs", () => {
   test("action params are checked against their types before anything runs", async () => {
     const w = world();
     await w.apps.keep(remindersApp());
+    expect(await w.apps.call("reminders", "constructor")).toEqual({
+      ok: false,
+      error: 'The app "reminders" has no action "constructor" (it has add, remove, list).',
+    });
     expect(await w.apps.call("reminders", "add", { text: 3 })).toEqual({
       ok: false,
       error: "add: text is 3; it must be a string. at is missing (string).",
@@ -373,6 +377,79 @@ describe("runs", () => {
     // A test run touched nothing real.
     expect(w.apps.get("reminders")?.store.items).toEqual([]);
     expect(w.hub.ids()).toEqual([]);
+    await w.stop();
+  });
+
+  test("tools.call runs share one CPU budget and take turns, so calls cannot multiply a run's limit", async () => {
+    const w = world();
+    const app = {
+      manifestVersion: 1,
+      id: "fan",
+      title: "Fan",
+      description: "Calls a busy function many times at once.",
+      state: { n: 0 },
+      functions: {
+        hog: { code: "if (params.spin) for (;;) {}\nreturn 1;" },
+        bump: { code: `await tools.store.set("/n", (await tools.store.get("/n")) + 1);` },
+        run: {
+          code: `return await Promise.all(Array.from({ length: 10 }, () => tools.call("hog", { spin: true }).then(() => "ok", (e) => e.message)));`,
+        },
+        pair: { code: `await Promise.all([tools.call("bump"), tools.call("bump")]);` },
+        early: {
+          code: `const p = tools.call("bump");\nawait tools.store.get("/n");\nawait tools.store.set("/n", 10);\nawait p;`,
+        },
+      },
+    };
+    const t0 = performance.now();
+    const r = await w.apps.testRun(app, "run");
+    // Ten busy calls used to compute 50 ms each: half a second for one run.
+    expect(performance.now() - t0).toBeLessThan(300);
+    const spins = (r.ok && r.run.ok ? r.run.result : []) as string[];
+    const cut = spins.filter((m) => /computed for more than \d+ ms in all/.test(m));
+    expect(cut.length).toBeGreaterThanOrEqual(8);
+    // Two calls at once both count: the second starts from the store the first left.
+    const pair = await w.apps.testRun(app, "pair");
+    expect(pair.ok && pair.store.n).toBe(2);
+    // Writing the store while a call runs would be undone when the call ends: refused.
+    const early = await w.apps.testRun(app, "early");
+    expect(early.ok && early.run.ok).toBe(false);
+    expect(early.ok && early.run.error?.message).toContain("await the call first");
+    await w.stop();
+  });
+
+  test("a run whose schedules cannot be saved fails and stores nothing; so does a keep", async () => {
+    const w = world();
+    expect((await w.apps.keep(remindersApp())).ok).toBe(true);
+    // Another owner fills the one schedule store (1 MiB), as an app with big params could.
+    const pad = "x".repeat(4000);
+    const big = (i: number) => ({
+      add: { owner: "app:other", id: `p${i}`, target: "f", params: { pad }, at: "+300d" },
+    });
+    w.data.schedules.batch(Array.from({ length: 200 }, (_, i) => big(i)));
+    for (let i = 200; ; i++)
+      try {
+        w.data.schedules.add(big(i).add);
+      } catch {
+        break;
+      }
+    for (let i = 0; ; i++)
+      try {
+        w.data.schedules.add({ owner: "app:other", id: `s${i}`, target: "f", at: "+300d" });
+      } catch {
+        break;
+      }
+    const r = await w.apps.call("reminders", "add", { text: "Pay rent", at: "19:00" });
+    // It used to answer "fires today at 19:00" with no schedule behind it: a reminder that never fires.
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error).toContain("the schedule store is full");
+    expect(w.apps.get("reminders")?.store.items).toEqual([]);
+    expect(w.data.schedules.list("app:reminders")).toEqual([]);
+    // A new app with a trigger is not half kept.
+    const k = await w.apps.keep(lampApp());
+    expect(k.ok).toBe(false);
+    expect(!k.ok && k.error).toContain("the schedule store is full");
+    expect(w.apps.has("lamp")).toBe(false);
+    expect(w.data.apps.versions("lamp")).toEqual([]);
     await w.stop();
   });
 
@@ -457,6 +534,22 @@ describe("lifecycle", () => {
     expect(w.data.stores.has("reminders")).toBe(false);
     w = await w.restart();
     expect(w.apps.list()).toEqual([]);
+    await w.stop();
+  });
+
+  test("an app whose manifest no longer checks at start keeps its store when it is kept again", async () => {
+    let w = world();
+    expect((await w.apps.keep(remindersApp())).ok).toBe(true);
+    expect((await w.apps.call("reminders", "add", { text: "Trash", at: "19:00" })).ok).toBe(true);
+    await w.stop();
+    // Corrupt, or written under rules a hub upgrade has since tightened: not started.
+    writeFileSync(join(w.dir, "apps", "reminders", "1.json"), JSON.stringify({ id: "reminders" }));
+    w = world(w.dir, w.clock);
+    expect(w.apps.has("reminders")).toBe(false);
+    expect(w.logs).toContain("app reminders: version 1 does not check any more; not started");
+    // Kept again (the built-in installer does this on every start): the user's items stay.
+    expect((await w.apps.keep(remindersApp())).ok).toBe(true);
+    expect(w.apps.get("reminders")?.store.items).toMatchObject([{ id: "r1", text: "Trash" }]);
     await w.stop();
   });
 

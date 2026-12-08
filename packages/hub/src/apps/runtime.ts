@@ -9,7 +9,7 @@ import {
 import { z } from "zod";
 import { MAX_STORE_BYTES, type Data } from "../data.ts";
 import { systemClock, type Clock, type Hub, type Log, type WidgetEvent } from "../hub.ts";
-import type { Firing, ScheduleEntry } from "../schedule.ts";
+import type { Firing, ScheduleEntry, ScheduleOp } from "../schedule.ts";
 import { mergePatch, setAt } from "./pointer.ts";
 import { createQuickJsRunner } from "./quickjs.ts";
 import {
@@ -313,6 +313,8 @@ export class AppRuntime {
     const m = validation.manifest;
     const existing = this.apps.get(m.id);
     const work = async () => {
+      // Schedules first: when they cannot be saved (the schedule store is full), nothing changes.
+      this.syncSchedules(m.id, existing?.manifest, m);
       const version = this.data.apps.save(m.id, m);
       const app: App = existing ?? {
         id: m.id,
@@ -320,14 +322,15 @@ export class AppRuntime {
         version,
         paused: false,
         approved: new Set<string>(),
-        store: structuredClone((m.state ?? {}) as Store),
+        // A store on disk without an app in memory: its manifest did not check at start (a
+        // corrupt file, or rules that changed in a hub upgrade). The data is the user's: keep it.
+        store: this.storeOnDisk(m.id) ?? structuredClone((m.state ?? {}) as Store),
         showing: new Map(),
         queue: Promise.resolve(),
         runs: [],
         unhandle: null,
         hiding: false,
       };
-      const before = existing?.manifest;
       app.manifest = m;
       app.version = version;
       if (opts.builtin !== undefined) app.builtin = opts.builtin;
@@ -336,7 +339,6 @@ export class AppRuntime {
       this.data.stores.set(app.id, app.store);
       this.apps.set(app.id, app);
       this.saveRecord(app);
-      this.syncSchedules(app, before);
       const pending = this.pending(app);
       this.log(
         `app ${app.id}: kept version ${version}${existing ? "" : " (new)"}${pending.length ? `; waiting for approval of ${pending.join(", ")}` : ""}`,
@@ -347,7 +349,12 @@ export class AppRuntime {
       } else if (app.unhandle) this.deactivate(app);
       return version;
     };
-    const version = await (existing ? this.enqueue(existing, work) : work());
+    let version: number;
+    try {
+      version = await (existing ? this.enqueue(existing, work) : work());
+    } catch (e) {
+      return { ok: false, error: `Not kept: ${(e as Error).message}.`, validation };
+    }
     const app = this.apps.get(m.id)!;
     return {
       ok: true,
@@ -524,7 +531,8 @@ export class AppRuntime {
   ): Promise<Outcome<{ result: Json; logs: string[] }>> {
     const app = this.apps.get(id);
     if (!app) return this.unknown(id);
-    const def = app.manifest.actions?.[action];
+    const actions = app.manifest.actions ?? {};
+    const def = Object.hasOwn(actions, action) ? actions[action] : undefined;
     if (!def)
       return {
         ok: false,
@@ -576,6 +584,14 @@ export class AppRuntime {
   private autoApproveGrants(app: App) {
     for (const g of app.manifest.grants ?? [])
       if (this.autoApprove.includes(g)) app.approved.add(g);
+  }
+
+  /** The app's store as the file holds it, when that is a JSON object. */
+  private storeOnDisk(id: string): Store | undefined {
+    const doc = this.data.stores.get(id);
+    return typeof doc === "object" && doc !== null && !Array.isArray(doc)
+      ? (doc as Store)
+      : undefined;
   }
 
   /** The app's store: the file, or (missing or corrupt) the manifest's initial state again. */
@@ -664,8 +680,23 @@ export class AppRuntime {
     if (!r.ok) this.log(`app ${app.id}: ${inv.fn} (${inv.via}) failed: ${formatRunError(r.error)}`);
   }
 
-  /** Write the store once, then apply the run's effects in order. */
+  /**
+   * Save the run's schedule changes (one batch), then its store, then show and dismiss. When the
+   * schedules cannot be saved (the schedule store is full) this throws and nothing changed: a
+   * reminder is not stored without the schedule that fires it. A crash between the two writes
+   * leaves a schedule whose item is missing (its function finds nothing), not an item that
+   * never fires.
+   */
   private commit(app: App, tx: Tx) {
+    const who = owner(app.id);
+    const ops: ScheduleOp[] = tx.effects.flatMap((e): ScheduleOp[] =>
+      e.kind === "schedule"
+        ? [{ add: e.input }]
+        : e.kind === "cancel"
+          ? [{ cancel: e.id, owner: who }]
+          : [],
+    );
+    this.data.schedules.batch(ops);
     if (tx.dirty) {
       this.data.stores.set(app.id, tx.doc);
       app.store = tx.doc;
@@ -675,9 +706,8 @@ export class AppRuntime {
     if (screen) this.saveRecord(app);
   }
 
-  /** Apply one effect; true when the app's widgets changed. */
+  /** Apply one screen effect (schedules went in `commit`); true when the app's widgets changed. */
   private apply(app: App, e: Effect): boolean {
-    const who = owner(app.id);
     switch (e.kind) {
       case "show":
         return this.put(app, e.id, { template: e.template, key: e.key, state: e.state });
@@ -692,14 +722,7 @@ export class AppRuntime {
         return changed;
       }
       case "schedule":
-        try {
-          this.data.schedules.add(e.input);
-        } catch (err) {
-          this.log(`app ${app.id}: schedule ${e.input.id} not added: ${(err as Error).message}`);
-        }
-        return false;
       case "cancel":
-        this.data.schedules.cancel(who, e.id);
         return false;
     }
   }
@@ -771,10 +794,10 @@ export class AppRuntime {
     this.saveRecord(app);
   }
 
-  /** A new version's triggers and loads replace the old ones (only when they changed). */
-  private syncSchedules(app: App, before: AppManifest | undefined) {
-    const m = app.manifest;
-    const who = owner(app.id);
+  /** A new version's triggers and loads replace the old ones (only when they changed), in one batch. */
+  private syncSchedules(id: string, before: AppManifest | undefined, m: AppManifest) {
+    const who = owner(id);
+    const ops: ScheduleOp[] = [];
     const same =
       before &&
       JSON.stringify([before.triggers ?? [], before.loads ?? []]) ===
@@ -783,12 +806,13 @@ export class AppRuntime {
     for (const e of this.data.schedules.list(who)) {
       const own = /^(trigger|load)\./.test(e.id);
       // Schedules a function made for a function the new version no longer has can never run.
-      if ((own && !same) || !names.has(e.target)) this.data.schedules.cancel(who, e.id);
+      if ((own && !same) || !names.has(e.target)) ops.push({ cancel: e.id, owner: who });
     }
-    if (same) return;
-    for (const [i, t] of (m.triggers ?? []).entries())
-      this.data.schedules.add(triggerInput(m, i, t));
-    for (const [i, l] of (m.loads ?? []).entries()) this.data.schedules.add(loadInput(m, i, l));
+    if (!same) {
+      for (const [i, t] of (m.triggers ?? []).entries()) ops.push({ add: triggerInput(m, i, t) });
+      for (const [i, l] of (m.loads ?? []).entries()) ops.push({ add: loadInput(m, i, l) });
+    }
+    this.data.schedules.batch(ops);
   }
 
   /** A schedule entry came due: run its function in the app's queue (the scheduler does not wait). */

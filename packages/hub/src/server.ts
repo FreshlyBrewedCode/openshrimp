@@ -77,6 +77,8 @@ export interface ServeOptions {
   timeZone?: string;
   /** Install the built-in apps (Reminders); true by default. */
   builtins?: boolean;
+  /** `show` with the whole widget schema in the tool list (config.ts `mcpFullSchema`). */
+  mcpFullSchema?: boolean;
   /** Paired devices and the hub id (a `DeviceStore`; default: nobody paired). */
   devices?: DeviceDirectory & { watch?(onChange: () => void): () => void };
   /** Also listen here for devices (`--lan`): `/device` only, paired devices only. */
@@ -213,6 +215,7 @@ export function serve(opts: ServeOptions): Serving {
           compose: record.grants.includes("compose"),
           log,
           apps: appTools,
+          fullSchema: opts.mcpFullSchema,
         });
       }
 

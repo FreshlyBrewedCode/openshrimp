@@ -328,3 +328,49 @@ test("the zone can be pinned; an unknown zone is refused", () => {
   expect(s.add({ owner: OWNER, target: "f", at: "19:00" }).next).toBe(utc("2026-12-04T19:00:00Z"));
   expect(() => new Scheduler({ docs, clock, timeZone: "Mars/Olympus" })).toThrow();
 });
+
+test("batch: adds and cancels in order, saved once, all or nothing", () => {
+  const { s, dir } = scheduler();
+  s.add({ owner: OWNER, id: "old", target: "fire", at: "19:00" });
+  s.batch([
+    { add: { owner: OWNER, id: "a", target: "fire", at: "+1h" } },
+    { cancel: "old", owner: OWNER },
+    { add: { owner: OWNER, id: "b", target: "fire", every: 60 } },
+    { cancel: "b", owner: OWNER },
+  ]);
+  expect(s.list(OWNER).map((e) => e.id)).toEqual(["a"]);
+  // One bad op: nothing changes, in memory or on disk.
+  const before = readFileSync(join(dir, "schedules.json"), "utf8");
+  expect(() =>
+    s.batch([
+      { cancel: "a", owner: OWNER },
+      { add: { owner: OWNER, id: "c", target: "fire", at: "never" } },
+    ]),
+  ).toThrow(/at is epoch ms/);
+  expect(s.list(OWNER).map((e) => e.id)).toEqual(["a"]);
+  expect(readFileSync(join(dir, "schedules.json"), "utf8")).toBe(before);
+  // The per-owner cap counts what the batch adds.
+  const many = Array.from({ length: MAX_ENTRIES_PER_OWNER }, (_, i) => ({
+    add: { owner: OWNER, id: `m${i}`, target: "fire", at: "+1h" },
+  }));
+  expect(() => s.batch(many)).toThrow(/the most allowed/);
+  expect(s.list(OWNER)).toHaveLength(1);
+});
+
+test("an entry read from disk with every below the floor is dropped (it would fire in a loop)", () => {
+  const dir = tempDir();
+  const entry = { id: "x", owner: OWNER, target: "fire", next: 0, created: 0 };
+  writeFileSync(
+    join(dir, "schedules.json"),
+    JSON.stringify({
+      version: 1,
+      entries: [
+        { ...entry, every: 0 },
+        { ...entry, id: "y", every: 60 },
+      ],
+    }),
+  );
+  const { s, log } = scheduler({ dir, start: false });
+  expect(s.list().map((e) => e.id)).toEqual(["y"]);
+  expect(log.some((l) => l.includes("dropped an unreadable entry"))).toBe(true);
+});

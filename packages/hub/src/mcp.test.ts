@@ -1,9 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { SCHEMA_VERSION } from "@openshrimp/schema";
+import {
+  catalog,
+  ELEMENT_TYPES,
+  SCHEMA_VERSION,
+  widgetBrief,
+  widgetGuide,
+} from "@openshrimp/schema";
 import { Agents } from "./agents.ts";
 import { Hub, mayChange, type Actor } from "./hub.ts";
-import { callTool, COMPOSE_TOOLS, toolList } from "./mcp.ts";
+import { callTool, COMPOSE_TOOLS, GUIDE_POINTER, toolList } from "./mcp.ts";
 import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
 
 // Grants, owners and the `list` tool at the level of a tool call (no HTTP; e2e.test.ts has that).
@@ -187,5 +193,70 @@ describe("list", () => {
       });
     const text = textOf(await call(hub, "list", {}, alice));
     expect(text.length).toBeLessThan(3000);
+  });
+});
+
+describe("show's brief and the guide", () => {
+  type Schema = { properties: Record<string, Record<string, unknown>> };
+  const tool = (name: string, tools = toolList(true)) => {
+    const t = tools.find((x) => x.name === name)!;
+    return { ...t, inputSchema: t.inputSchema as unknown as Schema };
+  };
+  const tooLong = () => {
+    const w = notice("x");
+    w.elements.value.props.text = "a".repeat(41);
+    return w;
+  };
+
+  test("show takes a loose widget; its description is the brief, naming every element", () => {
+    const show = tool("show");
+    expect(show.inputSchema.properties.widget as unknown).toEqual({
+      type: "object",
+      description: "The widget, as above.",
+    });
+    expect(show.description).toContain(widgetBrief());
+    for (const t of ELEMENT_TYPES) expect(show.description).toContain(`${t}{`);
+    expect(JSON.stringify(show).length).toBeLessThan(1800);
+  });
+
+  test("the full schema up front, on request", () => {
+    const show = tool("show", toolList(true, null, { fullSchema: true }));
+    expect(show.description).toContain(catalog.prompt());
+    expect(JSON.stringify(show.inputSchema.properties.widget)).toContain('"anyOf"');
+    // The rest of the list is the same.
+    expect(toolList(true, null, { fullSchema: true }).map((t) => t.name)).toEqual([
+      ...COMPOSE_TOOLS,
+    ]);
+  });
+
+  test("guide: the widget manual; the app topic only on a hub with apps", async () => {
+    const { hub } = setup();
+    expect(tool("guide").inputSchema.properties.topic?.enum).toEqual(["widget"]);
+    expect(textOf(await call(hub, "guide", { topic: "widget" }, alice))).toBe(widgetGuide());
+    const app = await call(hub, "guide", { topic: "app" }, alice);
+    expect(app.isError).toBe(true);
+    expect(textOf(app)).toContain("runs no apps");
+    // app_guide, the old name, is answered the same way.
+    expect(textOf(await call(hub, "app_guide", {}, alice))).toContain("runs no apps");
+    expect((await call(hub, "guide", { topic: "apps" }, alice)).isError).toBe(true);
+  });
+
+  test("widget errors point at the guide until the caller has read it", async () => {
+    const { hub } = setup();
+    const first = await call(hub, "show", { widget: tooLong() }, alice);
+    expect(first.isError).toBe(true);
+    expect(textOf(first)).toContain("the limit is 40");
+    expect(textOf(first)).toEndWith(GUIDE_POINTER);
+    await call(hub, "guide", { topic: "widget" }, alice);
+    const again = await call(hub, "show", { widget: tooLong() }, alice);
+    expect(textOf(again)).toContain("the limit is 40");
+    expect(textOf(again)).not.toContain(GUIDE_POINTER);
+    // Someone else has not read it.
+    expect(textOf(await call(hub, "show", { widget: tooLong() }, bob))).toEndWith(GUIDE_POINTER);
+    // update's errors too.
+    const id = idOf(await call(hub, "show", { widget: notice("ok") }, bob));
+    const u = await call(hub, "update", { id, widget: tooLong() }, bob);
+    expect(textOf(u)).toStartWith("The widget was not changed.");
+    expect(textOf(u)).toEndWith(GUIDE_POINTER);
   });
 });

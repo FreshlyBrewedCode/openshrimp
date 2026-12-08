@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appCommand } from "../cli-apps.ts";
 import { serve } from "../server.ts";
 import { TokenStore } from "../tokens.ts";
-import { queuedRequests, readApps, REQUESTS_DIR } from "./admin.ts";
+import { queuedRequests, readApps, REQUESTS_DIR, waitForResult, writeRequest } from "./admin.ts";
 import { countdownApp } from "./test-apps.ts";
 
 // The CLI's side of the apps: reading the data dir, and requests a running hub applies (or the
@@ -130,5 +130,18 @@ describe("openshrimp app", () => {
     );
     expect(p.exitCode).toBe(0);
     expect(p.stdout.toString()).toContain(`No apps kept in ${d.data}`);
+  });
+
+  test("a request file the hub cannot handle is set aside and does not block the later ones", async () => {
+    const d = dirs();
+    const hub = await startHub(d);
+    await hub.halt();
+    // Sorted first, and rm without recursive fails on a directory: it held up every request.
+    mkdirSync(join(d.data, REQUESTS_DIR, "0000000000001-abcdef01.json"), { recursive: true });
+    const name = writeRequest(d.data, { op: "pause", id: "reminders" });
+    const again = await startHub(d);
+    expect(await waitForResult(d.data, name)).toEqual({ ok: true, message: 'Paused "reminders".' });
+    expect(again.apps!.get("reminders")?.paused).toBe(true);
+    expect(existsSync(join(d.data, REQUESTS_DIR, "0000000000001-abcdef01.json.bad"))).toBe(true);
   });
 });

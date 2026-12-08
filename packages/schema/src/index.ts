@@ -42,6 +42,7 @@ export {
   type ElementDef,
   type ElementType,
 } from "./catalog.ts";
+export { guideExamples, widgetBrief, widgetGuide } from "./prompt.ts";
 export { Glyph, GlyphPart, glyphs, GlyphsSchema, type Glyphs } from "./glyphs.ts";
 export { jsonSchemas } from "./json-schema.ts";
 export { resolveWidget, type ResolvedWidget } from "./resolve.ts";

@@ -180,6 +180,22 @@ describe("checkManifest", () => {
     });
   });
 
+  test("names Object.prototype has are not templates, state paths or params", () => {
+    // These found Object's own properties: the first threw instead of answering.
+    expect(
+      errors(app({ on: { "constructor.choose": "answer", "toString.dismiss": "bump" } })),
+    ).toEqual([
+      '/on/constructor.choose: on "constructor.choose": there is no template "constructor" (the app has "count", "ask").',
+      '/on/toString.dismiss: on "toString.dismiss": there is no template "toString" (the app has "count", "ask").',
+    ]);
+    expect(errors(app({ loads: [{ run: "bump", every: "5m", into: "/toString/x" }] }))).toEqual([
+      "/loads/0/into: loads[0].into is /toString/x, but the store's initial state has no /toString; add it to state.",
+    ]);
+    expect(checkParams({ to: { type: "integer" } }, { to: 1, constructor: 2 })).toEqual([
+      'unknown param "constructor"; the params are "to".',
+    ]);
+  });
+
   test("arrangement is kept, with a warning that it does nothing yet", () => {
     expect(warnings(app({ arrangement: "list" }))).toEqual([
       "/arrangement: arrangement is kept but not applied yet: the app's widgets join the screen one by one.",

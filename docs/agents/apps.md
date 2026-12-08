@@ -119,25 +119,27 @@ them into an MCP tool's `inputSchema`.
 
 **A run is all or nothing.** The function works on a copy of the store; `screen` and `schedule`
 calls are checked when made (an error points at that line) but only recorded. When it returns,
-the store is written once and the recorded calls are applied in order. When it throws (or a limit
-hits), nothing happened. Runs of one app take turns, so each sees the store as the last one left
+its schedule changes are saved (one write), then the store (one write), then its widgets are shown
+and dismissed in order. When it throws, a limit hits, or its schedules cannot be saved (the
+schedule store is full), nothing happened. A crash between the two writes leaves a schedule whose
+item is gone (the function finds nothing), never an item without its schedule. Runs of one app take turns, so each sees the store as the last one left
 it.
 
 ### Tools
 
-| Tool                                                     | Does                                                                                                                                                        |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tools.store.get(path?)`                                 | the value at a JSON Pointer (`"/items/0/text"`; `""` or none: the whole store), or `undefined`                                                              |
-| `tools.store.set(path, value)`                           | set it; objects on the way are created; `"/items/-"` appends to an array. Over 64 KiB is refused                                                            |
-| `tools.store.patch(path, value)`                         | JSON merge patch at the path: objects merge, `null` deletes a key                                                                                           |
-| `tools.screen.show(template, { key?, state? })`          | create or replace the widget for this template and key (default key `"main"`); returns `{ id }`                                                             |
-| `tools.screen.dismiss(key, template?)`                   | take the app's widgets with this key (of one template, or all) off the screen                                                                               |
-| `tools.schedule.at(when, fn, params?, { id?, repeat? })` | run `fn` at `when`: epoch ms, ISO 8601, `"+30m"`, `"19:00"`; with `repeat: "daily" \| "weekdays"` every day. Returns the id                                 |
-| `tools.schedule.once(when, fn, params?, { id? })`        | the same, never repeating (reads well for a snooze)                                                                                                         |
-| `tools.schedule.every(interval, fn, params?, { id? })`   | every `"5m"`, `"2h"` or N seconds (at least 10 s)                                                                                                           |
-| `tools.schedule.cancel(id)`                              | remove one; true when it existed                                                                                                                            |
-| `tools.schedule.get(id)` / `tools.schedule.list()`       | one of the app's schedules / all of them, soonest first: `{ id, fn, next, at?, repeat?, every?, params? }` (`next` in epoch ms; this run's own calls count) |
-| `tools.call(fn, params?)`                                | run another function of the app in the same run (same store copy, same all-or-nothing); returns its result. At most 3 deep, 20 per run                      |
+| Tool                                                     | Does                                                                                                                                                                                                                |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tools.store.get(path?)`                                 | the value at a JSON Pointer (`"/items/0/text"`; `""` or none: the whole store), or `undefined`                                                                                                                      |
+| `tools.store.set(path, value)`                           | set it; objects on the way are created; `"/items/-"` appends to an array. Over 64 KiB is refused                                                                                                                    |
+| `tools.store.patch(path, value)`                         | JSON merge patch at the path: objects merge, `null` deletes a key                                                                                                                                                   |
+| `tools.screen.show(template, { key?, state? })`          | create or replace the widget for this template and key (default key `"main"`); returns `{ id }`                                                                                                                     |
+| `tools.screen.dismiss(key, template?)`                   | take the app's widgets with this key (of one template, or all) off the screen                                                                                                                                       |
+| `tools.schedule.at(when, fn, params?, { id?, repeat? })` | run `fn` at `when`: epoch ms, ISO 8601, `"+30m"`, `"19:00"`; with `repeat: "daily" \| "weekdays"` every day. Returns the id                                                                                         |
+| `tools.schedule.once(when, fn, params?, { id? })`        | the same, never repeating (reads well for a snooze)                                                                                                                                                                 |
+| `tools.schedule.every(interval, fn, params?, { id? })`   | every `"5m"`, `"2h"` or N seconds (at least 10 s)                                                                                                                                                                   |
+| `tools.schedule.cancel(id)`                              | remove one; true when it existed                                                                                                                                                                                    |
+| `tools.schedule.get(id)` / `tools.schedule.list()`       | one of the app's schedules / all of them, soonest first: `{ id, fn, next, at?, repeat?, every?, params? }` (`next` in epoch ms; this run's own calls count)                                                         |
+| `tools.call(fn, params?)`                                | run another function of the app in the same run (same store copy, same all-or-nothing); returns its result. At most 3 deep, 20 per run, one at a time, 50 ms CPU for all of them; await it before writing the store |
 
 The schedule forms and rules (time zone, DST, firing after a restart) are the hub's scheduler's:
 [hub.md, Schedules](hub.md#schedules). Give a schedule an `id` (an item's id) to cancel or
@@ -176,7 +178,7 @@ Per run (`sandbox.ts`, `DEFAULT_LIMITS`), each enforced and tested:
 | stuck           | —       | awaited something that can never finish                                   |
 
 Elsewhere: the store 64 KiB, a manifest version 256 KiB, 8 widgets, 500 schedules per app, 4 KiB
-of params per schedule, `tools.call` 3 deep and 20 per run, 40 functions and actions, 16,000
+of params per schedule, `tools.call` 3 deep and 20 per run (one at a time, sharing one 50 ms CPU budget), 40 functions and actions, 16,000
 characters of code per function, 12 templates, 20 triggers, 10 loads.
 
 A tool call the function did not `await` still finishes before the run ends; if it fails, the run
@@ -251,22 +253,25 @@ Claude tokenizer, so they are relative, not exact for today's models):
 
 | Tool                        | Arguments                               | Does                                                                                                                                                    | Tokens |
 | --------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -----: |
-| `app_list`                  |                                         | the kept apps: what each does, its actions with params (`(text: string ≤40, at: string, …) …`), paused, the last error                                  |     66 |
-| `app_call`                  | `app`, `action`, `params?`              | call any action of a running app; its answer, or an error to fix                                                                                        |    160 |
-| `app_guide`                 |                                         | the manifest, the tools, an example ([guide.ts](../../packages/hub/src/apps/guide.ts)): ~1,600 tokens, only when called                                 |     53 |
-| `app_define`                | `manifest`                              | validate and test-run; nothing kept. Errors as `<path>: <what to change>`, with code lines                                                              |     99 |
-| `app_test`                  | `app`, `function`, `params?`, `show?`   | run one function of the caller's draft (or a kept app) on a scratch copy: result, logs, effects, store; `show` previews its widgets as the caller's own |    155 |
-| `app_keep`                  | `id` (the caller's draft) or `manifest` | keep it (a new version); the answer says what it may do and how to call its actions                                                                     |    120 |
-| `app_edit`                  | `id`, `patch`                           | a JSON merge patch on the latest manifest, kept as a new version                                                                                        |    118 |
-| `app_pause`                 | `id`, `resume?`                         | pause or resume                                                                                                                                         |     74 |
-| `app_remove`                | `id`                                    | remove it with its data                                                                                                                                 |     64 |
-| `reminders_add`             | `text` (≤ 40), `at`, `repeat?`          | Reminders' `add` ([below](#reminders))                                                                                                                  |    197 |
-| `reminders_remove`, `_list` | `id` / none                             | Reminders' `remove` and `list`                                                                                                                          | 66, 59 |
+| `app_list`                  |                                         | the kept apps: what each does, its actions with params (`(text: string ≤40, at: string, …) …`), paused, the last error                                  |     64 |
+| `app_call`                  | `app`, `action`, `params?`              | call any action of a running app; its answer, or an error to fix                                                                                        |    145 |
+| `app_define`                | `manifest`                              | validate and test-run; nothing kept. Errors as `<path>: <what to change>`, with code lines                                                              |     85 |
+| `app_test`                  | `app`, `function`, `params?`, `show?`   | run one function of the caller's draft (or a kept app) on a scratch copy: result, logs, effects, store; `show` previews its widgets as the caller's own |    141 |
+| `app_keep`                  | `id` (the caller's draft) or `manifest` | keep it (a new version); the answer says what it may do and how to call its actions                                                                     |    105 |
+| `app_edit`                  | `id`, `patch`                           | a JSON merge patch on the latest manifest, kept as a new version                                                                                        |    103 |
+| `app_pause`                 | `id`, `resume?`                         | pause or resume                                                                                                                                         |     72 |
+| `app_remove`                | `id`                                    | remove it with its data                                                                                                                                 |     62 |
+| `reminders_add`             | `text` (≤ 40), `at`, `repeat?`          | Reminders' `add` ([below](#reminders))                                                                                                                  |    195 |
+| `reminders_remove`, `_list` | `id` / none                             | Reminders' `remove` and `list`                                                                                                                          | 64, 57 |
 
-All nine app tools come to about 890 tokens, Reminders' three action tools to about 320, the
-instructions to about 200: some 1,400 tokens in every assistant session. For comparison `show`
-is about 7,400 by the same count; `update` repeated the whole widget schema (about 5,500) and
-now only names it (160), so an assistant session is smaller than before this change.
+The manifest format is `guide {"topic": "app"}`'s answer (the screen tool `guide`,
+[hub.md](hub.md#mcp-tools); `app_guide`, its old name, is still answered): the manifest, the
+tools, an example ([guide.ts](../../packages/hub/src/apps/guide.ts)), about 1,600 tokens, only
+when called.
+
+The eight app tools come to about 780 tokens, Reminders' three action tools to about 320, the
+instructions to about 200: some 1,300 tokens in every assistant session. The whole session,
+`show` and the other screen tools included, is about 2,500 ([hub.md](hub.md#what-a-session-carries)).
 
 **Why this shape** (measured with Reminders plus two more apps, seven actions):
 
@@ -283,7 +288,8 @@ now only names it (160), so an assistant session is smaller than before this cha
   An action called by its tool name is served even past the budget or when its app is paused (the
   answer then says it is paused), since a client may hold an older list.
 - **The building tools stay few and short**, and the manifest format is not in any description:
-  it is `app_guide`'s answer, which costs nothing in sessions that never build an app.
+  it is `guide`'s answer for the topic `app`, which costs nothing in sessions that never build an
+  app.
 
 Tool names are `<app id with - as _>_<action>`; a name that would shadow another tool or is
 longer than 64 characters gets no tool of its own (`app_call` still reaches it). A paused app, or
@@ -391,7 +397,7 @@ with any WebSocket client: send a `hello` (see [hub.md](hub.md#other-endpoints))
 `mcp list` then shows `reminders.done.r1` (white, a check) and `mcp reminders_list` no longer
 has r1. Stop the hub (Ctrl+C), start it again: the check is still there.
 
-Then build an app: `mcp app_guide`, `mcp app_define '{"manifest":{…}}'` (try a mistake: the
+Then build an app: `mcp guide '{"topic":"app"}'`, `mcp app_define '{"manifest":{…}}'` (try a mistake: the
 error names the path and line), `mcp app_keep '{"id":"…"}'`, `mcp app_call '{"app":"…","action":"…"}'`,
 and `nix develop -c bun run hub app list --data-dir $D/data`. With Claude Code as the assistant
 (`connect claude-code --role assistant`) the same happens by asking: "remind me at 7 to take out

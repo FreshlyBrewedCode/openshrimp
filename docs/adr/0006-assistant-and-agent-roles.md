@@ -61,3 +61,10 @@ status from the HTTP API and from real Claude Code sessions, widgets from the fo
   5 (information hierarchy), as is how much of the agent widget a note may change.
 - The agents API stays the intake for watched agents and becomes the first intake of the agents
   plugin once plugins exist ([ADR 0008](0008-integrations-plugins-and-secrets.md)).
+
+> **Amended 2026-12-07 (#54):** the compose grant's fixed cost per session is kept small. `show`
+> takes the widget as a plain object with a brief generated from the catalog (elements, props,
+> text limits, the main rules), and a `guide` tool returns the whole catalog (and the app
+> manual) only when called. An assistant session went from about 9,550 to 2,500 tokens; a test
+> holds the tool list to a byte budget. `--mcp-full-schema` puts the whole schema back for
+> clients that want it. Details: [agents/hub.md](../agents/hub.md#what-a-session-carries).

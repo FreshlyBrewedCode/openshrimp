@@ -1,4 +1,4 @@
-import type { PromptContext } from "@json-render/core";
+import type { PromptContext, PromptOptions } from "@json-render/core";
 import { z } from "zod";
 import {
   DROPS_BELOW,
@@ -93,7 +93,11 @@ function formatSchema(s: Json): string {
 const formatProps = (schema: z.ZodType) => formatSchema(z.toJSONSchema(schema) as Json);
 
 export function devicePrompt(ctx: PromptContext): string {
-  const { options } = ctx;
+  return deviceRules(ctx.options);
+}
+
+/** The design prompt itself: what `catalog.prompt(options)` returns. */
+export function deviceRules(options: PromptOptions = {}): string {
   const lines: string[] = [];
   lines.push(
     options.system ??
@@ -145,5 +149,150 @@ export function devicePrompt(ctx: PromptContext): string {
   lines.push(
     "If the user needs to read or type more than this allows, say so and offer the phone instead of squeezing it onto the screen.",
   );
+  return lines.join("\n");
+}
+
+// ---------- the brief and the guide (the hub's `show` tool and `guide` answer) ----------
+
+/**
+ * A prop's shape without limits, for the brief: `rows: [{ text, state }]`, enums spelled out
+ * when short. Limits are left to the guide and to `validateWidget`'s errors.
+ */
+function shapeOf(s: Json): string {
+  if (Array.isArray(s.anyOf)) return [...new Set((s.anyOf as Json[]).map(shapeOf))].join("|");
+  if (Array.isArray(s.enum)) return (s.enum as unknown[]).join("|");
+  if ("const" in s) return String(s.const);
+  switch (s.type) {
+    case "string":
+      // Text limits are what a model most often gets wrong: `≤24`.
+      return s.maxLength !== undefined && !s.pattern ? `≤${s.maxLength}` : "string";
+    case "number":
+    case "integer":
+      return s.minimum !== undefined && s.maximum !== undefined
+        ? `${s.minimum}-${s.maximum}`
+        : "number";
+    case "array": {
+      const item = Array.isArray(s.prefixItems) ? (s.prefixItems as Json[])[0] : (s.items as Json);
+      return `[${shapeOf(item ?? {})}${Array.isArray(s.prefixItems) ? ", 2 of them" : ""}]`;
+    }
+    case "object": {
+      const props = (s.properties ?? {}) as Record<string, Json>;
+      const required = new Set((s.required ?? []) as string[]);
+      return `{${Object.entries(props)
+        .map(([k, v]) => field(k, required.has(k), shapeOf(v)))
+        .join(", ")}}`;
+    }
+    default:
+      return String(s.type ?? "?");
+  }
+}
+
+/** One prop: `text≤24`, `value: 0-1`; plain strings and booleans need no shape. */
+const field = (name: string, required: boolean, shape: string) =>
+  `${name}${required ? "" : "?"}${["string", "boolean"].includes(shape) ? "" : shape.startsWith("≤") ? shape : `: ${shape}`}`;
+
+/** `Label{text≤24, short?≤12}`, `Bar{value: 0-1}`, `List{rows: [{text, state}]}`: names and shapes. */
+function briefElement(name: string, schema: z.ZodType): string {
+  const s = z.toJSONSchema(schema) as Json;
+  const props = (s.properties ?? {}) as Record<string, Json>;
+  const required = new Set((s.required ?? []) as string[]);
+  const fields = Object.entries(props).map(([k, v]) => field(k, required.has(k), shapeOf(v)));
+  return `${name}{${fields.join(", ")}}`;
+}
+
+/** The smallest useful widget, for the brief. */
+const briefExample = () => ({
+  schemaVersion: SCHEMA_VERSION,
+  root: "w",
+  elements: {
+    w: { type: "Widget", props: { status: "calm" }, children: ["v", "l"] },
+    v: { type: "Value", props: { text: "21" } },
+    l: { type: "Label", props: { text: "Office" } },
+  },
+});
+
+/**
+ * What the `show` tool's description says about widgets: the format by example, the rules that
+ * matter most, and every element with its props (no limits). Generated from the catalog, so it
+ * follows the catalog; the rest is `widgetGuide()`, which a model reads when it needs it.
+ */
+export function widgetBrief(): string {
+  return [
+    `A widget: ${JSON.stringify(briefExample())}`,
+    "- Flat: only the root Widget has children (every other key, most important first; small panes keep the first). At most 8 elements, one of each type.",
+    "- Every widget has a Label or a Value; few words. No colour, size or layout props: status (calm, working, notice, needs-you: orange, waits for the user) sets the surface.",
+    '- Time values the device ticks: {"$countdown": "<ISO time>"} or {"$elapsed": …} in Value.text or Detail.text; {"$progress": "<start>", "to": "<end>"} in Bar.value.',
+    `Elements: ${ELEMENT_TYPES.map((t) => briefElement(t, ELEMENTS[t].props)).join(", ")}.`,
+  ].join("\n");
+}
+
+/**
+ * More examples for the guide, each a valid widget (a test checks them). A function: this module
+ * loads before the catalog's constants exist.
+ */
+export const guideExamples = (): { title: string; widget: Json }[] => [
+  {
+    title: "a tea timer (the device counts down itself)",
+    widget: {
+      schemaVersion: SCHEMA_VERSION,
+      root: "widget",
+      elements: {
+        widget: { type: "Widget", props: { status: "calm" }, children: ["left", "name", "bar"] },
+        left: { type: "Value", props: { text: { $countdown: "2026-12-04T09:05:00Z" } } },
+        name: { type: "Label", props: { text: "Tea" } },
+        bar: {
+          type: "Bar",
+          props: {
+            value: { $progress: "2026-12-04T09:00:00Z", to: "2026-12-04T09:05:00Z" },
+          },
+        },
+      },
+    },
+  },
+  {
+    title: "news: a background task finished",
+    widget: {
+      schemaVersion: SCHEMA_VERSION,
+      root: "widget",
+      elements: {
+        widget: {
+          type: "Widget",
+          props: { status: "notice" },
+          children: ["mark", "name", "detail"],
+        },
+        mark: { type: "Result", props: { mark: "check" } },
+        name: { type: "Label", props: { text: "Backup" } },
+        detail: { type: "Detail", props: { text: ["412 files", "2.1 GB"] } },
+      },
+    },
+  },
+  {
+    title: "a live number with a unit and its history (update state to change it)",
+    widget: {
+      schemaVersion: SCHEMA_VERSION,
+      root: "widget",
+      elements: {
+        widget: {
+          type: "Widget",
+          props: { status: "calm" },
+          children: ["cpu", "unit", "name", "trend"],
+        },
+        cpu: { type: "Value", props: { text: { $state: "/cpu" } } },
+        unit: { type: "Unit", props: { text: "%" } },
+        name: { type: "Label", props: { text: "CPU" } },
+        trend: { type: "Trend", props: { values: [12, 30, 22, 41, 38] } },
+      },
+      state: { cpu: 38 },
+    },
+  },
+];
+
+/**
+ * The widget manual the hub's `guide` tool returns: the design prompt (format, rules, time
+ * values, every element with its limits) and more examples. Costs nothing until a model asks.
+ */
+export function widgetGuide(): string {
+  const lines = [deviceRules(), "", "MORE EXAMPLES"];
+  for (const e of guideExamples()) lines.push(`${e.title}:`, JSON.stringify(e.widget));
   return lines.join("\n");
 }

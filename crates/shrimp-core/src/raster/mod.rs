@@ -162,6 +162,28 @@ fn blend(dst: u16, src: u32, a: u32) -> u16 {
     ((o | (o >> 16)) as u16).to_be()
 }
 
+/// Blends `src` over every pixel of a run by `a`, working the blend out once per run of equal
+/// pixels (a translucent fill over a pane's flat colour is one blend a row). Returns the blends
+/// computed.
+#[inline]
+fn blend_run(run: &mut [u16], src: u32, a: u32) -> u32 {
+    let mut computed = 0;
+    let mut last: Option<(u16, u16)> = None;
+    for p in run {
+        let d = *p;
+        *p = match last {
+            Some((i, o)) if i == d => o,
+            _ => {
+                computed += 1;
+                let o = blend(d, src, a);
+                last = Some((d, o));
+                o
+            }
+        };
+    }
+    computed
+}
+
 /// Fills a run with one pixel value: two pixels per 32-bit store, eight stores a step. The C6
 /// does not unroll `[u16]::fill` and takes six times as long for it (31.6 against 4.9 ns a
 /// pixel, measured on the board).
@@ -191,14 +213,35 @@ fn cov8(m: u8) -> u32 {
 /// The same pixels come out whatever the area: a strip of a frame is exactly that part of the
 /// whole frame.
 pub fn draw(list: &DisplayList, area: Area, buf: &mut [u16], opts: &Options) {
-    draw_with::<false>(list, area, buf, opts);
+    draw_with::<false>(list, area, buf, opts, 0);
+}
+
+/// Opacity below which [`draw_moving`] leaves a draw out (about 10 %): a fade that would
+/// still show for one frame at under half of one frame's step (at 20 fps a fade over the
+/// morph's `FADE` of a 480 ms move moves about 20 % a frame).
+pub const FADE_FLOOR: u8 = 26;
+
+/// [`draw`] for a frame in motion that is over its budget: draws fainter than
+/// [`FADE_FLOOR`] are left out (a text fading out vanishes a frame early, one fading in
+/// starts a frame late). **Not pixel-identical**: the cheaper step a firmware can take
+/// before giving up the morph (`docs/agents/core.md`, the C6 estimate). Never at rest.
+pub fn draw_moving(list: &DisplayList, area: Area, buf: &mut [u16], opts: &Options) {
+    draw_with::<false>(list, area, buf, opts, FADE_FLOOR);
 }
 
 /// [`draw`], counting the work it does by kind ([`Work`]): the input of the C6 cost model
 /// (`shrimp-render`'s `bench`). The same pixels as `draw`; the counting is compiled out of
 /// `draw` itself (a const parameter), so the device pays nothing for it.
-pub fn draw_counted(list: &DisplayList, area: Area, buf: &mut [u16], opts: &Options) -> Work {
-    draw_with::<true>(list, area, buf, opts)
+/// With `moving`, as [`draw_moving`].
+pub fn draw_counted(
+    list: &DisplayList,
+    area: Area,
+    buf: &mut [u16],
+    opts: &Options,
+    moving: bool,
+) -> Work {
+    let floor = if moving { FADE_FLOOR } else { 0 };
+    draw_with::<true>(list, area, buf, opts, floor)
 }
 
 fn draw_with<const COUNT: bool>(
@@ -206,6 +249,7 @@ fn draw_with<const COUNT: bool>(
     area: Area,
     buf: &mut [u16],
     opts: &Options,
+    floor: u8,
 ) -> Work {
     let n = area.pixels();
     assert!(buf.len() >= n, "draw: buffer smaller than the area");
@@ -218,12 +262,14 @@ fn draw_with<const COUNT: bool>(
         depth: 0,
         hidden: 0,
         opts: *opts,
+        floor,
         cache: Default::default(),
         work: Cell::new(Work {
             cleared: n as u32,
             ..Work::default()
         }),
         insets: Default::default(),
+        last: (0, u32::MAX, 0, 0),
     };
     for cmd in &list.cmds {
         cv.cmd(cmd);
@@ -247,6 +293,9 @@ pub struct Work {
     /// Pixels blended (coverage or opacity below full): runs of a translucent fill and every
     /// partly covered pixel of an edge, a blit or a stroke.
     pub blends: u32,
+    /// Pixels blended like the pixel before (same pixel, colour and strength): the result
+    /// reused, one compare instead of the blend.
+    pub reused: u32,
     /// Coverage evaluations of a rounded rectangle's edge (a shape's or a clip's).
     pub edges: u32,
     /// Integer square roots (corner rows outside the screen's table, corner pixels).
@@ -277,6 +326,7 @@ impl Work {
         self.solid += o.solid;
         self.stores += o.stores;
         self.blends += o.blends;
+        self.reused += o.reused;
         self.edges += o.edges;
         self.sqrts += o.sqrts;
         self.curves += o.curves;
@@ -299,6 +349,8 @@ struct Canvas<'a, const COUNT: bool> {
     /// nothing is drawn.
     hidden: usize,
     opts: Options,
+    /// Draws fainter than this are left out ([`draw_moving`]; 0 for [`draw`]).
+    floor: u8,
     /// Per `skip_top`: rows `[a, b)` where the open clips are all straight, and their span
     /// there (the same for every such row). Cleared when a clip opens or closes.
     cache: [Cell<Option<(i32, i32, Span)>>; 2],
@@ -306,6 +358,8 @@ struct Canvas<'a, const COUNT: bool> {
     work: Cell<Work>,
     /// Corner insets of the rows before.
     insets: shape::Insets,
+    /// The last blend `put` computed: (pixel, colour, 5-bit strength) → result.
+    last: (u16, u32, u32, u16),
 }
 
 impl<const COUNT: bool> Canvas<'_, COUNT> {
@@ -355,6 +409,12 @@ impl<const COUNT: bool> Canvas<'_, COUNT> {
                 }
             }
             _ if self.hidden > 0 => {}
+            Cmd::Fill { alpha, .. }
+            | Cmd::Stroke { alpha, .. }
+            | Cmd::Arc { alpha, .. }
+            | Cmd::Glyph { alpha, .. }
+                if *alpha < self.floor => {}
+            Cmd::Text(t) if t.alpha < self.floor => {}
             Cmd::Fill {
                 rect,
                 radii,
@@ -485,8 +545,19 @@ impl<const COUNT: bool> Canvas<'_, COUNT> {
             self.count(|w| w.stores += 1);
             self.px[i] = (src as u16).to_be();
         } else if a >= 8 {
-            self.count(|w| w.blends += 1);
-            self.px[i] = blend(self.px[i], src, a);
+            // The same pixel under the same colour at the same strength as last time (inside a
+            // glyph at partial opacity, along a straight edge): the same result.
+            let d = self.px[i];
+            let key = (d, src, a >> 3);
+            if (self.last.0, self.last.1, self.last.2) == key {
+                self.count(|w| w.reused += 1);
+                self.px[i] = self.last.3;
+            } else {
+                self.count(|w| w.blends += 1);
+                let o = blend(d, src, a);
+                self.last = (d, src, a >> 3, o);
+                self.px[i] = o;
+            }
         }
     }
 
@@ -526,25 +597,25 @@ impl<const COUNT: bool> Canvas<'_, COUNT> {
                     let n = (s.s1 - s.s0) as usize;
                     let mut at = (self.row_base(ba) + s.s0 as isize) as usize;
                     let v = (src as u16).to_be();
-                    self.count(|w| {
-                        let px = n as u32 * (bb - ba) as u32;
-                        if alpha >= 256 {
-                            w.solid += px;
-                        } else {
-                            w.blends += px;
-                        }
-                    });
+                    let px = n as u32 * (bb - ba) as u32;
+                    let mut computed = 0;
                     for _ in ba..bb {
                         let run = &mut self.px[at..at + n];
                         if alpha >= 256 {
                             fill_px(run, v);
                         } else {
-                            for p in run {
-                                *p = blend(*p, src, alpha);
-                            }
+                            computed += blend_run(run, src, alpha);
                         }
                         at += w;
                     }
+                    self.count(|w| {
+                        if alpha >= 256 {
+                            w.solid += px;
+                        } else {
+                            w.blends += computed;
+                            w.reused += px - computed;
+                        }
+                    });
                 }
             }
             for y in bb..ye {
@@ -595,21 +666,17 @@ impl<const COUNT: bool> Canvas<'_, COUNT> {
                 self.put((base + x as isize) as usize, src, (a * alpha) >> 8);
             }
         }
-        self.count(|w| {
-            let px = (s.s1 - s.s0) as u32;
-            if alpha >= 256 {
-                w.solid += px;
-            } else {
-                w.blends += px;
-            }
-        });
         let run = &mut self.px[(base + s.s0 as isize) as usize..(base + s.s1 as isize) as usize];
+        let px = run.len() as u32;
         if alpha >= 256 {
             fill_px(run, (src as u16).to_be());
+            self.count(|w| w.solid += px);
         } else {
-            for p in run {
-                *p = blend(*p, src, alpha);
-            }
+            let computed = blend_run(run, src, alpha);
+            self.count(|w| {
+                w.blends += computed;
+                w.reused += px - computed;
+            });
         }
     }
 

@@ -26,13 +26,12 @@ const COLUMN_SCAN_NS: f64 = 34_722.0;
 
 /// Cost per unit of work on the C6 (160 MHz RV32IMAC, no FPU, release build), ns.
 ///
-/// Where they come from: the board's `bench` of #35 (a working agent at full screen, catalog
-/// version 1: clearing 1.2 ms, fills 10, text 12, the shrimp glyph scaled 10 bilinear and 7
-/// nearest, each with the clear), its synthetic fills (an opaque full-screen fill 2.7 ms
-/// without a clip, a 50 % one 46 ms; the corner table took 7 ms of square roots out of a
-/// fill under the screen's corners) and spike #22's ratios (scaled text 1.1 to 1.3 times crisp
-/// text nearest, 1.7 to 2.1 bilinear). Counted on the same scene with `main`'s core, the work
-/// of each part fixes its weights; `docs/agents/core.md` has the derivation and the error.
+/// Fitted to the board's own numbers in two rounds (`docs/agents/core.md` has the derivation
+/// and the error): #35's `bench` of catalog 1 (clear 1.2 ms, an opaque full-screen fill 2.7,
+/// the corner table's saving of 7 ms for 2,968 square roots, the scaled shrimp 10 bilinear
+/// and 7 nearest), then #79's `bench` of this core (the split at rest: render 32.2 = fills
+/// 17.3 + text 12.4 + glyphs 2.9; an agent at full screen 24.4 = 8.6 + 13.8 + 1.9; a 50 % fill
+/// 44.6; fills under the screen's corners 6.3 to 8.5) and #79's frames in motion.
 #[derive(Clone, Copy, Debug)]
 pub struct Weights {
     /// A pixel cleared to black (a memset): 1.2 ms for the screen.
@@ -41,25 +40,30 @@ pub struct Weights {
     pub solid: f64,
     /// A pixel stored at full coverage by a blit or an edge.
     pub store: f64,
-    /// A blended pixel: 46 ms for a 50 % fill of the screen.
+    /// A blended pixel: 44.6 ms for a 50 % fill of the screen.
     pub blend: f64,
+    /// A pixel blended like the one before it (the result reused): a compare and a store.
+    /// **An estimate**, not yet measured: the 50 % fill of `bench` on the board will tell.
+    pub reused: f64,
     /// One coverage evaluation of a rounded edge (its square root counted apart).
     pub edge: f64,
     /// An integer square root: 7 ms for the 2,968 the corner table saved.
     pub sqrt: f64,
     /// A rounded rectangle's span on a row through its corners; and
     pub curve: f64,
-    /// a row a fill or a stroke walks outside its solid block: both from the fills' 10 ms.
+    /// a row a fill or a stroke walks outside its solid block: both fitted (least squares) to
+    /// the four synthetic fills and the two scenes' fills of #79's `bench` (within 20 %).
     pub row: f64,
-    /// A texel read by the crisp blit (empty ones included): from the text's 12 ms. A pixel
-    /// of the nearest-neighbour blit (one texel read, the same loop) is counted the same.
+    /// A texel read by the crisp blit (empty ones included); a pixel of the nearest-neighbour
+    /// blit (one texel read, the same loop) is counted the same. With `char`: from the two
+    /// scenes' text of #79's `bench`.
     pub texel: f64,
     /// A character of a text run looked at in a strip (its kerning and mask found by binary
-    /// search in flash, its pen in 64-bit arithmetic): set so that scaled text costs what #22
-    /// measured against crisp text (with `texel` it shares the text's 12 ms).
+    /// search in flash).
     pub char: f64,
     /// A column of the scaled blit's vertical pass, and a pixel of its horizontal pass,
-    /// nearest neighbour: from the glyph's 7 ms;
+    /// nearest neighbour (before #79: the firmware no longer takes this path): from #35's
+    /// glyph, 7 ms;
     pub scaled_nearest: f64,
     /// the same bilinear (two texels a column, two taps a pixel): from its 10 ms.
     pub scaled_bilinear: f64,
@@ -69,6 +73,10 @@ pub struct Weights {
     pub wire: f64,
     /// Composing a frame's display list (#35: 1.6 to 2.5 ms a frame in a move).
     pub compose: f64,
+    /// What a frame in a move takes beyond compose and render: the last strip on the wire,
+    /// waiting for it, the lists compared strip by strip, the morph's frame. #35's snapping
+    /// frames had 7 ms; #79's morph frames (full-screen move, split, the ask leaving) 11 to 14.
+    pub frame: f64,
 }
 
 impl Weights {
@@ -77,18 +85,20 @@ impl Weights {
         cleared: 5.2,
         solid: 6.5,
         store: 20.0,
-        blend: 200.0,
+        blend: 185.0,
+        reused: 30.0,
         edge: 300.0,
         sqrt: 2_400.0,
-        curve: 1_370.0,
-        row: 1_370.0,
-        texel: 320.0,
-        char: 12_000.0,
+        curve: 650.0,
+        row: 4_700.0,
+        texel: 195.0,
+        char: 11_500.0,
         scaled_nearest: 190.0,
         scaled_bilinear: 290.0,
         cmd: 2_000.0,
         wire: 105.0,
         compose: 2_000_000.0,
+        frame: 12_000_000.0,
     };
 
     /// Render time of some work, ns.
@@ -102,6 +112,7 @@ impl Weights {
             + w.solid as f64 * self.solid
             + w.stores as f64 * self.store
             + w.blends as f64 * self.blend
+            + w.reused as f64 * self.reused
             + w.edges as f64 * self.edge
             + w.sqrts as f64 * self.sqrt
             + w.curves as f64 * self.curve
@@ -215,6 +226,17 @@ pub fn as_drawn(mut list: DisplayList) -> DisplayList {
 
 /// One frame drawn after `old` (None: everything), as the firmware's `Screen::show`.
 pub fn frame(old: Option<&DisplayList>, list: &DisplayList, opts: &Options, w: &Weights) -> Frame {
+    frame_drawn(old, list, opts, false, w)
+}
+
+/// [`frame`], drawn with `raster::draw_moving` when `moving`.
+pub fn frame_drawn(
+    old: Option<&DisplayList>,
+    list: &DisplayList,
+    opts: &Options,
+    moving: bool,
+    w: &Weights,
+) -> Frame {
     let nearest = opts.filter == shrimp_core::raster::Filter::Nearest;
     let mut buf = vec![0u16; (STRIP_W * Area::screen().h) as usize];
     let mut f = Frame::default();
@@ -244,7 +266,7 @@ pub fn frame(old: Option<&DisplayList>, list: &DisplayList, opts: &Options, w: &
             }
         };
         for area in areas {
-            let work = draw_counted(list, area, &mut buf, opts);
+            let work = draw_counted(list, area, &mut buf, opts, moving);
             let r = w.render(&work, nearest);
             f.work.add(&work);
             f.render_ms += r / 1e6;
@@ -257,7 +279,10 @@ pub fn frame(old: Option<&DisplayList>, list: &DisplayList, opts: &Options, w: &
             t = start;
         }
     }
-    f.busy_ms = wire_free.max(t) / 1e6;
+    f.busy_ms = wire_free
+        .max(t)
+        .max(w.compose + f.render_ms * 1e6 + w.frame)
+        / 1e6;
     f
 }
 
@@ -266,52 +291,114 @@ pub fn whole(list: &DisplayList, opts: &Options, w: &Weights) -> Frame {
     frame(None, &as_drawn(list.clone()), opts, w)
 }
 
-/// The frames of a move on the board: 20 fps at speed 2 (the token's duration halved), the
-/// tokens' easing; each frame drawn after the one before (partial redraw), the last one the
-/// rest frame (bilinear, the firmware's rest path). Starts from `a`'s rest frame on screen.
-pub fn move_frames(
-    a: &Step,
-    b: &Step,
-    scope: MorphOptions,
-    opts: &Options,
-    w: &Weights,
-) -> Vec<Frame> {
-    let mut m: Morph = crate::morph(a, b, scope);
-    frames_of(a, b, &mut |t| crate::morph_at(&mut m, a, b, t), opts, w)
+/// One frame of a move as the board would draw it.
+#[derive(Clone, Copy, Debug)]
+pub struct MoveFrame {
+    /// The move's linear progress the frame shows (1: the rest frame).
+    pub t: f32,
+    pub frame: Frame,
+    /// Drawn with `Scope::Crisp` (after the fallback).
+    pub crisp: bool,
 }
 
-/// [`move_frames`] with the frames from `list_at(t)` (t linear, 0…1): a morph, or the
-/// snapping frames of `crate::between`.
+/// How a simulated move draws.
+#[derive(Clone, Copy, Debug)]
+pub struct Run {
+    pub scope: MorphOptions,
+    /// The filter while moving (the firmware: nearest).
+    pub opts: Options,
+    /// Frames in motion through `raster::draw_moving` (the fade floor).
+    pub floor: bool,
+    /// The firmware's fallback (`motion.rs`): two frames in a row over 50 ms, once at 20 fps,
+    /// switch the rest of the move to `Scope::Crisp`.
+    pub fallback: bool,
+}
+
+impl Run {
+    /// What the firmware does today: the morph, nearest while moving, the crisp fallback.
+    pub const BOARD: Run = Run {
+        scope: MorphOptions {
+            scope: shrimp_core::morph::Scope::All,
+        },
+        opts: Options {
+            filter: shrimp_core::raster::Filter::Nearest,
+        },
+        floor: false,
+        fallback: true,
+    };
+}
+
+/// The frames of the move from `a` to `b` as the board draws them: the firmware's schedule
+/// (`pace::Timeline`: 30 fps, 20 fps after two frames in a row over 33 ms, the frame shows its
+/// slot's moment), speed 2 and the tokens' easing, each frame after the one before (partial
+/// redraw), the last one the rest frame (bilinear). Busy times come from the estimate, so
+/// the slots a slow frame skips are skipped here too. The first frame's `Morph::new` (13 to
+/// 20 ms on the board) is not counted.
+pub fn move_frames(a: &Step, b: &Step, run: Run, w: &Weights) -> Vec<MoveFrame> {
+    use shrimp_core::morph::Scope;
+    let mut m: Morph = crate::morph(a, b, run.scope);
+    let start = run.scope.scope;
+    frames_of(
+        a,
+        b,
+        &mut |t, crisp| {
+            m.options.scope = if crisp { Scope::Crisp } else { start };
+            crate::morph_at(&mut m, a, b, t)
+        },
+        run,
+        w,
+    )
+}
+
+/// [`move_frames`] with the frames from `list_at(t, crisp)`: a morph, or the snapping frames
+/// of `crate::between`.
 pub fn frames_of(
     a: &Step,
     b: &Step,
-    list_at: &mut dyn FnMut(f32) -> DisplayList,
-    opts: &Options,
+    list_at: &mut dyn FnMut(f32, bool) -> DisplayList,
+    run: Run,
     w: &Weights,
-) -> Vec<Frame> {
-    let ms = crate::move_ms(a, b) as f64 / 2.0;
-    let n = (ms / 50.0).ceil() as usize;
+) -> Vec<MoveFrame> {
+    use shrimp_core::pace::{Step as Slot, Timeline};
+    let ms = crate::move_ms(a, b) / 2;
     let mut old = as_drawn(a.list());
     let mut out = Vec::new();
-    for i in 1..=n {
-        let t = (i as f64 * 50.0 / ms).min(1.0) as f32;
-        let (list, o) = if t >= 1.0 {
-            (as_drawn(b.list()), Options::default())
-        } else {
-            (as_drawn(list_at(t)), *opts)
+    let Some(mut tl) = Timeline::new(0, ms, 30, 20) else {
+        return out;
+    };
+    let (mut now, mut over, mut crisp) = (0i64, 0, false);
+    loop {
+        now = now.max(tl.next_at());
+        let (t, list, o, moving) = match tl.step(now) {
+            Slot::Rest => (1.0, as_drawn(b.list()), Options::default(), false),
+            Slot::At(t) => (t, as_drawn(list_at(t, crisp)), run.opts, run.floor),
         };
-        out.push(frame(Some(&old), &list, &o, w));
+        let f = frame_drawn(Some(&old), &list, &o, moving, w);
+        out.push(MoveFrame { t, frame: f, crisp });
         old = list;
+        if t >= 1.0 {
+            return out;
+        }
+        let busy = (f.busy_ms * 1000.0) as i64;
+        tl.drawn(busy);
+        over = if tl.slowed && busy > tl.period() {
+            over + 1
+        } else {
+            0
+        };
+        if run.fallback && over >= 2 {
+            crisp = true;
+        }
+        now += busy;
     }
-    out
 }
 
 /// p50 and max of the frames' busy times, ms (the rest frame not counted, as it is drawn on
 /// the rest path and often shorter).
-pub fn busy_p50_max(frames: &[Frame]) -> (f64, f64) {
+pub fn busy_p50_max(frames: &[MoveFrame]) -> (f64, f64) {
     let mut b: Vec<f64> = frames[..frames.len().saturating_sub(1).max(1)]
         .iter()
-        .map(|f| f.busy_ms)
+        .map(|f| f.frame.busy_ms)
         .collect();
     b.sort_by(|x, y| x.partial_cmp(y).unwrap());
     (b[b.len() / 2], *b.last().unwrap())
@@ -421,7 +508,8 @@ fn scene(layout: &str, panes: &[String], peek: Option<String>) -> String {
 
 /// The moves the board measured on #68 (#78's pacing table), with the hub's agents: a
 /// full-screen move from widget to widget, a peek rising, a split settling (the peek becomes a
-/// stack of two, the ask in a half), an accordion of six opening the next pane.
+/// stack of two, the ask in a half), an accordion of six opening the next pane, the ask
+/// leaving (the stack of two back to one pane), a peek rising.
 pub fn board_moves() -> Vec<(&'static str, Step, Step)> {
     let full =
         |id: &str, surface: &str| scene("focus", &[pane(id, "full", 240, surface, false)], None);
@@ -475,6 +563,18 @@ pub fn board_moves() -> Vec<(&'static str, Step, Step)> {
             "accordion of six, the next pane opens",
             board_step(&six(0)),
             board_step(&six(1)),
+        ),
+        (
+            "the ask leaves (two → one)",
+            board_step(&scene(
+                "stack",
+                &[
+                    pane("a", "half", 119, "grey", false),
+                    pane("ask", "half", 119, "orange", false),
+                ],
+                None,
+            )),
+            board_step(&full("a", "grey")),
         ),
         (
             "a peek rises",

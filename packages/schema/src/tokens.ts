@@ -104,6 +104,11 @@ const SurfaceColors = z.strictObject({
   off: z.string(),
   /** What is drawn on the accent: the cross in the cross badge. */
   onAccent: z.string(),
+  /**
+   * The quiet grey of the position dots (#81): a widget that neither asks nor has news. Opaque,
+   * one step quieter than the text on this surface.
+   */
+  quiet: z.string(),
 });
 
 /**

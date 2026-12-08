@@ -628,6 +628,7 @@ fn board_step(scene: &str) -> Step {
         frame: shrimp_core::frame::frame_of(&Scene::parse(scene).unwrap()),
         widgets,
         answers: Default::default(),
+        dots: None,
     }
 }
 

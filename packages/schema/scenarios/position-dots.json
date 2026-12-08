@@ -1,0 +1,232 @@
+{
+  "schemaVersion": 2,
+  "id": "position-dots",
+  "title": "Position dots",
+  "description": "The position dots (#81): five widgets go from a split to thirds, four and an accordion (no dots: everything is on screen), then full screen pages through them: all the dots for 2 s after each move, then only the ask's, in orange.",
+  "profile": "square-240",
+  "start": "2026-12-04T18:00:00Z",
+  "sceneHint": {
+    "layout": "stack",
+    "direction": "vertical"
+  },
+  "widgets": {
+    "api": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent",
+            "since": {
+              "$elapsed": "2026-12-04T17:57:46Z"
+            }
+          },
+          "children": ["headline", "name"]
+        },
+        "headline": {
+          "type": "Headline",
+          "props": {
+            "text": "Fixing the login redirect"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "api"
+          }
+        }
+      }
+    },
+    "pasta": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "calm",
+            "kind": "timer"
+          },
+          "children": ["value", "label", "detail"]
+        },
+        "value": {
+          "type": "Value",
+          "props": {
+            "text": {
+              "$countdown": "2026-12-04T18:12:40Z"
+            }
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Pasta"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "of 20 minutes"
+          }
+        }
+      }
+    },
+    "mail": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "calm",
+            "kind": "mail"
+          },
+          "children": ["headline", "name"]
+        },
+        "headline": {
+          "type": "Headline",
+          "props": {
+            "text": "3 unread"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "Mail"
+          }
+        }
+      }
+    },
+    "fw": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "notice",
+            "kind": "agent",
+            "mark": "check",
+            "since": {
+              "$elapsed": "2026-12-04T17:56:00Z"
+            }
+          },
+          "children": ["headline", "name", "detail"]
+        },
+        "headline": {
+          "type": "Headline",
+          "props": {
+            "text": "Display driver ported"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "shrimp-firmware"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "12 files · tests pass"
+          }
+        }
+      }
+    },
+    "docs": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "needs-you",
+            "kind": "agent",
+            "since": {
+              "$elapsed": "2026-12-04T17:59:20Z"
+            }
+          },
+          "children": ["headline", "name", "choice"]
+        },
+        "headline": {
+          "type": "Headline",
+          "props": {
+            "text": "Delete the dist folder?"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "docs"
+          }
+        },
+        "choice": {
+          "type": "Choice",
+          "props": {
+            "options": [
+              {
+                "label": "Keep",
+                "value": "keep"
+              },
+              {
+                "label": "Delete",
+                "value": "delete"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "timeline": [
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "api",
+      "note": "two widgets: a split, no dots (everything is on screen)"
+    },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "pasta"
+    },
+    {
+      "at": 2500,
+      "type": "add",
+      "widget": "mail",
+      "note": "thirds: no dots"
+    },
+    {
+      "at": 5000,
+      "type": "add",
+      "widget": "fw",
+      "note": "done: four equal panes, no dots"
+    },
+    {
+      "at": 7500,
+      "type": "add",
+      "widget": "docs",
+      "note": "docs asks: an accordion of five with the ask open, no dots"
+    },
+    {
+      "at": 10000,
+      "type": "button",
+      "button": "middle",
+      "note": "middle: the ask full screen; all five dots, the long mark third; at rest none (you are on the ask)"
+    },
+    {
+      "at": 13000,
+      "type": "button",
+      "button": "top",
+      "note": "left: shrimp-firmware (white); all dots for 2 s, then only the ask's, below the long mark's place"
+    },
+    {
+      "at": 17000,
+      "type": "button",
+      "button": "top",
+      "note": "left: the mail; the ask's dot stays at rest, two below"
+    }
+  ]
+}

@@ -781,7 +781,7 @@ pub fn push_mark(l: &mut DisplayList, b: Button, p: f32) {
 
 /// Takes off the screen's closing [`Cmd::Unclip`] (true if there was one), so what follows
 /// stays inside the screen's rounded corners.
-fn reopen(l: &mut DisplayList) -> bool {
+pub(crate) fn reopen(l: &mut DisplayList) -> bool {
     if matches!(l.cmds.last(), Some(Cmd::Unclip)) {
         l.cmds.pop();
         true

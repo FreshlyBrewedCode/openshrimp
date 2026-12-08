@@ -15,7 +15,9 @@
 //! - Flash: the baked bitmaps per size.
 //! - **The C6 estimate** (first, and alone with `-- c6`): the board's moves (#78) frame by
 //!   frame as the firmware draws them, costed with the work the rasterizer counts and the C6's
-//!   measured cost per unit (`shrimp_render::c6`), next to what the board measured.
+//!   measured cost per unit (`shrimp_render::c6`), next to what the board measured. Then the
+//!   position dots (#81): each frame of their brief ending, an ask's dot arriving, and what they
+//!   add to a whole frame.
 
 use shrimp_core::display::{Cmd, DisplayList};
 use shrimp_core::raster::{baked, draw, Area, Filter, Memo, Options, STACK_BYTES};
@@ -125,6 +127,7 @@ fn six() -> Step {
         frame: shrimp_core::frame::frame_of(&Scene::parse(&scene).unwrap()),
         widgets,
         answers: Default::default(),
+        dots: None,
     }
 }
 
@@ -188,6 +191,7 @@ fn stack_peak(f: &dyn Fn()) -> usize {
 
 fn main() {
     c6_estimate();
+    c6_dots();
     if std::env::args().any(|a| a == "c6") {
         return;
     }
@@ -648,4 +652,90 @@ fn c6_estimate() {
         }
     }
     println!();
+}
+
+/// The position dots (#81) on the C6, after the board's full-screen agent (grey, five dots, the
+/// ask third): each frame of the brief ending (all → only the ask, `dots::LEAVE_MS` at the
+/// firmware's 33 ms a frame) drawn after the one before, as `screen.rs` draws it (only the rows
+/// that changed, in the strips they reach); an ask's dot arriving at rest; and what the dots add
+/// to a whole frame (a move's frame redraws everything anyway).
+fn c6_dots() {
+    use shrimp_core::dots::{self, Dots, BRIEF_MS, LEAVE_FRAME_MS, LEAVE_MS};
+    use shrimp_core::protocol::{Scene, SceneDots};
+    use shrimp_core::tokens::Status;
+    use shrimp_render::c6::{self, Weights};
+    let w = Weights::C6;
+    let opts = Options::default();
+    let moves = c6::board_moves();
+    let step = &moves[0].1;
+    let statuses = vec![
+        Status::Working,
+        Status::Notice,
+        Status::NeedsYou,
+        Status::Calm,
+        Status::Calm,
+    ];
+    let d = SceneDots { at: 0, statuses };
+    let scene = Scene::parse(
+        r#"{"profile":"square-240","layout":"focus","panes":[{"widget":"a","size":"full","length":240,"surface":"grey"}],"dots":{"at":0,"statuses":["working","notice","needs-you","calm","calm"]}}"#,
+    )
+    .unwrap();
+    let mut clock = Dots::default();
+    clock.scene(Some(&scene), 0);
+    let surface = dots::surface_under(&step.frame);
+    let at = |d: &SceneDots, t: i64| {
+        let mut l = step.list();
+        clock.push(&mut l, d, surface, dots::DotsMode::Brief, t);
+        c6::as_drawn(l)
+    };
+    println!("The position dots (#81) on the C6: a full-screen agent, five dots\n");
+    println!("| Frame | Strips | Rows | Render ms | Busy ms |");
+    println!("|---|---|---|---|---|");
+    let whole = c6::frame(None, &at(&d, 0), &opts, &w);
+    println!(
+        "| the whole screen with all the dots (a move's frame, for scale) | {} | {} | {:.1} | {:.1} |",
+        whole.strips, whole.rows, whole.render_ms, whole.busy_ms
+    );
+    let mut ts: Vec<i64> = Vec::new();
+    let mut t = BRIEF_MS;
+    while t < BRIEF_MS + LEAVE_MS {
+        ts.push(t);
+        t += LEAVE_FRAME_MS;
+    }
+    ts.push(BRIEF_MS + LEAVE_MS);
+    let mut prev = at(&d, BRIEF_MS - 1);
+    for t in ts {
+        let list = at(&d, t);
+        let f = c6::frame(Some(&prev), &list, &opts, &w);
+        println!(
+            "| shrinking, {} ms after the move | {} | {} | {:.2} | {:.2} |",
+            t, f.strips, f.rows, f.render_ms, f.busy_ms
+        );
+        prev = list;
+    }
+    // An ask's dot arriving at rest: the same widget in view, its status in the dots changes.
+    let calm = SceneDots {
+        at: 0,
+        statuses: vec![
+            Status::Working,
+            Status::Notice,
+            Status::Calm,
+            Status::Calm,
+            Status::Calm,
+        ],
+    };
+    let late = BRIEF_MS + LEAVE_MS + 1000;
+    let f = c6::frame(Some(&at(&calm, late)), &at(&d, late), &opts, &w);
+    println!(
+        "| an ask's dot arrives at rest | {} | {} | {:.2} | {:.2} |",
+        f.strips, f.rows, f.render_ms, f.busy_ms
+    );
+    // What the dots cost inside a whole frame: the frame without them, subtracted.
+    let bare = c6::frame(None, &c6::as_drawn(step.list()), &opts, &w);
+    println!(
+        "\nIn a whole frame (a move): the dots add {:.2} ms of render ({:.1} with, {:.1} without).\n",
+        whole.render_ms - bare.render_ms,
+        whole.render_ms,
+        bare.render_ms
+    );
 }

@@ -11,8 +11,12 @@ nix develop -c bun install      # first time
 nix develop -c bun run lab      # Vite on http://127.0.0.1:7971 (7970 is the hub's)
 ```
 
-Pages (hash routes): `#/simulator` (the landing page, below; with the hub: [Hub mode](#hub-mode-the-simulator-as-a-device)), `#/r3-elements`, `#/r4-elements`, `#/r3-ladder`, `#/r4-outcome`,
-`#/r4-handoff` (the boards), `#/sizes` (every element at the five sizes) and `#/scenarios` (the
+Pages (hash routes): `#/simulator` (the landing page, below; with the hub: [Hub mode](#hub-mode-the-simulator-as-a-device)),
+round 5's refined boards drawn by the lab's layout (`#/r5-sizes`, `#/r5-lengths?status=working`
+(or `ask`, `done`, `failed`, `warning`, `info`), `#/r5-compare`, `#/r5-outcomes`, `#/r5-mixed`,
+`#/r5-moments`, `#/r5-icons`; under each specimen what gave way, as the boards note it),
+`#/r3-elements`, `#/r4-elements`, `#/r3-ladder`,
+`#/r4-handoff` (the older boards' screens, in the version-2 design), `#/sizes` (every element at the five sizes) and `#/scenarios` (the
 scenario viewer; `#/scenarios?id=<scenario>` opens one). Query flags: `?bare` hides the
 navigation, `?freeze` stops the clock (time values show the scenario's start). Everything is
 offline: Space Grotesk is bundled (`packages/lab/fonts/`, OFL).
@@ -161,7 +165,10 @@ nix develop -c bun run lab:shots /tmp/lab-shots
 
 `scripts/shots.sh` renders each board page with nix Chromium at 2× and the board's own size
 (as `docs/design/rounds/render.sh` does), and puts it next to the board PNG
-(`<Board>-vs-lab.jpg`, board left, lab right). Look at every pair yourself. For interactive
+(`<Board>-vs-lab.jpg`, board left, lab right). Look at every pair yourself.
+`bun run lab:r5 /tmp/openshrimp-r5` does the same for round 5's refined boards (`R5bSizes`,
+`R5bLen*`, `R5bCompare`, `R5bOutcomes`, `R5bMixed`, `R5bMoments`, `R5bIcons`) and the `#/r5-*`
+pages: the pages draw only the boards' refined frames, so compare those. For interactive
 checks use the `playwright-cli` skill; on NixOS point it at nix Chromium with a config file
 (`browser.launchOptions.executablePath`) and run it with `env -u LD_LIBRARY_PATH`. The current
 comparisons are in [docs/design/lab/](../design/lab/).

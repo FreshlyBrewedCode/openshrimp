@@ -241,9 +241,10 @@ sizes. The screen tools:
 
 `show`'s description carries a **brief** generated from the catalog (`widgetBrief()` in
 `packages/schema/src/prompt.ts`): the format by a small example, the rules that matter most (flat,
-a Label or Value, no styling, status sets the surface, time values) and every element with its
-props and text limits (`Label{text≤24, short?≤12}`, `List{rows: [{text≤20, state:
-done|current|todo}]}`). The whole design prompt (`packages/schema/generated/prompt.md`) plus more
+a byline over a Headline or a Value, no styling, status sets the surface, time values), the
+root's props (`kind`, `mark`, `since`) and every element with its props and text limits
+(`Label{text≤24}`, `Headline{text≤40}`, `List{rows: [{text≤20, state: done|current|todo}]}`);
+about 1.4 kB (catalog version 2; 1.2 kB before). The whole design prompt (`packages/schema/generated/prompt.md`) plus more
 examples is `guide {"topic": "widget"}`'s answer (`widgetGuide()`), which the brief says to read
 before the first widget. Either way the hub validates every widget, and the errors say what to
 change; until the caller has read the widget guide (per token, for an hour), a failed `show` or
@@ -344,9 +345,9 @@ TOKEN=osh_...   # from token create --role assistant
 curl -s http://127.0.0.1:7970/mcp -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"show","arguments":{"widget":
-      {"schemaVersion":1,"root":"widget","elements":{
-        "widget":{"type":"Widget","props":{"status":"notice"},"children":["value","label"]},
-        "value":{"type":"Value","props":{"text":"Done"}},
+      {"schemaVersion":2,"root":"widget","elements":{
+        "widget":{"type":"Widget","props":{"status":"notice","mark":"check"},"children":["value","label"]},
+        "value":{"type":"Headline","props":{"text":"Backup complete"}},
         "label":{"type":"Label","props":{"text":"Backup"}}}}}}}'
 ```
 
@@ -356,8 +357,9 @@ URL `http://127.0.0.1:7970/mcp`, header `Authorization: Bearer <token>`.
 ## The agents API (for harness integrations)
 
 Hooks are tiny fire-and-forget scripts, so this is simpler than MCP: report a session's state,
-the hub builds the agent widget (R3Ladder's "Agent": Value, Label, Shrimp, Detail with elapsed
-time), so every integration looks the same.
+the hub builds the agent widget (catalog version 2: `kind: "agent"`, the label as the byline's
+name, the time since the step began, and a headline), so every integration looks the same.
+Until integrations report a headline (#67), the detail stands in for it.
 
 ```sh
 curl -s -X PUT http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization: Bearer $TOKEN" \
@@ -368,11 +370,10 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
 - `PUT /api/agents/:id` (`POST` works too), id = 1–57 of `A-Za-z0-9._-` (a session id); the
   widget id is `agent-<id>`. Body (JSON; unknown fields are ignored):
   - `label` (required): project and branch. Shortened to 24 characters.
-  - `state` (required): `working` (grey, shrimp working), `needs-you` (orange, peeks in, shrimp
-    asks; the value's short form is "asks" for small panes, and the detail comes before the
-    shrimp in keep-order, so a half shows what it waits for) or `done` (a white "Done"; the OS
-    lets it go quiet, calm, after five minutes).
-  - `detail`: the last tool or what it waits for. Shortened to 32 characters.
+  - `state` (required): `working` (grey), `needs-you` (orange, peeks in) or `done` (white with
+    the check badge; the OS lets it go quiet, calm, after five minutes).
+  - `detail`: the last tool or what it waits for; the widget's headline for now (without one:
+    a plain stand-in such as "On it", never a state word). Shortened to 40 characters.
   - `startedAt`: ISO 8601 or epoch ms for the elapsed time. Default: since the state or the
     detail last changed (so it reads "how long this step has taken").
   - Leaving out `detail` while the state stays the same keeps the detail the agent has (a second

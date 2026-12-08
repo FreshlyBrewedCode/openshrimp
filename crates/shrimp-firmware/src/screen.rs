@@ -99,6 +99,8 @@ pub struct Screen {
     bufs: [*mut u16; 2],
     /// What the panel shows now (None: unknown, draw everything).
     shown: Option<DisplayList>,
+    /// The list shown before, emptied: its capacity is reused by the next frame of a morph.
+    spare: Option<DisplayList>,
     /// Strip width (≤ [`STRIP_MAX`]).
     pub strip_w: i32,
     /// Leave out the screen's black fill.
@@ -139,11 +141,18 @@ impl Screen {
             panel,
             bufs: [big, unsafe { big.add(STRIP_PX) }],
             shown: None,
+            spare: None,
             strip_w: STRIP_W,
             skip_fill: true,
             preview: Cursor::default(),
             preview_buf: 0,
         })
+    }
+
+    /// An empty display list to compose the next frame into (the one shown before last, its
+    /// capacity kept), so a morph's frames do not grow a new list each time.
+    pub fn spare(&mut self) -> DisplayList {
+        self.spare.take().unwrap_or_default()
     }
 
     /// The panel's brightness (0…255).
@@ -284,7 +293,10 @@ impl Screen {
         }
         self.panel.wait_idle();
         d.total_us = now_us() - t0;
-        self.shown = Some(list);
+        self.spare = self.shown.replace(list).map(|mut old| {
+            old.cmds.clear();
+            old
+        });
         Ok(d)
     }
 }

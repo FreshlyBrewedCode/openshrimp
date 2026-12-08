@@ -15,6 +15,10 @@
 //! once); everything else goes to the hub as `button` events, numbered and re-sent after a
 //! reconnect until the hub's `ack` ([`shrimp_core::input`]).
 //!
+//! Motion (`motion`): between two pictures of the hub the panes move and their content morphs
+//! (the core's `morph`, as the lab draws it); a widget that changes without a new scene morphs
+//! in place. `tune morph=all|crisp|off` (kept) chooses how.
+//!
 //! Idle (`shrimp_core::idle`): without a press or news the screen dims after `dim_after` and
 //! turns off after `off_after` (the panel asleep, nothing drawn, the link and the clock up); a
 //! press wakes it (that first press does nothing else), and so does a widget that newly wants
@@ -62,6 +66,7 @@ use shrimp_core::frame::{frame_of, Frame, FrameLayout};
 use shrimp_core::idle::{self, Idle, News, Power, Seen};
 use shrimp_core::input::{button_choice, Outbox};
 use shrimp_core::layout::Answer;
+use shrimp_core::morph::Content;
 use shrimp_core::preview::{Fault, Header, Reply};
 use shrimp_core::protocol::{
     Edge, Event as HubEvent, Hello, HubMessage, ScenePeek, PROTOCOL_VERSION,
@@ -73,7 +78,7 @@ use shrimp_core::tokens::{Step, Surface};
 use shrimp_core::widget::Widget;
 
 use hub::{Effect, Hub};
-use motion::Move;
+use motion::{Before, Move, Start};
 use screens::{Local, Why};
 
 /// The firmware's version and the commit it was built from.
@@ -105,7 +110,7 @@ pub fn now_us() -> i64 {
     unsafe { sys::esp_timer_get_time() }
 }
 
-fn heap() -> (u32, u32) {
+pub fn heap() -> (u32, u32) {
     unsafe {
         (
             sys::esp_get_free_heap_size(),
@@ -345,6 +350,28 @@ impl Locals {
     }
 }
 
+/// What the screen's panes show: the device's own widgets, else the hub's (with the answers
+/// given on this device).
+struct Shown<'a> {
+    hub: &'a Hub,
+    locals: &'a Locals,
+}
+
+impl Content for Shown<'_> {
+    fn widget(&self, id: &str) -> Option<&Widget> {
+        let l = self.locals;
+        match id {
+            _ if id == l.boot.widget.id => Some(&l.boot.widget),
+            _ if id == l.no_hub.1.widget.id => Some(&l.no_hub.1.widget),
+            _ if id == l.link.1.id => Some(&l.link.1),
+            _ => self.hub.widget(id),
+        }
+    }
+    fn answer(&self, id: &str) -> Option<Answer> {
+        self.hub.answer(id)
+    }
+}
+
 /// The hub's frame with the "No hub" strip over its bottom edge (in place of a peek). The strip
 /// is black unless the pane under it is (then calm 2), so it stands out.
 fn with_strip(hub: &Hub) -> Option<Frame> {
@@ -532,6 +559,9 @@ fn main() -> anyhow::Result<()> {
     // The costliest tick redraw since the last steady line: µs to flush, strips, rows drawn.
     let mut tick_max = (0i64, 0u32, 0u32);
     let (mut moves, mut presses, mut sent_events, mut acks) = (0u32, 0u32, 0u32, 0u32);
+    // Moves with the content morph, of them in place (a widget changed without a new scene),
+    // and how many fell back to crisp.
+    let (mut morphs, mut in_place, mut crisp_fallbacks) = (0u32, 0u32, 0u32);
 
     loop {
         let now = now_us();
@@ -1117,6 +1147,17 @@ fn main() -> anyhow::Result<()> {
                 with_strip(&hub).unwrap_or_else(empty_frame)
             }
         };
+        // Asleep, waking or a preview: nothing moves, the next draw is the rest frame.
+        let can_move = panel_awake && !waking && preview.is_none();
+        let start = Start {
+            now,
+            fps: tune.fps,
+            slow_fps: tune.slow_fps,
+            speed: settings.speed,
+            ease: settings.ease,
+            scope: settings.morph.scope(),
+            clock: clock.now().unwrap_or(0),
+        };
         if next != target {
             // Between two pictures of the hub (the strip included) the panes move; to and from
             // the device's own screens it cuts.
@@ -1125,22 +1166,30 @@ fn main() -> anyhow::Result<()> {
                     .panes
                     .iter()
                     .any(|p| p.widget.starts_with('~') && p.widget != screens::LINK);
-            if let Some(m) = moving.take() {
+            let old = moving.take();
+            // What the morphing panes show now: the new move starts them from there.
+            let snapshot = old.as_ref().and_then(|m| m.snapshot(&on_screen));
+            if let Some(m) = &old {
                 m.log("interrupted");
             }
-            // Asleep, waking or a preview: nothing to move, the next draw is the rest frame.
-            if hub_to_hub && panel_awake && !waking && preview.is_none() {
+            drop(old);
+            if hub_to_hub && can_move {
+                let kept = hub.take_kept();
+                let shown = Shown {
+                    hub: &hub,
+                    locals: &locals,
+                };
                 moving = Move::new(
                     on_screen.clone(),
                     next.clone(),
-                    now,
-                    tune.fps,
-                    tune.slow_fps,
-                    settings.speed,
-                    settings.ease,
+                    kept,
+                    snapshot,
+                    &start,
+                    &shown,
                 );
-                if moving.is_some() {
+                if let Some(m) = &moving {
                     moves += 1;
+                    morphs += m.morph.is_some() as u32;
                 }
             }
             if !panel_awake || preview.is_some() {
@@ -1151,7 +1200,46 @@ fn main() -> anyhow::Result<()> {
             }
             target = next;
             dirty = true;
+        } else if hub.changed()
+            && can_move
+            && settings.morph.scope().is_some()
+            && matches!(showing, Showing::Hub(_))
+        {
+            // A widget on screen changed without a new scene: its content morphs in place (or,
+            // mid-move, the move starts again from what is on screen with the new content).
+            let kept = hub.take_kept();
+            let on = |f: &Frame| f.panes.iter().any(|p| kept.contains_key(&p.widget));
+            if on(&target) || on(&on_screen) {
+                let old = moving.take();
+                let snapshot = old.as_ref().and_then(|m| m.snapshot(&on_screen));
+                if let Some(m) = &old {
+                    m.log("interrupted");
+                }
+                let shown = Shown {
+                    hub: &hub,
+                    locals: &locals,
+                };
+                moving = if old.is_some() {
+                    Move::new(
+                        on_screen.clone(),
+                        target.clone(),
+                        kept,
+                        snapshot,
+                        &start,
+                        &shown,
+                    )
+                } else {
+                    Move::in_place(target.clone(), kept, None, &start, &shown)
+                };
+                if moving.is_some() {
+                    moves += 1;
+                    morphs += 1;
+                    in_place += old.is_none() as u32;
+                }
+            }
         }
+        // Changes no move took are drawn as they are.
+        let _ = hub.take_kept();
 
         let ticked = tick_at.is_some_and(|t| now >= t);
         let frame_due = moving.as_ref().is_some_and(|m| now >= m.next_at());
@@ -1165,30 +1253,51 @@ fn main() -> anyhow::Result<()> {
         if draw {
             let t0 = now_us();
             let hub_now = clock.now().unwrap_or(0);
-            let (frame, last) = match moving.as_mut() {
+            let (frame, k) = match moving.as_mut() {
                 Some(m) => m.frame(t0),
-                None => (target.clone(), true),
+                None => (target.clone(), None),
             };
+            let last = k.is_none();
             let in_motion = !last;
-            let link_w = &locals.link.1;
-            let boot_w = &locals.boot.widget;
-            let no_hub_w = &locals.no_hub.1.widget;
-            let lookup = |id: &str| -> Option<&Widget> {
-                match id {
-                    _ if id == boot_w.id => Some(boot_w),
-                    _ if id == no_hub_w.id => Some(no_hub_w),
-                    _ if id == link_w.id => Some(link_w),
-                    _ => hub.widget(id),
-                }
+            let shown = Shown {
+                hub: &hub,
+                locals: &locals,
             };
-            let list = compose_cached(
-                &frame,
-                &lookup,
-                &|id| hub.answer(id),
-                hub_now,
-                &FontMeasure,
-                &mut layouts,
-            );
+            let list = match (moving.as_mut(), k) {
+                (
+                    Some(Move {
+                        morph: Some(morph),
+                        before,
+                        ..
+                    }),
+                    Some(k),
+                ) => {
+                    let mut list = screen.spare();
+                    let before = Before {
+                        kept: before,
+                        now: &shown,
+                    };
+                    morph.compose_into(
+                        &mut list,
+                        &frame,
+                        k,
+                        hub_now,
+                        &before,
+                        &shown,
+                        &FontMeasure,
+                        &mut layouts,
+                    );
+                    list
+                }
+                _ => compose_cached(
+                    &frame,
+                    &|id| shown.widget(id),
+                    &|id| shown.answer(id),
+                    hub_now,
+                    &FontMeasure,
+                    &mut layouts,
+                ),
+            };
             let t1 = now_us();
             let filter = if in_motion && tune.nearest {
                 Filter::Nearest
@@ -1213,6 +1322,7 @@ fn main() -> anyhow::Result<()> {
                 m.drawn(t0, t2 - t0, t1 - t0, d.render_us);
                 if last {
                     m.log("done");
+                    crisp_fallbacks += m.crisp_at.is_some() as u32;
                     moving = None;
                 }
             }
@@ -1269,7 +1379,7 @@ fn main() -> anyhow::Result<()> {
             t_steady = now;
             let (free, min) = heap();
             log::info!(
-                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|clock={:?}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}|tick_max_rows={}|moves={moves}|presses={presses}|events_sent={sent_events}|acks={acks}|pending={}",
+                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|clock={:?}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}|tick_max_rows={}|moves={moves}|morphs={morphs}|in_place={in_place}|crisp_fallbacks={crisp_fallbacks}|presses={presses}|events_sent={sent_events}|acks={acks}|pending={}",
                 (now - t_boot) / 1_000_000,
                 net.as_ref().is_some_and(|n| n.wifi_up()),
                 clock.source,

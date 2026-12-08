@@ -11,6 +11,9 @@
 //!   changes that Choice (a new question).
 //! - A widget the hub forgets stays drawable (with its answer) until the move that takes it off
 //!   screen is over (`gone`): the hub sends `forget` with the scene that removes it.
+//! - A widget that a `define` or `patch` changes keeps its previous version (and answer) in
+//!   `kept` until the main loop takes them for the content morph (the move's "before") or
+//!   draws the change without one.
 
 use std::collections::BTreeMap;
 
@@ -65,6 +68,9 @@ pub struct Hub {
     pub answers: BTreeMap<String, Answered>,
     /// Forgotten widgets (and their answers) while a move may still draw them leaving.
     gone: BTreeMap<String, (Widget, Option<Answered>)>,
+    /// What changed widgets were before the messages since the last [`Hub::take_kept`]: the
+    /// version drawn last and its answer (the content morph's "before").
+    kept: BTreeMap<String, (Widget, Option<Answer>)>,
 }
 
 impl Hub {
@@ -96,6 +102,22 @@ impl Hub {
             .retain(|id, _| frame.panes.iter().any(|p| p.widget == *id));
     }
 
+    /// The widgets that changed since the last call, as they were before (with their answers).
+    pub fn take_kept(&mut self) -> BTreeMap<String, (Widget, Option<Answer>)> {
+        std::mem::take(&mut self.kept)
+    }
+
+    /// Whether a widget changed since the last [`Hub::take_kept`].
+    pub fn changed(&self) -> bool {
+        !self.kept.is_empty()
+    }
+
+    /// Keeps `old` as widget `id`'s version before the change (the first one since the last
+    /// take: that is the one on screen).
+    fn keep(&mut self, id: &str, old: Widget, answer: Option<Answer>) {
+        self.kept.entry(id.to_string()).or_insert((old, answer));
+    }
+
     /// Whether widget `id` is on screen.
     fn visible(&self, id: &str) -> bool {
         self.scene.as_ref().is_some_and(|s| {
@@ -118,6 +140,10 @@ impl Hub {
                 if self.widgets.get(&w.id).is_some_and(|old| old.rev == w.rev) {
                     return Effect::None; // the same define twice is a no-op
                 }
+                if let Some(old) = self.widget(&w.id).filter(|old| **old != w).cloned() {
+                    let answer = self.answer(&w.id);
+                    self.keep(&w.id, old, answer);
+                }
                 if self.answers.get(&w.id).is_some_and(|a| a.rev != w.rev) {
                     self.answers.remove(&w.id);
                 }
@@ -130,12 +156,17 @@ impl Hub {
                 }
             }
             HubMessage::Patch { id, rev, set } => {
+                let answer = self.answer(&id);
                 let Some(w) = self.widgets.get_mut(&id) else {
                     return Effect::None;
                 };
+                let old = w.clone();
                 if let Err(e) = w.patch(rev, &set) {
                     log::warn!("hub: patch for {id} ignored: {e}");
                     return Effect::None;
+                }
+                if *w != old {
+                    self.keep(&id, old, answer);
                 }
                 // A patch to the answered Choice itself is a new question.
                 if self

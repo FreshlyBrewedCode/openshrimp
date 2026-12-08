@@ -429,6 +429,15 @@ pub(crate) fn open_pane(list: &mut DisplayList, p: &FramePane) -> bool {
     match p.from.filter(|_| p.mix < 1.0) {
         Some(from) => {
             let under = p.from_background.unwrap_or(from.colors().background);
+            let new = p.surface.colors().background;
+            if alpha(p.opacity) == 255 {
+                // Two opaque surfaces, the new one over the old at the fade's alpha: one opaque
+                // fill of the mixed colour paints the same (an alpha fill of a whole pane costs
+                // about 45 times an opaque one on the device).
+                let a = alpha(p.mix) as f32 / 255.0;
+                list.cmds.push(fill(under.mix(new, a), 1.0));
+                return true;
+            }
             list.cmds.push(fill(under, p.opacity));
             list.cmds
                 .push(fill(p.surface.colors().background, p.opacity * p.mix));

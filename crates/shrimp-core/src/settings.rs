@@ -1,5 +1,5 @@
 //! The device settings a person tunes and keeps: motion speed and easing, the idle times and
-//! the brightness levels. Set with the serial command `tune key=value …`, kept in NVS as the
+//! the brightness levels, and how moves draw their content. Set with the serial command `tune key=value …`, kept in NVS as the
 //! same `key=value` line ([`Settings::line`]), so a reboot keeps them.
 //!
 //! | Key         | Value                              | Default |
@@ -7,10 +7,11 @@
 //! | `speed`     | motion speed factor, 0.5…4         | 2       |
 //! | `ease`      | `token`, `out` (snappier), `linear` | token  |
 //! | `dim_after` | idle time to dim (`120`, `90s`, `2m`; 0: never) | 2m |
-//! | `off_after` | idle time to screen off (0: never) | 10m     |
+//! | `off_after` | idle time to screen off (0: never) | 3m      |
 //! | `bright`    | brightness when active, 1…255      | 255     |
 //! | `dim`       | brightness when dimmed, 0…255      | 48      |
 //! | `fade`      | brightness fade, ms (0…2000)       | 300     |
+//! | `morph`     | content in a move: `all` (the lab's morph), `crisp` (no text scales), `off` (snap and cross-fade, as before the morph) | all |
 //!
 //! Measuring switches (`fps`, `nearest`, `strip`, …) are the firmware's own and are not kept.
 
@@ -18,14 +19,58 @@ use alloc::format;
 use alloc::string::String;
 
 use crate::idle::IdleSettings;
+use crate::morph::Scope;
 use crate::pace::{Ease, SPEED_DEFAULT, SPEED_MAX, SPEED_MIN};
 use crate::time::Ms;
+
+/// How a move draws the content of its panes (`tune morph=…`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MorphMode {
+    /// The content morph as the lab draws it ([`Scope::All`]); the device falls back to
+    /// [`Scope::Crisp`] for the rest of a move whose frames do not fit.
+    #[default]
+    All,
+    /// The morph without scaled text from the start ([`Scope::Crisp`]).
+    Crisp,
+    /// No morph: sizes snap and content cross-fades (`frame::interpolate`), and a widget that
+    /// changes in place is redrawn at once.
+    Off,
+}
+
+impl MorphMode {
+    pub fn name(self) -> &'static str {
+        match self {
+            MorphMode::All => "all",
+            MorphMode::Crisp => "crisp",
+            MorphMode::Off => "off",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<MorphMode> {
+        match s {
+            "all" => Some(MorphMode::All),
+            "crisp" => Some(MorphMode::Crisp),
+            "off" => Some(MorphMode::Off),
+            _ => None,
+        }
+    }
+
+    /// The morph's scope a move starts with; None: no morph.
+    pub fn scope(self) -> Option<Scope> {
+        match self {
+            MorphMode::All => Some(Scope::All),
+            MorphMode::Crisp => Some(Scope::Crisp),
+            MorphMode::Off => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     pub speed: f32,
     pub ease: Ease,
     pub idle: IdleSettings,
+    pub morph: MorphMode,
 }
 
 impl Default for Settings {
@@ -34,6 +79,7 @@ impl Default for Settings {
             speed: SPEED_DEFAULT,
             ease: Ease::Token,
             idle: IdleSettings::default(),
+            morph: MorphMode::default(),
         }
     }
 }
@@ -98,6 +144,7 @@ impl Settings {
                 let n: u32 = value.parse().map_err(|_| bad)?;
                 self.idle.fade = n.min(2000) as Ms;
             }
+            "morph" => self.morph = MorphMode::parse(value).ok_or(bad)?,
             _ => return Err(SetError::UnknownKey),
         }
         Ok(())
@@ -107,14 +154,15 @@ impl Settings {
     pub fn line(&self) -> String {
         let i = &self.idle;
         format!(
-            "speed={} ease={} dim_after={} off_after={} bright={} dim={} fade={}",
+            "speed={} ease={} dim_after={} off_after={} bright={} dim={} fade={} morph={}",
             self.speed,
             self.ease.name(),
             duration_text(i.dim_after),
             duration_text(i.off_after),
             i.bright,
             i.dim,
-            i.fade
+            i.fade,
+            self.morph.name()
         )
     }
 
@@ -140,10 +188,10 @@ mod tests {
         let s = Settings::default();
         assert_eq!(
             s.line(),
-            "speed=2 ease=token dim_after=2m off_after=10m bright=255 dim=48 fade=300"
+            "speed=2 ease=token dim_after=2m off_after=3m bright=255 dim=48 fade=300 morph=all"
         );
         assert_eq!(s.idle.dim_after, 120_000);
-        assert_eq!(s.idle.off_after, 600_000);
+        assert_eq!(s.idle.off_after, 180_000);
     }
 
     #[test]
@@ -156,10 +204,11 @@ mod tests {
         s.set("bright", "200").unwrap();
         s.set("dim", "20").unwrap();
         s.set("fade", "500").unwrap();
+        s.set("morph", "crisp").unwrap();
         let line = s.line();
         assert_eq!(
             line,
-            "speed=2.5 ease=out dim_after=90 off_after=15m bright=200 dim=20 fade=500"
+            "speed=2.5 ease=out dim_after=90 off_after=15m bright=200 dim=20 fade=500 morph=crisp"
         );
         assert_eq!(Settings::from_line(&line), s);
     }
@@ -196,6 +245,9 @@ mod tests {
         s.set("dim", "999").unwrap();
         assert_eq!(s.idle.dim, 255);
         assert_eq!(s.set("ease", "bounce"), Err(SetError::BadValue));
+        assert_eq!(s.set("morph", "some"), Err(SetError::BadValue));
+        s.set("morph", "off").unwrap();
+        assert_eq!(s.morph.scope(), None);
         assert_eq!(s.set("fps", "30"), Err(SetError::UnknownKey));
     }
 
@@ -206,5 +258,9 @@ mod tests {
         assert_eq!(s.idle.dim, 48);
         assert_eq!(s.idle.off_after, 0);
         assert_eq!(Settings::from_line(""), Settings::default());
+        // A line kept by a firmware before the morph setting: the morph is on.
+        let old = Settings::from_line("speed=2 ease=token dim_after=2m off_after=10m bright=255");
+        assert_eq!(old.morph, MorphMode::All);
+        assert_eq!(old.idle.off_after, 600_000, "a kept time stays kept");
     }
 }

@@ -313,7 +313,7 @@ async function main(argv: string[]): Promise<number> {
     );
     console.log(`  device  ws://127.0.0.1:${serving.port}/device`);
     if (agentsOrder(values["agents-order"]) === "attention")
-      console.log("  order   agents by attention (an experiment, ADR 0010; --agents-order fixed)");
+      console.log("  order   agents by attention (an experiment, ADR 0011; --agents-order fixed)");
     if (serving.lanUrl)
       console.log(
         `  LAN     ${serving.lanUrl}  (paired devices only, NOT ENCRYPTED yet${values["lan-allow-unsigned"] ? "; UNSIGNED devices allowed" : ""})`,

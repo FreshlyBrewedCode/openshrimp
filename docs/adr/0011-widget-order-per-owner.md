@@ -1,4 +1,4 @@
-# 0010: Widget order per owner, and ordering the agents by attention (an experiment)
+# 0011: Widget order per owner, and ordering the agents by attention (an experiment)
 
 - Status: experiment (2026-12-08, the user's; #86). Off by default.
 

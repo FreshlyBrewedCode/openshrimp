@@ -175,7 +175,7 @@ matching panes by widget id. No panes is the empty screen.
   stays (no visual cue for that yet).
 - **Stability:** widgets keep their position; nothing reorders on a status change; an `update`
   without a status (or surface) change returns the same state. **The exception, an experiment**
-  ([ADR 0010](adr/0010-widget-order-per-owner.md), #86, off by default): an owner set to order
+  ([ADR 0011](adr/0011-widget-order-per-owner.md), #86, off by default): an owner set to order
   by attention (`serve --agents-order attention`) has the hub send an `arrange` input after every
   input, and the OS moves that owner's widgets among the places they hold (asks first, the
   oldest on top; failed; done, the newest first; working; calm). It waits while the user is on a

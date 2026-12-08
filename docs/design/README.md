@@ -129,7 +129,7 @@ show, decided while building `packages/os` and **proposed, not yet confirmed by 
   except the agents when the hub is set to order them by attention: an agent that asks moves to
   the top (below an older ask), a finished one above the working ones, an answered one back
   down. Never while the user is on a widget (full screen, a pane they opened, the got-it beat).
-  The rule, the exception and what would make it stay: [ADR 0010](../adr/0010-widget-order-per-owner.md).
+  The rule, the exception and what would make it stay: [ADR 0011](../adr/0011-widget-order-per-owner.md).
   The morph today slides a pane that moves up _under_ the others (a black gap where it is going
   for about a third of the move); keeping the experiment means drawing it over them.
 - **Got it:** answering a choice on the device shows the answer at once: the chosen button

@@ -21,7 +21,7 @@ sceneOf(state); // focus on pasta, fix-auth peeking from the bottom
   A Choice `input` records the answer (`answered`); a dismissal within `ANSWERED_MS` of it
   waits until then (`leaving`), so the device can show the answer. Returns the same object when
   nothing changed (an update without a status change never changes the scene). `arrange` (from
-  the hub, for an owner that orders by attention, ADR 0010) puts the named widgets in that order
+  the hub, for an owner that orders by attention, ADR 0011) puts the named widgets in that order
   among the places they hold; it does nothing while `orderHold(state, now)` says the user is on
   a widget (full screen among others, a pane they opened, 1 s after a choice).
 - `sceneOf(state)`: the scene, plain JSON (`Scene`, a Zod schema defined in

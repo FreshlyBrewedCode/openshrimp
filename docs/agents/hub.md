@@ -437,7 +437,7 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   that left (or was dismissed on the device) stays away for another `done`; it comes back when it
   works or needs the user again, at the end of the stack (the OS has no "old place" for a widget
   yet).
-- **Order by attention (an experiment, #86, [ADR 0010](../adr/0010-widget-order-per-owner.md)):**
+- **Order by attention (an experiment, #86, [ADR 0011](../adr/0011-widget-order-per-owner.md)):**
   `serve --agents-order attention` (env `OPENSHRIMP_AGENTS_ORDER`; default `fixed`, by arrival)
   orders the agents by what needs the user: asks first (the oldest on top), then failed, done
   (the newest first), working (as they are), calm. The agents move among the places they hold;

@@ -9,13 +9,26 @@ import { widget } from "./common.tsx";
  */
 const T0 = Date.parse("2026-12-04T18:00:00Z");
 
-const ROWS: { type: ElementType; widget: WidgetSpec }[] = [
+const ROWS: { type: ElementType | "Mark"; widget: WidgetSpec }[] = [
   {
     type: "Label",
     widget: widget("calm", [
       ["Value", { text: "21.5" }],
-      ["Label", { text: "Living room", short: "Living" }],
+      ["Label", { text: "Living room" }],
     ]),
+  },
+  {
+    type: "Headline",
+    widget: widget(
+      "working",
+      [
+        ["Headline", { text: "Fixing the login redirect" }],
+        ["Label", { text: "shrimp-firmware" }],
+        ["Detail", { text: "Edit · auth/redirect.ts" }],
+      ],
+      undefined,
+      { kind: "agent", since: { $elapsed: "2026-12-04T17:57:46Z" } },
+    ),
   },
   {
     type: "Value",
@@ -88,32 +101,29 @@ const ROWS: { type: ElementType; widget: WidgetSpec }[] = [
     type: "Toggle",
     widget: widget("calm", [
       ["Toggle", { on: true }],
-      ["Label", { text: "Desk lamp", short: "Lamp" }],
+      ["Label", { text: "Desk lamp" }],
     ]),
   },
   {
     type: "Choice",
-    widget: widget("needs-you", [
-      ["Value", { text: "Push to main?", short: "asks" }],
+    widget: widget(
+      "needs-you",
       [
-        "Choice",
-        {
-          options: [
-            { label: "No", value: "no" },
-            { label: "Yes", value: "yes" },
-          ],
-        },
+        ["Headline", { text: "Push to main?" }],
+        [
+          "Choice",
+          {
+            options: [
+              { label: "No", value: "no" },
+              { label: "Yes", value: "yes" },
+            ],
+          },
+        ],
+        ["Label", { text: "fix-auth" }],
       ],
-      ["Label", { text: "fix-auth" }],
-    ]),
-  },
-  {
-    type: "Shrimp",
-    widget: widget("working", [
-      ["Value", { text: "Working" }],
-      ["Label", { text: "fix-auth" }],
-      ["Shrimp", { state: "working" }],
-    ]),
+      undefined,
+      { kind: "agent", since: "1m" },
+    ),
   },
   {
     type: "Trend",
@@ -124,17 +134,22 @@ const ROWS: { type: ElementType; widget: WidgetSpec }[] = [
     ]),
   },
   {
-    type: "Result",
-    widget: widget("notice", [
-      ["Value", { text: "Done" }],
-      ["Result", { mark: "check" }],
-      ["Label", { text: "api" }],
-    ]),
+    type: "Mark",
+    widget: widget(
+      "notice",
+      [
+        ["Headline", { text: "Tests pass" }],
+        ["Label", { text: "api" }],
+        ["Detail", { text: "12 files changed" }],
+      ],
+      undefined,
+      { kind: "agent", mark: "check", since: "now" },
+    ),
   },
   {
     type: "Celebrate",
     widget: widget("calm", [
-      ["Value", { text: "Merged" }],
+      ["Headline", { text: "Merged" }],
       ["Celebrate", {}],
       ["Detail", { text: "#482 fix auth" }],
     ]),
@@ -154,13 +169,13 @@ const ROWS: { type: ElementType; widget: WidgetSpec }[] = [
     type: "ShortCode",
     widget: widget("calm", [
       ["ShortCode", { code: "4815" }],
-      ["Label", { text: "Same on your phone?", short: "Pairing" }],
+      ["Label", { text: "Same on your phone?" }],
     ]),
   },
   {
     type: "Handoff",
     widget: widget("calm", [
-      ["Value", { text: "On your phone", short: "phone" }],
+      ["Headline", { text: "Reviewing on your phone" }],
       ["Handoff", {}],
       ["Label", { text: "docs" }],
     ]),
@@ -168,7 +183,7 @@ const ROWS: { type: ElementType; widget: WidgetSpec }[] = [
   {
     type: "PhoneOption",
     widget: widget("needs-you", [
-      ["Value", { text: "Review 12 changed files?", short: "asks" }],
+      ["Headline", { text: "Review 12 changed files?" }],
       [
         "PhoneOption",
         {

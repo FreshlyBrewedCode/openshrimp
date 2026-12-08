@@ -3,9 +3,9 @@
 //!
 //! | Physical (from the front) | C6 board pin | Protocol name | Navigates                | Answers           |
 //! | ------------------------- | ------------ | ------------- | ------------------------ | ----------------- |
-//! | left                      | BOOT         | `top`         | up: the pane above       | the first option  |
-//! | middle                    | PWR          | `middle`      | select / back; long: dismiss a notice | nothing |
-//! | right                     | KEY          | `bottom`      | down: the pane below     | the second option |
+//! | left                      | BOOT         | `top`         | up: the pane above       | held: the first option  |
+//! | middle                    | PWR          | `middle`      | select / back; held: the control centre (`press`) | nothing |
+//! | right                     | KEY          | `bottom`      | down: the pane below     | held: the second option |
 //!
 //! The simulator draws the same three buttons left to right (`packages/lab/src/sim/Device.tsx`:
 //! up, select, down). The first board playtest (#58) confirmed the pins: the left button is
@@ -28,7 +28,7 @@ pub enum Physical {
 pub enum Button {
     /// Up, the pane above, the first option.
     Top,
-    /// Select, back; long: dismiss a notice.
+    /// Select, back; held: the device's control centre, then power off (`press`).
     Middle,
     /// Down, the pane below, the second option.
     Bottom,

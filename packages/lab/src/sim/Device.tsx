@@ -4,8 +4,11 @@ import { P } from "../render/tokens.ts";
 export type DeviceButton = "top" | "middle" | "bottom";
 export type Press = "short" | "long";
 
-/** Held this long, a press is long (it fires while still held). Lab-only for now. */
-export const LONG_PRESS_MS = 500;
+/**
+ * Held this long, a press is long (it fires while still held): the device's long left / right
+ * (`shrimp_core::press::SIDE_MS`, #69). Lab-only for now.
+ */
+export const LONG_PRESS_MS = 800;
 
 /** Design units per millimetre: the screen is 39 mm wide. */
 const UNITS_PER_MM = P.canvas.width / 39;

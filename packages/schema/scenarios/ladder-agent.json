@@ -1,75 +1,153 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "ladder-agent",
   "title": "Agent",
-  "description": "The agent column of the collapse ladder (R3Ladder): one Claude Code session. Keeps state, name, shrimp, detail. Working is dark grey, needs-you orange, done white.",
+  "description": "The agent column of the collapse ladder: one Claude Code session. A byline (the shrimp, the project, the time) over a headline that says what it does. Working is dark grey, needs-you orange, done white with a check.",
   "profile": "square-240",
   "start": "2026-12-04T09:14:00Z",
-  "sceneHint": { "layout": "focus", "focus": "fix-auth" },
+  "sceneHint": {
+    "layout": "focus",
+    "focus": "fix-auth"
+  },
   "widgets": {
     "fix-auth": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "working" },
-          "children": ["state", "name", "shrimp", "detail"]
+          "props": {
+            "status": "working",
+            "kind": "agent",
+            "since": {
+              "$elapsed": "2026-12-04T09:12:30Z"
+            }
+          },
+          "children": ["headline", "name", "detail"]
         },
-        "state": { "type": "Value", "props": { "text": "Working" } },
-        "name": { "type": "Label", "props": { "text": "fix-auth" } },
-        "shrimp": { "type": "Shrimp", "props": { "state": "working" } },
+        "headline": {
+          "type": "Headline",
+          "props": {
+            "text": "Running the auth tests"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "fix-auth"
+          }
+        },
         "detail": {
           "type": "Detail",
-          "props": { "text": ["npm test", { "$elapsed": "2026-12-04T09:12:30Z" }] }
+          "props": {
+            "text": "npm test"
+          }
         }
       }
     }
   },
   "timeline": [
-    { "at": 0, "type": "add", "widget": "fix-auth", "note": "running the tests" },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "fix-auth",
+      "note": "running the tests"
+    },
     {
       "at": 20000,
       "type": "update",
       "widget": "fix-auth",
-      "set": { "detail": { "text": ["Edit auth.ts", { "$elapsed": "2026-12-04T09:14:20Z" }] } },
-      "note": "next tool"
+      "set": {
+        "widget": {
+          "since": {
+            "$elapsed": "2026-12-04T09:14:20Z"
+          }
+        },
+        "headline": {
+          "text": "Fixing the login redirect"
+        },
+        "detail": {
+          "text": "Edit auth.ts"
+        }
+      },
+      "note": "next step"
     },
     {
       "at": 45000,
       "type": "update",
       "widget": "fix-auth",
       "set": {
-        "state": { "text": "Needs you" },
-        "shrimp": { "state": "asks" },
-        "detail": { "text": ["Bash", "git push"] }
+        "widget": {
+          "status": "needs-you",
+          "since": {
+            "$elapsed": "2026-12-04T09:15:05Z"
+          }
+        },
+        "headline": {
+          "text": "Push to origin?"
+        },
+        "detail": {
+          "text": ["Bash", "git push"]
+        }
       },
       "note": "asks for permission"
     },
-    { "at": 45000, "type": "status", "widget": "fix-auth", "status": "needs-you" },
+    {
+      "at": 45000,
+      "type": "status",
+      "widget": "fix-auth",
+      "status": "needs-you"
+    },
     {
       "at": 75000,
       "type": "update",
       "widget": "fix-auth",
       "set": {
-        "state": { "text": "Working" },
-        "shrimp": { "state": "working" },
-        "detail": { "text": ["git push", { "$elapsed": "2026-12-04T09:15:15Z" }] }
+        "widget": {
+          "status": "working",
+          "since": {
+            "$elapsed": "2026-12-04T09:15:15Z"
+          }
+        },
+        "headline": {
+          "text": "Pushing the fix"
+        },
+        "detail": {
+          "text": "git push"
+        }
       },
       "note": "approved on the laptop, back to work"
     },
-    { "at": 75000, "type": "status", "widget": "fix-auth", "status": "working" },
+    {
+      "at": 75000,
+      "type": "status",
+      "widget": "fix-auth",
+      "status": "working"
+    },
     {
       "at": 120000,
       "type": "update",
       "widget": "fix-auth",
       "set": {
-        "state": { "text": "Done" },
-        "shrimp": { "state": "idle" },
-        "detail": { "text": ["12 files changed", "3m 12s"] }
+        "widget": {
+          "status": "notice",
+          "mark": "check",
+          "since": "now"
+        },
+        "headline": {
+          "text": "Login redirect fixed"
+        },
+        "detail": {
+          "text": ["12 files changed", "3m 12s"]
+        }
       },
       "note": "the session finished"
     },
-    { "at": 120000, "type": "status", "widget": "fix-auth", "status": "notice" }
+    {
+      "at": 120000,
+      "type": "status",
+      "widget": "fix-auth",
+      "status": "notice"
+    }
   ]
 }

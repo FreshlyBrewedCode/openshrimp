@@ -108,9 +108,9 @@ describe("sandbox", () => {
     expect(remove(pb, "nope")).toBe(pb);
   });
 
-  test("a notice the OS dismisses (long middle press) leaves the specs too", () => {
+  test("a notice the OS dismisses (long top press, #69) leaves the specs too", () => {
     let pb = put(advance(startPlayback(SANDBOX), 0), "api", agentWidget("api", "notice", 0));
-    pb = send(pb, { type: "button", button: "middle", press: "long" });
+    pb = send(pb, { type: "button", button: "top", press: "long" });
     expect(sceneNow(pb).panes).toEqual([]);
     expect(pb.widgets).toEqual({});
   });

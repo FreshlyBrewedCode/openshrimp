@@ -23,6 +23,7 @@ import {
   PROFILE_IDS,
   SCHEMA_VERSION,
   validateWidget,
+  type ElementType,
   type WidgetSpec,
 } from "@openshrimp/schema";
 import {
@@ -45,6 +46,7 @@ import {
   type DeviceDirectory,
   type DeviceIdentity,
 } from "./device-auth.ts";
+import { catalog1Support, COMPAT_CATALOG, toCatalog1 } from "./catalog1.ts";
 import { RefusalLog } from "./refusal-log.ts";
 
 /** At most one patch per widget per this many ms (≤ 2/s); the last value wins. */
@@ -169,6 +171,11 @@ interface Session {
   link: DeviceLink;
   hello: Hello | null;
   support: Support;
+  /**
+   * A device on catalog version 1 (firmware from before #65): served through the compatibility
+   * path (catalog1.ts) with the elements it announced. Null for a device on this hub's catalog.
+   */
+  catalog1: { elements: readonly string[] | undefined } | null;
   /** What this device holds: per widget the rev and compiled form last sent. */
   sent: Map<string, { rev: number; compiled: CompiledWidget }>;
   lastScene: string;
@@ -269,6 +276,12 @@ export class Hub {
   ): { spec: WidgetSpec; state: Record<string, unknown>; rev: number; owner: Owner } | null {
     const w = this.widgets.get(id);
     return w ? structuredClone({ spec: w.spec, state: w.state, rev: w.rev, owner: w.owner }) : null;
+  }
+
+  /** The widget the screen shows full screen (the focus layout), or null. */
+  fullScreen(): string | null {
+    const scene = sceneOf(this.os);
+    return scene.layout === "focus" ? (scene.panes[0]?.widget ?? null) : null;
   }
 
   /** The live widgets and the current scene (copies), for the `list` tool. */
@@ -483,7 +496,8 @@ export class Hub {
 
   /** Send what this device lacks of the widget; false when it was up to date. */
   private sendWidget(d: Session, w: Live): boolean {
-    const compiled = compile(w.spec, w.state, d.support);
+    const v2 = compile(w.spec, w.state, d.support);
+    const compiled = d.catalog1 ? toCatalog1(v2, d.catalog1.elements) : v2;
     const sent = d.sent.get(w.id);
     const set = sent && sent.rev === w.rev ? diff(sent.compiled, compiled) : null;
     d.sent.set(w.id, { rev: w.rev, compiled });
@@ -554,6 +568,7 @@ export class Hub {
       link,
       hello: null,
       support: FULL_SUPPORT,
+      catalog1: null,
       sent: new Map(),
       lastScene: "",
       cancelHello: null,
@@ -668,11 +683,14 @@ export class Hub {
         "profile",
         `unknown profile "${m.profile}"; known: ${PROFILE_IDS.join(", ")}`,
       );
-    if (m.catalog > SCHEMA_VERSION)
+    // Widgets are written for one catalog version: a device on another would draw them wrong
+    // (ADR 0002, amendment 2), so it is told to update instead. Except version 1, the board on
+    // the desk until its firmware follows (#68): it gets the widgets compiled down (catalog1.ts).
+    if (m.catalog !== SCHEMA_VERSION && m.catalog !== COMPAT_CATALOG)
       return this.fatal(
         d,
         "catalog",
-        `this hub knows catalog version ${SCHEMA_VERSION}, not ${m.catalog}`,
+        `this hub speaks catalog version ${SCHEMA_VERSION}, not ${m.catalog}${m.catalog < SCHEMA_VERSION ? ": update the device's firmware" : ""}`,
       );
     d.cancelHello?.();
     d.cancelHello = null;
@@ -692,13 +710,22 @@ export class Hub {
         this.devices.delete(old);
         old.link.close(4001, "replaced");
       }
-    d.support = m.elements ? new Set(m.elements) : FULL_SUPPORT;
+    d.catalog1 = m.catalog === COMPAT_CATALOG ? { elements: m.elements } : null;
+    d.support = d.catalog1
+      ? catalog1Support(m.elements)
+      : m.elements
+        ? new Set(m.elements as ElementType[])
+        : FULL_SUPPORT;
     d.sent.clear();
     d.lastScene = "";
     if (!again) {
       this.log(
         `device ${describeDevice(d.who)} connected (connection #${d.id}, ${m.profile}, firmware ${m.firmware}${d.link.remote ? `, from ${d.link.remote}` : ""}${d.link.lan ? ", LAN" : ""})`,
       );
+      if (d.catalog1)
+        this.log(
+          `device ${describeDevice(d.who)} speaks catalog version 1: widgets are compiled down for it until its firmware is updated`,
+        );
       if (verdict.unsignedOnLan)
         this.log(`WARNING: device ${m.device} is in UNSIGNED on the LAN (--lan-allow-unsigned)`);
       if (d.who.key) this.signIn.directory.seen?.(d.who.key, this.clock.now());

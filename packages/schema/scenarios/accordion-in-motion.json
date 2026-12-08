@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "accordion-in-motion",
   "title": "Accordion in motion",
   "description": "R3Motion as the OS plays it: four widgets in equal panes; the top button opens the first, the bottom button the next, api grows full screen and stays white, docs asks and opens, and its answer folds the stack back to equal panes.",
@@ -11,13 +11,14 @@
   },
   "widgets": {
     "pasta": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
           "props": {
-            "status": "calm"
+            "status": "calm",
+            "kind": "timer"
           },
           "children": ["value", "label", "bar"]
         },
@@ -48,20 +49,24 @@
       }
     },
     "api-working": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
           "props": {
-            "status": "working"
+            "status": "working",
+            "kind": "agent",
+            "since": {
+              "$elapsed": "2026-12-04T17:58:00Z"
+            }
           },
-          "children": ["state", "name", "detail"]
+          "children": ["headline", "name", "detail"]
         },
-        "state": {
-          "type": "Value",
+        "headline": {
+          "type": "Headline",
           "props": {
-            "text": "Working"
+            "text": "Running the test suite"
           }
         },
         "name": {
@@ -79,20 +84,23 @@
       }
     },
     "api": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
           "props": {
-            "status": "notice"
+            "status": "notice",
+            "kind": "agent",
+            "mark": "check",
+            "since": "now"
           },
-          "children": ["state", "name", "detail"]
+          "children": ["headline", "name", "detail"]
         },
-        "state": {
-          "type": "Value",
+        "headline": {
+          "type": "Headline",
           "props": {
-            "text": "Done"
+            "text": "Tests pass"
           }
         },
         "name": {
@@ -110,20 +118,24 @@
       }
     },
     "web": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
           "props": {
-            "status": "working"
+            "status": "working",
+            "kind": "agent",
+            "since": {
+              "$elapsed": "2026-12-04T17:59:40Z"
+            }
           },
-          "children": ["state", "name", "shrimp", "detail"]
+          "children": ["headline", "name", "detail"]
         },
-        "state": {
-          "type": "Value",
+        "headline": {
+          "type": "Headline",
           "props": {
-            "text": "Working"
+            "text": "Moving the header to the grid"
           }
         },
         "name": {
@@ -132,40 +144,33 @@
             "text": "web"
           }
         },
-        "shrimp": {
-          "type": "Shrimp",
-          "props": {
-            "state": "working"
-          }
-        },
         "detail": {
           "type": "Detail",
           "props": {
-            "text": [
-              "Read",
-              {
-                "$elapsed": "2026-12-04T17:59:40Z"
-              }
-            ]
+            "text": "Read"
           }
         }
       }
     },
     "docs": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
           "props": {
-            "status": "working"
+            "status": "working",
+            "kind": "agent",
+            "since": {
+              "$elapsed": "2026-12-04T17:59:00Z"
+            }
           },
-          "children": ["state", "name", "shrimp", "detail"]
+          "children": ["headline", "name", "detail"]
         },
-        "state": {
-          "type": "Value",
+        "headline": {
+          "type": "Headline",
           "props": {
-            "text": "Working"
+            "text": "Writing the setup guide"
           }
         },
         "name": {
@@ -174,41 +179,33 @@
             "text": "docs"
           }
         },
-        "shrimp": {
-          "type": "Shrimp",
-          "props": {
-            "state": "working"
-          }
-        },
         "detail": {
           "type": "Detail",
           "props": {
-            "text": [
-              "Write",
-              {
-                "$elapsed": "2026-12-04T17:59:00Z"
-              }
-            ]
+            "text": "Write"
           }
         }
       }
     },
     "docs-asks": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
           "props": {
-            "status": "needs-you"
+            "status": "needs-you",
+            "kind": "agent",
+            "since": {
+              "$elapsed": "2026-12-04T18:00:13Z"
+            }
           },
-          "children": ["question", "name", "choice"]
+          "children": ["headline", "name", "choice"]
         },
-        "question": {
-          "type": "Value",
+        "headline": {
+          "type": "Headline",
           "props": {
-            "text": "Run the migration on staging?",
-            "short": "asks"
+            "text": "Run the migration on staging?"
           }
         },
         "name": {

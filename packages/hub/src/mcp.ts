@@ -258,6 +258,8 @@ export function listing(snap: Snapshot) {
         status: c.status,
         ...(w.quiet ? { quiet: true } : {}),
         ...(c.surface ? { surface: c.surface } : {}),
+        ...(c.kind ? { kind: c.kind } : {}),
+        ...(c.mark ? { mark: c.mark } : {}),
         elements: c.elements.map((e): ListedElement => ({
           key: e.key,
           type: e.type,
@@ -335,13 +337,17 @@ export async function callTool(
       const a = AskArgs.safeParse(args);
       if (!a.success) return badArgs(a.error);
       const q = a.data;
-      const children = ["question", "choice", ...(q.label ? ["name"] : []), "shrimp"];
+      const children = ["question", "choice", ...(q.label ? ["name"] : [])];
       const spec = {
         schemaVersion: SCHEMA_VERSION,
         root: "widget",
         elements: {
-          widget: { type: "Widget", props: { status: "needs-you" }, children },
-          question: { type: "Value", props: { text: q.question } },
+          widget: {
+            type: "Widget",
+            props: { status: "needs-you", kind: "agent", since: "now" },
+            children,
+          },
+          question: { type: "Headline", props: { text: q.question } },
           choice: {
             type: "Choice",
             props: {
@@ -350,7 +356,6 @@ export async function callTool(
             },
           },
           ...(q.label ? { name: { type: "Label", props: { text: q.label } } } : {}),
-          shrimp: { type: "Shrimp", props: { state: "asks" } },
         },
       };
       const shown = hub.show(spec, by);

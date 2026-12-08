@@ -29,8 +29,16 @@ const TypeStyle = z.strictObject({
   sizes: perPane(z.array(z.number().int().positive()).min(1)),
 });
 
-/** A number, a number per pane, or a list of numbers (e.g. confetti positions). */
-const Metric = z.union([z.number(), perPane(z.number()), z.array(z.number())]);
+/**
+ * A number, a number per pane, a list of numbers (e.g. confetti positions), or a list per pane
+ * (e.g. how many lines each headline size may take there).
+ */
+const Metric = z.union([
+  z.number(),
+  perPane(z.number()),
+  z.array(z.number()),
+  perPane(z.array(z.number())),
+]);
 
 const Profile = z.strictObject({
   canvas: z.strictObject({
@@ -52,6 +60,12 @@ const Profile = z.strictObject({
     maxEqualPanes: z.number().int(),
     maxStrips: z.number().int(),
     maxPanes: z.number().int(),
+    /**
+     * The smallest pane the OS leaves an unanswered ask in on its own (its buttons show down to
+     * here). In an accordion the strips give way down to `minStrip` to make room for it.
+     */
+    askMin: PaneName,
+    minStrip: z.number().int().positive(),
   }),
   type: z.record(z.string(), TypeStyle),
   /**
@@ -86,6 +100,15 @@ const SurfaceColors = z.strictObject({
   accent: z.string(),
   /** Quiet strokes: an open list row, the device square of the handoff glyph. */
   muted: z.string(),
+  /** The dimmed button after an answer: an opaque muted colour of this surface (no blending). */
+  off: z.string(),
+  /** What is drawn on the accent: the cross in the cross badge. */
+  onAccent: z.string(),
+  /**
+   * The quiet grey of the position dots (#81): a widget that neither asks nor has news. Opaque,
+   * one step quieter than the text on this surface.
+   */
+  quiet: z.string(),
 });
 
 /**

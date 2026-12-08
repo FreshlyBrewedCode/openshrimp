@@ -1,0 +1,20 @@
+{
+  "items": [
+    {
+      "id": "r2",
+      "text": "Water the plants",
+      "due": true
+    },
+    {
+      "id": "r3",
+      "text": "Standup",
+      "at": "09:30",
+      "repeat": "weekdays"
+    },
+    {
+      "id": "r4",
+      "text": "Dentist"
+    }
+  ],
+  "next": 5
+}

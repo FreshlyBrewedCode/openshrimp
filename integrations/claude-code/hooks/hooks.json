@@ -1,5 +1,5 @@
 {
-  "description": "Reports this Claude Code session to the local OpenShrimp hub (project, branch, working / needs you / done). Silent when the hub isn't running.",
+  "description": "Reports this Claude Code session to the local OpenShrimp hub (project, a headline from the session title or the prompt, working / needs you / done / failed; headline=off keeps it in the session). Silent when the hub isn't running.",
   "hooks": {
     "UserPromptSubmit": [
       {

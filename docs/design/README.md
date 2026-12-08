@@ -1,8 +1,10 @@
 # Design language: Ember
 
-> From four rounds of design exploration (2026-12-04). The rendered boards in
-> [rounds/png/](rounds/png/) are the reference; where this text and a board disagree, the board
-> wins unless it is listed under "Superseded". Sources are in [rounds/boards/](rounds/boards/)
+> From five rounds of design exploration (rounds 1–4 on 2026-12-04, round 5 "information
+> hierarchy" on 2026-12-07/08, [round-5.md](rounds/round-5.md)). The rendered boards in
+> [rounds/png/](rounds/png/) are the reference: for how a pane is laid out, round 5's refined
+> boards (`R5b*.png`, not `R5bGrid*`) win over the earlier rounds. Where this text and a board
+> disagree, the board wins unless it is listed under "Superseded". Sources are in [rounds/boards/](rounds/boards/)
 > (`*.dc.html`: colours, sizes and SVGs, including the shrimp glyph, can be lifted from there)
 > and [rounds/html/](rounds/html/) (standalone pages). `rounds/render.sh` re-renders the PNGs
 > (needs node and nix chromium, see `LOCAL.md`).
@@ -27,17 +29,25 @@ element per screen.
 The machine-readable source is [`packages/schema/tokens.json`](../../packages/schema/tokens.json)
 (colours, surfaces, type scale, drop table, element metrics); this table is the summary.
 
-| Token           | Value     | Use                                          |
-| --------------- | --------- | -------------------------------------------- |
-| black           | `#000000` | background, calm                             |
-| warm white      | `#F4EFE8` | text; the "notice" surface                   |
-| orange          | `#FF6A3D` | the accent; the "needs you" surface          |
-| dim             | `#8A8580` | labels, detail text                          |
-| track           | `#2A2826` | bar and gauge tracks; "working" surface      |
-| calm 2          | `#1A1816` | second near-black for alternating calm panes |
-| dim on white    | `#5A5652` | detail text on a white surface               |
-| track on white  | `#DDD7CF` | bar and gauge tracks on the white surface    |
-| track on orange | `#C9502C` | bar and gauge tracks on the orange surface   |
+| Token           | Value     | Use                                                                     |
+| --------------- | --------- | ----------------------------------------------------------------------- |
+| black           | `#000000` | background, calm                                                        |
+| warm white      | `#F4EFE8` | text; the "notice" surface                                              |
+| orange          | `#FF6A3D` | the accent; the "needs you" surface                                     |
+| dim             | `#8A8580` | labels, detail text                                                     |
+| track           | `#2A2826` | bar and gauge tracks; "working" surface                                 |
+| calm 2          | `#1A1816` | second near-black for alternating calm panes                            |
+| dim on white    | `#5A5652` | detail text on a white surface                                          |
+| track on white  | `#DDD7CF` | bar and gauge tracks on the white surface                               |
+| track on orange | `#C9502C` | bar and gauge tracks on the orange surface; the dimmed button on orange |
+| off on grey     | `#6E6964` | the dimmed button on the working surface                                |
+| off on white    | `#B4AEA6` | the dimmed button on the white surface; quiet dots on white             |
+
+Every fill is opaque: nothing on the device blends a translucent layer (no blur, no dimming
+overlay). Where something is "dimmed" (the button not chosen) it takes an opaque muted colour of
+its surface, the `off` role (`#5A5652` on black and calm 2). The position dots' quiet grey is the
+`quiet` role: dim (`#8A8580`) on black, calm 2 and grey, off on white (`#B4AEA6`) on white,
+track on orange (`#C9502C`) on orange.
 
 ## Status and surfaces
 
@@ -50,8 +60,29 @@ The machine-readable source is [`packages/schema/tokens.json`](../../packages/sc
 
 - **The surface travels with the widget:** a white or orange pane that grows becomes a white or
   orange full-screen widget, so you can tell what just grew. Black stays the default.
-- **Success and error:** a check or cross mark says _what_ happened; the surface says _how
-  urgent_ it is. See `R4Outcome.png`.
+- **What happened is a mark, how urgent is the surface:** the widget's `mark` (check, cross,
+  warning, info) is drawn as a badge on its kind icon (below); the status picks the surface.
+- **Failed** is a notice on black with the orange cross (`surface: "black"`, `mark: "cross"`),
+  as rounds 4 and 5 draw it; the cross is the only orange.
+
+### Marks: which goes with which status
+
+The validator refuses the rest (`MARK_STATUSES` in `packages/schema/src/catalog.ts`):
+
+| Mark     | calm       | working | notice | needs you | For an agent                          |
+| -------- | ---------- | ------- | ------ | --------- | ------------------------------------- |
+| none     | yes        | yes     | yes    | yes       | working, idle                         |
+| check    | once quiet | no      | yes    | no        | done                                  |
+| cross    | once quiet | no      | yes    | yes       | failed                                |
+| warning  | once quiet | no      | yes    | yes       | a warning                             |
+| info     | yes        | no      | yes    | no        | an info                               |
+| question | no         | no      | no     | yes       | set by the OS: an ask with a question |
+
+"Once quiet": a notice the OS lets go quiet keeps its mark on the calm surface; a widget cannot
+ask for calm with a check. A working widget never wears a mark: grey already says "not
+finished". The **question** badge is the OS's: a needs-you widget without a mark of its own
+whose Choice (or PhoneOption) asks a question (its headline ends in `?`). A reminder's "Take the
+trash out" with Later / Done asks none: a bell, no badge (`R5bMixed`).
 
 ## Presentation modes (owned by the OS, never by a widget)
 
@@ -67,6 +98,10 @@ The machine-readable source is [`packages/schema/tokens.json`](../../packages/sc
      reserved for status;
    - four columns only for short values.
 
+4. **Position dots** (OS chrome, #81, board `Cc2eDots` in draft PR #64): in focus with two or
+   more widgets, a column on the right edge says how many there are, which one this is and which
+   of the others ask. Below.
+
 How the OS applies these (peek timing, who opens, the seventh widget, surfaces) is in
 [architecture.md, Scene policy](../architecture.md#scene-policy-the-os). Rules the boards don't
 show, decided while building `packages/os` and **proposed, not yet confirmed by the user**:
@@ -75,7 +110,12 @@ show, decided while building `packages/os` and **proposed, not yet confirmed by 
   (R2Motion's peek is taller and pushes the timer; its "Focus" frame, 165/75, is not a pane size
   and is covered by the accordion and the middle button).
 - An ask opens its pane in a stack of three or more (as in `agents-and-timer`); in a split of two
-  its half is room enough. A notice only opens in an accordion. R2Motion's thirds frame shows an
+  its half is room enough. A notice only opens in an accordion. **An unanswered ask is never
+  left below a third by the OS on its own** (its buttons show down to a third): in an accordion
+  the strips give way from 34 down to 30 (`stack.minStrip`) so the open ask gets a third
+  (`stack.askMin`); with six panes the ask takes 80 and the five strips 30 each (`R5bMixed`).
+  An ask sits in a quarter or a strip only when the user opened another pane, or while another
+  ask holds the open pane. R2Motion's thirds frame shows an
   ask staying at a third when a third widget arrives: an ask opens when it arrives, not later.
 - An accordion is always vertical; a horizontal stack folds into a vertical accordion.
 - More than six widgets: the rest wait off screen (`overflow` in the scene, which a renderer may
@@ -89,6 +129,30 @@ show, decided while building `packages/os` and **proposed, not yet confirmed by 
   filled with a check, the other one dimmed, no more touches. The OS keeps an answered widget
   on screen for 1 s after the answer (`ANSWERED_MS`) before a dismissal takes it away, so the
   confirmation is seen; the device knows what it chose, so the scene needs nothing new.
+
+### Position dots
+
+Chosen on #69 (2026-12-08): **the dots of variant 1 with the behaviour of variant 3**
+(`CcDots`, the rules in `control-centre.md` and `Cc2eDots`, draft PR #64). Built in #81: the OS
+fills the scene's `dots`, the device (`shrimp_core::dots`) and the simulator (`sim/dots.ts`)
+draw and time them alike.
+
+- **Where:** only in full screen (focus) with two or more widgets; a split, a stack, an
+  accordion and the device's own screens (the tiles, "No hub") have none: everything is on
+  screen there. A column centred on the right edge, 13 units in (inside the 30-unit margin,
+  never over content). Dots of 8, 6 apart; the one in view is the long mark, 8 × 20. Top to
+  bottom is the order left (up) and right (down) step through; at most six (the OS pages
+  through six at most). Tokens: `metrics.Dots`.
+- **Colours** (opaque, the surface's roles): the one in view and a widget with news (`notice`)
+  in the text colour; an ask in the accent (orange, black on orange); the rest in `quiet`. The
+  surface is the pane's under the column.
+- **When** (`brief`, the default): all of them for 2 s after a move (another widget in view),
+  on arriving in focus and after a wake (on the device also when the control centre closes);
+  then they shrink to nothing in 0.2 s and **only the asks stay**, each in its own place in the
+  column, never the one in view. Nobody else asks: no dots. An orange dot appears the moment
+  its widget asks and goes when it is answered (a scene with new statuses; no new brief).
+- **A setting, later:** `always` (all of them all the time) and `off` exist on the device as
+  `tune dots=brief|always|off` (kept); nothing on the device or the phone offers it yet.
 
 ### Motion
 
@@ -135,14 +199,16 @@ bilinearly from the nearest larger baked size holds 30 fps, and the scaling meth
 tell apart on the device. The rules:
 
 - **What persists moves and scales.** The two end layouts are display lists, and a draw with
-  the same **key** in both (the label, the value with its unit, the shrimp's body, a disc, the
-  bar's track and fill, a list row) is one thing in two places:
+  the same **key** in both (the byline's icon, badge and time, the name, the headline, the value
+  with its unit, the bar's track and fill, a list row) is one thing in two places:
   - it moves and resizes from its old box to its new one on the pane's eased progress, so it
     lands with the pane; colours mix (sRGB) where they differ (on the surface's clock);
   - **text scales:** the line's anchor (its aligned side, the middle of its first line) travels
     in a straight line and the glyphs scale with the line's width, so the size changes
     continuously and monotonically; the glyphs come from the old layout's run until halfway,
-    then from the new one's, both scaled to the same box (the switch does not show).
+    then from the new one's, both scaled to the same box (the switch does not show); the
+    tracking moves between the two ends' too, so a headline that changes from the small style
+    (−0.01 em) to the large one (−0.03 em) keeps one glyph size across the switch.
 - **What changes cross-fades in place.** A text that **reads differently** at the two ends (a
   short form, another string, other line breaks, an ellipsis elsewhere) cross-fades inside that
   moving box, both versions at the same in-between size: two texts that mostly agree ("12 files
@@ -174,10 +240,11 @@ tell apart on the device. The rules:
 - **At rest** nothing changes: every pane draws exactly its layout (checked pixel for pixel),
   and the first and last frames of every move are one frame of eased motion away from rest
   (`packages/lab/src/sim/transitions.test.ts` checks every transition of every scenario).
-- Known limits: elements whose paths cross (the shrimp moving from above the value to beside
-  it, an overline label dropping beside its value) overlap for a few frames; a text that
-  changes travels with its box (an ask's "asks" at the strip's right becomes the question at the
-  left). A content update that interrupts another content update (not a move) still restarts
+- Known limits: elements whose paths cross (an ask's question moving from beside the icon to
+  under the byline) overlap for a few frames; the shrimp at full screen (56, its regular cut) and
+  at 22 (its heavier cut) are two glyphs, so the icon cross-fades between an outcome and a split
+  instead of scaling; a text that changes travels with its box (a strip's headline at the right
+  becomes the headline under the byline). A content update that interrupts another content update (not a move) still restarts
   from the spec before; a snapshot reaches back one interrupted move, older ones start from
   their layout.
 
@@ -216,184 +283,270 @@ text run with its position, **a scale and an origin**, and an opacity.
 ### Buttons
 
 The device has three physical buttons on its **top edge**, left to right: **left**, **middle**,
-**right** (the simulator draws them the same way). **Confirmed on the device (2026-12-07), except
-the nothing-open rule in the first two rows, which that playtest changed and is still to be
-checked on the board.** One rule runs through every layout: **left means up** (the pane above,
-the previous widget, the first one or option), **right means down** (the pane below, the next
-widget, the last one or the second option). The reducer calls them `top` and `bottom`; they are
-names for the directions, left = `top`, right = `bottom`, in every state.
+**right** (the simulator draws them the same way). One rule runs through every layout: **left
+means up** (the pane above, the previous widget, the first one or option), **right means down**
+(the pane below, the next widget, the last one or the second option). The reducer calls them
+`top` and `bottom`; they are names for the directions, left = `top`, right = `bottom`.
 
-| Button                | Stack or accordion                                                                                                                                 | Focus                       | While a peek rises       |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |
-| left (`top`)          | open the pane above (nothing open: the first one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen | settle it into the split |
-| right (`bottom`)      | open the pane below (nothing open: the last one); past the last, back to equal panes (an accordion stops at the last)                              | next widget full screen     | settle it into the split |
-| middle                | focus the open pane full screen (nothing open: the most urgent one)                                                                                | back to the stack, it open  | look at it (focus)       |
-| long middle           | dismiss the open pane if it is a notice ("seen")                                                                                                   | dismiss it if a notice      | dismiss it if a notice   |
-| long left, long right | not assigned (kept free, e.g. for push-to-talk)                                                                                                    |                             |                          |
+| Button           | Stack or accordion                                                                                                                                 | Focus                       | While a peek rises       |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |
+| left (`top`)     | open the pane above (nothing open: the first one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen | settle it into the split |
+| right (`bottom`) | open the pane below (nothing open: the last one); past the last, back to equal panes (an accordion stops at the last)                              | next widget full screen     | settle it into the split |
+| middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                                | back to the stack, it open  | look at it (focus)       |
+| long left        | on the widget you look at: an unanswered ask's first option; a notice: "seen" (dismiss it)                                                         | the same                    | the same, on the peek    |
+| long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                    | the same                    | the same, on the peek    |
+| long middle      | the device's own: the control centre at 1 s, then power off (never sent to the hub)                                                                | the same                    | the same                 |
 
-**Answering uses the same two buttons.** While exactly one unanswered question shows its
-buttons (a lone ask in focus, or the open pane of an accordion), **left picks the first option
-and right the second**, the way they sit on screen. In a split the pane has no room for the
-buttons: the press navigates as above (middle focuses the ask, then left and right answer).
+**One clock for every press** (#69, `control-centre.md`): under 0.3 s a press is short and fires
+on release; from 0.3 s a hold shows a mark under the held button and a release does nothing; left
+and right act at **0.8 s** while still down, where a hold means something; the middle button opens
+the control centre at 1 s, says "Keep holding to power off" at 2 s and powers off just before the
+power chip would. Where a hold means nothing (left or right on a calm or working widget, in the
+tiles, right on a notice) nothing shows and the release is a short press however long it took.
+
+**Short presses always navigate. Answering is a long press** on the widget you look at: the
+focused widget, the open pane of a stack, or the peek; in an even split (nothing open) the only
+unanswered ask on screen, if there is exactly one. While left or right is held on an ask, the
+option it picks fills from the held button's side and the other dims; at 0.8 s it is chosen and
+shows "got it". The first option is the left one on screen, so the left button takes it.
 
 Asks are never dismissed with a button (answer them), nor are calm or working widgets (their
 owner removes them). Touching a choice on a peeking widget settles the peek.
 
-**A device without touch answers with the buttons** (the C6 board; the simulator has touch and
-needs no such rule). While exactly one unanswered Choice shows its buttons on screen, **top**
-chooses its first option and **bottom** its second (the left and the right one on screen), on
-the device at once ("got it"); middle and the long presses keep their meaning above. Anything
-else, two Choices on screen, or a Choice in a pane too small for its buttons (a half, a third or
-a strip), leaves top and bottom to the table: middle first focuses the ask, then top or bottom
-answers it. The first option is the left one on screen (stacked: the upper one), so the left
-button takes it. _Proposed, from the C6 firmware (#35); that the left button took the first
-option is confirmed on the board (#58)._ On the C6 the buttons are, left to right on the top
-edge, BOOT, PWR, KEY.
+**A device without touch answers on the device itself:** the C6 board decides from the scene
+whether a hold means something (the looked-at pane holds an unanswered Choice whose buttons
+show, or it is a notice), shows the hold at once, and at 0.8 s chooses the option itself ("got
+it") and sends `choose`; for a notice it sends the long `top` and the hub's OS dismisses it. Long
+middle stays on the device. _From the C6 firmware (#69); replaces the rule of #35 that a short left /
+right answered a lone ask._ On the C6 the buttons are, left to right on the top edge, BOOT, PWR,
+KEY.
 
 **A dimmed or dark screen** (the device dims after a while without a press or news, then turns
 off): the first press only wakes it and does nothing else; a widget that newly wants attention
-wakes it too. _Proposed, from the C6 firmware (#58)._
+wakes it too. The middle button's hold counts on from a dark screen (the control centre at 1 s). _From the C6 firmware (#58, #69)._
 
 **A pane you opened stays yours.** The OS folds back only what it opened itself: a pane opened
 or focused with the buttons stays when the ask that came along is answered or goes, until you
-move it again. There is no visual cue for this yet (whether there should be one is a design
-question for round 5); it is documented here and in the simulator's docs.
+move it again. There is no visual cue for this yet.
+
+## What a pane says (round 5)
+
+Every pane says, in this order of attention (`R5bSizes.png`):
+
+1. **How urgent:** the surface (calm, working, notice, needs you).
+2. **What kind of thing, and its state:** the **kind icon** with a **state badge**, always the
+   first thing in the pane, at the same size and place from a half pane down to the strip.
+3. **What is happening:** the **headline**, a phrase in plain words (at most 40 characters),
+   or, for a widget that measures something, the **value** (a number, a time). The hero at every
+   size.
+4. **Whose it is:** the **name** (the Label; for an agent the project, one field, no branch),
+   beside the icon.
+5. **Since when:** the time (the root's `since`), at the right end of the byline.
+6. **Detail:** one dim line, full screen only.
+
+**A widget never writes a state word** ("Working", "Done"): the surface and the badge say it.
+The validator refuses a Headline or Value that is only a state word.
+
+### The byline
+
+`[icon 22 + badge 12]  9  name (15, 600, text colour) … time (14, 500, dim)`, 22 high, drawn by
+the OS from the root's `kind`, `mark` and `since` and the Label. It gives way in this order: the
+time takes its short form (minutes: `2m 14s` → `2m`), the time drops, the name is cut with an
+ellipsis. A ticking time reserves its widest form, in both forms.
+
+### The kind icon and the badge
+
+- **One size:** the kind icon is 22 units in the byline and in every row, on every surface
+  (`metrics.Icon`). The **badge** is 12 units with a ring of the surface colour (its glyph
+  carries the ring: a 48 core in a 60 view box), overhanging the icon's box by 4 to the right
+  and, by pane size, 3 below at full and half, 1 at a third, 0 at a quarter and in a strip
+  (`metrics.Badge`; lifted in the small panes from the boards' 4 after the user's review: "the
+  badge icon is a bit too far down" there).
+- **The full-screen outcome** takes the large icon: 56 with a 25 badge (below).
+- **Colours:** icon and badge are the text colour, the mark cut in the surface colour. The cross
+  is the accent (orange with a black cross; on orange black with an orange cross), and with a
+  cross the icon is drawn in the dim colour (it did not make it). The info is a ring. Opaque.
+- **Kinds** (`glyphs.json`, `kind*`; one style: solid shapes on a 24 grid, details cut out in the
+  surface colour, the weight of the shrimp; `R5bIcons.png`):
+
+  | Kind       | Icon                                                                | For                             |
+  | ---------- | ------------------------------------------------------------------- | ------------------------------- |
+  | `agent`    | the shrimp (its heavier cut below 40 units, the regular above)      | any coding agent; the hero icon |
+  | `timer`    | a stopwatch                                                         | timers, stopwatches             |
+  | `reminder` | a bell                                                              | reminders, alarms               |
+  | `mail`     | an envelope                                                         | mail, inboxes                   |
+  | `battery`  | a battery (round 5's `device`, renamed: "it just reads as battery") | batteries, power                |
+  | `device`   | the device: a rounded screen with three buttons on its top edge     | the device itself, ShrimpOS     |
+  | `app`      | four rounded squares, one a disc                                    | anything else (the default)     |
+
+  The other kinds of round 5 (calendar, message, list, home, light, climate, weather, music,
+  lock, chart) come as they are needed. The assistant picks one when it writes a widget or an
+  app; the user may override it later.
+
+- **Badges** (`badgeCheck`, `badgeCross`, `badgeWarning`, `badgeInfo`, `badgeQuestion`): told
+  apart by shape: three discs (check, cross, question), a triangle, a ring.
+- **The shrimp in a byline** is the plain glyph with no states. State shrimps belong to the
+  multi-entity grid (not approved yet); the assistant's own orange shrimp to the celebration and
+  the toast.
+
+## What shows at each size
+
+Widths are the 180 units between the paddings; "usable" is the height between the paddings
+(`metrics.Pane.paddingY`).
+
+| Size (usable) | Headline widget                                                                     | Value widget                   |
+| ------------- | ----------------------------------------------------------------------------------- | ------------------------------ |
+| full (180)    | byline; headline 44, 36 or 28 on up to 3 lines (4 at 28); detail if 28 units remain | byline; value 72; detail       |
+| half (87)     | byline; headline 32 on one line, else 28 or 22 on two                               | byline; value 48               |
+| third (58)    | byline; headline 28 or 22 on one line                                               | one row: icon, name … value 28 |
+| quarter (42)  | byline; headline 17 on one line                                                     | one row: icon, name … value 24 |
+| strip (26)    | one row: icon, name … headline 15, or the time, or nothing                          | one row: icon, name … value 15 |
+
+- **The headline takes the largest size at which it fits whole**; at the smallest it is cut at
+  the end of its last line with an ellipsis. Sizes and line counts: `type.headline`,
+  `type.headlineSmall` (17 and 15, tracking −0.01 em) and `metrics.Headline.lines`.
+- **Drop order, the same everywhere:** the detail › the seconds of the time › the time › the
+  headline steps down its sizes › the headline is cut › the name is cut.
+- **In a strip the headline goes before the name is touched:** it shows whole or cut while at
+  least ten of its characters fit beside the whole name (`Headline.stripMinChars`); otherwise
+  the time takes its place if it fits; otherwise the right side is empty and the badge alone
+  says the state. The name is cut only when it does not fit alone.
+- **An outcome or a notice at full screen** (a widget's check, cross, warning or info, and only
+  a Label, a Headline or Value with its Unit, a Detail) takes the big-icon form: the icon at 56
+  with a 25 badge, 11 below it the name with the time at the right, then the headline (44 or 36
+  on two lines, 28 on three) and the detail if 24 units remain (`metrics.Outcome`). The margin
+  under the big icon is 11 (the boards' 8; "a bit more margin", the user's review). In every
+  smaller pane it is the ordinary byline.
+- **A value widget** keeps its number where an agent has its headline: under the byline at full
+  and half; at a third and below one row (icon, name … value), the unit riding smaller (14) above
+  the strip and at the value's size in a strip; a bar thins under the row at a third and becomes
+  the pane's bottom edge below.
+- **Other elements** (steps, the handoff glyph, a short code, a bar, lists, a trend, a toggle,
+  buttons) follow the hero in the column at full and half (`columnOrder`); below a half a list
+  shows its next row where a headline would be, a toggle its words where a value would be.
+- **Narrow panes** (columns of a horizontal stack, ≤ 100 wide): the hero over the name, centred
+  (`profiles.square-240.narrow`).
+
+## Asks: the buttons never drop
+
+| Room                                         | Form                                                                                                                      |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| full                                         | byline; question 36 (2 lines), 28 or 22 (3 lines); buttons 46. A question still cut takes 22 on 4 lines and buttons of 40 |
+| an opened pane (≥ 120 usable, e.g. 168 high) | byline; question 28 or 22 on two lines; buttons 40                                                                        |
+| half (87 usable)                             | no name, no time: the icon, and beside it the question at 17 or 15 on two lines (36 high); 7; buttons 40                  |
+| third (58 usable)                            | the icon and the question at 15 on one line (22 high); 2; buttons 34 with 8 between                                       |
+| quarter, strip                               | no buttons: the ordinary row with the question badge                                                                      |
+
+- An ask's question is its Headline (a Value or the Label when it has none); the forms are
+  `metrics.Ask` and `metrics.Choice.height` (46, 40, 34).
+- Button labels are 17; when the longer one does not fit its button with 8 units each side
+  they are both 15 (always 15 in a third). The catalog's 10 characters fit at 15.
+- **Answered:** the chosen button is filled and wears a check before its label (the check alone
+  when both do not fit), the other one takes its surface's opaque `off` colour; neither takes
+  touches; the OS holds the widget for a second (`ANSWERED_MS`) before it goes.
+- The OS never leaves an unanswered ask below a third on its own (see the presentation modes).
 
 ## Collapse: one layout per widget
 
 A widget is designed **once**. It declares which elements to keep, in order; the system shrinks
-the value and drops the rest as the pane gets smaller (`R3Ladder.png`). Pane heights on the 240
-square: **full 240, half 120, third 80, quarter 60, strip ≈ 34**.
+the hero and drops the rest as the pane gets smaller. Pane heights on the 240 square: **full
+240, half 120, third 80, quarter 60, strip ≈ 34** (30 beside an opened ask).
 
-- Label and value change position between sizes: label above value at full and half; label
-  left, value right at a third and below. One small jump, not a continuous move.
-- **Keep-order is the order of the widget's children**, most important first (the "Keeps …"
-  lines in `R3Ladder.png`). It is not a visual order; the OS places each element by its type.
-  The checklist, for example, lists `List, Value (2/4), Label (Packing)`: a third keeps the
-  current row and the count, a strip (where the list has dropped) keeps the label and the count.
+- **Keep-order is the order of the widget's children**, most important first. It is not a
+  visual order; the OS places each element by its type (the byline first, then the hero).
 - **Drop table:** for each element and pane size, the form it takes there or `null` where it
   drops out (`profiles.square-240.drop` in `tokens.json`); the element catalog below is its
   prose version. Forms: bar `bar → thin → edge`, list `rows → next`, toggle `switch → words`,
-  result `disc → mark`, handoff `glyph → phone-mark`.
-- **Short forms:** a Label or Value may carry a `short` text for small panes (`Living room` →
-  `Living`, a question → `asks`), as the strips in `R3Ladder.png` and `R3Stack.png` show. The
-  strip prefers them; at a third and a quarter they are used when the full text would cut or
-  drop an element (a value's short form ranks below its smallest size). Narrow columns always
-  use them.
-
-### How the OS places elements (settled by the design lab)
-
-The lab's renderer (`packages/lab/src/render/layout.ts`, see
-[agents/lab.md](../agents/lab.md)) turns these rules into code; the Rust core follows the same.
-
+  handoff `glyph → phone-mark`, choice `buttons` down to a third.
+- **No short forms** (version 2): a name is cut, never swapped for another text.
 - **Step by threshold:** a pane takes the rules of the largest step it reaches, counting the
-  gaps of a full stack (four panes of 58.5 are quarters). In-between heights (100, 190) use the
-  step below them and centre their content.
-- **Who stays:** the drop table first, then at most three elements at half, then the space
-  left (padding per step in `metrics.Pane`): elements drop from the back of the keep-order;
-  the value never drops. The value takes the largest size of the scale that fits (it may wrap
-  to three lines at full, two at half).
-- **Keep-order wins over space:** nothing later in the keep-order shows while an earlier
-  element is dropped or cut for lack of room (only the drop table drops out of order). Before
-  anything is cut or dropped the value shrinks: down its sizes, then (in a row) to its `short`
-  form. A label (or a list row) that still doesn't fit whole is cut with an ellipsis, keeping
-  at least `metrics.Label.minChars` characters, rather than dropped: in a stack of agents the
-  label is how you tell them apart. _Proposed:_ in a row the label is the last thing to give:
-  the value first steps down through the row sizes (a third's, a quarter's, then the strip's
-  15 and 14; no size outside the scale) and takes its `short` form, and only when the full label
-  still doesn't fit beside the smallest value does the label go: its `short` form (agents: the
-  project name without the branch), else a cut that keeps every character that fits (not just
-  `minChars`, which stays the floor). At the strip a label's short form still comes first, except for a "project · branch" label: that one shows whole when it fits. When label and value fit at the large size nothing changes.
-- **Time values are fitted in their widest form:** a value or detail with a `$countdown` or
-  `$elapsed` is measured (for its size, a cut, a drop) as its shape with every digit at the
-  font's widest digit, never as this second's digits, so it keeps its size and never flips
-  between cut and whole while it ticks. Every number after the first counts as two digits
-  (`3m 5s` is measured as `#m ##s`), so the shape only grows when the leading number gains a
-  digit or the unit changes (at 10 s, 1 min, 10 min, 1 h, …). A time is one word (it never
-  wraps), and a detail that ends with one is cut before it: `Bash · git pu… · 3m 30s`, the time
-  whole. Digits are still drawn proportional; only the measuring is fixed. Reference:
-  `timeShape` in `packages/schema/src/time.ts` and `widest`/`fit` in the lab's `layout.ts`; the
-  Rust core follows the same rule.
-- **One line for a word or two:** a value of up to `metrics.Value.oneLineWords` words takes a
-  smaller size on one line before it wraps ("Needs you"); wrapping is for questions.
-- **Where, by type:** full and half stack top to bottom: steps, result disc, handoff glyph,
-  shrimp, label, short code, value + unit, bar, details, list, trend, toggle, buttons. At half
-  the shrimp moves beside the label and value, and the result disc sits before the value. The
-  shrimp never takes width the label needs: a label too long to sit beside it gets the full
-  width and the shrimp moves beside the value alone, at its half size or its third size if
-  the value's lines are that tall; otherwise it drops.
-  Below a half, one row: `[shrimp] label or next list row … [mark] value`, a thin bar or the
-  steps under it, the edge at the bottom.
-- **The label becomes an overline** (caps, 12) next to a list (`PACKING · 2/4`), steps, a short
-  code, a wrapping value or a result disc at full.
-- **Units:** a word unit (`min`) rides smaller in the accent; a symbol (`°`, `%`) at the value's
-  size. In rows the unit takes the text colour.
-- **The bar's edge form** runs along the straight part of the pane's bottom edge, between the
-  corner radii, so a rounded corner never clips it.
-- **Narrow panes** (columns of a horizontal stack, ≤ 100 wide) show only value and label,
-  centred, at their own sizes (`profiles.square-240.narrow`).
-- Glyph geometry (shrimp and its states, disc and marks, handoff glyph, phone mark) is shared
-  data in `packages/schema/glyphs.json`, lifted from the boards.
+  gaps of a full stack (four panes of 58.5 are quarters). In-between heights use the step below
+  them and centre their content.
+- **Time values are fitted in their widest form:** a value, a detail or the byline's time with a
+  `$countdown` or `$elapsed` is measured as its shape with every digit at the font's widest digit
+  (`timeShape` in `packages/schema/src/time.ts`), so it keeps its size and never flips between
+  cut and whole while it ticks. A time is one word (it never wraps), and a detail that ends with
+  one is cut before it: `Bash · git pu… · 3m 30s`, the time whole.
+- **Nothing on the device is smaller than 14 units.**
+- Every number above is a token (`tokens.json`), so the Rust core reads the same rules; the lab's
+  reference is `packages/lab/src/render/layout.ts`.
 
 ## Type scale
 
-Fonts are baked on the device at exactly these sizes, so the scale is a small fixed set per pane
-size (design units; the OS takes the largest that fits). Lifted from the boards, with near
-duplicates merged (e.g. 64 and 58 → 60, 54 → 60, 38 → 36, 21 → 22) to keep the set of baked
-sizes small.
+Fonts are baked on the device at exactly these sizes (weight × size; every new size costs flash,
+about 30 bytes per px² per full character set at 2×), so the scale is a small fixed set per pane
+size; the OS takes the largest that fits.
 
-| Style      | Weight, tracking    | full              | half           | third    | quarter  | strip |
-| ---------- | ------------------- | ----------------- | -------------- | -------- | -------- | ----- |
-| value      | 700, −0.03 em       | 96 72 60 44 36 28 | 60 48 40 32 22 | 28 24 22 | 24 22    | 15 14 |
-| unit       | 700                 | 36 22             | 22             | as value | as value | –     |
-| label      | 600                 | 16                | 15             | 15       | 15       | 14 13 |
-| overline   | 700, +0.08 em, caps | 12                | 12             | –        | –        | –     |
-| detail     | 500                 | 16                | 15             | –        | –        | –     |
-| list row   | 600                 | 20                | 20             | 20       | 17       | –     |
-| button     | 600                 | 17                | 17             | –        | –        | –     |
-| short code | 700, +0.02 em       | 72                | 60             | –        | –        | –     |
+| Style          | Weight, tracking | full           | half           | third    | quarter | strip    |
+| -------------- | ---------------- | -------------- | -------------- | -------- | ------- | -------- |
+| headline       | 700, −0.03 em    | 44 36 28       | 32 28 22       | 28 22    | –       | –        |
+| headline small | 700, −0.01 em    | –              | 17 15 (an ask) | 15       | 17      | 15       |
+| value          | 700, −0.03 em    | 72 60 44 36 28 | 48 40 32 22    | 28 24 22 | 24 22   | 15 14    |
+| unit           | 700              | 36 22          | 22             | 14       | 14      | as value |
+| name (label)   | 600              | 15             | 15             | 15       | 15      | 15       |
+| time           | 500              | 14             | 14             | 14       | 14      | 14       |
+| detail         | 500              | 16             | –              | –        | –       | –        |
+| list row       | 600              | 20             | 20             | 20       | 17      | –        |
+| button         | 600              | 17 15          | 17 15          | 15       | –       | –        |
+| short code     | 700, +0.02 em    | 72             | 60             | –        | –       | –        |
+
+Version 2 adds two baked sizes, **17/700** (the small headline) and **14/500** (the time), and
+drops four: **96/700** (a value under a byline is at most 72), **16/600**, **14/600** and
+**13/600** (the name is 15 everywhere; 14/600 stays baked for the narrow columns). 22 sizes
+become 20 (`bakedFontSizes()`). **12/700** (the overline) and **15/500** (the detail at half)
+are no longer drawn by the lab but stay in `tokens.json` until the Rust core follows (#68), and
+with them two more sizes the device need not bake.
 
 ## Element catalog
 
-Eighteen parts, each with the size at which it drops out (`R3Elements.png`, `R4Elements.png`).
+Seventeen elements (catalog version 2, [ADR 0002](../adr/0002-widget-format.md), amendment 2),
+plus the root.
 
-| Element      | Rule                                                                             |
-| ------------ | -------------------------------------------------------------------------------- |
-| label        | stays down to the strip                                                          |
-| value        | number, time or one word; never drops, only scales                               |
-| unit         | rides on the value; drops at the strip                                           |
-| detail       | one dim line; full and half only                                                 |
-| bar          | thins at a third; becomes the pane's bottom edge below that                      |
-| edge gauge   | the screen border as a gauge; full screen only, an occasional touch, not a theme |
-| steps        | up to seven segments; drops below a third                                        |
-| list row     | four at full, two at half, the next one below that                               |
-| toggle       | becomes the words on / off below a half                                          |
-| choice       | two buttons; half or larger                                                      |
-| shrimp       | four states: idle, working, asleep, asks; drops below a third                    |
-| trend        | up to twelve bars; full and half only                                            |
-| result       | check or cross in a disc; a bare mark below a half                               |
-| celebrate    | happy shrimp and confetti; full screen only, ends a flow                         |
-| code to scan | QR, always black on white; full screen only                                      |
-| short code   | up to six characters to compare; full and half                                   |
-| handoff      | device-to-phone glyph; a phone mark below a half                                 |
-| phone option | either choice button can send the step to the phone                              |
+| Element      | Rule                                                                                         |
+| ------------ | -------------------------------------------------------------------------------------------- |
+| Widget       | the root: `status`, `surface?`, `kind?` (the icon), `mark?` (the badge), `since?` (the time) |
+| label        | the byline's name, beside the icon at every size; cut last                                   |
+| headline     | a phrase (≤ 40); the hero of a widget without a value; steps down, cut last, never drops     |
+| value        | a number, a time or a one-word measurement (≤ 12); never drops, only scales                  |
+| unit         | rides on the value, smaller above the strip                                                  |
+| detail       | one dim line; full screen only                                                               |
+| bar          | thins at a third; becomes the pane's bottom edge below that                                  |
+| edge gauge   | the screen border as a gauge; full screen only, an occasional touch                          |
+| steps        | up to seven segments; ends in a check; drops below a third                                   |
+| list row     | four at full, two at half, the next one below that                                           |
+| toggle       | becomes the words on / off below a half                                                      |
+| choice       | two buttons, down to a third; long left / right answer it                                    |
+| trend        | up to twelve bars; full and half only                                                        |
+| celebrate    | happy shrimp and confetti; full screen only, ends a flow                                     |
+| code to scan | QR, always black on white; full screen only                                                  |
+| short code   | up to six characters to compare; full and half                                               |
+| handoff      | device-to-phone glyph; a phone mark below a half                                             |
+| phone option | either choice button can send the step to the phone; as choice                               |
+
+Gone in version 2: **shrimp** (the agent is `kind: "agent"`; state shrimps wait for the grid) and
+**result** (it is the root's `mark`, with warning and info added).
 
 ## The shrimp
 
-A component of the kit, not the theme (`R2Shrimp.png`). Liked: the thought bubble, sparkles,
-shrimp segments as a progress indicator, the celebrating shrimp with confetti, the pale "oops"
-shrimp. It stands in for the agent, fills empty states (`All clear`), counts steps, and shows
-up at boot (`openshrimp` wordmark) and at night (dimmed).
+The hero icon (`kind: "agent"`) and a component of the kit, not the theme (`R2Shrimp.png`): the
+celebrating shrimp with confetti ends a flow; the assistant's orange shrimp is kept for elevated
+moments (the celebration, the toast of round 5, not designed yet); playful state shrimps are for
+the multi-entity grid of a later round.
 
 ## Pairing and handoff
 
 QR code as the entry point for pairing, then a short code to compare, ending in the celebration
-(`R4Handoff.png`). A step that moves to the phone shows the handoff glyph and stays calm while
-you are away; the answer comes back as a result.
+(`R4Handoff.png`; the device's own widgets take `kind: "device"`). A step that moves to the phone
+shows the handoff glyph and stays calm while you are away; the answer comes back as a notice
+with a check.
 
 ## Proposed, not yet confirmed by the user
 
-- Confetti only ends a flow; a background task finishing gets a quiet white "Done".
+- Confetti only ends a flow; a background task finishing gets a quiet white notice with a check.
+- Round 5's open questions for the panel (`round-5.md`): the 12-unit badge at arm's length, the
+  22-unit shrimp's weight against the solid icons, 17 at a quarter and 15 in a strip, the
+  byline's 15 and 14 on grey, buttons of 34 in a third, strips of 30, the pale shrimp with the
+  orange cross on black, the cost of a byline per pane.
 - A handed-off step stays black, not orange.
 - The shrimp mostly delivers good news; the "oops" shrimp is the optional exception (the user
   likes it).
@@ -409,8 +562,7 @@ you are away; the answer comes back as a result.
   and track on orange (above). Check them on the device.
 - The value weight: round 3's ladder uses 600 at full and half, every later board 700;
   `tokens.json` uses 700.
-- The pale "oops" shrimp (`R4Outcome.png`) is not a shrimp state in the catalog yet (proposed,
-  not confirmed).
+- The pale "oops" shrimp of `R4Outcome.png` became the pale agent icon with the cross (round 5).
 - Fixed in the lab: the timer's edge line in `R3Ladder.png` is no longer clipped by the rounded
   corner (it runs between the corner radii).
 - Decided in the lab: the "working" surface is `#2A2826` (palette A, `R2Status`). The working
@@ -418,8 +570,16 @@ you are away; the answer comes back as a result.
   working pane must not look like a calm one.
 - The four-column stack has its own sizes now (value 26 or 22, label 14); the OS still has to
   use them.
+- Two agents in one project now look alike (the branch is gone from the byline); how to tell
+  them apart is open (round 5).
 
 ## Superseded (do not carry forward)
+
+- Round 5 (catalog version 2) supersedes the earlier rounds' pane content: the big state word as
+  the hero (`Working`, `Done`), the label above or beside the value with the shrimp beside it,
+  `short` forms, the overline, the result disc and the shrimp as an element. The boards of rounds
+  3 and 4 still hold for motion, surfaces, stacks, the catalog's other elements and handoff.
+- Round 5's first pass (`R5*` without `b`) and the multi-entity grid (`R5bGrid*`, not approved).
 
 - The 2 × 2 "Quad" frame in `R2Split.png` and the 2 × 2 "four states" tile in `R2Shrimp.png`.
 - The blue in `Signal.png`.
@@ -431,7 +591,8 @@ you are away; the answer comes back as a result.
 
 ## Board index
 
-Most relevant first: round 4 (`R4Outcome`, `R4Handoff`, `R4Elements`, `R4Motion-frame1..4`),
+Most relevant first: round 5 refined (`R5bSizes`, `R5bLen*`, `R5bCompare`, `R5bOutcomes`,
+`R5bMixed`, `R5bIcons`, `R5bMoments`; [round-5.md](rounds/round-5.md)), round 4 (`R4Outcome`, `R4Handoff`, `R4Elements`, `R4Motion-frame1..4`),
 round 3 (`R3Stack`, `R3Ladder`, `R3Elements`, `R3Motion-frame1..5`), round 2 (`R2Split`,
 `R2Motion-frame1..5`, `R2Status` (palette A chosen), `R2Shrimp`), round 1 (`Main`,
 `Perimeter`, `Signal`, `Mascot`, `DotMatrix`, `Terminal`, `Instrument`, `Headline`).

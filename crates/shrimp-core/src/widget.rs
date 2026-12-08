@@ -13,9 +13,10 @@ use serde_json::{Map, Value};
 use crate::time::{parse_timestamp, Ms, Progress, TimeFormat, TimeText};
 use crate::tokens::{Status, Surface};
 
-/// The catalog's element types (`ELEMENT_TYPES` in `packages/schema`).
-pub const ELEMENT_TYPES: [&str; 18] = [
+/// The catalog's element types (`ELEMENT_TYPES` in `packages/schema`, catalog version 2).
+pub const ELEMENT_TYPES: [&str; 17] = [
     "Label",
+    "Headline",
     "Value",
     "Unit",
     "Detail",
@@ -25,9 +26,7 @@ pub const ELEMENT_TYPES: [&str; 18] = [
     "List",
     "Toggle",
     "Choice",
-    "Shrimp",
     "Trend",
-    "Result",
     "Celebrate",
     "ScanCode",
     "ShortCode",
@@ -35,10 +34,13 @@ pub const ELEMENT_TYPES: [&str; 18] = [
     "PhoneOption",
 ];
 
-/// The elements this core draws, for the device's `hello`: what agent status and asks use.
-pub const DRAWN: [&str; 7] = [
-    "Label", "Value", "Detail", "Bar", "Choice", "Shrimp", "Result",
-];
+/// The catalog version this core implements (`SCHEMA_VERSION` in `packages/schema`): the
+/// device's `hello` announces it, and a hub on another version refuses the device.
+pub const CATALOG: u32 = 2;
+
+/// The elements this core draws, for the device's `hello`: what agent status and asks use. The
+/// byline (kind icon, badge, time) is the root's and needs no element.
+pub const DRAWN: [&str; 6] = ["Label", "Headline", "Value", "Detail", "Bar", "Choice"];
 
 /// A text prop that may tick.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,22 +80,73 @@ pub struct ChoiceOption {
     pub value: String,
 }
 
+/// The kind icon a widget wears (the root's `kind`; default `app`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum WidgetKind {
+    Agent,
+    Timer,
+    Reminder,
+    Mail,
+    Battery,
+    Device,
+    #[default]
+    App,
+}
+
+impl WidgetKind {
+    pub fn from_name(s: &str) -> Option<WidgetKind> {
+        Some(match s {
+            "agent" => WidgetKind::Agent,
+            "timer" => WidgetKind::Timer,
+            "reminder" => WidgetKind::Reminder,
+            "mail" => WidgetKind::Mail,
+            "battery" => WidgetKind::Battery,
+            "device" => WidgetKind::Device,
+            "app" => WidgetKind::App,
+            _ => return None,
+        })
+    }
+}
+
+/// The state badge on the kind icon: a mark the widget sets (the root's `mark`, validated
+/// against the status by the hub), or the question the OS adds to an ask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mark {
+pub enum Badge {
     Check,
     Cross,
+    Warning,
+    Info,
+    /// Never on the wire: the OS adds it (`Widget::badge`).
+    Question,
+}
+
+impl Badge {
+    /// A mark as the root's `mark` spells it (not the question).
+    pub fn from_mark(s: &str) -> Option<Badge> {
+        Some(match s {
+            "check" => Badge::Check,
+            "cross" => Badge::Cross,
+            "warning" => Badge::Warning,
+            "info" => Badge::Info,
+            _ => return None,
+        })
+    }
 }
 
 /// An element's type and typed props.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
-    Value {
-        text: Text,
-        short: Option<String>,
-    },
+    /// The byline's name.
     Label {
         text: String,
-        short: Option<String>,
+    },
+    /// The hero of a widget without a Value: a phrase that steps down its sizes, cut last.
+    Headline {
+        text: Text,
+    },
+    /// A number, a time or one word.
+    Value {
+        text: Text,
     },
     /// Parts drawn joined with " · ".
     Detail {
@@ -102,15 +155,9 @@ pub enum Kind {
     Bar {
         value: Fraction,
     },
-    Shrimp {
-        state: String,
-    },
     Choice {
         options: Vec<ChoiceOption>,
         primary: usize,
-    },
-    Result {
-        mark: Mark,
     },
     /// An element the core does not draw (yet), by its type name.
     Other(String),
@@ -120,13 +167,12 @@ impl Kind {
     /// The catalog name of the element's type.
     pub fn type_name(&self) -> &str {
         match self {
-            Kind::Value { .. } => "Value",
             Kind::Label { .. } => "Label",
+            Kind::Headline { .. } => "Headline",
+            Kind::Value { .. } => "Value",
             Kind::Detail { .. } => "Detail",
             Kind::Bar { .. } => "Bar",
-            Kind::Shrimp { .. } => "Shrimp",
             Kind::Choice { .. } => "Choice",
-            Kind::Result { .. } => "Result",
             Kind::Other(t) => t,
         }
     }
@@ -137,13 +183,14 @@ impl Kind {
         let s = |k: &str| props.get(k).and_then(Value::as_str).map(String::from);
         let need = |k: &str| s(k).ok_or_else(|| alloc::format!("{ty}.{k} is missing"));
         Ok(match ty {
-            "Value" => Kind::Value {
-                text: text_of(props.get("text")).ok_or("Value.text is not a text")?,
-                short: s("short"),
-            },
             "Label" => Kind::Label {
                 text: need("text")?,
-                short: s("short"),
+            },
+            "Headline" => Kind::Headline {
+                text: text_of(props.get("text")).ok_or("Headline.text is not a text")?,
+            },
+            "Value" => Kind::Value {
+                text: text_of(props.get("text")).ok_or("Value.text is not a text")?,
             },
             "Detail" => {
                 let parts = match props.get("text") {
@@ -156,9 +203,6 @@ impl Kind {
             }
             "Bar" => Kind::Bar {
                 value: fraction_of(props.get("value")).ok_or("Bar.value is not a fraction")?,
-            },
-            "Shrimp" => Kind::Shrimp {
-                state: need("state")?,
             },
             "Choice" => {
                 let options: Vec<ChoiceOption> = props
@@ -184,13 +228,6 @@ impl Kind {
                     primary: primary.min(1),
                 }
             }
-            "Result" => Kind::Result {
-                mark: match s("mark").as_deref() {
-                    Some("cross") => Mark::Cross,
-                    Some("check") => Mark::Check,
-                    _ => return Err("Result.mark is check or cross".into()),
-                },
-            },
             other => Kind::Other(other.to_string()),
         })
     }
@@ -205,7 +242,7 @@ fn number_text(n: f64) -> String {
     }
 }
 
-fn text_of(v: Option<&Value>) -> Option<Text> {
+pub(crate) fn text_of(v: Option<&Value>) -> Option<Text> {
     match v? {
         Value::String(s) => Some(Text::Plain(s.clone())),
         Value::Number(n) => Some(Text::Plain(number_text(n.as_f64()?))),
@@ -272,6 +309,12 @@ pub struct Widget {
     pub status: Status,
     /// The widget's own surface, overriding its status's.
     pub surface: Option<Surface>,
+    /// The kind icon of the byline.
+    pub kind: WidgetKind,
+    /// The mark the widget sets on its icon (check, cross, warning, info).
+    pub mark: Option<Badge>,
+    /// The byline's time: a short text or an `$elapsed`.
+    pub since: Option<Text>,
     /// Keep-order: most important first.
     pub elements: Vec<Element>,
 }
@@ -280,6 +323,37 @@ impl Widget {
     /// The surface the widget asks for: its own, else its status's.
     pub fn own_surface(&self) -> Surface {
         self.surface.unwrap_or(self.status.surface())
+    }
+
+    /// The badge on the kind icon: the widget's mark, else the question the OS adds to a
+    /// widget that needs you and asks a question (its Headline, else its Value, ends in `?`)
+    /// with a Choice (the lab's `asksAQuestion`).
+    pub fn badge(&self) -> Option<Badge> {
+        if self.mark.is_some() {
+            return self.mark;
+        }
+        if self.status != Status::NeedsYou {
+            return None;
+        }
+        let choice = self
+            .elements
+            .iter()
+            .any(|e| matches!(e.kind, Kind::Choice { .. }));
+        let q = self
+            .elements
+            .iter()
+            .find_map(|e| match &e.kind {
+                Kind::Headline { text } => Some(text),
+                _ => None,
+            })
+            .or_else(|| {
+                self.elements.iter().find_map(|e| match &e.kind {
+                    Kind::Value { text } => Some(text),
+                    _ => None,
+                })
+            });
+        let asks = q.is_some_and(|t| t.at(0).trim().ends_with('?'));
+        (choice && asks).then_some(Badge::Question)
     }
 
     /// Applies a `patch` (`set[elementKey][prop]` = new whole value). A patch for another rev
@@ -310,11 +384,16 @@ impl Widget {
     pub fn next_change(&self, now: Ms) -> Option<Ms> {
         let mut next: Option<Ms> = None;
         let mut at = |n: Ms| next = Some(next.map_or(n, |m: Ms| m.min(n)));
+        if let Some(Text::Time(tt)) = &self.since {
+            at(tt.next_change(now));
+        }
         for e in &self.elements {
             match &e.kind {
                 Kind::Value {
                     text: Text::Time(tt),
-                    ..
+                }
+                | Kind::Headline {
+                    text: Text::Time(tt),
                 } => at(tt.next_change(now)),
                 Kind::Detail { parts } => {
                     for p in parts {

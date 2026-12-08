@@ -8,22 +8,23 @@ WebAssembly in the lab. `crates/shrimp-render` (std) renders the shared scenario
 
 ## How it is organised
 
-| Module                        | What it does                                                                                     | Lab reference                         |
-| ----------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------- |
-| `tokens`                      | Colours, surfaces, statuses, motion, the `square-240` profile, generated from the schema files   | `render/tokens.ts`                    |
-| `font`                        | Space Grotesk advances and pair kerning per weight; `Measure`, `FontMeasure`, `EstimateMeasure`  | `render/measure.ts`                   |
-| `time`                        | `$countdown`, `$elapsed`, `$progress`; ISO timestamps; `time_shape` (a time's widest form)       | `packages/schema/src/time.ts`         |
-| `protocol`, `widget`          | Hub messages parsed from JSON (`define`, `patch`, `scene`, …), `hello` and events written        | `packages/protocol`                   |
-| `layout` (`column`, `row`, …) | Widget + pane → which elements show, in which form, where (design units, keyed per element part) | `render/layout.ts`                    |
-| `frame`                       | `frame_of(scene)`, `interpolate(a, b, t, ms)`, easing, corners, separators                       | `sim/frame.ts`                        |
-| `display`                     | `compose(frame, widgets, now, measure)`: the screen as commands in 1/16 device pixels            | `render/WidgetPane.tsx`, `SceneView`  |
-| `morph`                       | `Morph`: a move with its content morphing between two layouts, prepared once, a list per frame   | `render/interpolate.ts`, `content.ts` |
-| `input`                       | Which Choice a device's buttons answer (`button_choice`); numbered events until `ack` (`Outbox`) | `device/state.ts`                     |
-| `buttons`                     | The one table: physical button → protocol name → navigates / answers                             | `sim/Device.tsx` (the button row)     |
-| `pace`                        | A device's motion speed and easing; `Timeline`: a move's absolute frame schedule                 | (device only)                         |
-| `idle`                        | Dim and screen off: `Idle` (active → dimmed → off, fades), news between scenes, countdowns       | (device only)                         |
-| `settings`                    | The `tune` settings a device keeps: parsed, clamped, written back as one `key=value` line        | (device only)                         |
-| `raster` (feature `raster`)   | `draw(list, area, buf, opts)`: any rectangle of a display list into RGB565; `raster::baked` data | the browser's canvas                  |
+| Module                                         | What it does                                                                                                                                                  | Lab reference                         |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `tokens`                                       | Colours, surfaces, statuses, motion, the `square-240` profile, generated from the schema files                                                                | `render/tokens.ts`                    |
+| `font`                                         | Space Grotesk advances and pair kerning per weight; `Measure`, `FontMeasure`, `EstimateMeasure`                                                               | `render/measure.ts`                   |
+| `time`                                         | `$countdown`, `$elapsed`, `$progress`; ISO timestamps; `time_shape` (a time's widest form)                                                                    | `packages/schema/src/time.ts`         |
+| `protocol`, `widget`                           | Hub messages parsed from JSON (`define` with `kind`, `mark`, `since`; `patch`, `scene`, …), `hello` (catalog 2) and events written                            | `packages/protocol`                   |
+| `layout` (`column`, `ask`, `row`, `byline`, …) | Widget + pane → which elements show, in which form, where (design units, keyed per element part); the byline the OS draws                                     | `render/layout.ts`                    |
+| `frame`                                        | `frame_of(scene)`, `interpolate(a, b, t, ms)`, easing, corners, separators                                                                                    | `sim/frame.ts`                        |
+| `display`                                      | `compose(frame, widgets, now, measure)`: the screen as commands in 1/16 device pixels                                                                         | `render/WidgetPane.tsx`, `SceneView`  |
+| `morph`                                        | `Morph`: a move with its content morphing between two layouts, prepared once, a list per frame                                                                | `render/interpolate.ts`, `content.ts` |
+| `input`                                        | Which Choice a device's buttons answer (`button_choice`); numbered events until `ack` (`Outbox`)                                                              | `device/state.ts`                     |
+| `buttons`                                      | The one table: physical button → protocol name → navigates / answers                                                                                          | `sim/Device.tsx` (the button row)     |
+| `pace`                                         | A device's motion speed and easing; `Timeline`: a move's absolute frame schedule                                                                              | (device only)                         |
+| `idle`                                         | Dim and screen off: `Idle` (active → dimmed → off, fades), news between scenes, countdowns                                                                    | (device only)                         |
+| `dots`                                         | The position dots (#81): the scene's `dots` drawn on the right edge; `Dots`, their clock (all for 2 s after a move or a wake, then only the asks); `DotsMode` | `sim/dots.ts`                         |
+| `settings`                                     | The `tune` settings a device keeps: parsed, clamped, written back as one `key=value` line                                                                     | (device only)                         |
+| `raster` (feature `raster`)                    | `draw(list, area, buf, opts)`: any rectangle of a display list into RGB565; `raster::baked` data                                                              | the browser's canvas                  |
 
 The way through: `HubMessage::parse` → `Widget` / `Scene` → `frame_of` (or `interpolate`) →
 `compose` → `DisplayList` → `raster::draw` per strip; in motion `Morph::new` once, then
@@ -47,7 +48,8 @@ token that is renamed or removed, which then fails to compile. Shapes map like t
   `f32`, a per-pane map is `PerStep`, a list is `&[f32]`;
 - `type` styles become `type_scale::VALUE` and friends, `drop` becomes `drop_form(type, step)`,
   surfaces, statuses and panes become enums (`Surface`, `Status`, `Step`);
-- glyph names become `GlyphId`, `shrimpStates` becomes `shrimp_look(state)`.
+- glyph names become `GlyphId` (with `roles()`, the colour roles in order: a `Draw::Glyph`
+  carries up to three colours in that order), `shrimpStates` becomes `shrimp_look(state)`.
 
 The fonts are the lab's own faces (`packages/lab/fonts/*.woff2`, Latin subset, OFL), decompressed
 to TTF (`woff2_decompress` from `nixpkgs#woff2`) so the build can read them. Widths are kept in
@@ -76,8 +78,9 @@ pixels of the whole frame there (tested on every scene), so the firmware picks t
   other size is drawn **bilinear from the nearest larger baked size** at sub-pixel positions
   (`Filter::Nearest`: the cheaper fallback). A character the size lacks comes scaled from the
   nearest size that has it (larger first).
-- **Glyphs of `glyphs.json`**: bilinear from the nearest larger rung of their ladder, one colour
-  per role, fitted and centred in the command's box like an SVG view box.
+- **Glyphs of `glyphs.json`**: at a baked size crisp at whole pixels (the icons and badges at
+  rest), else bilinear from the nearest larger baked size; one colour per role, fitted and
+  centred in the command's box like an SVG view box.
 - **Opacity** per command multiplies the coverage; blending is RGB565 with 5-bit alpha.
 - Colours convert to RGB565 by rounding each channel (truncating tints the warm white pink).
 
@@ -93,14 +96,23 @@ changes the baked set by changing `tokens.json` or `glyphs.json`:
 - **Characters in three tiers**: below 64 px every character of the face (229, the lab's Latin
   subset); from 64 px printable ASCII plus German letters and the typographic marks widgets use
   (`LATIN_EXTRA`); from 160 px only digits and what time and number values use
-  (`REDUCED_CHARS`). Thresholds are constants at the top of `bake.rs`.
+  (`REDUCED_CHARS`; no size of catalog version 2 is that large: the value's 72 is 144 px).
+  Thresholds are constants at the top of `bake.rs`. A character a size lacks (an "é" at 144 px)
+  comes scaled from the nearest size that has it.
 - **4-bit coverage**, two pixels to a byte (`baked::texel`).
-- **Glyphs**: every glyph and colour role of `glyphs.json` at a ladder of four rungs per octave
-  from 16 to 192 px (the view box's long side), drawn with a small vector rasterizer (arcs, paths
-  with lines and curves, circles, rounded rectangles; 6×6 supersampling).
+- **Glyphs**: the glyphs the core draws, every colour role, at the sizes the layout draws them,
+  from the tokens (`glyph_sizes` in `bake.rs`): the kind icons at `Icon.size` and `Icon.large`
+  (44 and 112 px; the shrimp's heavy cut `kindAgent` only at 44, `kindAgentLarge` only at 112),
+  the badges with their ring at `Badge.size` and `Badge.large` (30 and 63 px), and four rungs
+  per octave between the two (a morph between a split and an outcome scales through them; spike
+  #22's rule: drawn from the nearest larger size); the answered check at the button sizes.
+  Glyphs the core does not draw (the shrimp and its eyes, the handoff glyph, the phone mark) are
+  not baked. Drawn with a small vector rasterizer (paths with lines and curves, circles, rounded
+  rectangles; 6×6 supersampling).
 
-Flash: about 2.3 MB in total, 2.0 MB of text (the 144 px size alone is 346 KB) and 254 KB of
-glyphs. `cargo run --release -p shrimp-render --bin bench` prints the table per size.
+Flash: about 2.0 MB in total (catalog version 1: 2.3 MB): 1.9 MB of text (the 144 px size alone
+is 346 KB) and 160 KB of glyphs (254 KB before). `cargo run --release -p shrimp-render --bin
+bench` prints the table per size.
 
 ## The content morph (`morph`)
 
@@ -119,7 +131,10 @@ align`; the middle when the two ends align differently; on the first line's midd
   from the new one, both scaled to the same box. A text that reads differently (another string,
   a short form, other line breaks) cross-fades in that box: texts that mostly agree (`similar`:
   one is the other cut shorter) swap around the middle (k 0.4 to 0.6), others take turns
-  (`FADE` = 0.55 each way). Colours of the same text mix by line.
+  (`FADE` = 0.55 each way). Colours of the same text mix by line, and so does its letter
+  spacing (a headline is tighter than the small one: the tracking moves with the size, so the
+  glyphs keep one size across the switch from the old lines to the new; width follows without
+  measuring, as letter spacing adds the same after every character).
 - **Shapes**: rectangle, radius, colours (fill, stroke) and glyph boxes interpolate. Draws in
   one end only fade out (over the first 0.55 of the move, centred in the moving pane as its
   layout was) or in (over the last 0.55).
@@ -130,7 +145,13 @@ align`; the middle when the two ends align differently; on the first line's midd
   old end); one that changes in place (its pane stays) morphs over `motion.durations.content`
   from the move's start, eased; a surface change alone follows the surface's cross-fade. For a
   change without a new scene, make a `Morph` from the frame to itself with
-  `ms = motion::CONTENT_MS`.
+  `ms = motion::CONTENT_MS`. Colours follow a surface cross-fade while it runs; once it is over
+  the old end counts as on the new surface (the lab lays it out again there), so its colours
+  have arrived.
+- **Pairing keys of the byline**: the icon, the badge and the time are keyed `byline` (element
+  [`BYLINE`]) with parts `Icon`, `Badge`, `Time`, the name by its Label: the same at every pane
+  size, so they morph. The shrimp's two cuts are two glyphs: between an outcome and a split
+  the icon cross-fades instead of scaling, as in the lab.
 - **Interrupted moves**: `Morph::snapshot(frame, t)` keeps what each morphing pane shows; the
   next `Morph::new(…, Some(snapshot))` starts those panes from that picture (the lab's `drawn`).
 - **Panes that only shift** (same size and corners, same widget, same surface) keep the rest
@@ -171,6 +192,135 @@ and 1.2 to 1.4 times with nearest neighbour; `Crisp` 1.0 to 1.2 times. All of it
 text costs 3 to 4 times crisp text on the host (on the C6, #22 measured 1.7 to 2.1 times
 bilinear and 1.1 to 1.3 times nearest neighbour); fills and glyphs cost the same.
 
+### The C6 estimate (`bench`)
+
+Host timings rank C6 work wrongly (an x86 core has an FPU, wide stores, fast 64-bit division and
+square roots), so `bench` starts with an **estimate of the board's busy time per frame**
+(`shrimp_render::c6`; `cargo run --release -p shrimp-render --bin bench -- c6` prints only it):
+
+- `raster::draw_counted` draws exactly what `draw` (or `draw_moving`, or `draw_in` with a memo)
+  draws and counts the work by kind (`raster::Work`: pixels cleared, opaque run pixels, stored,
+  blended and reused blends, edge coverage evaluations, square roots, rows through corners,
+  crisp texels, scaled-blit columns and pixels, nearest-neighbour pixels, empty texels among
+  them, characters walked, commands). The counting is a const parameter of the canvas: `draw`
+  compiles without it.
+- `c6::Weights::C6` gives each unit its cost on the C6, fitted to the board in three rounds:
+  #35's `bench` of catalog 1 (clear 1.2 ms, an opaque full-screen fill 2.7, 7 ms for the 2,968
+  square roots the corner table saved: 2.4 µs each, the scaled shrimp 10 / 7 ms), then #79's
+  `bench` of this core (the split at rest: render 32.2 = fills 17.3 + text 12.4 + glyphs 2.9;
+  an agent at full screen 24.4 = 8.6 + 13.8 + 1.9; a 50 % fill 44.6; fills under the screen's
+  corners 6.3 to 8.5), then #79's second board run (`ac0226b`), whose `NUM|move` lines give
+  each move's mean compose and render a frame:
+  - **a reused blend 70 ns** (the 50 % fill went 44.6 → 21.8 ms with reuse; 218,028 of its
+    pixels reused, its corner rows and curves at their own weights; 95 ns is the whole fill
+    over every pixel);
+  - **a text texel 480 ns in a frame of a move, 195 in `bench`**. The four moves' render was
+    9 to 13 ms a frame above the model, and the gap is about 300 ns for every texel and nearest
+    pixel walked, on all four (full-screen move 33.0 ms render, split 43.5, accordion of six
+    17.6, ask leaving 39.5); nothing else fits it as well (a factor on all of render spreads
+    ±5 %). `bench` draws the same list again and again; the guess is the masks sit in the flash
+    cache there and not after a frame's compose. With 480 the four moves' mean render is within
+    2 % (33.4, 42.9, 17.4, 40.2);
+  - **compose 3.0 ms and 6.5 ms more a frame** (busy − compose − render on the board: 6.0 split,
+    7.7 full-screen, 7.5 ask leaving, 4.9 accordion), not 2 and 12: the first round had put
+    the missing render into the frame's overhead.
+
+  `bench`'s re-render of what is on screen (`c6::whole`) uses `Weights::bench` (texel 195).
+  At rest the model gives the split 29.5 against the board's 34.0 (fills 17.9 / 17.4, text
+  11.8 / 13.1, glyphs 2.2 / 3.1; the board's whole is 2.8 ms more than its parts). **Least
+  sure**: the text texel in a frame (one fit over four moves, cause not measured) and the split
+  between rows and curves in a fill (within 20 %).
+
+- A move is drawn on the firmware's schedule (`pace::Timeline`: 30 fps, 20 fps after two
+  frames over 33 ms, each frame showing its slot's moment, so a slow frame moves the next
+  ones), as `screen.rs` draws a frame (black fill left out, 48-column strips right to left,
+  unchanged strips skipped, changed ones drawn in the rows that changed, two buffers, the wire
+  at 105 ns a pixel) plus 2 ms of compose and 12 ms more per frame in motion (the last strip on
+  the wire, the strip compares, the morph's frame: #35's snapping frames had 7, #79's morph
+  frames 11 to 14), and with the firmware's steps down (`c6::Run::BOARD`: `draw_moving`, then
+  crisp, over `budget` 55 ms; `Run::BUDGET_50` is `tune budget=50`, `Run::CRISP_ONLY` is
+  `tune floor=off`, `Run::AC0226B` the firmware before the memo).
+  `c6::board_moves` are the board's moves with the widgets of #79's second run (agents with
+  project, headline and detail; an ask through MCP): a full-screen move, the split settling, an
+  accordion of six, the ask leaving, a peek rising. `c6::by_command` costs each command of a
+  frame (the frame without it, subtracted); `bench -- c6` prints it for the split's heaviest
+  frame.
+
+**Its error against the board** (#79's second run, `ac0226b`, 12 runs a move; the model as
+`Run::AC0226B`), fps and busy ms per frame:
+
+| Move             | Model                                                         | Board                                                            |
+| ---------------- | ------------------------------------------------------------- | ---------------------------------------------------------------- |
+| full-screen move | 21.2 fps, p50 43.3, max 48.9                                  | 21.5 fps, 44 / 52                                                |
+| split settling   | 18.7 fps: 49, 49, 48, 46, **77**, 55, then crisp from frame 7 | 18.7 fps: 49, 49, 48, 47, **71–74**, 52, then crisp from frame 7 |
+| accordion of six | 25.7 fps, p50 24.5, max 50                                    | 26.0 fps, 25 / 49                                                |
+| the ask leaving  | 19.2 fps: 52, 54, 54, then crisp from frame 4 (53, 67, 50 …)  | 19.2 fps: 59, 56, 57, then crisp from frame 4 (53, 63, 45 …)     |
+| a peek rising    | 30.9 fps, p50 18.9                                            | about 30 fps, 17                                                 |
+
+Within 1 ms on the split's first four frames, 3 to 6 ms high on its spike (+4 to 8 %) and on
+the frame after, 2 to 7 ms low on the first frames of the ask leaving; it steps down at the
+same frame as the board on both. Before the refit (second round) it was 9 ms low on every frame.
+
+**What it led to** (#79; everything below is pixel-exact for `draw`: every scene and every
+morph frame of every scenario and board move, `all` and `crisp`, bilinear and nearest, hashed
+before and after):
+
+- **Square roots on corners** were most of a split's frame (the ask's two pill strokes and its
+  fading primary button: 38 ms of 80 half-way): a coverage needs the distance only within half
+  a pixel of the arc, and then it lies in a 16-value window found by four halvings; a row's
+  corner insets are computed only for the corners that reach the strip (`RRect::row_in`), once
+  for both sides when they are alike, and a row's lower inset is the next row's upper one
+  (`Insets`, a small cache in the canvas).
+- **Nearest neighbour reads one texel per pixel**: no vertical pass into a row buffer first.
+- **A text run's walk ends** at the first glyph past the strip (glyphs only step right: the
+  face's smallest step, `FaceMetrics::min_step`, beats the tightest letter spacing; a run with
+  a combining mark walks to its end), and the pen's division is 32-bit (`place_fx_while`; the
+  C6 calls a library routine for a 64-bit one; not counted by the estimate).
+- **A blend is reused** when the pixel, the colour and the strength are those of the blend
+  before (`blend_run` for translucent fills: one blend a row over a pane's flat colour; `put`
+  for glyph interiors at partial opacity). Text fading in or out is mostly that.
+- **Corner insets are remembered across strips and frames** (`raster::Memo`, `draw_in`; the
+  firmware's `Screen` keeps one, 3 KB): an inset depends only on the radius and the row, so it
+  is never stale. Four ways per row's set, so a stroke's outer and inner edge do not evict each
+  other (a direct-mapped cache did: no hits at all). A button's pill, its outline and the
+  "Yes" fill took about 1,500 square roots a frame of the split, the same rows in every strip
+  they cross; now about 260 (−3 ms a frame). Pixel-exact (`tests/memo.rs`).
+
+**The split's spike** (frame 5, t 0.45) is the moment where everything fades at once (the
+lab's rule: what changes takes turns over `FADE` = 0.55 each way, overlapping between 0.45 and
+0.55). With a headline it is mostly **the headline's line change**: "Fix the login redirect"
+breaks into three lines at full screen and two in the half, the same text with other breaks,
+so it cross-fades, and at t 0.45 all five lines are drawn at 71 px (scaling 88 → 56 px, so no
+line can be cached across frames): the new two at 14 % (9.2 + 6.0 ms) and the old three at 4 %
+(5.9 + 5.1 + 3.7 ms), **30 of the frame's 68 ms of render**. Without a headline (the older agent
+shape) the board never stepped down on this move.
+
+**After the spike** (t 0.56 to 0.87) the frames render 40 to 45 ms: the new headline's two
+lines (11 ms), the two pill outlines and the "Yes" fill (11 ms, 3 ms less with the memo), the
+pane fills (7), the question (6), the name, time and glyphs (5). Nothing in them is fainter than
+`FADE_FLOOR`, so `draw_moving` changes no pixel there and saves nothing.
+
+**The firmware's steps down** (`crates/shrimp-firmware/src/motion.rs`): two frames in a row over
+`budget` at 20 fps switch the rest of the move to `raster::draw_moving`, two more to crisp
+(`tune floor=off` goes straight to crisp, as before). `budget` is a kept setting, 55 ms by
+default (the user's choice on #79; it was 50, the 20 fps period, up to `8e03d13`): a frame of 50
+to 55 ms runs late on the absolute schedule instead of stepping down. `c6::Run` carries it
+(`budget_ms`; `Run::BUDGET_50` is `8e03d13`). The estimate, as the firmware draws now (memo and
+steps):
+
+| Move                                     | `budget=50` (`8e03d13`): frames (busy ms; ~ `draw_moving`, * crisp) | `budget=55` (now)                                                                    |
+| ---------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| split settling                           | 49, 49, 48, 46, **74**, 52, 50~, 50~, 49~\*, 46\*; 19.2 fps         | 49, 49, 48, 46, **74**, 52, 50, 50, 50, 46; 19.2 fps, **no step down**               |
+| the ask leaving                          | 49, 51, 51, 52~, 51~, 49~\*, 42 …; 21.1 fps, max 52                 | 49, 51, 51, 52, **67**, 47 …; 19.8 fps, no step down: the spike stays one late frame |
+| full-screen move, accordion of six, peek | no step down                                                        | unchanged                                                                            |
+
+**What is left for the split**: its frames 6 to 8 sit 0 to 2 ms over 50 (by an estimate that is
+3 to 6 ms high on the frames around the spike), and the spike itself is 24 ms over. Pixel-exact
+work left on the table: empty texels are 36 % of what the text blits walk (zero-runs could be
+skipped; what an empty texel costs on the board is not known: `Work::empty` counts them for a
+fit), the rows through corners of fills and strokes (4.7 µs a row, fitted, not taken apart).
+The next lever is not pixel-exact and is a decision: see #79.
+
 ### Host renders and the lab
 
 ```sh
@@ -178,10 +328,19 @@ nix develop -c cargo run --release -p shrimp-render -- <scenario>|all --out /tmp
 nix develop -c cargo run --release -p shrimp-render -- split-in-motion --motion           # + morph frames (t 0.25, 0.5, 0.75)
 nix develop -c cargo run --release -p shrimp-render -- split-in-motion --move 7 0,480,960  # one move at those ms
 nix develop -c cargo run --release -p shrimp-render --bin bench                           # time, stack, heap, flash
+nix develop -c cargo run --release -p shrimp-render --bin dots -- /tmp/dots                 # the position dots, against Cc2eDots
 nix develop -c bun run lab &                                                              # then:
 nix develop -c crates/shrimp-render/scripts/core-vs-lab.sh /tmp/core-vs-lab [scenario…]  # side by side
 nix develop -c crates/shrimp-render/scripts/morph-vs-lab.sh /tmp/morph-vs-lab            # moves, frame by frame
 ```
+
+Scenes in focus with two or more widgets get the position dots as they show right after a
+move (all of them; the lab shows a seeked scene so). **The position dots** (`dots`, #81): the
+column is pushed after the composed frame (`Dots::push`, `dots::push`), one opaque fill per dot
+and also for a hidden one (an empty rectangle in its place), so their coming and going changes
+commands in place and the firmware redraws only those rows in the rightmost strip (`bench -- c6`
+costs each frame of the shrink). `Dots` is their clock: `scene` (a move or arriving in focus
+starts the 2 s), `wake`, `scale`, `next_change`.
 
 `shrimp-render` plays a scenario's fixture (the compiled widgets, the scene of every step and
 the answer a device shows on a Choice, `tests/fixtures/`) through `compose` and draws each frame strip by strip (`--columns N`, default
@@ -194,15 +353,31 @@ frames of the same moments. `core-vs-lab.sh` shoots the lab's simulator at the s
 happen together only the last scene is compared. The bench's numbers are relative: compare
 rows, and compare with the board (#34), not with the C6's budget.
 
+### What it draws
+
+Catalog version 2: Label (the byline's name), Headline, Value, Detail, Bar, Choice, and the
+byline from the root (`kind`, `mark`, `since`; the OS adds the question badge to an ask). The
+hub sends fallbacks for the rest (Steps becomes a Bar, ShortCode a Value; Unit, Celebrate and
+ScanCode have none and drop), so those scenarios differ from the lab on purpose.
+
+**Cost of round 5** (bench, host, 32-column strips, at rest, against catalog version 1 on the
+same panes): a full-screen agent 0.24 ms (0.25), two panes 0.24 (0.23), four 0.30 (0.21), an
+accordion of six 0.40 (0.23). The extra is content: every pane draws a name, a time and a
+headline (three text runs, longer than "Working") and an icon with its badge, and an ask keeps
+its two stroked buttons down to a third (0.09 ms of the six's). Glyphs at a baked size take the
+crisp path; a stroke walks only its ring.
+
 ## Add an element
 
 1. `widget.rs`: a `Kind` variant, its props in `Kind::parse`, its type name in `type_name`, and
    the type in `DRAWN` (the `hello` list: the hub stops sending a fallback for it).
 2. `layout/`: where it goes. In the column (full, half) a block in `column.rs` (its place in the
-   visual order comes from `columnOrder` in the tokens); in a row (third, quarter, strip) its part
-   of the line in `row.rs`; a shared draw in `parts.rs`. Its form at each size comes from the drop
-   table; its sizes from its `metrics`.
-3. `display.rs` only if it needs a new kind of command.
+   visual order comes from `columnOrder` in the tokens); in the ask or the outcome (`ask.rs`) if
+   the lab's `layoutAsk` / `isOutcome` take it; in a row (third, quarter, strip) its part of the
+   line in `row.rs`; a shared draw in `parts.rs`. Its form at each size comes from the drop table;
+   its sizes from its `metrics`.
+3. `display.rs` only if it needs a new kind of command; `build/bake.rs` (`glyph_sizes`) if it
+   draws a glyph of `glyphs.json`.
 4. Add it to `CORE_ELEMENTS` in `packages/lab/src/core-fixtures.ts`, run `bun run core:fixtures`,
    and give it a widget in `tests/elements.rs`.
 
@@ -226,13 +401,14 @@ nix develop -c bun run core:fixtures                         # rewrite the lab f
   size change, a ticking time during a move, an interrupted move, the first and last frame of
   every move against the rest frames, and morph frames as display lists
   (`tests/snapshots/morph/`).
-- `tests/elements.rs`: each element at every size class with the real font metrics; snapshots in
-  `tests/snapshots/elements/`.
+- `tests/elements.rs`: agents (working, waiting, asking, done, failed) and a timer at every size
+  class with the real font metrics: the byline, the hero, the ask down to a third, the outcome;
+  snapshots in `tests/snapshots/elements/`.
 - `tests/scenes.rs`: every scenario's scenes as display lists (`tests/snapshots/scenes/`), list
   size, strips, a ticking value that keeps its layout for a whole minute, a surface cross-fade.
 - Unit tests next to the code (time, fonts, protocol, text fitting, frames); `raster/tests.rs`
   and `raster/shape.rs`: strips against whole frames, the screen corner, clips, opacity,
-  fractional edges, strokes, crisp and scaled text, the reduced character set, glyphs.
+  fractional edges, strokes, crisp and scaled text, a character a size lacks, glyphs.
 - `crates/shrimp-render/tests/golden.rs`: six scenes against PNGs in `tests/golden/`
   (`UPDATE_SNAPSHOTS=1` rewrites them; look at them first), and every scene of every scenario
   drawn the same in 32- and 13-column strips, bands and one piece, bilinear and nearest.
@@ -265,6 +441,8 @@ dev-dependencies pull `std` into the build and hide a float method `core` lacks.
 - **Rasterizer costs on the C6** (no FPU, no unrolling of `[u16]::fill`): opaque runs are filled
   with unrolled 32-bit stores (`fill_px`), and the rows of a corner with the screen's radius take
   their insets from a table (`SCREEN_INSET`) instead of a square root per row. Both are pixel
-  exact (the goldens). Blending (alpha below 255) is still about 220 ns a pixel there.
+  exact (the goldens). Blending (alpha below 255) is still about 185 ns a pixel there (reused
+  when pixel, colour and strength repeat), a square root about 2.4 µs (avoid them per pixel and
+  per row: see the C6 estimate above).
 - Keep the display list small: a full screen is tens of commands, a few kilobytes.
 - The drawing paths (`raster`) stay integer only and allocate nothing; check with the bench.

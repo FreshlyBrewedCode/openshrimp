@@ -18,6 +18,7 @@ import {
 import { ANSWERED_MS } from "@openshrimp/os";
 import { agentWidget, SANDBOX, statusOf } from "../sim/sandbox.ts";
 import { ease } from "../sim/frame.ts";
+import { dotsAt } from "../sim/dots.ts";
 import { follow, frameAt, layersAt, startMotion, type Motion } from "../sim/motion.ts";
 import {
   ContentMotionPicker,
@@ -306,6 +307,7 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
   const screens = (
     <Screens
       frame={frame}
+      dots={dotsAt(sim.motion.dots, frame, sim.anim)}
       layers={layers}
       now={now}
       pressed={pressed}

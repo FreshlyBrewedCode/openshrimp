@@ -12,7 +12,8 @@
 //!   rasterizer (see `build/bake.rs`).
 //!
 //! A change to any of them re-runs this script. A shape the generator does not know (a metric
-//! that is neither a number, a per-pane map nor a list) stops the build with a message.
+//! that is neither a number, a per-pane map, a list nor a list per pane) stops the build with a
+//! message.
 
 #[cfg(feature = "raster")]
 #[path = "build/bake.rs"]
@@ -413,6 +414,32 @@ fn gen_tokens(t: &Value) -> String {
             .collect();
         format!("PerStep([{}])", items.join(", "))
     };
+    // A list per pane (`metrics.Headline.lines`): `&[]` where a pane has none.
+    let per_step_list = |v: &Value, what: &str| -> String {
+        let m = obj(v, what);
+        for k in m.keys() {
+            assert!(
+                step_names.contains(&k.as_str()),
+                "tokens: {what} has unknown pane {k}"
+            );
+        }
+        let items: Vec<String> = step_names
+            .iter()
+            .map(|s| match m.get(*s) {
+                Some(v) => format!(
+                    "&[{}]",
+                    v.as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|x| f(num(x, what)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                None => "&[]".into(),
+            })
+            .collect();
+        format!("PerStepList([{}])", items.join(", "))
+    };
     let list = |v: &Value, what: &str| -> String {
         let items: Vec<String> = v
             .as_array()
@@ -574,10 +601,14 @@ fn gen_tokens(t: &Value) -> String {
                 ("f32", f(num(v, &what)))
             } else if v.is_array() {
                 ("&'static [f32]", list(v, &what))
+            } else if v.is_object() && obj(v, &what).values().all(Value::is_array) {
+                ("PerStepList", per_step_list(v, &what))
             } else if v.is_object() {
                 ("PerStep", per_step(v, &what))
             } else {
-                panic!("tokens: {what} is neither a number, a list nor a per-pane map");
+                panic!(
+                    "tokens: {what} is neither a number, a list, a per-pane map nor a per-pane list"
+                );
             };
             writeln!(decl, "            pub {}: {ty},", snake(key)).unwrap();
             write!(init, "{}: {val}, ", snake(key)).unwrap();
@@ -763,9 +794,30 @@ fn gen_face(weight: u16, data: &[u8]) -> String {
         .iter()
         .map(|(a, b, v)| format!("({}, {}, {v})", code(*a), code(*b)))
         .collect();
+    // The smallest step from one glyph's origin to the next: the narrowest advance, or a
+    // kerned pair's advance and adjustment (characters without width left out: the rasterizer
+    // checks a run for them).
+    let adv_of = |c: char| {
+        chars
+            .iter()
+            .find(|(x, _)| *x == c)
+            .map_or(fallback as i32, |(_, g)| advance(*g) as i32)
+    };
+    let min_step = chars
+        .iter()
+        .map(|(_, g)| advance(*g) as i32)
+        .filter(|a| *a > 0)
+        .chain([fallback as i32])
+        .chain(
+            kern.iter()
+                .filter(|(a, _, _)| adv_of(*a) > 0)
+                .map(|(a, _, v)| adv_of(*a) + *v as i32),
+        )
+        .min()
+        .unwrap_or(0);
     writeln!(
         s,
-        "/// Space Grotesk {weight}: {} characters, {} kerning pairs.\npub static FACE_{weight}: FaceMetrics = FaceMetrics {{ weight: {weight}, units_per_em: {}, ascent: {}, descent: {}, fallback_advance: {fallback}, advances: &[{}], kerning: &[{}] }};",
+        "/// Space Grotesk {weight}: {} characters, {} kerning pairs.\npub static FACE_{weight}: FaceMetrics = FaceMetrics {{ weight: {weight}, units_per_em: {}, ascent: {}, descent: {}, fallback_advance: {fallback}, min_step: {min_step}, advances: &[{}], kerning: &[{}] }};",
         chars.len(),
         kern.len(),
         face.units_per_em(),

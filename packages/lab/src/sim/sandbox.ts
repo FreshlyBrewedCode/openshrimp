@@ -1,36 +1,47 @@
-import { validateWidget, type Scenario, type Status, type WidgetSpec } from "@openshrimp/schema";
+import {
+  SCHEMA_VERSION,
+  validateWidget,
+  type Scenario,
+  type Status,
+  type WidgetSpec,
+} from "@openshrimp/schema";
 
 /**
  * Hand-made widgets for poking at the OS in the simulator: an agent session in each status,
- * shaped like the agent widgets of the scenarios (R3Ladder's agent column). The hub will send
- * the real ones; these only stand in for it.
+ * shaped like the agent widgets of the scenarios (a byline over a headline). The hub sends the
+ * real ones; these only stand in for it.
  */
 
 const QUESTIONS = ["Run the migration?", "Push to main?", "Delete 3 files?", "Install deps?"];
+const WORK = ["Running tests", "Fixing the login redirect", "Porting the display driver"];
+const DONE = ["Login redirect fixed", "Tests pass", "Display driver ported"];
 
 export function agentWidget(name: string, status: Status, since: number): WidgetSpec {
   const started = new Date(since).toISOString().replace(/\.\d+Z$/, "Z");
   const el = (type: string, props: Record<string, unknown>) => ({ type, props });
-  const root = (children: string[]) => ({ type: "Widget", props: { status }, children });
+  const props: Record<string, unknown> = { status, kind: "agent" };
   const elements: Record<string, unknown> = { name: el("Label", { text: name }) };
+  const pick = (list: string[]) => list[name.length % list.length]!;
   let children: string[];
   switch (status) {
     case "working":
-      children = ["state", "name", "shrimp", "detail"];
-      elements.state = el("Value", { text: "Working" });
-      elements.shrimp = el("Shrimp", { state: "working" });
-      elements.detail = el("Detail", { text: ["Bash", { $elapsed: started }] });
+      children = ["headline", "name", "detail"];
+      props.since = { $elapsed: started };
+      elements.headline = el("Headline", { text: pick(WORK) });
+      elements.detail = el("Detail", { text: "Bash" });
       break;
     case "notice":
-      children = ["state", "result", "name", "detail"];
-      elements.state = el("Value", { text: "Done" });
-      elements.result = el("Result", { mark: "check" });
+      children = ["headline", "name", "detail"];
+      props.mark = "check";
+      props.since = "now";
+      elements.headline = el("Headline", { text: pick(DONE) });
       elements.detail = el("Detail", { text: ["12 files", "tests pass"] });
       break;
     case "needs-you": {
       const q = QUESTIONS[name.length % QUESTIONS.length]!;
-      children = ["question", "name", "choice"];
-      elements.question = el("Value", { text: q, short: "asks" });
+      children = ["headline", "name", "choice"];
+      props.since = { $elapsed: started };
+      elements.headline = el("Headline", { text: q });
       elements.choice = el("Choice", {
         options: [
           { label: "No", value: "no" },
@@ -40,13 +51,12 @@ export function agentWidget(name: string, status: Status, since: number): Widget
       break;
     }
     case "calm":
-      children = ["state", "name", "shrimp"];
-      elements.state = el("Value", { text: "Idle" });
-      elements.shrimp = el("Shrimp", { state: "asleep" });
+      children = ["headline", "name"];
+      elements.headline = el("Headline", { text: "Waiting for a prompt" });
       break;
   }
-  elements.widget = root(children);
-  const spec = { schemaVersion: 1, root: "widget", elements };
+  elements.widget = { type: "Widget", props, children };
+  const spec = { schemaVersion: SCHEMA_VERSION, root: "widget", elements };
   const r = validateWidget(spec);
   if (!r.widget) throw new Error(`sandbox widget does not validate: ${JSON.stringify(r.issues)}`);
   return r.widget;
@@ -60,7 +70,7 @@ export function statusOf(spec: WidgetSpec): Status {
 
 /** An empty scenario for poking by hand: nothing on screen, the clock just runs. */
 export const SANDBOX: Scenario = {
-  schemaVersion: 1,
+  schemaVersion: SCHEMA_VERSION,
   id: "sandbox",
   title: "Sandbox",
   description: "Nothing scripted: add agents, change their status, press the buttons.",

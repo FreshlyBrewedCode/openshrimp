@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "paused": false,
+  "approved": ["schedule", "screen", "store"],
+  "showing": {
+    "countdown.card.main": {
+      "template": "card",
+      "key": "main",
+      "state": {
+        "when": "+2h",
+        "label": "Weekend"
+      }
+    }
+  }
+}

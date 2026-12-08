@@ -112,7 +112,7 @@ export function seek(pb: Playback, t: number): Playback {
 
 /**
  * An input from the person at the simulator (a button, a touch), at the playback's time. A
- * widget the OS dismissed (a notice seen with a long middle press) leaves the specs too, as
+ * widget the OS dismissed (a notice seen with a long top press, the left button held) leaves the specs too, as
  * the hub drops it when the device reports the dismissal.
  */
 export function send(pb: Playback, input: OsInput): Playback {

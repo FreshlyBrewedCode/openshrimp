@@ -222,6 +222,31 @@ describe("accordion", () => {
     expect(s.panes.reduce((a, p) => a + p.length, 0) + 5 * 2).toBe(240);
   });
 
+  test("an ask in an accordion of six is never left below a third: the strips give way to 30", () => {
+    const o = many(5).add("ask", "needs-you");
+    const s = o.scene;
+    expect(s.panes.map((p) => `${p.widget}:${p.size}:${p.length}${p.open ? "*" : ""}`)).toEqual([
+      "w1:strip:30",
+      "w2:strip:30",
+      "w3:strip:30",
+      "w4:strip:30",
+      "w5:strip:30",
+      "ask:third:80*",
+    ]);
+    expect(s.panes.reduce((a, p) => a + p.length, 0) + 5 * 2).toBe(240);
+    // Answered, it keeps its room for the second the answer shows; back at work, it folds.
+    o.do({ type: "input", widget: "ask", element: "choice", event: "choose", value: "yes" });
+    expect(o.scene.panes.find((p) => p.open)).toMatchObject({ widget: "ask", length: 80 });
+    o.status("ask", "working");
+    expect(o.scene.panes.find((p) => p.widget === "w1")!.length).toBe(34);
+  });
+
+  test("an ask with room enough keeps the strips at 34; a calm open pane never squeezes them", () => {
+    expect(many(4).add("ask", "needs-you").panes).toContain("ask:third:orange*");
+    expect(many(4).add("ask", "needs-you").scene.panes[0]!.length).toBe(34);
+    expect(many(6).scene.panes[0]!.length).toBe(34);
+  });
+
   test("the most urgent widget opens when an accordion forms", () => {
     const o = os().add("a").add("b").add("c").add("d").status("b", "notice").add("e");
     expect(o.panes.find((p) => p.endsWith("*"))).toBe("b:third:white*");
@@ -245,7 +270,7 @@ describe("overflow: a seventh widget", () => {
     const ids = o.scene.panes.map((p) => p.widget);
     expect(ids).toEqual(["w2", "w3", "w4", "w5", "w6", "w7"]);
     expect(o.scene.overflow).toBe(1);
-    expect(o.panes.at(-1)).toBe("w7:quarter:orange*");
+    expect(o.panes.at(-1)).toBe("w7:third:orange*"); // an ask keeps a third (strips of 30)
   });
 
   test("the open and focused widgets are never pushed off; ties go to the oldest", () => {
@@ -438,6 +463,60 @@ describe("dismissing gives the screen back", () => {
   });
 });
 
+describe("position dots (#81)", () => {
+  test("focus with two or more widgets carries them: the paging order by status, and which", () => {
+    const o = many(5)
+      .status("w1", "working")
+      .status("w2", "notice")
+      .status("w3", "needs-you")
+      .at(PEEK_MS + 1)
+      .tick(PEEK_MS + 1);
+    o.press("top"); // the ask is open: top moves to the pane above
+    o.press("middle");
+    expect(o.panes).toEqual(["w2:full:white"]);
+    expect(o.scene.dots).toEqual({
+      at: 1,
+      statuses: ["working", "notice", "needs-you", "calm", "calm"],
+    });
+    o.press("bottom");
+    expect(o.scene.dots?.at).toBe(2);
+    o.press("top").press("top").press("top");
+    expect(o.scene.dots?.at).toBe(4);
+  });
+
+  test("a quiet notice is calm", () => {
+    const o = many(2).status("w2", "notice").press("middle");
+    expect(o.scene.dots?.statuses).toEqual(["calm", "notice"]);
+    o.tick(NOTICE_CALM_MS + 1);
+    expect(o.scene.dots?.statuses).toEqual(["calm", "calm"]);
+  });
+
+  test("none with one widget, in a stack, in an accordion", () => {
+    expect(os().add("pasta").scene.dots).toBeUndefined();
+    expect(many(2).scene.dots).toBeUndefined();
+    expect(many(3).scene.dots).toBeUndefined();
+    expect(many(6).scene.dots).toBeUndefined();
+    expect(os({ focus: "pasta" }).add("pasta").add("web").scene.dots).toEqual({
+      at: 0,
+      statuses: ["calm", "calm"],
+    });
+  });
+
+  test("an ask elsewhere changes its dot, not the focus", () => {
+    const o = many(3).press("middle").press("bottom");
+    o.status("w3", "needs-you");
+    // The ask rises as a peek over the focused pane; the dots say where it sits.
+    expect(o.scene.peek?.widget).toBe("w3");
+    expect(o.scene.dots).toEqual({ at: 1, statuses: ["calm", "calm", "needs-you"] });
+  });
+
+  test("parked widgets are not paged through and get no dot", () => {
+    const o = many(7).press("middle");
+    expect(o.scene.overflow).toBe(1);
+    expect(o.scene.dots?.statuses).toHaveLength(6);
+  });
+});
+
 describe("buttons (left = top = up, right = bottom = down)", () => {
   test("from an even split top opens the first pane, bottom the last", () => {
     const open = (o: ReturnType<typeof many>) => o.scene.panes.findIndex((p) => p.open);
@@ -510,22 +589,24 @@ describe("buttons (left = top = up, right = bottom = down)", () => {
     expect(os().press("middle").scene.panes).toEqual([]);
   });
 
-  test("long middle dismisses a notice, never an ask or a calm widget", () => {
-    const o = os().add("api", "notice").press("middle", "long");
+  test("long top (the left button held) dismisses a notice, never an ask or a calm widget", () => {
+    const o = os().add("api", "notice").press("top", "long");
     expect(o.scene.panes).toEqual([]);
-    const ask = os().add("docs", "needs-you").press("middle", "long");
+    const ask = os().add("docs", "needs-you").press("top", "long");
     expect(ask.panes).toEqual(["docs:full:orange"]);
-    const calm = os().add("pasta").press("middle", "long");
+    const calm = os().add("pasta").press("top", "long");
     expect(calm.panes).toEqual(["pasta:full:black"]);
-    const acc = many(4).status("w2", "notice").press("top").press("bottom").press("middle", "long");
+    const acc = many(4).status("w2", "notice").press("top").press("bottom").press("top", "long");
     expect(acc.scene.panes.map((p) => p.widget)).toEqual(["w1", "w3", "w4"]);
   });
 
-  test("long top and bottom are not assigned", () => {
-    const o = many(3);
+  test("long middle and long bottom change nothing (the device keeps them)", () => {
+    const o = many(3).status("w2", "notice");
     const before = o.state;
-    o.press("top", "long").press("bottom", "long");
+    o.press("middle", "long").press("bottom", "long");
     expect(o.state).toBe(before);
+    const notice = os().add("api", "notice").press("middle", "long").press("bottom", "long");
+    expect(notice.panes).toEqual(["api:full:white"]);
   });
 
   test("during a peek, middle looks at it and top or bottom settle it", () => {
@@ -538,8 +619,8 @@ describe("buttons (left = top = up, right = bottom = down)", () => {
     expect(settle.panes).toEqual(["pasta:half:black", "docs:half:orange"]);
   });
 
-  test("long middle during a peek dismisses a peeking notice", () => {
-    const o = os().add("pasta").add("api", "notice").press("middle", "long");
+  test("long top during a peek dismisses a peeking notice", () => {
+    const o = os().add("pasta").add("api", "notice").press("top", "long");
     expect(o.panes).toEqual(["pasta:full:black"]);
   });
 });

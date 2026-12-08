@@ -1,117 +1,290 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "outcomes",
   "title": "Success and error",
-  "description": "The outcome set (R4Outcome), one after another in focus: the mark says what happened, the surface how urgent it is.",
+  "description": "Outcomes and notices in the big-icon form, one after another in focus: the badge on the kind icon says what happened, the surface how urgent it is.",
   "profile": "square-240",
   "start": "2026-12-04T11:00:00Z",
-  "sceneHint": { "layout": "focus" },
+  "sceneHint": {
+    "layout": "focus"
+  },
   "widgets": {
     "sent": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "calm" },
-          "children": ["state", "result", "detail"]
+          "props": {
+            "status": "notice",
+            "kind": "mail",
+            "mark": "check",
+            "since": "now"
+          },
+          "children": ["state", "name", "detail"]
         },
-        "state": { "type": "Value", "props": { "text": "Sent" } },
-        "result": { "type": "Result", "props": { "mark": "check" } },
-        "detail": { "type": "Detail", "props": { "text": "Message to the team" } }
+        "state": {
+          "type": "Headline",
+          "props": {
+            "text": "Message sent"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "Mail"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "To the team"
+          }
+        }
       }
     },
     "failed": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "calm" },
-          "children": ["state", "result", "detail"]
+          "props": {
+            "status": "notice",
+            "surface": "black",
+            "kind": "agent",
+            "mark": "cross",
+            "since": "now"
+          },
+          "children": ["state", "name", "detail"]
         },
-        "state": { "type": "Value", "props": { "text": "Failed" } },
-        "result": { "type": "Result", "props": { "mark": "cross" } },
-        "detail": { "type": "Detail", "props": { "text": ["Build", "3 tests failing"] } }
+        "state": {
+          "type": "Headline",
+          "props": {
+            "text": "3 tests fail"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "api"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": ["Build", "auth.test.ts"]
+          }
+        }
       }
     },
     "deploy-failed": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "needs-you" },
-          "children": ["state", "choice", "name", "result"]
+          "props": {
+            "status": "needs-you",
+            "kind": "app",
+            "mark": "cross",
+            "since": {
+              "$elapsed": "2026-12-04T11:07:40Z"
+            }
+          },
+          "children": ["state", "choice", "name"]
         },
-        "state": { "type": "Value", "props": { "text": "Failed at migrate", "short": "failed" } },
+        "state": {
+          "type": "Headline",
+          "props": {
+            "text": "Deploy failed at migrate. Retry?"
+          }
+        },
         "choice": {
           "type": "Choice",
           "props": {
             "options": [
-              { "label": "Drop", "value": "drop" },
-              { "label": "Retry", "value": "retry" }
+              {
+                "label": "Drop",
+                "value": "drop"
+              },
+              {
+                "label": "Retry",
+                "value": "retry"
+              }
             ]
           }
         },
-        "name": { "type": "Label", "props": { "text": "deploy" } },
-        "result": { "type": "Result", "props": { "mark": "cross" } }
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "deploy"
+          }
+        }
       }
     },
     "merged": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "calm" },
+          "props": {
+            "status": "calm",
+            "kind": "agent"
+          },
           "children": ["state", "celebrate", "detail"]
         },
-        "state": { "type": "Value", "props": { "text": "Merged" } },
-        "celebrate": { "type": "Celebrate", "props": {} },
-        "detail": { "type": "Detail", "props": { "text": "#482 fix auth" } }
+        "state": {
+          "type": "Headline",
+          "props": {
+            "text": "Merged"
+          }
+        },
+        "celebrate": {
+          "type": "Celebrate",
+          "props": {}
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "#482 fix auth"
+          }
+        }
       }
     },
-    "quiet-done": {
-      "schemaVersion": 1,
+    "warning": {
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "notice" },
-          "children": ["state", "result", "detail"]
+          "props": {
+            "status": "notice",
+            "kind": "battery",
+            "mark": "warning",
+            "since": "now"
+          },
+          "children": ["state", "name", "detail"]
         },
-        "state": { "type": "Value", "props": { "text": "Done" } },
-        "result": { "type": "Result", "props": { "mark": "check" } },
-        "detail": { "type": "Detail", "props": { "text": ["api", "12 files changed"] } }
+        "state": {
+          "type": "Headline",
+          "props": {
+            "text": "Battery at 12%"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "ShrimpOS"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "Plug me in"
+          }
+        }
+      }
+    },
+    "info": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "notice",
+            "kind": "device",
+            "mark": "info",
+            "since": "now"
+          },
+          "children": ["state", "name", "detail"]
+        },
+        "state": {
+          "type": "Headline",
+          "props": {
+            "text": "Update ready"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "ShrimpOS"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "Installs tonight"
+          }
+        }
       }
     },
     "all-set": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "calm" },
+          "props": {
+            "status": "notice",
+            "kind": "device",
+            "mark": "check"
+          },
           "children": ["state", "steps", "label", "detail"]
         },
-        "state": { "type": "Value", "props": { "text": "All set" } },
-        "steps": { "type": "Steps", "props": { "count": 3, "done": 3 } },
-        "label": { "type": "Label", "props": { "text": "Setup" } },
-        "detail": { "type": "Detail", "props": { "text": "Ask me anything" } }
+        "state": {
+          "type": "Headline",
+          "props": {
+            "text": "All set"
+          }
+        },
+        "steps": {
+          "type": "Steps",
+          "props": {
+            "count": 3,
+            "done": 3
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Setup"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "Ask me anything"
+          }
+        }
       }
     }
   },
   "timeline": [
-    { "at": 0, "type": "add", "widget": "sent", "note": "success: check, one word, one line" },
-    { "at": 4000, "type": "dismiss", "widget": "sent" },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "sent",
+      "note": "done: the kind icon with a check"
+    },
+    {
+      "at": 4000,
+      "type": "dismiss",
+      "widget": "sent"
+    },
     {
       "at": 4000,
       "type": "add",
       "widget": "failed",
-      "note": "error: the cross is the only orange"
+      "note": "failed: on black, the cross is the only orange"
     },
-    { "at": 8000, "type": "dismiss", "widget": "failed" },
+    {
+      "at": 8000,
+      "type": "dismiss",
+      "widget": "failed"
+    },
     {
       "at": 8000,
       "type": "add",
@@ -126,22 +299,54 @@
       "event": "choose",
       "value": "retry"
     },
-    { "at": 12000, "type": "dismiss", "widget": "deploy-failed" },
-    { "at": 12000, "type": "add", "widget": "merged", "note": "celebrate: ends a flow" },
-    { "at": 16000, "type": "dismiss", "widget": "merged" },
+    {
+      "at": 12000,
+      "type": "dismiss",
+      "widget": "deploy-failed"
+    },
+    {
+      "at": 12000,
+      "type": "add",
+      "widget": "merged",
+      "note": "celebrate: ends a flow"
+    },
+    {
+      "at": 16000,
+      "type": "dismiss",
+      "widget": "merged"
+    },
     {
       "at": 16000,
       "type": "add",
-      "widget": "quiet-done",
-      "note": "quiet success: news from the background"
+      "widget": "warning",
+      "note": "a warning: the battery with a triangle"
     },
-    { "at": 20000, "type": "dismiss", "widget": "quiet-done" },
     {
       "at": 20000,
+      "type": "dismiss",
+      "widget": "warning"
+    },
+    {
+      "at": 20000,
+      "type": "add",
+      "widget": "info",
+      "note": "an info: the device with a ring"
+    },
+    {
+      "at": 24000,
+      "type": "dismiss",
+      "widget": "info"
+    },
+    {
+      "at": 24000,
       "type": "add",
       "widget": "all-set",
       "note": "steps, finished: the bar ends in the mark"
     },
-    { "at": 24000, "type": "dismiss", "widget": "all-set" }
+    {
+      "at": 28000,
+      "type": "dismiss",
+      "widget": "all-set"
+    }
   ]
 }

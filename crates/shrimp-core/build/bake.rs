@@ -13,9 +13,12 @@
 //!   (larger first).
 //! - **4-bit coverage** (16 levels, as LVGL's default): half the flash of 8-bit, the same look
 //!   at these sizes. Rows are packed two pixels to a byte, low nibble first.
-//! - **Glyphs:** every glyph and colour role of `glyphs.json`, rasterized from its parts at a
-//!   geometric ladder of sizes (`ICON_LADDER_*`, the long side of the view box in pixels). They
-//!   are drawn bilinear from the nearest larger rung.
+//! - **Glyphs:** the glyphs of `glyphs.json` the core draws, every colour role, rasterized from
+//!   their parts at the sizes the layout asks for, from the tokens (`glyph_sizes`): the kind icons
+//!   at `Icon.size` and `Icon.large` (the shrimp's two cuts each at its own), the badges at
+//!   `Badge.size` and `Badge.large` with their ring, the answered check at the button sizes, and
+//!   for a glyph that scales between two of them (a morph) the rungs in between, `ICON_STEPS` per
+//!   octave. They are drawn from the nearest larger size (spike #22's rule), crisp at rest.
 //!
 //! Output: `baked.rs` (tables) and one `.bin` per size with the coverage bytes (`include_bytes!`,
 //! so the crate compiles fast and the data is a static array in flash).
@@ -34,10 +37,26 @@ const LATIN_EXTRA: &str = "·…–—‘’“”°€äöüÄÖÜß";
 const REDUCED_FROM_PX: u32 = 160;
 /// What time and number values use: digits, separators, units of the short time forms.
 const REDUCED_CHARS: &str = "0123456789 :.,/%°+-−–hmsd";
-/// The glyph ladder: from the largest rung down by 2^(1/4) to the smallest.
-const ICON_LADDER_MAX: f64 = 192.0;
-const ICON_LADDER_MIN: f64 = 16.0;
-const ICON_LADDER_STEPS_PER_OCTAVE: f64 = 4.0;
+/// Rungs per octave between two rest sizes of a glyph that scales in a morph.
+const ICON_STEPS: f64 = 4.0;
+/// The device's own screens (the control centre, the hold, boot, "No hub", "Off") draw these at
+/// sizes of their own, so they keep the whole ladder: from 192 px down by 2^(1/4) to 16 px.
+const DEVICE_GLYPHS: &[&str] = &[
+    "shrimp",
+    "shrimpEyeOpen",
+    "shrimpEyeAsleep",
+    "disc",
+    "discCross",
+    "moon",
+    "sun",
+    "speed",
+    "power",
+    "battery",
+    "batteryCharging",
+    "holdApp",
+];
+const DEVICE_LADDER_MAX: f64 = 192.0;
+const DEVICE_LADDER_MIN: f64 = 16.0;
 /// Supersampling per axis for the glyphs.json shapes.
 const SS: usize = 6;
 
@@ -140,8 +159,7 @@ pub fn run(out: &Path, tokens: &Value, glyphs: &Value, faces: &[(u16, Vec<u8>)])
     )
     .unwrap();
 
-    // The glyphs of glyphs.json, per role, at the ladder.
-    let ladder = ladder();
+    // The glyphs of glyphs.json the core draws, per role, at their sizes.
     let mut icons = Vec::new();
     let mut all_icon_bytes = Vec::new();
     for (gname, g) in glyphs["glyphs"].as_object().unwrap() {
@@ -165,6 +183,7 @@ pub fn run(out: &Path, tokens: &Value, glyphs: &Value, faces: &[(u16, Vec<u8>)])
                 }
             }
         }
+        let ladder = glyph_sizes(profile, gname, scale);
         for (ri, role) in roles.iter().enumerate() {
             let shape = Shape::of(g, role);
             for &size in &ladder {
@@ -203,13 +222,71 @@ fn px(units: f64, scale: f64) -> u32 {
     p.round() as u32
 }
 
-/// The rungs of the glyph ladder, ascending.
-fn ladder() -> Vec<u32> {
-    let mut out = Vec::new();
-    let mut s = ICON_LADDER_MAX;
-    while s >= ICON_LADDER_MIN - 0.5 {
-        out.push(s.round() as u32);
-        s /= 2f64.powf(1.0 / ICON_LADDER_STEPS_PER_OCTAVE);
+/// The sizes (px, the view box's long side) a glyph is baked at, ascending: where the layout
+/// draws it, from the tokens (`layout/byline.rs` and `layout/parts.rs` place them), and the
+/// rungs a morph between two of them scales through; the device's own glyphs at the whole ladder
+/// (`DEVICE_GLYPHS`). Empty for a glyph the core does not draw (the handoff glyph, the phone mark
+/// and the shrimp's other eyes: the lab's alone for now).
+fn glyph_sizes(profile: &Value, glyph: &str, scale: f64) -> Vec<u32> {
+    let m = &profile["metrics"];
+    let num = |el: &str, k: &str| -> f64 {
+        m[el][k]
+            .as_f64()
+            .unwrap_or_else(|| panic!("bake: metrics.{el}.{k} is not a number"))
+    };
+    let icon = num("Icon", "size");
+    let large = num("Icon", "large");
+    let heavy = num("Icon", "heavyBelow");
+    // The badge glyph is its core with a ring of 6/48 of it on each side (60 / 48).
+    let ring = |b: f64| b * 60.0 / 48.0;
+    let up = |units: f64| (units * scale - 1e-6).ceil() as u32;
+    let between = |a: f64, b: f64| -> Vec<u32> {
+        let mut out = vec![up(a)];
+        let mut s = a * scale;
+        loop {
+            s *= 2f64.powf(1.0 / ICON_STEPS);
+            if s >= b * scale - 0.5 {
+                break;
+            }
+            out.push(s.round() as u32);
+        }
+        out.push(up(b));
+        out
+    };
+    let mut out = match glyph {
+        // The shrimp has a heavier cut for the small sizes: each cut at the size it is drawn.
+        "kindAgent" => [icon, large]
+            .into_iter()
+            .filter(|s| *s < heavy)
+            .map(up)
+            .collect(),
+        "kindAgentLarge" => [icon, large]
+            .into_iter()
+            .filter(|s| *s >= heavy)
+            .map(up)
+            .collect(),
+        g if g.starts_with("kind") => between(icon, large),
+        g if g.starts_with("badge") => {
+            between(ring(num("Badge", "size")), ring(num("Badge", "large")))
+        }
+        // The answered check: `min(Choice.icon, round(1.05 × the button size))`.
+        "markCheck" => {
+            let sizes = profile["type"]["button"]["sizes"].as_object().unwrap();
+            sizes
+                .values()
+                .flat_map(|l| l.as_array().unwrap())
+                .map(|s| up(num("Choice", "icon").min((s.as_f64().unwrap() * 1.05).round())))
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    // The device's own screens draw these glyphs too (the hold's check at 14 units).
+    if glyph == "markCheck" || DEVICE_GLYPHS.contains(&glyph) {
+        let mut s = DEVICE_LADDER_MAX;
+        while s >= DEVICE_LADDER_MIN - 0.5 {
+            out.push(s.round() as u32);
+            s /= 2f64.powf(1.0 / ICON_STEPS);
+        }
     }
     out.sort();
     out.dedup();

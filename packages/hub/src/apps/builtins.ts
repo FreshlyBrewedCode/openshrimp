@@ -23,8 +23,9 @@ export interface BuiltinApp {
 export const BUILTIN_APPS: readonly BuiltinApp[] = [
   {
     id: "reminders",
-    release: 2,
-    sha256: "378de06403e7ade31ce56e3a58af857b05a544f7080e7c1a9eb763a81e9c9c6f",
+    // Release 3: catalog version 2 (a headline, the reminder kind, done as a check mark).
+    release: 3,
+    sha256: "cc4594a701f2d51122010058d22ea2c47190fa1cf246894de14795ce5d90879e",
     manifest: reminders,
   },
 ];
@@ -41,10 +42,13 @@ export async function installBuiltins(
   for (const b of builtins) {
     const have = apps.builtinRelease(b.id);
     if (have !== undefined && have >= b.release) continue;
+    // A broken older release (one this hub's rules no longer read) is upgraded, not a bug.
+    const old = apps.brokenBuiltinRelease(b.id);
+    const over = have ?? (old !== undefined && old < b.release ? old : undefined);
     const r = await apps.keep(b.manifest, { builtin: b.release });
     if (r.ok)
       log(
-        `app ${b.id}: built-in release ${b.release} ${have === undefined ? "installed" : `installed over release ${have}`}`,
+        `app ${b.id}: built-in release ${b.release} ${over === undefined ? "installed" : `installed over release ${over}`}`,
       );
     else {
       // One line to say what happened and what stays, then each error whole on its own line: a

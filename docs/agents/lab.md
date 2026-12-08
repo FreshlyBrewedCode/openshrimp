@@ -11,8 +11,12 @@ nix develop -c bun install      # first time
 nix develop -c bun run lab      # Vite on http://127.0.0.1:7971 (7970 is the hub's)
 ```
 
-Pages (hash routes): `#/simulator` (the landing page, below; with the hub: [Hub mode](#hub-mode-the-simulator-as-a-device)), `#/r3-elements`, `#/r4-elements`, `#/r3-ladder`, `#/r4-outcome`,
-`#/r4-handoff` (the boards), `#/sizes` (every element at the five sizes) and `#/scenarios` (the
+Pages (hash routes): `#/simulator` (the landing page, below; with the hub: [Hub mode](#hub-mode-the-simulator-as-a-device)),
+round 5's refined boards drawn by the lab's layout (`#/r5-sizes`, `#/r5-lengths?status=working`
+(or `ask`, `done`, `failed`, `warning`, `info`), `#/r5-compare`, `#/r5-outcomes`, `#/r5-mixed`,
+`#/r5-moments`, `#/r5-icons`; under each specimen what gave way, as the boards note it),
+`#/r3-elements`, `#/r4-elements`, `#/r3-ladder`,
+`#/r4-handoff` (the older boards' screens, in the version-2 design), `#/sizes` (every element at the five sizes) and `#/scenarios` (the
 scenario viewer; `#/scenarios?id=<scenario>` opens one). Query flags: `?bare` hides the
 navigation, `?freeze` stops the clock (time values show the scenario's start). Everything is
 offline: Space Grotesk is bundled (`packages/lab/fonts/`, OFL).
@@ -26,7 +30,7 @@ the monitor's DPI is what the browser assumes), scenes from `packages/os`, anima
 - **Buttons:** the real hardware has three buttons on the device's **top edge**, so the frame
   draws them there, in a row, left to right: up (`top`), select (`middle`), down (`bottom`)
   (click or tap; hold for a long press), or the keyboard: ↑ top, Enter (or →) middle, ↓ bottom;
-  hold 500 ms for a long press. The order is the real board's (confirmed on the device
+  hold 800 ms for a long press (the device's long left / right). The order is the real board's (confirmed on the device
   2026-12-07): left is up, right is down; from an even split, left opens the first pane and
   right the last. The table is in `docs/design/README.md#buttons`.
   Space plays and pauses, `r` restarts. Touching a Choice button or a Toggle in a pane sends the
@@ -84,6 +88,13 @@ How it is built (`src/sim/`):
   eased progress); `SceneView` draws `content.ts`'s items in Cross-fade and Morph, and
   `WidgetPane` at rest. Panes sit at whole units plus a sub-unit `translate`, so at the slow ends
   of a move they creep smoothly instead of stepping a unit at a time.
+- `dots.ts`: the position dots (#81) as the device draws them (`shrimp_core::dots`, the same
+  numbers): `followDots` keeps their clock in the view's memory (`Motion.dots`: a move or
+  arriving in focus starts the 2 s), `dotsAt` says what to draw at a time (all of them, the
+  shrink, then only the asks), `FrameView` draws them over the panes. Frame stepping and
+  `?capture` replay them like the panes (a scene seeked to shows all of them, as `shrimp-render`
+  draws them; `play=2500` shows them at rest). The device's wake and `tune dots=` have no
+  counterpart here; `dotsAt` takes the mode. Tests: `dots.test.ts`.
 - `playback.ts`: the local scene source: a scenario played through the reducer as the clock
   runs (`advance`, `seek`), plus inputs and hand-made widgets (`send`, `put`, `remove`,
   `setStatus`). Tests: `playback.test.ts`. The hub will be another source: it sends `scene`
@@ -161,7 +172,10 @@ nix develop -c bun run lab:shots /tmp/lab-shots
 
 `scripts/shots.sh` renders each board page with nix Chromium at 2× and the board's own size
 (as `docs/design/rounds/render.sh` does), and puts it next to the board PNG
-(`<Board>-vs-lab.jpg`, board left, lab right). Look at every pair yourself. For interactive
+(`<Board>-vs-lab.jpg`, board left, lab right). Look at every pair yourself.
+`bun run lab:r5 /tmp/openshrimp-r5` does the same for round 5's refined boards (`R5bSizes`,
+`R5bLen*`, `R5bCompare`, `R5bOutcomes`, `R5bMixed`, `R5bMoments`, `R5bIcons`) and the `#/r5-*`
+pages: the pages draw only the boards' refined frames, so compare those. For interactive
 checks use the `playwright-cli` skill; on NixOS point it at nix Chromium with a config file
 (`browser.launchOptions.executablePath`) and run it with `env -u LD_LIBRARY_PATH`. The current
 comparisons are in [docs/design/lab/](../design/lab/).

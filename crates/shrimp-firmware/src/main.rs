@@ -10,10 +10,18 @@
 //! and after a 3 s grace a strip rises at the bottom: "No hub".
 //!
 //! Buttons ([`buttons`], the core's one table `shrimp_core::buttons`): left to right BOOT, PWR,
-//! KEY are top (up, the first option), middle, bottom (down, the second option). While one
-//! unanswered Choice shows its buttons, top and bottom answer it (`choose`, drawn "got it" at
-//! once); everything else goes to the hub as `button` events, numbered and re-sent after a
-//! reconnect until the hub's `ack` ([`shrimp_core::input`]).
+//! KEY are top (up, the first option), middle, bottom (down, the second option). Their edges run
+//! the core's one clock for presses (`shrimp_core::press`): short presses navigate (to the hub
+//! as `button` events, numbered and re-sent after a reconnect until the hub's `ack`,
+//! [`shrimp_core::input`]); left or right held 0.8 s on the ask you look at picks its first or
+//! second option (`choose`, drawn "got it" at once), on a notice left marks it seen (a long `top`
+//! to the hub); the middle hold opens the control centre at 1 s, says "Keep holding to power
+//! off" at 2 s, "Off" at T − 1 s and switches the power off at T − 0.3 s (T: the PMIC's own
+//! power-key time).
+//!
+//! The control centre (`shrimp_core::control`, #69): six tiles the device draws itself (sleep,
+//! battery, brightness, speed, hub, power off), with no hub and while not paired. No press goes
+//! to the hub while it is open; an ask arriving meanwhile shows as its peek; leaving lands on it.
 //!
 //! Motion (`motion`): between two pictures of the hub the panes move and their content morphs
 //! (the core's `morph`, as the lab draws it); a widget that changes without a new scene morphs
@@ -60,21 +68,24 @@ use esp_idf_svc::{
     sys,
 };
 use shrimp_core::buttons::Button;
+use shrimp_core::control::{self, Control, Effect as CcEffect, Page};
 use shrimp_core::display::{compose_answered, compose_cached, LayoutCache};
+use shrimp_core::dots::{self, Dots};
 use shrimp_core::font::FontMeasure;
 use shrimp_core::frame::{frame_of, Frame, FrameLayout};
 use shrimp_core::idle::{self, Idle, News, Power, Seen};
-use shrimp_core::input::{button_choice, Outbox};
+use shrimp_core::input::{button_choice, ButtonChoice, Outbox};
 use shrimp_core::layout::Answer;
 use shrimp_core::morph::Content;
+use shrimp_core::press::{Act, Presses, View};
 use shrimp_core::preview::{Fault, Header, Reply};
 use shrimp_core::protocol::{
-    Edge, Event as HubEvent, Hello, HubMessage, ScenePeek, PROTOCOL_VERSION,
+    Edge, Event as HubEvent, Hello, HubMessage, SceneDots, ScenePeek, PROTOCOL_VERSION,
 };
 use shrimp_core::raster::Filter;
 use shrimp_core::settings::{SetError, Settings};
 use shrimp_core::sign_in::{decode_challenge, to_base64url, HubId};
-use shrimp_core::tokens::{Step, Surface};
+use shrimp_core::tokens::{Status as WidgetStatus, Step, Surface};
 use shrimp_core::widget::Widget;
 
 use hub::{Effect, Hub};
@@ -133,8 +144,11 @@ pub enum Event {
     Closed(u32, i64),
     /// A text frame from client `.0`.
     Text(u32, i64, String),
-    /// A button press (long or short), from the buttons or the serial command `press`.
-    Button(Button, bool, i64),
+    /// A button went down (true) or up, from the buttons or the serial command `press`.
+    Edge(Button, bool, i64),
+    /// Serial command `press <button> hold=<ms>`: the console sent the down edge; the main loop
+    /// sends the up edge after the hold.
+    Press(Button, u32),
     /// Serial command `wifi-drop <seconds>`.
     WifiDrop(u32),
     /// Serial command `forget-hub`.
@@ -207,6 +221,9 @@ struct Tune {
     /// A move's frame rate, and the rate it falls back to once a frame does not fit.
     fps: u32,
     slow_fps: u32,
+    /// Frames over budget step down to `raster::draw_moving` before crisp (`floor=on|off`;
+    /// `motion`'s doc).
+    floor: bool,
 }
 
 impl Tune {
@@ -235,6 +252,14 @@ impl Tune {
                     continue;
                 }
                 Err(SetError::UnknownKey) => {}
+            }
+            if k == "floor" {
+                match v {
+                    "on" | "1" => self.floor = true,
+                    "off" | "0" => self.floor = false,
+                    _ => log::warn!("tune: floor: on or off"),
+                }
+                continue;
             }
             let Ok(n) = v.parse::<u32>() else {
                 log::warn!("tune: {k}: unknown key or value");
@@ -328,11 +353,12 @@ fn key_held_at_boot() -> bool {
     held
 }
 
-/// The device's own widgets: the boot and "no hub" screens and the strip.
+/// The device's own widgets: the boot and "no hub" screens, the strip, the power-off confirm.
 struct Locals {
     boot: Local,
     no_hub: (Why, Local),
     link: (Why, Widget),
+    confirm: Widget,
 }
 
 impl Locals {
@@ -364,6 +390,7 @@ impl Content for Shown<'_> {
             _ if id == l.boot.widget.id => Some(&l.boot.widget),
             _ if id == l.no_hub.1.widget.id => Some(&l.no_hub.1.widget),
             _ if id == l.link.1.id => Some(&l.link.1),
+            _ if id == l.confirm.id => Some(&l.confirm),
             _ => self.hub.widget(id),
         }
     }
@@ -398,6 +425,40 @@ fn with_strip(hub: &Hub) -> Option<Frame> {
         },
     });
     Some(frame_of(&scene))
+}
+
+/// What a held left or right acts on, found when it went down.
+#[derive(Clone, Debug)]
+enum Side {
+    /// The ask you look at (a hub widget).
+    Ask(ButtonChoice),
+    /// A notice you look at: left marks it seen.
+    Notice(String),
+    /// The control centre's "Power off?".
+    Confirm(ButtonChoice),
+}
+
+/// The pane you look at in a frame: the only one, or the open pane of a stack (clearly the
+/// largest); in an even split none.
+fn looked_at(f: &Frame) -> Option<&str> {
+    let panes: Vec<_> = f.panes.iter().filter(|p| p.peek.is_none()).collect();
+    let area = |p: &&shrimp_core::frame::FramePane| p.rect.w * p.rect.h;
+    let big = panes.iter().max_by(|a, b| area(a).total_cmp(&area(b)))?;
+    let alone = panes
+        .iter()
+        .all(|p| std::ptr::eq(*p, *big) || area(p) * 1.2 < area(big));
+    alone.then_some(big.widget.as_str())
+}
+
+/// Wi-Fi bars from the signal.
+fn bars(rssi: Option<i8>) -> u8 {
+    match rssi {
+        None => 0,
+        Some(r) if r >= -55 => 4,
+        Some(r) if r >= -65 => 3,
+        Some(r) if r >= -75 => 2,
+        Some(_) => 1,
+    }
 }
 
 fn empty_frame() -> Frame {
@@ -437,6 +498,25 @@ fn main() -> anyhow::Result<()> {
         Ok(b) => log::info!("NUM|battery|boot|{}", b.fields()),
         Err(e) => log::warn!("pmic: battery not readable ({e})"),
     }
+    // T: how long the PMIC's power key (the middle button) is held before the chip cuts the
+    // power itself. The hold's steps are timed from it.
+    let power_key_ms = match pmic.power_key() {
+        Ok(k) => {
+            log::info!(
+                "NUM|pmic|power_key|reg27=0x{:02x}|reg22=0x{:02x}|off_ms={}|off_enabled={}|restarts={}",
+                k.reg27,
+                k.reg22,
+                k.off_ms,
+                k.off_enabled,
+                k.restarts
+            );
+            k.off_ms
+        }
+        Err(e) => {
+            log::warn!("pmic: power key not readable ({e}); taking 6 s");
+            6000
+        }
+    };
     let mut panel = panel::Panel::new(PCLK_HZ, (screen::STRIP_MAX * panel::H * 2) as usize)?;
     pmic.panel_power_cycle()?;
     panel.init()?;
@@ -447,6 +527,7 @@ fn main() -> anyhow::Result<()> {
         boot: screens::boot(VERSION, BUILD),
         no_hub: (Why::Wifi, screens::no_hub(&Why::Wifi)),
         link: (Why::Hub, screens::link(&Why::Hub)),
+        confirm: control::confirm_widget(),
     };
     let t = now_us();
     let w = &locals.boot.widget;
@@ -458,7 +539,7 @@ fn main() -> anyhow::Result<()> {
         &FontMeasure,
     );
     let compose_us = now_us() - t;
-    let d = screen.show(list, Filter::Bilinear, false)?;
+    let d = screen.show(list, Filter::Bilinear, false, false)?;
     log::info!(
         "NUM|boot_screen|compose_us={compose_us}|render_us={}|draw_us={}|strips={}",
         d.render_us,
@@ -471,6 +552,7 @@ fn main() -> anyhow::Result<()> {
         paced: true,
         fps: 30,
         slow_fps: 20,
+        floor: true,
     };
     let forget_at_boot = key_held_at_boot();
     let mut store = store::Store::open(nvs.clone())?;
@@ -487,6 +569,32 @@ fn main() -> anyhow::Result<()> {
     let mut seen = Seen::default();
     // A panel preview on screen (nothing else is drawn meanwhile).
     let mut preview: Option<Preview> = None;
+    // The press under way (`shrimp_core::press`), what a held left or right acts on, what it
+    // showed last, the acts due, and a button whose press only ended a preview.
+    let mut presses = Presses::new(power_key_ms);
+    log::info!(
+        "press: T={} ms: tiles at 1 s, keep holding at 2 s, Off at {} ms, power off at {} ms",
+        power_key_ms,
+        presses.off_at(),
+        presses.cut_at()
+    );
+    let mut side: Option<Side> = None;
+    let mut last_view: Option<View> = None;
+    let mut acts: Vec<Act> = Vec::new();
+    let mut swallow: Option<Button> = None;
+    // Simulated presses (`press … hold=`): their up edges, due at (µs).
+    let mut sim_up: Vec<(Button, i64)> = Vec::new();
+    // The control centre, the confirm's frame, and the OS's "Off" after the power tile (until
+    // the power-off) or after a dry power-off (until it returns to the scene), in ms.
+    let mut cc = Control::default();
+    let confirm_frame = control::confirm_frame();
+    let mut power_at: Option<i64> = None;
+    let mut off_until: Option<i64> = None;
+    // An OS screen (the tiles, the hold's) was drawn last; leaving it cuts to the scene.
+    let mut os_shown = false;
+    // The battery for the tiles: read when they open and every 5 s while open.
+    let mut battery: Option<(pmic::Battery, i64)> = None;
+    let mut os_frames = 0u32;
 
     let (tx, rx) = mpsc::channel::<Event>();
     if let Err(e) = console::start(tx.clone()) {
@@ -543,6 +651,13 @@ fn main() -> anyhow::Result<()> {
     let mut pending_rx: Option<i64> = None;
     // When a time value on screen changes next (monotonic µs).
     let mut tick_at: Option<i64> = None;
+    // The position dots (#81): their clock, the hub's dots last seen, when they change next by
+    // themselves (monotonic ms), whether the screen was active and an OS screen up last time.
+    let mut dots = Dots::default();
+    let mut dots_seen: Option<SceneDots> = None;
+    let mut dots_at: Option<i64> = None;
+    let mut was_active = true;
+    let mut os_was = false;
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
     let mut target = locals.boot.frame.clone();
     let mut on_screen = target.clone();
@@ -558,10 +673,170 @@ fn main() -> anyhow::Result<()> {
     let mut ticks = 0u32;
     // The costliest tick redraw since the last steady line: µs to flush, strips, rows drawn.
     let mut tick_max = (0i64, 0u32, 0u32);
-    let (mut moves, mut presses, mut sent_events, mut acks) = (0u32, 0u32, 0u32, 0u32);
+    let (mut moves, mut presses_n, mut sent_events, mut acks) = (0u32, 0u32, 0u32, 0u32);
     // Moves with the content morph, of them in place (a widget changed without a new scene),
     // and how many fell back to crisp.
     let (mut morphs, mut in_place, mut crisp_fallbacks) = (0u32, 0u32, 0u32);
+    // Moves that stepped down to `draw_moving` (frames over budget).
+    let mut moving_fallbacks = 0u32;
+
+    // A button event to the hub (numbered, waits for the link).
+    macro_rules! to_hub {
+        ($b:expr, $long:expr, $ms:expr) => {{
+            let live = link == Link::Live;
+            let json = outbox.push(
+                HubEvent::Button {
+                    button: $b.name(),
+                    long: $long,
+                },
+                $ms,
+                live,
+            );
+            if live && net.as_mut().is_some_and(|n| n.send(&json)) {
+                sent_events += 1;
+            }
+            log::info!(
+                "input: button {} {} to the hub{}",
+                $b.name(),
+                if $long { "long" } else { "short" },
+                if live { "" } else { " (waits for the link)" }
+            );
+        }};
+    }
+    // An ask answered on the device: "got it" at once, `choose` to the hub.
+    macro_rules! answer {
+        ($c:expr, $i:expr, $ms:expr) => {{
+            let c: ButtonChoice = $c;
+            let (option, value) = c.options[$i].clone();
+            log::info!("input: answers {} with option {option}", c.widget);
+            hub.answered(
+                &c.widget,
+                Answer {
+                    element: c.element,
+                    option,
+                },
+                &c.key,
+            );
+            let live = link == Link::Live;
+            let json = outbox.push(
+                HubEvent::Choose {
+                    widget: c.widget,
+                    element: c.key,
+                    value,
+                },
+                $ms,
+                live,
+            );
+            if live && net.as_mut().is_some_and(|n| n.send(&json)) {
+                sent_events += 1;
+            }
+            dirty = true;
+        }};
+    }
+
+    // Leaves the control centre; with an ask's peek up, lands on it (a short middle focuses it).
+    macro_rules! leave {
+        ($ms:expr) => {{
+            cc.close();
+            if let Some(id) = cc.peek.take() {
+                // Still peeking, or settled where a middle press focuses it (the pane you look
+                // at, or an even split, where the hub focuses the most urgent): one short middle.
+                let peeking = hub
+                    .scene
+                    .as_ref()
+                    .and_then(|s| s.peek.as_ref())
+                    .is_some_and(|p| p.widget == id);
+                let focused = hub
+                    .scene
+                    .as_ref()
+                    .is_some_and(|s| s.layout == shrimp_core::protocol::Layout::Focus);
+                let looked = hub.frame.as_ref().and_then(looked_at);
+                let settled = !focused
+                    && hub.widget(&id).is_some()
+                    && (looked == Some(id.as_str()) || looked.is_none());
+                if (peeking || settled) && matches!(showing, Showing::Hub(_)) {
+                    log::info!("control: lands on {id}");
+                    to_hub!(Button::Middle, false, $ms);
+                }
+            }
+            dirty = true;
+        }};
+    }
+    // What the tiles show.
+    macro_rules! cc_status {
+        () => {{
+            let (percent, charging) = battery.as_ref().map_or((None, false), |(b, _)| {
+                (
+                    b.percent,
+                    matches!(
+                        b.charge,
+                        "charging" | "trickle" | "pre-charge" | "topping-up"
+                    ),
+                )
+            });
+            let lk = if link == Link::Live {
+                control::Link::Hub
+            } else {
+                match &why {
+                    Why::Wifi | Why::NotSetUp => control::Link::NoWifi,
+                    Why::Hub => control::Link::Looking,
+                    Why::NotPaired(_) => control::Link::NotPaired,
+                    Why::SignInFailed(_) => control::Link::Refused("sign-in failed".into()),
+                    Why::OtherHub => control::Link::Refused("other hub".into()),
+                    Why::Refused(c) => control::Link::Refused(c.clone()),
+                }
+            };
+            control::Status {
+                percent,
+                charging,
+                bright: control::bright_step(settings.idle.bright),
+                speed: control::speed_step(settings.speed),
+                link: lk,
+                bars: bars(net.as_ref().and_then(|n| n.rssi())),
+                key: fingerprint.clone(),
+                version: format!("{VERSION}+{BUILD}"),
+            }
+        }};
+    }
+    macro_rules! save_settings {
+        () => {{
+            let saved = if settings == Settings::default() {
+                store.reset()
+            } else {
+                store.save(&settings)
+            };
+            if let Err(e) = saved {
+                log::warn!("settings: not saved ({e})");
+            }
+            log::info!("settings: {}", settings.line());
+        }};
+    }
+    // What a tile asks for.
+    macro_rules! effect {
+        ($e:expr, $ms:expr) => {{
+            match $e {
+                CcEffect::Sleep => {
+                    log::info!("control: sleep: screen off now");
+                    cc.peek = None;
+                    idle.sleep($ms);
+                }
+                CcEffect::Bright(n) => {
+                    settings.idle.bright = control::BRIGHT_LEVEL[(n.clamp(1, 4) - 1) as usize];
+                    idle.set(settings.idle, $ms);
+                    save_settings!();
+                }
+                CcEffect::Speed(n) => {
+                    settings.speed = control::SPEED_FACTOR[(n.clamp(1, 3) - 1) as usize];
+                    save_settings!();
+                }
+                CcEffect::PowerOff => {
+                    log::info!("control: Turn off: Off for 2 s, then the power goes");
+                    power_at = Some($ms + 2000);
+                }
+                CcEffect::None | CcEffect::Close => {}
+            }
+        }};
+    }
 
     loop {
         let now = now_us();
@@ -569,14 +844,39 @@ fn main() -> anyhow::Result<()> {
         let mut wake = now + 1_000_000;
         if let Some(m) = &moving {
             wake = wake.min(m.next_at());
-        } else if let Some(t) = tick_at.filter(|_| panel_awake && preview.is_none()) {
-            wake = wake.min(t);
+        } else {
+            if let Some(t) = tick_at.filter(|_| panel_awake && preview.is_none() && !os_shown) {
+                wake = wake.min(t);
+            }
+            if let Some(t) = dots_at.filter(|_| panel_awake && preview.is_none() && !os_shown) {
+                wake = wake.min(t * 1000);
+            }
         }
         if let Some(t) = idle.next_at(now / 1000, FADE_STEP_MS) {
             wake = wake.min(t * 1000);
         }
+        // The press clock's next step or frame, the OS's "Off", the tiles closing by themselves.
+        // An option filling (a full row of the ask redrawn, 30 to 50 ms) runs at 20 fps, the
+        // mark and the bar of "Keep holding" at 30.
+        let hold_frame = if presses.view(now / 1000).is_some_and(|v| v.fill.is_some()) {
+            50
+        } else {
+            33
+        };
+        if let Some(t) = presses.next_at(now / 1000, hold_frame) {
+            wake = wake.min(t * 1000);
+        }
+        for t in [power_at, off_until].into_iter().flatten() {
+            wake = wake.min(t * 1000);
+        }
+        if cc.open {
+            wake = wake.min((cc.since + control::CLOSE_AFTER_MS) * 1000);
+        }
         if let Some(t) = net.as_mut().and_then(|n| n.poll()) {
             wake = wake.min(t);
+        }
+        for (_, t) in &sim_up {
+            wake = wake.min(*t);
         }
         let wait = (wake - now).clamp(0, 1_000_000) as u64;
         let mut events = Vec::new();
@@ -587,6 +887,16 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
+        // Simulated releases that are due: the same up edge a button sends.
+        let due = now_us();
+        sim_up.retain(|&(b, t)| {
+            if t <= due {
+                events.push(Event::Edge(b, false, t));
+                false
+            } else {
+                true
+            }
+        });
         let had_events = !events.is_empty();
         if had_events {
             layouts.clear();
@@ -690,6 +1000,8 @@ fn main() -> anyhow::Result<()> {
                 Event::Tune(args) => {
                     if tune.set(&mut screen, &mut settings, &args) {
                         idle.set(settings.idle, ms_now());
+                        // `dots=` shows at once.
+                        dots_at = Some(ms_now());
                         let saved = if settings == Settings::default() {
                             store.reset()
                         } else {
@@ -708,7 +1020,7 @@ fn main() -> anyhow::Result<()> {
                         .map_or_else(|e| format!("battery=? ({e})"), |b| b.fields());
                     let t = ms_now();
                     log::info!(
-                        "NUM|status|uptime_s={}|link={link:?}|showing={showing:?}|clock={:?}|pending_events={}|answers={}|widgets={}|moving={}|ticks={ticks}|free={free}|min_free={min}|idle={:?}|quiet_s={}|bright={panel_level}|preview={}|{battery}",
+                        "NUM|status|uptime_s={}|link={link:?}|showing={showing:?}|clock={:?}|pending_events={}|answers={}|widgets={}|moving={}|ticks={ticks}|free={free}|min_free={min}|idle={:?}|quiet_s={}|bright={panel_level}|preview={}|budget={}|floor={}|{battery}",
                         (now_us() - t_boot) / 1_000_000,
                         clock.source,
                         outbox.pending().len(),
@@ -722,95 +1034,104 @@ fn main() -> anyhow::Result<()> {
                             Some(p) if p.receiving => "receiving",
                             Some(_) => "shown",
                         },
+                        settings.budget,
+                        if tune.floor { "on" } else { "off" },
                     );
                     continue;
                 }
-                Event::Button(b, long, t) => {
-                    presses += 1;
+                Event::Edge(b, down, t) => {
                     let ms = t / 1000;
-                    // A preview shows: any button ends it, and does nothing else.
-                    if end_preview("button", &mut preview, &mut screen, &mut idle, ms) {
-                        log::info!("input: {} ends the preview (not sent)", b.name());
-                        dirty = true;
-                        continue;
-                    }
-                    // Dimmed or dark: the press only wakes the screen.
-                    if idle.press(ms) {
-                        log::info!(
-                            "input: {} {} wakes the screen (not sent, answers nothing)",
-                            b.name(),
-                            if long { "long" } else { "short" }
-                        );
-                        continue;
-                    }
-                    // A Choice on screen: top and bottom answer it, here and now.
-                    if matches!(showing, Showing::Hub(_)) && !long && b != Button::Middle {
-                        let hub_now = clock.now().unwrap_or(0);
-                        let choice = hub.frame.as_ref().and_then(|f| {
-                            button_choice(
-                                f,
-                                &|id| hub.widget(id),
-                                &|id| hub.answers.contains_key(id),
-                                hub_now,
-                                &FontMeasure,
-                            )
-                        });
-                        if let Some(c) = choice {
-                            let i = b.option().unwrap_or(0);
-                            let (option, value) = c.options[i].clone();
-                            log::info!(
-                                "input: {} answers {} with option {option}",
-                                b.name(),
-                                c.widget
-                            );
-                            hub.answered(
-                                &c.widget,
-                                Answer {
-                                    element: c.element,
-                                    option,
-                                },
-                                &c.key,
-                            );
-                            let live = link == Link::Live;
-                            let json = outbox.push(
-                                HubEvent::Choose {
-                                    widget: c.widget,
-                                    element: c.key,
-                                    value,
-                                },
-                                ms,
-                                live,
-                            );
-                            if live && net.as_mut().is_some_and(|n| n.send(&json)) {
-                                sent_events += 1;
-                            }
+                    if down {
+                        presses_n += 1;
+                        // A preview shows: any button ends it, and does nothing else.
+                        if end_preview("button", &mut preview, &mut screen, &mut idle, ms) {
+                            log::info!("input: {} ends the preview (not sent)", b.name());
+                            swallow = Some(b);
                             dirty = true;
-                            pending_rx.get_or_insert(t);
                             continue;
                         }
+                        // Dimmed or dark: the press wakes the screen; released early it does
+                        // nothing else (the middle hold counts on).
+                        let woke = idle.press(ms);
+                        if woke {
+                            log::info!(
+                                "input: {} wakes the screen (a short press does nothing else)",
+                                b.name()
+                            );
+                        }
+                        side = None;
+                        if b != Button::Middle && !woke && power_at.is_none() {
+                            side = if cc.open {
+                                let w = &locals.confirm;
+                                (cc.page == Page::Confirm)
+                                    .then(|| {
+                                        button_choice(
+                                            &confirm_frame,
+                                            &|id| (id == w.id).then_some(w),
+                                            &|_| false,
+                                            0,
+                                            &FontMeasure,
+                                        )
+                                    })
+                                    .flatten()
+                                    .map(Side::Confirm)
+                            } else if matches!(showing, Showing::Hub(_)) {
+                                let hub_now = clock.now().unwrap_or(0);
+                                let choice = hub.frame.as_ref().and_then(|f| {
+                                    button_choice(
+                                        f,
+                                        &|id| hub.widget(id),
+                                        &|id| hub.answers.contains_key(id),
+                                        hub_now,
+                                        &FontMeasure,
+                                    )
+                                });
+                                match choice {
+                                    Some(c) => Some(Side::Ask(c)),
+                                    None if b == Button::Top => hub
+                                        .frame
+                                        .as_ref()
+                                        .and_then(looked_at)
+                                        .filter(|id| {
+                                            hub.widget(id)
+                                                .is_some_and(|w| w.status == WidgetStatus::Notice)
+                                        })
+                                        .map(|id| Side::Notice(id.to_string())),
+                                    None => None,
+                                }
+                            } else {
+                                None
+                            };
+                        }
+                        if presses.down(b, ms, side.is_some(), woke) {
+                            log::info!(
+                                "input: {} down{}",
+                                b.name(),
+                                match &side {
+                                    Some(Side::Ask(c)) => format!(" (a hold answers {})", c.widget),
+                                    Some(Side::Notice(w)) => format!(" (a hold marks {w} seen)"),
+                                    Some(Side::Confirm(_)) =>
+                                        " (a hold answers the confirm)".into(),
+                                    None => String::new(),
+                                }
+                            );
+                        } else {
+                            log::info!("input: {} ignored (another button is down)", b.name());
+                        }
+                    } else {
+                        if swallow == Some(b) {
+                            swallow = None;
+                            continue;
+                        }
+                        if let Some(a) = presses.up(b, ms) {
+                            acts.push(a);
+                        }
+                        dirty = true;
                     }
-                    if !matches!(showing, Showing::Hub(_)) {
-                        log::info!("input: {} ignored (no hub on screen)", b.name());
-                        continue;
-                    }
-                    let live = link == Link::Live;
-                    let json = outbox.push(
-                        HubEvent::Button {
-                            button: b.name(),
-                            long,
-                        },
-                        ms,
-                        live,
-                    );
-                    if live && net.as_mut().is_some_and(|n| n.send(&json)) {
-                        sent_events += 1;
-                    }
-                    log::info!(
-                        "input: button {} {} to the hub{}",
-                        b.name(),
-                        if long { "long" } else { "short" },
-                        if live { "" } else { " (waits for the link)" }
-                    );
+                    continue;
+                }
+                Event::Press(b, hold) => {
+                    sim_up.push((b, now_us() + hold as i64 * 1000));
                     continue;
                 }
                 Event::WifiDrop(s) => {
@@ -1022,8 +1343,27 @@ fn main() -> anyhow::Result<()> {
                 if n == News::Attention && idle.power() != Power::Active {
                     log::info!("idle: a widget wants attention; waking");
                 }
+                // An ask while the tiles are open: its peek shows over them, and leaving lands
+                // on it.
+                if n == News::Attention && cc.open {
+                    if let Some(w) = next.wanting.iter().find(|w| !seen.wanting.contains(w)) {
+                        log::info!("control: {w} wants attention; its peek shows over the tiles");
+                        cc.peek = Some(w.clone());
+                        dirty = true;
+                    }
+                }
                 idle.news(n, now_ms);
                 seen = next;
+            }
+        }
+        // The position dots: a move or arriving in focus starts their brief; an ask elsewhere
+        // (the same widget in view) only redraws them.
+        if had_events {
+            let scene_dots = hub.scene.as_ref().and_then(|s| s.dots.clone());
+            let started = dots.scene(hub.scene.as_ref(), now_ms);
+            if started || scene_dots != dots_seen {
+                dots_seen = scene_dots;
+                dots_at = Some(now_ms);
             }
         }
         // Once a second: SNTP's time, and events too old to send (an answer that never reached
@@ -1068,6 +1408,108 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
+        // The press clock, the power tile's "Off", the dry run's end, the tiles' own close.
+        while let Some(a) = presses.poll(now_ms) {
+            acts.push(a);
+        }
+        if power_at.is_some_and(|t| now_ms >= t) {
+            power_at = None;
+            acts.push(Act::PowerOff);
+        }
+        if off_until.is_some_and(|t| now_ms >= t) {
+            off_until = None;
+            log::info!("power: dry run over; back to the scene");
+            dirty = true;
+        }
+        if cc.expired(now_ms) && !presses.busy() {
+            log::info!("control: closes (20 s without a press)");
+            leave!(now_ms);
+        }
+        for a in std::mem::take(&mut acts) {
+            let ms = now_ms;
+            log::info!("NUM|press|{a:?}|uptime_ms={}", (now - t_boot) / 1000);
+            match a {
+                Act::Short(b) => {
+                    if power_at.is_some() || off_until.is_some() {
+                        log::info!("input: {} ignored (powering off)", b.name());
+                    } else if cc.open {
+                        let st = cc_status!();
+                        let eff = cc.press(b, ms, &st);
+                        log::info!(
+                            "control: {} on {:?} ({:?}) -> {eff:?}",
+                            b.name(),
+                            cc.page,
+                            cc.tile()
+                        );
+                        effect!(eff, ms);
+                        dirty = true;
+                    } else if matches!(showing, Showing::Hub(_)) {
+                        to_hub!(b, false, ms);
+                    } else {
+                        log::info!("input: {} ignored (no hub on screen)", b.name());
+                    }
+                }
+                Act::Long(b) => match side.take() {
+                    Some(Side::Ask(c)) => {
+                        if let Some(i) = b.option() {
+                            answer!(c, i, ms);
+                            pending_rx.get_or_insert(now);
+                        }
+                    }
+                    Some(Side::Notice(w)) => {
+                        log::info!("input: {} long marks {w} seen", b.name());
+                        to_hub!(b, true, ms);
+                    }
+                    Some(Side::Confirm(c)) => {
+                        let o = c.options[b.option().unwrap_or(0)].0;
+                        let eff = cc.answer(o, ms);
+                        log::info!("control: confirm answered with option {o} -> {eff:?}");
+                        effect!(eff, ms);
+                        dirty = true;
+                    }
+                    None => {}
+                },
+                Act::Tiles => {
+                    if cc.open {
+                        log::info!("control: closes (hold)");
+                        leave!(ms);
+                    } else {
+                        log::info!("control: opens");
+                        cc.open(ms);
+                        battery = None;
+                        dirty = true;
+                    }
+                }
+                Act::StayOn => {
+                    if !cc.open {
+                        cc.open(ms);
+                        battery = None;
+                    }
+                    dirty = true;
+                }
+                Act::KeepHolding | Act::Off => dirty = true,
+                Act::PowerOff => {
+                    let dry = settings.power_off_dry;
+                    cc.close();
+                    cc.peek = None;
+                    match pmic.power_off(dry) {
+                        Ok(_) if dry => {
+                            log::info!(
+                                "power: dry run: nothing written; Off stays 1 s, then the scene"
+                            );
+                            off_until = Some(ms + 1000);
+                        }
+                        Ok(_) => {
+                            std::thread::sleep(Duration::from_millis(500));
+                            log::warn!("power: still running 0.5 s after the power-off write");
+                        }
+                        Err(e) => log::warn!("power: off failed: {e}"),
+                    }
+                    dirty = true;
+                }
+            }
+        }
+
         // Idle: dim, off, and the panel's power and brightness.
         if let Some(p) = idle.update(now_ms) {
             log::info!(
@@ -1084,6 +1526,12 @@ fn main() -> anyhow::Result<()> {
             match screen.sleep() {
                 Ok(()) => log::info!("idle: panel off"),
                 Err(e) => log::warn!("idle: panel sleep failed: {e}"),
+            }
+            // The screen sleeps: the tiles close (it wakes on what was there before).
+            if cc.open {
+                log::info!("control: closes (screen off)");
+                cc.close();
+                cc.peek = None;
             }
             panel_awake = false;
             panel_level = 0;
@@ -1105,6 +1553,35 @@ fn main() -> anyhow::Result<()> {
                     log::warn!("idle: brightness failed: {e}");
                 }
                 panel_level = level;
+            }
+        }
+
+        // A wake (from dimmed or dark) shows all the dots again.
+        let active = idle.power() == Power::Active;
+        if active && !was_active {
+            dots.wake(now_ms);
+            dots_at = Some(now_ms);
+        }
+        was_active = active;
+
+        // An OS screen: the tiles (or a detail, the confirm), "Keep holding", "Off".
+        let view = presses.view(now_ms);
+        if view != last_view {
+            last_view = view;
+            dirty = true;
+        }
+        let off_shows = power_at.is_some() || off_until.is_some() || view.is_some_and(|v| v.off);
+        let keep_shows = view.and_then(|v| v.keep);
+        let os_now = cc.open || off_shows || keep_shows.is_some();
+        // Back from the tiles or the hold's screens: like a wake, the dots show again.
+        if os_was && !os_now {
+            dots.wake(now_ms);
+            dots_at = Some(now_ms);
+        }
+        os_was = os_now;
+        if os_now {
+            if let Some(m) = moving.take() {
+                m.log("interrupted");
             }
         }
 
@@ -1156,6 +1633,8 @@ fn main() -> anyhow::Result<()> {
             speed: settings.speed,
             ease: settings.ease,
             scope: settings.morph.scope(),
+            floor: tune.floor,
+            budget_us: settings.budget as i64 * 1000,
             clock: clock.now().unwrap_or(0),
         };
         if next != target {
@@ -1173,7 +1652,7 @@ fn main() -> anyhow::Result<()> {
                 m.log("interrupted");
             }
             drop(old);
-            if hub_to_hub && can_move {
+            if hub_to_hub && can_move && !os_now && !os_shown {
                 let kept = hub.take_kept();
                 let shown = Shown {
                     hub: &hub,
@@ -1202,6 +1681,8 @@ fn main() -> anyhow::Result<()> {
             dirty = true;
         } else if hub.changed()
             && can_move
+            && !os_now
+            && !os_shown
             && settings.morph.scope().is_some()
             && matches!(showing, Showing::Hub(_))
         {
@@ -1241,16 +1722,126 @@ fn main() -> anyhow::Result<()> {
         // Changes no move took are drawn as they are.
         let _ = hub.take_kept();
 
+        if os_now && cc.open && battery.as_ref().is_none_or(|(_, t)| now_ms - t >= 5000) {
+            let first = battery.is_none();
+            battery = pmic.battery().ok().map(|b| (b, now_ms));
+            if first {
+                let st = cc_status!();
+                let (name, state, _) = control::line(control::Tile::Hub, &st);
+                log::info!(
+                    "control: shows battery={:?} charging={} bright={} speed={} hub=\"{name} · {state}\" bars={}",
+                    st.percent,
+                    st.charging,
+                    st.bright,
+                    st.speed,
+                    st.bars
+                );
+            }
+        }
+        if os_now && panel_awake && preview.is_none() && dirty {
+            let t0 = now_us();
+            let hub_now = clock.now().unwrap_or(0);
+            let st = cc_status!();
+            let (kind, mut list) = if off_shows {
+                ("off", control::finish(control::off(&FontMeasure)))
+            } else if let Some(p) = keep_shows {
+                (
+                    "keep",
+                    control::finish(control::keep_holding(p, &FontMeasure)),
+                )
+            } else if cc.page == Page::Confirm {
+                let shown = Shown {
+                    hub: &hub,
+                    locals: &locals,
+                };
+                let mut l = compose_cached(
+                    &confirm_frame,
+                    &|id| shown.widget(id),
+                    &|_| None,
+                    hub_now,
+                    &FontMeasure,
+                    &mut layouts,
+                );
+                if let (Some(Side::Confirm(c)), Some(v)) = (&side, view) {
+                    if let (Some(p), Some(i)) = (v.fill, v.button.option()) {
+                        control::push_option_fill(
+                            &mut l,
+                            &confirm_frame,
+                            &locals.confirm,
+                            c.element,
+                            i as u8,
+                            p,
+                            hub_now,
+                            &FontMeasure,
+                            &mut layouts,
+                        );
+                    }
+                }
+                ("confirm", l)
+            } else {
+                let pk = cc.peek.as_ref().and_then(|id| hub.widget(id)).map(|w| {
+                    let surface = w.surface.unwrap_or(match w.status {
+                        WidgetStatus::NeedsYou => Surface::Orange,
+                        WidgetStatus::Notice => Surface::White,
+                        _ => Surface::Black,
+                    });
+                    (control::peek_frame(&w.id, surface), w)
+                });
+                let l = control::compose(
+                    &cc,
+                    &st,
+                    pk.as_ref().map(|(f, w)| (f, *w)),
+                    hub_now,
+                    &FontMeasure,
+                    &mut layouts,
+                );
+                ("tiles", l)
+            };
+            if let Some(v) = view.filter(|_| kind == "tiles" || kind == "confirm") {
+                if let Some(m) = v.mark {
+                    control::push_mark(&mut list, v.button, m);
+                }
+            }
+            let t1 = now_us();
+            let d = screen.show(list, Filter::Bilinear, false, false)?;
+            let t2 = now_us();
+            if waking {
+                waking = false;
+                if let Err(e) = screen.display_on() {
+                    log::warn!("idle: display on failed: {e}");
+                }
+                idle.shown(ms_now());
+            }
+            os_shown = true;
+            dirty = false;
+            os_frames += 1;
+            log::info!(
+                "NUM|os_frame|{kind}|draw_us={}|compose_us={}|render_us={}|strips={}|rows={}|mark={}",
+                t2 - t0,
+                t1 - t0,
+                d.render_us,
+                d.strips,
+                d.rows,
+                view.is_some_and(|v| v.mark.is_some() || v.fill.is_some())
+            );
+        }
+
         let ticked = tick_at.is_some_and(|t| now >= t);
+        let dots_due = dots_at.is_some_and(|t| now_ms >= t);
         let frame_due = moving.as_ref().is_some_and(|m| now >= m.next_at());
-        let draw = if !panel_awake || preview.is_some() {
+        let draw = if os_now || !panel_awake || preview.is_some() {
             false
         } else if moving.is_some() {
             frame_due
         } else {
-            dirty || ticked
+            dirty || ticked || dots_due
         };
+        // The dots draw over the hub's own picture in focus (not over the "No hub" strip).
+        let dots_on: Option<SceneDots> = matches!(showing, Showing::Hub(None))
+            .then(|| hub.scene.as_ref().and_then(|s| s.dots.clone()))
+            .flatten();
         if draw {
+            let dirty_before = dirty;
             let t0 = now_us();
             let hub_now = clock.now().unwrap_or(0);
             let (frame, k) = match moving.as_mut() {
@@ -1287,16 +1878,50 @@ fn main() -> anyhow::Result<()> {
                         &FontMeasure,
                         &mut layouts,
                     );
+                    if let Some(d) = &dots_on {
+                        let s = dots::surface_under(&frame);
+                        dots.push(&mut list, d, s, settings.dots, t0 / 1000);
+                    }
                     list
                 }
-                _ => compose_cached(
-                    &frame,
-                    &|id| shown.widget(id),
-                    &|id| shown.answer(id),
-                    hub_now,
-                    &FontMeasure,
-                    &mut layouts,
-                ),
+                _ => {
+                    let mut l = compose_cached(
+                        &frame,
+                        &|id| shown.widget(id),
+                        &|id| shown.answer(id),
+                        hub_now,
+                        &FontMeasure,
+                        &mut layouts,
+                    );
+                    if let Some(d) = &dots_on {
+                        let s = dots::surface_under(&frame);
+                        dots.push(&mut l, d, s, settings.dots, t0 / 1000);
+                    }
+                    // A hold under way: the mark, and the option filling on the ask.
+                    if let Some(v) = view {
+                        if let (Some(Side::Ask(c)), Some(p), Some(i)) =
+                            (&side, v.fill, v.button.option())
+                        {
+                            if let Some(w) = hub.widget(&c.widget) {
+                                control::push_option_fill(
+                                    &mut l,
+                                    &frame,
+                                    w,
+                                    c.element,
+                                    i as u8,
+                                    p,
+                                    hub_now,
+                                    &FontMeasure,
+                                    &mut layouts,
+                                );
+                            }
+                        }
+                        if let Some(m) = v.mark {
+                            control::push_mark(&mut l, v.button, m);
+                        }
+                    }
+                    l
+                }
             };
             let t1 = now_us();
             let filter = if in_motion && tune.nearest {
@@ -1304,7 +1929,8 @@ fn main() -> anyhow::Result<()> {
             } else {
                 Filter::Bilinear
             };
-            let d = screen.show(list, filter, in_motion && tune.paced)?;
+            let faint_out = in_motion && moving.as_ref().is_some_and(|m| m.moving());
+            let d = screen.show(list, filter, in_motion && tune.paced, faint_out)?;
             let t2 = now_us();
             if waking {
                 // Drawn while the display was off: show it, then fade up.
@@ -1316,13 +1942,27 @@ fn main() -> anyhow::Result<()> {
                 idle.shown(ms_now());
                 log::info!("NUM|idle|shown|draw_us={}", t2 - t0);
             }
+            if let Some(v) = view.filter(|_| !in_motion) {
+                log::info!(
+                    "NUM|hold_frame|{}|mark={}|fill={}|draw_us={}|render_us={}|strips={}|rows={}",
+                    v.button.name(),
+                    v.mark.map_or(-1, |m| (m * 100.0) as i32),
+                    v.fill.map_or(-1, |m| (m * 100.0) as i32),
+                    t2 - t0,
+                    d.render_us,
+                    d.strips,
+                    d.rows
+                );
+            }
             on_screen = frame;
+            os_shown = false;
             redraws += 1;
             if let Some(m) = moving.as_mut() {
                 m.drawn(t0, t2 - t0, t1 - t0, d.render_us);
                 if last {
                     m.log("done");
                     crisp_fallbacks += m.crisp_at.is_some() as u32;
+                    moving_fallbacks += m.moving_at.is_some() as u32;
                     moving = None;
                 }
             }
@@ -1334,6 +1974,9 @@ fn main() -> anyhow::Result<()> {
                     Showing::Hub(_) => hub.next_change(hub_now).and_then(|at| clock.local_us(at)),
                     _ => None,
                 };
+                dots_at = dots_on
+                    .as_ref()
+                    .and_then(|_| dots.next_change(settings.dots, t0 / 1000));
             }
             if let Some(rx_t) = pending_rx.take() {
                 log::info!(
@@ -1351,7 +1994,16 @@ fn main() -> anyhow::Result<()> {
                 if d.total_us > tick_max.0 {
                     tick_max = (d.total_us, d.strips, d.rows);
                 }
-            } else if rest && !ticked {
+            } else if rest && dots_due && !ticked && !dirty_before && view.is_none() {
+                log::info!(
+                    "NUM|dots_frame|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}",
+                    t1 - t0,
+                    d.render_us,
+                    d.total_us,
+                    d.strips,
+                    d.rows
+                );
+            } else if rest && !ticked && view.is_none() {
                 log::info!(
                     "NUM|redraw|compose_us={}|render_us={}|draw_us={}|strips={}",
                     t1 - t0,
@@ -1379,7 +2031,7 @@ fn main() -> anyhow::Result<()> {
             t_steady = now;
             let (free, min) = heap();
             log::info!(
-                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|clock={:?}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}|tick_max_rows={}|moves={moves}|morphs={morphs}|in_place={in_place}|crisp_fallbacks={crisp_fallbacks}|presses={presses}|events_sent={sent_events}|acks={acks}|pending={}",
+                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|clock={:?}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}|tick_max_rows={}|moves={moves}|morphs={morphs}|in_place={in_place}|crisp_fallbacks={crisp_fallbacks}|moving_fallbacks={moving_fallbacks}|presses={presses_n}|os_frames={os_frames}|cc={}|events_sent={sent_events}|acks={acks}|pending={}",
                 (now - t_boot) / 1_000_000,
                 net.as_ref().is_some_and(|n| n.wifi_up()),
                 clock.source,
@@ -1387,6 +2039,7 @@ fn main() -> anyhow::Result<()> {
                 tick_max.0,
                 tick_max.1,
                 tick_max.2,
+                cc.open,
                 outbox.pending().len()
             );
             tick_max = (0, 0, 0);

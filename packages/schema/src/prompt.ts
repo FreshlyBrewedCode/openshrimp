@@ -4,6 +4,9 @@ import {
   DROPS_BELOW,
   ELEMENTS,
   ELEMENT_TYPES,
+  KINDS,
+  MARK_STATUSES,
+  MARKS,
   MAX_ELEMENTS,
   SCHEMA_VERSION,
   WidgetProps,
@@ -22,16 +25,12 @@ const example = () => ({
   elements: {
     widget: {
       type: "Widget",
-      props: { status: "working" },
-      children: ["state", "name", "shrimp", "detail"],
+      props: { status: "working", kind: "agent", since: { $elapsed: "2026-12-04T09:00:00Z" } },
+      children: ["headline", "name", "detail"],
     },
-    state: { type: "Value", props: { text: "Working" } },
-    name: { type: "Label", props: { text: "fix-auth" } },
-    shrimp: { type: "Shrimp", props: { state: "working" } },
-    detail: {
-      type: "Detail",
-      props: { text: ["npm test", { $elapsed: "2026-12-04T09:00:00Z" }] },
-    },
+    headline: { type: "Headline", props: { text: "Fixing the login redirect" } },
+    name: { type: "Label", props: { text: "api" } },
+    detail: { type: "Detail", props: { text: ["Edit", "auth/redirect.ts"] } },
   },
 });
 
@@ -64,6 +63,7 @@ function formatSchema(s: Json): string {
           : "";
   switch (s.type) {
     case "string":
+      if (s.format === "date-time") return "ISO 8601 time";
       return s.pattern
         ? `string matching ${s.pattern}`
         : `string${range(s.minLength, s.maxLength)}`;
@@ -114,11 +114,14 @@ export function deviceRules(options: PromptOptions = {}): string {
   lines.push("RULES");
   const rules = [
     'The root element is a "Widget". It alone has "children": the keys of all other elements, most important first.',
-    "The order of children is the keep-order: as the widget's pane shrinks (full 240, half 120, third 80, quarter 60, strip 34 units tall), the screen keeps the first elements and drops the rest. Put the Value or the thing to act on first, then the Label, then the rest.",
+    "The order of children is the keep-order: as the widget's pane shrinks (full 240, half 120, third 80, quarter 60, strip 34 units tall), the screen keeps the first elements and drops the rest. Put the Headline or Value first, then the Label, then the rest.",
     "You say what to show, never where: there are no layout, position, size, colour or style props. The screen lays everything out.",
     `Flat only: no nesting, no element besides the root has children, at most ${MAX_ELEMENTS} elements, at most one of each type (two Details), at most one of Choice, PhoneOption and Toggle.`,
-    "Every widget has a Label or a Value, so it still says something as a strip.",
-    "Status sets the surface: calm (black, the default), working (dark grey), notice (white: news, e.g. a background task finished), needs-you (orange: it waits for the user). Success and failure are a Result mark; the status says how urgent it is. No green or red exists.",
+    "Every pane starts with a byline the screen draws: the kind icon with its state badge, the Label (one name, e.g. the project) and the Widget's `since` time. Below it is the hero: a Headline (a phrase in plain words, at most 40 characters) or a Value (a number or a time), never both.",
+    'Never write a state word ("Working", "Done", "Failed", "Needs you"): the surface and the badge say it. Write what is happening ("Fixing the login redirect") or what came out ("Tests pass", "3 tests fail"). An ask\'s question is its Headline, ending in "?".',
+    "Status sets the surface: calm (black, the default), working (dark grey), notice (white: news, e.g. a background task finished), needs-you (orange: it waits for the user). No green or red exists.",
+    `Kind picks the icon: ${KINDS.join(", ")} (agent is the shrimp, for any coding agent; app is the fallback).`,
+    `Mark is the state badge on the icon: ${MARKS.map((m) => `${m} (with status ${MARK_STATUSES[m].join(" or ")})`).join(", ")}. A working widget has no mark. A failure is usually a notice with surface black and the cross. The question badge is drawn by the screen on an ask; never set it.`,
     'Element keys are short lower-case words or dashes, e.g. "value", "last-tool".',
     'A prop may be { "$state": "/path" } to read a live value the hub keeps up to date (seed it in "state").',
     "No other expressions ($cond, $template, $computed, visible, repeat, on): the device evaluates nothing but the time values below.",
@@ -191,7 +194,7 @@ function shapeOf(s: Json): string {
 const field = (name: string, required: boolean, shape: string) =>
   `${name}${required ? "" : "?"}${["string", "boolean"].includes(shape) ? "" : shape.startsWith("≤") ? shape : `: ${shape}`}`;
 
-/** `Label{text≤24, short?≤12}`, `Bar{value: 0-1}`, `List{rows: [{text, state}]}`: names and shapes. */
+/** `Label{text≤24}`, `Bar{value: 0-1}`, `List{rows: [{text, state}]}`: names and shapes. */
 function briefElement(name: string, schema: z.ZodType): string {
   const s = z.toJSONSchema(schema) as Json;
   const props = (s.properties ?? {}) as Record<string, Json>;
@@ -205,9 +208,9 @@ const briefExample = () => ({
   schemaVersion: SCHEMA_VERSION,
   root: "w",
   elements: {
-    w: { type: "Widget", props: { status: "calm" }, children: ["v", "l"] },
-    v: { type: "Value", props: { text: "21" } },
-    l: { type: "Label", props: { text: "Office" } },
+    w: { type: "Widget", props: { status: "notice", mark: "check" }, children: ["h", "l"] },
+    h: { type: "Headline", props: { text: "Tests pass" } },
+    l: { type: "Label", props: { text: "api" } },
   },
 });
 
@@ -220,9 +223,10 @@ export function widgetBrief(): string {
   return [
     `A widget: ${JSON.stringify(briefExample())}`,
     "- Flat: only the root Widget has children (every other key, most important first; small panes keep the first). At most 8 elements, one of each type.",
-    "- Every widget has a Label or a Value; few words. No colour, size or layout props: status (calm, working, notice, needs-you: orange, waits for the user) sets the surface.",
-    '- Time values the device ticks: {"$countdown": "<ISO time>"} or {"$elapsed": …} in Value.text or Detail.text; {"$progress": "<start>", "to": "<end>"} in Bar.value.',
-    `Elements: ${ELEMENT_TYPES.map((t) => briefElement(t, ELEMENTS[t].props)).join(", ")}.`,
+    "- The device draws a byline (kind icon, mark badge, Label, since) over a hero: a Headline (phrase) or a Value (number). No colour, size or layout props: status (calm, working, notice, needs-you: orange, waits for the user) sets the surface.",
+    '- Ticking times: {"$countdown": "<ISO time>"} or {"$elapsed": …} in Value.text or Detail.text (since: $elapsed); {"$progress": "<start>", "to": "<end>"} in Bar.value.',
+    // The root's shape by hand (its status values are in the rule above), so the brief stays short.
+    `Root: Widget{status, kind?: ${KINDS.join("|")}, mark?: ${MARKS.join("|")}, since?, surface?}. Elements: ${ELEMENT_TYPES.map((t) => briefElement(t, ELEMENTS[t].props)).join(", ")}.`,
   ].join("\n");
 }
 
@@ -237,7 +241,11 @@ export const guideExamples = (): { title: string; widget: Json }[] => [
       schemaVersion: SCHEMA_VERSION,
       root: "widget",
       elements: {
-        widget: { type: "Widget", props: { status: "calm" }, children: ["left", "name", "bar"] },
+        widget: {
+          type: "Widget",
+          props: { status: "calm", kind: "timer" },
+          children: ["left", "name", "bar"],
+        },
         left: { type: "Value", props: { text: { $countdown: "2026-12-04T09:05:00Z" } } },
         name: { type: "Label", props: { text: "Tea" } },
         bar: {
@@ -257,10 +265,10 @@ export const guideExamples = (): { title: string; widget: Json }[] => [
       elements: {
         widget: {
           type: "Widget",
-          props: { status: "notice" },
-          children: ["mark", "name", "detail"],
+          props: { status: "notice", kind: "app", mark: "check", since: "now" },
+          children: ["headline", "name", "detail"],
         },
-        mark: { type: "Result", props: { mark: "check" } },
+        headline: { type: "Headline", props: { text: "Backup complete" } },
         name: { type: "Label", props: { text: "Backup" } },
         detail: { type: "Detail", props: { text: ["412 files", "2.1 GB"] } },
       },

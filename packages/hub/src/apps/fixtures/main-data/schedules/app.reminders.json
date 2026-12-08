@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "owner": "app:reminders",
+  "entries": [
+    {
+      "id": "r3",
+      "owner": "app:reminders",
+      "target": "fire",
+      "created": 1796662800000,
+      "params": {
+        "id": "r3"
+      },
+      "at": "09:30",
+      "repeat": "weekdays",
+      "next": 1796718600000
+    },
+    {
+      "id": "r4",
+      "owner": "app:reminders",
+      "target": "fire",
+      "created": 1796662800000,
+      "params": {
+        "id": "r4"
+      },
+      "at": 1797757200000,
+      "next": 1797757200000
+    },
+    {
+      "id": "r1.clear",
+      "owner": "app:reminders",
+      "target": "clear",
+      "created": 1796664300000,
+      "params": {
+        "key": "r1"
+      },
+      "at": 1796664900000,
+      "next": 1796664900000
+    }
+  ]
+}

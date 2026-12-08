@@ -2,9 +2,10 @@ import { z } from "zod";
 import glyphsJson from "../glyphs.json" with { type: "json" };
 
 /**
- * Glyph geometry (`glyphs.json`), lifted from the design boards: the shrimp and its eyes, the
- * result disc and marks, the handoff glyph and the phone mark. Plain data so every renderer
- * draws the same shapes. Each part is painted with a colour *role* (`body`, `eye`, `mark`, …);
+ * Glyph geometry (`glyphs.json`), lifted from the design boards: the kind icons (`kind*`, roles
+ * `body` and `cut`), the badges (`badge*`, roles `ring`, `badge`, `ink`), the shrimp and its eyes,
+ * the answered check, the handoff glyph and the phone mark. Plain data so every renderer draws
+ * the same shapes. Each part is painted with a colour *role* (`body`, `eye`, `mark`, …);
  * the renderer maps roles to surface colours where it uses the glyph.
  */
 

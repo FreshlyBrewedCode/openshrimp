@@ -4,7 +4,10 @@ import {
   ELEMENTS,
   ELEMENT_TYPES,
   Elapsed,
+  Kind,
+  Mark,
   MAX_ELEMENTS,
+  Since,
   Progress,
   Status,
   WidgetSurface,
@@ -56,6 +59,13 @@ const TimeText = z.union([Countdown, Elapsed]);
  * connection's `challenge` (both or neither; see `signInPayload`). Without them it is an
  * unsigned device, which the hub lets in on loopback only (the simulator, until it pairs).
  */
+/**
+ * Elements of catalog version 1 that version 2 removed. A device on catalog 1 (its firmware from
+ * before the Headline epic) still announces them in `hello`; the hub serves it through a
+ * compatibility path (packages/hub/src/catalog1.ts) until the firmware speaks version 2 (#68).
+ */
+export const CATALOG_1_ONLY = ["Shrimp", "Result"] as const;
+
 export const Hello = z.strictObject({
   t: z.literal("hello"),
   /** The protocol version the device speaks (`PROTOCOL_VERSION`). */
@@ -69,7 +79,10 @@ export const Hello = z.strictObject({
    * The elements the device draws, when it lacks some; omitted = the whole catalog. The hub
    * replaces the missing ones by their fallbacks (Steps → Bar, …) before sending.
    */
-  elements: z.array(z.enum(ELEMENT_TYPES)).max(ELEMENT_TYPES.length).optional(),
+  elements: z
+    .array(z.enum([...ELEMENT_TYPES, ...CATALOG_1_ONLY]))
+    .max(ELEMENT_TYPES.length + CATALOG_1_ONLY.length)
+    .optional(),
   touch: z.boolean(),
   audio: z.boolean(),
   /** Physical buttons (the first boards have three: top, middle, bottom). */
@@ -205,6 +218,12 @@ export const Define = z.strictObject({
   rev: z.number().int().nonnegative(),
   status: Status,
   surface: WidgetSurface.optional(),
+  /** The kind icon (catalog version 2); absent: `app`. */
+  kind: Kind.optional(),
+  /** The state badge the widget set; the device adds `question` itself. */
+  mark: Mark.optional(),
+  /** The byline's time: a short text or an `$elapsed` the device ticks. */
+  since: Since.optional(),
   elements: z.array(DefinedElement).max(MAX_ELEMENTS),
 });
 export type Define = Omit<z.infer<typeof Define>, "elements"> & { elements: DefinedElement[] };

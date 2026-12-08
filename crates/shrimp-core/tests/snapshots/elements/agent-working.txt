@@ -1,23 +1,30 @@
-== full: full Column on grey · Shrimp:show Label:show Value:show Detail:show
-  shrimp/body: glyph shrimp 30,35 76x76 #F4EFE8
-  shrimp/shrimpEyeOpen: glyph shrimpEyeOpen 30,35 76x76 #2A2826
-  name@0: text 30,115 w137.76 lh20 16@600 #8A8580 "openshrimp · core"
-  state@0: text 30,135 w166.06 lh46 44@700 #F4EFE8 "Working"
-  detail@0: text 30,185 w145.17 lh20 16@500 #8A8580 "cargo test · 1m 50s"
-== half: half Column on grey · Label:show Value:show
-  name@0: text 30,35 w129.15 lh19 15@600 #8A8580 "openshrimp · core"
-  state@0: text 30,54 w150.96 lh42 40@700 #F4EFE8 "Working"
-== third: third Row on grey · Value:show Label:show Shrimp:show
-  shrimp/body: glyph shrimp 16,21.34 36x36 #F4EFE8
-  shrimp/shrimpEyeOpen: glyph shrimpEyeOpen 16,21.34 36x36 #2A2826
-  name@0: text 56,29.84 w86.01 lh19 15@600 #8A8580 "openshrimp"
-  state@0: text 153.39,31.34 w56.61 lh16 15@700 #F4EFE8 "Working"
-== quarter: quarter Row on grey · Value:show Label:show
-  name@0: text 30,19.75 w86.01 lh19 15@600 #8A8580 "openshrimp"
-  state@0: text 126.97,17.75 w83.03 lh23 22@700 #F4EFE8 "Working"
-== strip: strip Row on grey · Value:show Label:show
-  name@0: text 30,9 w111.93 lh16 13@600 #8A8580 "openshrimp · core"
-  state@0: text 153.39,9 w56.61 lh16 15@700 #F4EFE8 "Working"
-== narrow: third Narrow on grey · Value:show Label:show
-  state@0: text -2.18,98.5 w83.03 lh23 22@700 #F4EFE8 "Working"
-  name@0: text 4.27,123.5 w70.13 lh18 14@600 #8A8580 "openshri…"
+== full: full Column on grey · Label:show Headline:show
+  byline/icon: glyph kindAgent 30,35 22x22 #F4EFE8
+  name@0: text 61,36.5 w86.01 lh19 15@600 #F4EFE8 "openshrimp"
+  byline/time@0: text 163.8,37 w46.2 lh18 14@500 #8A8580 "2m 14s"
+  headline@0: text 30,67 w120.21 lh46 44@700 #F4EFE8 "Fixing"
+  headline@1: text 30,113 w177.36 lh46 44@700 #F4EFE8 "the login"
+  headline@2: text 30,159 w158.4 lh46 44@700 #F4EFE8 "redirect"
+== half: half Column on grey · Label:show Headline:show
+  byline/icon: glyph kindAgent 30,23 22x22 #F4EFE8
+  name@0: text 61,24.5 w86.01 lh19 15@600 #F4EFE8 "openshrimp"
+  byline/time@0: text 163.8,25 w46.2 lh18 14@500 #8A8580 "2m 14s"
+  headline@0: text 30,50 w126.42 lh29 28@700 #F4EFE8 "Fixing the"
+  headline@1: text 30,79 w170.02 lh29 28@700 #F4EFE8 "login redirect"
+== third: third Row on grey · Label:show Headline:show
+  byline/icon: glyph kindAgent 30,15.33 22x22 #F4EFE8
+  name@0: text 61,16.83 w86.01 lh19 15@600 #F4EFE8 "openshrimp"
+  byline/time@0: text 163.8,17.33 w46.2 lh18 14@500 #8A8580 "2m 14s"
+  headline@0: text 30,40.34 w170.61 lh23 22@700 #F4EFE8 "Fixing the login…"
+== quarter: quarter Row on grey · Label:show Headline:show
+  byline/icon: glyph kindAgent 30,8.75 22x22 #F4EFE8
+  name@0: text 61,10.25 w86.01 lh19 15@600 #F4EFE8 "openshrimp"
+  byline/time@0: text 163.8,10.75 w46.2 lh18 14@500 #8A8580 "2m 14s"
+  headline@0: text 30,31.75 w177.89 lh18 17@700 #F4EFE8 "Fixing the login redir…"
+== strip: strip Row on grey · Label:show
+  byline/icon: glyph kindAgent 30,6 22x22 #F4EFE8
+  name@0: text 61,7.5 w86.01 lh19 15@600 #F4EFE8 "openshrimp"
+  byline/time@0: text 189.63,8 w20.37 lh18 14@500 #8A8580 "2m"
+== narrow: third Narrow on grey · Headline:show Label:show
+  headline@0: text 6.18,102.5 w66.3 lh15 14@700 #F4EFE8 "Fixing th…"
+  name@0: text 4.27,119.5 w70.13 lh18 14@600 #8A8580 "openshri…"

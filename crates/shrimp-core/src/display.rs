@@ -111,9 +111,31 @@ impl TextCmd {
     /// Each glyph and the x of its origin (1/256 px), on the pen the layout measured with, in
     /// integers (the rasterizer's).
     pub fn glyphs256(&self, mut each: impl FnMut(char, i32)) {
-        face(self.weight).place_fx(&self.text, self.size, self.track, |c, x| {
+        self.glyphs256_while(|c, x| {
+            each(c, x);
+            true
+        });
+    }
+
+    /// [`TextCmd::glyphs256`] until `each` returns false.
+    pub fn glyphs256_while(&self, mut each: impl FnMut(char, i32) -> bool) {
+        face(self.weight).place_fx_while(&self.text, self.size, self.track, |c, x| {
             each(c, self.x * 16 + x)
         });
+    }
+
+    /// Whether each glyph of the run starts right of the one before (1/256 px): the face's
+    /// smallest step at this size, less a rounding, plus the letter spacing, is positive, and
+    /// the run has no character without width.
+    pub fn glyphs_advance(&self) -> bool {
+        let f = face(self.weight);
+        (f.min_step as i64 * self.size as i64 * 16) / f.units_per_em as i64 - 1 + self.track as i64
+            > 0
+            // No character without width (a combining mark: none below U+0300).
+            && self
+                .text
+                .chars()
+                .all(|c| (c as u32) < 0x300 || f.advance(c) > 0)
     }
 
     /// Each glyph and the x of its origin (1/16 px), on the pen the layout measured with.
@@ -149,11 +171,23 @@ pub enum Cmd {
         alpha: u8,
     },
     Text(TextCmd),
+    /// Part of a ring: centred on (`cx`, `cy`), `r` to the middle of its line, `width` wide,
+    /// from 12 o'clock clockwise up to `end`, a pseudo-angle ([`pseudo_angle`], 0…4096 for a
+    /// whole turn). Its ends are cut along the radius; a caller wanting round ends adds discs.
+    Arc {
+        cx: Fx,
+        cy: Fx,
+        r: Fx,
+        width: Fx,
+        end: i32,
+        color: Color,
+        alpha: u8,
+    },
     /// A glyph of `glyphs.json` scaled into `rect`, one colour per role (`GlyphId::roles`).
     Glyph {
         glyph: GlyphId,
         rect: PxRect,
-        colors: [Color; 2],
+        colors: [Color; 3],
         alpha: u8,
     },
 }
@@ -173,8 +207,58 @@ impl Cmd {
                 w: t.w,
                 h: t.line_height,
             }),
+            Cmd::Arc {
+                cx, cy, r, width, ..
+            } => {
+                let o = r + width / 2 + 16;
+                Some(PxRect {
+                    x: cx - o,
+                    y: cy - o,
+                    w: 2 * o,
+                    h: 2 * o,
+                })
+            }
         }
     }
+}
+
+/// A direction's angle from 12 o'clock, clockwise on screen (y down), as a pseudo-angle: 0…4096
+/// for a whole turn, 1024 a quadrant, monotonic in the true angle but not proportional to it
+/// (integer only, no trigonometry: the rasterizer compares it per pixel). `(dx, dy)` in any
+/// unit, `dy` downwards.
+pub fn pseudo_angle(dx: i32, dy: i32) -> i32 {
+    let (u, v) = (dx as i64, -(dy as i64));
+    let q = |a: i64, b: i64| {
+        if a + b == 0 {
+            0
+        } else {
+            (a * 1024 / (a + b)) as i32
+        }
+    };
+    if u >= 0 && v > 0 {
+        q(u, v)
+    } else if u > 0 && v <= 0 {
+        1024 + q(-v, u)
+    } else if u <= 0 && v < 0 {
+        2048 + q(-u, -v)
+    } else {
+        3072 + q(v, -u)
+    }
+}
+
+/// sin and cos of a turn's fraction `p` (0…1, from 12 o'clock clockwise: (sin, -cos) is the
+/// direction on screen), close enough for drawing (Bhaskara's sine, 0.2 % at most).
+pub fn turn_sin_cos(p: f32) -> (f32, f32) {
+    use core::f32::consts::PI;
+    let sin = |x: f32| {
+        // x in [0, 2π)
+        let (x, sign) = if x > PI { (x - PI, -1.0) } else { (x, 1.0) };
+        sign * 16.0 * x * (PI - x) / (5.0 * PI * PI - 4.0 * x * (PI - x))
+    };
+    let a = (p - crate::num::floor(p)) * 2.0 * PI;
+    let c = a + PI / 2.0;
+    let c = if c >= 2.0 * PI { c - 2.0 * PI } else { c };
+    (sin(a), sin(c))
 }
 
 /// A frame of the screen.
@@ -257,16 +341,33 @@ impl DisplayList {
     /// `scale` times its size (line box, size and letter spacing scale together; at scale 1 and
     /// a baked size the rasterizer blits it crisp).
     pub fn push_text(&mut self, t: &TextLine, x: f32, y: f32, scale: f32, color: Color, a: u8) {
+        self.push_line(t, x, y, scale, color, t.letter_spacing, t.w, a);
+    }
+
+    /// [`DisplayList::push_text`] at another letter spacing (and the width it gives): a text
+    /// morphing between two styles.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_line(
+        &mut self,
+        t: &TextLine,
+        x: f32,
+        y: f32,
+        scale: f32,
+        color: Color,
+        letter_spacing: f32,
+        w: f32,
+        a: u8,
+    ) {
         let size = t.size * scale;
         self.cmds.push(Cmd::Text(TextCmd {
             x: to_fx(x, SCALE),
             y: to_fx(y, SCALE),
             line_height: to_fx(t.line_height * scale, SCALE),
-            w: to_fx(t.w * scale, SCALE),
+            w: to_fx(w * scale, SCALE),
             size: to_fx(size, SCALE),
             weight: t.weight,
-            letter_spacing: t.letter_spacing,
-            track: round(t.letter_spacing * size * SCALE * 256.0) as i32,
+            letter_spacing,
+            track: round(letter_spacing * size * SCALE * 256.0) as i32,
             color,
             alpha: a,
             text: t.text.clone(),
@@ -449,6 +550,37 @@ pub(crate) fn open_pane(list: &mut DisplayList, p: &FramePane) -> bool {
     true
 }
 
+/// A pane's layout on its own surface, from `cache` (as [`rest_content`] lays it out, so a
+/// pane drawn this frame is a hit).
+pub(crate) fn pane_layout<'c>(
+    cache: &'c mut LayoutCache,
+    p: &FramePane,
+    wd: &Widget,
+    answered: Option<Answer>,
+    now: Ms,
+    measure: &dyn Measure,
+) -> &'c PaneLayout {
+    let size = p.layout_size();
+    let corners = p.content_corners();
+    let key = LayoutKey {
+        widget: p.widget.clone(),
+        rev: wd.rev,
+        size: (size.w.to_bits(), size.h.to_bits()),
+        corners: [corners.tl, corners.tr, corners.br, corners.bl].map(f32::to_bits),
+        surface: p.surface,
+        answer: answered,
+        tick: wd.next_change(now),
+    };
+    let pane = Pane {
+        size,
+        corners,
+        surface: Some(p.surface),
+        step: None,
+        answer: answered,
+    };
+    cache.get(key, || layout::layout(wd, &pane, now, measure))
+}
+
 /// A pane's content as its layout (at rest, or snapping while it moves): the widget laid out
 /// at the pane's content size, centred; while the surface cross-fades, on both surfaces, the
 /// new one over the old at the fade's progress.
@@ -570,6 +702,24 @@ impl fmt::Display for Cmd {
                 f,
                 "stroke {rect} r{} w{} {}{}",
                 Px(*radius),
+                Px(*width),
+                hex(*color),
+                op(*alpha)
+            ),
+            Cmd::Arc {
+                cx,
+                cy,
+                r,
+                width,
+                end,
+                color,
+                alpha,
+            } => write!(
+                f,
+                "arc {},{} r{} w{} to{end} {}{}",
+                Px(*cx),
+                Px(*cy),
+                Px(*r),
                 Px(*width),
                 hex(*color),
                 op(*alpha)

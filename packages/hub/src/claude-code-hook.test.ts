@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { cutWords, FALLBACK_HEADLINE } from "./agents.ts";
 import { serve, type Serving } from "./server.ts";
 import { TokenStore } from "./tokens.ts";
 
@@ -45,17 +46,32 @@ function start() {
   return { serving, tokens, token, configDir, url: serving.url };
 }
 
-type Seen = { state: string; label: string; detail?: string; status: string };
+type Seen = {
+  state: string;
+  project: string;
+  headline?: string;
+  detail?: string;
+  status: string;
+};
 function seen(s: Serving, session: string): Seen | null {
   const w = s.hub.get(`agent-${session}`);
   if (!w) return null;
   const el = w.spec.elements as Record<string, { props: Record<string, unknown> }>;
-  const detail = el.detail?.props.text as unknown[] | undefined;
+  const root = el.widget!.props;
+  const status = String(root.status);
+  const headline = String(el.headline!.props.text);
+  const fallback = (Object.values(FALLBACK_HEADLINE) as string[]).includes(headline);
   return {
-    state: String(el.state!.props.text),
-    label: String(el.name!.props.text),
-    detail: typeof detail?.[0] === "string" ? detail[0] : undefined,
-    status: String((w.spec.elements.widget as { props: { status: string } }).props.status),
+    state:
+      root.mark === "cross"
+        ? "Failed"
+        : ({ working: "Working", "needs-you": "Needs you", notice: "Done" } as const)[
+            status as "working"
+          ],
+    project: String(el.name!.props.text),
+    headline: fallback ? undefined : headline,
+    detail: el.detail ? String(el.detail.props.text) : undefined,
+    status,
   };
 }
 async function until<T>(
@@ -136,7 +152,8 @@ describe("hook script → hub", () => {
     await send("UserPromptSubmit", { prompt: "please read my secret diary" });
     expect(await until(() => seen(serving, SID), "agent")).toEqual({
       state: "Working",
-      label: "openshrimp · main",
+      project: "openshrimp",
+      headline: "please read my secret diary",
       detail: "Thinking",
       status: "working",
     });
@@ -181,7 +198,12 @@ describe("hook script → hub", () => {
 
     await send("Stop", { stop_hook_active: false, last_assistant_message: "All done. Bye." });
     await until(() => seen(serving, SID)?.state === "Done", "done");
-    expect(seen(serving, SID)).toMatchObject({ status: "notice", detail: undefined });
+    // The turn's headline stays through the tools and the end of the turn.
+    expect(seen(serving, SID)).toMatchObject({
+      status: "notice",
+      headline: "please read my secret diary",
+      detail: undefined,
+    });
 
     // 60 s of waiting after a finished turn: still done, not orange.
     await send("Notification", { notification_type: "idle_prompt", message: "Claude is waiting" });
@@ -295,8 +317,8 @@ describe("hook script → hub", () => {
     await send("UserPromptSubmit", { prompt: "go" });
     await until(() => seen(serving, SID)?.state === "Working", "working");
     await send("StopFailure", { error: "rate_limit", error_details: "429" });
-    await until(() => seen(serving, SID)?.state === "Done", "stop failure");
-    expect(seen(serving, SID)?.detail).toBe("Error · rate limit");
+    await until(() => seen(serving, SID)?.state === "Failed", "stop failure");
+    expect(seen(serving, SID)).toMatchObject({ status: "notice", detail: "Error · rate limit" });
   });
 
   test("notifications: questions need you, other types are ignored", async () => {
@@ -337,35 +359,174 @@ describe("hook script → hub", () => {
     expect(await until(() => seen(serving, SID), "agent")).toMatchObject({ detail: "Grep" });
   });
 
-  test("label: project directory and branch, the main repo's name in a worktree", async () => {
+  test("project: the directory's name, the main repo's name in a worktree, no branch", async () => {
     const { serving, token } = start();
     const run = async (dir: string, session: string, cwd = dir) => {
       const env = { OPENSHRIMP_URL: serving.url, OPENSHRIMP_TOKEN: token, CLAUDE_PROJECT_DIR: dir };
       await hook({ ...event("UserPromptSubmit", { prompt: "x" }, cwd), session_id: session }, env);
-      return (await until(() => seen(serving, session), "agent")).label;
+      return (await until(() => seen(serving, session), "agent")).project;
     };
     const main = project("shrimp-app", "main");
-    expect(await run(main, "s-main")).toBe("shrimp-app · main");
+    expect(await run(main, "s-main")).toBe("shrimp-app");
     // A subdirectory is still the project.
     mkdirSync(join(main, "src/deep"), { recursive: true });
-    expect(await run(join(main, "src/deep"), "s-sub")).toBe("shrimp-app · main");
+    expect(await run(join(main, "src/deep"), "s-sub")).toBe("shrimp-app");
     // The directory Claude Code started in wins over where it has cd'd to since.
-    expect(await run(main, "s-cd", join(main, "src/deep"))).toBe("shrimp-app · main");
-    // A worktree: the main repository's name, the worktree's branch.
+    expect(await run(main, "s-cd", join(main, "src/deep"))).toBe("shrimp-app");
+    // A worktree: the main repository's name.
     const wt = join(temp("worktree"), "wt-checkout");
     sh(main, "git", "worktree", "add", "-q", "-b", "feature/x", wt);
-    expect(await run(wt, "s-wt")).toBe("shrimp-app · feature/x");
-    // Detached HEAD: just the name. Not a repository: just the directory name.
-    sh(main, "git", "checkout", "-q", "--detach");
-    expect(await run(main, "s-detached")).toBe("shrimp-app");
+    expect(await run(wt, "s-wt")).toBe("shrimp-app");
     const plain = join(temp("plain"), "notes");
     mkdirSync(plain);
     expect(await run(plain, "s-plain")).toBe("notes");
-    // Long names are shortened so the branch stays readable (the hub shortens at 24).
     const long = project("a-very-long-project-name-indeed", "feature/branch-name");
-    const label = await run(long, "s-long");
-    expect(label).toBe("a-very-long-pr · feature");
-    expect(label.length).toBeLessThanOrEqual(24);
+    expect(await run(long, "s-long")).toBe("a-very-long-project-name");
+  });
+
+  describe("the headline: the session's title, else the prompt's first line, in plain words", () => {
+    /** One prompt; what the screen's headline says. */
+    const headlineOf = async (
+      prompt: string,
+      opts: { env?: Record<string, string>; transcript?: string[] } = {},
+    ) => {
+      const { serving, token } = start();
+      const dir = project();
+      let transcript_path = "/nowhere/transcript.jsonl";
+      if (opts.transcript) {
+        transcript_path = join(temp("transcript"), "session.jsonl");
+        writeFileSync(transcript_path, opts.transcript.join("\n") + "\n");
+      }
+      const env = {
+        OPENSHRIMP_URL: serving.url,
+        OPENSHRIMP_TOKEN: token,
+        CLAUDE_PROJECT_DIR: dir,
+        ...opts.env,
+      };
+      const r = await hook({ ...event("UserPromptSubmit", { prompt }, dir), transcript_path }, env);
+      expect(r).toMatchObject({ code: 0, out: "", err: "" });
+      return (await until(() => seen(serving, SID), "agent")).headline;
+    };
+
+    test("the first line that says something, markdown gone, cut at a word boundary", async () => {
+      expect(await headlineOf("Fix the login redirect")).toBe("Fix the login redirect");
+      expect(
+        await headlineOf("Fix the login redirect\n\nIt loops forever when the cookie is stale."),
+      ).toBe("Fix the login redirect");
+      expect(await headlineOf("\n\n  ## **Refactor** the `auth` _middleware_\n- one\n- two")).toBe(
+        "Refactor the auth middleware",
+      );
+      expect(
+        await headlineOf("> - [Read the docs](https://example.com/docs?token=abc) first"),
+      ).toBe("Read the docs first");
+      expect(await headlineOf("1. [ ] ~~Old~~ new plan for snake_case_names")).toBe(
+        "Old new plan for snake_case_names",
+      );
+      expect(
+        await headlineOf("```sh\nnpm ERR! SECRET in the log\n```\nwhy does this fail?\n"),
+      ).toBe("why does this fail?");
+      const long = "Refactor the authentication middleware so that sessions survive a restart";
+      expect(await headlineOf(long)).toBe("Refactor the authentication middleware…");
+      expect(await headlineOf(long)).toBe(cutWords(long, 40)); // the hub's rule, the same
+    });
+
+    test("odd text: quotes, backslashes, URLs with secrets, Unicode, nothing to say", async () => {
+      expect(await headlineOf('Rename "foo" to \\bar\tnow')).toBe("Rename 'foo' to bar now");
+      expect(await headlineOf("check https://user:pw@ci.example.com/run/1?key=SECRET please")).toBe(
+        "check ci.example.com please",
+      );
+      const de = "Überprüfe die Größenänderung der Überschriften für schmale Spalten";
+      expect(await headlineOf(de)).toBe(cutWords(de, 40));
+      expect(await headlineOf("🦐 shrimp time")).toBe("🦐 shrimp time");
+      expect(await headlineOf("a".repeat(60))).toBe(`${"a".repeat(39)}…`);
+      expect(await headlineOf("```\nonly code\n```")).toBeUndefined(); // the stand-in
+      expect(await headlineOf("")).toBeUndefined();
+    });
+
+    test("the session's title wins when the transcript has one: the user's, else Claude Code's", async () => {
+      const line = (o: object) => JSON.stringify(o);
+      const turn = line({ type: "user", message: { role: "user", content: "older prompt" } });
+      const ai = line({ type: "ai-title", aiTitle: "Fix the login loop", sessionId: SID });
+      const custom = line({ type: "custom-title", customTitle: "Login: **v2**", sessionId: SID });
+      expect(await headlineOf("do it", { transcript: [turn, ai, turn] })).toBe(
+        "Fix the login loop",
+      );
+      expect(await headlineOf("do it", { transcript: [custom, turn, ai] })).toBe("Login: v2");
+      expect(await headlineOf("do it", { transcript: [turn] })).toBe("do it");
+      // Only the transcript's tail is read: a title buried under megabytes is not found.
+      expect(
+        await headlineOf("do it", { transcript: [ai, line({ big: "x".repeat(400_000) })] }),
+      ).toBe("do it");
+    });
+
+    test("headline=off: no headline and no question leave the session", async () => {
+      expect(await headlineOf("my secret plan", { env: { OPENSHRIMP_HEADLINE: "off" } })).toBe(
+        undefined,
+      );
+      const cfg = temp("cfg");
+      const { serving, token } = start();
+      writeFileSync(
+        join(cfg, "claude-code.env"),
+        `url=${serving.url}\ntoken=${token}\nheadline=off\n`,
+      );
+      const env = { OPENSHRIMP_CONFIG_DIR: cfg };
+      await hook(event("UserPromptSubmit", { prompt: "my secret plan" }), env);
+      expect((await until(() => seen(serving, SID), "agent")).headline).toBeUndefined();
+      await hook(
+        event("PreToolUse", {
+          tool_name: "AskUserQuestion",
+          tool_input: { questions: [{ question: "Ship the secret?", options: [] }] },
+        }),
+        env,
+      );
+      await until(() => seen(serving, SID)?.state === "Needs you", "needs you");
+      expect(seen(serving, SID)?.headline).toBeUndefined();
+    });
+
+    test("the headline command (where a small model plugs in) gets the hook input", async () => {
+      expect(
+        await headlineOf("fix it", {
+          env: { OPENSHRIMP_HEADLINE_CMD: "grep -q 'fix it' && printf '## Summary: *login*\\n'" },
+        }),
+      ).toBe("Summary: login");
+      // Nothing printed (or a failure): the rule without it.
+      expect(await headlineOf("fix it", { env: { OPENSHRIMP_HEADLINE_CMD: "exit 3" } })).toBe(
+        "fix it",
+      );
+    });
+
+    test("once per turn: tools do not change it, Claude's question shows while it asks", async () => {
+      const { serving, send } = await setup();
+      await send("UserPromptSubmit", { prompt: "Fix the login redirect" });
+      await until(() => seen(serving, SID)?.headline === "Fix the login redirect", "headline");
+      await send("PreToolUse", { tool_name: "Bash", tool_input: { command: "bun test" } });
+      await until(() => seen(serving, SID)?.detail === "Bash · bun test", "tool");
+      expect(seen(serving, SID)?.headline).toBe("Fix the login redirect");
+      await send("PreToolUse", {
+        tool_name: "AskUserQuestion",
+        tool_input: {
+          questions: [
+            {
+              question: "Which **database** should\nthe app use?",
+              header: "DB",
+              options: [{ label: "SQLite" }, { label: "Postgres" }],
+              multiSelect: false,
+            },
+          ],
+        },
+      });
+      await until(() => seen(serving, SID)?.state === "Needs you", "question");
+      expect(seen(serving, SID)).toMatchObject({
+        headline: "Which database should",
+        detail: "Question",
+      });
+      await send("PostToolUse", { tool_name: "AskUserQuestion", tool_input: {} });
+      await until(() => seen(serving, SID)?.state === "Working", "answered");
+      expect(seen(serving, SID)?.headline).toBe("Fix the login redirect");
+      await send("Stop");
+      await send("UserPromptSubmit", { prompt: "Now the logout" });
+      await until(() => seen(serving, SID)?.headline === "Now the logout", "next turn");
+    });
   });
 
   test("never breaks a session: silent and quick when nothing is set up or the hub is away", async () => {

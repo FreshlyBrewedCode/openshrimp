@@ -1,25 +1,30 @@
 == full: full Column on black · Label:show Value:show Bar:bar Detail:show
-  label@0: text 30,55.5 w43.42 lh20 16@600 #8A8580 "Pasta"
-  value@0: text 30,75.5 w148.68 lh63 60@700 #F4EFE8 "12:40"
-  bar/track: rect 30,148.5 120x6 r3 fill #2A2826
-  bar/fill: rect 30,148.5 76x6 r3 fill #F4EFE8
-  detail@0: text 30,164.5 w72.27 lh20 16@500 #8A8580 "of 20 min"
+  byline/icon: glyph kindTimer 30,50.5 22x22 #F4EFE8
+  label@0: text 61,52 w40.71 lh19 15@600 #F4EFE8 "Pasta"
+  value@0: text 30,80.5 w148.68 lh63 60@700 #F4EFE8 "12:40"
+  bar/track: rect 30,153.5 120x6 r3 fill #2A2826
+  bar/fill: rect 30,153.5 76x6 r3 fill #F4EFE8
+  detail@0: text 30,169.5 w72.27 lh20 16@500 #8A8580 "of 20 min"
 == half: half Column on black · Label:show Value:show Bar:bar
-  label@0: text 30,25 w40.71 lh19 15@600 #8A8580 "Pasta"
-  value@0: text 30,44 w118.94 lh50 48@700 #F4EFE8 "12:40"
-  bar/track: rect 30,100 120x6 r3 fill #2A2826
-  bar/fill: rect 30,100 76x6 r3 fill #F4EFE8
-== third: third Row on black · Value:show Label:show Bar:thin
-  label@0: text 30,24.84 w40.71 lh19 15@600 #8A8580 "Pasta"
+  byline/icon: glyph kindTimer 30,22 22x22 #F4EFE8
+  label@0: text 61,23.5 w40.71 lh19 15@600 #F4EFE8 "Pasta"
+  value@0: text 30,47 w118.94 lh50 48@700 #F4EFE8 "12:40"
+  bar/track: rect 30,103 120x6 r3 fill #2A2826
+  bar/fill: rect 30,103 76x6 r3 fill #F4EFE8
+== third: third Row on black · Label:show Value:show Bar:thin
+  byline/icon: glyph kindTimer 30,23.34 22x22 #F4EFE8
+  label@0: text 61,24.84 w40.71 lh19 15@600 #F4EFE8 "Pasta"
   value@0: text 140.62,19.83 w69.38 lh29 28@700 #F4EFE8 "12:40"
   bar/track: rect 30,54.84 180x4 r2 fill #2A2826
   bar/fill: rect 30,54.84 114x4 r2 fill #F4EFE8
-== quarter: quarter Row on black · Value:show Label:show Bar:edge
-  label@0: text 30,19.75 w40.71 lh19 15@600 #8A8580 "Pasta"
+== quarter: quarter Row on black · Label:show Value:show Bar:edge
+  byline/icon: glyph kindTimer 30,18.25 22x22 #F4EFE8
+  label@0: text 61,19.75 w40.71 lh19 15@600 #F4EFE8 "Pasta"
   value@0: text 150.53,16.75 w59.47 lh25 24@700 #F4EFE8 "12:40"
   bar/edge: rect 0,55.5 152x3 r0 fill #F4EFE8
-== strip: strip Row on black · Value:show Label:show Bar:edge
-  label@0: text 30,8 w38 lh18 14@600 #8A8580 "Pasta"
+== strip: strip Row on black · Label:show Value:show Bar:edge
+  byline/icon: glyph kindTimer 30,6 22x22 #F4EFE8
+  label@0: text 61,7.5 w40.71 lh19 15@600 #F4EFE8 "Pasta"
   value@0: text 172.83,9 w37.17 lh16 15@700 #F4EFE8 "12:40"
   bar/edge: rect 0,32 152x2 r0 fill #F4EFE8
 == narrow: third Narrow on black · Value:show Label:show

@@ -197,19 +197,19 @@ describe("built-in apps", () => {
     let w = world(dir, clock);
     const lines: string[] = [];
     await installBuiltins(w.apps, (l) => lines.push(l));
-    expect(lines).toEqual(["app reminders: built-in release 2 installed"]);
+    expect(lines).toEqual(["app reminders: built-in release 3 installed"]);
     await w.add({ text: "Trash", at: "19:00" });
     await installBuiltins(w.apps, (l) => lines.push(l));
     expect(lines).toHaveLength(1); // same release: nothing
     await w.stop();
 
-    // A newer hub carries release 3: installed over release 2; the item and its schedule stay.
+    // A newer hub carries release 4: installed over release 3; the item and its schedule stay.
     w = world(dir, clock);
     const v3 = { ...reminders, description: "Reminders, release three." };
     await installBuiltins(w.apps, (l) => lines.push(l), [
-      { id: "reminders", release: 3, sha256: manifestHash(v3), manifest: v3 },
+      { id: "reminders", release: 4, sha256: manifestHash(v3), manifest: v3 },
     ]);
-    expect(lines.at(-1)).toBe("app reminders: built-in release 3 installed over release 2");
+    expect(lines.at(-1)).toBe("app reminders: built-in release 4 installed over release 3");
     const app = w.apps.get("reminders")!;
     expect(app.version).toBe(2);
     expect(app.manifest.description).toBe("Reminders, release three.");
@@ -217,7 +217,7 @@ describe("built-in apps", () => {
     expect(w.data.schedules.get("app:reminders", "r1")).toBeDefined();
     await w.stop();
 
-    // An older hub (release 2 again) leaves release 3 alone.
+    // An older hub (release 3 again) leaves release 4 alone.
     w = world(dir, clock);
     await installBuiltins(w.apps, (l) => lines.push(l));
     expect(w.apps.get("reminders")!.version).toBe(2);
@@ -304,7 +304,7 @@ describe("hardening (#55)", () => {
     expect(!(await w.apps.remove("reminders")).ok).toBe(true);
     const lines: string[] = [];
     await installBuiltins(w.apps, (l) => lines.push(l));
-    expect(lines).toEqual(["app reminders: built-in release 2 installed"]);
+    expect(lines).toEqual(["app reminders: built-in release 3 installed"]);
     expect(w.apps.list()[0]).toMatchObject({ state: "running", version: 2, builtIn: true });
     expect(w.apps.get("reminders")!.store.items).toMatchObject([{ id: "r1", text: "Trash" }]);
     await w.advance(60 * MIN);
@@ -318,9 +318,9 @@ describe("validation is independent of the user's data (playtest: release 2 refu
   // `{"id":"r1"}`); the user's store can hold anything. An upgrade validated against it failed
   // as soon as r1 was done and gone, and the hub kept running the old release.
   const v3 = { ...reminders, description: "Reminders, release three." };
-  const release3 = [{ id: "reminders", release: 3, sha256: manifestHash(v3), manifest: v3 }];
+  const release3 = [{ id: "reminders", release: 4, sha256: manifestHash(v3), manifest: v3 }];
 
-  /** Upgrade to release 3; the store, schedules and screen are exactly as they were. */
+  /** Upgrade to release 4; the store, schedules and screen are exactly as they were. */
   async function upgradeKeepsEverything(w: ReturnType<typeof world>) {
     const store = structuredClone(w.apps.get("reminders")!.store);
     const schedules = structuredClone(w.data.schedules.list("app:reminders"));
@@ -328,7 +328,7 @@ describe("validation is independent of the user's data (playtest: release 2 refu
     const onDisk = w.data.stores.get("reminders");
     const lines: string[] = [];
     await installBuiltins(w.apps, (l) => lines.push(l), release3);
-    expect(lines).toEqual(["app reminders: built-in release 3 installed over release 2"]);
+    expect(lines).toEqual(["app reminders: built-in release 4 installed over release 3"]);
     expect(w.apps.list()[0]).toMatchObject({ id: "reminders", state: "running", version: 2 });
     expect(w.apps.get("reminders")!.manifest.description).toBe("Reminders, release three.");
     expect(w.apps.get("reminders")!.store).toEqual(store);
@@ -390,10 +390,10 @@ describe("validation is independent of the user's data (playtest: release 2 refu
     (bad.actions.list as { code: string }).code = "throw new Error('list is broken on purpose');";
     const lines: string[] = [];
     await installBuiltins(w.apps, (l) => lines.push(l), [
-      { id: "reminders", release: 3, sha256: manifestHash(bad), manifest: bad },
+      { id: "reminders", release: 4, sha256: manifestHash(bad), manifest: bad },
     ]);
     expect(lines[0]).toBe(
-      "ERROR: the built-in app reminders release 3 was not installed, a bug in the hub; release 2 stays, with the user's store. 2 errors:",
+      "ERROR: the built-in app reminders release 4 was not installed, a bug in the hub; release 3 stays, with the user's store. 2 errors:",
     );
     expect(lines.slice(1)).toEqual([
       expect.stringMatching(

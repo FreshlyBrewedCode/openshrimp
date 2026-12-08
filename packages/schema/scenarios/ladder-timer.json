@@ -1,23 +1,41 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "ladder-timer",
   "title": "Timer",
   "description": "The timer column of the collapse ladder (R3Ladder). Keeps value, label, bar, detail.",
   "profile": "square-240",
   "start": "2026-12-04T18:00:00Z",
-  "sceneHint": { "layout": "focus", "focus": "pasta" },
+  "sceneHint": {
+    "layout": "focus",
+    "focus": "pasta"
+  },
   "widgets": {
     "pasta": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "calm" },
+          "props": {
+            "status": "calm",
+            "kind": "timer"
+          },
           "children": ["value", "label", "bar", "detail"]
         },
-        "value": { "type": "Value", "props": { "text": { "$countdown": "2026-12-04T18:12:40Z" } } },
-        "label": { "type": "Label", "props": { "text": "Pasta" } },
+        "value": {
+          "type": "Value",
+          "props": {
+            "text": {
+              "$countdown": "2026-12-04T18:12:40Z"
+            }
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Pasta"
+          }
+        },
         "bar": {
           "type": "Bar",
           "props": {
@@ -28,20 +46,51 @@
             }
           }
         },
-        "detail": { "type": "Detail", "props": { "text": "of 20 min" } }
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "of 20 min"
+          }
+        }
       }
     }
   },
   "timeline": [
-    { "at": 0, "type": "add", "widget": "pasta", "note": "12:40 left of 20 minutes" },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "pasta",
+      "note": "12:40 left of 20 minutes"
+    },
     {
       "at": 760000,
       "type": "update",
       "widget": "pasta",
-      "set": { "value": { "text": "Done" }, "bar": { "value": 0 } },
+      "set": {
+        "widget": {
+          "status": "notice",
+          "mark": "check",
+          "since": "now"
+        },
+        "value": {
+          "text": "0:00"
+        },
+        "bar": {
+          "value": 0
+        }
+      },
       "note": "time is up"
     },
-    { "at": 760000, "type": "status", "widget": "pasta", "status": "notice" },
-    { "at": 790000, "type": "dismiss", "widget": "pasta" }
+    {
+      "at": 760000,
+      "type": "status",
+      "widget": "pasta",
+      "status": "notice"
+    },
+    {
+      "at": 790000,
+      "type": "dismiss",
+      "widget": "pasta"
+    }
   ]
 }

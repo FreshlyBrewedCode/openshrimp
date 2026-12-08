@@ -134,6 +134,31 @@ impl Screen {
         })
     }
 
+    /// The panel's brightness (0…255).
+    pub fn brightness(&mut self, v: u8) -> anyhow::Result<()> {
+        self.panel.wait_idle();
+        Ok(self.panel.brightness(v)?)
+    }
+
+    /// The panel off (dark, display off, asleep). Nothing is drawn until [`Screen::wake`].
+    pub fn sleep(&mut self) -> anyhow::Result<()> {
+        self.panel.wait_idle();
+        Ok(self.panel.sleep()?)
+    }
+
+    /// Out of sleep, display still off and dark: the next [`Screen::show`] draws everything,
+    /// then [`Screen::display_on`] shows it.
+    pub fn wake(&mut self) -> anyhow::Result<()> {
+        self.panel.sleep_out()?;
+        self.shown = None;
+        Ok(())
+    }
+
+    pub fn display_on(&mut self) -> anyhow::Result<()> {
+        self.panel.wait_idle();
+        Ok(self.panel.display_on()?)
+    }
+
     /// Draws `list`, only the strips that changed. Returns when the last pixel is on the wire.
     /// `filter`: how scaled text is drawn (nearest while moving); `paced`: hold each strip until
     /// the scan has passed it ([`COLUMN_SCAN_NS`] per column).

@@ -245,8 +245,14 @@ chooses its first option and **bottom** its second (the left and the right one o
 the device at once ("got it"); middle and the long presses keep their meaning above. Anything
 else, two Choices on screen, or a Choice in a pane too small for its buttons (a half, a third or
 a strip), leaves top and bottom to the table: middle first focuses the ask, then top or bottom
-answers it. _Proposed, from the C6 firmware (#35)._ On the C6 the buttons are, left to right on
-the top edge, BOOT, PWR, KEY: top, middle, bottom.
+answers it. The first option is the left one on screen (stacked: the upper one), so the left
+button takes it. _Proposed, from the C6 firmware (#35); that the left button took the first
+option is confirmed on the board (#58)._ On the C6 the buttons are, left to right on the top
+edge, BOOT, PWR, KEY.
+
+**A dimmed or dark screen** (the device dims after a while without a press or news, then turns
+off): the first press only wakes it and does nothing else; a widget that newly wants attention
+wakes it too. _Proposed, from the C6 firmware (#58)._
 
 **A pane you opened stays yours.** The OS folds back only what it opened itself: a pane opened
 or focused with the buttons stays when the ask that came along is answered or goes, until you

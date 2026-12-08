@@ -134,6 +134,32 @@ impl Panel {
         Ok(())
     }
 
+    /// The brightness (DCS 0x51, 0…255): one short command, cheap enough to fade with.
+    pub fn brightness(&mut self, v: u8) -> Result<(), EspError> {
+        self.cmd(0x51, &[v])
+    }
+
+    /// The panel off, as spike #9 did it (confirmed on the board): brightness 0, display off
+    /// (0x28), sleep in (0x10).
+    pub fn sleep(&mut self) -> Result<(), EspError> {
+        self.brightness(0)?;
+        self.cmd(0x28, &[])?;
+        self.cmd(0x10, &[])
+    }
+
+    /// Out of sleep (0x11) and the 130 ms the spike waited before drawing; the display stays
+    /// off until [`Panel::display_on`], so the redraw is not seen half-way.
+    pub fn sleep_out(&mut self) -> Result<(), EspError> {
+        self.cmd(0x11, &[])?;
+        esp_idf_svc::hal::delay::FreeRtos::delay_ms(130);
+        Ok(())
+    }
+
+    /// Display on (0x29).
+    pub fn display_on(&mut self) -> Result<(), EspError> {
+        self.cmd(0x29, &[])
+    }
+
     /// Queue a pixel push into the window (x, y, w, h). Returns before the DMA finishes; the next
     /// `cmd` (the next window) blocks until it has. The buffer must stay untouched until then.
     /// The CO5300 wants even window starts and sizes.

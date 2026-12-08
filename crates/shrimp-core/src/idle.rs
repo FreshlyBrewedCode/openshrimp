@@ -1,0 +1,449 @@
+//! Dim and screen off: when nothing happens for a while the screen dims, later it turns off;
+//! a button press or a widget that wants attention wakes it (#58).
+//!
+//! **States:** active (full brightness) → dimmed after `dim_after` without activity → off after
+//! `off_after` (both counted from the last activity; 0 = never). Brightness fades between levels
+//! over `fade` ms; off is reached when the fade to 0 is over (then the panel sleeps).
+//!
+//! **Activity** (restarts the count while active):
+//! - a button press. While dimmed or off the first press only wakes: it is not sent to the
+//!   hub and answers nothing ([`Idle::press`] says so);
+//! - a widget that newly wants attention ([`News::Attention`]: its status becomes notice or
+//!   needs-you, or a peek appears): it also wakes a dimmed or dark screen;
+//! - a widget newly on screen ([`News::New`]), while active only;
+//! - a countdown on screen with under a minute left keeps an active screen awake
+//!   ([`countdown_soon`]); it does not wake a dimmed one.
+//!
+//! Not activity: updates to widgets already on screen, a working agent ticking along (else the
+//! screen would never dim while an agent works), time values counting.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::protocol::Scene;
+use crate::time::{Ms, TimeText};
+use crate::tokens::Status;
+use crate::widget::{Kind, Text, Widget};
+
+/// A countdown with this little left keeps the screen awake.
+pub const COUNTDOWN_AWAKE_MS: Ms = 60_000;
+
+/// The idle settings (`tune dim_after=… off_after=… bright=… dim=… fade=…`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IdleSettings {
+    /// Without activity this long the screen dims (ms; 0: never).
+    pub dim_after: Ms,
+    /// … and this long it turns off (ms; 0: never). At or below `dim_after` it goes off
+    /// without dimming first.
+    pub off_after: Ms,
+    /// The panel's brightness (0…255) when active and when dimmed.
+    pub bright: u8,
+    pub dim: u8,
+    /// A change of brightness takes this long (ms).
+    pub fade: Ms,
+}
+
+impl Default for IdleSettings {
+    fn default() -> Self {
+        IdleSettings {
+            dim_after: 2 * 60_000,
+            off_after: 10 * 60_000,
+            bright: 255,
+            dim: 48,
+            fade: 300,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Power {
+    Active,
+    Dimmed,
+    Off,
+}
+
+/// What changed on screen between two scenes, for the idle count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum News {
+    None,
+    /// A widget newly on screen.
+    New,
+    /// A widget newly wants attention (notice, needs-you, or a peek).
+    Attention,
+}
+
+/// Which widgets a scene shows, and which of them want attention.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub shown: Vec<String>,
+    pub wanting: Vec<String>,
+}
+
+/// What `scene` shows: its panes and its peek; wanting attention are the panes whose widget is
+/// a notice or needs you, and the peek (a peek always rises for attention).
+pub fn seen(scene: &Scene, status: &dyn Fn(&str) -> Option<Status>) -> Seen {
+    let mut s = Seen::default();
+    for p in &scene.panes {
+        s.shown.push(p.widget.clone());
+        if matches!(status(&p.widget), Some(Status::Notice | Status::NeedsYou)) {
+            s.wanting.push(p.widget.clone());
+        }
+    }
+    if let Some(p) = &scene.peek {
+        s.shown.push(p.widget.clone());
+        s.wanting.push(p.widget.clone());
+    }
+    s
+}
+
+/// The news from `before` to `after`.
+pub fn news(before: &Seen, after: &Seen) -> News {
+    if after.wanting.iter().any(|w| !before.wanting.contains(w)) {
+        News::Attention
+    } else if after.shown.iter().any(|w| !before.shown.contains(w)) {
+        News::New
+    } else {
+        News::None
+    }
+}
+
+/// Whether `w` shows a countdown that ends within [`COUNTDOWN_AWAKE_MS`] of `now` (and has not
+/// ended).
+pub fn countdown_soon(w: &Widget, now: Ms) -> bool {
+    let soon = |t: &Text| match t {
+        Text::Time(TimeText::Countdown { at, .. }) => *at > now && *at - now <= COUNTDOWN_AWAKE_MS,
+        _ => false,
+    };
+    w.elements.iter().any(|e| match &e.kind {
+        Kind::Value { text, .. } => soon(text),
+        Kind::Detail { parts } => parts.iter().any(soon),
+        _ => false,
+    })
+}
+
+/// The idle state machine (times in ms on any monotonic clock).
+#[derive(Clone, Debug)]
+pub struct Idle {
+    pub settings: IdleSettings,
+    power: Power,
+    /// The last activity.
+    since: Ms,
+    /// The brightness fade: from, to, start.
+    fade: (u8, u8, Ms),
+}
+
+impl Idle {
+    pub fn new(settings: IdleSettings, now: Ms) -> Idle {
+        Idle {
+            settings,
+            power: Power::Active,
+            since: now,
+            fade: (settings.bright, settings.bright, now),
+        }
+    }
+
+    pub fn power(&self) -> Power {
+        self.power
+    }
+
+    fn level(&self, p: Power) -> u8 {
+        match p {
+            Power::Active => self.settings.bright,
+            Power::Dimmed => self.settings.dim,
+            Power::Off => 0,
+        }
+    }
+
+    fn go(&mut self, p: Power, now: Ms) {
+        let from = self.brightness(now);
+        self.power = p;
+        self.fade = (from, self.level(p), now);
+    }
+
+    /// Activity: back to active (fading up), the count starts again.
+    fn wake(&mut self, now: Ms) {
+        self.since = now;
+        if self.power != Power::Active {
+            self.go(Power::Active, now);
+        }
+    }
+
+    /// A button press. True if it only woke the screen (dimmed or off): then it does nothing
+    /// else.
+    pub fn press(&mut self, now: Ms) -> bool {
+        let asleep = self.power != Power::Active;
+        self.wake(now);
+        asleep
+    }
+
+    /// What a new scene brought ([`news`]).
+    pub fn news(&mut self, n: News, now: Ms) {
+        match n {
+            News::Attention => self.wake(now),
+            News::New => self.hold(now),
+            News::None => {}
+        }
+    }
+
+    /// Keeps an active screen awake (a countdown about to end); does not wake a dimmed one.
+    pub fn hold(&mut self, now: Ms) {
+        if self.power == Power::Active {
+            self.since = now;
+        }
+    }
+
+    /// The settings changed: the levels apply at once (fading), the times from the last
+    /// activity.
+    pub fn set(&mut self, settings: IdleSettings, now: Ms) {
+        self.settings = settings;
+        let p = self.power;
+        self.go(p, now);
+        self.update(now);
+    }
+
+    /// Moves on to dimmed or off when their time has come; returns the new state if it changed.
+    pub fn update(&mut self, now: Ms) -> Option<Power> {
+        let quiet = now - self.since;
+        let s = &self.settings;
+        let want = if s.off_after > 0 && quiet >= s.off_after {
+            Power::Off
+        } else if s.dim_after > 0 && quiet >= s.dim_after {
+            Power::Dimmed
+        } else {
+            Power::Active
+        };
+        // Only downwards: waking is activity's job.
+        let rank = |p: Power| p as u8;
+        if rank(want) > rank(self.power) {
+            self.go(want, now);
+            return Some(want);
+        }
+        None
+    }
+
+    /// The panel's brightness now (fading linearly over `fade` ms).
+    pub fn brightness(&self, now: Ms) -> u8 {
+        let (from, to, t0) = self.fade;
+        let d = self.settings.fade;
+        if d <= 0 || now - t0 >= d {
+            return to;
+        }
+        let k = (now - t0).max(0) as f32 / d as f32;
+        crate::num::round(from as f32 + (to as f32 - from as f32) * k) as u8
+    }
+
+    /// Whether the panel is lit: false once off and its fade to dark is over (then the panel
+    /// sleeps and nothing is drawn).
+    pub fn lit(&self, now: Ms) -> bool {
+        self.power != Power::Off || self.brightness(now) > 0
+    }
+
+    /// When something changes next by itself: the next step of a fade (every `step` ms), or the
+    /// next state's time.
+    pub fn next_at(&self, now: Ms, step: Ms) -> Option<Ms> {
+        let (from, to, t0) = self.fade;
+        if from != to && now - t0 < self.settings.fade {
+            return Some((now + step).min(t0 + self.settings.fade));
+        }
+        let s = &self.settings;
+        let at = |after: Ms| (after > 0).then_some(self.since + after);
+        match self.power {
+            Power::Active => match (at(s.dim_after), at(s.off_after)) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            },
+            Power::Dimmed => at(s.off_after),
+            Power::Off => None,
+        }
+    }
+
+    /// Ms since the last activity.
+    pub fn quiet(&self, now: Ms) -> Ms {
+        now - self.since
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::HubMessage;
+    use alloc::format;
+
+    const MIN: Ms = 60_000;
+
+    fn idle() -> Idle {
+        Idle::new(IdleSettings::default(), 0)
+    }
+
+    #[test]
+    fn active_dims_after_2_minutes_and_goes_off_after_10() {
+        let mut i = idle();
+        assert_eq!(i.update(2 * MIN - 1), None);
+        assert_eq!(i.next_at(0, 16), Some(2 * MIN));
+        assert_eq!(i.update(2 * MIN), Some(Power::Dimmed));
+        assert_eq!(i.brightness(2 * MIN), 255);
+        assert_eq!(i.brightness(2 * MIN + 150), 152); // half-way between 255 and 48
+        assert_eq!(i.brightness(2 * MIN + 300), 48);
+        assert_eq!(i.next_at(2 * MIN + 300, 16), Some(10 * MIN));
+        assert!(i.lit(9 * MIN));
+        assert_eq!(i.update(10 * MIN), Some(Power::Off));
+        assert!(i.lit(10 * MIN + 100), "still fading out");
+        assert!(!i.lit(10 * MIN + 300));
+        assert_eq!(i.next_at(10 * MIN + 300, 16), None);
+        assert_eq!(i.update(20 * MIN), None);
+    }
+
+    #[test]
+    fn a_long_quiet_spell_goes_straight_to_off() {
+        let mut i = idle();
+        assert_eq!(i.update(11 * MIN), Some(Power::Off));
+        assert_eq!(i.brightness(11 * MIN + 300), 0);
+    }
+
+    #[test]
+    fn the_first_press_while_dimmed_or_off_only_wakes() {
+        let mut i = idle();
+        assert!(!i.press(MIN), "awake: a press is a press");
+        assert_eq!(i.update(2 * MIN), None, "the press restarted the count");
+        i.update(3 * MIN);
+        assert_eq!(i.power(), Power::Dimmed);
+        assert!(i.press(3 * MIN + 1000), "dimmed: it only wakes");
+        assert_eq!(i.power(), Power::Active);
+        assert!(!i.press(3 * MIN + 2000));
+        i.update(14 * MIN);
+        assert_eq!(i.power(), Power::Off);
+        assert!(i.press(15 * MIN));
+        assert_eq!(i.power(), Power::Active);
+        // It fades up from dark.
+        assert_eq!(i.brightness(15 * MIN), 0);
+        assert_eq!(i.brightness(15 * MIN + 300), 255);
+        assert!(i.lit(15 * MIN));
+    }
+
+    #[test]
+    fn attention_wakes_ordinary_news_does_not() {
+        let mut i = idle();
+        i.update(3 * MIN);
+        i.news(News::New, 3 * MIN);
+        i.hold(3 * MIN);
+        assert_eq!(
+            i.power(),
+            Power::Dimmed,
+            "a new calm widget or a countdown do not wake"
+        );
+        i.news(News::Attention, 4 * MIN);
+        assert_eq!(i.power(), Power::Active);
+        assert_eq!(i.update(6 * MIN - 1), None);
+        // While active, a new widget restarts the count.
+        i.news(News::New, 5 * MIN);
+        assert_eq!(i.update(7 * MIN - 1), None);
+        assert_eq!(i.update(7 * MIN), Some(Power::Dimmed));
+    }
+
+    #[test]
+    fn zero_means_never() {
+        let s = IdleSettings {
+            dim_after: 0,
+            off_after: 0,
+            ..IdleSettings::default()
+        };
+        let mut i = Idle::new(s, 0);
+        assert_eq!(i.update(1000 * MIN), None);
+        assert_eq!(i.next_at(0, 16), None);
+        let s = IdleSettings {
+            dim_after: 0,
+            ..IdleSettings::default()
+        };
+        let mut i = Idle::new(s, 0);
+        assert_eq!(i.update(5 * MIN), None);
+        assert_eq!(i.update(10 * MIN), Some(Power::Off));
+    }
+
+    #[test]
+    fn new_settings_fade_to_their_level() {
+        let mut i = idle();
+        i.update(2 * MIN);
+        let s = IdleSettings {
+            dim: 10,
+            ..IdleSettings::default()
+        };
+        i.set(s, 3 * MIN);
+        assert_eq!(i.brightness(3 * MIN + 300), 10);
+        // Shorter times apply from the last activity.
+        let s = IdleSettings {
+            off_after: 3 * MIN,
+            ..s
+        };
+        i.set(s, 4 * MIN);
+        assert_eq!(i.power(), Power::Off);
+    }
+
+    #[test]
+    fn a_fade_asks_for_its_steps() {
+        let mut i = idle();
+        i.update(2 * MIN);
+        assert_eq!(i.next_at(2 * MIN, 16), Some(2 * MIN + 16));
+        assert_eq!(i.next_at(2 * MIN + 290, 16), Some(2 * MIN + 300));
+    }
+
+    fn scene(panes: &[&str], peek: Option<&str>) -> Scene {
+        let p: Vec<String> = panes
+            .iter()
+            .map(|w| format!(r#"{{"widget":"{w}","size":"half","length":119,"surface":"black"}}"#))
+            .collect();
+        let peek = peek.map_or(String::new(), |w| {
+            format!(
+                r#","peek":{{"widget":"{w}","edge":"bottom","size":"strip","length":34,"surface":"white"}}"#
+            )
+        });
+        Scene::parse(&format!(
+            r#"{{"profile":"square-240","layout":"stack","panes":[{}]{peek}}}"#,
+            p.join(",")
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn news_between_scenes() {
+        let status = |id: &str| match id {
+            "ask" => Some(Status::NeedsYou),
+            "done" => Some(Status::Notice),
+            "work" => Some(Status::Working),
+            _ => Some(Status::Calm),
+        };
+        let a = seen(&scene(&["work"], None), &status);
+        assert_eq!(news(&a, &a), News::None);
+        let b = seen(&scene(&["work", "cal"], None), &status);
+        assert_eq!(news(&a, &b), News::New);
+        let c = seen(&scene(&["work", "ask"], None), &status);
+        assert_eq!(news(&a, &c), News::Attention);
+        assert_eq!(news(&c, &c), News::None, "still wanting is not news");
+        let d = seen(&scene(&["work"], Some("cal")), &status);
+        assert_eq!(news(&a, &d), News::Attention, "a peek rises");
+        // The same widget becoming a notice (status from a new define).
+        let before = seen(&scene(&["work"], None), &status);
+        let after = seen(&scene(&["work"], None), &|_| Some(Status::Notice));
+        assert_eq!(news(&before, &after), News::Attention);
+        // A widget leaving is no news.
+        assert_eq!(news(&b, &a), News::None);
+    }
+
+    #[test]
+    fn a_countdown_under_a_minute_is_soon() {
+        const AT: &str = "2026-12-04T09:20:00Z";
+        let at = crate::time::parse_timestamp(AT).unwrap();
+        let w = match HubMessage::parse(&format!(
+            r#"{{"t":"define","id":"t","rev":1,"status":"working","elements":[
+                {{"key":"v","type":"Value","props":{{"text":{{"$countdown":"{AT}"}}}}}}]}}"#
+        ))
+        .unwrap()
+        {
+            HubMessage::Define(w) => w,
+            m => panic!("{m:?}"),
+        };
+        assert!(countdown_soon(&w, at - 30_000));
+        assert!(countdown_soon(&w, at - 60_000));
+        assert!(!countdown_soon(&w, at - 61_000));
+        assert!(!countdown_soon(&w, at + 1_000), "over: not soon");
+    }
+}

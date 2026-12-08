@@ -9,32 +9,23 @@
 //! move's start (`interpolate` handles a frame in motion as its start).
 
 use shrimp_core::frame::{interpolate, transition_ms, Frame, FrameLayout};
+use shrimp_core::pace::{scaled_ms, Ease, Step, Timeline};
 
 pub struct Move {
     pub from: Frame,
     pub to: Frame,
-    /// Monotonic µs of frame 0 (of the current schedule).
-    pub start: i64,
-    /// µs per frame, and the slower schedule a move falls back to once a frame does not fit.
-    period: i64,
-    slow_period: i64,
-    /// Where the move began (its timeline: positions come from the time since then).
-    begin: i64,
+    timeline: Timeline,
+    ease: Ease,
+    /// The tokens' duration (ms): `interpolate` times the surface cross-fade from it.
+    token_ms: u32,
+    /// The move's length at the device's speed (ms).
     pub ms: u32,
-    /// The slot of the frame drawn last.
-    slot: i64,
     /// What it is, for the log: "<from> -> <to>".
     pub what: String,
     /// Per drawn frame: ms since the previous frame's start, and busy ms (compose + draw).
     pub intervals: Vec<u16>,
     pub busy: Vec<u16>,
-    /// Slots skipped because a frame ran over.
-    pub late: u32,
     last_start: Option<i64>,
-    /// It fell back to the slower schedule.
-    slowed: bool,
-    /// Frames in a row that took longer than the period.
-    over: u32,
     /// Summed over the frames: composing the display list, rasterizing.
     compose_us: i64,
     render_us: i64,
@@ -58,68 +49,59 @@ pub fn describe(f: &Frame) -> String {
 }
 
 impl Move {
-    pub fn new(from: Frame, to: Frame, now: i64, fps: u32, slow_fps: u32) -> Move {
-        let ms = transition_ms(&from, &to);
-        let period = 1_000_000 / fps.max(1) as i64;
+    /// A move from `from` to `to` starting `now` (µs); None when it would be shorter than two
+    /// frames (then cut to `to`).
+    pub fn new(
+        from: Frame,
+        to: Frame,
+        now: i64,
+        fps: u32,
+        slow_fps: u32,
+        speed: f32,
+        ease: Ease,
+    ) -> Option<Move> {
+        let token_ms = transition_ms(&from, &to);
+        let ms = scaled_ms(token_ms, speed);
+        let timeline = Timeline::new(now, ms, fps, slow_fps)?;
         let what = format!("{}->{}", describe(&from), describe(&to));
-        Move {
+        Some(Move {
             from,
             to,
-            start: now,
-            period,
-            slow_period: (1_000_000 / slow_fps.max(1) as i64).max(period),
-            begin: now,
+            timeline,
+            ease,
+            token_ms,
             ms,
-            // Frame 0 is `from`, on screen already.
-            slot: 0,
             what,
             intervals: Vec::new(),
             busy: Vec::new(),
-            late: 0,
             last_start: None,
-            slowed: false,
-            over: 0,
             compose_us: 0,
             render_us: 0,
-        }
-    }
-
-    fn end(&self) -> i64 {
-        self.begin + self.ms as i64 * 1000
+        })
     }
 
     /// When the next frame is due (µs).
     pub fn next_at(&self) -> i64 {
-        (self.start + (self.slot + 1) * self.period).min(self.end())
+        self.timeline.next_at()
     }
 
-    /// The frame for now (taking the latest slot that has begun), and whether it is the last.
+    /// The frame for now (taking the latest slot that has begun), and whether it is the last
+    /// (the rest frame).
     pub fn frame(&mut self, now: i64) -> (Frame, bool) {
-        let slot = ((now - self.start) / self.period).max(self.slot + 1);
-        self.late += (slot - self.slot - 1) as u32;
-        self.slot = slot;
-        let at = self.start + slot * self.period;
-        if at >= self.end() {
-            return (self.to.clone(), true);
+        match self.timeline.step(now) {
+            Step::Rest => (self.to.clone(), true),
+            Step::At(t) => (
+                interpolate(&self.from, &self.to, self.ease.progress(t), self.token_ms),
+                false,
+            ),
         }
-        let t = (at - self.begin) as f32 / (self.ms as f32 * 1000.0);
-        (interpolate(&self.from, &self.to, t, self.ms), false)
     }
 
-    /// A frame started at `start` took `busy` µs. A frame that did not fit its period moves
-    /// the rest of the move to the slower schedule (from this frame's slot on).
+    /// A frame started at `start` took `busy` µs (see `Timeline::drawn` for the fallback).
     pub fn drawn(&mut self, start: i64, busy: i64, compose: i64, render: i64) {
         self.compose_us += compose;
         self.render_us += render;
-        // Two frames in a row over the period (the first frame of a move often carries a
-        // whole redraw, so one alone does not count).
-        self.over = if busy > self.period { self.over + 1 } else { 0 };
-        if self.over >= 2 && self.slow_period > self.period {
-            self.start += self.slot * self.period;
-            self.slot = 0;
-            self.period = self.slow_period;
-            self.slowed = true;
-        }
+        self.timeline.drawn(busy);
         if let Some(prev) = self.last_start {
             self.intervals
                 .push(((start - prev) / 1000).clamp(0, u16::MAX as i64) as u16);
@@ -138,12 +120,13 @@ impl Move {
                 .join(",")
         };
         log::info!(
-            "NUM|move|{}|{how}|ms={}|slowed={}|frames={}|late={}|compose_avg_us={}|render_avg_us={}|iv={}|busy={}",
+            "NUM|move|{}|{how}|ms={}|ease={}|slowed={}|frames={}|late={}|compose_avg_us={}|render_avg_us={}|iv={}|busy={}",
             self.what,
             self.ms,
-            self.slowed,
+            self.ease.name(),
+            self.timeline.slowed,
             self.busy.len(),
-            self.late,
+            self.timeline.late,
             self.compose_us / self.busy.len().max(1) as i64,
             self.render_us / self.busy.len().max(1) as i64,
             join(&self.intervals),

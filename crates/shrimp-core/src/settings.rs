@@ -1,0 +1,210 @@
+//! The device settings a person tunes and keeps: motion speed and easing, the idle times and
+//! the brightness levels. Set with the serial command `tune key=value …`, kept in NVS as the
+//! same `key=value` line ([`Settings::line`]), so a reboot keeps them.
+//!
+//! | Key         | Value                              | Default |
+//! | ----------- | ---------------------------------- | ------- |
+//! | `speed`     | motion speed factor, 0.5…4         | 2       |
+//! | `ease`      | `token`, `out` (snappier), `linear` | token  |
+//! | `dim_after` | idle time to dim (`120`, `90s`, `2m`; 0: never) | 2m |
+//! | `off_after` | idle time to screen off (0: never) | 10m     |
+//! | `bright`    | brightness when active, 1…255      | 255     |
+//! | `dim`       | brightness when dimmed, 0…255      | 48      |
+//! | `fade`      | brightness fade, ms (0…2000)       | 300     |
+//!
+//! Measuring switches (`fps`, `nearest`, `strip`, …) are the firmware's own and are not kept.
+
+use alloc::format;
+use alloc::string::String;
+
+use crate::idle::IdleSettings;
+use crate::pace::{Ease, SPEED_DEFAULT, SPEED_MAX, SPEED_MIN};
+use crate::time::Ms;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    pub speed: f32,
+    pub ease: Ease,
+    pub idle: IdleSettings,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            speed: SPEED_DEFAULT,
+            ease: Ease::Token,
+            idle: IdleSettings::default(),
+        }
+    }
+}
+
+/// Why a `key=value` was not taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetError {
+    /// Not one of these settings' keys (the firmware may know it).
+    UnknownKey,
+    /// The key is known; the value does not read.
+    BadValue,
+}
+
+/// A duration: plain seconds (`120`), or with a unit (`90s`, `2m`, `1h`). In ms.
+fn duration(v: &str) -> Option<Ms> {
+    let (num, unit) = match v.char_indices().last()? {
+        (i, c @ ('s' | 'm' | 'h')) => (&v[..i], c),
+        _ => (v, 's'),
+    };
+    let n: u32 = num.parse().ok()?;
+    let s = match unit {
+        'h' => n as Ms * 3600,
+        'm' => n as Ms * 60,
+        _ => n as Ms,
+    };
+    // At most a day.
+    (s <= 86_400).then_some(s * 1000)
+}
+
+/// A duration as `tune` writes it back: minutes when whole, else seconds.
+fn duration_text(ms: Ms) -> String {
+    let s = ms / 1000;
+    if s > 0 && s % 60 == 0 {
+        format!("{}m", s / 60)
+    } else {
+        format!("{s}")
+    }
+}
+
+impl Settings {
+    /// Sets one key. Out-of-range numbers are clamped to the key's range.
+    pub fn set(&mut self, key: &str, value: &str) -> Result<(), SetError> {
+        let bad = SetError::BadValue;
+        let byte = |lo: u8| -> Result<u8, SetError> {
+            let n: u32 = value.parse().map_err(|_| bad)?;
+            Ok(n.clamp(lo as u32, 255) as u8)
+        };
+        match key {
+            "speed" => {
+                let v: f32 = value.parse().map_err(|_| bad)?;
+                if !v.is_finite() {
+                    return Err(bad);
+                }
+                self.speed = v.clamp(SPEED_MIN, SPEED_MAX);
+            }
+            "ease" => self.ease = Ease::parse(value).ok_or(bad)?,
+            "dim_after" => self.idle.dim_after = duration(value).ok_or(bad)?,
+            "off_after" => self.idle.off_after = duration(value).ok_or(bad)?,
+            "bright" => self.idle.bright = byte(1)?,
+            "dim" => self.idle.dim = byte(0)?,
+            "fade" => {
+                let n: u32 = value.parse().map_err(|_| bad)?;
+                self.idle.fade = n.min(2000) as Ms;
+            }
+            _ => return Err(SetError::UnknownKey),
+        }
+        Ok(())
+    }
+
+    /// Every setting as one `key=value …` line: what NVS keeps and the log shows.
+    pub fn line(&self) -> String {
+        let i = &self.idle;
+        format!(
+            "speed={} ease={} dim_after={} off_after={} bright={} dim={} fade={}",
+            self.speed,
+            self.ease.name(),
+            duration_text(i.dim_after),
+            duration_text(i.off_after),
+            i.bright,
+            i.dim,
+            i.fade
+        )
+    }
+
+    /// Settings from a stored line: the defaults with every key that reads applied (a key
+    /// from a newer or older firmware that does not read is skipped).
+    pub fn from_line(line: &str) -> Settings {
+        let mut s = Settings::default();
+        for kv in line.split_whitespace() {
+            if let Some((k, v)) = kv.split_once('=') {
+                let _ = s.set(k, v);
+            }
+        }
+        s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults() {
+        let s = Settings::default();
+        assert_eq!(
+            s.line(),
+            "speed=2 ease=token dim_after=2m off_after=10m bright=255 dim=48 fade=300"
+        );
+        assert_eq!(s.idle.dim_after, 120_000);
+        assert_eq!(s.idle.off_after, 600_000);
+    }
+
+    #[test]
+    fn set_and_keep() {
+        let mut s = Settings::default();
+        s.set("speed", "2.5").unwrap();
+        s.set("ease", "out").unwrap();
+        s.set("dim_after", "90s").unwrap();
+        s.set("off_after", "15m").unwrap();
+        s.set("bright", "200").unwrap();
+        s.set("dim", "20").unwrap();
+        s.set("fade", "500").unwrap();
+        let line = s.line();
+        assert_eq!(
+            line,
+            "speed=2.5 ease=out dim_after=90 off_after=15m bright=200 dim=20 fade=500"
+        );
+        assert_eq!(Settings::from_line(&line), s);
+    }
+
+    #[test]
+    fn durations() {
+        let mut s = Settings::default();
+        for (v, ms) in [
+            ("120", 120_000),
+            ("45s", 45_000),
+            ("2m", 120_000),
+            ("1h", 3_600_000),
+            ("0", 0),
+        ] {
+            s.set("dim_after", v).unwrap();
+            assert_eq!(s.idle.dim_after, ms, "{v}");
+        }
+        for v in ["", "m", "-5", "2d", "2.5m", "25h"] {
+            assert_eq!(s.set("dim_after", v), Err(SetError::BadValue), "{v}");
+        }
+    }
+
+    #[test]
+    fn clamps_and_refusals() {
+        let mut s = Settings::default();
+        s.set("speed", "10").unwrap();
+        assert_eq!(s.speed, 4.0);
+        s.set("speed", "0.1").unwrap();
+        assert_eq!(s.speed, 0.5);
+        assert_eq!(s.set("speed", "NaN"), Err(SetError::BadValue));
+        assert_eq!(s.set("speed", "fast"), Err(SetError::BadValue));
+        s.set("bright", "0").unwrap();
+        assert_eq!(s.idle.bright, 1, "active is never dark");
+        s.set("dim", "999").unwrap();
+        assert_eq!(s.idle.dim, 255);
+        assert_eq!(s.set("ease", "bounce"), Err(SetError::BadValue));
+        assert_eq!(s.set("fps", "30"), Err(SetError::UnknownKey));
+    }
+
+    #[test]
+    fn a_stored_line_with_junk_keeps_what_reads() {
+        let s = Settings::from_line("speed=3 colour=blue dim=x off_after=0 nonsense");
+        assert_eq!(s.speed, 3.0);
+        assert_eq!(s.idle.dim, 48);
+        assert_eq!(s.idle.off_after, 0);
+        assert_eq!(Settings::from_line(""), Settings::default());
+    }
+}

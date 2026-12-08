@@ -4,13 +4,18 @@
 //! - `forget-hub`: forget the hub this board is bound to (the key stays), so it can be paired
 //!   with another hub. The same as holding KEY for 3 s at boot.
 //! - `key`: print the public key line again (the one `flash.sh` reads).
-//! - `press <button> [long]`: a press of `top`, `middle` or `bottom` (or `boot`, `pwr`, `key`),
-//!   exactly as if the button had been pressed: for testing asks without hands.
+//! - `press <button> [long]`: a press of `top`, `middle` or `bottom` (also `left`, `right`, `up`,
+//!   `down`, `select`, or the pins `boot`, `pwr`, `key`), exactly as if the button had been
+//!   pressed (`top` is the left button): for testing asks without hands. Like a real press, the
+//!   first one on a dimmed or dark screen only wakes it.
 //! - `wifi-drop <seconds>`: disconnect the Wi-Fi station for that long (1 to 600 s), then let it
 //!   rejoin: for testing link loss without touching the network.
-//! - `status`: one `NUM|status|…` line (link, screen, clock, events waiting).
-//! - `tune key=value …`: drawing switches for measuring motion (`nearest`, `fill`, `paced`,
-//!   `fps`, `slow_fps`, `strip`; see `Tune` in `main.rs`). Not kept over a reboot.
+//! - `status`: one `NUM|status|…` line (link, screen, clock, events waiting, idle state,
+//!   battery).
+//! - `tune key=value …`: the settings a person keeps (`speed`, `ease`, `dim_after`,
+//!   `off_after`, `bright`, `dim`, `fade`: `shrimp_core::settings`, saved in NVS, kept over a
+//!   reboot; `tune reset` goes back to the defaults) and drawing switches for measuring motion
+//!   (`nearest`, `fill`, `paced`, `fps`, `slow_fps`, `strip`: not kept). `tune` alone logs them.
 //! - `bench`: render what is on screen again (not to the panel), timed by kind of command.
 //!
 //! All of them stay in release builds: they are harmless, and the playtest guide uses them.
@@ -19,7 +24,8 @@ use std::sync::mpsc::Sender;
 
 use esp_idf_svc::sys;
 
-use crate::buttons::Button;
+use shrimp_core::buttons::Button;
+
 use crate::{now_us, Event};
 
 /// Starts a thread that reads lines from the USB serial port and sends the known commands.

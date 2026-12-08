@@ -332,7 +332,10 @@ once per batch and when a time value ticks, and between two scenes it draws the 
 count on the device clock (SNTP, the hub's clock until SNTP answers) and keep ticking while the
 link is down; the last scene then stays, with a "No hub" strip. The three buttons go to the hub
 as numbered `button` events (re-sent after a reconnect until `ack`ed); while one unanswered
-Choice shows its buttons, top and bottom answer it on the device. It signs in with its own Ed25519 key (drawn at first boot, kept in NVS, paired by
+Choice shows its buttons, top and bottom (left and right) answer it on the device. Moves run
+at a device speed factor (2× the tokens by default); after a while without a press or news the
+screen dims, then turns off, and a press or a widget that wants attention wakes it (settings
+kept in NVS). It signs in with its own Ed25519 key (drawn at first boot, kept in NVS, paired by
 hand) and signs only for the first hub that let it in. Its own screens (boot, "no hub", "not
 paired" with the key's fingerprint) are widgets drawn by the same core. Wi-Fi
 credentials and the hub URL are baked in at build time from `.local/`. Guide:

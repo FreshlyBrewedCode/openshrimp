@@ -8,7 +8,9 @@
 //!   ([`frame::interpolate`]), timed by the motion tokens.
 //! - [`layout`] lays a widget out in a pane: which elements keep a place and where (collapse).
 //! - [`display`] composes a frame into a display list of flat draw commands in device pixels
-//!   ([`display::compose`]); a rasterizer draws any rectangle of it.
+//!   ([`display::compose`]).
+//! - [`raster`] (feature `raster`) draws any rectangle of a display list into an RGB565
+//!   buffer, with glyph bitmaps baked at build time: column strips on the device.
 //!
 //! Every size, colour and rule comes from [`tokens`], generated from `packages/schema` at build
 //! time; text is measured with the baked Space Grotesk metrics in [`font`].
@@ -22,6 +24,8 @@ pub mod frame;
 pub mod layout;
 pub mod num;
 pub mod protocol;
+#[cfg(feature = "raster")]
+pub mod raster;
 pub mod time;
 pub mod tokens;
 pub mod widget;

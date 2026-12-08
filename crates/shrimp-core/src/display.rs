@@ -89,6 +89,8 @@ pub struct TextCmd {
     pub weight: u16,
     /// In em.
     pub letter_spacing: f32,
+    /// The letter spacing in 1/256 px per character, so the rasterizer needs no floats.
+    pub track: i32,
     pub color: Color,
     pub alpha: u8,
     pub text: String,
@@ -99,6 +101,19 @@ impl TextCmd {
     pub fn baseline(&self) -> Fx {
         let f = face(self.weight);
         self.y + round(f.baseline(self.size as f32, self.line_height as f32)) as Fx
+    }
+
+    /// The baseline, 1/256 px, in integers (the rasterizer's).
+    pub fn baseline256(&self) -> i32 {
+        self.y * 16 + face(self.weight).baseline_fx(self.size, self.line_height)
+    }
+
+    /// Each glyph and the x of its origin (1/256 px), on the pen the layout measured with, in
+    /// integers (the rasterizer's).
+    pub fn glyphs256(&self, mut each: impl FnMut(char, i32)) {
+        face(self.weight).place_fx(&self.text, self.size, self.track, |c, x| {
+            each(c, self.x * 16 + x)
+        });
     }
 
     /// Each glyph and the x of its origin (1/16 px), on the pen the layout measured with.
@@ -194,6 +209,7 @@ impl DisplayList {
                     size: to_fx(t.size, SCALE),
                     weight: t.weight,
                     letter_spacing: t.letter_spacing,
+                    track: round(t.letter_spacing * t.size * SCALE * 256.0) as i32,
                     color: t.color,
                     alpha: a,
                     text: t.text.clone(),

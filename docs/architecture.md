@@ -2,7 +2,7 @@
 
 > Status: agreed at the kickoff brainstorm (2026-12-04), extended after the first playtest
 > (2026-12-07: ADRs 0006–0009, the assistant, apps, integrations, pairing); the schema, the OS,
-> the protocol and the hub are built, and the Rust core lays out and composes scenes (#31). Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
+> the protocol and the hub are built, and the Rust core lays out, composes and draws scenes (#31, #32). Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
 > shape changes.
 
 ## The parts
@@ -182,12 +182,17 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
   frame to draw, timed by the `motion` tokens, so the device can animate the same way.
 - **Rust core** (`crates/shrimp-core`, `no_std + alloc`): the _device truth_. Compiled widget
   (`define`) + pane → layout and collapse → **display list** (flat draw commands in 1/16 device
-  pixels, each with its bounds) → rasterizer that draws any rectangle of the screen into a buffer
-  (#32). A scene becomes pane rectangles (`frame_of`) and two scenes a frame in between
-  (`interpolate`), the lab's motion line by line. On the C6 it renders in column strips, right to
-  left, paced to the panel's scan (spike #22; no PSRAM); on the S3 it can render full frames
-  from PSRAM. Text is measured from Space Grotesk's metrics, baked at build time; a ticking time
-  is measured in its widest form (the lab's rule), so it never re-fits. Guide: [agents/core.md](agents/core.md).
+  pixels, each with its bounds) → **rasterizer** (feature `raster`) that draws any rectangle of
+  the screen into an RGB565 buffer in wire order, integer only and without heap. A scene becomes
+  pane rectangles (`frame_of`) and two scenes a frame in between (`interpolate`), the lab's
+  motion line by line. On the C6 it renders in column strips, right to left, paced to the
+  panel's scan (spike #22; no PSRAM); on the S3 it can render full frames from PSRAM. Text is
+  measured from Space Grotesk's metrics; glyphs are baked at build time as 4-bit bitmaps at every
+  size of the type scale (about 2.3 MB of flash with the shrimp and the marks), blitted crisp at
+  rest and bilinear from the next larger size in between. A ticking time is measured in its
+  widest form (the lab's rule), so it never re-fits. `crates/shrimp-render` (std) plays the shared scenarios on
+  the host into PNGs through the same strip path and benchmarks it. Guide:
+  [agents/core.md](agents/core.md).
   The same core compiles to WebAssembly and draws into a canvas, so the browser shows the
   device's exact pixels. If our rasterizer is too slow on hardware, LVGL can become the backend
   behind the display list without touching layout or collapse logic.
@@ -196,8 +201,9 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
   (`packages/schema/scenarios/*.json`: widgets, a scene hint and a timeline of the same inputs
   the OS reducer takes: widget added, updated, status changed, dismissed, button pressed, touch
   input). Every scenario's scenes, layouts and frames in motion are compared between the lab and
-  the core (`crates/shrimp-core/tests/lab.rs`, fixtures written by the lab); later also
-  screenshots, once the core draws pixels.
+  the core (`crates/shrimp-core/tests/lab.rs`, fixtures written by the lab), and the core's
+  renders are put next to the lab's screenshots of the same scenes
+  (`crates/shrimp-render/scripts/core-vs-lab.sh`; by eye, not pixel by pixel).
 
 ## Apps
 

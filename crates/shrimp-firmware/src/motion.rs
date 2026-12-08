@@ -1,19 +1,57 @@
-//! Motion between scenes: the core's `interpolate(from, to, t)` with the motion tokens, drawn
-//! on an absolute frame schedule (spike #22): frame `k` of a move belongs to `start + k × period`
-//! and shows the move at that moment, so a late frame costs smoothness, never timing. A frame
-//! that would start after its slot is skipped to the next free slot (counted as late). A move
-//! starts at 30 fps; once two frames in a row do not fit, the rest of it runs at the slower rate (20 fps:
-//! #22 found 20 and 30 fps hard to tell apart), still on an absolute schedule.
+//! Motion between scenes, drawn on an absolute frame schedule (spike #22): frame `k` of a move
+//! belongs to `start + k × period` and shows the move at that moment, so a late frame costs
+//! smoothness, never timing. A frame that would start after its slot is skipped to the next free
+//! slot (counted as late). A move starts at 30 fps; once two frames in a row do not fit, the rest
+//! of it runs at the slower rate (20 fps: #22 found 20 and 30 fps hard to tell apart), still on an
+//! absolute schedule.
+//!
+//! **The content morph** (#57, the core's `morph`): a move prepares a [`Morph`] once (both ends
+//! of every pane whose content changes laid out and paired); each frame is `frame_at` plus
+//! `compose_into`. A widget that changed with the move morphs from the version drawn last
+//! (`before`, kept until the move ends) to the new one; a widget that changes without a new
+//! scene morphs in place over `motion.durations.content` ([`Move::in_place`]). When frames do not
+//! fit even at the slower rate (two in a row), the rest of the move drops to [`Scope::Crisp`]
+//! (text moves at its baked sizes) and the log says so. `tune morph=off` draws moves as before
+//! the morph (`interpolate`: sizes snap, content cross-fades).
 //!
 //! A new scene arriving mid-move starts from what is on screen: the frame drawn last is the new
-//! move's start (`interpolate` handles a frame in motion as its start).
+//! move's start, and its morphing panes start from their picture ([`Move::snapshot`]).
 
+use std::collections::BTreeMap;
+
+use shrimp_core::font::FontMeasure;
 use shrimp_core::frame::{interpolate, transition_ms, Frame, FrameLayout};
+use shrimp_core::layout::Answer;
+use shrimp_core::morph::{Content, Morph, Options, Scope, Snapshot};
 use shrimp_core::pace::{scaled_ms, Ease, Step, Timeline};
+use shrimp_core::time::Ms;
+use shrimp_core::tokens::motion;
+use shrimp_core::widget::Widget;
+
+/// Widgets (and their answers) as they were drawn before a change, by id.
+pub type Kept = BTreeMap<String, (Widget, Option<Answer>)>;
+
+/// What a move needs to know to start.
+#[derive(Clone, Copy)]
+pub struct Start {
+    pub now: i64,
+    pub fps: u32,
+    pub slow_fps: u32,
+    pub speed: f32,
+    pub ease: Ease,
+    /// The morph's scope; None: no morph (`interpolate`).
+    pub scope: Option<Scope>,
+    /// The device clock (epoch ms) for laying the ends out.
+    pub clock: Ms,
+}
 
 pub struct Move {
     pub from: Frame,
     pub to: Frame,
+    /// The content morph, if on.
+    pub morph: Option<Morph>,
+    /// The widgets the move's panes showed before their change (the morph's "before").
+    pub before: Kept,
     timeline: Timeline,
     ease: Ease,
     /// The tokens' duration (ms): `interpolate` times the surface cross-fade from it.
@@ -29,6 +67,15 @@ pub struct Move {
     /// Summed over the frames: composing the display list, rasterizing.
     compose_us: i64,
     render_us: i64,
+    /// The eased progress of the frame drawn last (for a snapshot).
+    last_k: f32,
+    /// Frames in a row over the slower rate's budget.
+    over_slow: u32,
+    /// The frame at which it fell back to crisp.
+    pub crisp_at: Option<usize>,
+    /// Heap the prepared morph holds, and the time it took to prepare (µs).
+    heap: usize,
+    prepare_us: i64,
 }
 
 /// A short name of a frame for the log: layout, pane count, a peek.
@@ -48,27 +95,107 @@ pub fn describe(f: &Frame) -> String {
     format!("{layout}{panes}{peek}")
 }
 
+/// The "before" of a morph: the kept widgets, else the ones of `now`.
+pub struct Before<'a> {
+    pub kept: &'a Kept,
+    pub now: &'a dyn Content,
+}
+
+impl Content for Before<'_> {
+    fn widget(&self, id: &str) -> Option<&Widget> {
+        match self.kept.get(id) {
+            Some((w, _)) => Some(w),
+            None => self.now.widget(id),
+        }
+    }
+    fn answer(&self, id: &str) -> Option<Answer> {
+        match self.kept.get(id) {
+            Some((_, a)) => *a,
+            None => self.now.answer(id),
+        }
+    }
+}
+
 impl Move {
-    /// A move from `from` to `to` starting `now` (µs); None when it would be shorter than two
-    /// frames (then cut to `to`).
+    /// A move from `from` (what is on screen) to `to`; None when it would be shorter than two
+    /// frames (then cut to `to`). `before`: the widgets that changed, as they were drawn;
+    /// `snapshot`: what the morphing panes of an interrupted move showed; `after`: the widgets
+    /// as they are now.
     pub fn new(
         from: Frame,
         to: Frame,
-        now: i64,
-        fps: u32,
-        slow_fps: u32,
-        speed: f32,
-        ease: Ease,
+        before: Kept,
+        snapshot: Option<Snapshot>,
+        s: &Start,
+        after: &dyn Content,
     ) -> Option<Move> {
         let token_ms = transition_ms(&from, &to);
-        let ms = scaled_ms(token_ms, speed);
-        let timeline = Timeline::new(now, ms, fps, slow_fps)?;
         let what = format!("{}->{}", describe(&from), describe(&to));
+        Move::prepare(from, to, token_ms, before, snapshot, what, s, after)
+    }
+
+    /// A widget changed without a new scene: its content morphs in place over
+    /// `motion.durations.content` (at the device's speed). None without a morph.
+    pub fn in_place(
+        frame: Frame,
+        before: Kept,
+        snapshot: Option<Snapshot>,
+        s: &Start,
+        after: &dyn Content,
+    ) -> Option<Move> {
+        s.scope?;
+        let what = format!("{}:in-place", describe(&frame));
+        Move::prepare(
+            frame.clone(),
+            frame,
+            motion::CONTENT_MS,
+            before,
+            snapshot,
+            what,
+            s,
+            after,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare(
+        from: Frame,
+        to: Frame,
+        token_ms: u32,
+        before: Kept,
+        snapshot: Option<Snapshot>,
+        what: String,
+        s: &Start,
+        after: &dyn Content,
+    ) -> Option<Move> {
+        let ms = scaled_ms(token_ms, s.speed);
+        let timeline = Timeline::new(s.now, ms, s.fps, s.slow_fps)?;
+        let t0 = crate::now_us();
+        let morph = s.scope.map(|scope| {
+            Morph::new(
+                from.clone(),
+                to.clone(),
+                token_ms,
+                &Before {
+                    kept: &before,
+                    now: after,
+                },
+                after,
+                s.clock,
+                &FontMeasure,
+                Options { scope },
+                snapshot,
+            )
+        });
+        let prepare_us = crate::now_us() - t0;
+        let heap = morph.as_ref().map_or(0, |m| m.heap_bytes());
         Some(Move {
             from,
             to,
+            morph,
+            before,
             timeline,
-            ease,
+            ease: s.ease,
             token_ms,
             ms,
             what,
@@ -77,6 +204,11 @@ impl Move {
             last_start: None,
             compose_us: 0,
             render_us: 0,
+            last_k: 0.0,
+            over_slow: 0,
+            crisp_at: None,
+            heap,
+            prepare_us,
         })
     }
 
@@ -85,19 +217,31 @@ impl Move {
         self.timeline.next_at()
     }
 
-    /// The frame for now (taking the latest slot that has begun), and whether it is the last
-    /// (the rest frame).
-    pub fn frame(&mut self, now: i64) -> (Frame, bool) {
+    /// The frame for now (taking the latest slot that has begun) and its eased progress; None:
+    /// the last frame (the rest frame).
+    pub fn frame(&mut self, now: i64) -> (Frame, Option<f32>) {
         match self.timeline.step(now) {
-            Step::Rest => (self.to.clone(), true),
-            Step::At(t) => (
-                interpolate(&self.from, &self.to, self.ease.progress(t), self.token_ms),
-                false,
-            ),
+            Step::Rest => (self.to.clone(), None),
+            Step::At(t) => {
+                let k = self.ease.progress(t);
+                self.last_k = k;
+                (interpolate(&self.from, &self.to, k, self.token_ms), Some(k))
+            }
         }
     }
 
-    /// A frame started at `start` took `busy` µs (see `Timeline::drawn` for the fallback).
+    /// What the morphing panes show on `on_screen` (the frame drawn last), for a move that
+    /// interrupts this one. None before the first frame or without a morph.
+    pub fn snapshot(&self, on_screen: &Frame) -> Option<Snapshot> {
+        let m = self.morph.as_ref()?;
+        if self.busy.is_empty() {
+            return None;
+        }
+        Some(m.snapshot(on_screen, self.last_k))
+    }
+
+    /// A frame started at `start` took `busy` µs (see `Timeline::drawn` for the 20 fps
+    /// fallback). Two frames in a row over the slower rate's budget switch a morph to crisp.
     pub fn drawn(&mut self, start: i64, busy: i64, compose: i64, render: i64) {
         self.compose_us += compose;
         self.render_us += render;
@@ -109,26 +253,58 @@ impl Move {
         self.last_start = Some(start);
         self.busy
             .push((busy / 1000).clamp(0, u16::MAX as i64) as u16);
+        let slow_budget = self.timeline.period();
+        self.over_slow = if self.timeline.slowed && busy > slow_budget {
+            self.over_slow + 1
+        } else {
+            0
+        };
+        if self.over_slow >= 2 {
+            if let Some(m) = self
+                .morph
+                .as_mut()
+                .filter(|m| m.options.scope == Scope::All)
+            {
+                m.options.scope = Scope::Crisp;
+                self.crisp_at = Some(self.busy.len());
+                log::info!(
+                    "morph: frames over {} ms at the slower rate; crisp for the rest of {} (from frame {})",
+                    slow_budget / 1000,
+                    self.what,
+                    self.busy.len()
+                );
+            }
+        }
     }
 
     /// The log line of a finished (or interrupted) move.
     pub fn log(&self, how: &str) {
+        let (free, min_free) = crate::heap();
         let join = |v: &[u16]| {
             v.iter()
                 .map(|x| x.to_string())
                 .collect::<Vec<_>>()
                 .join(",")
         };
+        let morph = match &self.morph {
+            None => "off",
+            Some(_) if self.crisp_at.is_some() => "all>crisp",
+            Some(m) if m.options.scope == Scope::Crisp => "crisp",
+            Some(_) => "all",
+        };
         log::info!(
-            "NUM|move|{}|{how}|ms={}|ease={}|slowed={}|frames={}|late={}|compose_avg_us={}|render_avg_us={}|iv={}|busy={}",
+            "NUM|move|{}|{how}|ms={}|ease={}|morph={morph}|crisp_at={}|slowed={}|frames={}|late={}|compose_avg_us={}|render_avg_us={}|prepare_us={}|morph_heap={}|free={free}|min_free={min_free}|iv={}|busy={}",
             self.what,
             self.ms,
             self.ease.name(),
+            self.crisp_at.map_or(-1, |f| f as i64),
             self.timeline.slowed,
             self.busy.len(),
             self.timeline.late,
             self.compose_us / self.busy.len().max(1) as i64,
             self.render_us / self.busy.len().max(1) as i64,
+            self.prepare_us,
+            self.heap,
             join(&self.intervals),
             join(&self.busy)
         );

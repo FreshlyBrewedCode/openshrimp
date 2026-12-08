@@ -52,7 +52,7 @@ impl Default for IdleSettings {
     fn default() -> Self {
         IdleSettings {
             dim_after: 2 * 60_000,
-            off_after: 10 * 60_000,
+            off_after: 3 * 60_000,
             bright: 255,
             dim: 48,
             fade: 300,
@@ -316,8 +316,26 @@ mod tests {
 
     const MIN: Ms = 60_000;
 
+    /// Dim after 2 minutes, off after 10 (longer than the default 3, so the tests below can
+    /// tell dimmed and off apart over several minutes).
     fn idle() -> Idle {
-        Idle::new(IdleSettings::default(), 0)
+        Idle::new(
+            IdleSettings {
+                off_after: 10 * MIN,
+                ..IdleSettings::default()
+            },
+            0,
+        )
+    }
+
+    #[test]
+    fn by_default_dims_after_2_minutes_and_goes_off_after_3() {
+        let mut i = Idle::new(IdleSettings::default(), 0);
+        assert_eq!(i.update(2 * MIN), Some(Power::Dimmed));
+        assert_eq!(i.next_at(2 * MIN + 300, 16), Some(3 * MIN));
+        assert_eq!(i.update(3 * MIN - 1), None);
+        assert_eq!(i.update(3 * MIN), Some(Power::Off));
+        assert!(!i.lit(3 * MIN + 300));
     }
 
     #[test]
@@ -397,6 +415,7 @@ mod tests {
         assert_eq!(i.next_at(0, 16), None);
         let s = IdleSettings {
             dim_after: 0,
+            off_after: 10 * MIN,
             ..IdleSettings::default()
         };
         let mut i = Idle::new(s, 0);
@@ -410,6 +429,7 @@ mod tests {
         i.update(2 * MIN);
         let s = IdleSettings {
             dim: 10,
+            off_after: 10 * MIN,
             ..IdleSettings::default()
         };
         i.set(s, 3 * MIN);

@@ -15,8 +15,12 @@ pub enum Effect {
     None,
     /// The picture may have changed: compose and draw again.
     Redraw,
-    /// The hub opened the connection: send `hello` now.
-    Hello,
+    /// The hub opened the connection with this challenge: sign it and send `hello` now.
+    Challenge {
+        v: u32,
+        hub_id: String,
+        nonce: String,
+    },
     /// The hub refused us and closes the link (`error` with `fatal`): show the code.
     Refused(String),
 }
@@ -59,7 +63,7 @@ impl Hub {
 
     pub fn apply(&mut self, msg: HubMessage, local_ms: Ms) -> Effect {
         match msg {
-            HubMessage::Challenge { .. } => Effect::Hello,
+            HubMessage::Challenge { v, hub_id, nonce } => Effect::Challenge { v, hub_id, nonce },
             HubMessage::Welcome { v, hub, now } => {
                 log::info!("hub: welcome (protocol {v}, hub {hub})");
                 // The hub resends every widget and the scene after `welcome`: start clean.

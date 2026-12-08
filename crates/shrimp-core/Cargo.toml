@@ -10,6 +10,10 @@ publish.workspace = true
 # no_std + alloc: the core runs on the ESP32-C6 and, later, as WebAssembly.
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
+# The device's sign-in (src/sign_in.rs): Ed25519 in pure Rust, no_std, with the precomputed
+# base-point tables (`fast`, about 30 KB of flash, several times faster signing).
+ed25519-dalek = { version = "2.2", default-features = false, features = ["fast", "zeroize"] }
+sha2 = { version = "0.10", default-features = false }
 
 [features]
 # The rasterizer and its baked glyph bitmaps (build/bake.rs): pixels for the device, the host

@@ -1,5 +1,6 @@
 //! The device's own screens, made of the same widgets the hub sends (one design language): the
-//! boot screen and the "no hub" screen while the link is down. Each is a widget plus a one-pane
+//! boot screen, the "no hub" screen while the link is down, and the sign-in's screens ("not
+//! paired", "sign-in failed", "other hub"). Each is a widget plus a one-pane
 //! scene, drawn by the core like any other.
 
 use shrimp_core::frame::{frame_of, Frame};
@@ -65,17 +66,76 @@ pub enum Why {
     Hub,
     /// The hub refused us (`error` code).
     Refused(String),
+    /// The hub does not know our key (`not-paired`): the key's fingerprint.
+    NotPaired(String),
+    /// The hub did not accept our signature (`sign-in`): the key's fingerprint.
+    SignInFailed(String),
+    /// The hub's challenge names another hub than the one we are bound to: we did not sign.
+    OtherHub,
     /// Nothing baked in to connect with.
     NotSetUp,
 }
 
-/// No hub: black, the shrimp asleep, "No hub" and in the detail line what the device waits for.
+impl Why {
+    /// The hub (or the board itself) refused the sign-in: stays on screen while the board keeps
+    /// trying, and does not wait for the grace after a drop.
+    pub fn refused(&self) -> bool {
+        matches!(
+            self,
+            Why::Refused(_) | Why::NotPaired(_) | Why::SignInFailed(_) | Why::OtherHub
+        )
+    }
+}
+
+/// No hub: black, the shrimp asleep, a large line and in the detail line what the device waits
+/// for. The sign-in's refusals put the key's fingerprint in the label, so it can be compared
+/// with `openshrimp device list` (later: the pairing QR code, ADR 0009 step 2).
 pub fn no_hub(why: &Why) -> Local {
-    let (value, detail) = match why {
-        Why::Wifi => ("No hub", "joining Wi-Fi".to_string()),
-        Why::Hub => ("No hub", "hub not answering".to_string()),
-        Why::Refused(code) => ("No hub", format!("refused: {}", plain(code))),
-        Why::NotSetUp => ("Not set up", "no Wi-Fi in this build".to_string()),
+    let key = |fp: &str| format!("key {}", plain(fp));
+    let (value, label, shrimp, detail) = match why {
+        Why::Wifi => (
+            "No hub",
+            "ShrimpOS".to_string(),
+            "asleep",
+            "joining Wi-Fi".to_string(),
+        ),
+        Why::Hub => (
+            "No hub",
+            "ShrimpOS".to_string(),
+            "asleep",
+            "hub not answering".to_string(),
+        ),
+        Why::Refused(code) => (
+            "No hub",
+            "ShrimpOS".to_string(),
+            "asleep",
+            format!("refused: {}", plain(code)),
+        ),
+        // The user has something to do: the shrimp asks.
+        Why::NotPaired(fp) => (
+            "Not paired",
+            key(fp),
+            "asks",
+            "add it on the hub".to_string(),
+        ),
+        Why::SignInFailed(fp) => (
+            "Sign-in failed",
+            key(fp),
+            "asleep",
+            "hub refused the key".to_string(),
+        ),
+        Why::OtherHub => (
+            "Other hub",
+            "ShrimpOS".to_string(),
+            "asleep",
+            "hold KEY at boot".to_string(),
+        ),
+        Why::NotSetUp => (
+            "Not set up",
+            "ShrimpOS".to_string(),
+            "asleep",
+            "no Wi-Fi in this build".to_string(),
+        ),
     };
     local(
         "no-hub",
@@ -83,8 +143,8 @@ pub fn no_hub(why: &Why) -> Local {
         "black",
         &format!(
             r#"{{"key":"value","type":"Value","props":{{"text":"{value}"}}}},
-               {{"key":"label","type":"Label","props":{{"text":"ShrimpOS"}}}},
-               {{"key":"shrimp","type":"Shrimp","props":{{"state":"asleep"}}}},
+               {{"key":"label","type":"Label","props":{{"text":"{label}"}}}},
+               {{"key":"shrimp","type":"Shrimp","props":{{"state":"{shrimp}"}}}},
                {{"key":"detail","type":"Detail","props":{{"text":"{detail}"}}}}"#
         ),
     )

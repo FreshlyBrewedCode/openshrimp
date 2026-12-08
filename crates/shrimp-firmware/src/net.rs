@@ -175,6 +175,12 @@ impl Net {
         }
     }
 
+    /// Closes the current connection on our side (we will not sign in on it) and tries again
+    /// after the backoff.
+    pub fn abandon(&mut self, now: i64) {
+        self.drop_client(now);
+    }
+
     fn drop_client(&mut self, now: i64) {
         self.open = false;
         if self.ws.take().is_some() {

@@ -125,10 +125,15 @@ export function serve(opts: ServeOptions): Serving {
     lanAllowUnsigned: opts.lanAllowUnsigned,
     signInFailDelayMs: opts.signInFailDelayMs,
   });
-  const agents = new Agents(hub, clock, { doneAfterMs: opts.agentsDoneAfterMs, log });
   const data = opts.dataDir
     ? openData(opts.dataDir, { clock, log, timeZone: opts.timeZone })
     : null;
+  // Reported agents come back first (with a data dir), as they were before the restart.
+  const agents = new Agents(hub, clock, {
+    doneAfterMs: opts.agentsDoneAfterMs,
+    log,
+    store: data?.agents,
+  });
   // Apps come back first (their schedule handlers too), then the scheduler fires what is due,
   // including what came due while the hub was down (once, late).
   // Built-in ids are reserved from the start: no app can take "reminders" before it installs.

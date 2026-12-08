@@ -71,6 +71,7 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   apps/<id>/<n>.json      app manifests, one file per version (the newest 10 kept)
   stores/<id>.json        each app's store, one JSON document (≤ 64 KiB)
   runtime/<id>.json       the apps runtime's record per app: paused, approved grants, the widgets it shows
+  agents/agent-<id>.json  each reported agent: its last report filled in, its answer, its timers (≤ 8 KiB)
   requests/               changes the CLI asked for (openshrimp app pause …), until a hub applies them
 ```
 
@@ -87,12 +88,24 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
 - **A corrupt file** (not JSON, or not the expected shape) is logged and renamed to
   `<file>.corrupt-<time>`, kept for a human to look at; the hub starts without it. A corrupt
   newest manifest version falls back to the one before.
-- **Live widgets are not persisted.** Widgets shown by plain tokens (MCP `show`, agent reports)
-  stay in memory, as before: a restart starts with an empty screen, and integrations report
-  again on their next hook. App widgets come back: the apps runtime remembers which widgets each
-  app shows (template, key, state) and puts them back at start, before the scheduler fires what
-  came due meanwhile ([apps.md](apps.md#lifecycle)). Keeping one-off widgets would bring back
-  stale cards whose author is gone.
+- **Reported agents come back** (#84): every agent the agents API knows is a document in
+  `agents/`, written when it changes (a report that changes nothing rewrites it at most once a
+  minute, for its "last heard" time). At start the hub puts them back as they were, before a
+  device connects: state, headline, `since`, the ask and its answer (an answered ask stays
+  answered: `GET` still returns the answer), in the order they had. The agents rules run as if
+  the hub had never stopped, the downtime included: an agent last heard **six hours** ago or more
+  is dropped (its harness is gone: the same silence rule as while running, see
+  [the agents API](#the-agents-api-for-harness-integrations)); a finished one whose ten minutes
+  ran out while the hub was down has left and stays away for another `done`; the others keep
+  their remaining time. A dismissed agent stays off the screen until it reports again; a
+  `DELETE` removes its document.
+- **Other live widgets are not persisted.** Widgets shown over MCP (`show`, `ask`) stay in
+  memory: a restart starts without them. Keeping one-off widgets would bring back stale cards
+  whose author is gone. An MCP `ask` is answered through its held-open request, which a restart
+  ends: the caller gets an error (the connection closed), and the question is **not** shown
+  again, so the device never offers buttons nobody is waiting for. App widgets come back: the
+  apps runtime remembers which widgets each app shows (template, key, state) and puts them back
+  at start, before the scheduler fires what came due meanwhile ([apps.md](apps.md#lifecycle)).
 
 ### Schedules
 
@@ -403,6 +416,9 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   yet).
 - An agent the hub hasn't heard from (any report, even an unchanged one) for six hours is
   removed: a session that died without saying goodbye does not stay on the screen for ever.
+  With a data dir the agents survive a restart, and the six hours count the downtime too
+  ([the data dir](#the-data-dir)): a harness that died while the hub was down shows its last
+  state until six hours after its last report, the same as one that dies while the hub runs.
 - The headline and the question are the user's words: the hub shows them on the screen (and so
   to `list` and every paired device) but never logs them.
 
@@ -470,8 +486,8 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   someone pose as it until `device remove`.
 - One scene for all: every connected device (several simulator tabs, a board) sees the same
   screen, and a button on one changes it for all. The profile is `square-240`.
-- Widgets live in memory: a restart starts empty (integrations report again on their next hook);
-  apps put their own widgets back. Apps, their stores and schedules live in the data dir (above),
+- Widgets shown over MCP live in memory: a restart starts without them. Reported agents and
+  apps' widgets come back from the data dir. Apps, their stores and schedules live in the data dir (above),
   mode 0700, readable by the user only.
 - App functions run in a sandbox (QuickJS-NG in WebAssembly, a fresh instance per run): no
   network, file system or host globals, only the tools the app was granted, with limits per run

@@ -208,8 +208,8 @@ the call is denied. The hook script's mapping is unit-tested without Claude Code
   `idle_prompt` notification (60 s) instead, or at once when the interrupt reaches a tool.
 - A sandboxed command's network-permission prompt shows "Needs you" only after about 6 s (it only
   has the notification).
-- Reports are fire-and-forget: if the hub is restarted mid-session, an agent shows up again with
-  its next event, not before.
+- Reports are fire-and-forget. A hub with a data dir keeps the agents across a restart
+  ([hub.md](hub.md#the-data-dir)); without one, an agent shows up again with its next event.
 - MCP tools add their descriptions to Claude's context (the `show` tool carries the design rules);
   the watched role adds none. The plugin itself adds nothing to Claude's context.
 - The role is per machine (one `claude-code` token, user scope): every session is the assistant,

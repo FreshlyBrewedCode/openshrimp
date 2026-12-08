@@ -36,6 +36,16 @@ import {
   type CompiledWidget,
   type Support,
 } from "./compile.ts";
+import {
+  challenge,
+  checkSignIn,
+  describeDevice,
+  memoryDirectory,
+  SIGN_IN_FAIL_DELAY_MS,
+  type DeviceDirectory,
+  type DeviceIdentity,
+} from "./device-auth.ts";
+import { RefusalLog } from "./refusal-log.ts";
 
 /** At most one patch per widget per this many ms (≤ 2/s); the last value wins. */
 export const PATCH_INTERVAL_MS = 500;
@@ -66,6 +76,8 @@ export interface DeviceLink {
   close(code: number, reason: string): void;
   /** Where it connects from, for the log. */
   remote?: string;
+  /** It came in on the LAN listener (`--lan`): only signed, paired devices get in. */
+  lan?: boolean;
 }
 
 /** What the transport calls on the hub for a connection. */
@@ -78,7 +90,7 @@ export type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
 
 /** How a wait for an answer ended. */
 export type Outcome =
-  | { kind: "chosen"; value: string; label: string }
+  | { kind: "chosen"; value: string; label: string; by: DeviceIdentity }
   | { kind: "timeout" }
   | { kind: "dismissed" }
   | { kind: "aborted" };
@@ -152,6 +164,8 @@ interface Live {
 }
 
 interface Session {
+  /** A short number for the log, so "connected" and "disconnected" lines can be paired. */
+  id: number;
   link: DeviceLink;
   hello: Hello | null;
   support: Support;
@@ -159,6 +173,12 @@ interface Session {
   sent: Map<string, { rev: number; compiled: CompiledWidget }>;
   lastScene: string;
   cancelHello: (() => void) | null;
+  /** This connection's challenge nonce (the sign-in). */
+  nonce: Uint8Array;
+  /** Who signed in (set with `hello`). */
+  who: DeviceIdentity | null;
+  /** A failed sign-in is being answered: ignore everything until the link closes. */
+  refusing: boolean;
 }
 
 type ErrorCode = (typeof ERROR_CODES)[number];
@@ -175,18 +195,45 @@ export class Hub {
   readonly version: string;
   private readonly clock: Clock;
   private readonly log: Log;
+  private readonly refusals: RefusalLog;
   private readonly widgets = new Map<string, Live>();
   private readonly devices = new Set<Session>();
+  private nextConnection = 1;
   private readonly waiters = new Map<string, Set<(o: Outcome) => void>>();
   private readonly seen = new Map<string, number[]>();
   private readonly listeners = new Set<(e: WidgetEvent) => void>();
   private os: OsState = createState({ profile: "square-240" });
   private cancelTick: (() => void) | null = null;
+  private readonly signIn: {
+    directory: DeviceDirectory;
+    lanAllowUnsigned: boolean;
+    failDelayMs: number;
+  };
 
-  constructor(opts: { clock?: Clock; log?: Log; version?: string } = {}) {
+  constructor(
+    opts: {
+      clock?: Clock;
+      log?: Log;
+      version?: string;
+      /** Paired devices and the hub id (default: nobody paired, a random id). */
+      devices?: DeviceDirectory;
+      /** Temporary (#34, until the pairing task (D4, to be filed)): let unsigned devices in on the LAN listener. */
+      lanAllowUnsigned?: boolean;
+      /** How long a failed sign-in waits before it is answered (default 1 s). */
+      signInFailDelayMs?: number;
+    } = {},
+  ) {
     this.clock = opts.clock ?? systemClock;
     this.log = opts.log ?? (() => {});
+    this.refusals = new RefusalLog(this.log, this.clock);
     this.version = opts.version ?? "0.0.0";
+    this.signIn = {
+      directory: opts.devices ?? memoryDirectory(),
+      lanAllowUnsigned: opts.lanAllowUnsigned ?? false,
+      failDelayMs: opts.signInFailDelayMs ?? SIGN_IN_FAIL_DELAY_MS,
+    };
+    // Load (or create) the hub id now: a broken `hub.json` fails at start, not at a sign-in.
+    void this.signIn.directory.hubId;
   }
 
   // ---------- widgets ----------
@@ -499,17 +546,23 @@ export class Hub {
 
   // ---------- devices ----------
 
-  /** A new device connection. It must say `hello` first. */
+  /** A new device connection: the hub sends the challenge; the device must say `hello` first. */
   connect(link: DeviceLink): DeviceHandle {
+    const c = challenge(this.signIn.directory.hubId);
     const d: Session = {
+      id: this.nextConnection++,
       link,
       hello: null,
       support: FULL_SUPPORT,
       sent: new Map(),
       lastScene: "",
       cancelHello: null,
+      nonce: c.nonce,
+      who: null,
+      refusing: false,
     };
     this.devices.add(d);
+    this.send(d, c.message);
     d.cancelHello = this.clock.later(HELLO_TIMEOUT_MS, () => {
       if (!d.hello) this.fatal(d, "hello-first", `no hello within ${HELLO_TIMEOUT_MS / 1000} s`);
     });
@@ -517,20 +570,31 @@ export class Hub {
       receive: (text) => this.receive(d, text),
       closed: () => {
         d.cancelHello?.();
-        if (this.devices.delete(d) && d.hello) this.log(`device ${d.hello.device} disconnected`);
+        if (this.devices.delete(d) && d.who) {
+          this.log(`device ${describeDevice(d.who)} disconnected (connection #${d.id})`);
+          if (d.who.key) this.signIn.directory.seen?.(d.who.key, this.clock.now());
+        }
       },
     };
   }
 
-  /** Connected devices that said hello. */
-  connectedDevices(): { device: string; profile: string; firmware: string }[] {
+  /** Connected devices that said hello, and who they are. */
+  connectedDevices(): (DeviceIdentity & { profile: string; firmware: string })[] {
     return [...this.devices]
-      .filter((d) => d.hello)
-      .map((d) => ({
-        device: d.hello!.device,
-        profile: d.hello!.profile,
-        firmware: d.hello!.firmware,
-      }));
+      .filter((d) => d.hello && d.who)
+      .map((d) => ({ ...d.who!, profile: d.hello!.profile, firmware: d.hello!.firmware }));
+  }
+
+  /**
+   * Close the connections of signed devices that are no longer paired (`device remove`). The
+   * server calls it when the device store changes.
+   */
+  recheckDevices() {
+    for (const d of [...this.devices])
+      if (d.who?.key && !this.signIn.directory.lookup(d.who.key)) {
+        this.log(`device ${describeDevice(d.who)} was removed: closing its connection`);
+        this.fatal(d, "not-paired", `not paired any more: key ${d.who.fingerprint}`);
+      }
   }
 
   private error(d: Session, code: ErrorCode, message: string) {
@@ -540,13 +604,35 @@ export class Hub {
   private fatal(d: Session, code: ErrorCode, message: string) {
     d.cancelHello?.();
     this.send(d, { t: "error", code, message: message.slice(0, 200), fatal: true });
-    this.log(`device ${d.hello?.device ?? d.link.remote ?? "?"} refused: ${message}`);
+    const line = `device ${d.hello?.device ?? d.link.remote ?? "?"} refused: ${message}`;
+    // A device that was never signed in is a stranger; a flood of them must not flood the log.
+    if (d.who) this.log(line);
+    else this.refusals.line(line);
     this.devices.delete(d);
     d.link.close(4000, code);
   }
 
+  /**
+   * A failed sign-in: one attempt per connection, answered after a short delay (so guessing is
+   * slow and a flood of attempts stays a trickle), then closed. Logged with the fingerprint only.
+   */
+  private refuse(d: Session, code: "sign-in" | "not-paired", message: string, log: string) {
+    d.cancelHello?.();
+    d.cancelHello = null;
+    d.refusing = true;
+    this.refusals.line(
+      `sign-in refused (${d.link.lan ? "LAN" : "loopback"}, from ${d.link.remote ?? "?"}): ${log}`,
+    );
+    this.clock.later(this.signIn.failDelayMs, () => {
+      if (!this.devices.has(d)) return;
+      this.send(d, { t: "error", code, message: message.slice(0, 200), fatal: true });
+      this.devices.delete(d);
+      d.link.close(4000, code);
+    });
+  }
+
   private receive(d: Session, text: string) {
-    if (!this.devices.has(d)) return;
+    if (!this.devices.has(d) || d.refusing) return;
     if (text.length > MAX_DEVICE_MESSAGE) return this.error(d, "invalid", "message too large");
     const parsed = parseDeviceMessage(text);
     if (!parsed.ok) {
@@ -566,6 +652,16 @@ export class Hub {
         "version",
         `this hub speaks protocol version ${PROTOCOL_VERSION}, not ${m.v}`,
       );
+    const verdict = checkSignIn(m, {
+      directory: this.signIn.directory,
+      nonce: d.nonce,
+      via: d.link.lan ? "lan" : "loopback",
+      lanAllowUnsigned: this.signIn.lanAllowUnsigned,
+    });
+    if (!verdict.ok) return this.refuse(d, verdict.code, verdict.message, verdict.log);
+    // A connection keeps the identity it signed in with (a later hello may repeat it).
+    if (d.who && d.who.key !== verdict.who.key)
+      return this.refuse(d, "sign-in", "a connection keeps its key", "hello changed the key");
     if (!(PROFILE_IDS as readonly string[]).includes(m.profile))
       return this.fatal(
         d,
@@ -582,13 +678,31 @@ export class Hub {
     d.cancelHello = null;
     const again = d.hello !== null;
     d.hello = m;
+    d.who = verdict.who;
+    // After a Wi-Fi drop the board comes back before the hub has noticed that its old socket is
+    // dead. One key is one device: close the older connection first, so its late close is not
+    // read as the board dropping again.
+    if (d.who.key)
+      for (const old of [...this.devices]) {
+        if (old === d || old.who?.key !== d.who.key) continue;
+        this.log(
+          `device ${describeDevice(d.who)} signed in again (connection #${d.id}): closing its earlier connection #${old.id}`,
+        );
+        old.cancelHello?.();
+        this.devices.delete(old);
+        old.link.close(4001, "replaced");
+      }
     d.support = m.elements ? new Set(m.elements) : FULL_SUPPORT;
     d.sent.clear();
     d.lastScene = "";
-    if (!again)
+    if (!again) {
       this.log(
-        `device ${m.device} connected (${m.profile}, firmware ${m.firmware}${d.link.remote ? `, from ${d.link.remote}` : ""})`,
+        `device ${describeDevice(d.who)} connected (connection #${d.id}, ${m.profile}, firmware ${m.firmware}${d.link.remote ? `, from ${d.link.remote}` : ""}${d.link.lan ? ", LAN" : ""})`,
       );
+      if (verdict.unsignedOnLan)
+        this.log(`WARNING: device ${m.device} is in UNSIGNED on the LAN (--lan-allow-unsigned)`);
+      if (d.who.key) this.signIn.directory.seen?.(d.who.key, this.clock.now());
+    }
     // Full state: the device drops what it holds on welcome; every widget, then the scene.
     this.send(d, { t: "welcome", v: PROTOCOL_VERSION, hub: this.version, now: this.clock.now() });
     for (const id of this.ids()) {
@@ -617,6 +731,7 @@ export class Hub {
     if (e.kind === "dismiss") {
       if (rootProps(w.spec).status !== "notice")
         return this.error(d, "invalid", "only a notice can be dismissed on the device");
+      this.log(`${w.id}: dismissed on device ${describeDevice(d.who!)}`);
       this.emit({ kind: "dismiss", id: w.id, owner: w.owner });
       return this.input({ type: "dismiss", widget: w.id });
     }
@@ -635,8 +750,9 @@ export class Hub {
         event: "choose",
         value: e.value,
       });
+      this.log(`${w.id}: "${option.value}" chosen on device ${describeDevice(d.who!)}`);
       for (const finish of [...(this.waiters.get(w.id) ?? [])])
-        finish({ kind: "chosen", value: option.value, label: option.label });
+        finish({ kind: "chosen", value: option.value, label: option.label, by: d.who! });
       this.emit({
         kind: "choose",
         id: w.id,
@@ -650,6 +766,9 @@ export class Hub {
     // toggle: the device already shows the new state; the hub takes it over (confirms it).
     if (!el || el.type !== "Toggle")
       return this.error(d, "unknown-widget", `no toggle "${e.element}" in "${w.id}"`);
+    this.log(
+      `${w.id}: ${e.element} turned ${e.value ? "on" : "off"} on device ${describeDevice(d.who!)}`,
+    );
     const on = el.props.on as unknown;
     if (typeof on === "object" && on !== null && "$state" in on)
       w.state = setPointer(w.state, (on as { $state: string }).$state, e.value);
@@ -669,9 +788,15 @@ export class Hub {
     this.emit({ kind: "toggle", id: w.id, owner: w.owner, element: e.element, value: e.value });
   }
 
+  /** Log a refused connection the throttled way (the LAN listener's refusals go through it). */
+  logRefusal(line: string) {
+    this.refusals.line(line);
+  }
+
   /** Stop timers, close devices, end waits. */
   close() {
     this.cancelTick?.();
+    this.refusals.close();
     for (const w of this.widgets.values()) w.timer?.();
     for (const set of this.waiters.values())
       for (const finish of [...set]) finish({ kind: "aborted" });

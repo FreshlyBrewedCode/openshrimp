@@ -215,7 +215,12 @@ describe("events", () => {
     d.send({ t: "event", kind: "choose", widget: id, element: "c", value: "maybe" });
     expect(d.of("error").at(-1)).toMatchObject({ code: "invalid" });
     d.send({ t: "event", kind: "choose", widget: id, element: "c", value: "yes" });
-    expect(await answer).toEqual({ kind: "chosen", value: "yes", label: "Yes" });
+    expect(await answer).toMatchObject({
+      kind: "chosen",
+      value: "yes",
+      label: "Yes",
+      by: { device: "test-device", name: null, via: "loopback" },
+    });
   });
 
   test("an answered ask that is dismissed stays a moment (the got-it), then the hub forgets it", async () => {

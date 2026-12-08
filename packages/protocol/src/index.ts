@@ -2,6 +2,7 @@ export { generatedFiles, jsonSchemas } from "./json-schema.ts";
 export {
   Ack,
   ButtonEvent,
+  Challenge,
   ChooseEvent,
   Define,
   DefinedElement,
@@ -26,3 +27,16 @@ export {
   type Parsed,
 } from "./messages.ts";
 export { Direction, Edge, Layout, Scene, ScenePane, ScenePeek, WidgetId } from "./scene.ts";
+export {
+  Base64url,
+  formatFingerprint,
+  fromBase64url,
+  HUB_ID_BYTES,
+  KEY_BYTES,
+  NONCE_BYTES,
+  SIGN_IN_CONTEXT,
+  SIGN_IN_PAYLOAD_BYTES,
+  signInPayload,
+  SIGNATURE_BYTES,
+  toBase64url,
+} from "./sign-in.ts";

@@ -140,6 +140,69 @@ run their functions, all without a model. At start it installs (or upgrades) the
 half a second. The manifest, the tools, Reminders, grants, the CLI and how to try it by hand:
 [apps.md](apps.md).
 
+## Devices: pairing by hand
+
+A board has its own Ed25519 key pair and signs in on every connection
+([ADR 0009](../adr/0009-device-identity-and-pairing.md); the wire format, with a test vector, is in
+[packages/protocol/README.md](../../packages/protocol/README.md#sign-in)). The hub keeps the public
+keys of paired devices; step 1 pairs them by hand (the QR plus short code flow comes next):
+
+```sh
+nix develop -c bun run hub device add desk <public key>   # 43 characters of base64url, from the flash script
+nix develop -c bun run hub device list                    # name, fingerprint, added, last seen, key
+nix develop -c bun run hub device remove desk             # a running hub closes its connection at once
+```
+
+- They live in `devices.json` next to `tokens.json` (mode 0600, written atomically): public keys
+  only, nothing secret. **Only the CLI writes it** (`add`, `remove`); a running hub only reads it
+  on every sign-in and watches it (once a second), so `add` and `remove` work without a restart,
+  and the hub can never put a removed device back or lose an added one.
+- "Last seen" is the hub's alone: it notes each connect and disconnect in `devices-seen.json`
+  next to it (mode 0600, atomic write, only paired devices; missing or corrupt means "never").
+  `device list` merges the two files. An older `devices.json` that still has a `lastSeen` field
+  is read as before.
+- `hub.json` in the same dir holds the **hub id** (16 random bytes, created at the first start),
+  which every signature binds to. Deleting it gives the hub a new identity: devices that
+  remember the old one stop signing in.
+- A **fingerprint** names a key for people: `21fe-31df-a154` (SHA-256 of the key, first 6 bytes).
+  Logs show fingerprints, never whole keys. A board that isn't paired yet shows its fingerprint.
+- The hub logs which device did what: who connected, who chose an answer
+  (`w-1a2b: "yes" chosen on device desk (21fe-31df-a154)`), dismissed or toggled; an `ask`'s
+  answer keeps the device that gave it (`Outcome.by`).
+
+## On the LAN (`--lan`)
+
+Off by default. With it, the hub also listens on a LAN address, for boards on Wi-Fi:
+
+```sh
+nix develop -c bun run hub serve --lan 192.0.2.10          # this machine's LAN address; the same port as --port
+nix develop -c bun run hub serve --lan 192.0.2.10:7976     # or a port of its own
+OPENSHRIMP_LAN=192.0.2.10 nix develop -c bun run hub serve
+```
+
+- On that listener **only `/device` exists**, and only a paired device with a valid signature
+  gets in. Everything else (MCP, the agents API, `/health`, the lab, a request with an `Origin`
+  header, i.e. a browser) gets an empty 404. MCP, the API and the lab stay loopback-only.
+- An IP address, not a name. A wildcard (`0.0.0.0`, `::`) works only with a port of its own
+  (`--lan 0.0.0.0:7976`): it can't share the loopback listener's port.
+- The start log says so, with a warning: **the link is not encrypted yet** (decided with the
+  pairing task (D4, to be filed)). Use it on a network you trust.
+- A failed sign-in is answered after a second, then closed; the log names the remote address
+  and the key's fingerprint. Refusals are throttled in the log: after 20 lines within a minute
+  the hub prints one line saying further ones are being counted, then one summary line a minute
+  (`refusals: 812 in the last minute`) until fewer than 20 a minute come in. This covers failed
+  sign-ins, connections that never say hello and browsers (an `Origin` header) on the LAN
+  listener.
+- **`--lan-allow-unsigned`** (temporary, off by default, loudly logged): unsigned devices get in
+  on the LAN listener too. Only for the firmware's first link check (#34), before the board can
+  sign; it goes away with the pairing task (D4, to be filed). Never leave it on.
+- On loopback nothing changes for the simulator: an unsigned `hello` gets in there (it pairs
+  with step 2). A device that does sign in on loopback is checked like on the LAN.
+
+Agents: tests use `lan: { hostname: "127.0.0.1", port: 0 }` (or the CLI's `--lan 127.0.0.1:0`)
+and a temp `--config-dir`; never listen on a real LAN address from a test, never touch the
+firewall.
+
 ## Connect Claude Code
 
 ```sh
@@ -327,9 +390,10 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   (nothing secret in it). The lab uses it to know a hub served the page; `connect` to say the
   hub is already running (and on which port) instead of "start the hub".
 - `GET /` and `/assets/…`: the built design lab (read-only files, nothing outside its directory).
-- `WS /device`: the device protocol. The first message must be a `hello`; the hub answers with
-  the full state. Try it with any WebSocket client: send
-  `{"t":"hello","v":1,"device":"probe","profile":"square-240","catalog":1,"touch":true,"audio":false,"buttons":3,"firmware":"cli"}`.
+- `WS /device`: the device protocol. The hub sends a `challenge` first; the device's first
+  message must be a `hello` (signed, for a board); the hub answers with the full state. Try it on
+  loopback with any WebSocket client (unsigned): send
+  `{"t":"hello","v":2,"device":"probe","profile":"square-240","catalog":1,"touch":true,"audio":false,"buttons":3,"firmware":"cli"}`.
 
 ## Behind a reverse proxy (`--allow-host`)
 
@@ -346,26 +410,30 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
 - The names are exact (no wildcards, no ports, no schemes) and additional to loopback; the hub
   still binds 127.0.0.1 only, so only the proxy on this machine can reach it. The page the hub
   serves then connects back to its own origin (`wss://device.example.ts.net/device`).
-- The hub logs a warning at start for every name: **the device endpoint has no authentication
-  yet; anyone who can reach that name can see the screen and answer asks.** MCP and the agents
+- The hub logs a warning at start for every name: **unsigned devices (the simulator) get in
+  there, so anyone who can reach that name can see the screen and answer asks.** MCP and the agents
   API still need their tokens. Only use it on a network you trust (a tailnet), and stop the proxy
   and the hub when the playtest is over.
 - It is an escape hatch (principles 5 and 8): off by default, never needed for the normal case.
 
-## Security model (wave 1)
+## Security model
 
-- Listens on 127.0.0.1 only (not configurable). Every request must name a loopback host
+- Listens on 127.0.0.1 (not configurable). Every request must name a loopback host
   (`localhost`, `127.0.0.1`, `[::1]`), which stops DNS rebinding, and a request a browser sends
-  must come from a loopback origin (`Origin` header), which stops drive-by web pages. The one
-  opt-in: `--allow-host <name>` adds exact names for a reverse proxy (see above).
+  must come from a loopback origin (`Origin` header), which stops drive-by web pages. The
+  opt-ins: `--allow-host <name>` adds exact names for a reverse proxy (see above); `--lan` adds a
+  second listener with `/device` alone, for paired devices (see above).
 - MCP and the agents API need a bearer token; refusals are logged.
 - Composing the screen is a grant on the token (`compose`, the assistant role); a watched token
   sees no MCP tools. Widgets have owners: `update` and `dismiss` work for the owner and for a
   token with the compose grant (see [Owners](#owners)).
-- **The device socket has no authentication yet.** Any local process may connect as a device,
-  see every widget and answer asks. Acceptable on a single-user machine for wave 1; pairing (QR
-  plus short code, a key per device, docs/design "Pairing and handoff") comes before the hub
-  listens beyond loopback for a real board.
+- **Devices sign in** with their own Ed25519 key over a fresh challenge bound to this hub; the
+  hub keeps public keys only. Paired devices only on the LAN listener.
+- **Known limits:** on loopback an unsigned device still gets in (the simulator, until it pairs
+  in step 2), so any local process may connect as a device, see every widget and answer asks.
+  The LAN link is not encrypted (TLS pinned at pairing or Noise, decided in the pairing task, D4, to be filed), and a device
+  can't yet tell its hub from an impostor; a key read out of a board (no flash encryption) lets
+  someone pose as it until `device remove`.
 - One scene for all: every connected device (several simulator tabs, a board) sees the same
   screen, and a button on one changes it for all. The profile is `square-240`.
 - Widgets live in memory: a restart starts empty (integrations report again on their next hook);

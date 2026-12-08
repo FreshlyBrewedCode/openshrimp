@@ -156,7 +156,7 @@ describe("hub end to end", () => {
     await client.callTool({ name: "dismiss", arguments: { id } });
     expect((await device.next("scene")).scene.panes).toEqual([]);
     expect(await device.next("forget")).toEqual({ t: "forget", id });
-    expect(lines.some((l) => l.startsWith("device test-device connected"))).toBe(true);
+    expect(lines.some((l) => l.startsWith("device test-device (unsigned) connected"))).toBe(true);
     expect(lines).toContain("mcp show by token:test");
   });
 

@@ -5,25 +5,29 @@ controller, the hub. Apache-2.0 ([LICENSE](LICENSE)), so other firmware and cont
 implement it freely. Transport-independent: one JSON object per WebSocket text frame now, one
 per Bluetooth GATT write later. Decisions: [ADR 0003](../../docs/adr/0003-device-protocol-and-controller.md).
 
-## Messages (version 1)
+## Messages (version 2)
 
-Every message is a flat JSON object tagged with `t`.
+Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in (`challenge`,
+`key` and `sig` in `hello`, error codes `sign-in` and `not-paired`); version 1 was wave 1.
 
-| `t`       | Direction    | Says                                                                                                                    |
-| --------- | ------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `hello`   | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware` |
-| `event`   | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose`, `toggle`, `dismiss`; optional `n`                 |
-| `welcome` | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms). Drop every widget you hold.                                        |
-| `define`  | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                          |
-| `patch`   | hub → device | `id`, `rev`, `set[elementKey][prop]` = new whole value                                                                  |
-| `scene`   | hub → device | `scene`: what is on screen (`Scene`, below)                                                                             |
-| `forget`  | hub → device | `id`: the widget is gone, free it                                                                                       |
-| `ack`     | hub → device | `n`: the event numbered `n` is handled                                                                                  |
-| `error`   | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection)                                                        |
+| `t`         | Direction    | Says                                                                                                                                                 |
+| ----------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig` |
+| `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose`, `toggle`, `dismiss`; optional `n`                                              |
+| `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                               |
+| `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms). Drop every widget you hold.                                                                     |
+| `define`    | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                                                       |
+| `patch`     | hub → device | `id`, `rev`, `set[elementKey][prop]` = new whole value                                                                                               |
+| `scene`     | hub → device | `scene`: what is on screen (`Scene`, below)                                                                                                          |
+| `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                    |
+| `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                               |
+| `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection)                                                                                     |
 
-A connection: the device sends `hello`; the hub answers `welcome`, then a `define` for every live
-widget and the `scene`. From then on: `define`/`patch`/`scene`/`forget` as things change, and
-`event`s from the device. A reconnect is the same: full state after every `hello`, no resume.
+A connection: the hub sends `challenge` as soon as the link is open; the device's first message is
+`hello` (signed with the challenge, if the device has a key); the hub answers `welcome`, then a
+`define` for every live widget and the `scene`. From then on: `define`/`patch`/`scene`/`forget` as
+things change, and `event`s from the device. A reconnect is the same: a new challenge, full state
+after every `hello`, no resume.
 
 ## Built for a small device on a slow link
 
@@ -47,6 +51,113 @@ Compatibility: a new optional field or message type stays inside a version (a pe
 it doesn't know); a changed meaning bumps `PROTOCOL_VERSION`, and the hub refuses a `hello` with
 another version (`error` code `version`).
 
+## Sign-in
+
+Every device has its own Ed25519 key pair; the public key is its identity, and the hub keeps the
+public keys of paired devices ([ADR 0009](../../docs/adr/0009-device-identity-and-pairing.md)).
+Every connection proves the key:
+
+```
+hub                                         device
+ │ ── challenge {v, hubId, nonce} ──────────▶ │  as soon as the link is open
+ │ ◀────────── hello {…, key, sig} ───────── │  sig = Ed25519(seed, payload)
+ │ ── welcome, define…, scene ──────────────▶ │  signed in
+ │ ── error {sign-in | not-paired, fatal} ──▶ │  or refused, then closed
+```
+
+One message from the hub before `hello`, and none after it: the sign-in costs half a round trip,
+`hello` stays the device's first message, and nothing depends on the transport (a GATT link
+sends the challenge as its first notification).
+
+**Encodings.** Every binary field is unpadded base64url (RFC 4648 §5: `A-Z a-z 0-9 - _`, no `=`),
+canonical (the hub refuses stray bits in the last character). A `hello` whose `key` or `sig` is
+not exactly this (padding, `+` or `/`, another length, stray bits) is not a valid `hello`: as the
+first message, `error` `hello-first` (fatal), at once.
+
+| Field              | Where       | Bytes | Characters |
+| ------------------ | ----------- | ----- | ---------- |
+| `hubId`            | `challenge` | 16    | 22         |
+| `nonce`            | `challenge` | 32    | 43         |
+| `key` (public key) | `hello`     | 32    | 43         |
+| `sig`              | `hello`     | 64    | 86         |
+
+**The signed payload** is 110 bytes, every field fixed-length, in this order:
+
+| Offset | Bytes | Content                                                                 |
+| ------ | ----- | ----------------------------------------------------------------------- |
+| 0      | 25    | ASCII `openshrimp/device-sign-in` (the domain separator)                |
+| 25     | 1     | `0x00`                                                                  |
+| 26     | 4     | the protocol version the device speaks (`hello.v`), unsigned big-endian |
+| 30     | 16    | the hub id, decoded from `challenge.hubId`                              |
+| 46     | 32    | the nonce, decoded from `challenge.nonce`                               |
+| 78     | 32    | the device's own public key (the bytes it sends as `hello.key`)         |
+
+`sig` is a plain Ed25519 signature (RFC 8032 "Ed25519": not prehashed, no context string) of
+these 110 bytes, with the device's 32-byte seed; `ed25519-dalek`'s `SigningKey::sign` gives
+exactly this. What each part stops:
+
+- **The nonce** is 32 random bytes, fresh for every connection and good for that connection
+  only: a recorded `hello` is worth nothing on the next connection (replay).
+- **The hub id** (16 random bytes the hub creates once, in its config dir) names the hub the
+  signature is for: it is good at that hub only. A device should remember the hub ids it is
+  paired with (pairing by hand: the first hub that lets it in) and refuse to sign for any other,
+  so a hub it happens to connect to can't make it sign in somewhere else. It does not stop
+  someone relaying a whole connection to the right hub: that takes the encrypted link that
+  authenticates the hub (step 2, below).
+- **The version** ties the signature to the message format it was made for.
+- **The public key** inside the payload binds the signature to the identity the device claims.
+- **The domain separator** keeps a signature made here from meaning anything in any other
+  protocol that the same key might ever sign in (and the other way round).
+
+**The hub's checks,** in order, on a `hello`:
+
+1. `v` is the hub's version, else `error` `version` (fatal).
+2. `key` and `sig` both or neither, else `sign-in`. With both: the signature must verify over
+   the payload built from this connection's challenge, else `sign-in` ("bad signature"). A key
+   that is a small-order point (such as all zeros) never verifies, because anyone can make
+   signatures for it, and `device add` refuses it; a key from a random seed never is one. Only
+   then: the key must be paired, else `not-paired`, whose message is `not paired: key <fingerprint>`
+   and nothing else. A device shows "not paired" and its fingerprint (later: the pairing QR).
+   Since only the holder of the private key gets past the signature, the two answers tell an
+   attacker nothing.
+3. Without `key` and `sig` (an unsigned device): let in on the hub's loopback listener (the
+   design lab's simulator, until it pairs too); refused with `sign-in` on its LAN listener.
+4. Then `profile` and `catalog`, as before.
+
+A failed sign-in is answered after a short delay (one second) and the connection is closed: one
+attempt per connection. A later `hello` on the same connection may not change the key. When a
+device is unpaired while connected, the hub sends `not-paired` and closes the link.
+
+**Fingerprint** (for people, never for the check): SHA-256 of the 32 raw public-key bytes, the
+first 6 bytes in lower-case hex, in three groups of four joined by `-`: `21fe-31df-a154`.
+
+**Test vector.** The seed is RFC 8032's test 1 key, so its public key can be checked against the
+RFC; hub id and nonce are counting bytes (nothing here is real). `src/protocol.test.ts` checks it.
+
+```
+seed       9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60
+public key d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
+  hello.key        11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo
+v          2
+hub id     a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+  challenge.hubId  oKGio6SlpqeoqaqrrK2urw
+nonce      000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+  challenge.nonce  AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8
+payload    6f70656e736872696d702f6465766963652d7369676e2d696e00   "openshrimp/device-sign-in" 00
+           00000002                                               v
+           a0a1a2a3a4a5a6a7a8a9aaabacadaeaf                       hub id
+           000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f   nonce
+           d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a   key
+signature  086be9a3cd5db12e24098d9ee3605eb96ec51753d791e67472c7bb08236f5e7e
+           8f28780fbd9e073d583a9015b921d8af5422601b28863a4e29b83a5ecd6d4a0d
+  hello.sig        CGvpo81dsS4kCY2e42BeuW7FF1PXkeZ0cse7CCNvXn6PKHgPvZ4HPVg6kBW5IdivVCJgGyiGOk4puDpezW1KDQ
+fingerprint 21fe-31df-a154
+```
+
+**Not yet:** the link is not encrypted, so on the LAN anyone on the path can read the traffic,
+and a sign-in does not authenticate the hub to the device. Encryption (TLS pinned at pairing, or
+Noise) comes with the pairing flow (ADR 0009, step 2), as a version bump.
+
 ## The scene
 
 `Scene` (also exported from `@openshrimp/os`, which makes them) lists the panes in stack order,
@@ -63,4 +174,7 @@ when they are stale).
 ## TypeScript API
 
 `DeviceMessage`, `HubMessage` and each message's Zod schema; `parseDeviceMessage`,
-`parseHubMessage`, `encode`; `PROTOCOL_VERSION`; `Scene` and its parts; `jsonSchemas`.
+`parseHubMessage`, `encode`; `PROTOCOL_VERSION`; `Scene` and its parts; `jsonSchemas`. The
+sign-in (`src/sign-in.ts`, no crypto library): `signInPayload`, `toBase64url`/`fromBase64url`,
+`formatFingerprint` (of a SHA-256 digest) and the byte lengths. The hub's verifier and a reference
+signing client are in `packages/hub` (`device-auth.ts`, `test-kit.ts`).

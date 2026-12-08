@@ -1,13 +1,15 @@
-import type { Server, ServerWebSocket } from "bun";
+import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { Agents } from "./agents.ts";
 import { watchRequests } from "./apps/admin.ts";
 import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
 import { AppRuntime } from "./apps/runtime.ts";
-import { HOST } from "./config.ts";
+import { HOST, type LanListen } from "./config.ts";
 import { openData, type Data } from "./data.ts";
-import { Hub, systemClock, tokenOwner, type Clock, type DeviceHandle, type Log } from "./hub.ts";
+import type { DeviceDirectory } from "./device-auth.ts";
+import { Hub, systemClock, tokenOwner, type Clock, type Log } from "./hub.ts";
 import { handleMcp } from "./mcp.ts";
 import { AppTools } from "./mcp-apps.ts";
+import { listenLan, type DeviceSocketData } from "./lan.ts";
 import { hasLab, serveStatic } from "./static.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
 
@@ -20,7 +22,7 @@ export const AGENTS_PATH = "/api/agents/";
  *
  *   GET  /health            liveness and counts, no auth (nothing secret in it)
  *   GET  /, /assets/...     the built design lab (the simulator), when `labDir` holds a build
- *   WS   /device            the device protocol (the simulator, later a board on the LAN)
+ *   WS   /device            the device protocol (the simulator; a board signs in)
  *   POST /mcp               MCP, streamable HTTP, stateless; bearer token (the compose tools
  *                           need the token's compose grant; a watched token sees none)
  *   PUT  /api/agents/:id    agent status from harness hooks; bearer token
@@ -28,7 +30,11 @@ export const AGENTS_PATH = "/api/agents/";
  *
  * Safe by default (principle 5): loopback only; every request must name a loopback host (no DNS
  * rebinding) and, if a browser sent it, come from a loopback origin (no drive-by pages). MCP and
- * the API need a token. The device socket is unauthenticated in wave 1 (see docs/agents/hub.md).
+ * the API need a token. A device that signs in is checked; an unsigned one (the simulator) gets in
+ * on loopback only, until it pairs in step 2 (ADR 0009, docs/agents/hub.md).
+ *
+ * `lan` is the opt-in beyond loopback: a second listener with `/device` alone, for paired
+ * devices with a valid signature only (`lan.ts`).
  *
  * `allowHosts` is the one opt-in: exact host names (no wildcards) that also pass the Host and
  * Origin checks, for a reverse proxy on this machine (`tailscale serve`) that forwards to
@@ -73,6 +79,14 @@ export interface ServeOptions {
   builtins?: boolean;
   /** `show` with the whole widget schema in the tool list (config.ts `mcpFullSchema`). */
   mcpFullSchema?: boolean;
+  /** Paired devices and the hub id (a `DeviceStore`; default: nobody paired). */
+  devices?: DeviceDirectory & { watch?(onChange: () => void): () => void };
+  /** Also listen here for devices (`--lan`): `/device` only, paired devices only. */
+  lan?: LanListen | null;
+  /** Temporary (#34, until the pairing task (D4, to be filed)): unsigned devices get in on the LAN listener too. */
+  lanAllowUnsigned?: boolean;
+  /** How long a failed sign-in waits before its answer (default 1 s; tests shorten it). */
+  signInFailDelayMs?: number;
 }
 
 export interface Serving {
@@ -87,10 +101,12 @@ export interface Serving {
   apps: AppRuntime | null;
   /** Resolves once the built-in apps are installed or upgraded. */
   ready: Promise<void>;
+  /** The LAN listener's device URL, when `lan` was given. */
+  lanUrl: string | null;
   stop(): Promise<void>;
 }
 
-type SocketData = { handle?: DeviceHandle; remote: string };
+type SocketData = DeviceSocketData;
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   Response.json(body, { status, headers });
@@ -98,7 +114,14 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 export function serve(opts: ServeOptions): Serving {
   const log = opts.log ?? ((line: string) => console.log(`${new Date().toISOString()} ${line}`));
   const clock = opts.clock ?? systemClock;
-  const hub = new Hub({ clock, log, version: opts.version });
+  const hub = new Hub({
+    clock,
+    log,
+    version: opts.version,
+    devices: opts.devices,
+    lanAllowUnsigned: opts.lanAllowUnsigned,
+    signInFailDelayMs: opts.signInFailDelayMs,
+  });
   const agents = new Agents(hub, clock);
   const data = opts.dataDir
     ? openData(opts.dataDir, { clock, log, timeZone: opts.timeZone })
@@ -123,7 +146,7 @@ export function serve(opts: ServeOptions): Serving {
   const allowed = (opts.allowHosts ?? []).map((h) => h.toLowerCase());
   for (const h of allowed)
     log(
-      `WARNING: --allow-host ${h}: the device endpoint has no authentication yet: anyone who can reach ${h} can see the screen and answer asks`,
+      `WARNING: --allow-host ${h}: unsigned devices (the simulator) get in on loopback: anyone who can reach ${h} can see the screen and answer asks`,
     );
   const labDir = opts.labDir && hasLab(opts.labDir) ? opts.labDir : null;
 
@@ -137,6 +160,24 @@ export function serve(opts: ServeOptions): Serving {
     json({ error: "missing or invalid bearer token" }, 401, {
       "WWW-Authenticate": 'Bearer realm="openshrimp"',
     });
+
+  const websocket: WebSocketHandler<SocketData> = {
+    maxPayloadLength: 4096,
+    open(ws: ServerWebSocket<SocketData>) {
+      ws.data.handle = hub.connect({
+        send: (text) => void ws.send(text),
+        close: (code, reason) => ws.close(code, reason),
+        remote: ws.data.remote,
+        lan: ws.data.lan,
+      });
+    },
+    message(ws, message) {
+      ws.data.handle?.receive(typeof message === "string" ? message : message.toString());
+    },
+    close(ws) {
+      ws.data.handle?.closed();
+    },
+  };
 
   const server: Server<SocketData> = Bun.serve<SocketData>({
     hostname: HOST,
@@ -163,7 +204,7 @@ export function serve(opts: ServeOptions): Serving {
 
       if (path === DEVICE_PATH) {
         const remote = srv.requestIP(req)?.address ?? "?";
-        if (srv.upgrade(req, { data: { remote } })) return undefined;
+        if (srv.upgrade(req, { data: { remote, lan: false } })) return undefined;
         return json({ error: "a WebSocket upgrade is expected here" }, 426);
       }
 
@@ -207,25 +248,41 @@ export function serve(opts: ServeOptions): Serving {
       }
       return json({ error: "not found" }, 404);
     },
-    websocket: {
-      maxPayloadLength: 4096,
-      open(ws: ServerWebSocket<SocketData>) {
-        ws.data.handle = hub.connect({
-          send: (text) => void ws.send(text),
-          close: (code, reason) => ws.close(code, reason),
-          remote: ws.data.remote,
-        });
-      },
-      message(ws, message) {
-        ws.data.handle?.receive(typeof message === "string" ? message : message.toString());
-      },
-      close(ws) {
-        ws.data.handle?.closed();
-      },
-    },
+    websocket,
   });
 
   const port = server.port!;
+  let lan: Server<SocketData> | null = null;
+  if (opts.lan) {
+    try {
+      lan = listenLan({
+        listen: opts.lan,
+        loopbackPort: port,
+        path: DEVICE_PATH,
+        websocket,
+        log,
+        logRefusal: (l) => hub.logRefusal(l),
+      });
+    } catch (e) {
+      stopping = true;
+      stopRequests();
+      void data?.schedules.stop();
+      void apps?.stop();
+      agents.close();
+      hub.close();
+      void server.stop(true);
+      throw e;
+    }
+    log(
+      `LAN listener on ${opts.lan.hostname}:${lan.port}: ${DEVICE_PATH} only, paired devices only. WARNING: the link is not encrypted yet; use it on a network you trust`,
+    );
+    if (opts.lanAllowUnsigned)
+      log(
+        "WARNING: --lan-allow-unsigned: ANY device on the network can connect unsigned, see the screen and answer asks. A development switch for the firmware's first link check; it goes away with the pairing task (D4, to be filed)",
+      );
+  }
+  const stopWatching = opts.devices?.watch?.(() => hub.recheckDevices()) ?? (() => {});
+  const lanHost = opts.lan?.hostname.includes(":") ? `[${opts.lan.hostname}]` : opts.lan?.hostname;
   return {
     hub,
     port,
@@ -234,15 +291,17 @@ export function serve(opts: ServeOptions): Serving {
     data,
     apps,
     ready,
+    lanUrl: lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null,
     async stop() {
       stopping = true;
+      stopWatching();
       await ready.catch(() => {});
       stopRequests();
       await data?.schedules.stop();
       await apps?.stop();
       agents.close();
       hub.close();
-      await server.stop(true);
+      await Promise.all([server.stop(true), lan?.stop(true)]);
     },
   };
 }

@@ -9,14 +9,21 @@
 //! hub's scene otherwise. When the link drops, the last scene stays (time values keep ticking)
 //! and after a 3 s grace a strip rises at the bottom: "No hub".
 //!
-//! Buttons ([`buttons`]): BOOT, PWR, KEY are top, middle, bottom. While one unanswered Choice
-//! shows its buttons, top and bottom answer it (`choose`, drawn "got it" at once); everything
-//! else goes to the hub as `button` events, numbered and re-sent after a reconnect until the
-//! hub's `ack` ([`shrimp_core::input`]).
+//! Buttons ([`buttons`], the core's one table `shrimp_core::buttons`): left to right BOOT, PWR,
+//! KEY are top (up, the first option), middle, bottom (down, the second option). While one
+//! unanswered Choice shows its buttons, top and bottom answer it (`choose`, drawn "got it" at
+//! once); everything else goes to the hub as `button` events, numbered and re-sent after a
+//! reconnect until the hub's `ack` ([`shrimp_core::input`]).
+//!
+//! Idle (`shrimp_core::idle`): without a press or news the screen dims after `dim_after` and
+//! turns off after `off_after` (the panel asleep, nothing drawn, the link and the clock up); a
+//! press wakes it (that first press does nothing else), and so does a widget that newly wants
+//! attention. Speed, easing, the idle times and the brightness are `tune` settings kept in NVS
+//! ([`store`]).
 //!
 //! The sign-in (ADR 0009): the board's Ed25519 key lives in NVS ([`keys`]); every connection
 //! signs the hub's `challenge`. The first hub that lets the board in is the one it signs for
-//! from then on; holding KEY for 3 s at boot or the serial command `forget-hub` ([`console`])
+//! from then on; holding KEY (the right button) for 3 s at boot or the serial command `forget-hub` ([`console`])
 //! forgets it. Numbers go to the log on lines starting with `NUM|` (see
 //! docs/agents/firmware.md).
 
@@ -31,6 +38,7 @@ mod panel;
 mod pmic;
 mod screen;
 mod screens;
+mod store;
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -41,20 +49,22 @@ use esp_idf_svc::{
     nvs::EspDefaultNvsPartition,
     sys,
 };
+use shrimp_core::buttons::{to_hub, Button};
 use shrimp_core::display::{compose_answered, compose_cached, LayoutCache};
 use shrimp_core::font::FontMeasure;
 use shrimp_core::frame::{frame_of, Frame, FrameLayout};
+use shrimp_core::idle::{self, Idle, News, Power, Seen};
 use shrimp_core::input::{button_choice, Outbox};
 use shrimp_core::layout::Answer;
 use shrimp_core::protocol::{
     Edge, Event as HubEvent, Hello, HubMessage, ScenePeek, PROTOCOL_VERSION,
 };
 use shrimp_core::raster::Filter;
+use shrimp_core::settings::{SetError, Settings};
 use shrimp_core::sign_in::{decode_challenge, to_base64url, HubId};
 use shrimp_core::tokens::{Step, Surface};
 use shrimp_core::widget::Widget;
 
-use buttons::Button;
 use hub::{Effect, Hub};
 use motion::Move;
 use screens::{Local, Why};
@@ -72,13 +82,17 @@ const GRACE_US: i64 = 3_000_000;
 /// After the socket opens, say in the log once if no `challenge` came within this long (no
 /// challenge, no `hello`: the hub closes the connection after its own 5 s).
 const CHALLENGE_WAIT_US: i64 = 3_000_000;
-/// KEY (GPIO 10, low when pressed) held this long at boot forgets the hub.
+/// KEY (the right button: GPIO 10, low when pressed) held this long at boot forgets the hub.
 const KEY_GPIO: i32 = 10;
 const FORGET_HOLD_US: i64 = 3_000_000;
 /// Show the boot screen at least this long.
 const BOOT_MIN_US: i64 = 1_500_000;
 /// Heap and link state in the log this often.
 const STEADY_US: i64 = 60_000_000;
+/// The battery in the log this often.
+const BATTERY_US: i64 = 300_000_000;
+/// A brightness fade steps this often (ms).
+const FADE_STEP_MS: i64 = 20;
 
 pub fn now_us() -> i64 {
     unsafe { sys::esp_timer_get_time() }
@@ -123,7 +137,8 @@ pub enum Event {
     Bench,
 }
 
-/// How moves are drawn; the serial command `tune` changes it for measuring.
+/// How moves are drawn; the serial command `tune` changes it for measuring (not kept). The
+/// settings a person keeps (speed, easing, idle, brightness) are [`Settings`].
 #[derive(Clone, Copy, Debug)]
 struct Tune {
     /// Scaled text nearest-neighbour while moving (bilinear at rest either way).
@@ -136,12 +151,36 @@ struct Tune {
 }
 
 impl Tune {
-    fn set(&mut self, screen: &mut screen::Screen, args: &str) {
+    /// Applies `key=value …`: the measuring switches here, the rest to `settings`. Returns
+    /// whether `settings` changed (then they are saved). `reset` puts the settings back to the
+    /// defaults.
+    fn set(&mut self, screen: &mut screen::Screen, settings: &mut Settings, args: &str) -> bool {
+        let mut changed = false;
         for kv in args.split_whitespace() {
+            if kv == "reset" {
+                *settings = Settings::default();
+                changed = true;
+                continue;
+            }
             let Some((k, v)) = kv.split_once('=') else {
+                log::warn!("tune: {kv}: not key=value");
                 continue;
             };
-            let Ok(n) = v.parse::<u32>() else { continue };
+            match settings.set(k, v) {
+                Ok(()) => {
+                    changed = true;
+                    continue;
+                }
+                Err(SetError::BadValue) => {
+                    log::warn!("tune: {k}: value not understood");
+                    continue;
+                }
+                Err(SetError::UnknownKey) => {}
+            }
+            let Ok(n) = v.parse::<u32>() else {
+                log::warn!("tune: {k}: unknown key or value");
+                continue;
+            };
             match k {
                 "nearest" => self.nearest = n != 0,
                 "paced" => self.paced = n != 0,
@@ -151,14 +190,16 @@ impl Tune {
                 "strip" => {
                     screen.strip_w = (n as i32).clamp(8, screen::STRIP_MAX) & !1;
                 }
-                _ => {}
+                _ => log::warn!("tune: {k}: unknown key"),
             }
         }
         log::info!(
-            "NUM|tune|{self:?}|strip={}|skip_fill={}",
+            "NUM|tune|{self:?}|strip={}|skip_fill={}|kept: {}",
             screen.strip_w,
-            screen.skip_fill
+            screen.skip_fill,
+            settings.line()
         );
+        changed
     }
 }
 
@@ -203,7 +244,7 @@ fn log_key(keys: &keys::Keys) {
     );
 }
 
-/// Whether KEY is held for 3 s from boot (the boot screen stays meanwhile). Raw GPIO calls, and
+/// Whether KEY (the right button) is held for 3 s from boot (the boot screen stays meanwhile). Raw GPIO calls, and
 /// the pin is reset afterwards, so the button code can take it as usual.
 fn key_held_at_boot() -> bool {
     let pressed = || unsafe { sys::gpio_get_level(KEY_GPIO) } == 0;
@@ -214,7 +255,7 @@ fn key_held_at_boot() -> bool {
     std::thread::sleep(Duration::from_millis(5));
     let mut held = pressed();
     if held {
-        log::info!("keys: KEY held at boot; keep holding 3 s to forget the hub");
+        log::info!("keys: KEY (right button) held at boot; keep holding 3 s to forget the hub");
         let t0 = now_us();
         while held && now_us() - t0 < FORGET_HOLD_US {
             std::thread::sleep(Duration::from_millis(20));
@@ -311,6 +352,10 @@ fn main() -> anyhow::Result<()> {
         &i2c_cfg,
     )?);
     pmic.init()?;
+    match pmic.battery() {
+        Ok(b) => log::info!("NUM|battery|boot|{}", b.fields()),
+        Err(e) => log::warn!("pmic: battery not readable ({e})"),
+    }
     let mut panel = panel::Panel::new(PCLK_HZ, (screen::STRIP_MAX * panel::H * 2) as usize)?;
     pmic.panel_power_cycle()?;
     panel.init()?;
@@ -347,6 +392,18 @@ fn main() -> anyhow::Result<()> {
         slow_fps: 20,
     };
     let forget_at_boot = key_held_at_boot();
+    let mut store = store::Store::open(nvs.clone())?;
+    let mut settings = store.load();
+    log::info!("settings: {}", settings.line());
+    let ms_now = || now_us() / 1000;
+    let mut idle = Idle::new(settings.idle, ms_now());
+    // The panel is awake, and the brightness last sent to it (the init sequence sets 0xFF).
+    let mut panel_awake = true;
+    let mut panel_level: u8 = 255;
+    // Waking: drawn while the display is still off; display on after the first draw.
+    let mut waking = false;
+    // What the hub's scene shows, for news (a widget new on screen or newly wanting attention).
+    let mut seen = Seen::default();
 
     let (tx, rx) = mpsc::channel::<Event>();
     if let Err(e) = console::start(tx.clone()) {
@@ -410,6 +467,7 @@ fn main() -> anyhow::Result<()> {
     // Pane layouts from frame to frame (cleared whenever something may have changed a widget).
     let mut layouts = LayoutCache::default();
     let mut t_steady = now_us();
+    let mut t_battery = now_us();
     let mut t_second = now_us();
     let mut msgs = 0u32;
     let mut redraws = 0u32;
@@ -425,8 +483,11 @@ fn main() -> anyhow::Result<()> {
         let mut wake = now + 1_000_000;
         if let Some(m) = &moving {
             wake = wake.min(m.next_at());
-        } else if let Some(t) = tick_at {
+        } else if let Some(t) = tick_at.filter(|_| panel_awake) {
             wake = wake.min(t);
+        }
+        if let Some(t) = idle.next_at(now / 1000, FADE_STEP_MS) {
+            wake = wake.min(t * 1000);
         }
         if let Some(t) = net.as_mut().and_then(|n| n.poll()) {
             wake = wake.min(t);
@@ -440,7 +501,8 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
-        if !events.is_empty() {
+        let had_events = !events.is_empty();
+        if had_events {
             layouts.clear();
         }
         for e in events {
@@ -468,25 +530,50 @@ fn main() -> anyhow::Result<()> {
                     continue;
                 }
                 Event::Tune(args) => {
-                    tune.set(&mut screen, &args);
+                    if tune.set(&mut screen, &mut settings, &args) {
+                        idle.set(settings.idle, ms_now());
+                        let saved = if settings == Settings::default() {
+                            store.reset()
+                        } else {
+                            store.save(&settings)
+                        };
+                        if let Err(e) = saved {
+                            log::warn!("settings: not saved ({e})");
+                        }
+                    }
                     continue;
                 }
                 Event::Status => {
                     let (free, min) = heap();
+                    let battery = pmic
+                        .battery()
+                        .map_or_else(|e| format!("battery=? ({e})"), |b| b.fields());
+                    let t = ms_now();
                     log::info!(
-                        "NUM|status|uptime_s={}|link={link:?}|showing={showing:?}|clock={:?}|pending_events={}|answers={}|widgets={}|moving={}|ticks={ticks}|free={free}|min_free={min}",
+                        "NUM|status|uptime_s={}|link={link:?}|showing={showing:?}|clock={:?}|pending_events={}|answers={}|widgets={}|moving={}|ticks={ticks}|free={free}|min_free={min}|idle={:?}|quiet_s={}|bright={panel_level}|{battery}",
                         (now_us() - t_boot) / 1_000_000,
                         clock.source,
                         outbox.pending().len(),
                         hub.answers.len(),
                         hub.widgets.len(),
-                        moving.is_some()
+                        moving.is_some(),
+                        idle.power(),
+                        idle.quiet(t) / 1000,
                     );
                     continue;
                 }
                 Event::Button(b, long, t) => {
                     presses += 1;
                     let ms = t / 1000;
+                    // Dimmed or dark: the press only wakes the screen.
+                    if idle.press(ms) {
+                        log::info!(
+                            "input: {} {} wakes the screen (not sent, answers nothing)",
+                            b.name(),
+                            if long { "long" } else { "short" }
+                        );
+                        continue;
+                    }
                     // A Choice on screen: top and bottom answer it, here and now.
                     if matches!(showing, Showing::Hub(_)) && !long && b != Button::Middle {
                         let hub_now = clock.now().unwrap_or(0);
@@ -500,7 +587,8 @@ fn main() -> anyhow::Result<()> {
                             )
                         });
                         if let Some(c) = choice {
-                            let (option, value) = c.options[(b == Button::Bottom) as usize].clone();
+                            let i = b.option().unwrap_or(0);
+                            let (option, value) = c.options[i].clone();
                             log::info!(
                                 "input: {} answers {} with option {option}",
                                 b.name(),
@@ -537,9 +625,16 @@ fn main() -> anyhow::Result<()> {
                         continue;
                     }
                     let live = link == Link::Live;
+                    // Up opens the pane above even where the hub's OS reads `top` as "the last
+                    // pane" (nothing open in a stack): `shrimp_core::buttons::to_hub`.
+                    let sent = if long {
+                        b
+                    } else {
+                        to_hub(b, hub.scene.as_ref())
+                    };
                     let json = outbox.push(
                         HubEvent::Button {
-                            button: b.name(),
+                            button: sent.name(),
                             long,
                         },
                         ms,
@@ -549,9 +644,14 @@ fn main() -> anyhow::Result<()> {
                         sent_events += 1;
                     }
                     log::info!(
-                        "input: button {} {} to the hub{}",
+                        "input: button {} {} to the hub{}{}",
                         b.name(),
                         if long { "long" } else { "short" },
+                        if sent != b {
+                            format!(" as {} (nothing open: up is the first pane)", sent.name())
+                        } else {
+                            String::new()
+                        },
                         if live { "" } else { " (waits for the link)" }
                     );
                     continue;
@@ -750,11 +850,35 @@ fn main() -> anyhow::Result<()> {
         }
 
         let now = now_us();
+        let now_ms = now / 1000;
+        // News for the idle count: a widget new on screen, or newly wanting attention.
+        if let Some(scene) = hub.scene.as_ref().filter(|_| had_events) {
+            let next = idle::seen(scene, &|id| hub.widget(id).map(|w| w.status));
+            if next != seen {
+                let n = idle::news(&seen, &next);
+                if n == News::Attention && idle.power() != Power::Active {
+                    log::info!("idle: a widget wants attention; waking");
+                }
+                idle.news(n, now_ms);
+                seen = next;
+            }
+        }
         // Once a second: SNTP's time, and events too old to send (an answer that never reached
         // the hub can be given again).
         if now - t_second >= 1_000_000 {
             t_second = now;
             clock.poll();
+            // A countdown about to end keeps an awake screen awake.
+            if let (Some(hub_now), Showing::Hub(_)) = (clock.now(), &showing) {
+                if seen
+                    .shown
+                    .iter()
+                    .filter_map(|id| hub.widget(id))
+                    .any(|w| idle::countdown_soon(w, hub_now))
+                {
+                    idle.hold(now_ms);
+                }
+            }
             for gone in outbox.expire(now / 1000) {
                 match gone {
                     HubEvent::Choose { widget, .. } => {
@@ -778,6 +902,46 @@ fn main() -> anyhow::Result<()> {
                     "hub: no challenge after {} ms; waiting (no hello without one)",
                     (now - t0) / 1000
                 );
+            }
+        }
+
+        // Idle: dim, off, and the panel's power and brightness.
+        if let Some(p) = idle.update(now_ms) {
+            log::info!(
+                "NUM|idle|{p:?}|quiet_s={}|uptime_s={}",
+                idle.quiet(now_ms) / 1000,
+                (now - t_boot) / 1_000_000
+            );
+        }
+        let lit = idle.lit(now_ms);
+        if !lit && panel_awake {
+            if let Some(m) = moving.take() {
+                m.log("interrupted");
+            }
+            match screen.sleep() {
+                Ok(()) => log::info!("idle: panel off"),
+                Err(e) => log::warn!("idle: panel sleep failed: {e}"),
+            }
+            panel_awake = false;
+            panel_level = 0;
+        } else if lit && !panel_awake {
+            let t0 = now_us();
+            if let Err(e) = screen.wake() {
+                log::warn!("idle: panel wake failed: {e}");
+            }
+            log::info!("NUM|idle|wake|sleep_out_us={}", now_us() - t0);
+            panel_awake = true;
+            waking = true;
+            dirty = true;
+            layouts.clear();
+        }
+        if panel_awake && !waking {
+            let level = idle.brightness(now_ms);
+            if level != panel_level {
+                if let Err(e) = screen.brightness(level) {
+                    log::warn!("idle: brightness failed: {e}");
+                }
+                panel_level = level;
             }
         }
 
@@ -831,15 +995,26 @@ fn main() -> anyhow::Result<()> {
             if let Some(m) = moving.take() {
                 m.log("interrupted");
             }
-            if hub_to_hub {
-                moving = Some(Move::new(
+            // Asleep or waking: nothing to move, the wake draws the rest frame at once.
+            if hub_to_hub && panel_awake && !waking {
+                moving = Move::new(
                     on_screen.clone(),
                     next.clone(),
                     now,
                     tune.fps,
                     tune.slow_fps,
-                ));
-                moves += 1;
+                    settings.speed,
+                    settings.ease,
+                );
+                if moving.is_some() {
+                    moves += 1;
+                }
+            }
+            if !panel_awake {
+                // Nothing is drawn while dark: the panel's picture is redrawn in full on waking,
+                // so widgets the hub forgot meanwhile need not stay drawable.
+                on_screen = next.clone();
+                hub.settled(&on_screen);
             }
             target = next;
             dirty = true;
@@ -847,7 +1022,9 @@ fn main() -> anyhow::Result<()> {
 
         let ticked = tick_at.is_some_and(|t| now >= t);
         let frame_due = moving.as_ref().is_some_and(|m| now >= m.next_at());
-        let draw = if moving.is_some() {
+        let draw = if !panel_awake {
+            false
+        } else if moving.is_some() {
             frame_due
         } else {
             dirty || ticked
@@ -887,6 +1064,14 @@ fn main() -> anyhow::Result<()> {
             };
             let d = screen.show(list, filter, in_motion && tune.paced)?;
             let t2 = now_us();
+            if waking {
+                // Drawn while the display was off: show it, then fade up.
+                waking = false;
+                if let Err(e) = screen.display_on() {
+                    log::warn!("idle: display on failed: {e}");
+                }
+                log::info!("NUM|idle|shown|draw_us={}", t2 - t0);
+            }
             on_screen = frame;
             redraws += 1;
             if let Some(m) = moving.as_mut() {
@@ -929,6 +1114,19 @@ fn main() -> anyhow::Result<()> {
                     d.total_us,
                     d.strips
                 );
+            }
+        }
+
+        if now - t_battery >= BATTERY_US {
+            t_battery = now;
+            match pmic.battery() {
+                Ok(b) => log::info!(
+                    "NUM|battery|uptime_s={}|{}|idle={:?}",
+                    (now - t_boot) / 1_000_000,
+                    b.fields(),
+                    idle.power()
+                ),
+                Err(e) => log::warn!("pmic: battery not readable ({e})"),
             }
         }
 

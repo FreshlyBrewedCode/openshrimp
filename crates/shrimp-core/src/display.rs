@@ -11,8 +11,8 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::font::{face, Measure};
-use crate::frame::{corners_of, separators_of, Frame, Rect};
-use crate::layout::{self, Answer, Corners, Draw, Pane, PaneLayout};
+use crate::frame::{corners_of, separators_of, Frame, FramePane, Rect};
+use crate::layout::{self, Answer, Corners, Draw, Pane, PaneLayout, TextLine};
 use crate::num::{round, to_fx};
 use crate::time::Ms;
 use crate::tokens::{profile, Color, GlyphId, Surface};
@@ -60,7 +60,7 @@ impl PxRect {
 /// Corner radii, 1/16 px: top left, top right, bottom right, bottom left.
 pub type Radii = [Fx; 4];
 
-fn radii(c: Corners) -> Radii {
+pub(crate) fn radii(c: Corners) -> Radii {
     [
         to_fx(c.tl, SCALE),
         to_fx(c.tr, SCALE),
@@ -70,7 +70,7 @@ fn radii(c: Corners) -> Radii {
 }
 
 /// Opacity 0…1 as 0…255.
-fn alpha(o: f32) -> u8 {
+pub(crate) fn alpha(o: f32) -> u8 {
     round(o.clamp(0.0, 1.0) * 255.0) as u8
 }
 
@@ -200,64 +200,77 @@ impl DisplayList {
             return;
         }
         for k in &l.draws {
-            match &k.draw {
-                Draw::Text(t) => self.cmds.push(Cmd::Text(TextCmd {
-                    x: to_fx(t.x + dx, SCALE),
-                    y: to_fx(t.y + dy, SCALE),
-                    line_height: to_fx(t.line_height, SCALE),
-                    w: to_fx(t.w, SCALE),
-                    size: to_fx(t.size, SCALE),
-                    weight: t.weight,
-                    letter_spacing: t.letter_spacing,
-                    track: round(t.letter_spacing * t.size * SCALE * 256.0) as i32,
-                    color: t.color,
-                    alpha: a,
-                    text: t.text.clone(),
-                })),
-                Draw::Rect {
-                    x,
-                    y,
-                    w,
-                    h,
-                    r,
-                    fill,
-                    stroke,
-                } => {
-                    let rect = PxRect::from_units(x + dx, y + dy, *w, *h);
-                    let radius = to_fx(*r, SCALE);
-                    if let Some(color) = fill {
-                        self.cmds.push(Cmd::Fill {
-                            rect,
-                            radii: [radius; 4],
-                            color: *color,
-                            alpha: a,
-                        });
-                    }
-                    if let Some((color, width)) = stroke {
-                        self.cmds.push(Cmd::Stroke {
-                            rect,
-                            radius,
-                            width: to_fx(*width, SCALE),
-                            color: *color,
-                            alpha: a,
-                        });
-                    }
-                }
-                Draw::Glyph {
-                    glyph,
-                    x,
-                    y,
-                    w,
-                    h,
-                    colors,
-                } => self.cmds.push(Cmd::Glyph {
-                    glyph: *glyph,
-                    rect: PxRect::from_units(x + dx, y + dy, *w, *h),
-                    colors: *colors,
-                    alpha: a,
-                }),
-            }
+            self.push_draw(&k.draw, dx, dy, a);
         }
+    }
+
+    /// Appends one draw of a layout, placed at (dx, dy) design units, at opacity `a` (0…255).
+    pub fn push_draw(&mut self, d: &Draw, dx: f32, dy: f32, a: u8) {
+        match d {
+            Draw::Text(t) => self.push_text(t, t.x + dx, t.y + dy, 1.0, t.color, a),
+            Draw::Rect {
+                x,
+                y,
+                w,
+                h,
+                r,
+                fill,
+                stroke,
+            } => {
+                let rect = PxRect::from_units(x + dx, y + dy, *w, *h);
+                let radius = to_fx(*r, SCALE);
+                if let Some(color) = fill {
+                    self.cmds.push(Cmd::Fill {
+                        rect,
+                        radii: [radius; 4],
+                        color: *color,
+                        alpha: a,
+                    });
+                }
+                if let Some((color, width)) = stroke {
+                    self.cmds.push(Cmd::Stroke {
+                        rect,
+                        radius,
+                        width: to_fx(*width, SCALE),
+                        color: *color,
+                        alpha: a,
+                    });
+                }
+            }
+            Draw::Glyph {
+                glyph,
+                x,
+                y,
+                w,
+                h,
+                colors,
+            } => self.cmds.push(Cmd::Glyph {
+                glyph: *glyph,
+                rect: PxRect::from_units(x + dx, y + dy, *w, *h),
+                colors: *colors,
+                alpha: a,
+            }),
+        }
+    }
+
+    /// Appends a line of text with its line box's top left at (x, y) design units, drawn
+    /// `scale` times its size (line box, size and letter spacing scale together; at scale 1 and
+    /// a baked size the rasterizer blits it crisp).
+    pub fn push_text(&mut self, t: &TextLine, x: f32, y: f32, scale: f32, color: Color, a: u8) {
+        let size = t.size * scale;
+        self.cmds.push(Cmd::Text(TextCmd {
+            x: to_fx(x, SCALE),
+            y: to_fx(y, SCALE),
+            line_height: to_fx(t.line_height * scale, SCALE),
+            w: to_fx(t.w * scale, SCALE),
+            size: to_fx(size, SCALE),
+            weight: t.weight,
+            letter_spacing: t.letter_spacing,
+            track: round(t.letter_spacing * size * SCALE * 256.0) as i32,
+            color,
+            alpha: a,
+            text: t.text.clone(),
+        }));
     }
 }
 
@@ -359,6 +372,23 @@ pub fn compose_cached<'w>(
     cache: &mut LayoutCache,
 ) -> DisplayList {
     let mut list = DisplayList::default();
+    begin_screen(&mut list, frame);
+    for p in &frame.panes {
+        let Some(wd) = widget(&p.widget) else {
+            continue;
+        };
+        if open_pane(&mut list, p) {
+            rest_content(&mut list, p, wd, answer(&p.widget), now, measure, cache);
+            list.cmds.push(Cmd::Unclip);
+        }
+    }
+    list.cmds.push(Cmd::Unclip);
+    list
+}
+
+/// How every frame starts: the screen's rounded clip (closed by the caller's last
+/// [`Cmd::Unclip`]), its black background and the lines between panes.
+pub(crate) fn begin_screen(list: &mut DisplayList, frame: &Frame) {
     let screen = PxRect::screen();
     list.cmds.push(Cmd::Clip {
         rect: screen,
@@ -378,72 +408,84 @@ pub fn compose_cached<'w>(
             alpha: 255,
         });
     }
-    for p in &frame.panes {
-        let Rect { x, y, w, h } = p.rect;
-        if w < 0.5 || h < 0.5 {
-            continue;
+}
+
+/// Opens a pane: its clip (rectangle and corners) and its surface (two while it cross-fades).
+/// False, with nothing pushed, for a pane too small to draw; else the caller closes the clip.
+pub(crate) fn open_pane(list: &mut DisplayList, p: &FramePane) -> bool {
+    let Rect { x, y, w, h } = p.rect;
+    if w < 0.5 || h < 0.5 {
+        return false;
+    }
+    let rect = PxRect::from_units(x, y, w, h);
+    let r = radii(corners_of(p.rect));
+    list.cmds.push(Cmd::Clip { rect, radii: r });
+    let fill = |color: Color, o: f32| Cmd::Fill {
+        rect,
+        radii: r,
+        color,
+        alpha: alpha(o),
+    };
+    match p.from.filter(|_| p.mix < 1.0) {
+        Some(from) => {
+            let under = p.from_background.unwrap_or(from.colors().background);
+            list.cmds.push(fill(under, p.opacity));
+            list.cmds
+                .push(fill(p.surface.colors().background, p.opacity * p.mix));
         }
-        let Some(wd) = widget(&p.widget) else {
-            continue;
+        None => list
+            .cmds
+            .push(fill(p.surface.colors().background, p.opacity)),
+    }
+    true
+}
+
+/// A pane's content as its layout (at rest, or snapping while it moves): the widget laid out
+/// at the pane's content size, centred; while the surface cross-fades, on both surfaces, the
+/// new one over the old at the fade's progress.
+pub(crate) fn rest_content(
+    list: &mut DisplayList,
+    p: &FramePane,
+    wd: &Widget,
+    answered: Option<Answer>,
+    now: Ms,
+    measure: &dyn Measure,
+    cache: &mut LayoutCache,
+) {
+    let Rect { x, y, w, h } = p.rect;
+    let size = p.layout_size();
+    let dx = x + (w - size.w) / 2.0;
+    let dy = y + (h - size.h) / 2.0;
+    let content = p.opacity * p.content;
+    let corners = p.content_corners();
+    let tick = wd.next_change(now);
+    let mut lay = |surface: Surface, o: f32| {
+        let key = LayoutKey {
+            widget: p.widget.clone(),
+            rev: wd.rev,
+            size: (size.w.to_bits(), size.h.to_bits()),
+            corners: [corners.tl, corners.tr, corners.br, corners.bl].map(f32::to_bits),
+            surface,
+            answer: answered,
+            tick,
         };
-        let rect = PxRect::from_units(x, y, w, h);
-        let r = radii(corners_of(p.rect));
-        list.cmds.push(Cmd::Clip { rect, radii: r });
-        let fading = p.from.filter(|_| p.mix < 1.0);
-        let fill = |color: Color, o: f32| Cmd::Fill {
-            rect,
-            radii: r,
-            color,
-            alpha: alpha(o),
+        let pane = Pane {
+            size,
+            corners,
+            surface: Some(surface),
+            step: None,
+            answer: answered,
         };
-        match fading {
-            Some(from) => {
-                let under = p.from_background.unwrap_or(from.colors().background);
-                list.cmds.push(fill(under, p.opacity));
-                list.cmds
-                    .push(fill(p.surface.colors().background, p.opacity * p.mix));
-            }
-            None => list
-                .cmds
-                .push(fill(p.surface.colors().background, p.opacity)),
-        }
-        let size = p.layout_size();
-        let dx = x + (w - size.w) / 2.0;
-        let dy = y + (h - size.h) / 2.0;
-        let content = p.opacity * p.content;
-        let corners = p.content_corners();
-        let answered = answer(&p.widget);
-        let tick = wd.next_change(now);
-        let mut lay = |surface: Surface, o: f32| {
-            let key = LayoutKey {
-                widget: p.widget.clone(),
-                rev: wd.rev,
-                size: (size.w.to_bits(), size.h.to_bits()),
-                corners: [corners.tl, corners.tr, corners.br, corners.bl].map(f32::to_bits),
-                surface,
-                answer: answered,
-                tick,
-            };
-            let pane = Pane {
-                size,
-                corners,
-                surface: Some(surface),
-                step: None,
-                answer: answered,
-            };
-            let l = cache.get(key, || layout::layout(wd, &pane, now, measure));
-            list.push_layout(l, dx, dy, o);
-        };
-        if let Some(from) = fading {
+        let l = cache.get(key, || layout::layout(wd, &pane, now, measure));
+        list.push_layout(l, dx, dy, o);
+    };
+    match p.from.filter(|_| p.mix < 1.0) {
+        Some(from) => {
             lay(from, content);
             lay(p.surface, content * p.mix);
-        } else {
-            lay(p.surface, content);
         }
-        list.cmds.push(Cmd::Unclip);
+        None => lay(p.surface, content),
     }
-    list.cmds.push(Cmd::Unclip);
-    list
 }
 
 // ---------------------------------------------------------------------------------------------

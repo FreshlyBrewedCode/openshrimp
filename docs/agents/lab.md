@@ -253,9 +253,11 @@ constant that lives only in the lab is a bug: the Rust core reads the same files
 
 ## Keeping the Rust core in step
 
-The core's tests compare its layouts and frames with the lab's, scene by scene
-(`crates/shrimp-core/tests/fixtures/`, written by `src/core-fixtures.ts`). After changing
-`layout.ts`, `frame.ts`, the tokens or a scenario, run `nix develop -c bun run core:fixtures`;
+The core's tests compare its layouts, frames and content morph with the lab's, scene by scene
+(`crates/shrimp-core/tests/fixtures/`, written by `src/core-fixtures.ts`: each transition's
+frames and, at the same moments, the items `movingContent` draws in content motion `morph`).
+After changing `layout.ts`, `frame.ts`, `render/interpolate.ts`, `sim/content.ts`, the tokens or
+a scenario, run `nix develop -c bun run core:fixtures`;
 a lab test fails while they are stale, and the core's test then shows where the two now differ
 ([core.md](core.md)). The recorder plays scenarios the way `sim/playback.ts` does (a widget the
 OS still holds after its dismissal keeps its spec, an answered Choice is drawn with its answer):

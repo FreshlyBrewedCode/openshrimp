@@ -4,21 +4,26 @@
 //! strip as the device draws them**, and writes PNGs.
 //!
 //! - `cargo run -p shrimp-render -- <scenario>|all [--out DIR] [--columns N | --bands N]
-//!   [--nearest] [--motion]`: one PNG per scene (`<scenario>-<i>.png`), plus the frame half-way
-//!   through each transition with `--motion`.
+//!   [--nearest] [--motion [--snap] [--crisp]] [--move I MS,MS,…]`: one PNG per scene
+//!   (`<scenario>-<i>.png`); with `--motion` also frames of every transition with the content
+//!   morphing (`--snap`: snapping as before the morph); `--move` frames of one transition at
+//!   given times.
 //! - `cargo run --release -p shrimp-render --bin bench`: time per frame in strips, peak stack
 //!   and heap, flash of the baked bitmaps.
-//! - `scripts/core-vs-lab.sh`: the core's PNGs next to the lab's screenshots of the same scenes.
+//! - `scripts/core-vs-lab.sh`: the core's PNGs next to the lab's screenshots of the same scenes;
+//!   `scripts/morph-vs-lab.sh`: strips of morph frames next to the lab's of the same moves.
 //! - `cargo run --release -p shrimp-render --bin shrimp-preview -- <image> --port <port>`: any
 //!   PNG or JPEG on the board's panel over USB ([`preview`]; `crates/shrimp-firmware/preview.sh`).
 
 pub mod preview;
 
 use serde_json::Value;
+use shrimp_core::display::LayoutCache;
 use shrimp_core::display::{compose_answered, DisplayList};
 use shrimp_core::font::FontMeasure;
 use shrimp_core::frame::{frame_of, interpolate, transition_ms, Frame};
 use shrimp_core::layout::Answer;
+use shrimp_core::morph::{self, Content, Morph};
 use shrimp_core::protocol::{HubMessage, Scene};
 use shrimp_core::raster::{draw, from_wire, Area, Options};
 use shrimp_core::widget::{Kind, Widget};
@@ -136,6 +141,54 @@ pub fn between(a: &Step, b: &Step, t: f32) -> DisplayList {
         &|id| b.answers.get(id).or_else(|| a.answers.get(id)).copied(),
         b.now,
         &FontMeasure,
+    )
+}
+
+impl Content for Step {
+    fn widget(&self, id: &str) -> Option<&Widget> {
+        self.widgets.get(id)
+    }
+    fn answer(&self, id: &str) -> Option<Answer> {
+        self.answers.get(id).copied()
+    }
+}
+
+/// The move from step `a` to `b` with its content morphing: both steps' widgets, laid out at
+/// `b`'s clock. The same scene twice is a widget changing in place, over the content duration.
+pub fn morph(a: &Step, b: &Step, options: morph::Options) -> Morph {
+    Morph::new(
+        a.frame.clone(),
+        b.frame.clone(),
+        move_ms(a, b),
+        a,
+        b,
+        b.now,
+        &FontMeasure,
+        options,
+        None,
+    )
+}
+
+/// How long the move from `a` to `b` takes (ms).
+pub fn move_ms(a: &Step, b: &Step) -> u32 {
+    if a.frame == b.frame {
+        shrimp_core::tokens::motion::CONTENT_MS
+    } else {
+        transition_ms(&a.frame, &b.frame)
+    }
+}
+
+/// The frame `t` (0…1, linear) of a prepared morph from `a` to `b`.
+pub fn morph_at(m: &mut Morph, a: &Step, b: &Step, t: f32) -> DisplayList {
+    let frame = m.frame_at(t);
+    m.compose(
+        &frame,
+        t,
+        b.now,
+        a,
+        b,
+        &FontMeasure,
+        &mut LayoutCache::default(),
     )
 }
 

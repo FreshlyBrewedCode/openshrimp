@@ -308,11 +308,12 @@ export class Hub {
    * Show a widget: validate, store, send its `define` to every device and add it to the scene.
    * With an `id` that is live, it replaces that widget instead (the same as `update`, with the
    * same owner rule); the widget keeps its owner. One that was dismissed but is still held a
-   * moment after its answer stays.
+   * moment after its answer stays. `since` (a new widget only): when its status began, if before
+   * now (a widget put back after a restart: a notice keeps its age).
    */
   show(
     input: unknown,
-    opts: { id?: string; owner?: Owner; compose?: boolean } = {},
+    opts: { id?: string; owner?: Owner; compose?: boolean; since?: number } = {},
   ): Result<{ id: string; warnings: string }> {
     const owner = opts.owner ?? "hub";
     const live = opts.id !== undefined ? this.widgets.get(opts.id) : undefined;
@@ -347,7 +348,13 @@ export class Hub {
     this.widgets.set(id, w);
     this.flush(w);
     const root = rootProps(spec);
-    this.input({ type: "add", widget: id, status: root.status, surface: root.surface });
+    this.input({
+      type: "add",
+      widget: id,
+      status: root.status,
+      surface: root.surface,
+      ...(opts.since !== undefined ? { since: opts.since } : {}),
+    });
     return { ok: true, id, warnings: checked.warnings };
   }
 

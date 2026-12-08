@@ -21,10 +21,11 @@ import {
  * change (the hub knows the spec; the OS needs nothing else from it). `update` also says whether
  * it is `news`: the widget itself was replaced with a different one (new content, not just new
  * values). News restarts a notice's five minutes, also when the status stays notice, and brings
- * a quiet notice back.
+ * a quiet notice back. `add` may say `since`: when the widget's status began, if before now (a
+ * widget the hub puts back after a restart), so a notice keeps its age and goes quiet on time.
  */
 export type OsInput =
-  | { type: "add"; widget: string; status: Status; surface?: WidgetSurface }
+  | { type: "add"; widget: string; status: Status; surface?: WidgetSurface; since?: number }
   | { type: "update"; widget: string; status: Status; surface?: WidgetSurface; news?: boolean }
   | { type: "status"; widget: string; status: Status }
   | { type: "dismiss"; widget: string }
@@ -55,7 +56,7 @@ export function reduce(state: OsState, input: OsInput, now: number): OsState {
         delete held.leaving;
         delete held.answered;
       }
-      upsert(s, input.widget, input.status, input.surface, false);
+      upsert(s, input.widget, input.status, input.surface, false, input.since);
       break;
     }
     case "update":
@@ -146,6 +147,7 @@ function upsert(
   status: Status,
   surface: WidgetSurface | undefined,
   news: boolean,
+  since?: number,
 ) {
   const existing = find(s, id);
   if (existing) {
@@ -155,7 +157,9 @@ function upsert(
     return;
   }
   const target = focusTarget(s);
-  const w: WidgetEntry = { id, status, seq: s.seq++, since: s.now, parked: false, quiet: false };
+  const began = since === undefined ? s.now : Math.min(since, s.now);
+  const quiet = status === "notice" && s.now >= began + NOTICE_CALM_MS;
+  const w: WidgetEntry = { id, status, seq: s.seq++, since: began, parked: false, quiet };
   if (surface) w.surface = surface;
   s.widgets.push(w);
   place(s, w);

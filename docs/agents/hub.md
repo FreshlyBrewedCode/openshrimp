@@ -91,14 +91,33 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
 - **Reported agents come back** (#84): every agent the agents API knows is a document in
   `agents/`, written when it changes (a report that changes nothing rewrites it at most once a
   minute, for its "last heard" time). At start the hub puts them back as they were, before a
-  device connects: state, headline, `since`, the ask and its answer (an answered ask stays
-  answered: `GET` still returns the answer), in the order they had. The agents rules run as if
+  device connects: state, headline, `since`, the ask and its answer, **in the stack order they
+  had** (each document keeps its place: a counter taken when the widget was added to the screen,
+  not the last report). An answered ask comes back answered: no buttons, the answer as its
+  detail ("Answered: Run"), and `GET` returns the first answer (a second tap is ignored). A
+  finished agent's news keeps its age: it goes quiet five minutes after it finished, not five
+  minutes after the start. A document is rewritten at start only when restoring changed it (an
+  agent that left meanwhile). The agents rules run as if
   the hub had never stopped, the downtime included: an agent last heard **six hours** ago or more
   is dropped (its harness is gone: the same silence rule as while running, see
   [the agents API](#the-agents-api-for-harness-integrations)); a finished one whose ten minutes
   ran out while the hub was down has left and stays away for another `done`; the others keep
   their remaining time. A dismissed agent stays off the screen until it reports again; a
   `DELETE` removes its document.
+- **One bad agent document never stops the hub.** Each is read on its own: one that is readable
+  but wrong (not the schema, a time no `Date` can show or more than a day ahead, a widget the
+  screen can't show) is set aside as `<file>.corrupt-<time>`; one that can't be read (permissions,
+  an I/O error) is left where it is, logged in one line and skipped; a directory with a
+  document's name is ignored. The rest come back. The API refuses what would make such a
+  document (`startedAt` before 1970 or more than a day ahead: `400`), so a report is checked
+  before anything is written.
+- **A failed agent write** (a full disk) is logged; the agent lives on in memory, and its older
+  document is removed, so a restart forgets it rather than bring back an older state. Over the
+  8 KiB cap cannot happen: the API cuts every text to its length and turns control characters
+  into spaces (and lone surrogates into U+FFFD), so the largest report fits.
+- **Upgrade, downgrade, upgrade:** a hub before #84 ignores `agents/`. An agent removed (`DELETE`
+  or the six hours) while such an older hub ran comes back from its old document on the next
+  upgrade, until six hours after its last report.
 - **Other live widgets are not persisted.** Widgets shown over MCP (`show`, `ask`) stay in
   memory: a restart starts without them. Keeping one-off widgets would bring back stale cards
   whose author is gone. An MCP `ask` is answered through its held-open request, which a restart
@@ -395,9 +414,13 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   - `question` (needs you): Claude's question; it is the headline while the state stays.
     `choices` (two strings, with a question): the widget is an **ask** with two buttons; the
     answer can be read with `GET` (an integration that can act on it polls; the Claude Code
-    plugin sends no choices, as its hooks cannot answer the session).
-  - `startedAt`: ISO 8601 or epoch ms, when the current state began. Default: when the hub saw
-    the state change (so the byline's time reads "how long it has been working / waiting / done").
+    plugin sends no choices, as its hooks cannot answer the session). Once answered, the next
+    report (or a restart) shows the ask without buttons and the answer as its detail; the first
+    answer stays.
+  - Texts: control characters become spaces; then each is trimmed and cut as said.
+  - `startedAt`: ISO 8601 or epoch ms, when the current state began, from 1970 to a day after the
+    hub's clock (else `400`). Default: when the hub saw the state change (so the byline's time
+    reads "how long it has been working / waiting / done").
   - Leaving out `detail` or `question` while the state stays the same keeps them (a second
     signal for the same thing changes nothing); a new state starts without them.
   - Answers `200 {"widget":"agent-<id>"}`, or `400 {"error":…}`. Idempotent: the same report

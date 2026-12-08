@@ -66,7 +66,7 @@ enum Mode {
 /// Starts a thread that reads lines from the USB serial port and sends the known commands.
 pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
     let mut cfg = sys::usb_serial_jtag_driver_config_t {
-        tx_buffer_size: 256,
+        tx_buffer_size: 8192, // spike #88: room for audio lines (was 256)
         rx_buffer_size: RX_BUFFER as u32,
     };
     sys::esp!(unsafe { sys::usb_serial_jtag_driver_install(&mut cfg) })?;
@@ -121,6 +121,10 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
                             }
                             let cmd = String::from_utf8_lossy(&line).trim().to_string();
                             line.clear();
+                            // Spike #88 (never merges).
+                            if crate::spike::handle(&cmd) {
+                                continue;
+                            }
                             let Some(ev) = parse(&cmd) else {
                                 if !cmd.is_empty() {
                                     log::warn!("console: unknown command ({} bytes)", cmd.len());

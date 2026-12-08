@@ -30,6 +30,10 @@ log = "0.4"
 anyhow = "1"
 shrimp-core = { path = "../shrimp-core", features = ["raster"] }
 
+# Spike #88 (never merges): `lean` keeps only the audio path (I2S, ES7210, ADPCM) for its flash size.
+[features]
+lean = []
+
 [build-dependencies]
 embuild = "0.33"
 

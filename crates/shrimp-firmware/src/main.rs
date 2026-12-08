@@ -57,6 +57,8 @@ mod pmic;
 mod screen;
 mod screens;
 mod store;
+// Spike #88 (never merges): the microphones measured on the board.
+mod spike;
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -597,6 +599,7 @@ fn main() -> anyhow::Result<()> {
     let mut os_frames = 0u32;
 
     let (tx, rx) = mpsc::channel::<Event>();
+    spike::set_sender(tx.clone());
     if let Err(e) = console::start(tx.clone()) {
         log::warn!("console: no serial commands ({e})");
     }
@@ -1204,7 +1207,8 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 Event::Text(g, t, text) => {
-                    if !n.current(g) {
+                    // u32::MAX: a scene injected by the spike (#88), not from a socket.
+                    if g != u32::MAX && !n.current(g) {
                         continue;
                     }
                     msgs += 1;

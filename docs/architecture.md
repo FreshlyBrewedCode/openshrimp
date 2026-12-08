@@ -49,15 +49,25 @@
 A widget is **content**, not layout ([ADR 0002](adr/0002-widget-format.md)):
 
 - **Envelope:** a json-render spec using our **device catalog**: a `Widget` root with a
-  **flat, ordered** list of elements from the 18-element catalog
-  ([design/README.md](design/README.md#element-catalog)), plus `schemaVersion`. Root props:
-  `status` (`calm | working | notice | needs-you`) and an optional `surface`.
+  **flat, ordered** list of elements from the 17-element catalog
+  ([design/README.md](design/README.md#element-catalog)), plus `schemaVersion` (2 since design
+  round 5, [ADR 0002](adr/0002-widget-format.md) amendment 2). Root props: `status`
+  (`calm | working | notice | needs-you`), an optional `surface`, and what the OS draws in the
+  **byline**: `kind` (the icon: `agent`, `timer`, `reminder`, `mail`, `battery`, `device`, `app`),
+  `mark` (the state badge: `check`, `cross`, `warning`, `info`, validated against the status;
+  the OS adds `question` to an ask) and `since` (the time).
+- **A byline over a hero:** every pane starts with the kind icon and its badge, the name (the
+  `Label`) and the time, all drawn by the OS; then the **hero**, a `Headline` (a phrase in plain
+  words) or a `Value` (a number, a time), never both, never a state word. The drop order is the
+  same everywhere: the detail, the seconds of the time, the time, the headline steps down, the
+  headline is cut, the name is cut. An ask keeps its buttons down to a third.
 - **Keep-order is the order of the root's children**, most important first: as the pane shrinks,
   the OS fills the space it has from the front of that list and drops the rest. It is not a
-  visual order: the OS places elements by type (label above or left of the value, detail below,
-  …). One list means the two can't drift apart, and the widget can't smuggle layout in
+  visual order: the OS places elements by type (the byline first, the hero under it, the detail
+  below, …). One list means the two can't drift apart, and the widget can't smuggle layout in
   (principle 2). Where each element drops out is the profile's **drop table** in
-  `packages/schema/tokens.json`.
+  `packages/schema/tokens.json`; every other rule that is a number (sizes, gaps, the ask forms,
+  the badge) is a token there too, so the lab and the Rust core read the same rules.
 - **Strict rules on top of json-render:** no nesting beyond the root, only device-catalog
   elements, size limits per element (e.g. up to 7 steps, 12 trend bars). Loosening a rule later
   is a schema change, not a format migration.
@@ -66,7 +76,9 @@ A widget is **content**, not layout ([ADR 0002](adr/0002-widget-format.md)):
   480×480 panel) defines pane sizes, stacking rules and drop thresholds. A new screen shape is a
   new profile, and existing widgets keep working.
 - **Fallbacks:** each element declares a simpler fallback (e.g. steps → bar) for profiles or
-  devices that lack it. The device announces its profile and catalog version in `hello`.
+  devices that lack it. The device announces its profile and catalog version in `hello`; the
+  hub refuses a device on another catalog version (a version-1 device is told to update), and a
+  `define` carries the root's `kind`, `mark` and `since` next to `status` and `surface`.
 - **Source of truth:** `packages/schema` (Apache-2.0) holds the catalog, `validateWidget()`
   (errors written for the model to fix), the time-value evaluator, `tokens.json`, the scenario
   files and JSON Schemas generated from the Zod schemas.
@@ -145,7 +157,9 @@ animates by matching panes by widget id. No panes is the empty screen.
   split (R2Motion: full → peek → half); a more urgent newcomer takes over a peek.
 - **Stack:** up to four equal panes (half, third, quarter) in one direction, new widgets at the
   end. **Accordion:** one open pane plus strips, always vertical; more than four widgets always
-  form one (six at most: one open plus five strips). Its open pane gets what the strips leave.
+  form one (six at most: one open plus five strips). Its open pane gets what the strips leave;
+  an open ask is never left below a third (`stack.askMin`): the strips give way down to 30
+  (`stack.minStrip`), so in an accordion of six the ask gets 80.
 - **Seventh widget** (and beyond): it waits off screen and the scene counts it in `overflow`. A
   newcomer that needs attention takes the place of the lowest-ranked widget on screen (the oldest
   among equals; never the focused or open one). A freed place goes to the waiting widget with the

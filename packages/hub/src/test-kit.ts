@@ -30,6 +30,10 @@ export class ManualClock implements Clock {
       this.timers = this.timers.filter((x) => x !== timer);
     };
   };
+  /** When the next timer fires, if any. */
+  nextTimer(): number | undefined {
+    return this.timers.length ? Math.min(...this.timers.map((x) => x.at)) : undefined;
+  }
   advance(ms: number) {
     const end = this.t + ms;
     for (;;) {

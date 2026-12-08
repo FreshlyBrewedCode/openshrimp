@@ -2,7 +2,13 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { checkManifest, type AppManifest, type ParamSpec } from "@openshrimp/schema";
 import { z } from "zod";
 import { buildWidget, type Effect } from "./apps/run.ts";
-import { grantWords, type AppInfo, type AppRuntime, type KeepResult } from "./apps/runtime.ts";
+import {
+  actionToolName,
+  grantWords,
+  type AppInfo,
+  type AppRuntime,
+  type KeepResult,
+} from "./apps/runtime.ts";
 import { formatRunError } from "./apps/sandbox.ts";
 import type { TestRun } from "./apps/validate.ts";
 import { systemClock, type Clock, type Hub } from "./hub.ts";
@@ -135,6 +141,8 @@ const text = (t: string, isError = false): CallToolResult => ({
   ...(isError ? { isError: true } : {}),
 });
 
+export { actionToolName };
+
 /** An action tool: a running app's action as a tool of its own. */
 interface ActionTool {
   name: string;
@@ -142,12 +150,6 @@ interface ActionTool {
   action: string;
   description: string;
   inputSchema: Json;
-}
-
-/** A valid MCP tool name for an app's action, or null. */
-export function actionToolName(app: string, action: string): string | null {
-  const name = `${app.replaceAll("-", "_")}_${action}`;
-  return /^[A-Za-z0-9_-]{1,64}$/.test(name) ? name : null;
 }
 
 /** "text: string ≤40, at: string, repeat?: daily|weekdays", for app_list. */
@@ -221,25 +223,41 @@ export class AppTools {
 
   /** Running apps' actions as tools: built-in apps first, then by id; at most the budget. */
   actionTools(reserved: readonly string[]): ActionTool[] {
+    return [...this.actionNames(reserved).values()]
+      .filter((t) => t.running)
+      .slice(0, ACTION_TOOL_BUDGET);
+  }
+
+  /**
+   * Every kept app's actions by tool name, in one order for the tool list and for calls, so a
+   * name means the same action in both: running apps first, built-in apps first, then by id;
+   * the first to take a name keeps it (`keep` refuses a clash; this settles older data).
+   */
+  private actionNames(reserved: readonly string[]): Map<string, ActionTool & { running: boolean }> {
     // app_guide: the old name of `guide {topic: "app"}`, still answered (mcp.ts).
     const taken = new Set<string>([...reserved, ...APP_TOOLS, "app_guide"]);
     const apps = this.apps
       .list()
-      .filter((a) => !a.paused && a.pending.length === 0)
-      .sort((a, b) => Number(b.builtIn) - Number(a.builtIn) || a.id.localeCompare(b.id));
-    const out: ActionTool[] = [];
+      .filter((a) => a.state !== "broken")
+      .map((a) => ({ ...a, running: a.state === "running" }))
+      .sort(
+        (a, b) =>
+          Number(b.running) - Number(a.running) ||
+          Number(b.builtIn) - Number(a.builtIn) ||
+          a.id.localeCompare(b.id),
+      );
+    const out = new Map<string, ActionTool & { running: boolean }>();
     for (const app of apps)
       for (const action of app.actions) {
-        if (out.length >= ACTION_TOOL_BUDGET) return out;
         const name = actionToolName(app.id, action.name);
-        if (!name || taken.has(name)) continue;
-        taken.add(name);
-        out.push({
+        if (!name || taken.has(name) || out.has(name)) continue;
+        out.set(name, {
           name,
           app: app.id,
           action: action.name,
           description: `${app.title}: ${action.description}`,
           inputSchema: action.inputSchema,
+          running: app.running,
         });
       }
     return out;
@@ -265,12 +283,8 @@ export class AppTools {
     }
     // Any kept app's action by its tool name, also one past the budget or of a paused app (a
     // client keeps the tool list it read at the start): the runtime then says what is wrong.
-    if ((who.reserved as readonly string[]).includes(name)) return undefined;
-    for (const app of this.apps.list())
-      for (const action of app.actions)
-        if (actionToolName(app.id, action.name) === name)
-          return this.callAction(app.id, action.name, args);
-    return undefined;
+    const tool = this.actionNames(who.reserved).get(name);
+    return tool ? this.callAction(tool.app, tool.action, args) : undefined;
   }
 
   private async run(
@@ -335,6 +349,11 @@ export class AppTools {
           title: app.title,
           description: app.description,
           ...(app.builtIn ? { builtIn: true } : {}),
+          ...(app.state === "broken"
+            ? {
+                broken: `${app.errors?.slice(0, 5).join("; ")}. It does not run; ${app.builtIn ? "a bug in the hub" : `repair it with app_edit (its store and schedules are kept)`}`,
+              }
+            : {}),
           ...(app.paused ? { paused: true } : {}),
           ...(app.pending.length
             ? { waiting: `for the user to approve ${app.pending.join(", ")}` }
@@ -348,7 +367,17 @@ export class AppTools {
           showing: app.showing,
           schedules: app.schedules,
           ...(lastError
-            ? { lastError: `${lastError.fn}: ${formatRunError(lastError.error!)}` }
+            ? {
+                lastError: lastError.note ?? `${lastError.fn}: ${formatRunError(lastError.error!)}`,
+              }
+            : {}),
+          ...(app.missed.length
+            ? {
+                missed: app.missed.map(
+                  (m) =>
+                    `${m.fn} (schedule ${m.id}, due ${new Date(m.due).toISOString()}) failed ${m.tries} times: ${m.error}${m.parked ? "; parked: it fires again when the app is changed" : ""}`,
+                ),
+              }
             : {}),
         };
       }),
@@ -375,7 +404,7 @@ export class AppTools {
       );
     }
     const m = v.manifest;
-    if (this.apps.get(m.id)?.builtIn)
+    if (this.apps.isBuiltin(m.id))
       return text(
         `"${m.id}" is built into the hub and cannot be changed; use its actions, or give your app another id.`,
         true,

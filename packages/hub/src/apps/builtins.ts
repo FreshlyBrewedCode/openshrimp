@@ -23,8 +23,8 @@ export interface BuiltinApp {
 export const BUILTIN_APPS: readonly BuiltinApp[] = [
   {
     id: "reminders",
-    release: 1,
-    sha256: "9a6f5b213a5941957ed5e9a286102aa440c97de860579c4e55e1b8c8430a121f",
+    release: 2,
+    sha256: "378de06403e7ade31ce56e3a58af857b05a544f7080e7c1a9eb763a81e9c9c6f",
     manifest: reminders,
   },
 ];
@@ -46,6 +46,21 @@ export async function installBuiltins(
       log(
         `app ${b.id}: built-in release ${b.release} ${have === undefined ? "installed" : `installed over release ${have}`}`,
       );
-    else log(`app ${b.id}: the built-in app was not installed (a bug in the hub): ${r.error}`);
+    else {
+      // One line to say what happened and what stays, then each error whole on its own line: a
+      // log viewer cuts a long line at the terminal's width (`systemctl status`), and the
+      // errors are what a fix needs.
+      const errors = r.validation.errors.length ? r.validation.errors : r.error.split("\n");
+      const stays =
+        have !== undefined
+          ? `release ${have} stays, with the user's store`
+          : apps.has(b.id)
+            ? "the kept version stays as it is, with the user's store"
+            : "it is not installed";
+      log(
+        `ERROR: the built-in app ${b.id} release ${b.release} was not installed, a bug in the hub; ${stays}. ${errors.length === 1 ? "1 error" : `${errors.length} errors`}:`,
+      );
+      for (const e of errors) log(`ERROR:   ${e}`);
+    }
   }
 }

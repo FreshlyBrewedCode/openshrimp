@@ -149,6 +149,28 @@ describe("list", () => {
     expect(listed.widgets).toHaveLength(8);
   });
 
+  test("ask: a wrong primary says it takes 0 or 1, and the schema says the same", async () => {
+    const { hub } = setup();
+    const options = [
+      { label: "No", value: "n" },
+      { label: "Yes", value: "y" },
+    ];
+    for (const primary of ["y", "Yes", 2, -1, 1.5]) {
+      const r = await call(hub, "ask", { question: "Push?", options, primary }, alice);
+      expect(r.isError).toBe(true);
+      const msg = textOf(r);
+      expect(msg).toContain("Error at primary:");
+      expect(msg).toContain("primary is 0 or 1");
+      expect(msg).toContain("index of the option to emphasise");
+    }
+    const ask = toolList(true).find((t) => t.name === "ask")!;
+    const described = (ask.inputSchema as { properties: { primary: { description: string } } })
+      .properties.primary.description;
+    expect(described).toContain("0 or 1");
+    expect(described).toContain("index");
+    hub.close();
+  });
+
   test("a peek is shown; widgets behind a focus wait", async () => {
     const { hub } = setup();
     const a = idOf(await call(hub, "show", { widget: notice("a") }, alice));

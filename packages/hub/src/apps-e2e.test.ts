@@ -6,8 +6,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { ANSWERED_MS } from "@openshrimp/os";
-import { serve, type Serving } from "./server.ts";
-import { FakeDevice, hello, ManualClock } from "./test-kit.ts";
+import { memoryDirectory } from "./device-auth.ts";
+import { serve, type ServeOptions, type Serving } from "./server.ts";
+import { deviceKey, FakeDevice, hello, ManualClock, ReferenceDevice } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 
 // The epic's checkpoint, end to end, no model and no real waiting: a real hub (Bun.serve on a
@@ -35,7 +36,7 @@ function setup() {
 type Env = ReturnType<typeof setup>;
 
 /** One hub run on the env's dirs and clock, with a device and an MCP client. */
-async function hub(env: Env) {
+async function hub(env: Env, extra: Partial<ServeOptions> = {}) {
   const lines: string[] = [];
   const serving: Serving = serve({
     port: 0,
@@ -45,6 +46,7 @@ async function hub(env: Env) {
     timeZone: "Europe/Berlin",
     log: (l) => lines.push(l),
     version: "test",
+    ...extra,
   });
   let stopped = false;
   const stop = async () => {
@@ -227,6 +229,107 @@ describe("Reminders through MCP, end to end", () => {
     });
     expect((await h.screen()).widgets).toEqual([]);
     expect(h.serving.data!.schedules.list("app:reminders")).toEqual([]);
+  });
+});
+
+describe("apps and a signed device, together", () => {
+  test("a paired board on the LAN listener: the due reminder arrives, Done changes the store; an ask names the board", async () => {
+    const env = setup();
+    const desk = deviceKey();
+    const h = await hub(env, {
+      devices: memoryDirectory([{ name: "desk", key: desk.key }]),
+      lan: { hostname: "127.0.0.1", port: 0 },
+    });
+    expect(h.serving.lanUrl).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/device$/);
+    const { device, verdict } = await ReferenceDevice.connect(h.serving.lanUrl!, desk);
+    cleanups.push(() => device.close());
+    expect(verdict).toMatchObject({ t: "welcome" });
+
+    await h.call("reminders_add", { text: "Take out the trash", at: "+1m" });
+    await h.advance(MIN);
+    const define = await device.until((m) => m.t === "define" && m.id === "reminders.due.r1");
+    expect(define).toMatchObject({ t: "define", status: "needs-you" });
+    expect(
+      await device.until((m) => m.t === "scene" && JSON.stringify(m).includes("reminders.due.r1")),
+    ).toBeTruthy();
+
+    // Done, signed in as desk: the app's `on` handler runs (the store changes), the card
+    // stays for the one-second "got it" beat, then goes.
+    device.ws.send(
+      JSON.stringify({
+        t: "event",
+        n: 1,
+        kind: "choose",
+        widget: "reminders.due.r1",
+        element: "choice",
+        value: "done",
+      }),
+    );
+    await device.until((m) => m.t === "ack");
+    await h.settle();
+    expect(h.serving.hub.ids()).toContain("reminders.due.r1");
+    await h.advance(ANSWERED_MS);
+    expect(h.serving.hub.ids()).toEqual(["reminders.done.r1"]);
+    const list = JSON.parse((await h.call("reminders_list")).text);
+    expect(list.reminders).toEqual([]);
+    expect(
+      h.lines.some((l) => l.includes(`"done" chosen on device desk (${desk.fingerprint})`)),
+    ).toBe(true);
+
+    // An assistant's ask answered on the board: the outcome keeps which device answered.
+    const asked = h.serving.hub.waitForChoice(
+      (
+        h.serving.hub.show({
+          schemaVersion: 1,
+          root: "w",
+          elements: {
+            w: { type: "Widget", props: { status: "needs-you" }, children: ["q", "choice"] },
+            q: { type: "Value", props: { text: "Push?" } },
+            choice: {
+              type: "Choice",
+              props: {
+                options: [
+                  { label: "No", value: "no" },
+                  { label: "Yes", value: "yes" },
+                ],
+              },
+            },
+          },
+        }) as { id: string }
+      ).id,
+      60_000,
+    );
+    const q = await device.until(
+      (m) => m.t === "define" && m.status === "needs-you" && m.id !== "reminders.due.r1",
+    );
+    device.ws.send(
+      JSON.stringify({
+        t: "event",
+        n: 2,
+        kind: "choose",
+        widget: (q as { id: string }).id,
+        element: "choice",
+        value: "yes",
+      }),
+    );
+    expect(await asked).toMatchObject({
+      kind: "chosen",
+      value: "yes",
+      by: { name: "desk", via: "lan" },
+    });
+  });
+
+  test("the LAN listener serves /device only", async () => {
+    const env = setup();
+    const h = await hub(env, {
+      devices: memoryDirectory([]),
+      lan: { hostname: "127.0.0.1", port: 0 },
+    });
+    const base = h.serving.lanUrl!.replace(/^ws/, "http").replace(/\/device$/, "");
+    for (const p of ["/health", "/mcp", "/api/agents/x", "/"]) {
+      const r = await fetch(base + p, { headers: { Authorization: `Bearer ${env.token}` } });
+      expect(r.status).toBe(404);
+    }
   });
 });
 

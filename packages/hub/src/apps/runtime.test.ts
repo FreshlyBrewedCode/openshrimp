@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ANSWERED_MS } from "@openshrimp/os";
 import { openData, type Data } from "../data.ts";
 import { Hub } from "../hub.ts";
 import { FakeDevice, hello, ManualClock } from "../test-kit.ts";
+import { createQuickJsRunner } from "./quickjs.ts";
 import { AppRuntime } from "./runtime.ts";
+import type { Runner } from "./sandbox.ts";
 import { lampApp, remindersApp } from "./test-apps.ts";
 
 // 2026-12-07 18:00 in Berlin (CET, UTC+1).
@@ -22,13 +24,14 @@ afterEach(() => {
 function world(
   dir = mkdtempSync(join(tmpdir(), "openshrimp-apps-")),
   clock = new ManualClock(START),
+  opts: { runner?: Runner } = {},
 ) {
   if (!dirs.includes(dir)) dirs.push(dir);
   const logs: string[] = [];
   const log = (l: string) => logs.push(l);
   const hub = new Hub({ clock, log });
   const data: Data = openData(dir, { clock, log, timeZone: "Europe/Berlin" });
-  const apps = new AppRuntime({ hub, data, clock, log });
+  const apps = new AppRuntime({ hub, data, clock, log, runner: opts.runner });
   apps.start();
   data.schedules.start();
   const device = new FakeDevice(hub);
@@ -50,11 +53,11 @@ function world(
     device,
     logs,
     settle,
-    /** Move the clock from one due schedule entry to the next, letting each run. */
+    /** Move the clock from one timer to the next, letting each run. */
     async advance(ms: number) {
       const end = clock.now() + ms;
       while (clock.now() < end) {
-        const next = data.schedules.list().find((e) => e.next > clock.now())?.next ?? Infinity;
+        const next = clock.nextTimer() ?? Infinity;
         clock.advance(Math.max(0, Math.min(next, end) - clock.now()));
         await settle();
       }
@@ -417,39 +420,59 @@ describe("runs", () => {
     await w.stop();
   });
 
-  test("a run whose schedules cannot be saved fails and stores nothing; so does a keep", async () => {
+  test("one app that fills its schedules does not stop another's; its own full schedules fail its run and keep, whole", async () => {
     const w = world();
     expect((await w.apps.keep(remindersApp())).ok).toBe(true);
-    // Another owner fills the one schedule store (1 MiB), as an app with big params could.
+    // Another app fills its own schedules, as an app with big params could.
     const pad = "x".repeat(4000);
-    const big = (i: number) => ({
-      add: { owner: "app:other", id: `p${i}`, target: "f", params: { pad }, at: "+300d" },
-    });
-    w.data.schedules.batch(Array.from({ length: 200 }, (_, i) => big(i)));
-    for (let i = 200; ; i++)
-      try {
-        w.data.schedules.add(big(i).add);
-      } catch {
-        break;
-      }
-    for (let i = 0; ; i++)
-      try {
-        w.data.schedules.add({ owner: "app:other", id: `s${i}`, target: "f", at: "+300d" });
-      } catch {
-        break;
-      }
-    const r = await w.apps.call("reminders", "add", { text: "Pay rent", at: "19:00" });
-    // It used to answer "fires today at 19:00" with no schedule behind it: a reminder that never fires.
+    // Big entries first, then small ones into what is left.
+    const fill = (who: string) => {
+      for (const [p, params] of [
+        ["p", { pad }],
+        ["s", {}],
+      ] as const)
+        for (let i = 0; ; i++)
+          try {
+            w.data.schedules.add({
+              owner: who,
+              id: `${p}${i}`,
+              target: "fire",
+              params,
+              at: "+300d",
+            });
+          } catch (e) {
+            expect((e as Error).message).toMatch(/are full|the most allowed/);
+            break;
+          }
+    };
+    fill("app:other");
+    // Reminders does not notice (before #55 all apps shared one 1 MiB file: its adds failed).
+    const ok = await w.apps.call("reminders", "add", { text: "Pay rent", at: "19:00" });
+    expect(ok.ok).toBe(true);
+    expect(w.data.schedules.get("app:reminders", "r1")).toBeDefined();
+
+    // Its own schedules full: the run fails with a clear error and nothing is stored.
+    fill("app:reminders");
+    const before = w.data.schedules.list("app:reminders").length;
+    const r = await w.apps.call("reminders", "add", { text: "Water plants", at: "20:00" });
     expect(r.ok).toBe(false);
-    expect(!r.ok && r.error).toContain("the schedule store is full");
-    expect(w.apps.get("reminders")?.store.items).toEqual([]);
-    expect(w.data.schedules.list("app:reminders")).toEqual([]);
-    // A new app with a trigger is not half kept.
-    const k = await w.apps.keep(lampApp());
+    expect(!r.ok && r.error).toMatch(
+      /add failed: could not save: the schedules of app:reminders are full \(\d+ bytes, at most 262144\); cancel some first/,
+    );
+    expect(w.apps.get("reminders")?.store.items).toMatchObject([{ id: "r1" }]);
+    expect(w.data.schedules.list("app:reminders")).toHaveLength(before);
+    // A new version with a trigger is not half kept.
+    const app = remindersApp();
+    const k = await w.apps.keep({
+      ...app,
+      triggers: [{ run: "fire", at: "08:00", repeat: "daily" }],
+    });
     expect(k.ok).toBe(false);
-    expect(!k.ok && k.error).toContain("the schedule store is full");
-    expect(w.apps.has("lamp")).toBe(false);
-    expect(w.data.apps.versions("lamp")).toEqual([]);
+    expect(!k.ok && k.error).toContain("are full");
+    expect(w.apps.get("reminders")?.version).toBe(1);
+    expect(w.data.apps.versions("reminders")).toEqual([1]);
+    // Others keep and add as before.
+    expect((await w.apps.keep(lampApp())).ok).toBe(true);
     await w.stop();
   });
 
@@ -537,19 +560,53 @@ describe("lifecycle", () => {
     await w.stop();
   });
 
-  test("an app whose manifest no longer checks at start keeps its store when it is kept again", async () => {
+  test("an app whose manifest no longer checks at start stays listed as broken; its store and schedules wait; app_edit repairs it", async () => {
     let w = world();
     expect((await w.apps.keep(remindersApp())).ok).toBe(true);
     expect((await w.apps.call("reminders", "add", { text: "Trash", at: "19:00" })).ok).toBe(true);
     await w.stop();
-    // Corrupt, or written under rules a hub upgrade has since tightened: not started.
-    writeFileSync(join(w.dir, "apps", "reminders", "1.json"), JSON.stringify({ id: "reminders" }));
+    // Written under rules a hub upgrade has since tightened (here: a template that no longer checks).
+    const v1 = JSON.parse(readFileSync(join(w.dir, "apps", "reminders", "1.json"), "utf8"));
+    const broken = structuredClone(v1);
+    broken.widgets.due.elements.widget.props.status = "shouting";
+    writeFileSync(join(w.dir, "apps", "reminders", "1.json"), JSON.stringify(broken));
     w = world(w.dir, w.clock);
-    expect(w.apps.has("reminders")).toBe(false);
-    expect(w.logs).toContain("app reminders: version 1 does not check any more; not started");
-    // Kept again (the built-in installer does this on every start): the user's items stay.
-    expect((await w.apps.keep(remindersApp())).ok).toBe(true);
+    expect(w.apps.has("reminders")).toBe(true);
+    expect(
+      w.logs.some((l) =>
+        l.startsWith(
+          "app reminders: version 1 does not check any more, so it does not run until it is repaired (app_edit)",
+        ),
+      ),
+    ).toBe(true);
+    const [info] = w.apps.list();
+    expect(info).toMatchObject({
+      id: "reminders",
+      title: "Reminders",
+      state: "broken",
+      schedules: 1,
+      actions: [],
+    });
+    expect(info!.errors!.join("\n")).toContain("/widgets/due");
+    // Nothing runs: actions are refused with what to do, and its schedule waits (not fired, not dropped).
+    const call = await w.apps.call("reminders", "list", {});
+    expect(!call.ok && call.error).toMatch(/is broken and does not run.*Repair it with app_edit/);
+    await w.advance(2 * 3_600_000);
+    expect(w.hub.has("reminders.due.r1")).toBe(false);
+    expect(w.data.schedules.get("app:reminders", "r1")).toBeDefined();
+    expect(
+      JSON.parse(readFileSync(join(w.dir, "stores", "reminders.json"), "utf8")).items,
+    ).toHaveLength(1);
+    // Repaired through the model: a merge patch on the stored version.
+    const fixed = await w.apps.edit("reminders", {
+      widgets: { due: { elements: { widget: { props: { status: "needs-you" } } } } },
+    });
+    expect(fixed.ok).toBe(true);
+    expect(w.apps.list()[0]).toMatchObject({ state: "running", version: 2 });
     expect(w.apps.get("reminders")?.store.items).toMatchObject([{ id: "r1", text: "Trash" }]);
+    // What came due while it was broken fires now, late.
+    await w.settle();
+    expect(w.hub.has("reminders.due.r1")).toBe(true);
     await w.stop();
   });
 
@@ -676,6 +733,332 @@ describe("triggers, loads, toggles and dismissals", () => {
         { id: "trigger.0", due: Date.UTC(2026, 11, 8, 7, 0), late: false },
       ],
     });
+    await w.stop();
+  });
+});
+
+/** A runner that runs as QuickJS does, unless `when` says to hang (a kill) or throw (a hub bug). */
+function rigged(when: (input: { ctx: { via?: string } }) => "hang" | "throw" | undefined): Runner {
+  const real = createQuickJsRunner();
+  return {
+    name: "rigged",
+    check: (code) => real.check(code),
+    run: (code, input) => {
+      const what = when(input as never);
+      if (what === "hang") return new Promise(() => {});
+      if (what === "throw") return Promise.reject(new Error("the sandbox fell over"));
+      return real.run(code, input);
+    },
+  };
+}
+
+/** An app with a one-off that can be made to fail, and a log of the schedule ctx it saw. */
+const flakyApp = () => ({
+  manifestVersion: 1,
+  id: "flaky",
+  title: "Flaky",
+  description: "Fires a one-off that fails while /fail is set.",
+  state: { fail: false, seen: [] },
+  actions: {
+    arm: {
+      description: "Fire boom in a minute.",
+      code: 'await tools.schedule.once("+1m", "boom", { n: 1 }, { id: "b1" });',
+    },
+    setfail: {
+      description: "Make boom fail, or not.",
+      params: { fail: { type: "boolean" } },
+      sample: { fail: false },
+      code: 'await tools.store.set("/fail", params.fail);',
+    },
+  },
+  functions: {
+    boom: {
+      sample: { n: 1 },
+      code: [
+        'if (await tools.store.get("/fail")) throw new Error("not today");',
+        "const s = ctx.schedule ?? {};",
+        'await tools.store.set("/seen", [{ late: !!s.late, retry: !!s.retry }]);',
+      ].join("\n"),
+    },
+  },
+});
+
+describe("hardening (#55)", () => {
+  test("a kill between 'marked firing' and 'settled': the reminder fires when the hub is back, late and as a retry", async () => {
+    let hang = false;
+    const dir = mkdtempSync(join(tmpdir(), "openshrimp-apps-"));
+    const clock = new ManualClock(START);
+    const w1 = world(dir, clock, {
+      runner: rigged((i) => (hang && i.ctx.via === "schedule" ? "hang" : undefined)),
+    });
+    expect((await w1.apps.keep(remindersApp())).ok).toBe(true);
+    expect((await w1.apps.keep(flakyApp())).ok).toBe(true);
+    await w1.apps.call("reminders", "add", { text: "Trash", at: "+1m" });
+    await w1.apps.call("flaky", "arm", {});
+    await w1.settle();
+    hang = true;
+    clock.advance(MIN);
+    for (let i = 0; i < 5; i++) await Bun.sleep(0);
+    // Both runs started and never finished; on disk they are marked as firing.
+    const file = (owner: string) =>
+      JSON.parse(readFileSync(join(dir, "schedules", `app.${owner}.json`), "utf8")) as {
+        entries: { id: string; attempt?: { firing?: boolean; tries: number } }[];
+      };
+    expect(file("reminders").entries.find((e) => e.id === "r1")!.attempt).toMatchObject({
+      firing: true,
+      tries: 1,
+    });
+    expect(w1.hub.has("reminders.due.r1")).toBe(false);
+    // The hub dies here: no stop, nothing settles. Ten minutes later it starts on the same dir.
+    clock.advance(10 * MIN);
+    const w2 = world(dir, clock);
+    await w2.settle();
+    expect(w2.hub.has("reminders.due.r1")).toBe(true);
+    expect(w2.apps.get("flaky")!.store.seen).toEqual([{ late: true, retry: true }]);
+    expect(w2.data.schedules.list("app:flaky")).toEqual([]);
+    expect(w2.data.schedules.get("app:reminders", "r1")).toBeUndefined();
+    await w2.stop();
+  });
+
+  test("a scheduled run that keeps failing is tried three times, then parked and shown as missed, never dropped; a change brings it back", async () => {
+    const w = world();
+    expect((await w.apps.keep(flakyApp())).ok).toBe(true);
+    await w.apps.call("flaky", "setfail", { fail: true });
+    await w.apps.call("flaky", "arm", {});
+    await w.advance(MIN);
+    await w.advance(30_000);
+    await w.advance(2 * MIN);
+    await w.advance(60 * MIN);
+    const runs = w.apps.runs("flaky").filter((r) => r.fn === "boom");
+    expect(runs.map((r) => r.ok)).toEqual([false, false, false, false]);
+    expect(runs.at(-1)!.note).toContain("boom (schedule b1) missed its firing: it failed 3 times");
+    const [info] = w.apps.list().filter((a) => a.id === "flaky");
+    expect(info!.missed).toEqual([
+      {
+        id: "b1",
+        fn: "boom",
+        due: START + MIN,
+        at: expect.any(Number),
+        tries: 3,
+        error: expect.stringContaining("not today"),
+        parked: true,
+      },
+    ]);
+    expect(info!.lastRun!.note).toContain("missed its firing");
+    expect(w.logs.some((l) => l.includes("app flaky: boom (schedule b1) missed its firing"))).toBe(
+      true,
+    );
+    // Kept across a restart, still parked.
+    const w2 = await w.restart();
+    expect(w2.apps.list().find((a) => a.id === "flaky")!.missed).toHaveLength(1);
+    // Fixed (here: the data), then changed through the model: it fires again, and goes.
+    await w2.apps.call("flaky", "setfail", { fail: false });
+    expect((await w2.apps.edit("flaky", { description: "Fixed." })).ok).toBe(true);
+    await w2.settle();
+    expect(w2.apps.get("flaky")!.store.seen).toEqual([{ late: true, retry: false }]);
+    expect(w2.apps.list().find((a) => a.id === "flaky")!.missed).toEqual([]);
+    expect(w2.data.schedules.list("app:flaky")).toEqual([]);
+    await w2.stop();
+  });
+
+  test("no tight self-rescheduling: +0s runs once a second; 60 scheduled runs a minute, the rest wait; actions are not limited", async () => {
+    const loop = {
+      manifestVersion: 1,
+      id: "loop",
+      title: "Loop",
+      description: "Schedules itself as fast as it can, and many at once.",
+      state: { ticks: 0 },
+      actions: {
+        start: {
+          description: "Start.",
+          code: 'await tools.schedule.once("+0s", "tick", {}, { id: "t" });',
+        },
+        burst: {
+          description: "Many at once.",
+          code: 'for (let i = 0; i < 40; i++) await tools.schedule.once("+5s", "noop", {});',
+        },
+        ping: { description: "Answers.", code: "return 'pong';" },
+      },
+      functions: {
+        tick: {
+          code: [
+            'await tools.store.set("/ticks", (await tools.store.get("/ticks")) + 1);',
+            'if ((await tools.store.get("/ticks")) < 10) await tools.schedule.once("+0s", "tick", {}, { id: "t" });',
+          ].join("\n"),
+        },
+        noop: { code: "return 1;" },
+      },
+    };
+    const w = world();
+    const kept = await w.apps.keep(loop);
+    expect(kept.ok).toBe(true);
+    await w.apps.call("loop", "start", {});
+    await w.advance(9_000);
+    // Before #55: about 110 runs a second.
+    expect(w.apps.get("loop")!.store.ticks).toBe(9);
+    await w.advance(1_000);
+    expect(w.apps.get("loop")!.store.ticks).toBe(10);
+    // Three bursts of 40: 120 due at once; with the 10 ticks, 60 run this minute, the rest wait.
+    for (let i = 0; i < 3; i++) await w.apps.call("loop", "burst", {});
+    await w.advance(20_000);
+    expect(w.data.schedules.list("app:loop")).toHaveLength(70);
+    // One line in its run log (the last 20 runs; the noops that ran since are after it) and the hub's.
+    expect(w.logs.filter((l) => l.startsWith("app loop: more than 60"))).toEqual([
+      "app loop: more than 60 scheduled runs within a minute: the next ones wait (none are dropped)",
+    ]);
+    // Actions are not limited.
+    expect(await w.apps.call("loop", "ping", {})).toMatchObject({ ok: true, result: "pong" });
+    await w.advance(3 * MIN);
+    expect(w.data.schedules.list("app:loop")).toEqual([]);
+    expect(w.logs.filter((l) => l.startsWith("app loop: more than 60"))).toHaveLength(1);
+    expect(w.apps.runs("loop").filter((r) => r.fn === "noop")).toHaveLength(20);
+    await w.stop();
+  });
+
+  test("an error outside the sandbox in an event or a fire run is recorded in the run log and logged", async () => {
+    let fail = false;
+    const w = world(undefined, undefined, {
+      runner: rigged((i) => (fail && i.ctx.via !== "action" ? "throw" : undefined)),
+    });
+    expect((await w.apps.keep(remindersApp())).ok).toBe(true);
+    await w.apps.call("reminders", "add", { text: "Trash", at: "+1m" });
+    await w.advance(MIN);
+    expect(w.hub.has("reminders.due.r1")).toBe(true);
+    fail = true;
+    choose(w.device, "reminders.due.r1", "done");
+    await w.settle();
+    const last = w.apps.runs("reminders").at(-1)!;
+    expect(last).toMatchObject({ fn: "answer", via: "event", ok: false });
+    expect(last.error!.message).toBe("the hub failed running it: the sandbox fell over");
+    expect(w.logs).toContain(
+      "app reminders: answer (event) failed: the hub failed running it: the sandbox fell over",
+    );
+    // A fire run: recorded, and tried again (not lost).
+    await w.apps.call("reminders", "add", { text: "Water", at: "+1m" });
+    await w.advance(MIN);
+    expect(w.apps.runs("reminders").at(-1)).toMatchObject({
+      fn: "fire",
+      via: "schedule",
+      ok: false,
+    });
+    fail = false;
+    await w.advance(30_000);
+    expect(w.hub.has("reminders.due.r2")).toBe(true);
+    await w.stop();
+  });
+
+  test("a data dir from before #55 (every app's schedules in one schedules.json) comes up with every reminder", async () => {
+    // Built the way an older hub left it: kept apps, stores, and one schedules.json.
+    const w = world();
+    expect((await w.apps.keep(remindersApp())).ok).toBe(true);
+    expect((await w.apps.keep(lampApp())).ok).toBe(true);
+    await w.apps.call("reminders", "add", { text: "Trash", at: "19:00", repeat: "daily" });
+    await w.apps.call("reminders", "add", { text: "Call home", at: "+90m" });
+    await w.apps.call("reminders", "add", { text: "Dentist", at: "2026-12-09T08:30" });
+    const before = w.data.schedules.list();
+    await w.stop();
+    // Entries as the old format had them (no firing state yet).
+    expect(before.every((e) => !e.attempt && !e.missed && !e.parked)).toBe(true);
+    const entries = before;
+    rmSync(join(w.dir, "schedules"), { recursive: true });
+    writeFileSync(
+      join(w.dir, "schedules.json"),
+      JSON.stringify({ version: 1, entries }, null, 2) + "\n",
+    );
+
+    const w2 = world(w.dir, w.clock);
+    await w2.settle();
+    expect(w2.data.schedules.list()).toEqual(before);
+    expect(readdirSync(join(w.dir, "schedules")).sort()).toEqual([
+      "app.lamp.json",
+      "app.reminders.json",
+    ]);
+    expect(readdirSync(w.dir).filter((f) => f.startsWith("schedules.json"))).toEqual([
+      expect.stringMatching(/^schedules\.json\.migrated-/),
+    ]);
+    expect(w2.logs.some((l) => l.includes("moved 5 entries of 2 apps from schedules.json"))).toBe(
+      true,
+    );
+    // And they fire.
+    await w2.advance(60 * MIN);
+    expect(w2.hub.has("reminders.due.r1")).toBe(true);
+    await w2.advance(30 * MIN);
+    expect(w2.hub.has("reminders.due.r2")).toBe(true);
+    await w2.stop();
+  });
+});
+
+describe("validation is independent of the app's live data", () => {
+  /** A user's app whose remove refuses an id it does not have (its sample is r1, made by add). */
+  function strictApp() {
+    const app = remindersApp();
+    app.id = "chores";
+    app.actions.remove.code = [
+      `const items = await tools.store.get("/items");`,
+      `if (!items.some((i) => i.id === params.id)) throw new Error("there is no item " + JSON.stringify(params.id));`,
+      `await tools.store.set("/items", items.filter((i) => i.id !== params.id));`,
+      `await tools.schedule.cancel(params.id);`,
+      `await tools.screen.dismiss(params.id);`,
+    ].join("\n");
+    return app;
+  }
+
+  /** Kept with r1 removed, r2 due on the screen and r3 scheduled: nothing like the samples' draft. */
+  async function lived() {
+    const w = world();
+    expect((await w.apps.keep(strictApp())).ok).toBe(true);
+    for (const at of ["18:10", "18:20", "21:00"])
+      expect((await w.apps.call("chores", "add", { text: "Chore", at })).ok).toBe(true);
+    expect((await w.apps.call("chores", "remove", { id: "r1" })).ok).toBe(true);
+    await w.advance(25 * MIN);
+    expect(w.hub.ids()).toEqual(["chores.due.r2"]);
+    return w;
+  }
+
+  const snapshot = (w: ReturnType<typeof world>) => ({
+    store: structuredClone(w.apps.get("chores")!.store),
+    onDisk: w.data.stores.get("chores"),
+    schedules: structuredClone(w.data.schedules.list("app:chores")),
+    screen: w.hub.ids(),
+  });
+
+  test("app_edit validates as for a new app, then keeps the store, schedules and screen", async () => {
+    const w = await lived();
+    const before = snapshot(w);
+    expect((await w.apps.validate(strictApp())).ok).toBe(true);
+    const edited = await w.apps.edit("chores", { title: "Chores" });
+    expect(edited.ok && edited.version).toBe(2);
+    expect(snapshot(w)).toEqual(before);
+    // A key the new version's state adds is added; the rest stays.
+    const more = await w.apps.edit("chores", { state: { tags: [] } });
+    expect(more.ok).toBe(true);
+    expect(w.apps.get("chores")!.store).toEqual({ ...before.store, tags: [] });
+    await w.stop();
+  });
+
+  test("a restart with live data leaves a healthy app running, and a broken one is repaired over its data", async () => {
+    let w = await lived();
+    const before = snapshot(w);
+    w = await w.restart();
+    expect(w.apps.list()[0]).toMatchObject({ id: "chores", state: "running" });
+    expect(w.logs.filter((l) => l.includes("does not check"))).toEqual([]);
+    expect(snapshot(w)).toEqual(before);
+    await w.stop();
+
+    // Broken by a rule a hub upgrade tightened; the repair is validated from the manifest alone.
+    const file = join(w.dir, "apps", "chores", "1.json");
+    const v1 = JSON.parse(readFileSync(file, "utf8"));
+    v1.widgets.due.elements.widget.props.status = "shouting";
+    writeFileSync(file, JSON.stringify(v1));
+    w = world(w.dir, w.clock);
+    expect(w.apps.list()[0]).toMatchObject({ id: "chores", state: "broken" });
+    const fixed = await w.apps.edit("chores", {
+      widgets: { due: { elements: { widget: { props: { status: "needs-you" } } } } },
+    });
+    expect(fixed.ok).toBe(true);
+    expect(w.apps.list()[0]).toMatchObject({ state: "running", version: 2 });
+    expect(w.apps.get("chores")!.store).toEqual(before.store);
+    expect(w.data.schedules.list("app:chores")).toEqual(before.schedules);
     await w.stop();
   });
 });

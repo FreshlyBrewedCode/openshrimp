@@ -29,10 +29,15 @@ import { formatRunError, type Json, type Limits, type RunError, type Runner } fr
  *    grants derived from the code.
  * 2. Sizes (the manifest, the initial store) and the trigger and load times.
  * 3. Every function parsed (~1 ms each).
- * 4. Test runs on a draft (a copy of the store, a fake screen and schedule): each action with its
+ * 4. Test runs on a draft (the manifest's initial `state`, an empty pretend screen and schedule;
+ *    never the user's store, screen or schedules, so a version validates the same whatever the
+ *    app holds, and validation never writes to them): each action with its
  *    `sample`, then what those runs lead to: a scheduled function with the params it was given,
  *    a widget's `on` function with each answer its Choice offers, then every function not yet run
  *    (its `sample`, a trigger's params, or `{}`). Nothing real is touched.
+ * 5. Each function a schedule runs, run a second time with the same params on a copy of the
+ *    draft: a schedule fires at least once (again after a restart or a failed run), so a second
+ *    run that fails or changes the store, the screen or the schedules again is a warning.
  */
 
 /** Test runs per validation. */
@@ -99,6 +104,20 @@ export class Draft implements Env {
   scheduleList = () => [...this.schedules.values()].map((s) => this.deps.scheduler.check(s));
   checkSchedule = (input: ScheduleInput) => this.deps.scheduler.check(input);
 
+  /** A copy of this draft: its store, screen and schedules, apart from this one's. */
+  clone(): Draft {
+    const d = new Draft(this.manifest, this.deps, structuredClone(this.doc));
+    d.screen = structuredClone(this.screen);
+    d.schedules = structuredClone(this.schedules);
+    return d;
+  }
+
+  /** The store, screen and schedules, as one comparable string. */
+  fingerprint(): string {
+    const sorted = <T>(m: Map<string, T>) => [...m].sort(([a], [b]) => a.localeCompare(b));
+    return JSON.stringify([this.doc, sorted(this.screen), sorted(this.schedules)]);
+  }
+
   /** Run a function here; a successful run's store and effects stay in the draft. */
   async run(fn: string, params: Json, via: Via = "test"): Promise<TestRun> {
     const tx = new Tx(structuredClone(this.doc));
@@ -139,8 +158,12 @@ const line = (i: Issue) => `${i.path || "/"}: ${i.message}`;
 const where = (m: AppManifest, fn: string) =>
   m.actions?.[fn] ? `actions.${fn}` : `functions.${fn}`;
 
-/** Validate a manifest, test runs included. `store`: the kept app's current store, if any. */
-export async function validate(input: unknown, deps: Deps, store?: Store): Promise<Validation> {
+/**
+ * Validate a manifest, test runs included. Depends on the manifest alone: the test runs start from
+ * its initial `state`, so samples (`{"id":"r1"}` after an `add`) match the draft they run on, and a
+ * new version of a kept app validates as it did when it was new, whatever the user's store holds.
+ */
+export async function validate(input: unknown, deps: Deps): Promise<Validation> {
   const errors: string[] = [];
   const warnings: string[] = [];
   const fail = (): Validation => ({ ok: false, errors, warnings, testRuns: [] });
@@ -162,7 +185,11 @@ export async function validate(input: unknown, deps: Deps, store?: Store): Promi
     );
   for (const [i, t] of (m.triggers ?? []).entries())
     try {
-      deps.scheduler.check(triggerInput(m, i, t));
+      const e = deps.scheduler.check(triggerInput(m, i, t));
+      if (typeof e.at === "number" && e.next < deps.clock.now())
+        warnings.push(
+          `/triggers/${i}: at ${JSON.stringify(t.at)} has passed: it fires once, right after the app is kept, and never again. Give a time to come, or "hh:mm" with repeat.`,
+        );
     } catch (e) {
       errors.push(`/triggers/${i}: ${(e as Error).message}.`);
     }
@@ -182,11 +209,8 @@ export async function validate(input: unknown, deps: Deps, store?: Store): Promi
     }
   if (errors.length) return fail();
 
-  const testRuns = await simulate(
-    m,
-    deps,
-    store ? mergeMissing(store, initial) : structuredClone(initial),
-  );
+  const { runs: testRuns, twice } = await simulate(m, deps, structuredClone(initial));
+  warnings.push(...twice);
   for (const r of testRuns)
     if (!r.ok)
       errors.push(
@@ -232,11 +256,39 @@ export function loadInput(
   return { owner: `app:${m.id}`, id: loadId(i), target: l.run, every: l.every };
 }
 
-/** The test runs: actions, then what they lead to, then the rest. */
-async function simulate(m: AppManifest, deps: Deps, doc: Store): Promise<TestRun[]> {
+/**
+ * The test runs: actions, then what they lead to, then the rest. `twice`: warnings for scheduled
+ * functions that do not take a second run with the same params well.
+ */
+async function simulate(
+  m: AppManifest,
+  deps: Deps,
+  doc: Store,
+): Promise<{ runs: TestRun[]; twice: string[] }> {
   const draft = new Draft(m, deps, doc);
   const runs: TestRun[] = [];
+  const twice: string[] = [];
   const tested = new Set<string>();
+  const scheduled = new Set([...(m.triggers ?? []), ...(m.loads ?? [])].map((t) => t.run));
+  const ranTwice = new Set<string>();
+  // A schedule fires at least once: the same firing may run again. On a copy of the draft, so
+  // the other test runs go on from one run, as for real.
+  const again = async (r: TestRun) => {
+    if (!r.ok || ranTwice.has(r.fn) || (r.via !== "schedule" && !scheduled.has(r.fn))) return;
+    ranTwice.add(r.fn);
+    const copy = draft.clone();
+    const second = await copy.run(r.fn, r.params, r.via);
+    const path = `/${where(m, r.fn).replace(".", "/")}`;
+    const fix = `A schedule can fire twice with the same params (after a restart, or when a failed run is tried again): make a second run do nothing new, e.g. check whether the item was handled already.`;
+    if (!second.ok)
+      twice.push(
+        `${path}: run a second time with params ${JSON.stringify(r.params)} it failed: ${formatRunError(second.error!)}. ${fix}`,
+      );
+    else if (copy.fingerprint() !== draft.fingerprint())
+      twice.push(
+        `${path}: run a second time with params ${JSON.stringify(r.params)} it changed the store, the screen or the schedules again. ${fix}`,
+      );
+  };
   const queue: { fn: string; params: Json; via: Via }[] = [];
 
   // What a run leads to is tried next (depth first), while the draft still holds its data.
@@ -258,6 +310,7 @@ async function simulate(m: AppManifest, deps: Deps, doc: Store): Promise<TestRun
       tested.add(next.fn);
       const r = await draft.run(next.fn, next.params, next.via);
       runs.push(r);
+      await again(r);
       // Event functions are tried with every answer; the others once.
       queue.splice(0, queue.length, ...queue.filter((q) => q.fn !== next.fn || q.via === "event"));
       follow(r);
@@ -286,7 +339,7 @@ async function simulate(m: AppManifest, deps: Deps, doc: Store): Promise<TestRun
     } else queue.push({ fn: name, params: {}, via: "test" });
     await drain();
   }
-  return runs;
+  return { runs, twice };
 }
 
 /** The `on` runs a shown widget can lead to: each answer of its Choice, a toggle, a dismiss. */

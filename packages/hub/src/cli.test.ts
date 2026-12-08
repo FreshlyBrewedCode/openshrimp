@@ -78,6 +78,19 @@ test("serve listens on 127.0.0.1 and stops on SIGTERM", async () => {
   expect(await p.exited).toBe(0);
 });
 
+test("token create is watched unless asked, and says how to make an assistant token", () => {
+  const dir = tempDir();
+  const created = run("token", "create", "--name", "hooks", "--config-dir", dir);
+  expect(created.code).toBe(0);
+  expect(created.out).toContain("watched");
+  expect(created.out).not.toContain("claude mcp add");
+  expect(created.out).toContain("openshrimp token create --role assistant");
+  expect(run("token", "list", "--config-dir", dir).out).toContain("hooks  watched (grants: none)");
+  const bad = run("token", "create", "--role", "boss", "--config-dir", dir);
+  expect(bad.code).toBe(1);
+  expect(bad.err).toContain("assistant or watched");
+});
+
 test("device add, list, remove (keys only, fingerprints shown)", () => {
   const dir = tempDir();
   const k = deviceKey();
@@ -124,7 +137,11 @@ test("serve --lan: says where, that only paired devices get in, and that it isn'
   expect(run("serve", "--lan-allow-unsigned", "--config-dir", dir).err).toContain("needs --lan");
   expect(run("serve", "--lan", "lan.example", "--config-dir", dir).err).toContain("not <address>");
   const p = Bun.spawn(
-    ["bun", cli, "serve", "--port", "0", "--lan", "127.0.0.1:0", "--config-dir", dir],
+    [
+      ...["bun", cli, "serve", "--port", "0", "--lan", "127.0.0.1:0", "--lan-allow-unsigned"],
+      ...["--config-dir", dir, "--data-dir", join(tempDir(), "data"), "--allow-host", "hub.test"],
+      "--mcp-full-schema",
+    ],
     { stdout: "pipe" },
   );
   const stop = async () => {
@@ -146,21 +163,12 @@ test("serve --lan: says where, that only paired devices get in, and that it isn'
   const exited = stop();
   expect(out).toMatch(/LAN listener on 127\.0\.0\.1:\d+: \/device only, paired devices only/);
   expect(out).toContain("not encrypted");
+  expect(out).toContain("UNSIGNED devices allowed");
+  expect(out).toContain("--allow-host hub.test");
+  expect(out).toContain("  data    ");
+  expect(out).toMatch(/ {2}apps {4}reminders/);
   expect(out).toMatch(
-    / {2}LAN {5}ws:\/\/127\.0\.0\.1:\d+\/device {2}\(paired devices only, NOT ENCRYPTED yet\)/,
+    / {2}LAN {5}ws:\/\/127\.0\.0\.1:\d+\/device {2}\(paired devices only, NOT ENCRYPTED yet; UNSIGNED devices allowed\)/,
   );
   expect(await exited).toBe(0);
-});
-
-test("token create is watched unless asked, and says how to make an assistant token", () => {
-  const dir = tempDir();
-  const created = run("token", "create", "--name", "hooks", "--config-dir", dir);
-  expect(created.code).toBe(0);
-  expect(created.out).toContain("watched");
-  expect(created.out).not.toContain("claude mcp add");
-  expect(created.out).toContain("openshrimp token create --role assistant");
-  expect(run("token", "list", "--config-dir", dir).out).toContain("hooks  watched (grants: none)");
-  const bad = run("token", "create", "--role", "boss", "--config-dir", dir);
-  expect(bad.code).toBe(1);
-  expect(bad.err).toContain("assistant or watched");
 });

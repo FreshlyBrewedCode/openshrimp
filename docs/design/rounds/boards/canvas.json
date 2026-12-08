@@ -45,7 +45,12 @@
     "R5bGrid.dc.html": {"h": 1946, "title": "The multi-entity grid", "w": 1016, "x": 2400, "y": 8700, "page": "r5"},
     "R5bGridHalf.dc.html": {"h": 2004, "title": "The grid in a half pane", "w": 720, "x": 3496, "y": 8700, "page": "r5"},
     "R5bIcons.dc.html": {"h": 2115, "title": "Icons and badges", "w": 1016, "x": 4296, "y": 8700, "page": "r5"},
-    "R5bMoments.dc.html": {"h": 2052, "title": "Asking, answering, speaking", "w": 720, "x": 5392, "y": 8700, "page": "r5"}
+    "R5bMoments.dc.html": {"h": 2052, "title": "Asking, answering, speaking", "w": 720, "x": 5392, "y": 8700, "page": "r5"},
+"CcFirst.dc.html": {"h": 2361, "title": "Control centre: first screens and the hold", "w": 720, "x": 0, "y": 11200, "page": "r5"},
+    "CcKeys.dc.html": {"h": 2516, "title": "Control centre A: Three keys", "w": 720, "x": 800, "y": 11200, "page": "r5"},
+    "CcList.dc.html": {"h": 2480, "title": "Control centre B: The list", "w": 720, "x": 1600, "y": 11200, "page": "r5"},
+    "CcTiles.dc.html": {"h": 2444, "title": "Control centre C: Tiles", "w": 720, "x": 2400, "y": 11200, "page": "r5"},
+    "CcDots.dc.html": {"h": 3438, "title": "Position dots in full screen", "w": 720, "x": 3200, "y": 11200, "page": "r5"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
@@ -56,7 +61,8 @@
     "title3": {"kind": "title1", "maxW": 4204, "text": "Round 3: stacks by the system, widgets that collapse", "x": 0, "y": -300, "page": "r3"},
     "title4": {"kind": "title1", "maxW": 3856, "text": "Round 4: good endings, bad endings and the phone", "x": 0, "y": -300, "page": "r4"},
     "title5": {"kind": "title1", "maxW": 3920, "text": "Round 5: what deserves the space (four directions and today)", "x": 0, "y": -300, "page": "r5"},
-    "title5b": {"kind": "title1", "maxW": 3920, "text": "Round 5, refined: Headline with a kind icon, a state badge and the grid", "x": 0, "y": 5980, "page": "r5"}
+    "title5b": {"kind": "title1", "maxW": 3920, "text": "Round 5, refined: Headline with a kind icon, a state badge and the grid", "x": 0, "y": 5980, "page": "r5"},
+    "titleCc": {"kind": "title1", "maxW": 3920, "text": "The control centre (three directions) and the position dots", "x": 0, "y": 10980, "page": "r5"}
   },
   "order": [
     "Main.dc.html",
@@ -102,7 +108,12 @@
     "R5bGrid.dc.html",
     "R5bGridHalf.dc.html",
     "R5bIcons.dc.html",
-    "R5bMoments.dc.html"
+    "R5bMoments.dc.html",
+    "CcFirst.dc.html",
+    "CcKeys.dc.html",
+    "CcList.dc.html",
+    "CcTiles.dc.html",
+    "CcDots.dc.html"
   ],
   "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}],
   "title": "OpenShrimp UI Atlases"

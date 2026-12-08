@@ -561,3 +561,6 @@ for (const b of boards) {
   fs.writeFileSync(path.join(OUT, `${b.file}.dc.html`), html);
 }
 console.log(boards.length, 'boards written:', boards.map((b) => b.file).join(' '));
+
+// The refined components, for later rounds built on them (cc-boards.cjs).
+module.exports = { S, measure, cutTo, wrap, fitHead, lh, headHtml, kicon, badge, iconB, content, P, F, AG, CSS, CSS0, q, cellB, stateShrimp };

@@ -91,26 +91,51 @@ static SCREEN_INSET: [u16; SCREEN_R as usize] = {
     t
 };
 
+/// One remembered corner inset: (radius, dy, inset).
+pub(crate) type Slot = Cell<(Fx, Fx, Fx)>;
+
 /// Corner insets computed lately (radius, dy → inset), so a row's lower edge is not worked out
-/// again as the next row's upper edge (each is a square root on the C6). Direct-mapped by the
-/// pixel row of `dy` and the radius (a stroke's outer and inner edges share their rows).
-/// `roots` counts the square roots taken (for the work count).
-#[derive(Default)]
-pub(crate) struct Insets {
-    slots: [Cell<(Fx, Fx, Fx)>; 16],
+/// again as the next row's upper edge, nor a row again in the next strip or frame when the
+/// slots outlive the draw (`raster::Memo`): each is a square root on the C6. An inset depends
+/// on nothing else, so a remembered one is always right. Sets of [`WAYS`] by the pixel row of
+/// `dy` (a stroke's outer and inner edge and a fill beside it share a row's set); a miss
+/// replaces the ways in turn. `roots` counts the square roots taken (for the work count).
+pub(crate) struct Insets<'a> {
+    slots: &'a [Slot],
+    /// The way the next miss replaces.
+    next: Cell<usize>,
     pub roots: Cell<u32>,
 }
 
-impl Insets {
+/// Slots per set of [`Insets`].
+pub(crate) const WAYS: usize = 4;
+
+impl<'a> Insets<'a> {
+    /// Over `slots`: a power of two, at least [`WAYS`].
+    pub fn new(slots: &'a [Slot]) -> Insets<'a> {
+        debug_assert!(slots.len().is_power_of_two() && slots.len() >= WAYS);
+        Insets {
+            slots,
+            next: Cell::new(0),
+            roots: Cell::new(0),
+        }
+    }
+
     fn get(&self, r: Fx, dy: Fx) -> Fx {
-        let slot = &self.slots[((dy >> 4) + 7 * (r >> 4)) as usize & 15];
-        let (sr, sdy, v) = slot.get();
-        if sr == r && sdy == dy {
-            return v;
+        let sets = self.slots.len() / WAYS;
+        let at = ((dy >> 4) as usize & (sets - 1)) * WAYS;
+        let set = &self.slots[at..at + WAYS];
+        for slot in set {
+            let (sr, sdy, v) = slot.get();
+            if sr == r && sdy == dy {
+                return v;
+            }
         }
         let v = inset_computed(r, dy);
         self.roots.set(self.roots.get() + 1);
-        slot.set((r, dy, v));
+        let way = self.next.get();
+        self.next.set((way + 1) % WAYS);
+        set[way].set((r, dy, v));
         v
     }
 }
@@ -210,7 +235,8 @@ impl RRect {
     /// The pixels of row `y` it covers.
     #[cfg(test)]
     pub fn row(&self, y: i32) -> Span {
-        self.row_in(y, i32::MIN / 32, i32::MAX / 32, &Insets::default())
+        let slots: [Slot; 16] = Default::default();
+        self.row_in(y, i32::MIN / 32, i32::MAX / 32, &Insets::new(&slots))
     }
 
     /// [`RRect::row`] as seen through columns `[x0, x1)`: a side whose corners do not reach
@@ -350,12 +376,17 @@ mod tests {
         assert_eq!(SCREEN_R, 46 * 2 * 16);
         for dy in 1..SCREEN_R {
             assert_eq!(
-                RRect::inset_at(SCREEN_R, dy, &Insets::default()),
+                RRect::inset_at(
+                    SCREEN_R,
+                    dy,
+                    &Insets::new(&[(); WAYS].map(|_| Slot::default()))
+                ),
                 inset_computed(SCREEN_R, dy),
                 "{dy}"
             );
         }
-        let m = Insets::default();
+        let slots: [Slot; WAYS] = Default::default();
+        let m = Insets::new(&slots);
         assert_eq!(RRect::inset_at(SCREEN_R, 0, &m), 0);
         assert_eq!(RRect::inset_at(SCREEN_R, SCREEN_R, &m), SCREEN_R);
     }
@@ -443,7 +474,8 @@ mod tests {
     #[test]
     fn a_row_through_a_strip_is_the_row_within_it() {
         // One memo for everything, as a strip's draw keeps it across shapes and rows.
-        let memo = Insets::default();
+        let slots: [Slot; 16] = Default::default();
+        let memo = Insets::new(&slots);
         for r in shapes() {
             for x0 in (-16..260).step_by(29) {
                 for w in [1, 13, 48] {
@@ -616,5 +648,38 @@ mod tests {
                 s1: 12
             })
             .is_empty());
+    }
+
+    #[test]
+    fn a_pill_and_its_outline_are_remembered_across_strips() {
+        // A button's outline as the split draws it (a pill at a fractional row, its inner edge
+        // 4 px in): the first pass over four strips takes a root per row edge once; the next
+        // pass (the next frame, the button at rest) takes none.
+        let slots: [Slot; 256] = core::array::from_fn(|_| Default::default());
+        let m = Insets::new(&slots);
+        let outer = RRect::new(
+            &PxRect {
+                x: 4000,
+                y: 5687,
+                w: 2720,
+                h: 1280,
+            },
+            [640; 4],
+        );
+        let inner = outer.inset(64);
+        let pass = || {
+            let before = m.roots.get();
+            for x0 in [240, 288, 336, 384] {
+                let (a, b) = outer.rows();
+                for y in a..b {
+                    outer.row_in(y, x0, x0 + 48, &m);
+                    inner.row_in(y, x0, x0 + 48, &m);
+                }
+            }
+            m.roots.get() - before
+        };
+        let first = pass();
+        assert!(first > 0 && first <= 2 * 82, "{first}");
+        assert_eq!(pass(), 0);
     }
 }

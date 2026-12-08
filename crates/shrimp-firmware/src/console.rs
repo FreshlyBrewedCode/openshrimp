@@ -121,6 +121,9 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
                             }
                             let cmd = String::from_utf8_lossy(&line).trim().to_string();
                             line.clear();
+                            if crate::spike::handle(&cmd) {
+                                continue;
+                            }
                             let Some(ev) = parse(&cmd) else {
                                 if !cmd.is_empty() {
                                     log::warn!("console: unknown command ({} bytes)", cmd.len());

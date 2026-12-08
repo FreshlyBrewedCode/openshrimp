@@ -1,0 +1,10 @@
+# Spike #83: Noise on the C6, measured against TLS. Never merges (spike/83-noise-on-c6).
+# Its own workspace: the root gate does not build it; the firmware uses `link` by path.
+[workspace]
+resolver = "2"
+members = ["link", "wasm"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

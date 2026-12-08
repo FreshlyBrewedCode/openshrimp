@@ -57,6 +57,10 @@ mod pmic;
 mod screen;
 mod screens;
 mod store;
+// Spike #83 (never merges): Noise and TLS measured on the board.
+mod spike;
+#[global_allocator]
+static ALLOC: spike::Counting = spike::Counting;
 
 use std::sync::mpsc;
 use std::time::Duration;

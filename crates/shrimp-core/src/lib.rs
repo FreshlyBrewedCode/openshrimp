@@ -33,6 +33,7 @@ pub mod frame;
 pub mod idle;
 pub mod input;
 pub mod layout;
+pub mod morph;
 pub mod num;
 pub mod pace;
 pub mod preview;

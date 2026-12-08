@@ -150,6 +150,9 @@ pub struct TextLine {
     pub color: Color,
     /// As drawn (upper-cased where the style says so).
     pub text: String,
+    /// How the line sits in the box it was laid out in: 0 left, 0.5 centred, 1 right (the
+    /// lab's `align`). Motion keeps the aligned side of a text where it is going.
+    pub align: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -200,3 +200,51 @@ pub fn snapshot(name: &str, actual: &str) {
         );
     }
 }
+
+/// The answers a fixture scene's device shows (the lab's `chosen`), by widget.
+pub fn answers_of(
+    scene: &Value,
+    widgets: &BTreeMap<String, Widget>,
+) -> BTreeMap<String, shrimp_core::layout::Answer> {
+    scene["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| {
+            let id = p["widget"].as_str()?;
+            let value = p["chosen"].as_str()?;
+            let w = widgets.get(id)?;
+            w.elements
+                .iter()
+                .enumerate()
+                .find_map(|(i, e)| match &e.kind {
+                    shrimp_core::widget::Kind::Choice { options, .. } => Some((
+                        id.to_string(),
+                        shrimp_core::layout::Answer {
+                            element: i as u8,
+                            option: options.iter().position(|o| o.value == value)? as u8,
+                        },
+                    )),
+                    _ => None,
+                })
+        })
+        .collect()
+}
+
+/// A morph item's key as the lab writes it, without the line (`state`, `shrimp/body`,
+/// `choice/option1/text`).
+pub fn item_key(k: &shrimp_core::morph::ItemKey) -> String {
+    let el = &k.element;
+    match k.part {
+        Part::Line(_) => el.clone(),
+        Part::ButtonText(i) => format!("{el}/option{i}/text"),
+        Part::Body => format!("{el}/body"),
+        Part::Eye(g) | Part::DiscMark(g) | Part::Mark(g) => format!("{el}/{}", g.name()),
+        Part::Disc => format!("{el}/disc"),
+        Part::Track => format!("{el}/track"),
+        Part::Fill => format!("{el}/fill"),
+        Part::Edge => format!("{el}/edge"),
+        Part::Button(i) => format!("{el}/option{i}/button"),
+        Part::ButtonCheck(i) => format!("{el}/option{i}/check"),
+    }
+}

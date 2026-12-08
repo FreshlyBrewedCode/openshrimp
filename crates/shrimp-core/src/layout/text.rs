@@ -360,6 +360,7 @@ impl Ctx<'_> {
             letter_spacing: r.style.letter_spacing,
             color: r.color,
             text: r.text.shown(),
+            align,
         })
     }
 }

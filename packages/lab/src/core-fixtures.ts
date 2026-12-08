@@ -15,14 +15,19 @@ import {
   validateScenario,
   type ElementType,
   type LiveWidgets,
+  tokens,
   type Scenario,
+  type WidgetSpec,
 } from "@openshrimp/schema";
 import { renderable } from "./device/renderable.ts";
 import { withAnswer, type Answer } from "./render/answered.ts";
 import type { Draw } from "./render/draw.ts";
+import type { Item } from "./render/interpolate.ts";
 import { layoutWidget } from "./render/layout.ts";
 import { estimateMeasure } from "./render/measure.ts";
-import { cornersOf, frameOf, interpolate, transitionMs, type Frame } from "./sim/frame.ts";
+import { drawsItems, movingContent } from "./sim/content.ts";
+import { cornersOf, ease, frameOf, interpolate, transitionMs, type Frame } from "./sim/frame.ts";
+import type { ContentLayer } from "./sim/motion.ts";
 
 /**
  * Fixtures for the Rust core (`crates/shrimp-core/tests/fixtures/`): every shared scenario
@@ -109,6 +114,77 @@ function drawsOf(draws: Draw[]): unknown[] {
   return out;
 }
 
+/**
+ * A pane's content in motion (`movingContent`, morph) as it is drawn: each item at its opacity,
+ * text per line with the item's scale applied about its origin (position, size and line height
+ * as drawn), shapes as placed. Pane coordinates, design units.
+ */
+function itemsOf(items: Item[]): unknown[] {
+  const out: unknown[] = [];
+  for (const it of items) {
+    const d = it.draw;
+    const s = it.scale;
+    const at = (x: number, y: number) =>
+      it.origin
+        ? [it.origin.x + s * (x - it.origin.x), it.origin.y + s * (y - it.origin.y)]
+        : [x, y];
+    const o = r3(it.opacity);
+    switch (d.kind) {
+      case "text":
+        d.lines.forEach((line, i) => {
+          const w = line.reduce(
+            (sum, r) => sum + estimateMeasure(r.text, r.size, r.weight, r.letterSpacing),
+            0,
+          );
+          const a = d.align === "left" ? 0 : d.align === "center" ? 0.5 : 1;
+          const [x, y] = at(d.x + (d.w - w) * a, d.y + i * d.lineHeight);
+          const r = line[0]!;
+          out.push({
+            key: `${it.key}@${i}`,
+            kind: "text",
+            o,
+            x: r3(x!),
+            y: r3(y!),
+            size: r3(r.size * s),
+            lh: r3(d.lineHeight * s),
+            color: r.color,
+            text: line.map((x) => x.text).join(""),
+          });
+        });
+        break;
+      case "rect":
+        out.push({
+          key: it.key,
+          kind: "rect",
+          o,
+          x: r3(d.x),
+          y: r3(d.y),
+          w: r3(d.w),
+          h: r3(d.h),
+          r: r3(d.r),
+          fill: hexOrNull(d.fill),
+        });
+        break;
+      case "glyph":
+        out.push({
+          key: it.key,
+          kind: "glyph",
+          o,
+          glyph: d.glyph,
+          x: r3(d.x),
+          y: r3(d.y),
+          w: r3(d.w),
+          h: r3(d.h),
+          colors: Object.values(d.colors),
+        });
+        break;
+      default:
+        out.push({ key: it.key, kind: d.kind, o });
+    }
+  }
+  return out;
+}
+
 function framePanes(f: Frame): unknown[] {
   const rect = (r: { x: number; y: number; w: number; h: number }) => [r.x, r.y, r.w, r.h].map(r3);
   return f.panes.map((p) => ({
@@ -182,10 +258,14 @@ function play(scenario: Scenario): Played[] {
 function fixture(scenario: Scenario): unknown {
   const start = Date.parse(scenario.start);
   const played = play(scenario);
+  /** Each scene's widgets as the device draws them (compiled, with its answer), by id. */
+  const drawnSpecs: Record<string, WidgetSpec>[] = [];
   const scenes = played.map(({ at, scene, live, answers }) => {
     const now = start + at;
     const defines: Record<string, unknown> = {};
     const frame = frameOf(scene);
+    const specs: Record<string, WidgetSpec> = {};
+    drawnSpecs.push(specs);
     const panes = frame.panes.map((p) => {
       const spec = live[p.widget]!;
       const compiled = compile(spec, spec.state ?? {}, CORE_ELEMENTS);
@@ -194,6 +274,7 @@ function fixture(scenario: Scenario): unknown {
       const corners = cornersOf(p.rect);
       const answer = answers[p.widget];
       const drawn = withAnswer(renderable(compiled), answer);
+      specs[p.widget] = drawn;
       const l = layoutWidget(resolveWidget(drawn, now), size, {
         measure: estimateMeasure,
         corners,
@@ -217,14 +298,54 @@ function fixture(scenario: Scenario): unknown {
     const a = frameOf(played[i]!.scene);
     const b = frameOf(cur.scene);
     const ms = transitionMs(a, b);
+    // The same scene: no move, a widget that changed cross-fades in place on its own clock.
+    const same = JSON.stringify(played[i]!.scene) === JSON.stringify(cur.scene);
     return {
       from: i,
       to: i + 1,
       ms,
-      frames: TS.map((t) => ({ t, panes: framePanes(interpolate(a, b, t, ms)) })),
+      frames: TS.map((t) => ({
+        t,
+        panes: framePanes(interpolate(a, b, t, ms)),
+        content: contentAt(a, b, t, ms, same, drawnSpecs[i]!, drawnSpecs[i + 1]!, start + cur.at),
+      })),
     };
   });
   return { id: scenario.id, start, scenes, transitions };
+}
+
+/**
+ * What the panes drawn as items (content motion `morph`) show at `t` of a transition, by
+ * widget: the change of a widget held until the move ends, as `SceneView` plays it
+ * (`layersAt` with `hold`); in place (the same scene) over `motion.durations.content`.
+ */
+function contentAt(
+  a: Frame,
+  b: Frame,
+  t: number,
+  ms: number,
+  same: boolean,
+  before: Record<string, WidgetSpec>,
+  after: Record<string, WidgetSpec>,
+  now: number,
+): Record<string, unknown[]> {
+  const contentMs = tokens.motion.durations.content;
+  const frame = same ? b : interpolate(a, b, t, ms);
+  const time = t * (same ? contentMs : ms);
+  const out: Record<string, unknown[]> = {};
+  for (const p of frame.panes) {
+    if (p.rect.w < 0.5 || p.rect.h < 0.5 || out[p.widget]) continue;
+    const spec = after[p.widget] ?? before[p.widget];
+    const old = before[p.widget] ?? spec;
+    if (!spec || !old) continue;
+    const layer: ContentLayer =
+      JSON.stringify(old) === JSON.stringify(spec)
+        ? { spec, mix: 1 }
+        : { spec, previous: old, mix: ease(Math.min(1, time / contentMs)) };
+    if (!drawsItems(p, layer, "morph")) continue;
+    out[p.widget] = itemsOf(movingContent(p, layer, now, "morph", estimateMeasure).items);
+  }
+  return out;
 }
 
 /** The fixture files by name: one per scenario. */

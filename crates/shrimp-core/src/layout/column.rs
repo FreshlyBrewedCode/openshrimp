@@ -508,7 +508,9 @@ fn blocks(
         let Kind::Choice { options, primary } = c.kind else {
             unreachable!()
         };
-        let h = metrics::CHOICE.height;
+        // Catalog version 2 gives the buttons a height per pane; the core keeps the full
+        // screen's until it follows the headline layout (#68).
+        let h = metrics::CHOICE.height.get(Step::Full);
         let mut hits = Vec::new();
         let chosen = ctx
             .answer

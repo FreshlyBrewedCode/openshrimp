@@ -1,17 +1,18 @@
 import { defineCatalog, defineSchema } from "@json-render/core";
 import { z } from "zod";
 import { devicePrompt } from "./prompt.ts";
+import { Elapsed } from "./time.ts";
 import { Status, SurfaceName, smallestPane, type PaneName } from "./tokens.ts";
 
 /**
- * The device catalog: the 18 elements a widget may use, plus the `Widget` root. Each element has
+ * The device catalog: the 17 elements a widget may use, plus the `Widget` root. Each element has
  * Zod props (plain values only; which props take bindings is in `dynamic`), a description for
  * the LLM, the element it falls back to on a profile that lacks it, and the events it reports.
  * Where an element drops out comes from the profile's drop table in `tokens.json`.
  */
 
 /** The version of the widget format and this catalog; stored in each widget as `schemaVersion`. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** Most elements one widget may hold. The fullest boards use four or five. */
 export const MAX_ELEMENTS = 8;
@@ -51,6 +52,7 @@ const PhoneChoiceOption = ChoiceOption.extend({ phone: z.boolean().optional() })
 
 export const ELEMENT_TYPES = [
   "Label",
+  "Headline",
   "Value",
   "Unit",
   "Detail",
@@ -60,9 +62,7 @@ export const ELEMENT_TYPES = [
   "List",
   "Toggle",
   "Choice",
-  "Shrimp",
   "Trend",
-  "Result",
   "Celebrate",
   "ScanCode",
   "ShortCode",
@@ -71,26 +71,66 @@ export const ELEMENT_TYPES = [
 ] as const;
 export type ElementType = (typeof ELEMENT_TYPES)[number];
 
-export const SHRIMP_STATES = ["idle", "working", "asleep", "asks"] as const;
+/**
+ * The kind icons (`glyphs.json`, `kind*`): what kind of thing a widget is. The OS draws the icon
+ * first in every pane; `app` is the fallback. More kinds come as their icons are drawn.
+ */
+export const KINDS = ["agent", "timer", "reminder", "mail", "battery", "device", "app"] as const;
+export const Kind = z.enum(KINDS);
+export type Kind = z.infer<typeof Kind>;
+
+/**
+ * State badges a widget may set (`Widget.mark`). The OS adds `question` itself (see
+ * `questionBadge` in the lab's layout): a widget cannot set it.
+ */
+export const MARKS = ["check", "cross", "warning", "info"] as const;
+export const Mark = z.enum(MARKS);
+export type Mark = z.infer<typeof Mark>;
+
+/**
+ * Which mark may go with which status (round 5's table). A notice the OS lets go quiet keeps its
+ * mark on the calm surface, but a widget cannot ask for calm with a check, cross or warning.
+ */
+export const MARK_STATUSES: Record<Mark, readonly Status[]> = {
+  check: ["notice"],
+  cross: ["notice", "needs-you"],
+  warning: ["notice", "needs-you"],
+  info: ["calm", "notice"],
+};
+
+/** Most characters of a Headline: a short phrase in plain words. */
+export const HEADLINE_MAX = 40;
 
 export const ELEMENTS: Record<ElementType, ElementDef> = {
   Label: {
-    props: z.strictObject({ text: text(24), short: text(12).optional() }),
+    props: z.strictObject({ text: text(24) }),
     description:
-      "What this is: a name such as a project, room or timer. `short` replaces it in the smallest panes.",
+      "Whose or what it is: a name such as a project (no branch), a room, a timer or an app. The OS draws it in the byline beside the kind icon at every size, and cuts it last.",
     fallback: null,
     events: [],
     dynamic: {},
     max: 1,
+    hint: "A Label is one name (a project, a room, an app); the OS cuts it if it must.",
+  },
+  Headline: {
+    props: z.strictObject({ text: text(HEADLINE_MAX) }),
+    description:
+      "The hero of a widget without a Value: what is happening, a short phrase in plain words (e.g. 'Fixing the login redirect', 'Tests pass'), never a state word like 'Working' or 'Done' (the surface and the badge say that). An ask's question is its Headline. Never drops: it steps down its sizes and is cut last.",
+    fallback: null,
+    events: [],
+    dynamic: {},
+    max: 1,
+    hint: "A Headline is a phrase of at most 40 characters; put the rest in a Detail.",
   },
   Value: {
-    props: z.strictObject({ text: z.union([text(40), z.number()]), short: text(10).optional() }),
+    props: z.strictObject({ text: z.union([text(12), z.number()]) }),
     description:
-      "The hero: a number, a time or one word. Never drops, only scales. A question for an ask may be longer (it wraps); give it a one-word `short` for small panes.",
+      "The hero of a widget that measures something: a number, a time or a one-word measurement ('12:40', 3, 'open'). Never a question or a state word (use a Headline). Never drops, only scales.",
     fallback: null,
     events: [],
     dynamic: { text: "text" },
     max: 1,
+    hint: "A Value is a number, a time or one word; a phrase or a question goes in a Headline.",
   },
   Unit: {
     props: z.strictObject({ text: text(4) }),
@@ -105,7 +145,7 @@ export const ELEMENTS: Record<ElementType, ElementDef> = {
       text: z.union([text(40), z.array(text(32)).min(1).max(3)]),
     }),
     description:
-      "One dim line of context. A list of parts is joined with ' · ' (e.g. last tool and elapsed time).",
+      "One dim line of context at full screen only. A list of parts is joined with ' · ' (e.g. the last tool and a count).",
     fallback: null,
     events: [],
     dynamic: { text: "text" },
@@ -167,20 +207,12 @@ export const ELEMENTS: Record<ElementType, ElementDef> = {
       primary: z.union([z.literal(0), z.literal(1)]).optional(),
     }),
     description:
-      "Two buttons, e.g. No / Yes; `primary` (default 1) is the filled one. Reports `choose` with the option's value.",
+      "Two buttons, e.g. No / Yes; `primary` (default 1) is the filled one. Shows down to a third of the screen; the device's left and right buttons answer it with a long press. Reports `choose` with the option's value.",
     fallback: null,
     events: ["choose"],
     dynamic: {},
     max: 1,
     hint: "A Choice has exactly two short options (up to 10 characters each).",
-  },
-  Shrimp: {
-    props: z.strictObject({ state: z.enum(SHRIMP_STATES) }),
-    description: "The mascot standing in for an agent: idle, working, asleep or asks.",
-    fallback: null,
-    events: [],
-    dynamic: {},
-    max: 1,
   },
   Trend: {
     props: z.strictObject({
@@ -195,20 +227,11 @@ export const ELEMENTS: Record<ElementType, ElementDef> = {
     max: 1,
     hint: "A Trend shows the last 12 samples at most; send only those.",
   },
-  Result: {
-    props: z.strictObject({ mark: z.enum(["check", "cross"]) }),
-    description:
-      "What happened: a check or a cross. The surface (status) says how urgent it is, never the colour of the mark.",
-    fallback: null,
-    events: [],
-    dynamic: {},
-    max: 1,
-  },
   Celebrate: {
     props: z.strictObject({}),
     description:
       "Happy shrimp with confetti. It ends a flow (merged, paired); a background task finishing gets a quiet notice instead.",
-    fallback: "Result",
+    fallback: null,
     events: [],
     dynamic: {},
     max: 1,
@@ -256,13 +279,19 @@ export const ELEMENTS: Record<ElementType, ElementDef> = {
 /** Surfaces a widget may ask for; calm2 is only the OS's alternation for calm panes. */
 export const WidgetSurface = SurfaceName.exclude(["calm2"]);
 
+/** The byline's time: an `$elapsed` binding (it ticks) or a short text such as `now`. */
+export const Since = z.union([text(8), Elapsed]);
+
 export const WidgetProps = z.strictObject({
   status: Status,
   surface: WidgetSurface.optional(),
+  kind: Kind.optional(),
+  mark: Mark.optional(),
+  since: Since.optional(),
 });
 
 export const WIDGET_DESCRIPTION =
-  "The root. `status` picks the surface: calm (black), working (dark grey), notice (white, news), needs-you (orange). `surface` overrides it only for a reason, e.g. white behind a ScanCode. Its children are the elements, most important first.";
+  "The root. `status` picks the surface: calm (black), working (dark grey), notice (white, news), needs-you (orange). `surface` overrides it only for a reason, e.g. white behind a ScanCode or black for a failure. `kind` picks the icon the OS draws first (default app). `mark` is the state badge on it: check (done), cross (failed), warning, info. `since` is the byline's time: an $elapsed or a short text such as 'now'. Its children are the elements, most important first.";
 
 /** The smallest pane each element shows in (profile `square-240`). */
 export const DROPS_BELOW: Record<ElementType, PaneName | null> = Object.fromEntries(

@@ -30,12 +30,13 @@
           "maximum": 9007199254740991
         },
         "elements": {
-          "maxItems": 18,
+          "maxItems": 17,
           "type": "array",
           "items": {
             "type": "string",
             "enum": [
               "Label",
+              "Headline",
               "Value",
               "Unit",
               "Detail",
@@ -45,9 +46,7 @@
               "List",
               "Toggle",
               "Choice",
-              "Shrimp",
               "Trend",
-              "Result",
               "Celebrate",
               "ScanCode",
               "ShortCode",

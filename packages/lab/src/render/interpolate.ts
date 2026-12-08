@@ -263,8 +263,10 @@ function morphText(
 
   if (same) {
     const fromA = k < 0.5;
-    const src = fromA ? a : b;
-    const srcInk = fromA ? ia : ib;
+    // The tracking moves between the two ends' too (a headline is tighter than a small one),
+    // so the glyphs keep one size across the switch from the old runs to the new.
+    const src = tracked(fromA ? a : b, a, b, k);
+    const srcInk = ink(src, m);
     const width = lerp(sa * ia.w, ib.w, k);
     const scale = srcInk.w > 0 ? width / srcInk.w : size / (fromA ? fa : fb);
     const draw = place(recolor(src, a, b, ck), fromA ? anchorA : anchorB, fromA ? offA : offB);
@@ -312,6 +314,23 @@ export function similar(a: string, b: string): boolean {
 
 /** Scales within a rounding error of 1 are 1, so the ends draw exactly as at rest. */
 const exact = (s: number) => (Math.abs(s - 1) < 1e-9 ? 1 : s);
+
+/** The source's runs with the tracking between the two ends' (when the runs line up). */
+function tracked(src: TextDraw, a: TextDraw, b: TextDraw, k: number): TextDraw {
+  if (k <= 0 && src === a) return src;
+  if (k >= 1 && src === b) return src;
+  let changed = false;
+  const lines = src.lines.map((l, i) =>
+    l.map((r, j) => {
+      const ra = a.lines[i]?.[j];
+      const rb = b.lines[i]?.[j];
+      if (!ra || !rb || ra.letterSpacing === rb.letterSpacing) return r;
+      changed = true;
+      return { ...r, letterSpacing: lerp(ra.letterSpacing, rb.letterSpacing, k) };
+    }),
+  );
+  return changed ? { ...src, lines } : src;
+}
 
 /** The source's runs, coloured between the two ends' (when the runs line up). */
 function recolor(src: TextDraw, a: TextDraw, b: TextDraw, ck: number): TextDraw {

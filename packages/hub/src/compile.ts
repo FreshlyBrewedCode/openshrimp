@@ -129,8 +129,6 @@ export function convert(from: ElementType, to: ElementType, props: Props): Props
     }
     case "Toggle>Value":
       return { text: props.on ? "On" : "Off" };
-    case "Celebrate>Result":
-      return { mark: "check" };
     case "ShortCode>Value":
       return { text: props.code };
     case "PhoneOption>Choice": {
@@ -175,24 +173,31 @@ export function compile(
     counts.set(type, n + 1);
     elements.push({ key, type, props });
   }
+  return { ...rootOf(root.props), elements };
+}
+
+/** The root's props as a `define` carries them (unset ones left out). */
+function rootOf(p: Extract<WidgetSpec["elements"][string], { type: "Widget" }>["props"]) {
   return {
-    status: root.props.status,
-    ...(root.props.surface ? { surface: root.props.surface } : {}),
-    elements,
+    status: p.status,
+    ...(p.surface ? { surface: p.surface } : {}),
+    ...(p.kind ? { kind: p.kind } : {}),
+    ...(p.mark ? { mark: p.mark } : {}),
+    ...(p.since !== undefined ? { since: p.since } : {}),
   };
 }
 
 /**
  * The shape of a widget: everything but prop values. Two specs with the same shape differ only
- * in values, so the change goes out as a `patch` under the same `rev`; anything else (status,
- * surface, elements, their order or which props are set) is a new `rev` and a `define`.
+ * in values, so the change goes out as a `patch` under the same `rev`; anything else (the root's
+ * props: status, surface, kind, mark, since; elements, their order or which props are set) is a
+ * new `rev` and a `define`.
  */
 export function shapeOf(spec: WidgetSpec): string {
   const root = spec.elements[spec.root]!;
   if (root.type !== "Widget") return "";
   return JSON.stringify([
-    root.props.status,
-    root.props.surface ?? null,
+    rootOf(root.props),
     root.children.map((k) => {
       const el = spec.elements[k];
       return el ? [k, el.type, Object.keys(el.props as Props).sort()] : [k];
@@ -205,7 +210,9 @@ export function shapeOf(spec: WidgetSpec): string {
  * `define` is due). Empty when nothing changed.
  */
 export function diff(prev: CompiledWidget, next: CompiledWidget): Record<string, Props> | null {
-  if (prev.status !== next.status || prev.surface !== next.surface) return null;
+  const { elements: _a, ...rootA } = prev;
+  const { elements: _b, ...rootB } = next;
+  if (JSON.stringify(rootA) !== JSON.stringify(rootB)) return null;
   if (prev.elements.length !== next.elements.length) return null;
   const set: Record<string, Props> = {};
   for (let i = 0; i < next.elements.length; i++) {

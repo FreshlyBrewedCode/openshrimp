@@ -13,15 +13,15 @@ export const GUIDE_EXAMPLE = {
   state: { today: 0, day: "" },
   widgets: {
     drink: {
-      schemaVersion: 1,
+      schemaVersion: 2,
       root: "widget",
       elements: {
         widget: {
           type: "Widget",
-          props: { status: "needs-you" },
+          props: { status: "needs-you", kind: "app" },
           children: ["value", "choice", "label"],
         },
-        value: { type: "Value", props: { text: "Water", short: "drink" } },
+        value: { type: "Headline", props: { text: "A glass of water" } },
         choice: {
           type: "Choice",
           props: {

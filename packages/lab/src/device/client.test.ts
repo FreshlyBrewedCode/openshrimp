@@ -78,7 +78,7 @@ describe("DeviceClient", () => {
         v: PROTOCOL_VERSION,
         device: "lab-test",
         profile: "square-240",
-        catalog: 1,
+        catalog: 2,
         touch: true,
         audio: false,
         buttons: 3,

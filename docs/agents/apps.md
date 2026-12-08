@@ -30,15 +30,15 @@ this example valid: `validate.test.ts`.)
   "state": { "items": [], "next": 1 },
   "widgets": {
     "due": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "needs-you" },
+          "props": { "status": "needs-you", "kind": "reminder" },
           "children": ["text", "choice", "label"]
         },
-        "text": { "type": "Value", "props": { "text": { "$state": "/text" }, "short": "due" } },
+        "text": { "type": "Headline", "props": { "text": { "$state": "/text" } } },
         "choice": {
           "type": "Choice",
           "props": {
@@ -381,16 +381,16 @@ The first built-in app, a manifest in the repo
 ([`builtin/reminders.json`](../../packages/hub/src/apps/builtin/reminders.json), validated in a
 test with the same `validate` as any app). One app for every reminder.
 
-| Action   | Params                                                                                                                                                                        | Answers                                                                                                                                  |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `add`    | `text` (≤ 40, the Value's limit), `at`: `"19:00"` (today, or tomorrow if past; `"7:00"` works), `"+30m"`, ISO 8601; `repeat?`: `daily` or `weekdays` (with `at` as `"hh:mm"`) | `{ id, text, fires: "today at 19:00 (in 60 minutes)", repeats?: "every day at 19:00" }`                                                  |
-| `remove` | `id`                                                                                                                                                                          | `{ removed, text }`: off the screen, its schedules cancelled; an unknown id is an error                                                  |
-| `list`   |                                                                                                                                                                               | `{ now: "Monday 18:00", reminders: [{ id, text, next?: "tomorrow at 09:30", repeats?, status? }] }` (`status`: on the screen, or missed) |
+| Action   | Params                                                                                                                                                                           | Answers                                                                                                                                  |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `add`    | `text` (≤ 40, the Headline's limit), `at`: `"19:00"` (today, or tomorrow if past; `"7:00"` works), `"+30m"`, ISO 8601; `repeat?`: `daily` or `weekdays` (with `at` as `"hh:mm"`) | `{ id, text, fires: "today at 19:00 (in 60 minutes)", repeats?: "every day at 19:00" }`                                                  |
+| `remove` | `id`                                                                                                                                                                             | `{ removed, text }`: off the screen, its schedules cancelled; an unknown id is an error                                                  |
+| `list`   |                                                                                                                                                                                  | `{ now: "Monday 18:00", reminders: [{ id, text, next?: "tomorrow at 09:30", repeats?, status? }] }` (`status`: on the screen, or missed) |
 
-- **When it fires** (no model running): an orange needs-you card, Value = the text (`short`
-  "due"), Choice Later / Done, Label "Reminder". Two due at once are two cards.
-- **Done:** the card goes; a white notice with a check (Value = the text, Result check, Label
-  "Reminder") shows for ten minutes, then clears itself. A one-off reminder leaves the store; a
+- **When it fires** (no model running): an orange needs-you card of kind `reminder` (the bell),
+  Headline = the text, Choice Later / Done, Label "Reminders". Two due at once are two cards.
+- **Done:** the card goes; a white notice with the check badge (Headline = the text, Label
+  "Reminders") shows for ten minutes, then clears itself. A one-off reminder leaves the store; a
   repeating one stays and fires again at its next time.
 - **Later:** the card goes and comes back in 30 minutes (schedule `<id>.later`).
 - **Times** are the hub's local zone, in words: "today at 19:00", "tomorrow at 07:30", "Friday

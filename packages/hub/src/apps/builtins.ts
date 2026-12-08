@@ -23,8 +23,9 @@ export interface BuiltinApp {
 export const BUILTIN_APPS: readonly BuiltinApp[] = [
   {
     id: "reminders",
-    release: 2,
-    sha256: "378de06403e7ade31ce56e3a58af857b05a544f7080e7c1a9eb763a81e9c9c6f",
+    // Release 3: catalog version 2 (a headline, the reminder kind, done as a check mark).
+    release: 3,
+    sha256: "cc4594a701f2d51122010058d22ea2c47190fa1cf246894de14795ce5d90879e",
     manifest: reminders,
   },
 ];

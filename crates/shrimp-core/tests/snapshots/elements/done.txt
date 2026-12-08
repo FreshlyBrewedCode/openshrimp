@@ -18,7 +18,7 @@
   state@0: text 153.58,16.75 w56.42 lh25 24@700 #000000 "Done"
   result/markCheck: glyph markCheck 128.58,20.25 18x18 #000000
 == strip: strip Row on white · Value:show Result:mark Label:show
-  name@0: text 30,8 w20.68 lh18 14@600 #5A5652 "api"
+  name@0: text 30,7.5 w22.16 lh19 15@600 #5A5652 "api"
   state@0: text 174.74,9 w35.27 lh16 15@700 #000000 "Done"
   result/markCheck: glyph markCheck 149.74,8 18x18 #000000
 == narrow: third Narrow on white · Value:show Label:show

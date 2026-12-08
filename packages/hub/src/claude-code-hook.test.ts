@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FALLBACK_HEADLINE } from "./agents.ts";
 import { serve, type Serving } from "./server.ts";
 import { TokenStore } from "./tokens.ts";
 
@@ -50,12 +51,17 @@ function seen(s: Serving, session: string): Seen | null {
   const w = s.hub.get(`agent-${session}`);
   if (!w) return null;
   const el = w.spec.elements as Record<string, { props: Record<string, unknown> }>;
-  const detail = el.detail?.props.text as unknown[] | undefined;
+  const status = String(el.widget!.props.status);
+  // The headline stands in for the detail until integrations report one (#67).
+  const headline = String(el.headline!.props.text);
+  const fallback = (Object.values(FALLBACK_HEADLINE) as string[]).includes(headline);
   return {
-    state: String(el.state!.props.text),
+    state: ({ working: "Working", "needs-you": "Needs you", notice: "Done" } as const)[
+      status as "working"
+    ],
     label: String(el.name!.props.text),
-    detail: typeof detail?.[0] === "string" ? detail[0] : undefined,
-    status: String((w.spec.elements.widget as { props: { status: string } }).props.status),
+    detail: fallback ? undefined : headline,
+    status,
   };
 }
 async function until<T>(

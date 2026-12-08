@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { AGENT_TTL_MS, Agents, agentWidget } from "./agents.ts";
+import { AGENT_TTL_MS, Agents, agentWidget, FALLBACK_HEADLINE } from "./agents.ts";
 import { Hub, PATCH_INTERVAL_MS } from "./hub.ts";
 import { ANSWERED_MS } from "@openshrimp/os";
 import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
@@ -117,7 +117,7 @@ describe("devices", () => {
     const d = ready(hub, { elements: ["Label", "Value", "Bar"] });
     ok(
       hub.show({
-        schemaVersion: 1,
+        schemaVersion: 2,
         root: "w",
         elements: {
           w: { type: "Widget", props: { status: "calm" }, children: ["v", "s"] },
@@ -164,13 +164,21 @@ describe("devices", () => {
     const p = new FakeDevice(hub);
     p.send(hello({ profile: "round-466" }));
     expect(p.received[0]).toMatchObject({ code: "profile" });
+    // A device on catalog version 1 would draw version-2 widgets wrongly: told to update.
+    const old = new FakeDevice(hub);
+    old.send(hello({ catalog: 1 }));
+    expect(old.received[0]).toMatchObject({
+      code: "catalog",
+      fatal: true,
+      message: "this hub speaks catalog version 2, not 1: update the device's firmware",
+    });
     const e = new FakeDevice(hub);
     e.send({ t: "event", kind: "button", button: "top", press: "short" });
     expect(e.received[0]).toMatchObject({ code: "hello-first" });
     const silent = new FakeDevice(hub);
     clock.advance(6000);
     expect(silent.received[0]).toMatchObject({ code: "hello-first" });
-    expect(lines.filter((l) => l.includes("refused"))).toHaveLength(4);
+    expect(lines.filter((l) => l.includes("refused"))).toHaveLength(5);
   });
 
   test("events are acknowledged, and a re-sent event is not applied twice", () => {
@@ -190,11 +198,11 @@ describe("devices", () => {
 
 describe("events", () => {
   const ask = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     root: "w",
     elements: {
       w: { type: "Widget", props: { status: "needs-you" }, children: ["q", "c"] },
-      q: { type: "Value", props: { text: "Push?" } },
+      q: { type: "Headline", props: { text: "Push?" } },
       c: {
         type: "Choice",
         props: {
@@ -278,7 +286,7 @@ describe("events", () => {
     const d = ready(hub);
     const { id } = ok(
       hub.show({
-        schemaVersion: 1,
+        schemaVersion: 2,
         root: "w",
         elements: {
           w: { type: "Widget", props: { status: "calm" }, children: ["l", "t"] },
@@ -343,7 +351,7 @@ describe("the scene policy runs in the hub", () => {
     ok(hub.update(id, { widget: notice("Remind") })); // the same widget: not news
     clock.advance(60_000);
     expect(surface()).not.toBe("white"); // quiet after five minutes
-    ok(hub.update(id, { widget: notice("Done") }));
+    ok(hub.update(id, { widget: notice("Tests pass") }));
     expect(surface()).toBe("white");
     clock.advance(4 * 60_000);
     expect(surface()).toBe("white");
@@ -360,11 +368,14 @@ describe("agents", () => {
     const t0 = clock.now();
     ok(agents.report("s1", { label: "openshrimp · main", state: "working", detail: "Bash" }));
     const def = d.of("define").at(-1)!;
-    expect(def).toMatchObject({ id: "agent-s1", status: "working" });
-    expect(def.elements.find((e) => e.key === "detail")!.props.text).toEqual([
-      "Bash",
-      { $elapsed: new Date(t0).toISOString().replace(".000Z", "Z") },
-    ]);
+    expect(def).toMatchObject({
+      id: "agent-s1",
+      status: "working",
+      kind: "agent",
+      since: { $elapsed: new Date(t0).toISOString().replace(".000Z", "Z") },
+    });
+    // Version 2: the detail stands in as the headline until the integration reports one (#67).
+    expect(def.elements.find((e) => e.key === "headline")!.props.text).toBe("Bash");
     d.take();
     // The same report again changes nothing (hooks may repeat themselves).
     clock.advance(5000);
@@ -373,7 +384,7 @@ describe("agents", () => {
     ok(agents.report("s1", { label: "openshrimp · main", state: "needs-you", detail: "git push" }));
     expect(d.of("define").at(-1)).toMatchObject({ status: "needs-you", rev: 1 });
     ok(agents.report("s1", { label: "openshrimp · main", state: "done" }));
-    expect(d.of("define").at(-1)).toMatchObject({ status: "notice" });
+    expect(d.of("define").at(-1)).toMatchObject({ status: "notice", mark: "check" });
     expect(d.of("scene").at(-1)!.scene.panes[0]!.surface).toBe("white");
     expect(agents.remove("s1")).toBe(true);
     expect(hub.has("agent-s1")).toBe(false);
@@ -393,12 +404,11 @@ describe("agents", () => {
     const spec = hub.get("agent-s2")!.spec;
     expect((spec.elements.name!.props as { text: string }).text).toHaveLength(24);
     agents.report("s3", { label: "openshrimp-hub · feature/branch-name", state: "done" });
-    const p3 = hub.get("agent-s3")!.spec.elements.name!.props as { text: string; short?: string };
-    expect(p3.text).toBe("openshrimp-hub · featur…");
-    expect(p3.short).toBeUndefined(); // 14 characters: more than a short label may hold
+    const p3 = hub.get("agent-s3")!.spec.elements.name!.props as { text: string };
+    expect(p3).toEqual({ text: "openshrimp-hub · featur…" }); // one name: no short form
     agents.report("s4", { label: "openshrimp · feature/branch-name", state: "done" });
-    const p4 = hub.get("agent-s4")!.spec.elements.name!.props as { text: string; short?: string };
-    expect(p4).toEqual({ text: "openshrimp · feature/br…", short: "openshrimp" });
+    const p4 = hub.get("agent-s4")!.spec.elements.name!.props as { text: string };
+    expect(p4).toEqual({ text: "openshrimp · feature/br…" });
     const bad = agents.report("s2", { label: "x", state: "sleeping" });
     expect(!bad.ok && bad.error).toContain("state");
     expect(agents.report("bad id!", { label: "x", state: "done" }).ok).toBe(false);
@@ -408,8 +418,7 @@ describe("agents", () => {
     const { hub, clock } = setup();
     const agents = new Agents(hub, clock);
     const detailOf = () =>
-      (hub.get("agent-s4")!.spec.elements.detail?.props as { text: unknown[] } | undefined)
-        ?.text[0];
+      (hub.get("agent-s4")!.spec.elements.headline!.props as { text: string }).text;
     const report = (state: "working" | "needs-you" | "done", detail?: string) =>
       ok(agents.report("s4", { label: "x", state, detail }));
     report("needs-you", "Allow Bash");
@@ -418,7 +427,7 @@ describe("agents", () => {
     report("needs-you"); // the notification, six seconds later
     expect(hub.get("agent-s4")).toEqual(before); // same detail, same elapsed start
     report("working"); // the state changed: the old detail does not follow
-    expect(detailOf()).toEqual({ $elapsed: expect.any(String) }); // only the elapsed time
+    expect(detailOf()).toBe(FALLBACK_HEADLINE.working); // a stand-in, never a state word
     report("working", "Thinking");
     report("working");
     expect(detailOf()).toBe("Thinking");
@@ -446,7 +455,9 @@ describe("agents", () => {
 
   test("every agent widget validates", () => {
     const { hub } = setup();
-    for (const state of ["working", "needs-you", "done"] as const)
+    for (const state of ["working", "needs-you", "done"] as const) {
       ok(hub.show(agentWidget({ label: "x", state, detail: "y".repeat(32) }, 0)));
+      ok(hub.show(agentWidget({ label: "x", state }, 0)));
+    }
   });
 });

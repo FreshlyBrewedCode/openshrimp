@@ -11,7 +11,6 @@ mkdir -p "$out"
 pages="r3-elements R3Elements 992 1000
 r4-elements R4Elements 992 640
 r3-ladder R3Ladder 1340 960
-r4-outcome R4Outcome 992 1240
 r4-handoff R4Handoff 992 1240
 scenarios?id=agents-and-timer Scenarios 1900 1500"
 # LD_LIBRARY_PATH is cleared because an inherited one breaks Nix's Chromium (glibc mismatch).

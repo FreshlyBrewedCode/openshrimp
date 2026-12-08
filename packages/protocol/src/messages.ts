@@ -4,7 +4,10 @@ import {
   ELEMENTS,
   ELEMENT_TYPES,
   Elapsed,
+  Kind,
+  Mark,
   MAX_ELEMENTS,
+  Since,
   Progress,
   Status,
   WidgetSurface,
@@ -205,6 +208,12 @@ export const Define = z.strictObject({
   rev: z.number().int().nonnegative(),
   status: Status,
   surface: WidgetSurface.optional(),
+  /** The kind icon (catalog version 2); absent: `app`. */
+  kind: Kind.optional(),
+  /** The state badge the widget set; the device adds `question` itself. */
+  mark: Mark.optional(),
+  /** The byline's time: a short text or an `$elapsed` the device ticks. */
+  since: Since.optional(),
   elements: z.array(DefinedElement).max(MAX_ELEMENTS),
 });
 export type Define = Omit<z.infer<typeof Define>, "elements"> & { elements: DefinedElement[] };

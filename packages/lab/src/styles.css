@@ -114,6 +114,98 @@ nav a:focus-visible {
 .block {
   display: block;
 }
+.grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 40px;
+}
+/* Round 5's boards (pages/Round5.tsx): rows of pane sizes, columns of widgets. */
+.r5-matrix {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-x: auto;
+}
+.r5-row {
+  display: flex;
+  gap: 32px;
+  align-items: flex-start;
+}
+.r5-rowlab,
+.r5-colh {
+  font:
+    700 11px/15px Inter,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.06em;
+  color: #b23a0a;
+  width: 64px;
+  flex: none;
+  padding-top: 4px;
+}
+.r5-colh {
+  color: #161616;
+  font-size: 12px;
+  width: 240px;
+}
+.r5-rowlab span,
+.r5-colh span {
+  display: block;
+  font-weight: 500;
+  color: #5a5a5a;
+  letter-spacing: 0;
+}
+.note {
+  font:
+    400 12px/16px Inter,
+    system-ui,
+    sans-serif;
+  color: #5a5a5a;
+  min-height: 32px;
+}
+.r5-kind {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 92px;
+  font:
+    400 12px/16px Inter,
+    system-ui,
+    sans-serif;
+}
+.r5-tile {
+  width: 92px;
+  height: 92px;
+  border-radius: 18px;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.r5-chip {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 0 1px #0a0a0b;
+}
+.r5-badges {
+  border-collapse: collapse;
+  font:
+    600 13px/18px Inter,
+    system-ui,
+    sans-serif;
+}
+.r5-badges th {
+  text-align: left;
+  padding-right: 16px;
+}
+.r5-badges td {
+  padding: 6px 12px 6px 0;
+}
 .ladder {
   display: grid;
   grid-template-columns: 96px repeat(4, 240px);
@@ -566,7 +658,8 @@ nav a:focus-visible {
     font-size: 30px;
     line-height: 34px;
   }
-  .grid3 {
+  .grid3,
+  .grid2 {
     grid-template-columns: repeat(auto-fit, minmax(262px, 1fr));
     column-gap: 40px;
   }

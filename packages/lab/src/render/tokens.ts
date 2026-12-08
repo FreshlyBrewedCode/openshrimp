@@ -23,6 +23,8 @@ export interface SurfaceColors {
   track: string;
   accent: string;
   muted: string;
+  off: string;
+  onAccent: string;
 }
 
 /** A surface's colour roles, resolved to hex. */
@@ -37,6 +39,8 @@ export function surfaceColors(name: SurfaceName): SurfaceColors {
     track: color(s.track),
     accent: color(s.accent),
     muted: color(s.muted),
+    off: color(s.off),
+    onAccent: color(s.onAccent),
   };
 }
 
@@ -62,7 +66,11 @@ export function stepFor(size: { w: number; h: number }): PaneName {
   return "strip";
 }
 
-type MetricValue = number | Partial<Record<PaneName, number>> | number[];
+type MetricValue =
+  | number
+  | Partial<Record<PaneName, number>>
+  | number[]
+  | Partial<Record<PaneName, number[]>>;
 
 function rawMetric(element: string, key: string): MetricValue | undefined {
   return P.metrics[element]?.[key];
@@ -72,7 +80,7 @@ function rawMetric(element: string, key: string): MetricValue | undefined {
 export function metric(element: string, key: string, step?: PaneName): number {
   const v = rawMetric(element, key);
   if (typeof v === "number") return v;
-  if (v && !Array.isArray(v) && step && typeof v[step] === "number") return v[step];
+  if (v && !Array.isArray(v) && step && typeof v[step] === "number") return v[step] as number;
   throw new Error(`tokens.json has no metric ${element}.${key}${step ? ` for ${step}` : ""}`);
 }
 
@@ -80,21 +88,31 @@ export function metric(element: string, key: string, step?: PaneName): number {
 export function metricAt(element: string, key: string, step: PaneName): number | undefined {
   const v = rawMetric(element, key);
   if (typeof v === "number") return v;
-  if (v && !Array.isArray(v)) return v[step];
+  if (v && !Array.isArray(v) && typeof v[step] === "number") return v[step] as number;
   return undefined;
 }
 
-export function metricList(element: string, key: string): number[] {
+/** A list from `metrics`; with `step`, the list for that pane (`[]` where it has none). */
+export function metricList(element: string, key: string, step?: PaneName): number[] {
   const v = rawMetric(element, key);
-  if (!Array.isArray(v)) throw new Error(`tokens.json metric ${element}.${key} is not a list`);
-  return v;
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === "object" && step) {
+    const at = (v as Partial<Record<PaneName, number[] | number>>)[step];
+    if (Array.isArray(at)) return at;
+    if (at === undefined) return [];
+  }
+  throw new Error(
+    `tokens.json metric ${element}.${key} is not a list${step ? ` for ${step}` : ""}`,
+  );
 }
 
 export type TypeName =
   | "value"
+  | "headline"
+  | "headlineSmall"
   | "unit"
   | "label"
-  | "overline"
+  | "time"
   | "detail"
   | "listRow"
   | "button"

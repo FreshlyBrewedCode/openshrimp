@@ -81,9 +81,12 @@ const AskArgs = z.strictObject({
   // An array of two rather than a tuple: a tuple spells the option out twice in JSON Schema.
   options: z.array(AskOption).length(2).describe("Two options, e.g. No / Yes."),
   primary: z
-    .union([z.literal(0), z.literal(1)])
+    .union([z.literal(0), z.literal(1)], {
+      error:
+        "primary is 0 or 1: the index of the option to emphasise (the filled one), not its label or value. Default 1.",
+    })
     .optional()
-    .describe("The filled option (default 1)."),
+    .describe("0 or 1: the index of the option to emphasise (the filled one). Default 1."),
   label: z.string().min(1).max(24).optional().describe("Who asks, e.g. the project."),
   timeout_seconds: z
     .number()

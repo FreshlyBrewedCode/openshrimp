@@ -171,9 +171,20 @@ describe("the report (version 2: project, headline)", () => {
     d.send({ t: "event", kind: "button", button: "bottom", press: "short" });
     d.send({ t: "event", kind: "button", button: "top", press: "long" });
     expect(hub.has("agent-q")).toBe(false);
-    // Gone for good while it says the same; a new question comes back with buttons.
-    ok(agents.report("q", ask));
+    // Gone while the agent only repeats itself (no choices: the same ask repeated).
+    ok(agents.report("q", { project: "openshrimp", state: "needs-you" }));
     expect(hub.has("agent-q")).toBe(false);
+    expect(agents.status("q")!.answer).toEqual({ value: "Push", label: "Push", choice: 1 });
+    // The same question with its choices after it left is asked again: shown, no answer yet.
+    ok(agents.report("q", ask));
+    expect(view(hub, "q")).toMatchObject({ root: { status: "needs-you" }, headline: ask.question });
+    expect(view(hub, "q")!.choice).toBeDefined();
+    expect(agents.status("q")!.answer).toBeUndefined();
+    // Answered again, it settles with the new answer.
+    d.send({ t: "event", kind: "choose", widget: "agent-q", element: "choice", value: "0" });
+    clock.advance(1000);
+    expect(view(hub, "q")!.headline).toBe("Wait");
+    expect(agents.status("q")!.answer).toEqual({ value: "Wait", label: "Wait", choice: 0 });
     ok(agents.report("q", { ...ask, question: "Tag it?", choices: ["Tag", "Skip"] }));
     expect(view(hub, "q")).toMatchObject({ root: { status: "needs-you" }, headline: "Tag it?" });
   });
@@ -218,6 +229,17 @@ describe("the report (version 2: project, headline)", () => {
     expect(view(hub, "q")!.headline).toBe("Ship");
     clock.advance(60_000);
     expect(hub.has("agent-q")).toBe(false);
+    // Left by itself, the same question with its choices is asked again (#94 review).
+    ok(
+      agents.report("q", {
+        project: "p",
+        state: "needs-you",
+        question: "Ship it?",
+        choices: ["Ship", "Wait"],
+      }),
+    );
+    expect(view(hub, "q")!.root.status).toBe("needs-you");
+    expect(agents.status("q")!.answer).toBeUndefined();
   });
 
   test("an answered ask whose choice is a state word keeps the question as its headline", () => {

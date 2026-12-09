@@ -443,7 +443,12 @@ export class Agents {
       leaveAt: sameState ? prev?.leaveAt : undefined,
       place: this.hub.has(widget) && prev ? prev.place : this.nextPlace,
     };
-    if (prev?.answer && sameState && prev.question === next.question) next.answer = prev.answer;
+    // The same ask repeated keeps its answer: any report while the answered ask is on the screen,
+    // and one that does not carry the choices again after it left. A report that carries them
+    // after it left (timed out or dismissed) asks again: a new ask, shown, waiting for an answer.
+    const askedAgain = !!prev?.left && r.choices !== undefined;
+    if (prev?.answer && sameState && prev.question === next.question && !askedAgain)
+      next.answer = prev.answer;
     // It stays away after it left while it says the same: finished, or the same answered ask.
     if (prev && sameState && (finished(next.state) || next.answer)) next.left = prev.left;
     // Check the widget before keeping anything: a report the screen can't show is refused, never

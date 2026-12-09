@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { installBuiltins } from "./apps/builtins.ts";
-import { APP_GUIDE, GUIDE_EXAMPLE } from "./apps/guide.ts";
+import { APP_GUIDE, GUIDE_EXAMPLE, POMODORO_EXAMPLE } from "./apps/guide.ts";
 import { AppRuntime } from "./apps/runtime.ts";
 import { countdownApp } from "./apps/test-apps.ts";
 import { openData } from "./data.ts";
@@ -194,6 +194,39 @@ describe("building apps", () => {
     expect(v.errors).toEqual([]);
     expect(v.warnings).toEqual([]);
     expect(APP_GUIDE).toContain(JSON.stringify(GUIDE_EXAMPLE));
+    const p = await apps.validate(POMODORO_EXAMPLE);
+    expect(p.errors).toEqual([]);
+    expect(p.warnings).toEqual([]);
+    expect(APP_GUIDE).toContain(JSON.stringify(POMODORO_EXAMPLE));
+  });
+
+  test("the pomodoro's other tries say exactly what to write (#96)", async () => {
+    const { call } = await setup();
+    const timer = POMODORO_EXAMPLE.widgets.timer;
+    const tries = [
+      // A camelCase template name.
+      { widgets: { focusTimer: timer }, want: 'write "focus-timer"' },
+      // The root's status bound to state.
+      {
+        widgets: {
+          timer: {
+            ...timer,
+            elements: {
+              ...timer.elements,
+              w: { ...timer.elements.w, props: { status: { $state: "/status" }, kind: "timer" } },
+            },
+          },
+        },
+        want: "Write one template (or widget) per status",
+      },
+    ];
+    for (const t of tries) {
+      const r = await call("app_define", {
+        manifest: { ...POMODORO_EXAMPLE, widgets: { ...POMODORO_EXAMPLE.widgets, ...t.widgets } },
+      });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain(t.want);
+    }
   });
 
   test("define returns errors as data a model can fix; nothing is kept", async () => {

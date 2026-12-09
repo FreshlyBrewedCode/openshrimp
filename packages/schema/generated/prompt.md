@@ -15,14 +15,15 @@ RULES
 - Status sets the surface: calm (black, the default), working (dark grey), notice (white: news, e.g. a background task finished), needs-you (orange: it waits for the user). No green or red exists.
 - Kind picks the icon: agent, timer, reminder, mail, battery, device, app (agent is the shrimp, for any coding agent; app is the fallback).
 - Mark is the state badge on the icon: check (with status notice), cross (with status notice or needs-you), warning (with status notice or needs-you), info (with status calm or notice). A working widget has no mark. A failure is usually a notice with surface black and the cross. The question badge is drawn by the screen on an ask; never set it.
-- Element keys are short lower-case words or dashes, e.g. "value", "last-tool".
-- A prop may be { "$state": "/path" } to read a live value the hub keeps up to date (seed it in "state").
+- Element keys are short lower-case words or dashes, e.g. "value", "last-tool" (not "lastTool").
+- A prop may be { "$state": "/path" } to read a live value the hub keeps up to date (seed it in "state"). The root Widget's props (status, kind, mark, since) are never bound: one widget per status.
 - No other expressions ($cond, $template, $computed, visible, repeat, on): the device evaluates nothing but the time values below.
 
 TIME VALUES (the device ticks them itself; timestamps are ISO 8601 with a zone)
 - { "$countdown": "<time>", "format"?: "clock" | "short" }: time left, e.g. 12:40 (clock, default) or 3m 12s. In Value.text or a Detail part.
 - { "$elapsed": "<time>", "format"?: "clock" | "short" }: time since, e.g. 3m 12s (short, default). In Value.text or a Detail part.
 - { "$progress": "<start>", "to": "<end>", "remaining"?: true }: 0 to 1 between two times (1 to 0 with remaining). In Bar.value or EdgeGauge.value.
+- A time known only when the widget is shown (a timer started now): bind it, { "$countdown": { "$state": "/end" } } or { "$progress": { "$state": "/start" }, "to": { "$state": "/end" } }, and put ISO times in state. The device still ticks it; never re-show a widget every minute to count down.
 
 ELEMENTS (17, plus the Widget root)
 - Widget: { status: "calm" | "working" | "notice" | "needs-you", surface?: "black" | "grey" | "white" | "orange", kind?: "agent" | "timer" | "reminder" | "mail" | "battery" | "device" | "app", mark?: "check" | "cross" | "warning" | "info", since?: string(1-8) | { $elapsed: ISO 8601 time, format?: "clock" | "short" } }

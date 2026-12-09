@@ -10,7 +10,17 @@ import {
   type ElementType,
   type Mark,
 } from "./catalog.ts";
-import { Countdown, Elapsed, Progress, TIME_DIRECTIVE_KEYS } from "./time.ts";
+import {
+  Countdown,
+  CountdownInput,
+  Elapsed,
+  ElapsedInput,
+  Progress,
+  ProgressInput,
+  TIME_DIRECTIVE_KEYS,
+  timeFields,
+  Timestamp,
+} from "./time.ts";
 
 /**
  * Widget rules on top of json-render: one `Widget` root with a flat, ordered list of elements
@@ -22,6 +32,24 @@ import { Countdown, Elapsed, Progress, TIME_DIRECTIVE_KEYS } from "./time.ts";
 export const INTERACTIVE: readonly ElementType[] = ["Choice", "PhoneOption", "Toggle"];
 /** Element keys: short, lower case, readable in events and patches. */
 export const ELEMENT_KEY = /^[a-z][a-z0-9-]{0,23}$/;
+
+/** A key or name as `ELEMENT_KEY` allows it (`breakAsk` → `break-ask`), or null. */
+export function keyFor(name: string): string | null {
+  const k = name
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^[^a-z]+|-+$/g, "")
+    .slice(0, 24)
+    .replace(/-+$/, "");
+  return ELEMENT_KEY.test(k) ? k : null;
+}
+
+/** What to write instead of a key `ELEMENT_KEY` refuses. */
+export const keyFix = (name: string) => {
+  const k = keyFor(name);
+  return `${k ? `write "${k}": ` : ""}1 to 24 lower-case letters, digits or dashes, starting with a letter`;
+};
 /**
  * Words that only say a state. A widget never writes one as its hero: the surface and the badge
  * say it (round 5). Compared without case and trailing punctuation.
@@ -55,7 +83,7 @@ const GONE: Record<string, string> = {
 };
 
 export const StateRef = z.strictObject({ $state: z.string().startsWith("/") });
-const TimeText = z.union([Countdown, Elapsed]);
+const TimeText = z.union([CountdownInput, ElapsedInput]);
 
 // ---------- input schemas (with bindings), used for JSON Schema and MCP tool inputs ----------
 
@@ -71,7 +99,7 @@ function inputSchema(type: ElementType): z.ZodObject {
       const part = z.union([z.string().min(1).max(32), StateRef, TimeText]);
       wrapped = z.union([z.string().min(1).max(40), part, z.array(part).min(1).max(3)]);
     } else if (dyn === "text") wrapped = z.union([base, StateRef, TimeText]);
-    else if (dyn === "fraction") wrapped = z.union([base, StateRef, Progress]);
+    else if (dyn === "fraction") wrapped = z.union([base, StateRef, ProgressInput]);
     else wrapped = z.union([base, StateRef]);
     shape[key] = optional ? wrapped.optional() : wrapped;
   }
@@ -260,6 +288,18 @@ function substituteBindings(
         return value;
       }
       const hit = getPointer(state, parsed.data.$state);
+      const held = hit.found && isObject(hit.value) ? hit.value : undefined;
+      const k = held && TIME_DIRECTIVE_KEYS.find((t) => t in held);
+      if (k) {
+        // A time value through state (the pomodoro's second try, #96): state holds plain values.
+        issues.push({
+          severity: "error",
+          path,
+          message: `${where} binds ${parsed.data.$state} to a time value (${k}); state holds plain values. Write the time value in the widget and bind its time instead: ${q(prop)}: ${k === "$progress" ? '{ "$progress": { "$state": "/start" }, "to": { "$state": "/end" } }' : `{ "${k}": { "$state": "/end" } }`}, with ISO 8601 times in state (e.g. new Date(ctx.now + 25 * 60000).toISOString()).`,
+        });
+        skip.add(prop);
+        return value;
+      }
       if (hit.found) return hit.value;
       issues.push({
         severity: "warning",
@@ -287,9 +327,52 @@ function substituteBindings(
         skip.add(prop);
         return value;
       }
+      // Its times may be { "$state": "/path" } (#96): read them from the state the widget has
+      // now (an app's template at define time: often none yet; each show: the state it passes).
+      const bound: Record<string, unknown> = { ...value };
+      let unbound = false;
+      for (const f of timeFields(timeKey)) {
+        const v = bound[f];
+        if (!isObject(v) || !("$state" in v)) continue;
+        const ref = StateRef.safeParse(v);
+        if (!ref.success) {
+          issues.push({
+            severity: "error",
+            path: `${path}/${f}`,
+            message:
+              `${where}: ${timeKey} ${f === timeKey ? "" : `${f} `}has a malformed binding; write { "$state": "/path" } with a JSON Pointer path.`.replace(
+                "  ",
+                " ",
+              ),
+          });
+          skip.add(prop);
+          return value;
+        }
+        const hit = getPointer(state, ref.data.$state);
+        if (!hit.found) {
+          issues.push({
+            severity: "warning",
+            path: `${path}/${f}`,
+            message: `${where}: ${timeKey} binds ${ref.data.$state}, which the widget's state does not hold; the hub must supply it (an ISO 8601 time).`,
+          });
+          bound[f] = "2026-01-01T00:00:00Z";
+          unbound = true;
+          continue;
+        }
+        if (!Timestamp.safeParse(hit.value).success) {
+          issues.push({
+            severity: "error",
+            path: `${path}/${f}`,
+            message: `${where}: ${timeKey} binds ${ref.data.$state}, which is ${describeValue(hit.value)}; the state must hold an ISO 8601 time with a zone there, e.g. new Date(ctx.now + 25 * 60000).toISOString().`,
+          });
+          skip.add(prop);
+          return value;
+        }
+        bound[f] = hit.value;
+      }
       const schema =
         timeKey === "$countdown" ? Countdown : timeKey === "$elapsed" ? Elapsed : Progress;
-      const parsed = schema.safeParse(value);
+      const parsed = schema.safeParse(bound);
       if (!parsed.success) {
         for (const iss of parsed.error.issues) {
           const field = iss.path.length ? propPath(iss.path) : timeKey;
@@ -297,7 +380,7 @@ function substituteBindings(
             severity: "error",
             path: `${path}${iss.path.length ? ptr(...(iss.path as (string | number)[])) : ""}`,
             message:
-              `${where}: ${timeKey} ${field === timeKey ? "" : `${field} `}${isTimestampIssue(iss, field, timeKey) ? `is ${describeValue(getPointer(value, ptr(...(iss.path as (string | number)[]))).value)}; it must be an ISO 8601 time with a zone (a moment, not a duration), e.g. 2026-12-04T09:20:00Z` : iss.code === "unrecognized_keys" ? `has unknown keys ${iss.keys.map(q).join(", ")}` : iss.message}.`.replace(
+              `${where}: ${timeKey} ${field === timeKey ? "" : `${field} `}${isTimestampIssue(iss, field, timeKey) ? `is ${describeValue(getPointer(value, ptr(...(iss.path as (string | number)[]))).value)}; it must be an ISO 8601 time with a zone (a moment, not a duration), e.g. 2026-12-04T09:20:00Z, or { "$state": "/end" } where the state holds one` : iss.code === "unrecognized_keys" ? `has unknown keys ${iss.keys.map(q).join(", ")}` : iss.message}.`.replace(
                 "  ",
                 " ",
               ),
@@ -308,7 +391,7 @@ function substituteBindings(
       }
       if (timeKey === "$progress") {
         const p = parsed.data as Progress;
-        if (Date.parse(p.to) <= Date.parse(p.$progress))
+        if (!unbound && Date.parse(p.to) <= Date.parse(p.$progress))
           issues.push({
             severity: "error",
             path,
@@ -417,7 +500,7 @@ export function validateWidget(input: unknown): ValidationResult {
     if (!ELEMENT_KEY.test(key))
       error(
         base,
-        `Element key ${q(key)} is not allowed; use 1 to 24 lower-case letters, digits or dashes, starting with a letter (e.g. "value", "last-tool").`,
+        `Element key ${q(key)} is not allowed; ${keyFix(key)} (e.g. "value", "last-tool").`,
       );
     if (!isObject(el)) {
       error(base, `${q(key)} must be an object { type, props }.`);
@@ -587,6 +670,21 @@ function checkRoot(
     const { mark: _, ...rest } = props;
     props = rest;
   }
+  // The root reads no state: the hub places a widget by its root before it reads the state.
+  for (const [k, v] of Object.entries(props))
+    if (isObject(v) && "$state" in v) {
+      error(
+        `${base}/props/${k}`,
+        k === "status" || k === "surface" || k === "mark"
+          ? `The root Widget: ${k} cannot be bound to $state; the hub reads the root's ${k} to place and wake the screen before it reads the state. Write one template (or widget) per ${k}, e.g. "focus" with status "working" and "ask" with status "needs-you", and show the one that fits.`
+          : k === "since"
+            ? `The root Widget: since cannot be bound to $state; write a short text ("now") or { "$elapsed": "<ISO time>" }, or put the run-time time in a Value or Detail: { "$elapsed": { "$state": "/start" } }.`
+            : `The root Widget: ${k} cannot be bound to $state; write it as a plain value.`,
+      );
+      // Checked on as if it were plain, so this is its only error.
+      const { [k]: _, ...rest } = props;
+      props = k === "status" ? { ...rest, status: "calm" } : rest;
+    }
   const parsed = WidgetProps.safeParse(props);
   if (!parsed.success) {
     for (const iss of parsed.error.issues)

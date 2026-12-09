@@ -1,5 +1,5 @@
 import { createDirectiveRegistry, resolveElementProps } from "@json-render/core";
-import { isTimeDirective, timeDirectives } from "./time.ts";
+import { bindTimes, isTimeDirective, timeDirectives } from "./time.ts";
 import type { WidgetSpec } from "./widget.ts";
 
 /**
@@ -23,7 +23,7 @@ export function resolveWidget(
   const elements: Record<string, unknown> = {};
   const times: string[] = [];
   for (const [key, el] of Object.entries(widget.elements)) {
-    const raw = el.props as Record<string, unknown>;
+    const raw = bindStateTimes(el.props as Record<string, unknown>, state);
     const props = resolveElementProps(raw, { stateModel: state, directives });
     const parts = Array.isArray(raw.text) ? raw.text : [raw.text];
     const shown = Array.isArray(props.text) ? props.text : [props.text];
@@ -36,4 +36,26 @@ export function resolveWidget(
     elements[key] = { ...el, props };
   }
   return { ...widget, elements, ...(times.length ? { times } : {}) } as ResolvedWidget;
+}
+
+/** Props with the `$state` times of their time values read from `state` (#96). */
+function bindStateTimes(
+  props: Record<string, unknown>,
+  state: Record<string, unknown>,
+): Record<string, unknown> {
+  const read = (pointer: string) => {
+    let cur: unknown = state;
+    for (const raw of pointer.split("/").slice(1)) {
+      const part = raw.replaceAll("~1", "/").replaceAll("~0", "~");
+      cur =
+        typeof cur === "object" && cur !== null
+          ? (cur as Record<string, unknown>)[part]
+          : undefined;
+    }
+    return cur;
+  };
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(props))
+    out[k] = Array.isArray(v) ? v.map((p) => bindTimes(p, read)) : bindTimes(v, read);
+  return out;
 }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   ELEMENT_KEY,
+  keyFix,
   validateWidget,
   WidgetSpecSchema,
   type Issue,
@@ -221,7 +222,7 @@ export function checkManifest(input: unknown): ManifestCheck {
       if (!TEMPLATE_NAME.test(name))
         error(
           base,
-          `Template name ${q(name)} is not allowed; use 1 to 24 lower-case letters, digits or dashes, starting with a letter.`,
+          `Template name ${q(name)} is not allowed; ${keyFix(name)} (and use that name in on and in tools.screen.show).`,
         );
       if (Object.keys(templates).length >= MAX_TEMPLATES) {
         error(base, `An app has at most ${MAX_TEMPLATES} templates.`);

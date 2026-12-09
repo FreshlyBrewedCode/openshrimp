@@ -31,6 +31,43 @@ export const Progress = z.strictObject({
   remaining: z.boolean().optional(),
 });
 
+/**
+ * A time of a time value bound to state (#96): `{ "$countdown": { "$state": "/end" } }`. The
+ * widget's state (an app's show passes it) must hold an ISO 8601 time there; the hub reads it
+ * and the device gets the time itself, so a countdown known only at run time ticks on the device.
+ */
+const TimeRef = z.strictObject({ $state: z.string().startsWith("/") });
+const At = z.union([Timestamp, TimeRef]);
+/** The time values as a widget may write them: each time a timestamp or a `$state` binding. */
+export const CountdownInput = Countdown.extend({ $countdown: At });
+export const ElapsedInput = Elapsed.extend({ $elapsed: At });
+export const ProgressInput = Progress.extend({ $progress: At, to: At });
+
+/** The fields of a time value that hold a time. */
+export const timeFields = (timeKey: (typeof TIME_DIRECTIVE_KEYS)[number]): string[] =>
+  timeKey === "$progress" ? ["$progress", "to"] : [timeKey];
+
+/**
+ * A time value with its `$state` times read through `read` (a JSON Pointer → the value, or
+ * undefined); anything else comes back as it is. The hub does this before a widget reaches the
+ * device, which only ever sees timestamps.
+ */
+export function bindTimes(value: unknown, read: (pointer: string) => unknown): unknown {
+  if (!isTimeDirective(value)) return value;
+  const key = TIME_DIRECTIVE_KEYS.find((k) => k in value)!;
+  const out: Record<string, unknown> = { ...value };
+  for (const f of timeFields(key)) {
+    const v = out[f];
+    if (
+      typeof v === "object" &&
+      v !== null &&
+      typeof (v as { $state?: unknown }).$state === "string"
+    )
+      out[f] = read((v as { $state: string }).$state);
+  }
+  return out;
+}
+
 export type Countdown = z.infer<typeof Countdown>;
 export type Elapsed = z.infer<typeof Elapsed>;
 export type Progress = z.infer<typeof Progress>;

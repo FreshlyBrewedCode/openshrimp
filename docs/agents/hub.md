@@ -77,6 +77,9 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   brain/assistant/        the brain's working directory (empty: it has no file tools)
   brain/log.jsonl         the brain log: what was sent to the brain and what came back (log.1.jsonl: the one before)
   brain/say.key           the local key openshrimp say uses (new at every start, removed at stop)
+  voice/                  speech to text, fetched by openshrimp voice setup (~670 MB; never by the hub itself):
+    parakeet-tdt-0.6b-v3-int8/  the recognizer (CC-BY-4.0: NOTICE), silero_vad.onnx the voice
+    detector (MIT), ready.json  written once every file matched its checksum
 ```
 
 - **Writes are atomic** (temp file, fsync, rename): a crash leaves the old document or the new
@@ -236,8 +239,8 @@ OPENSHRIMP_LAN=192.0.2.10 nix develop -c bun run hub serve
   sign; it goes away with the pairing task (D4, to be filed). Never leave it on.
 - On loopback nothing changes for the simulator: an unsigned `hello` gets in there (it pairs
   with step 2). A device that does sign in on loopback is checked like on the LAN.
-- **Talking to the brain** (a sentence, an approval's Yes) is not open to LAN devices, signed or
-  not, until the link is encrypted: `--remote-talk` opens it ([who may talk](#talking-to-the-brain-the-talk-flow)).
+- **Talking to the brain** (a sentence, an approval's Yes, and a device's voice) is not open to
+  LAN devices, signed or not, until the link is encrypted: `--remote-talk` opens it ([who may talk](#talking-to-the-brain-the-talk-flow)).
 
 Agents: tests use `lan: { hostname: "127.0.0.1", port: 0 }` (or the CLI's `--lan 127.0.0.1:0`)
 and a temp `--config-dir`; never listen on a real LAN address from a test, never touch the
@@ -463,8 +466,10 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
     otherwise their `say`, `talk`, `listen-start` and `listen-end` events are refused with an
     `error` and a (throttled) log line, and the device gets a calm `talk` error bubble of its
     own ("I can't talk over this link yet.", `TALK_REFUSED`; not for a `dismiss`), which it
-    closes after 5 s, so its overlay never hangs. **The board's overlay (#118) therefore talks
-    to the user's hub only with `--remote-talk` or once the link is encrypted (epic #103)**;
+    closes after 5 s, so its overlay never hangs; a `listen-start` with audio also gets
+    `stop refused`, and its audio frames are dropped ([Voice](#voice-speech-to-text)). **The
+    board's overlay (#118) and its audio therefore reach the user's hub only with `--remote-talk`
+    or once the link is encrypted (epic #103)**;
   - the API with a compose token (sentences, No, dismiss) or the local key (`openshrimp say`,
     everything). **A Yes comes from the person**: from a device, or the local key; a token
     belongs to an agent and gets `403` for a Yes. **A Yes names the question**
@@ -598,6 +603,87 @@ To bump the adapter (on purpose, never by a range): set both exact versions in
 `packages/hub/package.json` (the SDK to the one the adapter depends on), `nix develop -c bun
 install`, run the gate, then the smoke test, and put its report (versions, tool list, timings) in
 the PR. A new default that breaks the fence shows up there as a `fence:` error.
+
+## Voice (speech to text)
+
+Code: `packages/hub/src/voice/` (#119, epic #102; the measurements behind it: spike #88 and the
+PR). A device that listens streams the person's voice; on the press that sends it, the hub turns
+it into a sentence for the talk flow, which goes on as for a typed one.
+
+```sh
+nix develop -c bun run hub voice setup                  # once: ~670 MB into <data dir>/voice/, checksummed
+nix develop -c bun run hub voice status                 # set up? and the running hub's speech state
+nix develop -c bun run hub voice transcribe clip.wav    # here, no hub: the text, the load and decode times
+nix develop -c bun run hub voice say clip.wav           # to the running hub as a device would send it
+```
+
+- **Setup:** `voice setup` fetches Parakeet TDT 0.6B v3 (int8; NVIDIA's weights, CC-BY-4.0,
+  exported by sherpa-onnx's authors, from their Hugging Face repository at a fixed revision) and
+  Silero VAD (MIT, from sherpa-onnx's releases) into `<data dir>/voice/`. Every file is checked
+  against its SHA-256 (`voice/model.ts`); a mismatch keeps nothing and says so. It checks for
+  disk space first (the download plus 1 GB), checks files already there instead of fetching them
+  again, and writes `ready.json` last. The hub never fetches anything itself: without the files
+  it starts as before, a device that wants to talk gets `stop` `unavailable` and the bubble
+  "Voice isn't set up on my hub yet.", and the banner and `GET /health` (`voice`) say so. A hub
+  picks up a new setup at its next start.
+- **The flow:** `listen-start` with a `format` shows `listening` and warms speech to text; the
+  frames go into the intake (`intake.ts`: in order, gaps and repeats counted, the first 100 ms
+  dropped, at most 30 s); `listen-end` shows `thinking`, the voice detector finds the speech
+  (none: the overlay closes quietly, nothing goes to the brain), Parakeet turns the span of speech
+  into text, and the text goes to `talk.say` with `source: voice`. A press under 0.3 s is no
+  sentence. Left (dismiss) throws the audio away, also while it is being heard. No `listen-end`
+  within 60 s: thrown away. The device going away while listening loses that utterance.
+  Listening is refused (`stop` `busy`) while the user's turn runs or a question waits.
+- **Only on the press:** no end-of-speech detection, no auto-send after a pause (the user's
+  decision for now). Everything said goes to the brain: no phrase grammar. No hosted speech to
+  text.
+- **The worker** (`speech.ts`, `worker.ts`): a Bun process of its own (the native addon cannot
+  take the hub down, and stopping it gives the memory back), NDJSON on stdin and stdout, audio
+  as base64 in memory. It **starts on the first `listen-start`** and loads while the person
+  speaks (~2.2 s on this machine), stays while used, and **stops after 10 idle minutes**
+  (`serve --voice-idle <minutes>`, env `OPENSHRIMP_VOICE_IDLE`). A worker that dies fails its
+  sentence ("Sorry, I couldn't listen just now.") and the next listen starts a new one. 4
+  recognizer threads (fewer on a smaller machine).
+- **Nix:** sherpa-onnx's prebuilt addon (`sherpa-onnx-node`, pinned; its Linux build ships
+  `libonnxruntime.so` and `libsherpa-onnx-c-api.so`, ~33 MB in `node_modules`) links
+  `libstdc++`, which NixOS has on no default path. The dev shell sets
+  `OPENSHRIMP_VOICE_LIBRARY_PATH` to gcc's library (nothing new to fetch: the shell's C
+  compiler already brings it), and the hub
+  puts it on the **worker's** `LD_LIBRARY_PATH` only, never its own. Elsewhere the system's
+  `libstdc++` does.
+- **Privacy:** audio lives in the hub's and the worker's memory until it is heard, then it is
+  gone: never on disk, never in a log. The hub log has sizes, counts and times ("sent 4.1 s of
+  audio (208 chunks, pcm16)", "speech 3.1 s, 167 ms to text"); the transcript goes to the brain
+  log like a typed sentence (`say`, `source: voice`) and to the brain.
+- **Languages:** Parakeet v3 knows 25 European languages (bg, cs, da, de, el, en, es, et, fi, fr,
+  hr, hu, it, lt, lv, mt, nl, pl, pt, ro, ru, sk, sl, sv, uk) and finds the language by itself,
+  per sentence. Short German sentences can come out as English words (measured in #119's PR on
+  synthetic speech; natural German speech came out right); subtask 4 of epic #102 measures the
+  gate sentences spoken.
+- **Who may send audio:** as for talking (above): devices on this machine; the LAN listener and
+  `--allow-host` only with `--remote-talk` (one switch; no second one for audio).
+- **Tests:** `FakeSpeech` (`fake.ts`) stands in everywhere (CI never fetches the model); the
+  worker's life cycle runs against a stand-in process (`fake-worker.ts`). One opt-in test runs
+  the real model: `OPENSHRIMP_VOICE_TEST_DATA=<a data dir after voice setup>` (and, to check a
+  clip, `OPENSHRIMP_VOICE_TEST_WAV=<file>` with `OPENSHRIMP_VOICE_TEST_TEXT=<its words>`)
+  `bun test packages/hub/src/voice/speech.test.ts`.
+
+**Try it without a board** (temp dirs and a free port; never the real config or data dir):
+
+```sh
+D=$(mktemp -d); C=$(mktemp -d)
+nix develop -c bun run hub voice setup --data-dir $D
+nix develop -c bun run hub voice transcribe some.wav --data-dir $D        # any WAV; 16 kHz mono is best
+nix develop -c bun run hub serve --port 7976 --config-dir $C --data-dir $D &
+nix develop -c bun run hub voice say some.wav --port 7976                 # --format ima-adpcm to send ADPCM
+```
+
+Without a `brain.json` in the config dir the shrimp answers "I have no brain set up yet." after
+the sentence (the hub log shows it arrived: "a sentence from device voice-cli (voice, …)"); with
+one, each sentence is a real turn. `voice say` connects as an unsigned device on loopback (like
+the simulator), sends `listen-start`, the file as 20 ms frames at the speed of speech and
+`listen-end`, and prints the bubble. For test speech use a TTS (e.g. `espeak-ng` from nixpkgs)
+or public-domain recordings, kept out of the repo.
 
 ## MCP tools
 
@@ -889,7 +975,9 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   own folder; reading or writing elsewhere, a command, creating or changing an app and every
   tool the table does not know needs the person's Yes ([the brain](#turns-and-approvals)).
 - Talking to the brain: the compose grant or the local key in the data dir; devices on this
-  machine; devices on the LAN or behind `--allow-host` only with `--remote-talk`. A Yes only
+  machine; devices on the LAN or behind `--allow-host` only with `--remote-talk`. The same for
+  a device's voice: its audio crosses an unencrypted link only with `--remote-talk`, and never
+  leaves the hub (memory only, no disk, no log). A Yes only
   from a device or the local key, naming the question. The known limit below (any local process
   can connect as an unsigned device) extends to talking: **any process of any user on the hub's
   machine can make the brain act and answer its approvals** (and so run commands as the hub's

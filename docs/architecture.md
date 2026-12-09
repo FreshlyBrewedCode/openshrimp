@@ -3,7 +3,7 @@
 > Status: agreed at the kickoff brainstorm (2026-12-04), extended after the first playtest
 > (2026-12-07: ADRs 0006–0009, the assistant, apps, integrations, pairing); the schema, the OS,
 > the protocol and the hub are built, and the Rust core lays out, composes and draws scenes (#31, #32), and the C6 board connects to the hub
-> and draws its scenes (#34), and the hub drives the assistant's brain over ACP (#107) and talks with it: a sentence in, a bubble out (#108). Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
+> and draws its scenes (#34), and the hub drives the assistant's brain over ACP (#107) and talks with it: a sentence in, a bubble out (#108), and turns a device's voice into that sentence on the hub (#119). Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
 > shape changes.
 
 ## The parts
@@ -140,7 +140,11 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   device speaks first and every message travels inside a Noise channel (`NK` to connect, `NX` to
   pair); `h` replaces the `challenge`'s nonce, and pairing adds the `pake-*`, `pair` and `paired`
   messages.
-- Later: audio frames for push-to-talk.
+- Voice (#119, epic #102): `listen-start` (`event`, with `format` and `rate` when audio
+  follows), the audio as **binary frames** (a kind byte, a sequence number, 16 kHz mono raw PCM or
+  IMA ADPCM), `listen-end` (send), and the hub's `stop` (stop streaming: the cap, refused, not set
+  up, busy). Additive inside version 2: a device that does not listen never sends a binary frame
+  and never gets `stop`. Byte-exact in [the protocol README](../packages/protocol/README.md#voice).
 
 JSON on the wire for now; a compact binary encoding (e.g. CBOR) is a later optimisation behind
 the same schema. In the hub, devices connect at `ws://127.0.0.1:7970/device`, and boards on the
@@ -348,8 +352,8 @@ configured in `brain.json` in the config dir (no keys in it); no file means no b
 
 ### The talk flow
 
-A sentence reaches the hub (`POST /api/say`, `openshrimp say`, a device's `say` event; voice
-later delivers its transcript to the same place), goes to the assistant's brain as one turn, and
+A sentence reaches the hub (`POST /api/say`, `openshrimp say`, a device's `say` event, or a
+device's voice, below, as its transcript), goes to the assistant's brain as one turn, and
 comes back as the **talk state**, one per hub, which every device gets as the `talk` message:
 
 ```
@@ -396,6 +400,36 @@ comes back as the **talk state**, one per hub, which every device gets as the `t
   their results, approvals, replies, how each turn ended; no tokens), an append-only file in the
   data dir, read with `openshrimp brain log`.
 
+### Voice
+
+Double press, speak, press: a device streams the person's voice to the hub, which turns it into a
+sentence for the talk flow (`packages/hub/src/voice/`, #119; epic #102, spike #88). Audio never
+leaves the hub and is never written to disk.
+
+```
+ device ── listen-start {format} ──▶ intake (in order, gaps counted, the start-up click dropped, ≤ 30 s)
+        ── audio frames ─────────▶      │                              talk: listening
+        ── listen-end ───────────▶ voice detector (Silero) ─ no speech ─▶ idle, quietly
+                                        │ speech
+                                   Parakeet TDT 0.6B v3 ─▶ the sentence (source: voice) ─▶ thinking …
+```
+
+- **Speech to text** is Parakeet TDT 0.6B v3 (int8, 25 European languages, English and German
+  among them, the language found by itself) through sherpa-onnx's Node addon, in a **worker
+  process** of its own: it loads when a device starts listening (so it loads while the person
+  speaks, ~2.2 s) and stops after 10 idle minutes (`--voice-idle`); ~1 GB while loaded, nothing
+  after. Silero VAD in front: silence and noise send no sentence (the recognizer makes words up
+  on noise), and only the span of speech is recognized. ~0.3 s for a 5 s clip on this machine's
+  CPU.
+- **The model** (~670 MB) is fetched once by `openshrimp voice setup` into the data dir, each
+  file checked against its SHA-256; without it the hub says "voice is not set up" and everything
+  else works.
+- **A sentence is sent only on the person's press** (`listen-end`): no end-of-speech detection
+  and no auto-send after a pause; no phrase grammar (everything goes to the brain); no hosted
+  speech to text.
+- A `FakeSpeech` stands in for tests; `openshrimp voice transcribe` and `voice say` try it with a
+  WAV file and no board ([docs/agents/hub.md](agents/hub.md#voice-speech-to-text)).
+
 ## Integrations and plugins
 
 [ADR 0008](adr/0008-integrations-plugins-and-secrets.md). The hub is an **MCP client** of the
@@ -428,6 +462,10 @@ agents domain is the first built-in one.
   hub knows which device sent each event (who answered an ask). Failed sign-ins are answered
   after a delay and closed; logs show key fingerprints, never keys, and a flood of refusals is
   summarised once a minute instead of one line each.
+- **Audio crosses only links on the hub's machine** until the link is encrypted (epic #103): a
+  device on the LAN listener or behind `--allow-host` may send voice only with `--remote-talk`
+  (the same switch as talking; no second one), and the board's audio reaches the user's hub only
+  once the link is encrypted or that switch is set.
 - **LAN opt-in:** `--lan <address>[:port]` (env `OPENSHRIMP_LAN`) adds a second listener that
   serves `/device` alone, to paired devices with a valid signature; everything else there,
   browsers included, gets an empty 404. Off by default and logged at start.
@@ -511,12 +549,10 @@ over USB). Guide:
 [agents/firmware.md](agents/firmware.md).
 
 Input: push-to-talk on a button first (no always-on wake word: battery, privacy, and the C6
-can't do it reliably). Speech-to-text runs on the hub.
+can't do it reliably). Speech-to-text runs on the hub (above, [Voice](#voice)).
 
 ## Not decided yet
 
-- Push-to-talk audio format (speech to text is decided: Parakeet through sherpa-onnx on the hub,
-  spike #88).
 - How third-party plugins are isolated.
 - How a watched agent's MCP call names its session (for a note on its own widget).
 - Reef connectivity across the internet (relay, tailnet, …).

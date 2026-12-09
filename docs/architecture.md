@@ -3,7 +3,7 @@
 > Status: agreed at the kickoff brainstorm (2026-12-04), extended after the first playtest
 > (2026-12-07: ADRs 0006–0009, the assistant, apps, integrations, pairing); the schema, the OS,
 > the protocol and the hub are built, and the Rust core lays out, composes and draws scenes (#31, #32), and the C6 board connects to the hub
-> and draws its scenes (#34), and the hub drives the assistant's brain over ACP (#107). Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
+> and draws its scenes (#34), and the hub drives the assistant's brain over ACP (#107) and talks with it: a sentence in, a bubble out (#108). Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
 > shape changes.
 
 ## The parts
@@ -122,8 +122,15 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   wins). A change of status, surface or structure is a new `rev` and a `define` instead.
 - `scene` (hub → device): which widgets are shown and how (the `Scene` below).
 - `forget` (hub → device): a widget is gone for good.
-- `event` (device → hub): `button`, `choose`, `toggle`, `dismiss`; optionally numbered, so a
+- `event` (device → hub): `button`, `choose`, `toggle`, `dismiss`, and for the talk flow `say`
+  (a sentence) and `talk` (`yes` / `no` to an approval, `dismiss`); optionally numbered, so a
   device can re-send unacknowledged events (`ack`) after a reconnect.
+- `talk` (hub → device): what the shrimp overlay shows (#108, drawn by epic #101): `state`
+  (`idle`, `listening`, `thinking`, `reply`, `approval`, `error`), `text` (≤ 140), `awaits` for a
+  reply that waits for the user, and for an approval its id and the `no` / `yes` labels. Its own
+  message, not a widget: the overlay ranks above the widget UI. Sent on every change and after
+  the full state when it is not idle; additive, so today's firmware ignores it (the Rust core
+  reads an unknown `t` as `Unknown`, which the firmware drops).
 - `error` (hub → device): with `fatal`, the hub closes the connection (wrong version, unknown
   profile, no `hello` first, a failed sign-in, a key that isn't paired).
 - Next: version 3 ([ADR 0010](adr/0010-device-pairing-flow-and-link-encryption.md)): the
@@ -309,11 +316,40 @@ rewrites). Each role is an ACP agent or a model through an OpenAI-compatible API
   on every turn (Claude Code names its tools only then: the first turn is held back until the
   check passes) and refuses the turn, closes the session and says why otherwise.
 - **Tools and approvals belong to the hub:** the brain reaches the hub's MCP server with a token
-  the hub mints for itself in memory; every tool call that is not read-only asks the hub, which
-  answers Yes or No (the device, with the talk flow, #108; refused until then).
+  the hub mints for itself in memory. One table in `brain/policy.ts` says which tools run without
+  asking (reading, `reply`, the screen tools for its own widgets, `app_call` and the running apps'
+  own actions) and which ask (creating, testing, keeping, editing, pausing or removing an app, and
+  anything unknown); those become the talk flow's approval, Yes / No on the device.
 - **Credentials:** the hub never reads, copies or stores a login or a key; the harness uses its
   own (or an API key from the hub's environment).
 - A scripted `FakeBrain` stands in for tests; one opt-in smoke test runs the real one.
+
+### The talk flow
+
+A sentence reaches the hub (`POST /api/say`, `openshrimp say`, a device's `say` event; voice
+later delivers its transcript to the same place), goes to the assistant's brain as one turn, and
+comes back as the **talk state**, one per hub, which every device gets as the `talk` message:
+
+```
+ idle ─say─▶ thinking ─reply(done)──▶ reply ──4 s──▶ idle
+               │       ─reply(awaits)▶ reply (awaits) ──30 s──▶ idle, or the next sentence
+               ├─ approval (No / Yes) ─answer, or 120 s = No─▶ thinking
+               └─ error (no brain, resting, failed) ──5 s──▶ idle
+ dismiss: cancels the running turn, idle at once
+```
+
+- **One exchange at a time:** a sentence while a turn runs is refused ("busy"); no queue.
+- **The bubble comes from `reply(text, done)`,** a tool the hub's MCP server offers only to its
+  own brain: at most 140 characters (the description says so; a longer text is refused with the
+  limit, so the model shortens it). Plain text the model writes without it is a fallback, cut at
+  the limit; neither is a short error bubble. A turn that ends at a usage limit shows a calm
+  "resting" bubble.
+- **The persona** for the overlay is one small file (`brain/instructions.md`): the shrimp on the
+  desk, speech to text, answer through `reply`, short and spoken, do rather than describe, a
+  widget for what should stay.
+- **The brain log:** what was sent to the brain and what came back (sentences, tool calls with
+  their results, approvals, replies, how each turn ended; no tokens), an append-only file in the
+  data dir, read with `openshrimp brain log`.
 
 ## Integrations and plugins
 

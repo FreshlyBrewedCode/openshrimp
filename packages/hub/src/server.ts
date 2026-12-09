@@ -1,7 +1,10 @@
+import { randomBytes, timingSafeEqual, createHash } from "node:crypto";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { Agents, AGENTS_OWNER } from "./agents.ts";
 import { watchRequests } from "./apps/admin.ts";
-import { BRAIN_OWNER, Brains, type BrainsOptions } from "./brain/index.ts";
+import { BRAIN_OWNER, BrainLog, Brains, type BrainsOptions } from "./brain/index.ts";
 import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
 import { AppRuntime } from "./apps/runtime.ts";
 import { HOST, type LanListen } from "./config.ts";
@@ -13,11 +16,19 @@ import { handleMcp } from "./mcp.ts";
 import { AppTools } from "./mcp-apps.ts";
 import { listenLan, type DeviceSocketData } from "./lan.ts";
 import { hasLab, serveStatic } from "./static.ts";
+import { TalkFlow, type TalkResult } from "./talk.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
 
 export const DEVICE_PATH = "/device";
 export const MCP_PATH = "/mcp";
 export const AGENTS_PATH = "/api/agents/";
+export const SAY_PATH = "/api/say";
+/**
+ * The local key for `openshrimp say` (#108): `<data dir>/brain/say.key`, mode 0600, new at
+ * every start and removed at stop. It is good for `/api/say*` only. Whoever can read the data
+ * dir can already change what the apps may do, so it widens nothing; it spares the CLI a token.
+ */
+export const SAY_KEY_FILE = "say.key";
 
 /**
  * `openshrimp serve`: one HTTP server on 127.0.0.1.
@@ -28,6 +39,9 @@ export const AGENTS_PATH = "/api/agents/";
  *   POST /mcp               MCP, streamable HTTP, stateless; bearer token (the compose tools
  *                           need the token's compose grant; a watched token sees none)
  *                           (the hub's own brain gets a token of its own, brain/index.ts)
+ *   GET  /api/say           the talk state (talk.ts); POST {text}: a sentence for the brain;
+ *   POST /api/say/answer    {yes}: answer its approval; POST /api/say/dismiss. A token with the
+ *                           compose grant, or the local key `openshrimp say` reads
  *   PUT  /api/agents/:id    agent status from harness hooks; bearer token
  *   GET  /api/agents/:id    its state and an ask's answer
  *   DELETE /api/agents/:id
@@ -115,6 +129,8 @@ export interface Serving {
   lanUrl: string | null;
   /** The brains (`brain.json`): each role's brain, its status, the brain's MCP token. */
   brains: Brains;
+  /** The talk flow: `POST /api/say`, the talk state, the `reply` tool. */
+  talk: TalkFlow;
   stop(): Promise<void>;
 }
 
@@ -164,7 +180,7 @@ export function serve(opts: ServeOptions): Serving {
   const allowed = (opts.allowHosts ?? []).map((h) => h.toLowerCase());
   for (const h of allowed)
     log(
-      `WARNING: --allow-host ${h}: unsigned devices (the simulator) get in on loopback: anyone who can reach ${h} can see the screen and answer asks`,
+      `WARNING: --allow-host ${h}: unsigned devices (the simulator) get in on loopback: anyone who can reach ${h} can see the screen, answer asks and talk to the brain`,
     );
   const labDir = opts.labDir && hasLab(opts.labDir) ? opts.labDir : null;
   // The brains start on first use; they reach the hub's MCP server on the port we listen on.
@@ -176,6 +192,43 @@ export function serve(opts: ServeOptions): Serving {
     log,
     make: opts.makeBrain,
   });
+
+  // The talk flow: sentences in (the API, the CLI, devices), the bubble out (Hub.setTalk).
+  const talk = new TalkFlow({
+    hub,
+    brain: () => brains.get("assistant"),
+    offReason: () => brains.status().assistant.detail,
+    clock,
+    log,
+    brainLog: opts.dataDir ? new BrainLog(join(opts.dataDir, "brain"), clock.now, log) : null,
+    isAppAction: (tool) => appTools?.isActionTool(tool) ?? false,
+  });
+  hub.onTalkInput((input) => {
+    const by = `device ${input.device}`;
+    if (input.kind === "say")
+      void talk.say(input.text, by).then((r) => {
+        if (!r.ok) log(`talk: a sentence from ${by} was refused: ${r.error}`);
+      });
+    else if (input.answer === "dismiss") talk.dismiss(by);
+    else {
+      const r = talk.answer(input.answer === "yes", by, input.approval);
+      if (!r.ok) log(`talk: an answer from ${by} was refused: ${r.error}`);
+    }
+  });
+  const talkMcp = { reply: talk.reply.bind(talk), observe: talk.observe.bind(talk) };
+  // The local key for `openshrimp say` (with a data dir: without one there is no brain).
+  const sayKey = `osh_say_${randomBytes(32).toString("base64url")}`;
+  const sayKeyHash = createHash("sha256").update(sayKey).digest();
+  const sayKeyFile = opts.dataDir ? join(opts.dataDir, "brain", SAY_KEY_FILE) : null;
+  if (sayKeyFile)
+    try {
+      mkdirSync(join(opts.dataDir!, "brain"), { recursive: true, mode: 0o700 });
+      writeFileSync(sayKeyFile, `${sayKey}\n`, { mode: 0o600 });
+    } catch (e) {
+      log(`talk: the local key for openshrimp say was not written (${(e as Error).message})`);
+    }
+  const isSayKey = (t: string) =>
+    timingSafeEqual(createHash("sha256").update(t).digest(), sayKeyHash);
 
   const authenticate = (req: Request, what: string) => {
     const token = bearerToken(req.headers);
@@ -239,6 +292,7 @@ export function serve(opts: ServeOptions): Serving {
           brain: Object.fromEntries(
             Object.entries(brains.status()).map(([role, st]) => [role, st.state]),
           ),
+          talk: hub.talkState().state,
         });
 
       if (path === DEVICE_PATH) {
@@ -256,7 +310,66 @@ export function serve(opts: ServeOptions): Serving {
           log,
           apps: appTools,
           fullSchema: opts.mcpFullSchema,
+          talk: caller.owner === BRAIN_OWNER ? talkMcp : null,
         });
+      }
+
+      if (path === SAY_PATH || path.startsWith(`${SAY_PATH}/`)) {
+        const token = bearerToken(req.headers);
+        const local = token !== null && isSayKey(token);
+        const record = local || !token ? null : opts.tokens.verify(token);
+        if (!local && !record) {
+          log(`refused api say: ${token ? "unknown token" : "no token"}`);
+          return unauthorized();
+        }
+        if (record && !record.grants.includes("compose"))
+          return json(
+            {
+              error:
+                "talking to the shrimp needs the compose grant (openshrimp token create --role assistant), or openshrimp say on this machine",
+            },
+            403,
+          );
+        const by = local ? "the CLI" : `token ${record!.name}`;
+        const answer = (r: TalkResult) =>
+          r.ok ? json({ talk: r.talk, busy: talk.busy }) : json({ error: r.error }, r.status);
+        const body = async (): Promise<Record<string, unknown> | null> => {
+          try {
+            const b = (await req.json()) as unknown;
+            return b && typeof b === "object" && !Array.isArray(b)
+              ? (b as Record<string, unknown>)
+              : null;
+          } catch {
+            return null;
+          }
+        };
+        const action = path.slice(SAY_PATH.length);
+        if (action === "" && req.method === "GET")
+          return json({
+            talk: hub.talkState(),
+            busy: talk.busy,
+            brain: brains.status().assistant.state,
+          });
+        if (req.method !== "POST")
+          return json({ error: "use POST (GET /api/say reads the state)" }, 405, {
+            Allow: "GET, POST",
+          });
+        if (action === "") {
+          const b = await body();
+          if (!b || typeof b.text !== "string")
+            return json({ error: 'the body is {"text": "…"}' }, 400);
+          return answer(await talk.say(b.text, by));
+        }
+        if (action === "/answer") {
+          const b = await body();
+          if (!b || typeof b.yes !== "boolean")
+            return json({ error: 'the body is {"yes": true} or {"yes": false}' }, 400);
+          return answer(
+            talk.answer(b.yes, by, typeof b.approval === "string" ? b.approval : undefined),
+          );
+        }
+        if (action === "/dismiss") return answer(talk.dismiss(by));
+        return json({ error: "not found" }, 404);
       }
 
       if (path.startsWith(AGENTS_PATH)) {
@@ -309,6 +422,8 @@ export function serve(opts: ServeOptions): Serving {
     } catch (e) {
       stopping = true;
       stopRequests();
+      talk.close();
+      if (sayKeyFile) rmSync(sayKeyFile, { force: true });
       void brains.stop();
       void data?.schedules.stop();
       void apps?.stop();
@@ -337,9 +452,12 @@ export function serve(opts: ServeOptions): Serving {
     ready,
     lanUrl: lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null,
     brains,
+    talk,
     async stop() {
       stopping = true;
       stopWatching();
+      talk.close();
+      if (sayKeyFile) rmSync(sayKeyFile, { force: true });
       await brains.stop();
       await ready.catch(() => {});
       stopRequests();

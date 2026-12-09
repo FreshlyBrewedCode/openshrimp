@@ -228,6 +228,11 @@ export class AppTools {
       .slice(0, ACTION_TOOL_BUDGET);
   }
 
+  /** Whether a name is a running app's action tool right now (the brain runs those without asking). */
+  isActionTool(name: string): boolean {
+    return this.actionTools([]).some((t) => t.name === name);
+  }
+
   /**
    * Every kept app's actions by tool name, in one order for the tool list and for calls, so a
    * name means the same action in both: running apps first, built-in apps first, then by id;

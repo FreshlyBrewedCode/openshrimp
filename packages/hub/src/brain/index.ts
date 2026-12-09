@@ -1,9 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Log } from "../hub.ts";
 import { AcpBrain } from "./acp.ts";
 import { ApiBrain } from "./api.ts";
 import { BRAIN_ROLES, type Brain, type BrainRole, type BrainStatus } from "./brain.ts";
+import { RUNS_WITHOUT_ASKING } from "./policy.ts";
 import { describeProvider, loadRoles, type LoadedRoles, type ProviderConfig } from "./roles.ts";
 
 export * from "./brain.ts";
@@ -11,18 +13,27 @@ export { AcpBrain } from "./acp.ts";
 export { ApiBrain } from "./api.ts";
 export { FakeBrain, type FakeStep, type FakeTurn } from "./fake.ts";
 export { loadRoles, parseRoles, ROLES_FILE, type ProviderConfig, type Roles } from "./roles.ts";
+export { approvalQuestion, policyFor, RUNS_WITHOUT_ASKING, TOOL_POLICY } from "./policy.ts";
+export { BrainLog, formatEntry, readBrainLog } from "./log.ts";
 
 /** The owner of the widgets the brain makes over MCP (not `token:<name>`: no user token can take it). */
 export const BRAIN_OWNER = "brain";
 
 /**
- * The instructions every assistant session starts with (they replace the harness's own). The
- * talk flow (#108) adds the `reply` tool and how to answer through it.
+ * The instructions every assistant session starts with (they replace the harness's own): the
+ * shrimp's persona for the overlay, in one file (`instructions.md`). Small: every token of it
+ * is in every session.
  */
-export const ASSISTANT_INSTRUCTIONS = `You are the shrimp assistant: OpenShrimp is a small square screen on the user's desk, read from arm's length. The user speaks or types a sentence to it; it reaches you as text. Your only tools are the hub's (the screen, apps); you have no shell and no files. Keep everything short: a few words fit the screen. A tool that acts asks the user on the device first; if they say no, accept it.`;
+export const ASSISTANT_INSTRUCTIONS = readFileSync(
+  new URL("./instructions.md", import.meta.url),
+  "utf8",
+).trim();
 
-/** Hub tools the assistant may call without asking: they only read. Every other tool asks. */
-export const ASSISTANT_AUTO_ALLOW = ["list", "guide", "app_list"] as const;
+/**
+ * Hub tools the assistant calls without asking (the table in policy.ts). Running apps' own
+ * actions run too, but their names change, so the talk flow answers those approvals itself.
+ */
+export const ASSISTANT_AUTO_ALLOW = RUNS_WITHOUT_ASKING;
 
 export interface BrainsOptions {
   configDir: string;

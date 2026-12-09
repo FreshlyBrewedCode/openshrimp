@@ -16,6 +16,7 @@ import {
 } from "../sim/parts.tsx";
 import { dotsAt } from "../sim/dots.ts";
 import { useMotion, type WidgetInput } from "../sim/SceneView.tsx";
+import { TalkBubble } from "../sim/TalkBubble.tsx";
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
 
 /**
@@ -69,6 +70,11 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       ? client.choose(w.widget, w.element, String(w.value))
       : client.toggle(w.widget, w.element, w.value === true);
   const pressed = useButtonKeys(onButton);
+  const [sentence, setSentence] = useState("");
+  const talk = state.talk;
+  const overlay = (
+    <TalkBubble talk={talk} onAnswer={(answer, approval) => client.answerTalk(answer, approval)} />
+  );
 
   const bare = new URLSearchParams(location.search).has("bare");
   const frame = frameAt(motion.transition, anim);
@@ -83,6 +89,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       onTouch={onTouch}
       contentMotion={contentMotion}
       bare={bare}
+      overlay={overlay}
     />
   );
   if (bare) return <div className="sim-bare">{screens}</div>;
@@ -101,6 +108,34 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
           The screen shows what the hub sends. Buttons and touches go back to it. Agents, MCP tools
           and the HTTP API change it; see docs/agents/hub.md.
         </p>
+        <form
+          className="talk-say"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const text = sentence.trim();
+            if (!text) return;
+            client.say(text);
+            setSentence("");
+          }}
+        >
+          <input
+            value={sentence}
+            onChange={(e) => setSentence(e.target.value)}
+            placeholder="Say something to the shrimp"
+            aria-label="Say something to the shrimp"
+            maxLength={500}
+          />
+          <button type="submit" disabled={state.link !== "connected"}>
+            Say
+          </button>
+          <button
+            type="button"
+            disabled={talk.state === "idle"}
+            onClick={() => client.answerTalk("dismiss")}
+          >
+            Dismiss
+          </button>
+        </form>
         <label className="sim-row">
           <span>Motion speed</span>
           <select

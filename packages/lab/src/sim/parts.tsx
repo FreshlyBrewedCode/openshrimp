@@ -126,6 +126,7 @@ export function Screens({
   contentMotion = "morph",
   captions = true,
   bare = false,
+  overlay,
   children,
 }: {
   frame: Frame;
@@ -140,6 +141,8 @@ export function Screens({
   captions?: boolean;
   /** Only the 480 px screen, no captions (`?bare`, for screenshots). */
   bare?: boolean;
+  /** Drawn over the screen, in design units (the talk bubble). */
+  overlay?: ReactNode;
   children?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -158,6 +161,7 @@ export function Screens({
         contentMotion={contentMotion}
         onInput={onTouch}
       />
+      {overlay}
     </Device>
   );
   if (bare) return screen(PANEL_UNIT);

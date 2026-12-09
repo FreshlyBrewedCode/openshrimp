@@ -71,6 +71,26 @@ describe("receiving", () => {
     expect(run(s, { t: "forget", id: "a" })).toBe(s);
   });
 
+  test("talk is kept as it comes; welcome clears it (the hub sends it again)", () => {
+    let s = run(connected(), { t: "talk", state: "reply", text: "For how long?", awaits: true });
+    expect(s.talk).toEqual({ t: "talk", state: "reply", text: "For how long?", awaits: true });
+    s = receive(s, welcome(), 6_000);
+    expect(s.talk).toEqual({ t: "talk", state: "idle" });
+  });
+
+  test("a sentence and a talk answer go out as numbered events", () => {
+    const said = act(connected(), { kind: "say", text: "hello" }, 5_000);
+    expect(said.event).toEqual({ t: "event", n: 100, kind: "say", text: "hello" });
+    const yes = act(said.state, { kind: "talk", answer: "yes", approval: "ap-1" }, 5_000);
+    expect(yes.event).toEqual({
+      t: "event",
+      n: 101,
+      kind: "talk",
+      answer: "yes",
+      approval: "ap-1",
+    });
+  });
+
   test("errors are kept; a fatal one refuses for good", () => {
     let s = run(connected(), { t: "error", code: "invalid", message: "nope" });
     expect(s).toMatchObject({ link: "connected", error: { code: "invalid", message: "nope" } });

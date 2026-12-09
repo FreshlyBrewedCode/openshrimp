@@ -38,6 +38,12 @@ export interface FakeBrainOptions {
   approvalTimeoutMs?: number;
   /** Every start fails with this (the status is `failed`). */
   failStart?: string;
+  /**
+   * Really call the hub's tool for each `tool` step (and each allowed `approval` step), the way
+   * the real brain reaches the hub's MCP server; a result with `isError` fails the step. Without
+   * it the tool calls are only events.
+   */
+  call?: (tool: string, input: unknown) => Promise<{ isError?: boolean }>;
 }
 
 export class FakeBrain implements Brain {
@@ -120,11 +126,12 @@ export class FakeBrain implements Brain {
           status: "pending",
           input: step.input,
         });
+        const failed = this.opts.call ? await this.calls(step.tool, step.input) : step.fails;
         turn.stream.push({
           type: "tool",
           id,
           name: step.tool,
-          status: step.fails ? "failed" : "done",
+          status: failed ? "failed" : "done",
         });
       } else {
         const id = `fake-${++ids}`;
@@ -146,15 +153,26 @@ export class FakeBrain implements Brain {
         const allowed = await ask.answer;
         this.approvals.push({ tool: step.approval, input: step.input, allowed });
         if (turn.cancelled) return end("cancelled");
+        const failed =
+          !allowed || (this.opts.call ? await this.calls(step.approval, step.input) : false);
         turn.stream.push({
           type: "tool",
           id,
           name: step.approval,
-          status: allowed ? "done" : "failed",
+          status: failed ? "failed" : "done",
         });
       }
     }
     end(turn.cancelled ? "cancelled" : "end_turn");
+  }
+
+  /** Call the hub's tool; true when it failed (an error result, or the hub is gone). */
+  private async calls(tool: string, input: unknown): Promise<boolean> {
+    try {
+      return Boolean((await this.opts.call!(tool, input ?? {})).isError);
+    } catch {
+      return true;
+    }
   }
 
   async cancel(): Promise<void> {

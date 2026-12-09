@@ -14,6 +14,7 @@ Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in
 | ----------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig` |
 | `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose`, `toggle`, `dismiss`; optional `n`                                              |
+| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`)            |
 | `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                               |
 | `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms), its time zone (`utcOffset`, minutes east of UTC; optional). Drop every widget you hold.         |
 | `define`    | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                                                       |
@@ -22,6 +23,7 @@ Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in
 | `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                    |
 | `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                               |
 | `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection)                                                                                     |
+| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, for an approval `approval` (its id), `no` and `yes` (see [Talk](#talk))                  |
 
 A connection: the hub sends `challenge` as soon as the link is open; the device's first message is
 `hello` (signed with the challenge, if the device has a key); the hub answers `welcome`, then a
@@ -50,6 +52,34 @@ after every `hello`, no resume.
 Compatibility: a new optional field or message type stays inside a version (a peer ignores what
 it doesn't know); a changed meaning bumps `PROTOCOL_VERSION`, and the hub refuses a `hello` with
 another version (`error` code `version`).
+
+## Talk
+
+The talk flow (#108): the user says a sentence to the shrimp, the hub's brain answers in a
+bubble. The hub keeps one talk state and sends it as `talk` on every change, and after the full
+state of a `hello` when it is not `idle`. It is not a widget: the shrimp overlay (epic #101)
+always ranks above the widget UI and is drawn by the OS alone.
+
+| `state`     | Shows                                                                                    |
+| ----------- | ---------------------------------------------------------------------------------------- |
+| `idle`      | no overlay                                                                               |
+| `listening` | the user speaks (voice, later; the hub does not send it yet)                             |
+| `thinking`  | the sentence is with the brain: the dots                                                 |
+| `reply`     | `text`: the shrimp's answer. `awaits: true`: it waits for the user's next sentence       |
+| `approval`  | `text`: the shrimp's question before it acts; `no` / `yes` the labels; `approval` its id |
+| `error`     | `text`: a short bubble (no brain set up, the brain is resting, the turn failed)          |
+
+`text` is at most 140 characters. The overlay closes when the hub sends `idle` (a reply that
+ends, after a moment; one that awaits, after 30 s without an answer; an error, after 5 s), so a
+device keeps no timers of its own for it. The device answers with events: `say` (a sentence; the
+simulator's text field now), `talk` with `yes` / `no` (naming the `approval` it showed, so a late
+press can't answer a newer question) or `dismiss` (closes the overlay and cancels the turn). A
+sentence while one is being answered is ignored by the hub (one exchange at a time).
+
+**Compatibility:** all of it is additive inside version 2. A device that does not know `talk`
+ignores it: the Rust core (`crates/shrimp-core`, `protocol.rs`) parses an unknown `t` as
+`HubMessage::Unknown`, which the firmware drops (and a frame it cannot parse at all is only
+logged), so firmware released before #108 keeps working against a hub that sends it.
 
 ## Sign-in
 

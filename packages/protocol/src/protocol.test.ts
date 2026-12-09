@@ -43,6 +43,9 @@ const deviceMessages: DeviceMessage[] = [
   { t: "event", n: 7, kind: "choose", widget: "w-1", element: "choice", value: "yes" },
   { t: "event", kind: "toggle", widget: "w-1", element: "lamp", value: true },
   { t: "event", kind: "dismiss", widget: "w-1" },
+  { t: "event", n: 8, kind: "say", text: "Remind me to call the dentist at five" },
+  { t: "event", kind: "talk", answer: "yes", approval: "ap-1" },
+  { t: "event", kind: "talk", answer: "dismiss" },
 ];
 
 const hubMessages: HubMessage[] = [
@@ -86,6 +89,17 @@ const hubMessages: HubMessage[] = [
   },
   { t: "forget", id: "agent-1" },
   { t: "ack", n: 7 },
+  { t: "talk", state: "idle" },
+  { t: "talk", state: "thinking" },
+  { t: "talk", state: "reply", text: "For how long?", awaits: true },
+  {
+    t: "talk",
+    state: "approval",
+    text: "Create a new app?",
+    approval: "ap-1",
+    no: "No",
+    yes: "Yes",
+  },
   { t: "error", code: "version", message: "speak version 1", fatal: true },
   { t: "error", code: "not-paired", message: "not paired: key 21fe-31df-a154", fatal: true },
 ];
@@ -125,6 +139,17 @@ describe("rejects", () => {
     bad(encode({ ...hello, key: "11qYAYKxCrfVS+7TyWQHOg7hcvPapiMlrwIaaPcHURo" } as never));
     // The last character carries stray bits: not canonical, refused.
     bad(encode({ ...hello, key: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURp" } as never));
+  });
+  test("a sentence that is empty or too long, a talk answer that is not one", () => {
+    bad(`{"t":"event","kind":"say","text":""}`);
+    bad(encode({ t: "event", kind: "say", text: "x".repeat(501) } as never));
+    bad(`{"t":"event","kind":"talk","answer":"maybe"}`);
+  });
+  test("a talk text over the limit, a talk state that is not one", () => {
+    expect(
+      parseHubMessage(encode({ t: "talk", state: "reply", text: "x".repeat(141) } as never)).ok,
+    ).toBe(false);
+    expect(parseHubMessage(`{"t":"talk","state":"singing"}`).ok).toBe(false);
   });
   test("an event with the wrong value type", () => {
     bad(`{"t":"event","kind":"toggle","widget":"w","element":"t","value":"on"}`);

@@ -75,6 +75,8 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   requests/               changes the CLI asked for (openshrimp app pause …), until a hub applies them
   brain/assistant.json    the assistant's session id (resumed after a restart; see the brain below)
   brain/assistant/        the brain's working directory (empty: it has no file tools)
+  brain/log.jsonl         the brain log: what was sent to the brain and what came back (log.1.jsonl: the one before)
+  brain/say.key           the local key openshrimp say uses (new at every start, removed at stop)
 ```
 
 - **Writes are atomic** (temp file, fsync, rename): a crash leaves the old document or the new
@@ -255,9 +257,9 @@ hand, for any other MCP client, create a token with `--role assistant` and add t
 
 ADR [0012](../adr/0012-the-brain-over-acp.md); code: `packages/hub/src/brain/`. The hub can drive
 the assistant's **brain** itself: an agent it starts and talks to over ACP (Claude Code first),
-with one persistent session. This part builds the brain and its fence; sending it what the user
-says (`POST /api/say`, the `reply` tool, the talk state) comes with #108. Until then nothing in
-the hub sends a sentence: the brain only starts from code and from the smoke test.
+with one persistent session. What the user says reaches it through the talk flow
+([Talking to the brain](#talking-to-the-brain-the-talk-flow)): `openshrimp say`, `POST /api/say`
+or the simulator's text field.
 
 ### Roles: `brain.json`
 
@@ -349,14 +351,80 @@ The interface the talk flow uses (`Brain` in `brain/brain.ts`):
   runs ends at once with `error` ("busy"). Never throws.
 - `answerApproval(id, yes)`: Yes allows **this one call** (the adapter's "always allow" is never
   chosen). An approval nobody answers is refused after 120 s; so is every request outside a turn,
-  before the fence check passed, after a cancel, and when the turn ends. Until #108 shows them on
-  the device, nothing answers them, so they are refused.
-- Tools that run without asking: `list`, `guide`, `app_list` (they only read). Every other hub
-  tool asks.
+  before the fence check passed, after a cancel, and when the turn ends. The talk flow answers
+  them (below).
+- Which tools run without asking is one table, `brain/policy.ts` (per-tool settings come later,
+  epic #104):
+
+  | Runs without asking                                                                                                                      | Asks (the approval: No / Yes)                                                                              |
+  | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+  | `reply`, `list`, `guide`, `app_list`, `show`, `update`, `dismiss`, `ask`, `app_call`, the running apps' own actions (`reminders_add`, …) | `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause`, `app_remove`, and any tool not in the table |
+
+  The fixed names go to Claude Code as allowed tools; the apps' actions change with the apps, so
+  Claude Code asks for them and the talk flow says Yes at once.
+
 - `cancel()`, `status()`, `stop()`.
 - `FakeBrain` (`brain/fake.ts`) plays scripted turns behind the same interface (a reply, a tool
   call, an approval, a slow turn to cancel); the ACP client itself is tested against a fake ACP
   agent over stdio (`brain/test-acp-agent.ts`).
+
+### Talking to the brain (the talk flow)
+
+Code: `packages/hub/src/talk.ts` (#108). A sentence goes to the assistant's brain as one turn;
+what the user sees is the **talk state**, one per hub, sent to every device as the protocol's
+`talk` message ([packages/protocol/README.md](../../packages/protocol/README.md#talk)) and drawn
+by the shrimp overlay (epic #101; the simulator shows a plain bubble until then).
+
+| State      | When                                                                           | Then                                                                                                               |
+| ---------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `idle`     | nothing going on                                                               |                                                                                                                    |
+| `thinking` | the sentence is with the brain                                                 | a reply, an approval or an error                                                                                   |
+| `reply`    | the brain called `reply(text, done)`                                           | `done`: idle 4 s after the turn ends; else (`awaits`) the next sentence continues the exchange, or idle after 30 s |
+| `approval` | the brain wants a tool that asks (the table above): the question, No / Yes     | thinking again; no answer within 120 s is a No                                                                     |
+| `error`    | no brain configured, a turn that ended at a usage limit ("resting"), a failure | idle after 5 s                                                                                                     |
+
+- **One exchange at a time.** A sentence while a turn runs is refused with `409` ("busy"); there
+  is no queue. **Dismiss** cancels the running turn and returns to idle at once.
+- **`reply`** is offered only to the hub's own brain (its in-memory token), first in its tool
+  list: `text` up to **140** characters (`REPLY_LIMIT`, said in the description; a longer text is
+  refused with the limit, so the model shortens it) and `done`. Without a `reply`, the model's
+  plain text is the bubble (cut at 140, ends); with neither, a short error bubble.
+- **The instructions** are one file, `brain/instructions.md` (the shrimp on the desk, speech to
+  text, answer through `reply`, short and spoken, do rather than describe, a widget for what
+  should stay). The brain's MCP instructions carry only the apps part. Sizes (legacy tokenizer):
+  the instructions 788 bytes (191 tokens), `reply` 397 bytes (88), the MCP instructions 338
+  bytes (82).
+- **The intake:**
+  - `POST /api/say` `{"text": "…"}` (≤ 500 characters): `200 {talk, busy}`, `409` busy, `503` no
+    brain (the error bubble shows too), `400` no text.
+  - `GET /api/say`: `{talk, busy, brain}`. `POST /api/say/answer` `{"yes": true|false,
+"approval"?: id}`: `409` when there is no question. `POST /api/say/dismiss`.
+  - All need a token with the **compose** grant, or the **local key** `openshrimp say` reads
+    from `<data dir>/brain/say.key` (mode 0600, new at every start, removed at stop, good for
+    `/api/say*` only: whoever can read the data dir can already change what the apps may do).
+    The brain's own token is refused.
+  - Devices: the `say` and `talk` events (the simulator's text field and its No / Yes pills).
+- **The brain log** (`brain/log.ts`): `<data dir>/brain/log.jsonl`, append-only JSON lines, mode
+  0600: each sentence (and who sent it), every tool call the brain made with its arguments and
+  result (cut at 1,000 characters), approvals and their answers (`time-out` for none), replies,
+  fallbacks and how each turn ended. No tokens, no usage counts. At 1 MiB it moves to
+  `log.1.jsonl` and a new file starts.
+- `GET /health` has `talk`: the state's name (no text).
+
+```sh
+nix develop -c bun run hub say "remind me to call the dentist at five"   # prints the bubble and the time
+nix develop -c bun run hub say --yes                    # or --no: answer the question it asked
+nix develop -c bun run hub say --dismiss                # cancel, close the bubble
+nix develop -c bun run hub brain log -n 30              # what was sent to the brain and what came back
+nix develop -c bun run hub brain status                 # the roles, the kept session, the running hub
+```
+
+`say` follows the talk state until the bubble settles (a reply, a question, an error) and needs
+the same `--port` and `--data-dir` as `serve`; `--no-wait` only posts. To try it end to end:
+write `brain.json` (`{"assistant": {"acp": {"agent": "claude-code"}}}`) in a temp config dir,
+`serve` with that `--config-dir`, a temp `--data-dir` and a free port, open the lab at `/`
+(Hub mode: the text field and the bubble are in the panel and on the screen), and `say`. Each
+sentence is a real turn on the login Claude Code uses.
 
 ### The smoke test, and bumping the adapter
 
@@ -618,8 +686,11 @@ board runs #68's firmware.
 
 ## Other endpoints
 
-- `GET /health`: `{ok, service: "openshrimp-hub", version, devices, widgets, brain}`, no token
-  needed (nothing secret in it; `brain` is each role's state, e.g. `{"assistant": "off", "cheap": "off"}`). The lab uses it to know a hub served the page; `connect` to say the
+- `GET /health`: `{ok, service: "openshrimp-hub", version, devices, widgets, brain, talk}`, no token
+  needed (nothing secret in it; `brain` is each role's state, e.g. `{"assistant": "off", "cheap": "off"}`;
+  `talk` the talk state's name).
+- `GET /api/say`, `POST /api/say`, `/api/say/answer`, `/api/say/dismiss`: the talk flow
+  ([Talking to the brain](#talking-to-the-brain-the-talk-flow)). The lab uses it to know a hub served the page; `connect` to say the
   hub is already running (and on which port) instead of "start the hub".
 - `GET /` and `/assets/…`: the built design lab (read-only files, nothing outside its directory).
 - `WS /device`: the device protocol. The hub sends a `challenge` first; the device's first
@@ -643,7 +714,8 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   still binds 127.0.0.1 only, so only the proxy on this machine can reach it. The page the hub
   serves then connects back to its own origin (`wss://device.example.ts.net/device`).
 - The hub logs a warning at start for every name: **unsigned devices (the simulator) get in
-  there, so anyone who can reach that name can see the screen and answer asks.** MCP and the agents
+  there, so anyone who can reach that name can see the screen, answer asks and talk to the
+  brain (with a brain configured).** MCP and the agents
   API still need their tokens. Only use it on a network you trust (a tailnet), and stop the proxy
   and the hub when the playtest is over.
 - It is an escape hatch (principles 5 and 8): off by default, never needed for the normal case.
@@ -658,8 +730,12 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
 - MCP and the agents API need a bearer token; refusals are logged. The hub's own brain has a
   token of its own, in memory only, for `/mcp` only ([the brain](#the-brains-mcp-token)).
 - The brain (when configured) is fenced: no built-in tools, none of the user's settings, plugins
-  or connectors, mode `default`, checked on every session and turn; every tool call outside
-  `list`, `guide` and `app_list` needs an approval ([the brain](#claude-code-lean-and-fenced)).
+  or connectors, mode `default`, checked on every session and turn; creating or changing an app
+  and every tool the table does not know needs the user's Yes ([the brain](#turns-and-approvals)).
+- Talking to the brain needs the compose grant or the local key in the data dir; devices may say
+  a sentence and answer its approvals too (the overlay's input), so the known limit below (any
+  local process can connect as an unsigned device) extends to talking: with `--allow-host`,
+  whoever reaches that name can talk to the brain and answer its questions.
 - Composing the screen is a grant on the token (`compose`, the assistant role); a watched token
   sees no MCP tools. Widgets have owners: `update` and `dismiss` work for the owner and for a
   token with the compose grant (see [Owners](#owners)).

@@ -1331,6 +1331,54 @@
         "message"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "talk"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "listening",
+            "thinking",
+            "reply",
+            "approval",
+            "error"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "awaits": {
+          "type": "boolean"
+        },
+        "approval": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "no": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10
+        },
+        "yes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10
+        }
+      },
+      "required": [
+        "t",
+        "state"
+      ],
+      "additionalProperties": false
     }
   ],
   "$defs": {

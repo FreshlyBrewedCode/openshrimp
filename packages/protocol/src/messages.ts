@@ -132,11 +132,36 @@ export const DismissEvent = z.strictObject({
   kind: z.literal("dismiss"),
   widget: WidgetId,
 });
+/** The longest sentence a device (or the hub's API) may say: what a short spoken request needs. */
+export const SAY_MAX = 500;
+/**
+ * The person said something to the shrimp (the talk flow, #108): the simulator's text field
+ * now, a transcript from voice later. The hub hands it to its brain; the answer comes back as
+ * `talk`. A sentence while one is still being answered is refused (the `talk` state says why).
+ */
+export const SayEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("say"),
+  text: z.string().min(1).max(SAY_MAX),
+});
+/**
+ * The person answered the talk overlay: `yes` / `no` an approval (`approval` names the one the
+ * `talk` message showed, so a late press can't answer a newer one), `dismiss` closes the
+ * overlay and cancels what the shrimp is working on.
+ */
+export const TalkEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("talk"),
+  answer: z.enum(["yes", "no", "dismiss"]),
+  approval: z.string().min(1).max(32).optional(),
+});
 export const Event = z.discriminatedUnion("kind", [
   ButtonEvent,
   ChooseEvent,
   ToggleEvent,
   DismissEvent,
+  SayEvent,
+  TalkEvent,
 ]);
 export type Event = z.infer<typeof Event>;
 
@@ -270,6 +295,35 @@ export const Ack = z.strictObject({
 });
 export type Ack = z.infer<typeof Ack>;
 
+/**
+ * What the shrimp overlay shows (the talk flow, #108; drawn by the overlay, epic #101). Not a
+ * widget: the overlay always ranks above the widget UI. One per hub; the hub sends it on every
+ * change and after `welcome` when it is not `idle`. A device that does not know it ignores it.
+ *
+ * - `idle`: no overlay. `listening`: the person speaks (voice, later).
+ * - `thinking`: the sentence is with the brain (the dots).
+ * - `reply`: the shrimp answers, `text`; `awaits` true: it waits for the person's next sentence
+ *   (listening again), else the overlay closes by itself a moment later (the hub sends `idle`).
+ * - `approval`: the shrimp asks before it acts: `text` is the question, `no` / `yes` the two
+ *   labels, `approval` the id a `talk` event's answer names.
+ * - `error`: a short bubble (no brain set up, the brain is resting, the turn failed); it closes
+ *   by itself.
+ */
+export const TALK_STATES = ["idle", "listening", "thinking", "reply", "approval", "error"] as const;
+/** The longest text a `talk` message carries (the `reply` tool's limit on the hub). */
+export const TALK_TEXT_MAX = 140;
+export const Talk = z.strictObject({
+  t: z.literal("talk"),
+  state: z.enum(TALK_STATES),
+  text: z.string().min(1).max(TALK_TEXT_MAX).optional(),
+  awaits: z.boolean().optional(),
+  approval: z.string().min(1).max(32).optional(),
+  no: z.string().min(1).max(10).optional(),
+  yes: z.string().min(1).max(10).optional(),
+});
+export type Talk = z.infer<typeof Talk>;
+export type TalkState = (typeof TALK_STATES)[number];
+
 export const ERROR_CODES = [
   /** The device speaks another protocol version. Fatal. */
   "version",
@@ -313,8 +367,10 @@ export const HubMessage = z.discriminatedUnion("t", [
   Forget,
   Ack,
   ErrorMessage,
+  Talk,
 ]);
 export type HubMessage =
+  | Talk
   | Challenge
   | Welcome
   | Define

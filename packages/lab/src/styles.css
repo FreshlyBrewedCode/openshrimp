@@ -699,3 +699,123 @@ nav a:focus-visible {
     width: 100%;
   }
 }
+/* The talk bubble (#108): a plain stand-in for the shrimp overlay (epic #101). Design units. */
+.talk-overlay {
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding-bottom: 40px;
+  box-sizing: border-box;
+  font-family: "Space Grotesk", sans-serif;
+}
+.talk-bubble {
+  display: block;
+  max-width: 196px;
+  box-sizing: border-box;
+  padding: 9px 14px 10px;
+  border-radius: 20px;
+  background: #f3efe8;
+  color: #101010;
+  font-size: 15px;
+  line-height: 19px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.talk-bubble.error {
+  background: #3b3b3d;
+  color: #f3efe8;
+}
+.talk-awaits {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 14px;
+  color: #c9c4bc;
+}
+.talk-dots {
+  display: inline-flex;
+  gap: 6px;
+  padding: 3px 4px;
+}
+.talk-dots i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #b9b4ac;
+  animation: talk-dot 1.2s steps(1) infinite;
+}
+.talk-dots i:nth-child(2) {
+  animation-delay: 0.3s;
+}
+.talk-dots i:nth-child(3) {
+  animation-delay: 0.6s;
+}
+@keyframes talk-dot {
+  0% {
+    background: #101010;
+    transform: translateY(-2px);
+  }
+  25%,
+  100% {
+    background: #b9b4ac;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .talk-dots i {
+    animation: none;
+  }
+}
+.talk-pills {
+  position: absolute;
+  top: 10px;
+  left: 22px;
+  right: 22px;
+  display: flex;
+  justify-content: space-between;
+}
+.talk-pill {
+  font: inherit;
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 600;
+  padding: 3px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.talk-pill.no {
+  background: transparent;
+  color: #f3efe8;
+  border: 2px solid #f3efe8;
+}
+.talk-pill.yes {
+  background: #f3efe8;
+  color: #101010;
+  border: 2px solid #f3efe8;
+}
+.talk-say {
+  display: flex;
+  gap: 8px;
+}
+.talk-say input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 32px;
+  border: 1px solid #bdbdbd;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font: inherit;
+}
+.talk-say button {
+  box-sizing: border-box;
+  min-height: 32px;
+  border: 1px solid #bdbdbd;
+  background: #fbfbfb;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}

@@ -52,7 +52,12 @@ Third-party notices (the sandbox's engine): [NOTICE.md](NOTICE.md).
   (the pinned adapter, its environment, the lean session options and the checks),
   `process-tree.ts` (stop a process with its children), `api.ts` (the direct-API provider, not
   built yet), `fake.ts` (`FakeBrain`, scripted turns for tests), `index.ts` (`Brains`: the roles
-  at start, the status, the brain's in-memory MCP token). `test-acp-agent.ts`: a fake ACP agent
-  for the tests; `smoke.test.ts`: the opt-in test of the real one.
+  at start, the status, the brain's in-memory MCP token), `policy.ts` (the one table: which tools
+  run without asking, which ask), `instructions.md` (the brain's persona, one file), `log.ts`
+  (the brain log). `test-acp-agent.ts`: a fake ACP agent for the tests; `smoke.test.ts`: the
+  opt-in test of the real one.
+- `talk.ts`: the talk flow (#108): a sentence to the brain, the talk state (thinking, reply that
+  ends or awaits, approval, error) to the devices, the `reply` tool's rules. `cli-talk.ts`:
+  `openshrimp say` and `openshrimp brain log | status`.
 - `tokens.ts`, `config.ts`, `cli.ts`, `cli-apps.ts`: tokens (hashed, in the config dir, with
   their grants and roles), paths, the CLI (`openshrimp app …` in `cli-apps.ts`).

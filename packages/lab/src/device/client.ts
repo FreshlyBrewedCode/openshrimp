@@ -100,6 +100,14 @@ export class DeviceClient {
   dismiss(widget: string) {
     this.send({ kind: "dismiss", widget });
   }
+  /** A sentence for the shrimp (the talk flow); the answer comes back as the `talk` state. */
+  say(text: string) {
+    this.send({ kind: "say", text });
+  }
+  /** Answer the overlay: Yes / No to the approval on show, or dismiss it. */
+  answerTalk(answer: "yes" | "no" | "dismiss", approval?: string) {
+    this.send({ kind: "talk", answer, ...(approval ? { approval } : {}) });
+  }
 
   // ---------- the link ----------
 

@@ -18,6 +18,7 @@ import {
   type Event,
   type Hello,
   type HubMessage,
+  type Talk,
 } from "@openshrimp/protocol";
 import {
   formatIssues,
@@ -73,6 +74,11 @@ export const systemClock: Clock = {
 };
 
 export type Log = (line: string) => void;
+
+/** What a device says to the talk flow: a sentence, or an answer to the overlay (talk.ts). */
+export type TalkInput =
+  | { kind: "say"; text: string; device: string }
+  | { kind: "answer"; answer: "yes" | "no" | "dismiss"; approval?: string; device: string };
 
 /** One connection to a device (a WebSocket now, a GATT link later). */
 export interface DeviceLink {
@@ -214,6 +220,8 @@ export class Hub {
   private readonly waiters = new Map<string, Set<(o: Outcome) => void>>();
   private readonly seen = new Map<string, number[]>();
   private readonly listeners = new Set<(e: WidgetEvent) => void>();
+  private talk: Talk = { t: "talk", state: "idle" };
+  private talkListener: ((input: TalkInput) => void) | null = null;
   private os: OsState = createState({ profile: "square-240" });
   /** The order per owner (order.ts); owners not named keep theirs by arrival. */
   private readonly order: OrderSettings;
@@ -570,6 +578,30 @@ export class Hub {
     d.link.send(encode(message));
   }
 
+  // ---------- the talk overlay ----------
+
+  /**
+   * The talk state (talk.ts) to every device, as its own message (the overlay ranks above the
+   * widget UI, so it is no widget). Sent on every change and after the full state of a `hello`
+   * when it is not idle. A device that does not know `talk` ignores it (packages/protocol).
+   */
+  setTalk(talk: Talk) {
+    const text = encode(talk);
+    if (text === encode(this.talk)) return;
+    this.talk = talk;
+    for (const d of this.devices) if (d.hello) d.link.send(text);
+  }
+
+  /** The talk state devices have now. */
+  talkState(): Talk {
+    return this.talk;
+  }
+
+  /** Hear what devices say to the talk flow (one listener: the talk flow). */
+  onTalkInput(fn: ((input: TalkInput) => void) | null) {
+    this.talkListener = fn;
+  }
+
   // ---------- the scene policy ----------
 
   /**
@@ -836,6 +868,7 @@ export class Hub {
       if (w) this.sendWidget(d, w);
     }
     this.sendScene(d);
+    if (this.talk.state !== "idle") this.send(d, this.talk);
   }
 
   private event(d: Session, e: Event) {
@@ -852,6 +885,20 @@ export class Hub {
   private handleEvent(d: Session, e: Event) {
     if (e.kind === "button")
       return this.input({ type: "button", button: e.button, press: e.press });
+    if (e.kind === "say" || e.kind === "talk") {
+      const device = describeDevice(d.who!);
+      if (!this.talkListener) return this.error(d, "invalid", "this hub has no talk flow");
+      return this.talkListener(
+        e.kind === "say"
+          ? { kind: "say", text: e.text, device }
+          : {
+              kind: "answer",
+              answer: e.answer,
+              ...(e.approval ? { approval: e.approval } : {}),
+              device,
+            },
+      );
+    }
     const w = this.widgets.get(e.widget);
     if (!w) return this.error(d, "unknown-widget", `no widget "${e.widget}"`);
     if (e.kind === "dismiss") {

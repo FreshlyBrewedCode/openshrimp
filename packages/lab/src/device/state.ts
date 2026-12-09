@@ -1,4 +1,4 @@
-import type { Define, Event, HubMessage, Patch, Scene } from "@openshrimp/protocol";
+import type { Define, Event, HubMessage, Patch, Scene, Talk } from "@openshrimp/protocol";
 import type { WidgetSpec } from "@openshrimp/schema";
 import { renderable } from "./renderable.ts";
 
@@ -13,6 +13,8 @@ import { renderable } from "./renderable.ts";
  * - `define`: a new `id` or `rev` replaces the widget; the same `id` + `rev` again is a no-op.
  * - `patch`: replaces whole prop values, only for the widget's current `rev`.
  * - `scene`: always the whole scene. `forget`: free the widget.
+ * - `talk`: the shrimp overlay's state (the talk flow), kept as it comes; `welcome` clears it
+ *   (the hub sends it again after the full state when it is not idle).
  * - A choice shows as chosen at once and stays so (patches keep it) until a new `rev` or a
  *   patch to that Choice.
  * - Events carry a number; they stay `pending` until the hub's `ack` and are re-sent after a
@@ -56,11 +58,15 @@ export interface DeviceState {
   scene: Scene;
   /** The last `error` the hub sent. */
   error: { code: string; message: string } | null;
+  /** What the shrimp overlay shows (the hub's talk flow). */
+  talk: Talk;
   /** Events sent and not yet acknowledged, oldest first. */
   pending: Pending[];
   /** The number the next event gets (0 … 2³² − 1, wrapping). */
   next: number;
 }
+
+export const IDLE_TALK: Talk = { t: "talk", state: "idle" };
 
 /** What is on screen before the hub says anything: nothing, calm and black. */
 export const EMPTY_SCENE: Scene = { profile: "square-240", layout: "focus", panes: [] };
@@ -75,6 +81,7 @@ export function initial(first: number): DeviceState {
     widgets: {},
     scene: EMPTY_SCENE,
     error: null,
+    talk: IDLE_TALK,
     pending: [],
     next: first,
   };
@@ -102,7 +109,10 @@ export function receive(s: DeviceState, m: HubMessage, deviceNow: number): Devic
         widgets: {},
         scene: EMPTY_SCENE,
         error: null,
+        talk: IDLE_TALK,
       };
+    case "talk":
+      return { ...s, talk: m };
     case "define": {
       const held = s.widgets[m.id];
       if (held && held.define.rev === m.rev) return s;
@@ -156,7 +166,9 @@ export type Action =
   | { kind: "button"; button: "top" | "middle" | "bottom"; press: "short" | "long" }
   | { kind: "choose"; widget: string; element: string; value: string }
   | { kind: "toggle"; widget: string; element: string; value: boolean }
-  | { kind: "dismiss"; widget: string };
+  | { kind: "dismiss"; widget: string }
+  | { kind: "say"; text: string }
+  | { kind: "talk"; answer: "yes" | "no" | "dismiss"; approval?: string };
 
 /**
  * Number an action and keep it until it is acknowledged. A toggle also shows its new state at

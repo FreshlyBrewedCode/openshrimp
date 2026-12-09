@@ -24,6 +24,7 @@ import {
   ROLE_QUESTION,
 } from "./connect.ts";
 import { appCommand } from "./cli-apps.ts";
+import { brainCommand, sayCommand, TALK_HELP } from "./cli-talk.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { DeviceStore } from "./devices.ts";
 import { serve } from "./server.ts";
@@ -50,7 +51,7 @@ ${DEVICE_HELP}  connect claude-code [--role assistant|watched]
   app approve <id>               Approve what an app may do (grants beyond screen, store, schedule)
                                  Changes reach a running hub within a second; without one they
                                  are applied when it starts
-
+${TALK_HELP}
 Options:
   --port <n>          Port on 127.0.0.1 (default ${DEFAULT_PORT}, env OPENSHRIMP_PORT; 0 = any free port)
   --allow-host <name> Also answer to this host name (repeatable, env OPENSHRIMP_ALLOW_HOSTS): for a
@@ -72,6 +73,8 @@ Options:
                       fixed: by arrival (env OPENSHRIMP_AGENTS_ORDER). Another value refuses to
                       start; in the env it falls back to attention with a warning
   --role <role>       assistant (composes the screen) or watched (reports status only)
+  --no-wait           say: post the sentence and return (do not wait for the answer)
+  -n, --lines <N>     brain log: how many entries (default 20)
   --headline on|off   connect: whether the hooks send a headline (the session's title or the
                       prompt's first line, 40 characters) and Claude's questions to the screen
                       (default on; running connect again keeps the choice)
@@ -91,6 +94,7 @@ const STRING_OPTIONS = new Set([
   "agents-done-after",
   "agents-order",
   "headline",
+  "lines",
 ]);
 const BOOLEAN_OPTIONS = new Set([
   "no-mcp",
@@ -98,6 +102,10 @@ const BOOLEAN_OPTIONS = new Set([
   "lan-allow-unsigned",
   "mcp-full-schema",
   "help",
+  "yes",
+  "no",
+  "dismiss",
+  "no-wait",
 ]);
 const LITERAL = "\u0000literal:";
 
@@ -162,6 +170,11 @@ async function main(argv: string[]): Promise<number> {
       "agents-order": { type: "string" },
       headline: { type: "string" },
       "lan-allow-unsigned": { type: "boolean", default: false },
+      yes: { type: "boolean", default: false },
+      no: { type: "boolean", default: false },
+      dismiss: { type: "boolean", default: false },
+      "no-wait": { type: "boolean", default: false },
+      lines: { type: "string", short: "n" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -277,6 +290,41 @@ async function main(argv: string[]): Promise<number> {
       return 1;
     }
     return appCommand(action, arg, dataDir(values["data-dir"]));
+  }
+
+  if (command === "say") {
+    const text = positionals.slice(1).join(" ").trim();
+    const flags = [values.yes, values.no, values.dismiss, Boolean(text)].filter(Boolean).length;
+    if (flags !== 1) {
+      console.error('usage: openshrimp say "<sentence>" | --yes | --no | --dismiss');
+      return 1;
+    }
+    if (port === 0) throw new Error("say needs the hub's real port (not 0)");
+    return sayCommand({
+      port,
+      dataDir: dataDir(values["data-dir"]),
+      ...(text ? { text } : {}),
+      ...(values.yes ? { answer: "yes" as const } : values.no ? { answer: "no" as const } : {}),
+      dismiss: values.dismiss,
+      noWait: values["no-wait"],
+    });
+  }
+
+  if (command === "brain" && positionals.length === 2) {
+    const lines = values.lines === undefined ? undefined : Number(values.lines);
+    if (lines !== undefined && !(Number.isInteger(lines) && lines > 0)) {
+      console.error(`--lines is a whole number above 0, not "${values.lines}"`);
+      return 1;
+    }
+    const code = await brainCommand(action, {
+      configDir: configDir(values["config-dir"]),
+      dataDir: dataDir(values["data-dir"]),
+      port: port === 0 ? DEFAULT_PORT : port,
+      ...(lines ? { lines } : {}),
+    });
+    if (code !== null) return code;
+    console.error("usage: openshrimp brain log [-n <N>] | status");
+    return 1;
   }
 
   if (command === "serve" && !action) {

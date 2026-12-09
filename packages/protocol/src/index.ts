@@ -1,3 +1,22 @@
+export {
+  ADPCM_HEADER_BYTES,
+  AUDIO_FORMATS,
+  AUDIO_FRAME,
+  AUDIO_HEADER_BYTES,
+  AUDIO_RATE,
+  chunkError,
+  decodeChunk,
+  decodeImaAdpcm,
+  encodeAudioFrame,
+  encodeImaAdpcm,
+  MAX_AUDIO_FRAME,
+  parseBinaryFrame,
+  pcm16Bytes,
+  type AdpcmState,
+  type AudioChunk,
+  type AudioFormat,
+  type ParsedFrame,
+} from "./audio.ts";
 export { generatedFiles, jsonSchemas } from "./json-schema.ts";
 export {
   Ack,
@@ -26,6 +45,8 @@ export {
   SAY_MAX,
   SayEvent,
   SceneMessage,
+  STOP_REASONS,
+  StopMessage,
   Talk,
   TALK_STATES,
   TALK_TEXT_MAX,

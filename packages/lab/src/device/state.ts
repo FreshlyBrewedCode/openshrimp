@@ -113,6 +113,9 @@ export function receive(s: DeviceState, m: HubMessage, deviceNow: number): Devic
       };
     case "talk":
       return { ...s, talk: m };
+    // Stop streaming audio: the simulator sends none (it has no microphone yet).
+    case "stop":
+      return s;
     case "define": {
       const held = s.widgets[m.id];
       if (held && held.define.rev === m.rev) return s;

@@ -1379,6 +1379,29 @@
         "state"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "stop"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "cap",
+            "refused",
+            "unavailable",
+            "busy"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "reason"
+      ],
+      "additionalProperties": false
     }
   ],
   "$defs": {

@@ -47,6 +47,8 @@ const deviceMessages: DeviceMessage[] = [
   { t: "event", kind: "talk", answer: "yes", approval: "ap-1" },
   { t: "event", kind: "talk", answer: "dismiss" },
   { t: "event", n: 9, kind: "listen-start" },
+  { t: "event", kind: "listen-start", format: "ima-adpcm", rate: 16000 },
+  { t: "event", kind: "listen-start", format: "pcm16" },
   { t: "event", n: 10, kind: "listen-end" },
   { t: "event", kind: "listen-end", text: "Set a pasta timer for twelve minutes" },
 ];
@@ -103,6 +105,8 @@ const hubMessages: HubMessage[] = [
     no: "No",
     yes: "Yes",
   },
+  { t: "stop", reason: "cap" },
+  { t: "stop", reason: "refused" },
   { t: "error", code: "version", message: "speak version 1", fatal: true },
   { t: "error", code: "not-paired", message: "not paired: key 21fe-31df-a154", fatal: true },
 ];
@@ -132,6 +136,10 @@ describe("rejects", () => {
   });
   test("extra fields (strict, so typos show)", () => {
     bad(encode({ ...hello, colour: 1 } as never));
+  });
+  test("a listen-start with an unknown format or rate", () => {
+    bad(`{"t":"event","kind":"listen-start","format":"opus"}`);
+    bad(`{"t":"event","kind":"listen-start","format":"pcm16","rate":8000}`);
   });
   test("a device id with spaces", () => {
     bad(encode({ ...hello, device: "my desk" }));

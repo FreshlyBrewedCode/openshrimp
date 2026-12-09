@@ -329,6 +329,17 @@
             "kind": {
               "type": "string",
               "const": "listen-start"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "pcm16",
+                "ima-adpcm"
+              ]
+            },
+            "rate": {
+              "type": "number",
+              "const": 16000
             }
           },
           "required": [

@@ -14,6 +14,7 @@ import {
   type ElementType,
 } from "@openshrimp/schema";
 import { z } from "zod";
+import { AUDIO_FORMATS, AUDIO_RATE } from "./audio.ts";
 import { Scene, WidgetId } from "./scene.ts";
 import { Base64url, HUB_ID_BYTES, KEY_BYTES, NONCE_BYTES, SIGNATURE_BYTES } from "./sign-in.ts";
 
@@ -155,19 +156,28 @@ export const TalkEvent = z.strictObject({
   answer: z.enum(["yes", "no", "dismiss"]),
   approval: z.string().min(1).max(32).optional(),
 });
+// ---------- voice (epic #102) ----------
 /**
  * The shrimp overlay opened, listening (#118: the double press of the middle button, or the
- * middle button on a reply that awaits): the hub shows `listening` and can warm up speech to
- * text. Voice (#119) adds the audio's format here.
+ * middle button on a reply that awaits): the hub shows `listening`. With `format` (and `rate`),
+ * the device streams the user's voice as binary audio frames from now on (`audio.ts`) and the hub
+ * warms speech to text; without, it has no microphone and the person types (the simulator's text
+ * field, sent with `listen-end`). Only from devices that may talk (`--remote-talk` for the LAN):
+ * audio crosses the link only once it is encrypted (epic #103), or on purpose.
  */
 export const ListenStartEvent = z.strictObject({
   ...eventBase,
   kind: z.literal("listen-start"),
+  /** The audio format of the frames that follow (`pcm16` or `ima-adpcm`). */
+  format: z.enum(AUDIO_FORMATS).optional(),
+  /** Samples per second: 16000 (the only rate so far; the default with a `format`). */
+  rate: z.literal(AUDIO_RATE).optional(),
 });
 /**
- * The middle button sent what was said (#118). `text`: the typed stand-in for speech (the
- * simulator's text field); without it and without audio nothing was said and the overlay
- * closes.
+ * The person sent what they said (the middle press while listening). `text`: the typed stand-in
+ * for speech (the simulator's text field); after audio the hub turns the audio since
+ * `listen-start` into a sentence for the brain; with neither nothing was said and the overlay
+ * closes. Throwing it away is `talk` `dismiss`.
  */
 export const ListenEndEvent = z.strictObject({
   ...eventBase,
@@ -346,6 +356,21 @@ export const Talk = z.strictObject({
 export type Talk = z.infer<typeof Talk>;
 export type TalkState = (typeof TALK_STATES)[number];
 
+/**
+ * Stop streaming audio (voice, epic #102): `cap` the utterance reached the longest the hub keeps
+ * (the audio so far is kept; `listen-end` still sends it), `refused` this device may not send
+ * audio (a device on the LAN listener without `--remote-talk`: the link is not encrypted yet),
+ * `unavailable` voice is not set up on the hub (`openshrimp voice setup`) or failed, `busy` the
+ * shrimp is still on the last sentence or waits for an approval's answer. The device
+ * stops capturing; the `talk` state says what the person sees.
+ */
+export const STOP_REASONS = ["cap", "refused", "unavailable", "busy"] as const;
+export const StopMessage = z.strictObject({
+  t: z.literal("stop"),
+  reason: z.enum(STOP_REASONS),
+});
+export type StopMessage = z.infer<typeof StopMessage>;
+
 export const ERROR_CODES = [
   /** The device speaks another protocol version. Fatal. */
   "version",
@@ -390,9 +415,11 @@ export const HubMessage = z.discriminatedUnion("t", [
   Ack,
   ErrorMessage,
   Talk,
+  StopMessage,
 ]);
 export type HubMessage =
   | Talk
+  | StopMessage
   | Challenge
   | Welcome
   | Define

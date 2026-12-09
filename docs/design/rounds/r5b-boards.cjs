@@ -556,8 +556,13 @@ ${cellB(toast, 'The assistant speaks', 'exploratory, one first idea: the orange 
 // and in boards/canvas.json. R5B_HEIGHTS (JSON) overrides them while measuring.
 const HEIGHTS = { R5bSizes: 2194, R5bLenWorking: 1278, R5bLenAsk: 1278, R5bLenDone: 1278, R5bLenFailed: 1105, R5bLenWarning: 1105, R5bLenInfo: 1105, R5bCompare: 1866, R5bOutcomes: 2178, R5bMixed: 1438, R5bGrid: 1946, R5bGridHalf: 2004, R5bIcons: 2115, R5bMoments: 2052 };
 if (process.env.R5B_HEIGHTS) Object.assign(HEIGHTS, JSON.parse(process.env.R5B_HEIGHTS));
-for (const b of boards) {
-  const html = board(b.title, b.w, HEIGHTS[b.file], b.over, b.h1, b.sub, b.body).replace(CSS0, CSS);
-  fs.writeFileSync(path.join(OUT, `${b.file}.dc.html`), html);
+if (require.main === module) {
+  for (const b of boards) {
+    const html = board(b.title, b.w, HEIGHTS[b.file], b.over, b.h1, b.sub, b.body).replace(CSS0, CSS);
+    fs.writeFileSync(path.join(OUT, `${b.file}.dc.html`), html);
+  }
+  console.log(boards.length, 'boards written:', boards.map((b) => b.file).join(' '));
 }
-console.log(boards.length, 'boards written:', boards.map((b) => b.file).join(' '));
+
+// The pieces the later rounds build on (r5c-boards.cjs, r5d-boards.cjs).
+module.exports = { S, measure, cutTo, wrap, fitHead, lh, headHtml, KIND, kicon, badge, badgeSize, iconB, ICON, GAP, WIDE, content, P, F, ARCS, star, CREW, AG, apiFull, fw, docsAsk, askLong, pasta, trash, mail, reminderCard, toast, CSS, CSS0, cellB, q };

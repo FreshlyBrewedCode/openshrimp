@@ -286,6 +286,9 @@ first pass did (a notice with the black surface).
 
 ### The multi-entity grid
 
+> Not approved by the user in this form (the tiles). Three new directions:
+> [round-5-grid-overlay.md](round-5-grid-overlay.md).
+
 One widget, one pane, one tile per entity. The tile is a rounded square in the entity's status
 colour (grey works, white is news, orange asks, calm 2 is quiet) holding its icon, with the state
 badge on the tile's corner, ringed in the pane's black. For agents the icon is a **state shrimp**
@@ -320,6 +323,9 @@ the alternative is no grid at the one moment it has to share the screen, when a 
 as its own pane. Below a half it is not a grid any more (the one-line form).
 
 ### The toast (exploratory)
+
+> Dropped: the shrimp overlay replaces it. See
+> [round-5-grid-overlay.md](round-5-grid-overlay.md#arrivals-against-the-overlay).
 
 One first idea on `R5bMoments`: the assistant's orange shrimp leans in from the lower left corner
 with a speech bubble (16 units, up to three lines), in a pane of 96 that rises like a peek while

@@ -222,6 +222,13 @@ export function serve(opts: ServeOptions): Serving {
       void talk.say(input.text, by).then((r) => {
         if (!r.ok) log(`talk: a sentence from ${by} was refused: ${r.error}`);
       });
+    else if (input.kind === "listen-start") {
+      const r = talk.listenStart(by);
+      if (!r.ok) log(`talk: listening on ${by} was refused: ${r.error}`);
+    } else if (input.kind === "listen-end")
+      void talk.listenEnd(input.text, by).then((r) => {
+        if (!r.ok) log(`talk: what ${by} said was refused: ${r.error}`);
+      });
     else if (input.answer === "dismiss") talk.dismiss(by);
     else {
       const r = talk.answer(input.answer === "yes", by, input.approval);

@@ -26,10 +26,12 @@ import {
   messageMs,
   REPLY_ENDS_MS,
   REPLY_LIMIT,
+  replyEndsMs,
   SAY_QUEUE_MAX,
   SELF_STARTS_PER_HOUR,
   SUMMARY_PROMPT,
 } from "./talk.ts";
+import { TALK_REFUSED } from "./hub.ts";
 import { FakeDevice, hello, ManualClock } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 
@@ -524,6 +526,73 @@ describe("the talk flow", () => {
       await sayCommand({ port: env.port, dataDir: env.data, text: "hi", err: (l) => err.push(l) }),
     ).toBe(1);
     expect(err[0]).toContain("no running hub with this data dir");
+  });
+});
+
+describe("the overlay's events (#118)", () => {
+  test("listen-start listens; listen-end with a sentence sends it; without one the overlay closes", async () => {
+    const env = await start([[reply("Pasta timer set: 12 minutes.")]]);
+    env.device.send({ t: "event", n: 1, kind: "listen-start" });
+    expect(env.last()).toEqual({ t: "talk", state: "listening" });
+    env.device.send({ t: "event", n: 2, kind: "listen-end", text: "set a pasta timer" });
+    await until(() => env.brain().sent.length === 1);
+    expect(env.brain().sent).toEqual(["set a pasta timer"]);
+    await until(() => !env.serving.talk.busy);
+    expect(env.last()).toMatchObject({ state: "reply" });
+    env.clock.advance(replyEndsMs("Pasta timer set: 12 minutes."));
+    expect(env.last().state).toBe("idle");
+
+    env.device.send({ t: "event", n: 3, kind: "listen-start" });
+    expect(env.last().state).toBe("listening");
+    env.device.send({ t: "event", n: 4, kind: "listen-end" });
+    await until(() => env.last().state === "idle");
+    expect(env.brain().sent).toHaveLength(1);
+    expect(env.device.of("ack").map((a) => a.n)).toEqual([1, 2, 3, 4]);
+  });
+
+  test("listening closes after 30 s on the hub when no device closes it sooner", async () => {
+    const env = await start([]);
+    env.device.send({ t: "event", n: 1, kind: "listen-start" });
+    env.clock.advance(LISTEN_MS - 1);
+    expect(env.last().state).toBe("listening");
+    env.clock.advance(1);
+    expect(env.last().state).toBe("idle");
+  });
+
+  test("listen-start is refused while the user's turn runs", async () => {
+    const env = await start([[{ wait: 300 }, reply("ok")]]);
+    await env.api("", { text: "think hard" });
+    expect(env.last().state).toBe("thinking");
+    env.device.send({ t: "event", n: 1, kind: "listen-start" });
+    expect(env.last().state).toBe("thinking");
+    expect(env.lines.some((l) => l.includes("listening on device") && l.includes("busy"))).toBe(
+      true,
+    );
+    await until(() => !env.serving.talk.busy);
+  });
+
+  test("a reply that ends stays 4 s; a longer one than a bubble holds, a message's time", () => {
+    expect(replyEndsMs("Done.")).toBe(REPLY_ENDS_MS);
+    expect(replyEndsMs("x".repeat(60))).toBe(REPLY_ENDS_MS);
+    expect(replyEndsMs("x".repeat(140))).toBe(messageMs("x".repeat(140)));
+    expect(replyEndsMs("x".repeat(140))).toBe(4000 + 8 * 1500);
+  });
+
+  test("a device that may not talk gets a calm bubble of its own, not a hanging overlay", async () => {
+    const env = await start([], { lanAllowUnsigned: true });
+    const lan = new FakeDevice(env.serving.hub, { lan: true });
+    lan.send(hello({ device: "lan-board" }));
+    lan.send({ t: "event", n: 1, kind: "listen-start" });
+    expect(lan.of("talk").at(-1)).toEqual({ t: "talk", state: "error", text: TALK_REFUSED });
+    expect(lan.of("error").at(-1)!.message).toContain("--remote-talk");
+    // Only that device: the hub's own state and the other devices are untouched.
+    expect(env.last().state).toBe("idle");
+    expect(env.device.of("talk")).toEqual([]);
+    // A dismiss is refused quietly (the overlay is closing anyway).
+    const before = lan.of("talk").length;
+    lan.send({ t: "event", n: 2, kind: "talk", answer: "dismiss" });
+    expect(lan.of("talk")).toHaveLength(before);
+    expect(TALK_REFUSED.length).toBeLessThanOrEqual(40);
   });
 });
 

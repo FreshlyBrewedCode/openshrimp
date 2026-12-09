@@ -78,7 +78,14 @@ export type Log = (line: string) => void;
 /** What a device says to the talk flow: a sentence, or an answer to the overlay (talk.ts). */
 export type TalkInput =
   | { kind: "say"; text: string; device: string }
-  | { kind: "answer"; answer: "yes" | "no" | "dismiss"; approval?: string; device: string };
+  | { kind: "answer"; answer: "yes" | "no" | "dismiss"; approval?: string; device: string }
+  /** The overlay opened listening on the device (#118). */
+  | { kind: "listen-start"; device: string }
+  /** The device sent what was said: `text` is the typed stand-in; none: nothing was said. */
+  | { kind: "listen-end"; text?: string; device: string };
+
+/** The calm bubble a device gets when it may not talk (`mayTalk`): the overlay closes after it. */
+export const TALK_REFUSED = "I can't talk over this link yet.";
 
 /** One connection to a device (a WebSocket now, a GATT link later). */
 export interface DeviceLink {
@@ -911,13 +918,24 @@ export class Hub {
   private handleEvent(d: Session, e: Event) {
     if (e.kind === "button")
       return this.input({ type: "button", button: e.button, press: e.press });
-    if (e.kind === "say" || e.kind === "talk") {
+    if (
+      e.kind === "say" ||
+      e.kind === "talk" ||
+      e.kind === "listen-start" ||
+      e.kind === "listen-end"
+    ) {
       const device = describeDevice(d.who!);
       if (!this.talkListener) return this.error(d, "invalid", "this hub has no talk flow");
       if (!mayTalk(d.link, this.remoteTalk)) {
+        const what = { say: "sentence", talk: "talk answer" }[e.kind as string] ?? e.kind;
         this.refusals.line(
-          `talk: refused a ${e.kind === "say" ? "sentence" : "talk answer"} from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}): only devices on this machine may talk to the brain (serve --remote-talk opens it)`,
+          `talk: refused a ${what} from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}): only devices on this machine may talk to the brain (serve --remote-talk opens it)`,
         );
+        // The overlay on that device must not hang listening or thinking: a calm bubble, to
+        // it alone, which it closes by itself (the device's error time, shrimp_core::overlay).
+        // Not for a dismiss: the overlay is closing already.
+        if (!(e.kind === "talk" && e.answer === "dismiss"))
+          this.send(d, { t: "talk", state: "error", text: TALK_REFUSED });
         return this.error(
           d,
           "invalid",
@@ -927,12 +945,16 @@ export class Hub {
       return this.talkListener(
         e.kind === "say"
           ? { kind: "say", text: e.text, device }
-          : {
-              kind: "answer",
-              answer: e.answer,
-              ...(e.approval ? { approval: e.approval } : {}),
-              device,
-            },
+          : e.kind === "listen-start"
+            ? { kind: "listen-start", device }
+            : e.kind === "listen-end"
+              ? { kind: "listen-end", ...(e.text ? { text: e.text } : {}), device }
+              : {
+                  kind: "answer",
+                  answer: e.answer,
+                  ...(e.approval ? { approval: e.approval } : {}),
+                  device,
+                },
       );
     }
     const w = this.widgets.get(e.widget);

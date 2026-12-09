@@ -16,6 +16,8 @@ export {
   Forget,
   Hello,
   HubMessage,
+  ListenEndEvent,
+  ListenStartEvent,
   MAX_DEVICE_MESSAGE,
   parseDeviceMessage,
   parseHubMessage,

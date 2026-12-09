@@ -155,6 +155,25 @@ export const TalkEvent = z.strictObject({
   answer: z.enum(["yes", "no", "dismiss"]),
   approval: z.string().min(1).max(32).optional(),
 });
+/**
+ * The shrimp overlay opened, listening (#118: the double press of the middle button, or the
+ * middle button on a reply that awaits): the hub shows `listening` and can warm up speech to
+ * text. Voice (#119) adds the audio's format here.
+ */
+export const ListenStartEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("listen-start"),
+});
+/**
+ * The middle button sent what was said (#118). `text`: the typed stand-in for speech (the
+ * simulator's text field); without it and without audio nothing was said and the overlay
+ * closes.
+ */
+export const ListenEndEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("listen-end"),
+  text: z.string().min(1).max(SAY_MAX).optional(),
+});
 export const Event = z.discriminatedUnion("kind", [
   ButtonEvent,
   ChooseEvent,
@@ -162,6 +181,8 @@ export const Event = z.discriminatedUnion("kind", [
   DismissEvent,
   SayEvent,
   TalkEvent,
+  ListenStartEvent,
+  ListenEndEvent,
 ]);
 export type Event = z.infer<typeof Event>;
 

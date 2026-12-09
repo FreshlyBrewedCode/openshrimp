@@ -10,7 +10,8 @@ import { localTimeZone, wallTime } from "./wallclock.ts";
 /**
  * The talk flow (#108, #115, epic #100): a sentence in, a bubble out.
  *
- *   idle ─say→ thinking ─reply(done)→ reply ─4 s after the turn→ idle
+ *   idle ─listen-start→ listening ─listen-end (a sentence)→ thinking; (nothing said)→ idle
+ *   idle ─say→ thinking ─reply(done)→ reply ─a message's time after the turn→ idle
  *                 │     ─reply(awaits)→ reply (awaits) ─a message's time→ listening ─30 s→ idle
  *                 ├─ approval (No / Yes) ─answer or 120 s (No)→ thinking
  *                 └─ error (no brain, resting, failed) ─5 s→ idle
@@ -69,6 +70,18 @@ export const SUMMARY_MAX = 1000;
 export function messageMs(text: string): number {
   const lines = Math.max(1, Math.ceil(text.length / CHARS_PER_LINE));
   return MESSAGE_MS + MESSAGE_LINE_MS * (lines - 1);
+}
+
+/** About this many characters fill one bubble (three lines of 17, the round-5 boards). */
+export const BUBBLE_CHARS = 60;
+
+/**
+ * How long a reply that ends stays after the turn ends: `REPLY_ENDS_MS` when it fits one bubble;
+ * a longer one, which the device shows smaller or in pages (`shrimp_core::overlay::fit`), stays
+ * a message's time of its lines at 17 characters (#118), at least what its pages take.
+ */
+export function replyEndsMs(text: string): number {
+  return text.length <= BUBBLE_CHARS ? REPLY_ENDS_MS : Math.max(REPLY_ENDS_MS, messageMs(text));
 }
 
 /** What the old session is asked at the daily rotation. */
@@ -396,6 +409,33 @@ export class TalkFlow {
   }
 
   /**
+   * The overlay opened listening on a device (#118: the double press, or the middle button on
+   * a reply that awaits). The devices show `listening`; the hub closes it after `LISTEN_MS`
+   * without a sentence (the device that opened it closes sooner, after its ~8 s without
+   * speech, and says `dismiss`). Refused while the user's turn runs or an approval waits.
+   */
+  listenStart(by: string): TalkResult {
+    if (this.busy || this.closed)
+      return { ok: false, status: 409, error: "busy: the shrimp is still on the last sentence" };
+    this.log(`talk: ${by} listens`);
+    this.show({ t: "talk", state: "listening" }, LISTEN_MS);
+    return { ok: true, talk: this.view() };
+  }
+
+  /**
+   * The device sent what was said (#118, the middle button while listening): `text` is the
+   * typed stand-in for speech (voice, #119, brings audio instead). Without it nothing was said:
+   * the overlay closes.
+   */
+  async listenEnd(text: string | undefined, by: string): Promise<TalkResult> {
+    if (text?.trim()) return this.say(text, by);
+    if (this.busy) return { ok: false, status: 409, error: "busy" };
+    this.log(`talk: nothing heard from ${by}; the overlay closes`);
+    this.toIdle();
+    return { ok: true, talk: this.view() };
+  }
+
+  /**
    * Yes or No to the approval on show. `approval` is the id the answerer saw: a Yes must name it
    * (a late or blind Yes must never answer a newer question); a No may leave it out.
    */
@@ -585,7 +625,7 @@ export class TalkFlow {
     if (fallback) {
       const text = cut(fallback, REPLY_LIMIT);
       this.opts.brainLog?.append({ kind: "fallback", text });
-      return this.show({ t: "talk", state: "reply", text }, REPLY_ENDS_MS);
+      return this.show({ t: "talk", state: "reply", text }, replyEndsMs(text));
     }
     this.show(
       {
@@ -690,7 +730,7 @@ export class TalkFlow {
    */
   private showSettled(b: Bubble) {
     if (b.done) {
-      this.show({ t: "talk", state: "reply", text: b.text }, REPLY_ENDS_MS);
+      this.show({ t: "talk", state: "reply", text: b.text }, replyEndsMs(b.text));
       return;
     }
     this.show({ t: "talk", state: "reply", text: b.text, awaits: true }, messageMs(b.text), () =>

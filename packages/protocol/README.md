@@ -10,20 +10,20 @@ per Bluetooth GATT write later. Decisions: [ADR 0003](../../docs/adr/0003-device
 Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in (`challenge`,
 `key` and `sig` in `hello`, error codes `sign-in` and `not-paired`); version 1 was wave 1.
 
-| `t`         | Direction    | Says                                                                                                                                                 |
-| ----------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig` |
-| `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose`, `toggle`, `dismiss`; optional `n`                                              |
-| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`)            |
-| `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                               |
-| `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms), its time zone (`utcOffset`, minutes east of UTC; optional). Drop every widget you hold.         |
-| `define`    | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                                                       |
-| `patch`     | hub → device | `id`, `rev`, `set[elementKey][prop]` = new whole value                                                                                               |
-| `scene`     | hub → device | `scene`: what is on screen (`Scene`, below)                                                                                                          |
-| `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                    |
-| `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                               |
-| `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection)                                                                                     |
-| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, for an approval `approval` (its id), `no` and `yes` (see [Talk](#talk))                  |
+| `t`         | Direction    | Says                                                                                                                                                                                    |
+| ----------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig`                                    |
+| `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose`, `toggle`, `dismiss`; optional `n`                                                                                 |
+| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`), `listen-start`, `listen-end` (`text?` ≤ 500) |
+| `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                                                                  |
+| `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms), its time zone (`utcOffset`, minutes east of UTC; optional). Drop every widget you hold.                                            |
+| `define`    | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                                                                                          |
+| `patch`     | hub → device | `id`, `rev`, `set[elementKey][prop]` = new whole value                                                                                                                                  |
+| `scene`     | hub → device | `scene`: what is on screen (`Scene`, below)                                                                                                                                             |
+| `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                                                       |
+| `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                                                                  |
+| `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection)                                                                                                                        |
+| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, for an approval `approval` (its id), `no` and `yes` (see [Talk](#talk))                                                     |
 
 A connection: the hub sends `challenge` as soon as the link is open; the device's first message is
 `hello` (signed with the challenge, if the device has a key); the hub answers `welcome`, then a
@@ -71,14 +71,19 @@ always ranks above the widget UI and is drawn by the OS alone.
 
 `text` is at most 140 characters. The overlay closes when the hub sends `idle` (a reply that
 ends, after a moment; one that awaits becomes `listening` after its message's time, then `idle`
-after 30 s without an answer; an error, after 5 s), so a device keeps no timers of its own for
-it (voice will add the device's own ~8 s "no speech" close while listening). The device answers with events: `say` (a sentence; the
-simulator's text field now), `talk` with `yes` / `no` (naming the `approval` it showed, so a late
+after 30 s without an answer; an error, after 5 s). The device keeps only short timers of its
+own (#118): it closes a listening overlay it opened after 8 s without speech (and says
+`dismiss`) and an error bubble after 5 s (and says nothing), and it pages a long text. The
+device answers with events: `listen-start` (the overlay opened listening: the double press;
+the hub shows `listening`), `listen-end` (the middle button sent what was said: `text` is the
+typed stand-in for speech; without it nothing was said and the hub closes the overlay; voice,
+#119, adds the audio's format to `listen-start`), `say` (a sentence; the simulator's text field), `talk` with `yes` / `no` (naming the `approval` it showed, so a late
 press can't answer a newer question; the hub refuses a `yes` without it) or `dismiss` (closes the
 overlay and cancels the turn). A sentence while one is being answered is ignored by the hub (one
 exchange at a time). The hub takes `say` and `talk` only from devices on its own machine unless
 it runs with `--remote-talk` (a device on the LAN listener or behind a reverse proxy gets an
-`error`; docs/agents/hub.md, "Who may talk").
+`error`, and for anything but a `dismiss` a `talk` error bubble of its own so its overlay does
+not hang; docs/agents/hub.md, "Who may talk").
 
 **Compatibility:** all of it is additive inside version 2. A device that does not know `talk`
 ignores it: the Rust core (`crates/shrimp-core`, `protocol.rs`) parses an unknown `t` as

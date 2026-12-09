@@ -46,6 +46,9 @@ const deviceMessages: DeviceMessage[] = [
   { t: "event", n: 8, kind: "say", text: "Remind me to call the dentist at five" },
   { t: "event", kind: "talk", answer: "yes", approval: "ap-1" },
   { t: "event", kind: "talk", answer: "dismiss" },
+  { t: "event", n: 9, kind: "listen-start" },
+  { t: "event", n: 10, kind: "listen-end" },
+  { t: "event", kind: "listen-end", text: "Set a pasta timer for twelve minutes" },
 ];
 
 const hubMessages: HubMessage[] = [
@@ -142,6 +145,8 @@ describe("rejects", () => {
   });
   test("a sentence that is empty or too long, a talk answer that is not one", () => {
     bad(`{"t":"event","kind":"say","text":""}`);
+    bad(`{"t":"event","kind":"listen-end","text":""}`);
+    bad(encode({ t: "event", kind: "listen-end", text: "x".repeat(501) } as never));
     bad(encode({ t: "event", kind: "say", text: "x".repeat(501) } as never));
     bad(`{"t":"event","kind":"talk","answer":"maybe"}`);
   });

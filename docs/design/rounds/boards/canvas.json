@@ -72,7 +72,16 @@
     "Cc2dMoments.dc.html": {"h": 2210, "title": "Chosen 4: a question, leaving, no hub", "w": 720, "x": 2400, "y": 21800, "page": "r5"},
     "Cc2eDots.dc.html": {"h": 3068, "title": "Chosen 5: the dots", "w": 720, "x": 3200, "y": 21800, "page": "r5"},
     "Cc2fPress.dc.html": {"h": 2913, "title": "Chosen 6: holding left or right", "w": 720, "x": 4000, "y": 21800, "page": "r5"},
-    "Cc2gIcons.dc.html": {"h": 1684, "title": "Chosen 7: the icons", "w": 720, "x": 4800, "y": 21800, "page": "r5"}
+    "Cc2gIcons.dc.html": {"h": 1684, "title": "Chosen 7: the icons", "w": 720, "x": 4800, "y": 21800, "page": "r5"},
+    "R6aEmber.dc.html": {"h": 5192, "title": "A · Ember all the way", "w": 720, "x": 0, "y": 0, "page": "r6"},
+    "R6bGlass.dc.html": {"h": 5194, "title": "B · Liquid glass", "w": 720, "x": 800, "y": 0, "page": "r6"},
+    "R6cMaterial.dc.html": {"h": 5214, "title": "C · Material Expressive", "w": 720, "x": 1600, "y": 0, "page": "r6"},
+    "R6dHybrid.dc.html": {"h": 5214, "title": "D · Shrimp in a system shell", "w": 720, "x": 2400, "y": 0, "page": "r6"},
+    "R6Screen1Pairing.dc.html": {"h": 5032, "title": "Screen 1: pairing a shrimp", "w": 720, "x": 0, "y": 5600, "page": "r6"},
+    "R6Screen2Connect.dc.html": {"h": 5032, "title": "Screen 2: connecting a server", "w": 720, "x": 800, "y": 5600, "page": "r6"},
+    "R6Screen3Approvals.dc.html": {"h": 3452, "title": "Screen 3: approvals per tool", "w": 720, "x": 1600, "y": 5600, "page": "r6"},
+    "R6Screen4Lists.dc.html": {"h": 5032, "title": "Screen 4: shrimps and apps", "w": 720, "x": 2400, "y": 5600, "page": "r6"},
+    "R6Screen5Settings.dc.html": {"h": 3450, "title": "Screen 5: settings", "w": 720, "x": 3200, "y": 5600, "page": "r6"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
@@ -85,7 +94,8 @@
     "title5": {"kind": "title1", "maxW": 3920, "text": "Round 5: what deserves the space (four directions and today)", "x": 0, "y": -300, "page": "r5"},
     "title5b": {"kind": "title1", "maxW": 3920, "text": "Round 5, refined: Headline with a kind icon, a state badge and the grid", "x": 0, "y": 5980, "page": "r5"},
     "title5c": {"kind": "title1", "maxW": 3920, "text": "Round 5, grid and overlay: three directions each", "x": 0, "y": 11180, "page": "r5"},
-    "titleCc": {"kind": "title1", "maxW": 3920, "text": "The control centre (three directions) and the position dots", "x": 0, "y": 17880, "page": "r5"}
+    "titleCc": {"kind": "title1", "maxW": 3920, "text": "The control centre (three directions) and the position dots", "x": 0, "y": 17880, "page": "r5"},
+    "title6": {"kind": "title1", "maxW": 3920, "text": "Round 6: the design language for mobile (four directions, five screens)", "x": 0, "y": -300, "page": "r6"}
   },
   "order": [
     "Main.dc.html",
@@ -151,8 +161,17 @@
     "CcKeys.dc.html",
     "CcList.dc.html",
     "CcTiles.dc.html",
-    "CcDots.dc.html"
+    "CcDots.dc.html",
+    "R6aEmber.dc.html",
+    "R6bGlass.dc.html",
+    "R6cMaterial.dc.html",
+    "R6dHybrid.dc.html",
+    "R6Screen1Pairing.dc.html",
+    "R6Screen2Connect.dc.html",
+    "R6Screen3Approvals.dc.html",
+    "R6Screen4Lists.dc.html",
+    "R6Screen5Settings.dc.html"
   ],
-  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}],
+  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r6", "name": "Round 6: mobile"}],
   "title": "OpenShrimp UI Atlases"
 }

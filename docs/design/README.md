@@ -98,7 +98,7 @@ trash out" with Later / Done asks none: a bell, no badge (`R5bMixed`).
      reserved for status;
    - four columns only for short values.
 
-4. **Position dots** (OS chrome, #81, board `Cc2eDots` in draft PR #64): in focus with two or
+4. **Position dots** (OS chrome, #81, board `Cc2eDots`): in focus with two or
    more widgets, a column on the right edge says how many there are, which one this is and which
    of the others ask. Below.
 
@@ -148,7 +148,7 @@ show, decided while building `packages/os` and **proposed, not yet confirmed by 
 ### Position dots
 
 Chosen on #69 (2026-12-08): **the dots of variant 1 with the behaviour of variant 3**
-(`CcDots`, the rules in `control-centre.md` and `Cc2eDots`, draft PR #64). Built in #81: the OS
+(`CcDots`, the rules in [control-centre.md](rounds/control-centre.md) and `Cc2eDots`). Built in #81: the OS
 fills the scene's `dots`, the device (`shrimp_core::dots`) and the simulator (`sim/dots.ts`)
 draw and time them alike.
 
@@ -308,9 +308,10 @@ means up** (the pane above, the previous widget, the first one or option), **rig
 | left (`top`)     | open the pane above (nothing open: the first one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen | settle it into the split |
 | right (`bottom`) | open the pane below (nothing open: the last one); past the last, back to equal panes (an accordion stops at the last)                              | next widget full screen     | settle it into the split |
 | middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                                | back to the stack, it open  | look at it (focus)       |
-| long left        | on the widget you look at: an unanswered ask's first option; a notice: "seen" (dismiss it)                                                         | the same                    | the same, on the peek    |
+| long left        | on the widget you look at: an unanswered ask's first option; a notice or an answered ask: "seen" (dismiss it)                                      | the same                    | the same, on the peek    |
 | long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                    | the same                    | the same, on the peek    |
 | long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                              | the same                    | the same                 |
+| double middle    | reserved for talking, a later voice feature (`R5dTalk`, [round 5, grid and overlay](rounds/round-5-grid-overlay.md#talking)); not built            | the same                    | the same                 |
 
 **One clock for every press** (#69, `control-centre.md`): under 0.3 s a press is short and fires
 on release; from 0.3 s a hold shows a mark under the held button and a release does nothing; left
@@ -321,7 +322,9 @@ power off" at twice that (1.6 s), shows "Off" from three quarters of the power c
 power chip would. Where a hold means nothing (left or right on a calm or working widget, in the
 tiles, right on a notice) nothing shows and the release is a short press however long it took. The middle hold's mark shows the app icon when it opens the control centre and a back
 arrow (`holdBack`) when it began in the control centre and so closes it (#94: "maybe there we
-could have a different icon then. Like a back icon").
+could have a different icon then. Like a back icon"). The tiles show the time at the top left
+(`HH:MM`, from the hub's `utcOffset` in `welcome`) and "ShrimpOS" dim at the right; the control
+centre's rules and boards: [control-centre.md](rounds/control-centre.md#decided-and-built).
 
 **Short presses always navigate. Answering is a long press** on the widget you look at: the
 focused widget, the open pane of a stack, or the peek; in an even split (nothing open) the only

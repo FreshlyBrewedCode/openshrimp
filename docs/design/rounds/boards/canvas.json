@@ -60,7 +60,19 @@
     "R5dStageAsk.dc.html": {"h": 1296, "title": "An ask arrives under the overlay", "w": 920, "x": 3112, "y": 15000, "page": "r5"},
     "R5dArrivals.dc.html": {"h": 1696, "title": "Arrivals against the overlay", "w": 720, "x": 4112, "y": 15000, "page": "r5"},
     "R5dTalk.dc.html": {"h": 2402, "title": "Talking: a double press of the middle button", "w": 720, "x": 4912, "y": 15000, "page": "r5"},
-    "R5dTalkFlow.dc.html": {"h": 1579, "title": "Talking: the flow", "w": 920, "x": 5712, "y": 15000, "page": "r5"}
+    "R5dTalkFlow.dc.html": {"h": 1579, "title": "Talking: the flow", "w": 920, "x": 5712, "y": 15000, "page": "r5"},
+    "CcFirst.dc.html": {"h": 2361, "title": "Control centre: first screens and the hold", "w": 720, "x": 0, "y": 18100, "page": "r5"},
+    "CcKeys.dc.html": {"h": 2516, "title": "Control centre A: Three keys", "w": 720, "x": 800, "y": 18100, "page": "r5"},
+    "CcList.dc.html": {"h": 2480, "title": "Control centre B: The list", "w": 720, "x": 1600, "y": 18100, "page": "r5"},
+    "CcTiles.dc.html": {"h": 2444, "title": "Control centre C: Tiles", "w": 720, "x": 2400, "y": 18100, "page": "r5"},
+    "CcDots.dc.html": {"h": 3438, "title": "Position dots in full screen", "w": 720, "x": 3200, "y": 18100, "page": "r5"},
+    "Cc2aHold.dc.html": {"h": 3112, "title": "Chosen 1: the hold", "w": 720, "x": 0, "y": 21800, "page": "r5"},
+    "Cc2bTiles.dc.html": {"h": 1692, "title": "Chosen 2: the tiles", "w": 720, "x": 800, "y": 21800, "page": "r5"},
+    "Cc2cActions.dc.html": {"h": 3378, "title": "Chosen 3: pressing a tile", "w": 720, "x": 1600, "y": 21800, "page": "r5"},
+    "Cc2dMoments.dc.html": {"h": 2210, "title": "Chosen 4: a question, leaving, no hub", "w": 720, "x": 2400, "y": 21800, "page": "r5"},
+    "Cc2eDots.dc.html": {"h": 3068, "title": "Chosen 5: the dots", "w": 720, "x": 3200, "y": 21800, "page": "r5"},
+    "Cc2fPress.dc.html": {"h": 2913, "title": "Chosen 6: holding left or right", "w": 720, "x": 4000, "y": 21800, "page": "r5"},
+    "Cc2gIcons.dc.html": {"h": 1684, "title": "Chosen 7: the icons", "w": 720, "x": 4800, "y": 21800, "page": "r5"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
@@ -72,7 +84,8 @@
     "title4": {"kind": "title1", "maxW": 3856, "text": "Round 4: good endings, bad endings and the phone", "x": 0, "y": -300, "page": "r4"},
     "title5": {"kind": "title1", "maxW": 3920, "text": "Round 5: what deserves the space (four directions and today)", "x": 0, "y": -300, "page": "r5"},
     "title5b": {"kind": "title1", "maxW": 3920, "text": "Round 5, refined: Headline with a kind icon, a state badge and the grid", "x": 0, "y": 5980, "page": "r5"},
-    "title5c": {"kind": "title1", "maxW": 3920, "text": "Round 5, grid and overlay: three directions each", "x": 0, "y": 11180, "page": "r5"}
+    "title5c": {"kind": "title1", "maxW": 3920, "text": "Round 5, grid and overlay: three directions each", "x": 0, "y": 11180, "page": "r5"},
+    "titleCc": {"kind": "title1", "maxW": 3920, "text": "The control centre (three directions) and the position dots", "x": 0, "y": 17880, "page": "r5"}
   },
   "order": [
     "Main.dc.html",
@@ -133,7 +146,12 @@
     "R5dStageAsk.dc.html",
     "R5dArrivals.dc.html",
     "R5dTalk.dc.html",
-    "R5dTalkFlow.dc.html"
+    "R5dTalkFlow.dc.html",
+    "CcFirst.dc.html",
+    "CcKeys.dc.html",
+    "CcList.dc.html",
+    "CcTiles.dc.html",
+    "CcDots.dc.html"
   ],
   "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}],
   "title": "OpenShrimp UI Atlases"

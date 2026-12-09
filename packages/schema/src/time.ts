@@ -136,6 +136,20 @@ export function evaluateTime(directive: Countdown | Elapsed, now: number): strin
 export function evaluateTime(directive: Progress, now: number): number;
 export function evaluateTime(directive: TimeDirective, now: number): string | number;
 export function evaluateTime(directive: TimeDirective, now: number): string | number {
+  // A time that is not one (a binding to state the lab does not have): the device never draws
+  // such a widget (it refuses the define), so nothing shows: no text, an empty bar.
+  const at =
+    "$countdown" in directive
+      ? directive.$countdown
+      : "$elapsed" in directive
+        ? directive.$elapsed
+        : directive.$progress;
+  if (
+    typeof at !== "string" ||
+    Number.isNaN(ms(at)) ||
+    ("to" in directive && (typeof directive.to !== "string" || Number.isNaN(ms(directive.to))))
+  )
+    return "$progress" in directive ? 0 : "";
   if ("$countdown" in directive) {
     const left = Math.max(0, Math.ceil((ms(directive.$countdown) - now) / 1000));
     return format(left, directive.format ?? "clock");

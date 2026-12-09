@@ -216,9 +216,9 @@ mod tests {
 
     fn ask(id: &str) -> Widget {
         define(&format!(
-            r#"{{"t":"define","id":"{id}","rev":1,"status":"needs-you","elements":[
+            r#"{{"t":"define","id":"{id}","rev":1,"status":"needs-you","kind":"agent","elements":[
                 {{"key":"label","type":"Label","props":{{"text":"deploy"}}}},
-                {{"key":"q","type":"Value","props":{{"text":"Push?"}}}},
+                {{"key":"q","type":"Headline","props":{{"text":"Push to main?"}}}},
                 {{"key":"pick","type":"Choice","props":{{"options":[
                     {{"label":"No","value":"no"}},{{"label":"Yes","value":"yes"}}]}}}}]}}"#
         ))
@@ -226,9 +226,9 @@ mod tests {
 
     fn working(id: &str) -> Widget {
         define(&format!(
-            r#"{{"t":"define","id":"{id}","rev":1,"status":"working","elements":[
+            r#"{{"t":"define","id":"{id}","rev":1,"status":"working","kind":"agent","elements":[
                 {{"key":"label","type":"Label","props":{{"text":"build"}}}},
-                {{"key":"v","type":"Value","props":{{"text":"Working"}}}}]}}"#
+                {{"key":"h","type":"Headline","props":{{"text":"Running the tests"}}}}]}}"#
         ))
     }
 
@@ -273,9 +273,10 @@ mod tests {
         assert_eq!(c.element, 2);
         // Top takes the first option on screen (left), bottom the second.
         assert_eq!(c.options, [(0, "no".to_string()), (1, "yes".to_string())]);
-        // In a split the ask's half has no room for its buttons (the drop table): the buttons
-        // go to the hub (middle focuses the ask, then they answer it).
-        assert_eq!(pick(&split("build", "ask"), &ws, &[]), None);
+        // An ask keeps its buttons down to a third (round 5): in a split the device's buttons
+        // answer it too.
+        let c = pick(&split("build", "ask"), &ws, &[]).expect("the ask's half has its buttons");
+        assert_eq!(c.widget, "ask");
     }
 
     #[test]

@@ -165,7 +165,7 @@ pub enum Cmd {
     Glyph {
         glyph: GlyphId,
         rect: PxRect,
-        colors: [Color; 2],
+        colors: [Color; 3],
         alpha: u8,
     },
 }
@@ -319,16 +319,33 @@ impl DisplayList {
     /// `scale` times its size (line box, size and letter spacing scale together; at scale 1 and
     /// a baked size the rasterizer blits it crisp).
     pub fn push_text(&mut self, t: &TextLine, x: f32, y: f32, scale: f32, color: Color, a: u8) {
+        self.push_line(t, x, y, scale, color, t.letter_spacing, t.w, a);
+    }
+
+    /// [`DisplayList::push_text`] at another letter spacing (and the width it gives): a text
+    /// morphing between two styles.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_line(
+        &mut self,
+        t: &TextLine,
+        x: f32,
+        y: f32,
+        scale: f32,
+        color: Color,
+        letter_spacing: f32,
+        w: f32,
+        a: u8,
+    ) {
         let size = t.size * scale;
         self.cmds.push(Cmd::Text(TextCmd {
             x: to_fx(x, SCALE),
             y: to_fx(y, SCALE),
             line_height: to_fx(t.line_height * scale, SCALE),
-            w: to_fx(t.w * scale, SCALE),
+            w: to_fx(w * scale, SCALE),
             size: to_fx(size, SCALE),
             weight: t.weight,
-            letter_spacing: t.letter_spacing,
-            track: round(t.letter_spacing * size * SCALE * 256.0) as i32,
+            letter_spacing,
+            track: round(letter_spacing * size * SCALE * 256.0) as i32,
             color,
             alpha: a,
             text: t.text.clone(),

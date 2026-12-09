@@ -3,10 +3,11 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    text 60,141 lh40 w86+14/16 32@600 #8A8580 "Pasta"
-    text 60,181 lh126 w297+6/16 120@700 #F4EFE8 "12:40"
-    fill 60,327 240x12 r6 #2A2826
-    fill 60,327 152x12 r6 #F4EFE8
+    glyph kindTimer 60,131 44x44 #F4EFE8/#000000
+    text 122,134 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,191 lh126 w297+6/16 120@700 #F4EFE8 "12:40"
+    fill 60,337 240x12 r6 #2A2826
+    fill 60,337 152x12 r6 #F4EFE8
   unclip
 unclip
 == scene 1 at 5000 ms
@@ -14,15 +15,18 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    text 60,141 lh40 w86+14/16 32@600 #8A8580 "Pasta"
-    text 60,181 lh126 w288+4/16 120@700 #F4EFE8 "12:35"
-    fill 60,327 240x12 r6 #2A2826
-    fill 60,327 151x12 r6 #F4EFE8
+    glyph kindTimer 60,131 44x44 #F4EFE8/#000000
+    text 122,134 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,191 lh126 w288+4/16 120@700 #F4EFE8 "12:35"
+    fill 60,337 240x12 r6 #2A2826
+    fill 60,337 151x12 r6 #F4EFE8
   unclip
   clip 0,412 480x68 r0/0/92/92
     fill 0,412 480x68 r0/0/92/92 #FF6A3D
-    text 60,416 lh36 w66+4/16 28@600 #000000 "docs"
-    text 358+7/16,418 lh32 w61+9/16 30@700 #000000 "asks"
+    glyph kindAgent 60,412 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,429 30x30 #FF6A3D/#000000/#FF6A3D
+    text 122,415 lh38 w71 30@600 #000000 "docs"
+    text 216+4/16,418 lh32 w203+12/16 30@700 #000000 "Review 12 ch…"
   unclip
 unclip
 == scene 2 at 7000 ms
@@ -31,15 +35,23 @@ clip 0,0 480x480 r92
   fill 0,238 480x4 #000000
   clip 0,0 480x238 r92/92/0/0
     fill 0,0 480x238 r92/92/0/0 #000000
-    text 60,50 lh38 w81+7/16 30@600 #8A8580 "Pasta"
-    text 60,88 lh100 w231+6/16 96@700 #F4EFE8 "12:33"
-    fill 60,200 240x12 r6 #2A2826
-    fill 60,200 150+10/16x12 r6 #F4EFE8
+    glyph kindTimer 60,44 44x44 #F4EFE8/#000000
+    text 122,47 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,94 lh100 w231+6/16 96@700 #F4EFE8 "12:33"
+    fill 60,206 240x12 r6 #2A2826
+    fill 60,206 150+10/16x12 r6 #F4EFE8
   unclip
   clip 0,242 480x238 r0/0/92/92
     fill 0,242 480x238 r0/0/92/92 #FF6A3D
-    text 60,303 lh46 w193+8/16 44@700 #000000 "Review 12"
-    text 60,349 lh46 w294+14/16 44@700 #000000 "changed files?"
+    glyph kindAgent 60,280 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,303 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,266 lh36 w155+10/16 34@700 #000000 "Review 12"
+    text 128,302 lh36 w237+6/16 34@700 #000000 "changed files?"
+    stroke 60,352 170x80 r40 w4 #000000
+    text 102+9/16,372 lh40 w84+14/16 34@600 #000000 "Later"
+    fill 250,352 170x80 r40 #000000
+    stroke 250,352 170x80 r40 w4 #000000
+    text 283+9/16,372 lh40 w102+15/16 34@600 #FF6A3D "Phone"
   unclip
 unclip
 == scene 3 at 9000 ms
@@ -48,15 +60,23 @@ clip 0,0 480x480 r92
   fill 0,238 480x4 #000000
   clip 0,0 480x238 r92/92/0/0
     fill 0,0 480x238 r92/92/0/0 #000000
-    text 60,50 lh38 w81+7/16 30@600 #8A8580 "Pasta"
-    text 60,88 lh100 w214+10/16 96@700 #F4EFE8 "12:31"
-    fill 60,200 240x12 r6 #2A2826
-    fill 60,200 150+3/16x12 r6 #F4EFE8
+    glyph kindTimer 60,44 44x44 #F4EFE8/#000000
+    text 122,47 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,94 lh100 w214+10/16 96@700 #F4EFE8 "12:31"
+    fill 60,206 240x12 r6 #2A2826
+    fill 60,206 150+3/16x12 r6 #F4EFE8
   unclip
   clip 0,242 480x238 r0/0/92/92
     fill 0,242 480x238 r0/0/92/92 #FF6A3D
-    text 60,303 lh46 w193+8/16 44@700 #000000 "Review 12"
-    text 60,349 lh46 w294+14/16 44@700 #000000 "changed files?"
+    glyph kindAgent 60,280 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,303 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,266 lh36 w155+10/16 34@700 #000000 "Review 12"
+    text 128,302 lh36 w237+6/16 34@700 #000000 "changed files?"
+    stroke 60,352 170x80 r40 w4 #000000
+    text 102+9/16,372 lh40 w84+14/16 34@600 #000000 "Later"
+    fill 250,352 170x80 r40 #000000
+    stroke 250,352 170x80 r40 w4 #000000
+    text 283+9/16,372 lh40 w102+15/16 34@600 #FF6A3D "Phone"
   unclip
 unclip
 == scene 4 at 9500 ms
@@ -65,16 +85,19 @@ clip 0,0 480x480 r92
   fill 0,238 480x4 #000000
   clip 0,0 480x238 r92/92/0/0
     fill 0,0 480x238 r92/92/0/0 #000000
-    text 60,50 lh38 w81+7/16 30@600 #8A8580 "Pasta"
-    text 60,88 lh100 w214+10/16 96@700 #F4EFE8 "12:31"
-    fill 60,200 240x12 r6 #2A2826
-    fill 60,200 150+2/16x12 r6 #F4EFE8
+    glyph kindTimer 60,44 44x44 #F4EFE8/#000000
+    text 122,47 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,94 lh100 w214+10/16 96@700 #F4EFE8 "12:31"
+    fill 60,206 240x12 r6 #2A2826
+    fill 60,206 150+2/16x12 r6 #F4EFE8
   unclip
   clip 0,242 480x238 r0/0/92/92
     fill 0,242 480x238 r0/0/92/92 #1A1816
-    text 60,284 lh38 w71 30@600 #8A8580 "docs"
-    text 60,322 lh46 w295+3/16 44@700 #F4EFE8 "On your phone"
-    text 60,376 lh38 w293+1/16 30@500 #8A8580 "docs · review 12 files"
+    glyph kindAgent 60,264 44x44 #F4EFE8/#1A1816
+    text 122,267 lh38 w71 30@600 #F4EFE8 "docs"
+    text 387+4/16,268 lh36 w32+12/16 28@500 #8A8580 "0s"
+    text 60,318 lh58 w336+9/16 56@700 #F4EFE8 "Reviewing on"
+    text 60,376 lh58 w294+3/16 56@700 #F4EFE8 "your phone"
   unclip
 unclip
 == scene 5 at 30000 ms
@@ -83,17 +106,20 @@ clip 0,0 480x480 r92
   fill 0,238 480x4 #000000
   clip 0,0 480x238 r92/92/0/0
     fill 0,0 480x238 r92/92/0/0 #000000
-    text 60,50 lh38 w81+7/16 30@600 #8A8580 "Pasta"
-    text 60,88 lh100 w220+4/16 96@700 #F4EFE8 "12:10"
-    fill 60,200 240x12 r6 #2A2826
-    fill 60,200 146x12 r6 #F4EFE8
+    glyph kindTimer 60,44 44x44 #F4EFE8/#000000
+    text 122,47 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,94 lh100 w220+4/16 96@700 #F4EFE8 "12:10"
+    fill 60,206 240x12 r6 #2A2826
+    fill 60,206 146x12 r6 #F4EFE8
   unclip
   clip 0,242 480x238 r0/0/92/92
     fill 0,242 480x238 r0/0/92/92 #F4EFE8
-    text 60,296 lh38 w71 30@600 #5A5652 "docs"
-    glyph disc 60,334 68x68 #000000
-    glyph discCheck 60,334 68x68 #F4EFE8
-    text 148,345 lh46 w193+6/16 44@700 #000000 "Approved"
+    glyph kindAgent 60,264 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,287 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,267 lh38 w71 30@600 #000000 "docs"
+    text 363+9/16,268 lh36 w56+7/16 28@500 #5A5652 "now"
+    text 60,318 lh58 w324+1/16 56@700 #000000 "Approved on"
+    text 60,376 lh58 w294+3/16 56@700 #000000 "your phone"
   unclip
 unclip
 == scene 6 at 36000 ms
@@ -101,9 +127,10 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    text 60,141 lh40 w86+14/16 32@600 #8A8580 "Pasta"
-    text 60,181 lh126 w297+6/16 120@700 #F4EFE8 "12:04"
-    fill 60,327 240x12 r6 #2A2826
-    fill 60,327 144+13/16x12 r6 #F4EFE8
+    glyph kindTimer 60,131 44x44 #F4EFE8/#000000
+    text 122,134 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,191 lh126 w297+6/16 120@700 #F4EFE8 "12:04"
+    fill 60,337 240x12 r6 #2A2826
+    fill 60,337 144+13/16x12 r6 #F4EFE8
   unclip
 unclip

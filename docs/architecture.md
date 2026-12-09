@@ -205,8 +205,10 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
   motion line by line. On the C6 it renders in column strips, right to left, paced to the
   panel's scan (spike #22; no PSRAM); on the S3 it can render full frames from PSRAM. Text is
   measured from Space Grotesk's metrics; glyphs are baked at build time as 4-bit bitmaps at every
-  size of the type scale (about 2.3 MB of flash with the shrimp and the marks), blitted crisp at
-  rest and bilinear from the next larger size in between. A ticking time is measured in its
+  size of the type scale, the kind icons and badges at the sizes the layout draws them (about
+  2.0 MB of flash), blitted crisp at rest and bilinear from the next larger size in between.
+  The byline (kind icon with its badge, name, time) is the OS's: the core draws it from the
+  root's `kind`, `mark` and `since` on every pane. A ticking time is measured in its
   widest form (the lab's rule), so it never re-fits. `crates/shrimp-render` (std) plays the shared scenarios on
   the host into PNGs through the same strip path and benchmarks it. Guide:
   [agents/core.md](agents/core.md).

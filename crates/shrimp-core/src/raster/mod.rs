@@ -15,8 +15,8 @@
 //!   baked size** at sub-pixel positions ([`Filter::Nearest`] is the cheaper fallback). A
 //!   character a size lacks (the biggest sizes carry only digits and the like) is drawn scaled
 //!   from the nearest size that has it. Glyphs sit on the pen the layout measured with.
-//! - **Glyphs of `glyphs.json`** (shrimp, eyes, discs, marks): bilinear from the nearest larger
-//!   rung of their ladder, one colour per role.
+//! - **Glyphs of `glyphs.json`** (kind icons, badges, the check): crisp at whole pixels at a
+//!   baked size, else bilinear from the nearest larger one, one colour per role.
 //! - **Opacity** per command; coverage is blended onto what is already there.
 //!
 //! The buffer holds pixels in **wire order** (big-endian RGB565, as the panel takes them), so the
@@ -528,10 +528,14 @@ impl Canvas<'_> {
             }
             let si = inner.row(y);
             let base = self.row_base(y);
-            for x in so.o0..so.o1 {
-                if x >= si.s0 && x < si.s1 {
-                    continue;
-                }
+            // Only the ring: the inner shape's solid run is skipped, not walked (a button's
+            // stroke is mostly interior).
+            let (h0, h1) = if si.s0 < si.s1 {
+                (si.s0.clamp(so.o0, so.o1), si.s1.clamp(so.o0, so.o1))
+            } else {
+                (so.o1, so.o1)
+            };
+            for x in (so.o0..h0).chain(h1..so.o1) {
                 let co = if x >= so.s0 && x < so.s1 {
                     256
                 } else {
@@ -600,7 +604,7 @@ impl Canvas<'_> {
     // -----------------------------------------------------------------------------------------
     // Glyphs of glyphs.json
 
-    fn glyph(&mut self, glyph: GlyphId, rect: &PxRect, colors: &[Color; 2], op: u32) {
+    fn glyph(&mut self, glyph: GlyphId, rect: &PxRect, colors: &[Color; 3], op: u32) {
         let (vw, vh) = glyph.view_box();
         let (vw, vh) = (vw as i64, vh as i64);
         // Scale to fit the box (centred), in 1/16 px per unit, as a fraction num/den.
@@ -623,8 +627,16 @@ impl Canvas<'_> {
                 }
             }
             let Some(icon) = best else { continue };
-            let k = ((need as i64) << 12) / icon.px as i64;
             let src = u16::from_be(rgb565(*color)) as u32;
+            if icon.px as i32 * 16 == need {
+                // At a baked size (the icons and badges at rest): crisp at whole pixels, as text.
+                let m = &icon.mask;
+                let x = ((ox as i32 + 128) >> 8) + m.x as i32;
+                let y = ((oy as i32 + 128) >> 8) + m.y as i32;
+                self.blit(icon.bytes(), m, x, y, src, op);
+                continue;
+            }
+            let k = ((need as i64) << 12) / icon.px as i64;
             self.blit_scaled(
                 icon.bytes(),
                 &icon.mask,

@@ -10,10 +10,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::{Ctx, Draw, TextLine};
+use super::{key, Ctx, Draw, Keyed, Part, TextLine};
 use crate::font::TextStyle;
 use crate::time::{time_shape, Ms};
-use crate::tokens::{Color, TypeStyle};
+use crate::tokens::{Color, Step, TypeStyle};
 use crate::widget::Text;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +50,23 @@ impl Str {
 
     pub fn of(t: &Text, now: Ms) -> Str {
         Str::parts(core::slice::from_ref(t), now)
+    }
+
+    /// The byline time's forms, longest first: `2m 14s`, then its first unit `2m` (the lab's
+    /// `timeForms`). A ticking time's short form ticks too (measured as its shape, `#m`).
+    pub fn time_forms(t: &Text, now: Ms) -> Vec<Str> {
+        let full = Str::of(t, now);
+        let shown = full.shown();
+        let mut out = alloc::vec![full];
+        if let Some(short) = short_time(&shown) {
+            out.push(Str {
+                pieces: alloc::vec![Piece {
+                    shown: short.into(),
+                    shape: matches!(t, Text::Time(_)).then(|| time_shape(short)),
+                }],
+            });
+        }
+        out
     }
 
     /// Parts joined with " · " (a Detail).
@@ -93,6 +110,11 @@ impl Str {
     /// Whether a piece is a time value (measured in its widest form).
     pub fn ticks(&self) -> bool {
         self.pieces.iter().any(|p| p.shape.is_some())
+    }
+
+    /// Without a character (the lab's zero-width space that keeps a cut off a trailing time).
+    fn without(&self, c: char) -> Str {
+        self.map(|s| s.chars().filter(|x| *x != c).collect())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -197,6 +219,44 @@ impl Str {
         }
         out
     }
+}
+
+/// `2m 14s` → `2m`: a time of two units, its first (`/^(\d+[a-z]+) \d+[a-z]+$/`).
+fn short_time(s: &str) -> Option<&str> {
+    let (a, b) = s.split_once(' ')?;
+    let unit = |x: &str| {
+        let d = x.find(|c: char| !c.is_ascii_digit())?;
+        (d > 0 && x[d..].chars().all(|c| c.is_ascii_lowercase())).then_some(())
+    };
+    unit(a)?;
+    unit(b)?;
+    Some(a)
+}
+
+/// The zero-width space the lab appends to a line it must cut at its end.
+const ZWSP: char = '\u{200B}';
+
+/// A text fitted at a size: its lines (one run each), the size, the line box, and whether it
+/// had to be cut.
+pub(crate) struct Fitted {
+    pub lines: Vec<Run>,
+    pub size: f32,
+    pub lh: f32,
+    pub cut: bool,
+}
+
+/// The sizes of a type style at a step, each with its line count (`linesOf[i]`, else the last
+/// one, else 1): the lab's `sized`.
+pub(crate) fn sized(style: TypeStyle, step: Step, lines: &[f32]) -> Vec<(f32, usize)> {
+    style
+        .sizes(step)
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let n = lines.get(i).or(lines.last()).copied().unwrap_or(1.0);
+            (*s, n as usize)
+        })
+        .collect()
 }
 
 /// A run of text in one style.
@@ -346,6 +406,114 @@ impl Ctx<'_> {
         (n > 1 || self.width(&cut(n)) <= max_w).then(|| cut(n))
     }
 
+    /// The largest of `sizes` (each with its line count) at which `text` fits whole; else the
+    /// smallest, its last line cut at its end (the lab's `fitText`).
+    pub fn fit_text(
+        &self,
+        style: TypeStyle,
+        text: &Str,
+        sizes: &[(f32, usize)],
+        max_w: f32,
+    ) -> Fitted {
+        let color = self.color(crate::tokens::ColorRole::Text);
+        for &(size, lines) in sizes {
+            let proto = Run::new(style, size, color, text.clone());
+            if let Some(got) = self.wrap(&proto, max_w, lines) {
+                return Fitted {
+                    lines: got.into_iter().map(|l| proto.with(l)).collect(),
+                    size,
+                    lh: style.line_box(size),
+                    cut: false,
+                };
+            }
+        }
+        let (size, lines) = sizes.last().copied().unwrap_or((14.0, 1));
+        let proto = Run::new(style, size, color, text.clone());
+        let got = self.wrap_cut(&proto, max_w, lines.max(1));
+        Fitted {
+            lines: got
+                .into_iter()
+                .map(|l| proto.with(l.without(ZWSP)))
+                .collect(),
+            size,
+            lh: style.line_box(size),
+            cut: true,
+        }
+    }
+
+    /// Greedy wrap into at most `max_lines`; beyond them the last line is cut with an
+    /// ellipsis, and a word wider than the line is cut too (the lab's `wrapCut`).
+    fn wrap_cut(&self, proto: &Run, max_w: f32, max_lines: usize) -> Vec<Str> {
+        if let Some(whole) = self.wrap(proto, max_w, max_lines) {
+            return whole;
+        }
+        let mut lines: Vec<Str> = Vec::new();
+        let mut line: Option<Str> = None;
+        for word in proto.text.words() {
+            line = Some(match line.take() {
+                None => word,
+                Some(l) => {
+                    let next = l.join_word(&word);
+                    if self.width(&proto.with(next.clone())) <= max_w {
+                        next
+                    } else {
+                        lines.push(l);
+                        word
+                    }
+                }
+            });
+        }
+        if let Some(l) = line {
+            lines.push(l);
+        }
+        let n = lines.len();
+        if n > max_lines {
+            let mut last = lines[max_lines - 1].clone();
+            for w in &lines[max_lines..] {
+                last = last.join_word(w);
+            }
+            lines.truncate(max_lines);
+            lines[max_lines - 1] = last;
+        }
+        lines
+            .into_iter()
+            .enumerate()
+            .map(|(i, l)| {
+                let r = proto.with(l.clone());
+                if self.width(&r) <= max_w && (i + 1 < max_lines || n <= max_lines) {
+                    return l;
+                }
+                // Cut at its end even when it ends in a time (the lab appends a zero-width
+                // space, so `fit` sees no trailing time).
+                let mut t = l;
+                t.push(Piece::plain(ZWSP.into()));
+                self.fit(&proto.with(t), max_w).text
+            })
+            .collect()
+    }
+
+    /// Text lines of one element as keyed draws: line `i` at `y + i * lh` in a box of `box_w`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn lines(
+        &self,
+        el: u8,
+        lines: &[Run],
+        x: f32,
+        y: f32,
+        box_w: f32,
+        lh: f32,
+        align: f32,
+    ) -> Vec<Keyed> {
+        lines
+            .iter()
+            .enumerate()
+            .map(|(i, r)| Keyed {
+                key: key(el, Part::Line(i as u8)),
+                draw: self.line(r, x, y + i as f32 * lh, box_w, lh, align),
+            })
+            .collect()
+    }
+
     /// One line of a run in a box: `align` 0 left, 0.5 centre, 1 right. The text is placed by
     /// its drawn width, so a right-aligned time keeps its right edge while its digits change.
     pub fn line(&self, r: &Run, box_x: f32, y: f32, box_w: f32, lh: f32, align: f32) -> Draw {
@@ -385,6 +553,9 @@ mod tests {
             pad_y: 30.0,
             shift: 0.0,
             answer: None,
+            kind: Default::default(),
+            badge: None,
+            times: Vec::new(),
         }
     }
 

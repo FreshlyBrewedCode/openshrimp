@@ -16,10 +16,10 @@ import type { BrainEvent } from "./brain.ts";
 
 // The smoke test of the real brain: the pinned adapter, the Claude Code it bundles, a real
 // model. Opt-in, never in the gate: OPENSHRIMP_BRAIN_SMOKE=1 (docs/agents/hub.md, "The brain").
-// It sends ONE sentence in a temp config and data dir. Credentials: ANTHROPIC_API_KEY from the
-// environment when set, otherwise the login Claude Code already has on this computer; the test
-// never reads, copies or changes either, nor any Claude Code setting. Claude Code writes the
-// session's transcript under ~/.claude/projects/<the temp cwd>/; the test removes that folder.
+// It sends ONE sentence in a temp config and data dir, on whatever Claude Code on this computer
+// is signed in with (the login belongs to the harness); the test never reads, copies or changes
+// it, nor any Claude Code setting. Claude Code writes the session's transcript under
+// ~/.claude/projects/<the temp cwd>/; the test removes that folder.
 
 const SMOKE = process.env.OPENSHRIMP_BRAIN_SMOKE === "1";
 
@@ -80,7 +80,10 @@ describe.skipIf(!SMOKE)("the real brain (smoke test, opt-in)", () => {
       console.log(JSON.stringify(report, null, 2));
       expect(events.at(-1)).toMatchObject({ type: "end", reason: "end_turn" });
       expect(brain.lastInit?.tools.length).toBeGreaterThan(0);
-      expect(brain.lastInit?.tools.every((t) => t.startsWith("mcp__openshrimp__"))).toBe(true);
+      // The harness's own tools are on by default (ADR 0012); no MCP tool but the hub's.
+      const mcpTools = brain.lastInit?.tools.filter((t) => t.startsWith("mcp__")) ?? [];
+      expect(mcpTools.length).toBeGreaterThan(0);
+      expect(mcpTools.every((t) => t.startsWith("mcp__openshrimp__"))).toBe(true);
       expect(onCommandLine).toEqual([]);
     } finally {
       await serving.stop();

@@ -621,8 +621,9 @@ export class AcpBrain implements Brain {
     if (!run.fenced) {
       run.fenced = true;
       const hubTools = this.lastInit.tools.filter((t) => t.startsWith("mcp__")).length;
+      const harness = this.lastInit.tools.filter((t) => !t.startsWith("mcp__"));
       this.log(
-        `brain: fence checked (tools: ${hubTools} of the hub's, ${this.lastInit.tools.length - hubTools} of the harness's, Claude Code's own plugins: ${this.lastInit.plugins.join(", ") || "none"}, model ${this.lastInit.model}, mode ${MODE})`,
+        `brain: fence checked (tools: ${hubTools} of the hub's, ${harness.length} of the harness's${harness.length ? ` [${harness.join(" ")}]` : ""}, Claude Code's own plugins: ${this.lastInit.plugins.join(", ") || "none"}, model ${this.lastInit.model}, mode ${MODE})`,
       );
     }
     if (turn?.held) {
@@ -698,7 +699,10 @@ export function toEvent(
       return u.content.type === "text" ? { type: "text", text: u.content.text } : null;
     case "tool_call":
     case "tool_call_update": {
-      if (!u.status && u.sessionUpdate === "tool_call_update") return null;
+      // An update with neither a status nor the input says nothing we pass on; one with only
+      // the input (Claude Code streams it after the call) is the call still running.
+      if (!u.status && u.sessionUpdate === "tool_call_update" && u.rawInput === undefined)
+        return null;
       const meta = (u._meta as { claudeCode?: { toolName?: unknown } } | undefined)?.claudeCode;
       const name =
         typeof meta?.toolName === "string"
@@ -709,7 +713,9 @@ export function toEvent(
         type: "tool",
         id: u.toolCallId,
         name,
-        status: STATUS[u.status ?? "pending"] ?? "pending",
+        status:
+          STATUS[u.status ?? (u.sessionUpdate === "tool_call" ? "pending" : "in_progress")] ??
+          "pending",
         ...(u.rawInput !== undefined ? { input: u.rawInput } : {}),
       };
     }

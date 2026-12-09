@@ -253,7 +253,9 @@ export async function cheapCommand(o: {
     }
     out(r.text);
     out(
-      `  (${describeProvider(c, "cheap")}, ${(r.ms / 1000).toFixed(1)} s, ${r.text.length} characters)`,
+      r.skipped
+        ? "  (it fits already: no job ran)"
+        : `  (${describeProvider(c, "cheap")}, ${(r.ms / 1000).toFixed(1)} s, ${r.text.length} characters)`,
     );
     return 0;
   } finally {

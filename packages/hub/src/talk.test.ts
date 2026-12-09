@@ -16,7 +16,7 @@ import {
   RUNS_WITHOUT_ASKING,
   TOOL_POLICY,
 } from "./brain/policy.ts";
-import { brainCommand, sayCommand } from "./cli-talk.ts";
+import { brainCommand, cheapCommand, sayCommand } from "./cli-talk.ts";
 import { serve, type ServeOptions } from "./server.ts";
 import {
   BUBBLES,
@@ -864,5 +864,31 @@ describe("the daily rotation", () => {
     expect(env.brain().rotations).toBe(0);
     expect(env.brain().sent).toEqual(["start my timer", "the pasta one"]);
     expect(existsSync(join(env.data, "brain", "handover.json"))).toBe(false);
+  });
+});
+
+describe("openshrimp brain cheap", () => {
+  test("no cheap role: says how to add one; a text that fits needs no job (nothing starts)", async () => {
+    const config = mkdtempSync(join(tmpdir(), "osh-cheap-config-"));
+    const data = mkdtempSync(join(tmpdir(), "osh-cheap-data-"));
+    cleanups.push(() => rmSync(config, { recursive: true, force: true }));
+    cleanups.push(() => rmSync(data, { recursive: true, force: true }));
+    const out: string[] = [];
+    const err: string[] = [];
+    const o = {
+      configDir: config,
+      dataDir: data,
+      out: (l: string) => out.push(l),
+      err: (l: string) => err.push(l),
+    };
+    expect(await cheapCommand({ ...o, text: "hi" })).toBe(1);
+    expect(err.join("\n")).toContain('"cheap": {"acp": {"agent": "claude-code"}}');
+    writeFileSync(
+      join(config, "brain.json"),
+      JSON.stringify({ cheap: { acp: { agent: "claude-code" } } }),
+    );
+    expect(await cheapCommand({ ...o, text: "The tea is ready." })).toBe(0);
+    expect(out).toEqual(["The tea is ready.", "  (it fits already: no job ran)"]);
+    expect(existsSync(join(data, "brain", "cheap"))).toBe(false);
   });
 });

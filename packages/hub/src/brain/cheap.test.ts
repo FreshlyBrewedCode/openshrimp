@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CHEAP_INSTRUCTIONS, complete, compress } from "./cheap.ts";
+import { CHEAP_INSTRUCTIONS, complete, compress, fit } from "./cheap.ts";
 import { FakeBrain } from "./fake.ts";
 
 // The cheap role's jobs against the fake brain (the real one: `openshrimp brain cheap`).
@@ -13,18 +13,26 @@ describe("the cheap role", () => {
     expect(CHEAP_INSTRUCTIONS).toContain("result only");
   });
 
-  test("compress: a text that fits needs no job; a result still too long is cut", async () => {
+  test("compress: a text that fits needs no job; a result still too long is cut at a word", async () => {
+    const said =
+      "Your bookshop parcel arrives tomorrow, 9–13h. Signature needed or name a neighbour.";
+    const words = new FakeBrain([[{ text: said }]]);
+    const w = await compress(words, "z".repeat(200), 60);
+    expect(w.ok && w.text).toBe("Your bookshop parcel arrives tomorrow, 9–13h. Signature…");
+    expect(words.sent[0]).toContain("45 characters or fewer");
+    expect(fit("short", 60)).toBe("short");
     const brain = new FakeBrain([[{ text: "x".repeat(80) }]]);
     expect(await compress(brain, "  short   one ", 60)).toEqual({
       ok: true,
       text: "short one",
       ms: 0,
+      skipped: true,
     });
     expect(brain.sent).toEqual([]);
     const r = await compress(brain, "y".repeat(200), 60);
     expect(r.ok && r.text.length).toBe(60);
     expect(r.ok && r.text.endsWith("…")).toBe(true);
-    expect(brain.sent[0]).toContain("at most 60 characters");
+    expect(brain.sent[0]).toContain("Shorten this text to 45 characters or fewer");
   });
 
   test("a failed job, an empty answer and a slow one are errors; an approval is refused", async () => {

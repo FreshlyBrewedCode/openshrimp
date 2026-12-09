@@ -5,6 +5,7 @@ import {
   validateWidget,
   type WidgetSpec,
 } from "@openshrimp/schema";
+import { ANSWERED_MS } from "@openshrimp/os";
 import { z } from "zod";
 import type { Actor, Clock, Hub, Log, Result } from "./hub.ts";
 import { TooLargeError, type DocStore } from "./store.ts";
@@ -33,7 +34,9 @@ import { TooLargeError, type DocStore } from "./store.ts";
  * A done or failed agent leaves by itself {@link DONE_AFTER_MS} after it finished (configurable,
  * 0 keeps it), unless the user is looking at it full screen then: it leaves when they move on. A
  * done agent that left (or that the user dismissed) does not come back for another "done"; it
- * does when it works or needs the user again.
+ * does when it works or needs the user again. An answered ask settles a second after the answer
+ * (`agentWidget`, #94) and is treated like a finished agent from then on: it leaves by itself and
+ * stays away for the same ask again.
  *
  * A session that dies without saying goodbye (a killed terminal, a crash: no SessionEnd) would
  * stay on the screen for ever, so an agent the hub has not heard from for {@link AGENT_TTL_MS}
@@ -184,18 +187,37 @@ export interface AgentView {
   answer?: { label: string };
 }
 
+/** An ask the user answered: it is settled (calm, dismissible) until the agent reports again. */
+export const isAnswered = (a: AgentView): boolean =>
+  a.state === "needs-you" && !!a.question && !!a.choices && !!a.answer;
+
+/** Finished, or an answered ask: it leaves by itself and stays away once it left. */
+const settled = (a: AgentView) => finished(a.state) || isAnswered(a);
+
 /**
- * The agent widget. An answered ask shows no buttons (the answer is the detail), so it stays
- * answered on any device and after a restart; the device's own "got it" look lasts until then.
+ * The agent widget. An answered ask is settled at once (#94): a notice with the check, shown
+ * quiet (calm, never news; `Agents` shows it with `quiet`), the chosen option as its headline
+ * and the question as its detail, no buttons; so it reads "done: Push" at a glance, a long left
+ * marks it seen like any finished agent, and it looks the same on every device and after a
+ * restart. The device's own "got it" look shows for the second before (`ANSWERED_MS`).
  */
 export function agentWidget(a: AgentView): WidgetSpec {
   const ask = a.state === "needs-you" && a.question;
-  let headline = cutWords((ask ? a.question : a.headline) || "", HEADLINE_MAX);
+  const answered = isAnswered(a) ? a.answer!.label : undefined;
+  const chosen = answered ? cutWords(answered, HEADLINE_MAX) : "";
+  let headline =
+    answered && chosen && !isStateWord(chosen)
+      ? chosen
+      : cutWords((ask ? a.question : a.headline) || "", HEADLINE_MAX);
   if (!headline || isStateWord(headline)) headline = FALLBACK_HEADLINE[a.state];
-  const answered = ask && a.choices && a.answer ? a.answer.label : undefined;
   const choices = ask && a.choices && !answered ? a.choices : undefined;
-  const detailText = answered ? `Answered: ${answered}` : a.detail;
-  const detail = detailText ? cut(detailText, DETAIL_MAX) : undefined;
+  // Answered: the question under the choice (unless the choice stands in for it).
+  const question = answered && headline === chosen ? a.question : undefined;
+  const detail = question
+    ? cutWords(question, DETAIL_MAX)
+    : !answered && a.detail
+      ? cut(a.detail, DETAIL_MAX)
+      : undefined;
   return {
     schemaVersion: SCHEMA_VERSION,
     root: "widget",
@@ -203,10 +225,10 @@ export function agentWidget(a: AgentView): WidgetSpec {
       widget: {
         type: "Widget",
         props: {
-          status: STATUS[a.state],
+          status: answered ? "notice" : STATUS[a.state],
           kind: "agent",
           ...(a.state === "failed" ? { surface: "black", mark: "cross" } : {}),
-          ...(a.state === "done" ? { mark: "check" } : {}),
+          ...(a.state === "done" || answered ? { mark: "check" } : {}),
           since: { $elapsed: iso(a.since) },
         },
         children: [
@@ -322,6 +344,8 @@ export class Agents {
   private readonly known = new Map<string, Known>();
   private readonly expiry = new Map<string, () => void>();
   private readonly leaving = new Map<string, () => void>();
+  /** An ask just answered: its settled widget comes after the device's "got it". */
+  private readonly answering = new Map<string, () => void>();
   private readonly warnedOld = new Set<string>();
   private readonly doneAfterMs: number;
   private readonly log: Log;
@@ -348,7 +372,7 @@ export class Agents {
       if (!a) return;
       if (e.kind === "gone") {
         a.hidden = true;
-        if (finished(a.state)) a.left = true;
+        if (settled(a)) a.left = true;
       }
       if (e.kind === "choose" && a.choices) {
         // The first answer counts: a poller that read it must never see another one.
@@ -358,6 +382,7 @@ export class Agents {
         }
         const choice = e.value === "1" ? 1 : 0;
         a.answer = { value: a.choices[choice], label: e.label, choice };
+        this.settleLater(id);
       }
       this.save(id);
     });
@@ -409,13 +434,15 @@ export class Agents {
       question: r.state === "needs-you" ? keep("question") : undefined,
       choices: r.state === "needs-you" ? keep("choices") : undefined,
       since: startedAt ?? (prev && sameState ? prev.since : now),
-      left: sameState ? (prev?.left ?? false) : false,
+      left: false,
       hidden: false,
       heard: now,
       leaveAt: sameState ? prev?.leaveAt : undefined,
       place: this.hub.has(widget) && prev ? prev.place : this.nextPlace,
     };
     if (prev?.answer && sameState && prev.question === next.question) next.answer = prev.answer;
+    // It stays away after it left while it says the same: finished, or the same answered ask.
+    if (prev && sameState && (finished(next.state) || next.answer)) next.left = prev.left;
     // Check the widget before keeping anything: a report the screen can't show is refused, never
     // written to the data dir.
     const spec = showable(next);
@@ -431,15 +458,20 @@ export class Agents {
       this.save(id);
       return { ok: true, widget };
     }
-    if (finished(next.state)) {
+    if (settled(next)) {
       if (!sameState || !this.leaving.has(id)) this.leaveLater(id);
     } else this.stayOn(id);
+    this.cancelSettle(id);
     this.save(id);
 
     const current = this.hub.get(widget);
     if (current && JSON.stringify(current.spec) === JSON.stringify(spec))
       return { ok: true, widget };
-    const shown = this.hub.show(spec, { id: widget, owner: AGENTS_OWNER });
+    const shown = this.hub.show(spec, {
+      id: widget,
+      owner: AGENTS_OWNER,
+      ...(isAnswered(next) ? { quiet: true } : {}),
+    });
     return shown.ok ? { ok: true, widget } : shown;
   }
 
@@ -465,6 +497,7 @@ export class Agents {
     this.expiry.get(id)?.();
     this.expiry.delete(id);
     this.stayOn(id);
+    this.cancelSettle(id);
     return this.hub.dismiss(Agents.widgetId(id), AS_AGENTS).ok;
   }
 
@@ -472,9 +505,46 @@ export class Agents {
   close() {
     this.closed = true;
     this.off();
-    for (const cancel of [...this.expiry.values(), ...this.leaving.values()]) cancel();
+    for (const cancel of [
+      ...this.expiry.values(),
+      ...this.leaving.values(),
+      ...this.answering.values(),
+    ])
+      cancel();
     this.expiry.clear();
     this.leaving.clear();
+    this.answering.clear();
+  }
+
+  /**
+   * An ask was just answered on a device: after the device's "got it" (`ANSWERED_MS`) its
+   * widget settles (`agentWidget`: calm, the choice with the check, dismissible), without
+   * waiting for the agent's next report, and it leaves by itself like a finished agent.
+   */
+  private settleLater(id: string) {
+    this.cancelSettle(id);
+    this.answering.set(
+      id,
+      this.clock.later(ANSWERED_MS, () => {
+        this.answering.delete(id);
+        const a = this.known.get(id);
+        const widget = Agents.widgetId(id);
+        if (!a || !isAnswered(a) || !this.hub.has(widget)) return;
+        const shown = this.hub.show(agentWidget(a), {
+          id: widget,
+          owner: AGENTS_OWNER,
+          quiet: true,
+        });
+        if (!shown.ok) this.log(`agents: ${id} not settled: ${shown.error}`);
+        if (!this.leaving.has(id)) this.leaveLater(id);
+        this.save(id);
+      }),
+    );
+  }
+
+  private cancelSettle(id: string) {
+    this.answering.get(id)?.();
+    this.answering.delete(id);
   }
 
   /** (Re)start the silence timer of an agent: {@link AGENT_TTL_MS} after it was last heard. */
@@ -630,7 +700,7 @@ export class Agents {
       this.known.set(id, a);
       this.saved.set(id, { body, heard: a.heard });
       this.expireLater(id);
-      if (finished(a.state) && !a.left && a.leaveAt !== undefined) {
+      if (settled(a) && !a.left && a.leaveAt !== undefined) {
         if (a.leaveAt <= now) {
           a.left = true;
           a.hidden = true;
@@ -642,6 +712,7 @@ export class Agents {
           id: Agents.widgetId(id),
           owner: AGENTS_OWNER,
           since: Math.min(a.since, now),
+          ...(isAnswered(a) ? { quiet: true } : {}),
         });
         if (!shown.ok) {
           this.log(`agents: ${id} not shown again: ${shown.error}`);

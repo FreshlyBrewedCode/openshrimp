@@ -72,7 +72,7 @@ The validator refuses the rest (`MARK_STATUSES` in `packages/schema/src/catalog.
 | Mark     | calm       | working | notice | needs you | For an agent                          |
 | -------- | ---------- | ------- | ------ | --------- | ------------------------------------- |
 | none     | yes        | yes     | yes    | yes       | working, idle                         |
-| check    | once quiet | no      | yes    | no        | done                                  |
+| check    | once quiet | no      | yes    | no        | done; an answered ask (settled)       |
 | cross    | once quiet | no      | yes    | yes       | failed                                |
 | warning  | once quiet | no      | yes    | yes       | a warning                             |
 | info     | yes        | no      | yes    | no        | an info                               |
@@ -137,6 +137,13 @@ show, decided while building `packages/os` and **proposed, not yet confirmed by 
   filled with a check, the other one dimmed, no more touches. The OS keeps an answered widget
   on screen for 1 s after the answer (`ANSWERED_MS`) before a dismissal takes it away, so the
   confirmation is seen; the device knows what it chose, so the scene needs nothing new.
+- **An answered agent ask settles** (#94, the user's walkthrough: "an answered ask should turn
+  calm and it should be dismissible then also"): after the got-it second the hub turns it into
+  a notice with the check that is **quiet from the start** (calm surface and rank, no peek, no
+  orange dot, back down in the attention order), its headline the chosen option and its detail
+  the question, no buttons: `[shrimp ✓] api … Push` in a strip, the outcome form full screen.
+  It does not wait for the agent's next report; a long left marks it seen like a finished
+  agent, and it leaves by itself like one. No "Answered:" label: the badge says it.
 
 ### Position dots
 
@@ -452,7 +459,9 @@ Widths are the 180 units between the paddings; "usable" is the height between th
   they are both 15 (always 15 in a third). The catalog's 10 characters fit at 15.
 - **Answered:** the chosen button is filled and wears a check before its label (the check alone
   when both do not fit), the other one takes its surface's opaque `off` colour; neither takes
-  touches; the OS holds the widget for a second (`ANSWERED_MS`) before it goes.
+  touches; the OS holds the widget for a second (`ANSWERED_MS`) before it goes. An agent's ask
+  then settles into a calm notice with the check and the chosen option (see the presentation
+  modes).
 - The OS never leaves an unanswered ask below a third on its own (see the presentation modes).
 
 ## Collapse: one layout per widget

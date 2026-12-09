@@ -373,6 +373,29 @@ describe("surfaces", () => {
     expect(o.panes).toEqual(["pasta:half:black", "api:half:white"]);
     expect(nextDeadline(o.state)).toBe(t + NOTICE_CALM_MS);
   });
+  test("a settled notice (`quiet`, an answered ask) is calm at once: no peek, folds back, still seen with a long top", () => {
+    // Three widgets: the ask opens; once answered it settles and its pane folds back.
+    const o = os().add("pasta").add("api", "working").at(1000).add("ask", "needs-you");
+    expect(o.panes).toEqual(["pasta:strip:black", "api:strip:grey", "ask:half:orange*"]);
+    o.at(5000).do({ type: "update", widget: "ask", status: "notice", news: true, quiet: true });
+    expect(o.panes).toEqual(["pasta:third:black", "api:third:grey", "ask:third:black"]);
+    expect(nextDeadline(o.state)).toBeNull();
+    // The same again changes nothing; news without `quiet` wakes it as any notice.
+    const before = o.state;
+    o.do({ type: "update", widget: "ask", status: "notice", quiet: true });
+    expect(o.state).toBe(before);
+    // Added settled over a focused widget: no peek.
+    const f = os()
+      .add("pasta")
+      .at(1000)
+      .do({ type: "add", widget: "q", status: "notice", quiet: true });
+    expect(f.state.peek).toBeNull();
+    expect(f.panes).toEqual(["pasta:half:black", "q:half:calm2"]);
+    // A long top on it (looked at full screen) marks it seen.
+    f.press("bottom").press("top", "long");
+    expect(f.state.widgets.map((w) => w.id)).toEqual(["pasta"]);
+  });
+
   test("an add with an earlier `since` (put back after a restart) keeps the notice's age", () => {
     const add = (widget: string, since: number) =>
       ({ type: "add", widget, status: "notice", since }) as const;

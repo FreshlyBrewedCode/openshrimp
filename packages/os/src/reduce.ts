@@ -24,6 +24,9 @@ import {
  * values). News restarts a notice's five minutes, also when the status stays notice, and brings
  * a quiet notice back. `add` may say `since`: when the widget's status began, if before now (a
  * widget the hub puts back after a restart), so a notice keeps its age and goes quiet on time.
+ * Both may say `quiet`: a notice that is settled from the start (an answered ask: what was chosen,
+ * nothing new to look at). It is drawn and ranked calm at once, never peeks or opens, and a long
+ * top still marks it seen; without `quiet` a notice is news as before.
  *
  * `arrange` (the hub, for an owner that orders its widgets by attention; #86, ADR 0011) puts the
  * named widgets in that order, in the places they hold now; every other widget keeps its place.
@@ -31,8 +34,22 @@ import {
  * and when a hold runs out, so it lands as soon as the hold ends.
  */
 export type OsInput =
-  | { type: "add"; widget: string; status: Status; surface?: WidgetSurface; since?: number }
-  | { type: "update"; widget: string; status: Status; surface?: WidgetSurface; news?: boolean }
+  | {
+      type: "add";
+      widget: string;
+      status: Status;
+      surface?: WidgetSurface;
+      since?: number;
+      quiet?: boolean;
+    }
+  | {
+      type: "update";
+      widget: string;
+      status: Status;
+      surface?: WidgetSurface;
+      news?: boolean;
+      quiet?: boolean;
+    }
   | { type: "status"; widget: string; status: Status }
   | { type: "dismiss"; widget: string }
   | { type: "button"; button: "top" | "middle" | "bottom"; press?: "short" | "long" }
@@ -63,11 +80,19 @@ export function reduce(state: OsState, input: OsInput, now: number): OsState {
         delete held.leaving;
         delete held.answered;
       }
-      upsert(s, input.widget, input.status, input.surface, false, input.since);
+      upsert(s, input.widget, input.status, input.surface, false, input.since, input.quiet);
       break;
     }
     case "update":
-      upsert(s, input.widget, input.status, input.surface, input.news ?? false);
+      upsert(
+        s,
+        input.widget,
+        input.status,
+        input.surface,
+        input.news ?? false,
+        undefined,
+        input.quiet,
+      );
       break;
     case "status": {
       const w = find(s, input.widget);
@@ -155,7 +180,8 @@ function settlePeek(s: Work) {
 
 /** Add a widget, or (already there: `add` is idempotent, `update` is the same) take its new
  * status and surface. Content changes are not the OS's business, except that `news` (the widget
- * was replaced) counts as a new status for the time rules. */
+ * was replaced) counts as a new status for the time rules. `settled`: a notice that is quiet
+ * from the start (see `OsInput`). */
 function upsert(
   s: Work,
   id: string,
@@ -163,17 +189,18 @@ function upsert(
   surface: WidgetSurface | undefined,
   news: boolean,
   since?: number,
+  settled = false,
 ) {
   const existing = find(s, id);
   if (existing) {
     if (surface) existing.surface = surface;
     else delete existing.surface;
-    setStatus(s, existing, status, news);
+    setStatus(s, existing, status, news, settled);
     return;
   }
   const target = focusTarget(s);
   const began = since === undefined ? s.now : Math.min(since, s.now);
-  const quiet = status === "notice" && s.now >= began + NOTICE_CALM_MS;
+  const quiet = status === "notice" && (settled || s.now >= began + NOTICE_CALM_MS);
   const w: WidgetEntry = { id, status, seq: s.seq++, since: began, parked: false, quiet };
   if (surface) w.surface = surface;
   s.widgets.push(w);
@@ -181,16 +208,20 @@ function upsert(
   if (!w.parked && wantsAttention(w)) onAttention(s, w, target);
 }
 
-/** A new status, or with `news` the same one again: its clock restarts, a quiet notice wakes. */
-function setStatus(s: Work, w: WidgetEntry, status: Status, news = false) {
-  if (w.status === status && !news) return;
+/**
+ * A new status, or with `news` the same one again: its clock restarts, a quiet notice wakes.
+ * `settled`: it becomes (or stays) a quiet notice instead, whatever it was before.
+ */
+function setStatus(s: Work, w: WidgetEntry, status: Status, news = false, settled = false) {
+  const quiet = settled && status === "notice";
+  if (w.status === status && !news && (!quiet || w.quiet)) return;
   // An answer belongs to the question it answered; a new status or new content starts over.
   if (w.leaving === undefined) delete w.answered;
   const target = focusTarget(s);
   const before = rank(w);
   w.status = status;
   w.since = s.now;
-  w.quiet = false;
+  w.quiet = quiet;
   const after = rank(w);
   if (w.parked && after > before) place(s, w);
   if (after > before && wantsAttention(w)) onAttention(s, w, target);

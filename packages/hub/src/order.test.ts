@@ -46,6 +46,8 @@ describe("the attention order", () => {
       t("working"),
       t("calm"),
     ]).toEqual([0, 1, 2, 3, 4]);
+    // An answered ask (a notice settled from the start) goes back down with the calm ones.
+    expect(attentionTier({ id: "x", status: "notice", mark: "check", settled: true })).toBe(4);
   });
 
   test("asks oldest first, news newest first, working and calm as they are", () => {

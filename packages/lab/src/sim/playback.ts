@@ -121,11 +121,16 @@ export function send(pb: Playback, input: OsInput): Playback {
   return { ...pb, state, widgets: held(pb.widgets, pb.widgets, state) };
 }
 
-/** Add or replace a widget by hand (what the hub does when an agent calls `show`). */
-export function put(pb: Playback, id: string, spec: WidgetSpec): Playback {
+/**
+ * Add or replace a widget by hand (what the hub does when an agent calls `show`). `quiet`: a
+ * notice settled from the start (the hub's answered ask, `OsInput`'s `quiet`).
+ */
+export function put(pb: Playback, id: string, spec: WidgetSpec, quiet = false): Playback {
   const type = pb.widgets[id] ? "update" : "add";
   const widgets = { ...pb.widgets, [id]: spec };
-  const state = reduce(pb.state, toInput({ at: pb.t, type, widget: id }, widgets), pb.t);
+  const input = toInput({ at: pb.t, type, widget: id }, widgets);
+  const settled = quiet && (input.type === "add" || input.type === "update");
+  const state = reduce(pb.state, settled ? { ...input, quiet: true } : input, pb.t);
   return { ...pb, widgets, state };
 }
 

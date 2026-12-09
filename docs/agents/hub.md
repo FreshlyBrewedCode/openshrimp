@@ -414,9 +414,13 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   - `question` (needs you): Claude's question; it is the headline while the state stays.
     `choices` (two strings, with a question): the widget is an **ask** with two buttons; the
     answer can be read with `GET` (an integration that can act on it polls; the Claude Code
-    plugin sends no choices, as its hooks cannot answer the session). Once answered, the next
-    report (or a restart) shows the ask without buttons and the answer as its detail; the first
-    answer stays.
+    plugin sends no choices, as its hooks cannot answer the session). Once answered, a second
+    later (after the device's "got it") the ask **settles** without waiting for a report (#94):
+    a notice with the check that is quiet from the start (calm, no peek, no dot, back down in
+    the attention order), the chosen option as its headline and the question as its detail, no
+    buttons; a long left marks it seen and it leaves by itself like a finished agent. The same
+    report again keeps it so (also after a restart, also once it left); a new question is a new
+    ask. The first answer stays.
   - Texts: control characters become spaces; then each is trimmed and cut as said.
   - `startedAt`: ISO 8601 or epoch ms, when the current state began, from 1970 to a day after the
     hub's clock (else `400`). Default: when the hub saw the state change (so the byline's time

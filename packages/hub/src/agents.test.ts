@@ -131,6 +131,86 @@ describe("the report (version 2: project, headline)", () => {
     expect(view(hub, "q")).toMatchObject({ headline: "Which DB?", choice: undefined });
   });
 
+  test("an answered ask settles a second after the answer: calm, the choice with the check, dismissible (#94)", () => {
+    const { hub, agents, clock, d } = setup();
+    ok(agents.report("w", { project: "api", state: "working", headline: "Fix the login" }));
+    const ask = {
+      project: "openshrimp",
+      state: "needs-you",
+      question: "Push the release branch now?",
+      choices: ["Wait", "Push"],
+    } as const;
+    ok(agents.report("q", ask));
+    clock.advance(2000); // the peek settles into a split
+    const pane = () => hub.snapshot().scene.panes.find((p) => p.widget === "agent-q")!;
+    expect(pane().surface).toBe("orange");
+    d.take();
+    d.send({ t: "event", kind: "choose", widget: "agent-q", element: "choice", value: "1" });
+    // The got-it beat: the device draws its own answer, the hub sends nothing new for a second.
+    clock.advance(999);
+    expect(d.of("define")).toEqual([]);
+    expect(view(hub, "q")!.root.status).toBe("needs-you");
+    clock.advance(1);
+    expect(view(hub, "q")).toMatchObject({
+      root: { status: "notice", mark: "check", kind: "agent" },
+      headline: "Push",
+      detail: "Push the release branch now?",
+      choice: undefined,
+      children: ["headline", "name", "detail"],
+    });
+    expect(d.of("define").at(-1)).toMatchObject({ id: "agent-q", status: "notice" });
+    // Calm at once: no orange, no white, ranked calm (no peek, nothing opens for it).
+    const w = hub.snapshot().widgets.find((x) => x.id === "agent-q")!;
+    expect(w.quiet).toBe(true);
+    expect(["black", "calm2"]).toContain(pane().surface);
+    // The agent repeating its ask changes nothing; the answer stays.
+    d.take();
+    ok(agents.report("q", ask));
+    expect(d.take()).toEqual([]);
+    // A long left on it marks it seen, like a finished agent (right opens it first).
+    d.send({ t: "event", kind: "button", button: "bottom", press: "short" });
+    d.send({ t: "event", kind: "button", button: "top", press: "long" });
+    expect(hub.has("agent-q")).toBe(false);
+    // Gone for good while it says the same; a new question comes back with buttons.
+    ok(agents.report("q", ask));
+    expect(hub.has("agent-q")).toBe(false);
+    ok(agents.report("q", { ...ask, question: "Tag it?", choices: ["Tag", "Skip"] }));
+    expect(view(hub, "q")).toMatchObject({ root: { status: "needs-you" }, headline: "Tag it?" });
+  });
+
+  test("an answered ask leaves by itself like a finished agent", () => {
+    const { hub, agents, clock, d } = setup({ doneAfterMs: 60_000 });
+    ok(agents.report("w", { project: "api", state: "working" }));
+    ok(
+      agents.report("q", {
+        project: "p",
+        state: "needs-you",
+        question: "Ship it?",
+        choices: ["Ship", "Wait"],
+      }),
+    );
+    d.send({ t: "event", kind: "choose", widget: "agent-q", element: "choice", value: "0" });
+    clock.advance(1000);
+    expect(view(hub, "q")!.headline).toBe("Ship");
+    clock.advance(60_000);
+    expect(hub.has("agent-q")).toBe(false);
+  });
+
+  test("an answered ask whose choice is a state word keeps the question as its headline", () => {
+    const spec = agentWidget({
+      state: "needs-you",
+      project: "p",
+      question: "Take the trash out?",
+      choices: ["Later", "Done"],
+      since: 0,
+      answer: { label: "Done" },
+    });
+    const el = spec.elements as Record<string, El>;
+    expect(el.headline!.props.text).toBe("Take the trash out?");
+    expect(el.detail).toBeUndefined();
+    expect(el.widget!.props).toMatchObject({ status: "notice", mark: "check" });
+  });
+
   test("never a bare state word, never empty: the stand-ins", () => {
     const { hub, agents } = setup();
     for (const state of ["working", "needs-you", "done", "failed"] as AgentState[]) {

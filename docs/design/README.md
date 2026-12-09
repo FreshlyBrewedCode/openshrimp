@@ -430,7 +430,9 @@ Widths are the 180 units between the paddings; "usable" is the height between th
 - **In a strip the headline goes before the name is touched:** it shows whole or cut while at
   least ten of its characters fit beside the whole name (`Headline.stripMinChars`); otherwise
   the time takes its place if it fits; otherwise the right side is empty and the badge alone
-  says the state. The name is cut only when it does not fit alone.
+  says the state. The name is cut only when it does not fit alone. So strips next to each other
+  differ by their names, not their states: "billing Migrate inv…" beside "shrimp-site … 1m"
+  is the rule (`R5bMixed`'s "api Fixing the logi…"), checked in #94.
 - **An outcome or a notice at full screen** (a widget's check, cross, warning or info, and only
   a Label, a Headline or Value with its Unit, a Detail) takes the big-icon form: the icon at 56
   with a 25 badge, 11 below it the name with the time at the right, then the headline (44 or 36

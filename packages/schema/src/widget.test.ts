@@ -665,6 +665,21 @@ describe("time values bound to state (#96)", () => {
     expect(errs[0]!.message).toContain("Write one template (or widget) per status");
   });
 
+  test("the root's mark or surface bound to state gives an example of its own (#96 review)", () => {
+    const of = (k: string) => errors(widget({}, { status: "notice", [k]: { $state: `/${k}` } }));
+    const mark = of("mark");
+    expect(mark).toHaveLength(1);
+    expect(mark[0]!.message).toContain(
+      'per mark, e.g. "passed" with mark "check" and "failed" with mark "cross"',
+    );
+    const surface = of("surface");
+    expect(surface).toHaveLength(1);
+    expect(surface[0]!.message).toContain(
+      'per surface, e.g. "day" with surface "white" and "night" with surface "black"',
+    );
+    for (const e of [...mark, ...surface]) expect(e.message).not.toContain('status "working"');
+  });
+
   test("a camelCase key says the key to write", () => {
     const w = widget({ lastTool: { type: "Detail", props: { text: "Edit" } } });
     expectError(w, "/elements/lastTool", 'write "last-tool"');

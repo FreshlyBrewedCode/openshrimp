@@ -671,12 +671,17 @@ function checkRoot(
     props = rest;
   }
   // The root reads no state: the hub places a widget by its root before it reads the state.
+  const ROOT_EXAMPLE: Record<string, string> = {
+    status: '"focus" with status "working" and "ask" with status "needs-you"',
+    mark: '"passed" with mark "check" and "failed" with mark "cross"',
+    surface: '"day" with surface "white" and "night" with surface "black"',
+  };
   for (const [k, v] of Object.entries(props))
     if (isObject(v) && "$state" in v) {
       error(
         `${base}/props/${k}`,
         k === "status" || k === "surface" || k === "mark"
-          ? `The root Widget: ${k} cannot be bound to $state; the hub reads the root's ${k} to place and wake the screen before it reads the state. Write one template (or widget) per ${k}, e.g. "focus" with status "working" and "ask" with status "needs-you", and show the one that fits.`
+          ? `The root Widget: ${k} cannot be bound to $state; the hub reads the root's ${k} to place and wake the screen before it reads the state. Write one template (or widget) per ${k}, e.g. ${ROOT_EXAMPLE[k]}, and show the one that fits.`
           : k === "since"
             ? `The root Widget: since cannot be bound to $state; write a short text ("now") or { "$elapsed": "<ISO time>" }, or put the run-time time in a Value or Detail: { "$elapsed": { "$state": "/start" } }.`
             : `The root Widget: ${k} cannot be bound to $state; write it as a plain value.`,

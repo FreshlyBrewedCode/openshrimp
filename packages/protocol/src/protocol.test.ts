@@ -6,6 +6,7 @@ import { generatedFiles } from "./json-schema.ts";
 import {
   encode,
   parseDeviceMessage,
+  parseHubIntro,
   parseHubMessage,
   PROTOCOL_VERSION,
   type DeviceMessage,
@@ -14,6 +15,7 @@ import {
 import {
   formatFingerprint,
   fromBase64url,
+  PAIRING_CONTEXT,
   SIGN_IN_PAYLOAD_BYTES,
   signInPayload,
   toBase64url,
@@ -302,5 +304,47 @@ describe("sign-in (the README's test vector)", () => {
     expect(fromBase64url("AA==")).toBeNull();
     expect(fromBase64url("+/8")).toBeNull();
     expect(fromBase64url("AAECAw", 3)).toBeNull();
+  });
+});
+
+// Version 3 (README, "The signed payload, version 3"): the same layout with `h` in the nonce's
+// place, checked against the link crate's vectors (crates/shrimp-link/tests/vectors.json).
+describe("sign-in, version 3 (the link crate's vectors)", () => {
+  const v = JSON.parse(
+    readFileSync(
+      new URL("../../../crates/shrimp-link/tests/vectors.json", import.meta.url),
+      "utf8",
+    ),
+  ) as Record<string, string>;
+  const bytes = (k: string) => Uint8Array.from(Buffer.from(v[k]!, "hex"));
+  const priv = createPrivateKey({
+    key: Buffer.from(`302e020100300506032b657004220420${v["device seed"]}`, "hex"),
+    format: "der",
+    type: "pkcs8",
+  });
+
+  for (const [mode, context] of [
+    ["nk", undefined],
+    ["pair", PAIRING_CONTEXT],
+  ] as const) {
+    test(`${mode}: the payload over h, and its signature`, () => {
+      const payload = signInPayload({
+        v: PROTOCOL_VERSION,
+        hubId: bytes("hub id"),
+        nonce: bytes(mode === "nk" ? "nk h" : "nx h"),
+        key: bytes("device public key"),
+        ...(context ? { context } : {}),
+      });
+      expect(Buffer.from(payload).toString("hex")).toBe(v[`${mode} signed payload`]!);
+      expect(sign(null, payload, priv).toString("hex")).toBe(v[`${mode} signature`]!);
+    });
+  }
+
+  test("the hub message of frame 2 and the hello of frame 3 parse", () => {
+    const intro = parseHubIntro(v["hub payload"]!);
+    expect(intro.ok && intro.message.hubId).toBe("oKGio6SlpqeoqaqrrK2urw");
+    const hello = parseDeviceMessage(v["nk hello"]!);
+    expect(hello.ok && hello.message.t === "hello" && hello.message.v).toBe(3);
+    expect(parseHubIntro('{"t":"hub","v":3,"hubId":"short","name":"x"}').ok).toBe(false);
   });
 });

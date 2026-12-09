@@ -39,10 +39,20 @@ import { Base64url, HUB_ID_BYTES, KEY_BYTES, NONCE_BYTES, SIGNATURE_BYTES } from
  */
 
 /**
- * Version 2: the sign-in (a `challenge` opens every connection, `hello` carries `key` and `sig`).
+ * Version 3: the encrypted link (ADR 0010; README, "Link"). The device opens `/device?v=3` and
+ * speaks first with a Noise handshake (`@openshrimp/link`); every message below then travels
+ * inside it, `hello` signs the handshake hash instead of a challenge's nonce, and `challenge` is
+ * gone. The messages themselves are those of version 2.
+ */
+export const PROTOCOL_VERSION = 3;
+
+/**
+ * Version 2: the clear-text link with the sign-in (a `challenge` opens every connection, `hello`
+ * carries `key` and `sig`). The hub still serves it, byte for byte, to firmware released before
+ * version 3 (served as "not encrypted"), until the firmware speaks version 3 (epic #103).
  * Version 1 was wave 1 (hello, welcome, define, patch, scene, forget, event, ack, error).
  */
-export const PROTOCOL_VERSION = 2;
+export const PLAIN_PROTOCOL_VERSION = 2;
 
 /** A device's own id: stable across reboots, no secrets, no serial numbers. */
 export const DeviceId = z
@@ -234,6 +244,24 @@ export const Welcome = z.strictObject({
   utcOffset: z.number().int().min(-720).max(840).optional(),
 });
 export type Welcome = z.infer<typeof Welcome>;
+
+/**
+ * Version 3: the payload of the hub's handshake message (frame 2), never a transport message.
+ * The device signs `hello` with this `hubId` (in connect mode it must be the id it pinned).
+ */
+export const HubIntro = z.strictObject({
+  t: z.literal("hub"),
+  /** The protocol version the hub speaks (3). */
+  v: z.number().int().positive(),
+  /** This hub's id (16 bytes, unpadded base64url), fixed for the hub's config dir. */
+  hubId: Base64url(HUB_ID_BYTES),
+  /** The hub's name, for the pairing screen and the control centre. */
+  name: z.string().min(1).max(64),
+});
+export type HubIntro = z.infer<typeof HubIntro>;
+
+/** Parse the payload of frame 2. */
+export const parseHubIntro = (text: string): Parsed<HubIntro> => parse(HubIntro, text);
 
 /**
  * Props of a compiled element: the catalog's plain values, plus the typed time bindings where

@@ -126,7 +126,11 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   device can re-send unacknowledged events (`ack`) after a reconnect.
 - `error` (hub → device): with `fatal`, the hub closes the connection (wrong version, unknown
   profile, no `hello` first, a failed sign-in, a key that isn't paired).
-- Later: audio frames for push-to-talk, pairing messages (the QR plus short code flow).
+- Next: version 3 ([ADR 0010](adr/0010-device-pairing-flow-and-link-encryption.md)): the
+  device speaks first and every message travels inside a Noise channel (`NK` to connect, `NX` to
+  pair); `h` replaces the `challenge`'s nonce, and pairing adds the `pake-*`, `pair` and `paired`
+  messages.
+- Later: audio frames for push-to-talk.
 
 JSON on the wire for now; a compact binary encoding (e.g. CBOR) is a later optimisation behind
 the same schema. In the hub, devices connect at `ws://127.0.0.1:7970/device`, and boards on the
@@ -308,18 +312,18 @@ agents domain is the first built-in one.
   [the protocol README](../packages/protocol/README.md#sign-in)); the hub keeps only public keys,
   in `devices.json` next to the tokens (only the CLI writes it; the hub's last-seen times are in
   `devices-seen.json`). Registered by hand for now (`openshrimp device add`,
-  `list`, `remove`; removal closes the live connection), then the QR plus short code flow. The
+  `list`, `remove`; removal closes the live connection), then the pairing flow of ADR 0010. The
   hub knows which device sent each event (who answered an ask). Failed sign-ins are answered
   after a delay and closed; logs show key fingerprints, never keys, and a flood of refusals is
   summarised once a minute instead of one line each.
 - **LAN opt-in:** `--lan <address>[:port]` (env `OPENSHRIMP_LAN`) adds a second listener that
   serves `/device` alone, to paired devices with a valid signature; everything else there,
   browsers included, gets an empty 404. Off by default and logged at start.
-- **Known limits until pairing step 2:** on loopback an unsigned device (the simulator) still
+- **Known limits until ADR 0010 is built:** on loopback an unsigned device (the simulator) still
   gets in, so any local process can act as a device; the LAN link is not encrypted, and the
   device cannot yet authenticate the hub. `--lan-allow-unsigned` is a temporary, loudly logged
   development switch for the firmware's first link check that lets unsigned devices in on the
-  LAN; it goes away with the pairing task (D4, to be filed).
+  LAN; it goes away with the pairing epic (#103).
 - **Reverse-proxy opt-in (playtest / expert escape hatch):** `--allow-host <name>` (repeatable,
   env `OPENSHRIMP_ALLOW_HOSTS`) adds an exact host name to the Host and Origin checks, for a
   proxy on the same machine such as `tailscale serve`. Off by default, the hub still binds
@@ -335,8 +339,17 @@ agents domain is the first built-in one.
   device): `update` and `dismiss` work for the owner and for the compose grant. The assistant
   reads the screen with the `list` tool; a watched agent cannot.
 - Agent approvals surface as orange "asks" on the device; the harness keeps its own permissions.
-- Pairing (step 2): QR code plus short code compare (design round 4), for the same keys and the
-  same sign-in.
+- **Pairing and link encryption** ([ADR 0010](adr/0010-device-pairing-flow-and-link-encryption.md),
+  accepted, being built in #103): the device link runs inside Noise (`NK` to connect, with the
+  hub's link key pinned at pairing; `NX` to pair), and the device signs in over the handshake
+  hash. A new shrimp pairs only during a window opened on the hub (5 minutes, one at a time;
+  unknown devices are refused silently otherwise): it shows a QR code (scanned by the PWA, later)
+  and a six-digit code the user types into the CLI or the PWA. The code authenticates the
+  handshake through a PAKE bound to the handshake hash (SPAKE2, proposed until a spike measures
+  it on the board): one guess per attempt for an active attacker, a fresh code per attempt,
+  nothing to test offline for a passive one. The QR path carries the device's key and a 128-bit
+  secret and ends in the same stored keys. One pairing core with pluggable flows (CLI code, PWA
+  QR) and transports (WebSocket now, Bluetooth later); Wi-Fi setup over USB now.
 - Firmware: never burn eFuses during development. Secure Boot and flash encryption are a later,
   deliberate release decision.
 
@@ -379,7 +392,8 @@ screen dims, then turns off, and a press or a widget that wants attention wakes 
 kept in NVS). It signs in with its own Ed25519 key (drawn at first boot, kept in NVS, paired by
 hand) and signs only for the first hub that let it in. Its own screens (boot, "no hub", "not
 paired" with the key's fingerprint) are widgets drawn by the same core. Wi-Fi
-credentials and the hub URL are baked in at build time from `.local/`. Guide:
+credentials and the hub URL are baked in at build time from `.local/` (until ADR 0010's setup
+over USB). Guide:
 [agents/firmware.md](agents/firmware.md).
 
 Input: push-to-talk on a button first (no always-on wake word: battery, privacy, and the C6
@@ -389,8 +403,6 @@ can't do it reliably). Speech-to-text runs on the hub.
 
 - Push-to-talk audio format (speech to text is decided: Parakeet through sherpa-onnx on the hub,
   spike #88).
-- Encrypting the device link on the LAN (Noise recommended and measured on the C6, ADR 0010
-  proposed on PR #80).
 - How third-party plugins are isolated.
 - How a watched agent's MCP call names its session (for a note on its own widget).
 - Reef connectivity across the internet (relay, tailnet, …).

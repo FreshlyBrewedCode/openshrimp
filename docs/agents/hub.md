@@ -178,7 +178,8 @@ half a second. The manifest, the tools, Reminders, grants, the CLI and how to tr
 A board has its own Ed25519 key pair and signs in on every connection
 ([ADR 0009](../adr/0009-device-identity-and-pairing.md); the wire format, with a test vector, is in
 [packages/protocol/README.md](../../packages/protocol/README.md#sign-in)). The hub keeps the public
-keys of paired devices; step 1 pairs them by hand (the QR plus short code flow comes next):
+keys of paired devices; step 1 pairs them by hand (the pairing flow of
+[ADR 0010](../adr/0010-device-pairing-flow-and-link-encryption.md) comes next, epic #103):
 
 ```sh
 nix develop -c bun run hub device add desk <public key>   # 43 characters of base64url, from the flash script

@@ -33,6 +33,7 @@ fn status() -> Status {
         bars: 3,
         key: "21fe-31df-a154".into(),
         version: "0.1.0+abc1234".into(),
+        time: Some("14:05".into()),
     }
 }
 
@@ -86,17 +87,18 @@ fn main() {
     let f = control::confirm_frame();
     let mut l = compose(&f, &|id| (id == w.id).then_some(&w), 0, &m);
     control::push_option_fill(&mut l, &f, &w, 2, 1, 0.5, 0, &m, &mut cache);
-    control::push_mark(&mut l, Button::Bottom, 0.5);
+    control::push_mark(&mut l, Button::Bottom, 0.5, false);
     screens.push(l);
     // The hold's screens.
     screens.push(control::finish(control::keep_holding(0.15, &m)));
     screens.push(control::finish(control::keep_holding(0.8, &m)));
     screens.push(control::finish(control::off(&m)));
-    // The mark over the tiles (whole) and over an ask (half-way), the ask's fill from the left.
+    // The mark over the tiles (a hold that closes them: the back arrow, half-way) and over an
+    // ask (half-way: the app, it opens them), the ask's fill from the left.
     c.page = Page::Tiles;
     c.ring = 0;
     let mut l = control::compose(&c, &st, None, 0, &m, &mut cache);
-    control::push_mark(&mut l, Button::Middle, 1.0);
+    control::push_mark(&mut l, Button::Middle, 0.6, true);
     screens.push(l);
     let a = ask();
     let scene = Scene::parse(
@@ -105,11 +107,11 @@ fn main() {
     .unwrap();
     let fa = frame_of(&scene);
     let mut l = compose(&fa, &|id| (id == a.id).then_some(&a), 0, &m);
-    control::push_mark(&mut l, Button::Middle, 0.4);
+    control::push_mark(&mut l, Button::Middle, 0.4, false);
     screens.push(l);
     let mut l = compose(&fa, &|id| (id == a.id).then_some(&a), 0, &m);
     control::push_option_fill(&mut l, &fa, &a, 2, 0, 0.6, 0, &m, &mut cache);
-    control::push_mark(&mut l, Button::Top, 0.6);
+    control::push_mark(&mut l, Button::Top, 0.6, false);
     screens.push(l);
     // A question arriving while the tiles are open: its peek.
     c.ring = 3;

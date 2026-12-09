@@ -7,10 +7,13 @@
 //! | under 0.3 s              | nothing shows; the release is a short press       | the same                                      |
 //! | from 0.3 s               | the hold mark; a release now does nothing         | the same, and the option fills                |
 //! | 0.8 s                    |                                                   | it acts ([`Act::Long`]), the button still down |
-//! | 1 s                      | the tiles open or close ([`Act::Tiles`])          |                                               |
-//! | 2 s                      | "Keep holding to power off" ([`Act::KeepHolding`]) |                                              |
+//! | `hold_tiles` (0.8 s)     | the tiles open or close ([`Act::Tiles`])          |                                               |
+//! | twice that (1.6 s)       | "Keep holding to power off" ([`Act::KeepHolding`]) |                                              |
 //! | T − 1 s                  | "Off", decided ([`Act::Off`])                     |                                               |
 //! | T − 0.3 s                | the power goes ([`Act::PowerOff`])                |                                               |
+//!
+//! On the board's 6 s chip: tiles at 0.8 s (#94: 1 s was "a bit long"), "Keep holding" 1.6 s
+//! to 5 s, "Off" from 5 s, the power-off at 5.7 s, the chip's own cut at 6 s.
 //!
 //! T is the power chip's own power-key hold time (read at boot). Where a hold on left or right
 //! means nothing, nothing shows and the release is a short press however long it took. A press
@@ -25,15 +28,18 @@ use crate::time::Ms;
 pub const MARK_MS: Ms = 300;
 /// Left or right act here, where a hold means something.
 pub const SIDE_MS: Ms = 800;
-/// The middle button opens (or closes) the tiles here.
-pub const TILES_MS: Ms = 1000;
-/// "Keep holding to power off".
-pub const KEEP_MS: Ms = 2000;
+/// The middle button opens (or closes) the tiles here by default (`tune hold_tiles`).
+pub const TILES_MS: Ms = 800;
+/// The range `hold_tiles` is clamped to.
+pub const TILES_MIN_MS: Ms = 500;
+pub const TILES_MAX_MS: Ms = 1500;
 /// "Off" shows this long before T, decided.
 pub const OFF_BEFORE_MS: Ms = 1000;
 /// The firmware switches the power off this long before T.
 pub const CUT_BEFORE_MS: Ms = 300;
-/// The shortest T the steps fit in (1 s of "Keep holding").
+/// "Keep holding" shows at least this long before "Off".
+pub const KEEP_SHOWS_MIN_MS: Ms = 500;
+/// The shortest T the steps fit in.
 pub const POWER_KEY_MIN_MS: Ms = 4000;
 
 /// What a press does.
@@ -44,9 +50,9 @@ pub enum Act {
     /// Left or right held to [`SIDE_MS`] where that means something: the first or the second
     /// option of the ask you look at, or "seen" on a notice (left).
     Long(Button),
-    /// The middle button held to [`TILES_MS`]: the tiles open, or close if open.
+    /// The middle button held to `hold_tiles` ([`TILES_MS`]): the tiles open, or close if open.
     Tiles,
-    /// Held to [`KEEP_MS`]: "Keep holding to power off".
+    /// Held to twice that: "Keep holding to power off".
     KeepHolding,
     /// Let go during "Keep holding": back to the tiles, nothing is switched off.
     StayOn,
@@ -100,20 +106,40 @@ struct Held {
 pub struct Presses {
     /// T: the power chip's power-key hold time.
     power_key_ms: Ms,
+    /// When the middle hold opens the tiles (`hold_tiles`).
+    tiles_ms: Ms,
     held: Option<Held>,
 }
 
 impl Presses {
-    /// `power_key_ms`: T, at least [`POWER_KEY_MIN_MS`].
-    pub fn new(power_key_ms: Ms) -> Presses {
+    /// `power_key_ms`: T, at least [`POWER_KEY_MIN_MS`]; `tiles_ms`: when the tiles open
+    /// (`tune hold_tiles`, [`TILES_MIN_MS`] to [`TILES_MAX_MS`]).
+    pub fn new(power_key_ms: Ms, tiles_ms: Ms) -> Presses {
         Presses {
             power_key_ms: power_key_ms.max(POWER_KEY_MIN_MS),
+            tiles_ms: tiles_ms.clamp(TILES_MIN_MS, TILES_MAX_MS),
             held: None,
         }
     }
 
     pub fn power_key_ms(&self) -> Ms {
         self.power_key_ms
+    }
+
+    /// When the tiles open.
+    pub fn tiles_at(&self) -> Ms {
+        self.tiles_ms
+    }
+
+    /// A new `hold_tiles` (a press under way keeps its steps' places in time).
+    pub fn set_tiles_ms(&mut self, ms: Ms) {
+        self.tiles_ms = ms.clamp(TILES_MIN_MS, TILES_MAX_MS);
+    }
+
+    /// When "Keep holding to power off" shows: twice the tiles' time, and at least
+    /// [`KEEP_SHOWS_MIN_MS`] before "Off".
+    pub fn keep_at(&self) -> Ms {
+        (2 * self.tiles_ms).min(self.off_at() - KEEP_SHOWS_MIN_MS)
     }
 
     /// When "Off" shows.
@@ -181,6 +207,7 @@ impl Presses {
 
     /// What is due at `now`: one act per call (call again until None).
     pub fn poll(&mut self, now: Ms) -> Option<Act> {
+        let (tiles_at, keep_at) = (self.tiles_at(), self.keep_at());
         let (off_at, cut_at) = (self.off_at(), self.cut_at());
         let h = self.held.as_mut()?;
         let t = now - h.at;
@@ -193,8 +220,8 @@ impl Presses {
         }
         let (next, act) = match h.stage {
             Stage::Pressed if t >= MARK_MS => (Stage::Mark, None),
-            Stage::Mark if t >= TILES_MS => (Stage::Tiles, Some(Act::Tiles)),
-            Stage::Tiles if t >= KEEP_MS => (Stage::Keep, Some(Act::KeepHolding)),
+            Stage::Mark if t >= tiles_at => (Stage::Tiles, Some(Act::Tiles)),
+            Stage::Tiles if t >= keep_at => (Stage::Keep, Some(Act::KeepHolding)),
             Stage::Keep if t >= off_at => (Stage::Off, Some(Act::Off)),
             Stage::Off if t >= cut_at => {
                 self.held = None;
@@ -226,8 +253,8 @@ impl Presses {
         } else {
             match h.stage {
                 Stage::Pressed => step(MARK_MS),
-                Stage::Mark => step(TILES_MS),
-                Stage::Tiles => step(KEEP_MS),
+                Stage::Mark => step(self.tiles_at()),
+                Stage::Tiles => step(self.keep_at()),
                 Stage::Keep => step(self.off_at()),
                 Stage::Off => step(self.cut_at()),
             }
@@ -264,8 +291,8 @@ impl Presses {
         }
         match h.stage {
             Stage::Pressed => {}
-            Stage::Mark | Stage::Tiles => v.mark = Some(frac(MARK_MS, TILES_MS)),
-            Stage::Keep => v.keep = Some(frac(KEEP_MS, self.off_at())),
+            Stage::Mark | Stage::Tiles => v.mark = Some(frac(MARK_MS, self.tiles_at())),
+            Stage::Keep => v.keep = Some(frac(self.keep_at(), self.off_at())),
             Stage::Off => v.off = true,
         }
         Some(v)
@@ -298,7 +325,7 @@ mod tests {
     #[test]
     fn a_short_press_fires_on_release() {
         for b in [Button::Top, Button::Middle, Button::Bottom] {
-            let mut p = Presses::new(6000);
+            let mut p = Presses::new(6000, TILES_MS);
             assert!(p.down(b, 0, true, false));
             assert!(run(&mut p, 0, 295).is_empty());
             assert_eq!(p.view(200).unwrap().mark, None);
@@ -309,14 +336,16 @@ mod tests {
 
     #[test]
     fn the_middle_hold_runs_the_whole_clock_on_a_6_s_chip() {
-        let mut p = Presses::new(6000);
+        let mut p = Presses::new(6000, TILES_MS);
         p.down(Button::Middle, 1000, false, false);
         let acts = run(&mut p, 1000, 8000);
+        // Tiles at 0.8 s, "Keep holding" at 1.6 s, "Off" at T − 1 s, the power-off at
+        // T − 0.3 s, before the chip's own cut at T.
         assert_eq!(
             acts,
             [
-                (2000, Act::Tiles),
-                (3000, Act::KeepHolding),
+                (1800, Act::Tiles),
+                (2600, Act::KeepHolding),
                 (6000, Act::Off),
                 (6700, Act::PowerOff)
             ]
@@ -325,24 +354,66 @@ mod tests {
     }
 
     #[test]
-    fn a_4_s_chip_has_one_second_of_keep_holding() {
-        let mut p = Presses::new(4000);
+    fn hold_tiles_moves_the_tiles_and_keep_holding_with_it() {
+        for (tiles, keep) in [(500, 1000), (800, 1600), (1000, 2000), (1500, 3000)] {
+            let p = Presses::new(6000, tiles);
+            assert_eq!(
+                (p.tiles_at(), p.keep_at()),
+                (tiles, keep),
+                "hold_tiles={tiles}"
+            );
+            assert_eq!((p.off_at(), p.cut_at()), (5000, 5700));
+        }
+        // Clamped to its range; a new value counts from the next press on.
+        let mut p = Presses::new(6000, 100);
+        assert_eq!(p.tiles_at(), TILES_MIN_MS);
+        p.set_tiles_ms(9000);
+        assert_eq!(p.tiles_at(), TILES_MAX_MS);
+        p.set_tiles_ms(1000);
+        p.down(Button::Middle, 0, false, false);
+        assert_eq!(
+            run(&mut p, 0, 2100),
+            [(1000, Act::Tiles), (2000, Act::KeepHolding)]
+        );
+    }
+
+    #[test]
+    fn a_4_s_chip_fits_every_step() {
+        let mut p = Presses::new(4000, TILES_MS);
         p.down(Button::Middle, 0, false, false);
         let acts = run(&mut p, 0, 5000);
         assert_eq!(
             acts,
             [
-                (1000, Act::Tiles),
-                (2000, Act::KeepHolding),
+                (800, Act::Tiles),
+                (1600, Act::KeepHolding),
                 (3000, Act::Off),
                 (3700, Act::PowerOff)
             ]
         );
         // A shorter T is taken as the shortest the steps fit in.
-        assert_eq!(Presses::new(2000).power_key_ms(), POWER_KEY_MIN_MS);
+        assert_eq!(
+            Presses::new(2000, TILES_MS).power_key_ms(),
+            POWER_KEY_MIN_MS
+        );
         for t in [8000, 10_000] {
-            let p = Presses::new(t);
+            let p = Presses::new(t, TILES_MS);
             assert_eq!((p.off_at(), p.cut_at()), (t - 1000, t - 300));
+        }
+        // Every T and hold_tiles: the steps in order, "Keep holding" long enough.
+        for t in [4000, 6000, 8000, 10_000] {
+            for tiles in [TILES_MIN_MS, TILES_MS, TILES_MAX_MS] {
+                let p = Presses::new(t, tiles);
+                assert!(
+                    MARK_MS < p.tiles_at() && p.tiles_at() < p.keep_at(),
+                    "T={t} {tiles}"
+                );
+                assert!(
+                    p.off_at() - p.keep_at() >= KEEP_SHOWS_MIN_MS,
+                    "T={t} {tiles}"
+                );
+                assert!(p.off_at() < p.cut_at() && p.cut_at() < t);
+            }
         }
     }
 
@@ -352,19 +423,19 @@ mod tests {
         let cases: [(Ms, &[Act], Option<Act>); 5] = [
             (250, &[], Some(Act::Short(Button::Middle))),
             (700, &[], None),
-            (1500, &[Act::Tiles], None),
+            (1200, &[Act::Tiles], None),
             (3500, &[Act::Tiles, Act::KeepHolding], Some(Act::StayOn)),
             (5200, &[Act::Tiles, Act::KeepHolding, Act::Off], None),
         ];
         for (up, way, release) in cases {
-            let mut p = Presses::new(6000);
+            let mut p = Presses::new(6000, TILES_MS);
             p.down(Button::Middle, 0, false, false);
             let acts: Vec<Act> = run(&mut p, 0, up).into_iter().map(|(_, a)| a).collect();
             assert_eq!(acts, way, "let go at {up}");
             assert_eq!(p.up(Button::Middle, up), release, "let go at {up}");
         }
         // After "Off" letting go does not stop it.
-        let mut p = Presses::new(6000);
+        let mut p = Presses::new(6000, TILES_MS);
         p.down(Button::Middle, 0, false, false);
         run(&mut p, 0, 5200);
         assert_eq!(p.up(Button::Middle, 5200), None);
@@ -373,23 +444,24 @@ mod tests {
     }
 
     #[test]
-    fn the_mark_closes_from_0_3_to_1_s_then_stays_whole() {
-        let mut p = Presses::new(6000);
+    fn the_mark_closes_from_0_3_to_0_8_s_then_stays_whole() {
+        let mut p = Presses::new(6000, TILES_MS);
         p.down(Button::Middle, 0, false, false);
-        run(&mut p, 0, 650);
-        assert_eq!(p.view(650).unwrap().mark, Some(0.5));
-        run(&mut p, 650, 1500);
-        assert_eq!(p.view(1500).unwrap().mark, Some(1.0));
-        run(&mut p, 1500, 3500);
-        let v = p.view(3500).unwrap();
+        run(&mut p, 0, 550);
+        assert_eq!(p.view(550).unwrap().mark, Some(0.5));
+        run(&mut p, 550, 1200);
+        assert_eq!(p.view(1200).unwrap().mark, Some(1.0));
+        // "Keep holding" runs from 1.6 s to 5 s.
+        run(&mut p, 1200, 3300);
+        let v = p.view(3300).unwrap();
         assert_eq!((v.mark, v.keep), (None, Some(0.5)));
-        run(&mut p, 3500, 5100);
+        run(&mut p, 3300, 5100);
         assert!(p.view(5100).unwrap().off);
     }
 
     #[test]
     fn left_and_right_act_at_0_8_s_where_a_hold_means_something() {
-        let mut p = Presses::new(6000);
+        let mut p = Presses::new(6000, TILES_MS);
         p.down(Button::Bottom, 0, true, false);
         assert_eq!(p.view(550).unwrap().fill, Some(0.5));
         assert_eq!(run(&mut p, 0, 2000), [(800, Act::Long(Button::Bottom))]);
@@ -408,7 +480,7 @@ mod tests {
 
     #[test]
     fn a_press_that_woke_the_screen_only_wakes() {
-        let mut p = Presses::new(6000);
+        let mut p = Presses::new(6000, TILES_MS);
         p.down(Button::Bottom, 0, true, true);
         assert!(run(&mut p, 0, 1500).is_empty());
         assert_eq!(p.up(Button::Bottom, 1500), None);
@@ -416,12 +488,12 @@ mod tests {
         assert_eq!(p.up(Button::Middle, 100), None);
         // The middle hold counts on from a dark screen.
         p.down(Button::Middle, 0, false, true);
-        assert_eq!(run(&mut p, 0, 1200), [(1000, Act::Tiles)]);
+        assert_eq!(run(&mut p, 0, 1200), [(800, Act::Tiles)]);
     }
 
     #[test]
     fn a_second_button_is_ignored_while_one_is_down() {
-        let mut p = Presses::new(6000);
+        let mut p = Presses::new(6000, TILES_MS);
         p.down(Button::Middle, 0, false, false);
         assert!(!p.down(Button::Top, 100, true, false));
         assert_eq!(p.up(Button::Top, 200), None);
@@ -430,7 +502,7 @@ mod tests {
 
     #[test]
     fn next_at_steps_and_frames() {
-        let mut p = Presses::new(6000);
+        let mut p = Presses::new(6000, TILES_MS);
         assert_eq!(p.next_at(0, 33), None);
         p.down(Button::Middle, 0, false, false);
         assert_eq!(p.next_at(0, 33), Some(300));
@@ -439,14 +511,14 @@ mod tests {
         assert_eq!(p.next_at(410, 33), Some(429));
         run(&mut p, 400, 1100);
         // The mark is whole: nothing grows until "Keep holding".
-        assert_eq!(p.next_at(1100, 33), Some(2000));
+        assert_eq!(p.next_at(1100, 33), Some(1600));
         // Left or right where a hold means something: the mark at 0.3 s, then frames.
-        let mut p = Presses::new(6000);
+        let mut p = Presses::new(6000, TILES_MS);
         p.down(Button::Top, 0, true, false);
         assert_eq!(p.next_at(10, 33), Some(300));
         assert_eq!(p.next_at(310, 33), Some(330));
         // Where it means nothing: no wake-ups at all.
-        let mut p = Presses::new(6000);
+        let mut p = Presses::new(6000, TILES_MS);
         p.down(Button::Top, 0, false, false);
         assert_eq!(p.next_at(10, 33), None);
     }

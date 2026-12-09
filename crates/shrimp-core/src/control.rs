@@ -119,6 +119,8 @@ pub struct Status {
     /// The key's fingerprint, the firmware version.
     pub key: String,
     pub version: String,
+    /// The local time, `HH:MM` (None while the device does not know its zone: an older hub).
+    pub time: Option<String>,
 }
 
 /// What pressing the ringed tile asks the firmware to do.
@@ -511,10 +513,14 @@ pub fn line(tile: Tile, st: &Status) -> (String, String, bool) {
     }
 }
 
-/// The tiles: the grid of six, the ring, the line of words; the device's name above.
+/// The tiles: the grid of six, the ring, the line of words; above them the time (when known,
+/// #94) and the device's name.
 pub fn tiles(c: &Control, st: &Status, m: &dyn Measure) -> DisplayList {
     let mut l = DisplayList::default();
     begin(&mut l);
+    if let Some(t) = &st.time {
+        text(&mut l, m, t, 30.0, 23.0, 17.0, 700, W, false);
+    }
     text(&mut l, m, "ShrimpOS", 210.0, 26.0, 14.0, 600, DIM, true);
     for (i, t) in TILES.iter().enumerate() {
         let x = 30.0 + (i % 3) as f32 * 63.0;
@@ -755,9 +761,11 @@ pub fn finish(mut l: DisplayList) -> DisplayList {
 // The hold mark and the option fill (drawn over whatever shows)
 
 /// The hold mark under a held button: a black disc of 30, 2 from the top edge, with a ring of
-/// 3 that closes (`p`, 0…1; grey track, warm white) round a 14-unit glyph: the app for the
-/// middle button, the check for left and right. Pushed after the composed frame.
-pub fn push_mark(l: &mut DisplayList, b: Button, p: f32) {
+/// 3 that closes (`p`, 0…1; grey track, warm white) round a 14-unit glyph: for the middle
+/// button the app (the hold opens the control centre) or, `back`, the back arrow (a hold that
+/// began in the control centre closes it, #94); the check for left and right. Pushed after the
+/// composed frame.
+pub fn push_mark(l: &mut DisplayList, b: Button, p: f32, back: bool) {
     let closed = reopen(l);
     let cx = BUTTON_X[match b {
         Button::Top => 0,
@@ -768,7 +776,9 @@ pub fn push_mark(l: &mut DisplayList, b: Button, p: f32) {
     fill(l, cx - 15.0, cy - 15.0, 30.0, 30.0, 15.0, K);
     stroke(l, cx - 13.5, cy - 13.5, 27.0, 27.0, 13.5, 3.0, QUIET);
     arc(l, cx, cy, 12.0, 3.0, p, W);
-    let (g, s) = if b == Button::Middle {
+    let (g, s) = if b == Button::Middle && back {
+        (GlyphId::HoldBack, 14.0)
+    } else if b == Button::Middle {
         (GlyphId::HoldApp, 14.0)
     } else {
         (GlyphId::MarkCheck, 14.0)
@@ -920,6 +930,7 @@ mod tests {
             bars: 3,
             key: "21fe-31df-a154".into(),
             version: "0.1.0".into(),
+            time: Some("14:05".into()),
         }
     }
 
@@ -1049,7 +1060,7 @@ mod tests {
         let f = confirm_frame();
         let mut l = crate::display::compose(&f, &|id| (id == w.id).then_some(&w), 0, &m);
         push_option_fill(&mut l, &f, &w, 2, 1, 0.5, 0, &m, &mut cache);
-        push_mark(&mut l, Button::Bottom, 0.5);
+        push_mark(&mut l, Button::Bottom, 0.5, false);
         assert!(balanced(&l));
     }
 

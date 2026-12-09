@@ -554,6 +554,19 @@
         { "rect": [2.6, 13.2, 8.2, 8.2, 2.6], "fill": "app" },
         { "circle": [17.3, 17.3, 4.1], "fill": "app" }
       ]
+    },
+    "holdBack": {
+      "viewBox": [0, 0, 24, 24],
+      "parts": [
+        { "path": "M19.5 12H6", "stroke": "back", "width": 3.4, "cap": "round" },
+        {
+          "path": "M11.5 5.5L5 12l6.5 6.5",
+          "stroke": "back",
+          "width": 3.4,
+          "cap": "round",
+          "join": "round"
+        }
+      ]
     }
   },
   "shrimpStates": {

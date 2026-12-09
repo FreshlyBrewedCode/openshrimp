@@ -141,7 +141,8 @@ owner's (the same id again replaces the entry).
 | `at: "19:00", repeat: "daily"` | every day at 19:00 (`"weekdays"`: Monday to Friday)            |
 | `every: 300` or `"5m"`         | every 5 minutes from now (at least 10 s)                       |
 
-- **Time zone:** wall-clock times are in the hub's local zone (`TZ`); tests pin one. A daily
+- **Time zone:** wall-clock times are in the hub's local zone (`TZ`); tests pin one. The same
+  zone goes to every device in `welcome` (`utcOffset`) for the control centre's clock (#94). A daily
   entry keeps "19:00", so it follows DST. Over a DST change it still fires once that day: a time
   in the skipped hour moves forward by the gap (02:30 → 03:30), a time in the repeated hour
   fires at the first of the two. `every` is plain elapsed time.

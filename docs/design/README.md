@@ -310,14 +310,17 @@ means up** (the pane above, the previous widget, the first one or option), **rig
 | middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                                | back to the stack, it open  | look at it (focus)       |
 | long left        | on the widget you look at: an unanswered ask's first option; a notice: "seen" (dismiss it)                                                         | the same                    | the same, on the peek    |
 | long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                    | the same                    | the same, on the peek    |
-| long middle      | the device's own: the control centre at 1 s, then power off (never sent to the hub)                                                                | the same                    | the same                 |
+| long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                              | the same                    | the same                 |
 
 **One clock for every press** (#69, `control-centre.md`): under 0.3 s a press is short and fires
 on release; from 0.3 s a hold shows a mark under the held button and a release does nothing; left
 and right act at **0.8 s** while still down, where a hold means something; the middle button opens
-the control centre at 1 s, says "Keep holding to power off" at 2 s and powers off just before the
+the control centre at 0.8 s (`tune hold_tiles`, #94: 1 s was "a bit long"), says "Keep holding to
+power off" at twice that (1.6 s) and powers off just before the
 power chip would. Where a hold means nothing (left or right on a calm or working widget, in the
-tiles, right on a notice) nothing shows and the release is a short press however long it took.
+tiles, right on a notice) nothing shows and the release is a short press however long it took. The middle hold's mark shows the app icon when it opens the control centre and a back
+arrow (`holdBack`) when it began in the control centre and so closes it (#94: "maybe there we
+could have a different icon then. Like a back icon").
 
 **Short presses always navigate. Answering is a long press** on the widget you look at: the
 focused widget, the open pane of a stack, or the peek; in an even split (nothing open) the only
@@ -339,7 +342,7 @@ KEY.
 **A dimmed or dark screen** (the device dims after a while without a press or news, then turns
 off): the first press only wakes it and does nothing else; a widget that wants more attention
 than before wakes it too: it becomes a notice or starts asking (also a done agent that asks), or
-it asks something new; the same state again does not. The middle button's hold counts on from a dark screen (the control centre at 1 s). _From the C6 firmware (#58, #69)._
+it asks something new; the same state again does not. The middle button's hold counts on from a dark screen (the control centre at 0.8 s). _From the C6 firmware (#58, #69)._
 
 **A pane you opened stays yours.** The OS folds back only what it opened itself: a pane opened
 or focused with the buttons stays when the ask that came along is answered or goes, until you

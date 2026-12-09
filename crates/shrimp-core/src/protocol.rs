@@ -151,6 +151,8 @@ enum Raw {
         v: u32,
         hub: String,
         now: i64,
+        #[serde(default, rename = "utcOffset")]
+        utc_offset: Option<i32>,
     },
     Define {
         id: String,
@@ -204,6 +206,8 @@ pub enum HubMessage {
         v: u32,
         hub: String,
         now: i64,
+        /// The hub's time zone at `now`, minutes east of UTC (#94); None from an older hub.
+        utc_offset: Option<i32>,
     },
     Define(Widget),
     Patch {
@@ -233,7 +237,18 @@ impl HubMessage {
         let raw: Raw = serde_json::from_str(json).map_err(|e| e.to_string())?;
         Ok(match raw {
             Raw::Challenge { v, hub_id, nonce } => HubMessage::Challenge { v, hub_id, nonce },
-            Raw::Welcome { v, hub, now } => HubMessage::Welcome { v, hub, now },
+            Raw::Welcome {
+                v,
+                hub,
+                now,
+                utc_offset,
+            } => HubMessage::Welcome {
+                v,
+                hub,
+                now,
+                // Out of the zones there are: as if none were sent.
+                utc_offset: utc_offset.filter(|m| (-720..=840).contains(m)),
+            },
             Raw::Define {
                 id,
                 rev,
@@ -506,9 +521,28 @@ mod tests {
             HubMessage::Welcome {
                 v: 1,
                 hub: "0.1".into(),
-                now: 5
+                now: 5,
+                utc_offset: None
             }
         );
+        // #94: the hub's time zone; one out of range counts as none.
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"welcome","v":2,"hub":"0.1","now":5,"utcOffset":60}"#)
+                .unwrap(),
+            HubMessage::Welcome {
+                v: 2,
+                hub: "0.1".into(),
+                now: 5,
+                utc_offset: Some(60)
+            }
+        );
+        assert!(matches!(
+            HubMessage::parse(r#"{"t":"welcome","v":2,"hub":"0.1","now":5,"utcOffset":9999}"#),
+            Ok(HubMessage::Welcome {
+                utc_offset: None,
+                ..
+            })
+        ));
         assert_eq!(
             HubMessage::parse(
                 r#"{"t":"challenge","v":2,"hubId":"oKGio6SlpqeoqaqrrK2urw","nonce":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}"#

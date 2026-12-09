@@ -112,7 +112,8 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   elements it draws (if not all), capabilities (touch, audio, buttons), firmware version; a board
   signs in here: its Ed25519 public key and a signature over the challenge (domain separator,
   version, hub id, nonce, its key). The hub checks the signature, then whether the key is paired.
-- `welcome` (hub → device): the hub's version and clock. The device drops what it held; the full
+- `welcome` (hub → device): the hub's version and clock, and its time zone (`utcOffset`, #94: the
+  control centre's clock; optional both ways). The device drops what it held; the full
   state follows (every `define`, then the `scene`), so a reconnect needs no resume logic.
 - `define` (hub → device): a compiled widget: elements in keep-order, `$state` resolved,
   fallbacks applied for this device, only time bindings left. `id` + `rev`; idempotent.

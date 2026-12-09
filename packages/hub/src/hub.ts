@@ -217,6 +217,7 @@ export class Hub {
   /** The order per owner (order.ts); owners not named keep theirs by arrival. */
   private readonly order: OrderSettings;
   private readonly attention = new AttentionOrder();
+  private readonly utcOffset: (ms: number) => number;
   private cancelTick: (() => void) | null = null;
   private readonly signIn: {
     directory: DeviceDirectory;
@@ -237,6 +238,11 @@ export class Hub {
       signInFailDelayMs?: number;
       /** How each owner's widgets are ordered (order.ts); merged over `DEFAULT_ORDER` (the agents by attention, the rest by arrival). */
       order?: OrderSettings;
+      /**
+       * The local time zone's offset from UTC at a time (minutes east), sent in `welcome` for the
+       * device's clock. Default: the process's zone (`TZ`).
+       */
+      utcOffset?: (ms: number) => number;
     } = {},
   ) {
     this.clock = opts.clock ?? systemClock;
@@ -244,6 +250,7 @@ export class Hub {
     this.refusals = new RefusalLog(this.log, this.clock);
     this.version = opts.version ?? "0.0.0";
     this.order = { ...DEFAULT_ORDER, ...opts.order };
+    this.utcOffset = opts.utcOffset ?? localUtcOffset;
     this.signIn = {
       directory: opts.devices ?? memoryDirectory(),
       lanAllowUnsigned: opts.lanAllowUnsigned ?? false,
@@ -815,7 +822,14 @@ export class Hub {
       if (d.who.key) this.signIn.directory.seen?.(d.who.key, this.clock.now());
     }
     // Full state: the device drops what it holds on welcome; every widget, then the scene.
-    this.send(d, { t: "welcome", v: PROTOCOL_VERSION, hub: this.version, now: this.clock.now() });
+    const now = this.clock.now();
+    this.send(d, {
+      t: "welcome",
+      v: PROTOCOL_VERSION,
+      hub: this.version,
+      now,
+      utcOffset: this.utcOffset(now),
+    });
     for (const id of this.ids()) {
       const w = this.widgets.get(id);
       if (w) this.sendWidget(d, w);
@@ -917,6 +931,12 @@ export class Hub {
     }
     this.devices.clear();
   }
+}
+
+/** The process's time zone (`TZ`, else the system's) at `ms`: minutes east of UTC. */
+export function localUtcOffset(ms: number): number {
+  const m = -new Date(ms).getTimezoneOffset();
+  return Number.isFinite(m) ? Math.max(-720, Math.min(840, Math.round(m))) : 0;
 }
 
 /** A root `since` of `{ $elapsed: <ISO time> }` in ms (when the widget's state began), if it is one. */

@@ -1,0 +1,33 @@
+== full: full Column on black · Label:show Headline:show List:rows
+  byline/icon: glyph kindApp 30,41 22x22 #F4EFE8
+  name@0: text 61,42.5 w35.36 lh19 15@600 #F4EFE8 "Todo"
+  count@0: text 30,73 w84.44 lh18 17@700 #F4EFE8 "1 of 3 done"
+  list/row0/dot: rect 30,106.5 16x16 r8 fill #8A8580
+  list/row0/text@0: text 56,102 w70.74 lh25 20@600 #8A8580 "Dentist"
+  list/row1/dot: rect 30,142.5 16x16 r8 stroke #5A5652 3
+  list/row1/text@0: text 56,138 w118.92 lh25 20@600 #F4EFE8 "Pay the rent"
+  list/row2/dot: rect 30,178.5 16x16 r8 stroke #5A5652 3
+  list/row2/text@0: text 56,174 w60.48 lh25 20@600 #F4EFE8 "Plants"
+== half: half Column on black · Label:show Headline:show List:rows
+  byline/icon: glyph kindApp 30,26.5 22x22 #F4EFE8
+  name@0: text 61,28 w35.36 lh19 15@600 #F4EFE8 "Todo"
+  count@0: text 30,53.5 w84.44 lh18 17@700 #F4EFE8 "1 of 3 done"
+  list/row1/dot: rect 30,84 16x16 r8 stroke #5A5652 3
+  list/row1/text@0: text 56,79.5 w118.92 lh25 20@600 #F4EFE8 "Pay the rent"
+== third: third Row on black · Label:show List:next
+  byline/icon: glyph kindApp 30,14.33 22x22 #F4EFE8
+  name@0: text 61,15.83 w35.36 lh19 15@600 #F4EFE8 "Todo"
+  list/row1/dot: rect 30,43.84 16x16 r8 stroke #5A5652 3
+  list/row1/text@0: text 56,39.34 w118.92 lh25 20@600 #F4EFE8 "Pay the rent"
+== quarter: quarter Row on black · Label:show List:next
+  byline/icon: glyph kindApp 30,7.25 22x22 #F4EFE8
+  name@0: text 61,8.75 w35.36 lh19 15@600 #F4EFE8 "Todo"
+  list/row1/dot: rect 30,32.75 16x16 r8 stroke #5A5652 3
+  list/row1/text@0: text 56,30.25 w101.08 lh21 17@600 #F4EFE8 "Pay the rent"
+== strip: strip Row on black · Label:show Headline:show
+  byline/icon: glyph kindApp 30,6 22x22 #F4EFE8
+  name@0: text 61,7.5 w35.36 lh19 15@600 #F4EFE8 "Todo"
+  count@0: text 132.2,9 w77.81 lh16 15@700 #F4EFE8 "1 of 3 done"
+== narrow: third Narrow on black · Headline:show Label:show
+  count@0: text 4.57,102.5 w69.54 lh15 14@700 #F4EFE8 "1 of 3 done"
+  name@0: text 22.84,119.5 w33 lh18 14@600 #8A8580 "Todo"

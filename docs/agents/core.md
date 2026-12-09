@@ -355,7 +355,7 @@ rows, and compare with the board (#34), not with the C6's budget.
 
 ### What it draws
 
-Catalog version 2: Label (the byline's name), Headline, Value, Detail, Bar, Choice, and the
+Catalog version 2: Label (the byline's name), Headline, Value, Detail, Bar, List (#95), Choice, and the
 byline from the root (`kind`, `mark`, `since`; the OS adds the question badge to an ask). The
 hub sends fallbacks for the rest (Steps becomes a Bar, ShortCode a Value; Unit, Celebrate and
 ScanCode have none and drop), so those scenarios differ from the lab on purpose.

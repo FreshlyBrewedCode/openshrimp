@@ -40,7 +40,9 @@ pub const CATALOG: u32 = 2;
 
 /// The elements this core draws, for the device's `hello`: what agent status and asks use. The
 /// byline (kind icon, badge, time) is the root's and needs no element.
-pub const DRAWN: [&str; 6] = ["Label", "Headline", "Value", "Detail", "Bar", "Choice"];
+pub const DRAWN: [&str; 7] = [
+    "Label", "Headline", "Value", "Detail", "Bar", "List", "Choice",
+];
 
 /// A text prop that may tick.
 #[derive(Clone, Debug, PartialEq)]
@@ -72,6 +74,20 @@ impl Fraction {
             Fraction::Progress(p) => p.value(now),
         }
     }
+}
+
+/// A row of a List: its text and whether it is done, the current one or still to do.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListRow {
+    pub text: String,
+    pub state: RowState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowState {
+    Done,
+    Current,
+    Todo,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +171,10 @@ pub enum Kind {
     Bar {
         value: Fraction,
     },
+    /// Checklist rows: as many as fit in a column, the next one below a half.
+    List {
+        rows: Vec<ListRow>,
+    },
     Choice {
         options: Vec<ChoiceOption>,
         primary: usize,
@@ -172,6 +192,7 @@ impl Kind {
             Kind::Value { .. } => "Value",
             Kind::Detail { .. } => "Detail",
             Kind::Bar { .. } => "Bar",
+            Kind::List { .. } => "List",
             Kind::Choice { .. } => "Choice",
             Kind::Other(t) => t,
         }
@@ -204,6 +225,30 @@ impl Kind {
             "Bar" => Kind::Bar {
                 value: fraction_of(props.get("value")).ok_or("Bar.value is not a fraction")?,
             },
+            "List" => {
+                let rows: Vec<ListRow> = props
+                    .get("rows")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|r| {
+                                Some(ListRow {
+                                    text: r.get("text")?.as_str()?.to_string(),
+                                    state: match r.get("state").and_then(Value::as_str) {
+                                        Some("done") => RowState::Done,
+                                        Some("current") => RowState::Current,
+                                        _ => RowState::Todo,
+                                    },
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if rows.is_empty() {
+                    return Err("List needs rows".into());
+                }
+                Kind::List { rows }
+            }
             "Choice" => {
                 let options: Vec<ChoiceOption> = props
                     .get("options")

@@ -1,0 +1,234 @@
+== scene 0 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    glyph kindApp 60,82 44x44 #F4EFE8
+    text 122,85 lh38 w70+11/16 30@600 #F4EFE8 "Todo"
+    text 60,146 lh36 w168+14/16 34@700 #F4EFE8 "1 of 3 done"
+    fill 60,213 32x32 r16 #8A8580
+    text 112,204 lh50 w306+4/16 40@600 #8A8580 "Book the dent…"
+    stroke 60,285 32x32 r16 w6 #5A5652
+    text 112,276 lh50 w237+13/16 40@600 #F4EFE8 "Pay the rent"
+    stroke 60,357 32x32 r16 w6 #5A5652
+    text 112,348 lh50 w289+14/16 40@600 #F4EFE8 "Water the pla…"
+  unclip
+unclip
+== scene 1 at 3000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #000000
+    glyph kindApp 60,53 44x44 #F4EFE8
+    text 122,56 lh38 w70+11/16 30@600 #F4EFE8 "Todo"
+    text 60,107 lh36 w168+14/16 34@700 #F4EFE8 "1 of 3 done"
+    stroke 60,168 32x32 r16 w6 #5A5652
+    text 112,159 lh50 w237+13/16 40@600 #F4EFE8 "Pay the rent"
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #1A1816
+    glyph kindTimer 60,262 44x44 #F4EFE8/#1A1816
+    text 122,265 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,312 lh100 w226+3/16 96@700 #F4EFE8 "12:37"
+    fill 60,424 240x12 r6 #2A2826
+    fill 60,424 151+6/16x12 r6 #F4EFE8
+  unclip
+unclip
+== scene 2 at 6000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,158 480x4 #000000
+  fill 0,320 480x4 #000000
+  clip 0,0 480x158 r92/92/0/0
+    fill 0,0 480x158 r92/92/0/0 #000000
+    glyph kindApp 60,41 44x44 #F4EFE8
+    text 122,44 lh38 w70+11/16 30@600 #F4EFE8 "Todo"
+    stroke 60,100 32x32 r16 w6 #5A5652
+    text 112,91 lh50 w237+13/16 40@600 #F4EFE8 "Pay the rent"
+  unclip
+  clip 0,162 480x158
+    fill 0,162 480x158 #1A1816
+    glyph kindTimer 60,209 44x44 #F4EFE8/#1A1816
+    text 122,212 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 283+8/16,202 lh58 w136+8/16 56@700 #F4EFE8 "12:34"
+    fill 60,272 360x8 r4 #2A2826
+    fill 60,272 226+3/16x8 r4 #F4EFE8
+  unclip
+  clip 0,324 480x156 r0/0/92/92
+    fill 0,324 480x156 r0/0/92/92 #F4EFE8
+    glyph kindAgent 60,336 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,355 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,339 lh38 w44+5/16 30@600 #000000 "api"
+    text 363+9/16,340 lh36 w56+7/16 28@500 #5A5652 "now"
+    text 60,386 lh58 w267+10/16 56@700 #000000 "Tests pass"
+  unclip
+unclip
+== scene 3 at 9000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,118 480x4 #000000
+  fill 0,240 480x4 #000000
+  fill 0,360 480x4 #000000
+  clip 0,0 480x118 r92/92/0/0
+    fill 0,0 480x118 r92/92/0/0 #000000
+    glyph kindApp 60,27 44x44 #F4EFE8
+    text 122,30 lh38 w70+11/16 30@600 #F4EFE8 "Todo"
+    stroke 60,78 32x32 r16 w6 #5A5652
+    text 112,73 lh42 w202+3/16 34@600 #F4EFE8 "Pay the rent"
+  unclip
+  clip 0,122 480x118
+    fill 0,122 480x118 #1A1816
+    glyph kindTimer 60,159 44x44 #F4EFE8/#1A1816
+    text 122,162 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 312+11/16,156 lh50 w107+5/16 48@700 #F4EFE8 "12:31"
+    fill 0,234 300+6/16x6 #F4EFE8
+  unclip
+  clip 0,244 480x116
+    fill 0,244 480x116 #F4EFE8
+    glyph kindAgent 60,261 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,278 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,264 lh38 w44+5/16 30@600 #000000 "api"
+    text 363+9/16,265 lh36 w56+7/16 28@500 #5A5652 "now"
+    text 60,307 lh36 w169+5/16 34@700 #000000 "Tests pass"
+  unclip
+  clip 0,364 480x116 r0/0/92/92
+    fill 0,364 480x116 r0/0/92/92 #2A2826
+    glyph kindAgent 60,369 44x44 #F4EFE8/#2A2826
+    text 122,372 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 371+7/16,373 lh36 w48+9/16 28@500 #8A8580 "29s"
+    text 60,415 lh36 w353+1/16 34@700 #F4EFE8 "Moving the header t…"
+  unclip
+unclip
+== scene 4 at 12000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,68 480x4 #000000
+  fill 0,140 480x4 #000000
+  fill 0,212 480x4 #000000
+  clip 0,0 480x68 r92/92/0/0
+    fill 0,0 480x68 r92/92/0/0 #000000
+    glyph kindApp 60,15 44x44 #F4EFE8
+    text 122,18 lh38 w70+11/16 30@600 #F4EFE8 "Todo"
+    text 264+6/16,21 lh32 w155+10/16 30@700 #F4EFE8 "1 of 3 done"
+  unclip
+  clip 0,72 480x68
+    fill 0,72 480x68 #1A1816
+    glyph kindTimer 60,84 44x44 #F4EFE8/#1A1816
+    text 122,87 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 348+6/16,90 lh32 w71+10/16 30@700 #F4EFE8 "12:28"
+    fill 0,136 299+3/16x4 #F4EFE8
+  unclip
+  clip 0,144 480x68
+    fill 0,144 480x68 #F4EFE8
+    glyph kindAgent 60,156 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,173 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,159 lh38 w44+5/16 30@600 #000000 "api"
+    text 270+10/16,162 lh32 w149+6/16 30@700 #000000 "Tests pass"
+  unclip
+  clip 0,216 480x264 r0/0/92/92
+    fill 0,216 480x264 r0/0/92/92 #2A2826
+    glyph kindAgent 60,263 44x44 #F4EFE8/#2A2826
+    text 122,266 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 371+9/16,267 lh36 w48+7/16 28@500 #8A8580 "32s"
+    text 60,317 lh46 w226+10/16 44@700 #F4EFE8 "Moving the"
+    text 60,363 lh46 w355+5/16 44@700 #F4EFE8 "header to the gr…"
+  unclip
+unclip
+== scene 5 at 15000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,68 480x4 #000000
+  fill 0,140 480x4 #000000
+  fill 0,212 480x4 #000000
+  clip 0,0 480x68 r92/92/0/0
+    fill 0,0 480x68 r92/92/0/0 #000000
+    glyph kindApp 60,15 44x44 #F4EFE8
+    text 122,18 lh38 w70+11/16 30@600 #F4EFE8 "Todo"
+    text 260+2/16,21 lh32 w159+14/16 30@700 #F4EFE8 "2 of 3 done"
+  unclip
+  clip 0,72 480x68
+    fill 0,72 480x68 #1A1816
+    glyph kindTimer 60,84 44x44 #F4EFE8/#1A1816
+    text 122,87 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 348+6/16,90 lh32 w71+10/16 30@700 #F4EFE8 "12:25"
+    fill 0,136 298x4 #F4EFE8
+  unclip
+  clip 0,144 480x68
+    fill 0,144 480x68 #F4EFE8
+    glyph kindAgent 60,156 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,173 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,159 lh38 w44+5/16 30@600 #000000 "api"
+    text 270+10/16,162 lh32 w149+6/16 30@700 #000000 "Tests pass"
+  unclip
+  clip 0,216 480x264 r0/0/92/92
+    fill 0,216 480x264 r0/0/92/92 #2A2826
+    glyph kindAgent 60,263 44x44 #F4EFE8/#2A2826
+    text 122,266 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 371+9/16,267 lh36 w48+7/16 28@500 #8A8580 "35s"
+    text 60,317 lh46 w226+10/16 44@700 #F4EFE8 "Moving the"
+    text 60,363 lh46 w355+5/16 44@700 #F4EFE8 "header to the gr…"
+  unclip
+unclip
+== scene 6 at 18000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,68 480x4 #000000
+  fill 0,140 480x4 #000000
+  clip 0,0 480x68 r92/92/0/0
+    fill 0,0 480x68 r92/92/0/0 #000000
+    glyph kindApp 60,15 44x44 #F4EFE8
+    text 122,18 lh38 w70+11/16 30@600 #F4EFE8 "Todo"
+    text 260+2/16,21 lh32 w159+14/16 30@700 #F4EFE8 "2 of 3 done"
+  unclip
+  clip 0,72 480x68
+    fill 0,72 480x68 #F4EFE8
+    glyph kindAgent 60,84 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,101 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,87 lh38 w44+5/16 30@600 #000000 "api"
+    text 270+10/16,90 lh32 w149+6/16 30@700 #000000 "Tests pass"
+  unclip
+  clip 0,144 480x336 r0/0/92/92
+    fill 0,144 480x336 r0/0/92/92 #2A2826
+    glyph kindAgent 60,227 44x44 #F4EFE8/#2A2826
+    text 122,230 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 371+4/16,231 lh36 w48+12/16 28@500 #8A8580 "38s"
+    text 60,281 lh46 w226+10/16 44@700 #F4EFE8 "Moving the"
+    text 60,327 lh46 w355+5/16 44@700 #F4EFE8 "header to the gr…"
+  unclip
+unclip
+== scene 7 at 18000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,68 480x4 #000000
+  clip 0,0 480x68 r92/92/0/0
+    fill 0,0 480x68 r92/92/0/0 #000000
+    glyph kindApp 60,15 44x44 #F4EFE8
+    text 122,18 lh38 w70+11/16 30@600 #F4EFE8 "Todo"
+    text 260+2/16,21 lh32 w159+14/16 30@700 #F4EFE8 "2 of 3 done"
+  unclip
+  clip 0,72 480x408 r0/0/92/92
+    fill 0,72 480x408 r0/0/92/92 #2A2826
+    glyph kindAgent 60,191 44x44 #F4EFE8/#2A2826
+    text 122,194 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 371+4/16,195 lh36 w48+12/16 28@500 #8A8580 "38s"
+    text 60,245 lh46 w226+10/16 44@700 #F4EFE8 "Moving the"
+    text 60,291 lh46 w355+5/16 44@700 #F4EFE8 "header to the gr…"
+  unclip
+unclip
+== scene 8 at 18000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    glyph kindApp 60,82 44x44 #F4EFE8
+    text 122,85 lh38 w70+11/16 30@600 #F4EFE8 "Todo"
+    text 60,146 lh36 w173+11/16 34@700 #F4EFE8 "2 of 3 done"
+    fill 60,213 32x32 r16 #8A8580
+    text 112,204 lh50 w306+4/16 40@600 #8A8580 "Book the dent…"
+    fill 60,285 32x32 r16 #8A8580
+    text 112,276 lh50 w237+13/16 40@600 #8A8580 "Pay the rent"
+    stroke 60,357 32x32 r16 w6 #5A5652
+    text 112,348 lh50 w289+14/16 40@600 #F4EFE8 "Water the pla…"
+  unclip
+unclip

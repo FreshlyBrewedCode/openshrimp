@@ -1,5 +1,5 @@
 //! Draws of single elements, shared by the arrangements: the bar (and the bar as the pane's
-//! bottom edge), the choice buttons.
+//! bottom edge), the choice buttons, a list row.
 
 use alloc::vec::Vec;
 
@@ -7,7 +7,7 @@ use super::byline::glyph_colors;
 use super::text::{Run, Str};
 use super::{key, Ctx, Draw, Hit, Keyed, Part};
 use crate::tokens::{metrics, type_scale, Color, ColorRole, GlyphId};
-use crate::widget::ChoiceOption;
+use crate::widget::{ChoiceOption, ListRow, RowState};
 
 fn rect(k: super::Key, x: f32, y: f32, w: f32, h: f32, r: f32, fill: Color) -> Keyed {
     Keyed {
@@ -22,6 +22,62 @@ fn rect(k: super::Key, x: f32, y: f32, w: f32, h: f32, r: f32, fill: Color) -> K
             stroke: None,
         },
     }
+}
+
+/// A list row (`index` in its List) at `size`: the dot (filled dim when done, a ring otherwise,
+/// the accent on the current row) and the text, cut to `w` (the lab's `listRowDraw`).
+#[allow(clippy::too_many_arguments)]
+pub fn list_row(
+    ctx: &Ctx,
+    el: u8,
+    row: &ListRow,
+    index: usize,
+    x: f32,
+    y: f32,
+    w: f32,
+    size: f32,
+) -> Vec<Keyed> {
+    let m = metrics::LIST;
+    let lh = type_scale::LIST_ROW.line_box(size);
+    let dy = y + (lh - m.dot) / 2.0;
+    let done = row.state == RowState::Done;
+    let i = index.min(u8::MAX as usize) as u8;
+    let dot = Draw::Rect {
+        x,
+        y: dy,
+        w: m.dot,
+        h: m.dot,
+        r: m.dot / 2.0,
+        fill: done.then(|| ctx.color(ColorRole::Dim)),
+        stroke: (!done).then(|| {
+            let role = if row.state == RowState::Current {
+                ColorRole::Accent
+            } else {
+                ColorRole::Muted
+            };
+            (ctx.color(role), m.ring)
+        }),
+    };
+    let tx = x + m.dot + m.dot_gap;
+    let color = ctx.color(if done {
+        ColorRole::Dim
+    } else {
+        ColorRole::Text
+    });
+    let r = ctx.fit(
+        &Run::new(type_scale::LIST_ROW, size, color, Str::plain(&row.text)),
+        w - (tx - x),
+    );
+    alloc::vec![
+        Keyed {
+            key: key(el, Part::RowDot(i)),
+            draw: dot,
+        },
+        Keyed {
+            key: key(el, Part::RowText(i)),
+            draw: ctx.line(&r, tx, y, w - (tx - x), lh, 0.0),
+        },
+    ]
 }
 
 /// A progress bar: the track, and the fill when there is progress.

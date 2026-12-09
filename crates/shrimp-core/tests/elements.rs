@@ -426,3 +426,54 @@ fn a_strip_shows_the_headline_beside_a_short_name_and_the_time_beside_a_long_one
         );
     }
 }
+
+/// A List is the content (#95): its rows take the room at full and half, a Headline beside it
+/// is a small caption, the next row (the first not done) shows at a third and a quarter, and
+/// a strip has the headline. With the baked fonts; a snapshot of every size.
+#[test]
+fn a_list_is_the_content() {
+    let w = widget(
+        r#"{"t":"define","id":"t","rev":0,"status":"calm","elements":[
+        {"key":"count","type":"Headline","props":{"text":"1 of 3 done"}},
+        {"key":"list","type":"List","props":{"rows":[{"text":"Dentist","state":"done"},{"text":"Pay the rent","state":"todo"},{"text":"Plants","state":"todo"}]}},
+        {"key":"name","type":"Label","props":{"text":"Todo"}}]}"#,
+    );
+    let rows = |l: &PaneLayout| -> Vec<String> {
+        l.draws
+            .iter()
+            .filter_map(|d| match (&d.key.part, &d.draw) {
+                (Part::RowText(_), Draw::Text(t)) => Some(t.text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let caption = |l: &PaneLayout| {
+        l.draws.iter().find_map(|d| match (&d.key, &d.draw) {
+            (k, Draw::Text(t)) if k.element == 0 => Some(t.size),
+            _ => None,
+        })
+    };
+    let mut out = String::new();
+    for (size, p) in panes() {
+        let l = lay(&w, &p);
+        out += &format!("== {size}: ");
+        out += &describe(&w, &l);
+        match size {
+            "full" => {
+                assert_eq!(rows(&l), ["Dentist", "Pay the rent", "Plants"]);
+                assert_eq!(caption(&l), Some(17.0));
+            }
+            "half" => {
+                assert_eq!(rows(&l), ["Pay the rent"]);
+                assert_eq!(caption(&l), Some(17.0));
+            }
+            "third" | "quarter" => assert_eq!(rows(&l), ["Pay the rent"], "{size}"),
+            "strip" => {
+                assert!(rows(&l).is_empty());
+                assert!(caption(&l).is_some());
+            }
+            _ => {}
+        }
+    }
+    snapshot("elements/list", &out);
+}

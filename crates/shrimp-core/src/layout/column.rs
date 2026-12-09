@@ -1,13 +1,15 @@
 //! Column: full and half. The byline, then the hero (the headline steps down its sizes, a value
 //! with it), then the rest by type (`layoutColumn` and `columnBlocks` in the lab). Details give
-//! way first and come back only where room is left.
+//! way first and come back only where room is left. A List is the content (#95): it keeps its
+//! place, its rows take the room there is, and a Headline or Value beside it is a one-line
+//! caption in the small headline style.
 
 use alloc::vec::Vec;
 
 use super::text::{sized, Run, Str};
 use super::{byline, parts, shown_in_order, Arranged, Arrangement, Ctx, El, Hit, Keyed};
 use crate::tokens::{metrics, type_scale, ColorRole, Step};
-use crate::widget::Kind;
+use crate::widget::{Kind, ListRow, RowState};
 
 /// A block of a column: its height, the gaps it wants, its draws at y = 0.
 pub(crate) struct Block {
@@ -16,6 +18,8 @@ pub(crate) struct Block {
     pub below: f32,
     pub draws: Vec<Keyed>,
     pub hits: Vec<Hit>,
+    /// The list's block: how many rows it shows.
+    pub rows: Option<usize>,
 }
 
 impl Block {
@@ -26,8 +30,13 @@ impl Block {
             below,
             draws,
             hits: Vec::new(),
+            rows: None,
         }
     }
+}
+
+fn rows_of(blocks: &[Block]) -> usize {
+    blocks.iter().find_map(|b| b.rows).unwrap_or(0)
 }
 
 pub(crate) fn total(blocks: &[Block]) -> f32 {
@@ -65,11 +74,11 @@ pub(crate) fn place(ctx: &Ctx, blocks: Vec<Block>) -> (Vec<Keyed>, Vec<Hit>) {
     (draws, hits)
 }
 
-/// The hero and the name keep their place; the rest gives way from the back.
+/// The hero, the name and a List keep their place; the rest gives way from the back.
 fn is_hero(e: &El) -> bool {
     matches!(
         e.kind,
-        Kind::Headline { .. } | Kind::Value { .. } | Kind::Label { .. }
+        Kind::Headline { .. } | Kind::Value { .. } | Kind::Label { .. } | Kind::List { .. }
     )
 }
 
@@ -110,17 +119,22 @@ pub(crate) fn column(ctx: &Ctx, all: &[El]) -> Arranged {
         .copied()
         .collect();
     while set.len() > cap && drop_last_non_hero(&mut set) {}
-    let options = sized(
-        type_scale::HEADLINE,
-        ctx.step,
-        metrics::HEADLINE.lines.get(ctx.step),
-    );
+    let options = if set.iter().any(|e| matches!(e.kind, Kind::List { .. })) {
+        sized(type_scale::HEADLINE_SMALL, ctx.step, &[1.0])
+    } else {
+        sized(
+            type_scale::HEADLINE,
+            ctx.step,
+            metrics::HEADLINE.lines.get(ctx.step),
+        )
+    };
     let last = options.len().saturating_sub(1);
     loop {
         for h in 0..options.len() {
             let blocks = blocks(ctx, &set, &options, h);
             if total(&blocks) <= budget || (h == last && !set.iter().any(|e| !is_hero(e))) {
-                // Details while the room lasts (and the cap allows).
+                // Details while the room lasts (and the cap allows), never at the cost of a
+                // list row.
                 let mut shown = set.clone();
                 for d in &details {
                     if shown.len() >= cap {
@@ -128,7 +142,8 @@ pub(crate) fn column(ctx: &Ctx, all: &[El]) -> Arranged {
                     }
                     let mut next = shown.clone();
                     next.push(*d);
-                    if total(&self::blocks(ctx, &next, &options, h)) > budget {
+                    let nb = self::blocks(ctx, &next, &options, h);
+                    if total(&nb) > budget || rows_of(&nb) < rows_of(&blocks) {
                         break;
                     }
                     shown = next;
@@ -155,6 +170,7 @@ fn blocks(ctx: &Ctx, set: &[El], options: &[(f32, usize)], h: usize) -> Vec<Bloc
     let headline = find("Headline");
     let value = find("Value");
     let bar = find("Bar");
+    let list = find("List");
     let choice = find("Choice");
     let dim = ctx.color(ColorRole::Dim);
     let mut blocks: Vec<Block> = Vec::new();
@@ -162,7 +178,7 @@ fn blocks(ctx: &Ctx, set: &[El], options: &[(f32, usize)], h: usize) -> Vec<Bloc
     blocks.push(Block::new(
         metrics::BYLINE.height,
         0.0,
-        if value.is_some() {
+        if value.is_some() && list.is_none() {
             metrics::VALUE.gap_above.get(step)
         } else {
             metrics::BYLINE.gap_below.get(step)
@@ -188,6 +204,37 @@ fn blocks(ctx: &Ctx, set: &[El], options: &[(f32, usize)], h: usize) -> Vec<Bloc
             0.0,
             0.0,
             ctx.lines(e.index, &f.lines, x, 0.0, content_w, f.lh, 0.0),
+        ));
+    } else if let (
+        Some(
+            e @ El {
+                kind: Kind::Value { text },
+                ..
+            },
+        ),
+        Some(_),
+    ) = (value, list)
+    {
+        // The value as the list's caption: one line in the small headline style.
+        let t = Str::of(text, ctx.now);
+        let color = ctx.color(ColorRole::Text);
+        let sizes: Vec<f32> = options[h.min(options.len())..]
+            .iter()
+            .map(|o| o.0)
+            .collect();
+        let run_at = |s: f32| Run::new(type_scale::HEADLINE_SMALL, s, color, t.clone());
+        let s = sizes
+            .iter()
+            .copied()
+            .find(|&s| ctx.width(&run_at(s)) <= content_w)
+            .or(sizes.last().copied())
+            .unwrap_or(15.0);
+        let lh = type_scale::HEADLINE_SMALL.line_box(s);
+        blocks.push(Block::new(
+            lh,
+            0.0,
+            0.0,
+            ctx.lines(e.index, &[run_at(s)], x, 0.0, content_w, lh, 0.0),
         ));
     } else if let Some(
         e @ El {
@@ -249,6 +296,18 @@ fn blocks(ctx: &Ctx, set: &[El], options: &[(f32, usize)], h: usize) -> Vec<Bloc
         ));
     }
 
+    let list_at = list.map(|_| blocks.len());
+    if let Some(
+        l @ El {
+            kind: Kind::List { rows },
+            ..
+        },
+    ) = list
+    {
+        let max = (metrics::LIST.rows.get(step) as usize).clamp(1, rows.len().max(1));
+        blocks.push(list_block(ctx, l.index, rows, max, x, content_w));
+    }
+
     if let Some(c) = choice {
         let bh = metrics::CHOICE.height.get(step);
         blocks.push(choice_block(
@@ -259,7 +318,53 @@ fn blocks(ctx: &Ctx, set: &[El], options: &[(f32, usize)], h: usize) -> Vec<Bloc
             content_w,
         ));
     }
+
+    // The list gives up rows until the column fits (one stays; the rest give way around it).
+    if let (
+        Some(i),
+        Some(El {
+            kind: Kind::List { rows },
+            index,
+            ..
+        }),
+    ) = (list_at, list)
+    {
+        let budget = ctx.size.h - 2.0 * ctx.pad_y;
+        let mut n = blocks[i].rows.unwrap_or(1);
+        while n > 1 && total(&blocks) > budget {
+            n -= 1;
+            blocks[i] = list_block(ctx, *index, rows, n, x, content_w);
+        }
+    }
     blocks
+}
+
+/// The list's `n` rows from the first one not done (fewer before it when they run out), as a
+/// block of a column.
+fn list_block(ctx: &Ctx, el: u8, rows: &[ListRow], n: usize, x: f32, w: f32) -> Block {
+    let step = ctx.step;
+    let cur = rows
+        .iter()
+        .position(|r| r.state != RowState::Done)
+        .unwrap_or(0);
+    let start = cur.min(rows.len().saturating_sub(n));
+    let size = type_scale::LIST_ROW.first(step, 20.0);
+    let lh = type_scale::LIST_ROW.line_box(size);
+    let gap = metrics::LIST.row_gap.get(step);
+    let mut draws = Vec::new();
+    for (i, row) in rows.iter().enumerate().skip(start).take(n) {
+        let y = (i - start) as f32 * (lh + gap);
+        draws.extend(parts::list_row(ctx, el, row, i, x, y, w, size));
+    }
+    let shown = n.min(rows.len() - start);
+    let mut b = Block::new(
+        shown as f32 * lh + (shown as f32 - 1.0) * gap,
+        metrics::LIST.gap_above.get(step),
+        0.0,
+        draws,
+    );
+    b.rows = Some(n);
+    b
 }
 
 /// The two buttons as a block of a column (`h` high, `above` the gap before them).

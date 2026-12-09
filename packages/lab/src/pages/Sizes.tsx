@@ -9,7 +9,7 @@ import { widget } from "./common.tsx";
  */
 const T0 = Date.parse("2026-12-04T18:00:00Z");
 
-const ROWS: { type: ElementType | "Mark"; widget: WidgetSpec }[] = [
+const ROWS: { type: ElementType | "Mark"; name?: string; widget: WidgetSpec }[] = [
   {
     type: "Label",
     widget: widget("calm", [
@@ -95,6 +95,25 @@ const ROWS: { type: ElementType | "Mark"; widget: WidgetSpec }[] = [
       ],
       ["Value", { text: "2/4" }],
       ["Label", { text: "Packing" }],
+    ]),
+  },
+  {
+    // An assistant's todo list (#95): the headline first, as the guide says, the list after it.
+    type: "List",
+    name: "List + Headline",
+    widget: widget("calm", [
+      ["Headline", { text: "1 of 3 done" }],
+      [
+        "List",
+        {
+          rows: [
+            { text: "Book the dentist", state: "done" },
+            { text: "Pay the rent", state: "todo" },
+            { text: "Water the plants", state: "todo" },
+          ],
+        },
+      ],
+      ["Label", { text: "Todo" }],
     ]),
   },
   {
@@ -210,8 +229,8 @@ export function Sizes() {
         </p>
       </div>
       {ROWS.map((r) => (
-        <div key={r.type} className="sizes-row">
-          <div className="rl">{r.type}</div>
+        <div key={r.name ?? r.type} className="sizes-row">
+          <div className="rl">{r.name ?? r.type}</div>
           {STEPS.map((s) => (
             <WidgetPane
               key={s.name}

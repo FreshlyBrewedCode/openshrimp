@@ -1,0 +1,1067 @@
+//! The control centre (#69, the design's `control-centre.md`): six tiles the device draws
+//! itself, with no hub and while not paired. A ring marks one tile and the line under the grid
+//! names it; left and right move the ring (round the ends), middle presses the ringed tile.
+//!
+//! | Tile       | On the tile                         | The line                    | Middle                      |
+//! | ---------- | ----------------------------------- | --------------------------- | --------------------------- |
+//! | Sleep      | moon                                | Sleep · screen off          | screen off, tiles closed    |
+//! | Battery    | battery, its level or bolt, percent | Battery · 83% / charging    | the detail                  |
+//! | Brightness | sun, four pips                      | Brightness · 75%            | one step on, round          |
+//! | Speed      | double chevron, three pips          | Speed · Normal              | one step on, round          |
+//! | Hub        | Wi-Fi bars, a cross without the hub | Hub · connected / No hub …  | "This shrimp"               |
+//! | Power off  | power                               | Power off · asks first      | the confirm                 |
+//!
+//! It opens with the ring on Sleep and closes on the middle hold, after [`CLOSE_AFTER_MS`]
+//! without a press and with Sleep. Besides the tiles it draws the OS's full screens of the hold
+//! ("Keep holding to power off", "Off"), the hold mark under a held button and the fill of an
+//! option while left or right is held on an ask ([`push_mark`], [`push_option_fill`]).
+//!
+//! Everything is opaque fills, strokes, glyphs and text at sizes the type scale bakes already.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::buttons::Button;
+use crate::display::{
+    open_pane, pane_layout, pseudo_angle, rest_content, turn_sin_cos, Cmd, DisplayList,
+    LayoutCache, PxRect, SCALE,
+};
+use crate::font::{Measure, TextStyle};
+use crate::frame::{frame_of, Frame};
+use crate::layout::{Draw, Key, Part, TextLine};
+use crate::num::to_fx;
+use crate::protocol::{HubMessage, Scene};
+use crate::time::Ms;
+use crate::tokens::{Color, ColorRole, GlyphId, Surface};
+use crate::widget::Widget;
+
+/// The tiles close after this long without a press.
+pub const CLOSE_AFTER_MS: Ms = 20_000;
+/// Brightness steps (percent), the panel level of each, and the speed steps.
+pub const BRIGHT_PERCENT: [u8; 4] = [25, 50, 75, 100];
+pub const BRIGHT_LEVEL: [u8; 4] = [64, 128, 191, 255];
+pub const SPEED_NAMES: [&str; 3] = ["Calm", "Normal", "Snappy"];
+/// The motion speed factor (`settings.speed`) of each speed step.
+pub const SPEED_FACTOR: [f32; 3] = [1.25, 2.0, 3.0];
+/// The id of the OS's own question "Power off?".
+pub const CONFIRM: &str = "~power-off";
+
+const W: Color = Color(0xF4EFE8);
+const K: Color = Color(0x000000);
+const TILE: Color = Color(0x2A2826);
+const DIM: Color = Color(0x8A8580);
+const PIP_OFF: Color = Color(0x6E6964);
+const QUIET: Color = Color(0x5A5652);
+const ORANGE: Color = Color(0xFF6A3D);
+
+/// Where the three buttons sit along the top edge (units): left, middle, right.
+pub const BUTTON_X: [f32; 3] = [60.0, 120.0, 180.0];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tile {
+    Sleep,
+    Battery,
+    Bright,
+    Speed,
+    Hub,
+    Power,
+}
+
+pub const TILES: [Tile; 6] = [
+    Tile::Sleep,
+    Tile::Battery,
+    Tile::Bright,
+    Tile::Speed,
+    Tile::Hub,
+    Tile::Power,
+];
+
+/// What the control centre shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Tiles,
+    /// The battery's detail.
+    Battery,
+    /// "This shrimp", behind the hub tile.
+    Shrimp,
+    /// "Power off?", the OS's own question.
+    Confirm,
+}
+
+/// How the hub link stands, for the hub tile and "This shrimp".
+#[derive(Clone, Debug, PartialEq)]
+pub enum Link {
+    /// Signed in, the hub's scene on screen.
+    Hub,
+    /// No Wi-Fi.
+    NoWifi,
+    /// Wi-Fi, no hub.
+    Looking,
+    /// The hub does not know the key.
+    NotPaired,
+    /// Another refusal (sign-in failed, other hub, an error): its words.
+    Refused(String),
+}
+
+/// What the tiles show: the device's state, read by the firmware.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Status {
+    /// The battery's percent (None: unknown) and whether it charges.
+    pub percent: Option<u8>,
+    pub charging: bool,
+    /// Steps 1…4 and 1…3.
+    pub bright: u8,
+    pub speed: u8,
+    pub link: Link,
+    /// The Wi-Fi signal, 0…4 bars.
+    pub bars: u8,
+    /// The key's fingerprint, the firmware version.
+    pub key: String,
+    pub version: String,
+}
+
+/// What pressing the ringed tile asks the firmware to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    None,
+    /// Screen off at once; the tiles close.
+    Sleep,
+    /// Set the brightness step (1…4) and the speed step (1…3); saved.
+    Bright(u8),
+    Speed(u8),
+    /// "Power off?" answered "Turn off".
+    PowerOff,
+    /// Left the control centre.
+    Close,
+}
+
+/// The control centre's state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Control {
+    pub open: bool,
+    pub page: Page,
+    /// The ringed tile (index in [`TILES`]).
+    pub ring: usize,
+    /// The last press (or the opening).
+    pub since: Ms,
+    /// A widget that asked while the tiles were open: its peek shows over the tiles.
+    pub peek: Option<String>,
+}
+
+impl Default for Control {
+    fn default() -> Self {
+        Control {
+            open: false,
+            page: Page::Tiles,
+            ring: 0,
+            since: 0,
+            peek: None,
+        }
+    }
+}
+
+/// The brightness step (1…4) nearest a panel level.
+pub fn bright_step(level: u8) -> u8 {
+    nearest(&BRIGHT_LEVEL.map(|l| l as f32), level as f32)
+}
+
+/// The speed step (1…3) nearest a motion speed factor.
+pub fn speed_step(factor: f32) -> u8 {
+    nearest(&SPEED_FACTOR, factor)
+}
+
+fn nearest(steps: &[f32], v: f32) -> u8 {
+    let mut best = 0;
+    for (i, s) in steps.iter().enumerate() {
+        if (s - v).abs() < (steps[best] - v).abs() {
+            best = i;
+        }
+    }
+    best as u8 + 1
+}
+
+impl Control {
+    /// Opens on the tiles, the ring on Sleep.
+    pub fn open(&mut self, now: Ms) {
+        *self = Control {
+            open: true,
+            since: now,
+            ..Control::default()
+        };
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.page = Page::Tiles;
+    }
+
+    /// Closed by itself: 20 s without a press.
+    pub fn expired(&self, now: Ms) -> bool {
+        self.open && now - self.since >= CLOSE_AFTER_MS
+    }
+
+    /// The ringed tile.
+    pub fn tile(&self) -> Tile {
+        TILES[self.ring]
+    }
+
+    /// A short press while open. The confirm's options are answered by a hold, as every ask
+    /// ([`Control::answer`]); a short middle there is Cancel, left and right do nothing.
+    pub fn press(&mut self, b: Button, now: Ms, st: &Status) -> Effect {
+        self.since = now;
+        match self.page {
+            Page::Tiles => match b {
+                Button::Top => {
+                    self.ring = (self.ring + TILES.len() - 1) % TILES.len();
+                    Effect::None
+                }
+                Button::Bottom => {
+                    self.ring = (self.ring + 1) % TILES.len();
+                    Effect::None
+                }
+                Button::Middle => match self.tile() {
+                    Tile::Sleep => {
+                        self.close();
+                        Effect::Sleep
+                    }
+                    Tile::Battery => {
+                        self.page = Page::Battery;
+                        Effect::None
+                    }
+                    Tile::Bright => Effect::Bright(st.bright % 4 + 1),
+                    Tile::Speed => Effect::Speed(st.speed % 3 + 1),
+                    Tile::Hub => {
+                        self.page = Page::Shrimp;
+                        Effect::None
+                    }
+                    Tile::Power => {
+                        self.page = Page::Confirm;
+                        Effect::None
+                    }
+                },
+            },
+            Page::Battery | Page::Shrimp | Page::Confirm => {
+                if b == Button::Middle {
+                    self.page = Page::Tiles;
+                }
+                Effect::None
+            }
+        }
+    }
+
+    /// The confirm answered by a hold: option 0 Cancel, 1 Turn off.
+    pub fn answer(&mut self, option: u8, now: Ms) -> Effect {
+        self.since = now;
+        if self.page != Page::Confirm {
+            return Effect::None;
+        }
+        self.page = Page::Tiles;
+        if option == 1 {
+            self.close();
+            Effect::PowerOff
+        } else {
+            Effect::None
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The OS's own question
+
+/// "Power off?": the OS's own ask on orange, Cancel and Turn off (the second filled), answered
+/// like every ask: hold left for Cancel, hold right for Turn off.
+pub fn confirm_widget() -> Widget {
+    let define = format!(
+        r#"{{"t":"define","id":"{CONFIRM}","rev":1,"status":"needs-you","surface":"orange","elements":[
+            {{"key":"label","type":"Label","props":{{"text":"ShrimpOS"}}}},
+            {{"key":"value","type":"Value","props":{{"text":"Power off?"}}}},
+            {{"key":"pick","type":"Choice","props":{{"options":[{{"label":"Cancel","value":"cancel"}},{{"label":"Turn off","value":"off"}}]}}}}]}}"#
+    );
+    match HubMessage::parse(&define) {
+        Ok(HubMessage::Define(w)) => w,
+        _ => panic!("control: the confirm does not parse"),
+    }
+}
+
+/// The confirm full screen.
+pub fn confirm_frame() -> Frame {
+    full_frame(CONFIRM, "orange")
+}
+
+fn full_frame(id: &str, surface: &str) -> Frame {
+    let scene = format!(
+        r#"{{"profile":"square-240","layout":"focus","panes":[{{"widget":"{id}","size":"full","length":240,"surface":"{surface}"}}]}}"#
+    );
+    frame_of(&Scene::parse(&scene).expect("control: scene"))
+}
+
+/// A widget's peek over the bottom edge, as the OS raises it for an ask.
+pub fn peek_frame(id: &str, surface: Surface) -> Frame {
+    let s = match surface {
+        Surface::Orange => "orange",
+        Surface::White => "white",
+        Surface::Grey => "grey",
+        Surface::Calm2 => "calm2",
+        Surface::Black => "black",
+    };
+    let scene = format!(
+        r#"{{"profile":"square-240","layout":"focus","panes":[],"peek":{{"widget":"{id}","edge":"bottom","size":"strip","length":34,"surface":"{s}"}}}}"#
+    );
+    frame_of(&Scene::parse(&scene).expect("control: peek"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Drawing helpers (design units)
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> PxRect {
+    PxRect::from_units(x, y, w, h)
+}
+
+fn fill(l: &mut DisplayList, x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
+    l.cmds.push(Cmd::Fill {
+        rect: rect(x, y, w, h),
+        radii: [to_fx(r, SCALE); 4],
+        color,
+        alpha: 255,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stroke(l: &mut DisplayList, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, c: Color) {
+    l.cmds.push(Cmd::Stroke {
+        rect: rect(x, y, w, h),
+        radius: to_fx(r, SCALE),
+        width: to_fx(width, SCALE),
+        color: c,
+        alpha: 255,
+    });
+}
+
+fn glyph(l: &mut DisplayList, g: GlyphId, x: f32, y: f32, size: f32, colors: [Color; 2]) {
+    l.cmds.push(Cmd::Glyph {
+        glyph: g,
+        rect: rect(x, y, size, size),
+        colors,
+        alpha: 255,
+    });
+}
+
+fn style(size: f32, weight: u16) -> TextStyle {
+    TextStyle {
+        size,
+        weight,
+        letter_spacing: if weight >= 700 && size >= 28.0 {
+            -0.03
+        } else {
+            0.0
+        },
+    }
+}
+
+fn width(m: &dyn Measure, s: &str, size: f32, weight: u16) -> f32 {
+    m.width(s, &style(size, weight))
+}
+
+/// A line of text with its line box's top at `y`; `x` is its left edge, or its right edge when
+/// `right`. Returns its width.
+#[allow(clippy::too_many_arguments)]
+fn text(
+    l: &mut DisplayList,
+    m: &dyn Measure,
+    s: &str,
+    x: f32,
+    y: f32,
+    size: f32,
+    weight: u16,
+    color: Color,
+    right: bool,
+) -> f32 {
+    let st = style(size, weight);
+    let w = m.width(s, &st);
+    let x = if right { x - w } else { x };
+    let t = TextLine {
+        x,
+        y,
+        w,
+        line_height: line_box(size),
+        size,
+        weight,
+        letter_spacing: st.letter_spacing,
+        color,
+        text: s.into(),
+        align: 0.0,
+    };
+    l.push_text(&t, x, y, 1.0, color, 255);
+    w
+}
+
+fn line_box(size: f32) -> f32 {
+    crate::num::round(size * 1.2)
+}
+
+/// Pips of 8 × 4, 2 apart, centred at `cx`.
+fn pips(l: &mut DisplayList, cx: f32, y: f32, n: u8, on: u8) {
+    let w = n as f32 * 8.0 + (n as f32 - 1.0) * 2.0;
+    for i in 0..n {
+        let c = if i < on { W } else { PIP_OFF };
+        fill(l, cx - w / 2.0 + i as f32 * 10.0, y, 8.0, 4.0, 2.0, c);
+    }
+}
+
+/// Wi-Fi bars in a `size` box (a 24 grid): `n` of 4 lit, the rest quiet.
+fn bars(l: &mut DisplayList, x: f32, y: f32, size: f32, n: u8) {
+    let k = size / 24.0;
+    for (i, h) in [6.0f32, 10.5, 15.0, 19.5].iter().enumerate() {
+        let c = if (i as u8) < n { W } else { QUIET };
+        fill(
+            l,
+            x + (2.0 + 5.4 * i as f32) * k,
+            y + (21.6 - h) * k,
+            3.8 * k,
+            h * k,
+            1.5 * k,
+            c,
+        );
+    }
+}
+
+/// The cross badge (round 5's): a disc of 12 in the accent with a cross, ringed in `under`.
+fn cross_badge(l: &mut DisplayList, cx: f32, cy: f32, under: Color) {
+    fill(l, cx - 7.5, cy - 7.5, 15.0, 15.0, 7.5, under);
+    glyph(l, GlyphId::Disc, cx - 6.0, cy - 6.0, 12.0, [ORANGE, ORANGE]);
+    glyph(l, GlyphId::DiscCross, cx - 6.0, cy - 6.0, 12.0, [K, K]);
+}
+
+/// The battery in a `size` box: its level as a bar inside, or whole with a bolt while it
+/// charges. `under`: the colour behind it.
+fn battery(l: &mut DisplayList, x: f32, y: f32, size: f32, st: &Status, under: Color) {
+    if st.charging {
+        glyph(l, GlyphId::BatteryCharging, x, y, size, [W, under]);
+        return;
+    }
+    glyph(l, GlyphId::Battery, x, y, size, [W, W]);
+    let k = size / 24.0;
+    let level = st.percent.unwrap_or(0) as f32 / 100.0;
+    let w = (11.4 * level).max(1.6);
+    fill(l, x + 5.0 * k, y + 9.2 * k, w * k, 5.6 * k, 0.9 * k, W);
+}
+
+/// The black screen with its rounded corners: how every OS screen starts.
+fn begin(l: &mut DisplayList) {
+    let screen = PxRect::screen();
+    l.cmds.push(Cmd::Clip {
+        rect: screen,
+        radii: [to_fx(crate::tokens::profile::CANVAS_CORNER_RADIUS, SCALE); 4],
+    });
+    l.cmds.push(Cmd::Fill {
+        rect: screen,
+        radii: [0; 4],
+        color: K,
+        alpha: 255,
+    });
+}
+
+/// The "Back" hint: three dots, the middle one lit, and the word.
+fn back(l: &mut DisplayList, m: &dyn Measure, x: f32, y: f32) {
+    for (i, c) in [QUIET, W, QUIET].iter().enumerate() {
+        fill(l, x + i as f32 * 7.0, y + 6.0, 5.0, 5.0, 2.5, *c);
+    }
+    text(l, m, "Back", x + 26.0, y, 14.0, 600, W, false);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The screens
+
+/// The words of the ringed tile's line: its name and how it stands (the state in the text
+/// colour when `bright`, else dim).
+pub fn line(tile: Tile, st: &Status) -> (String, String, bool) {
+    match tile {
+        Tile::Sleep => ("Sleep".into(), "screen off".into(), false),
+        Tile::Battery => match (st.charging, st.percent) {
+            (true, _) => ("Battery".into(), "charging".into(), false),
+            (false, Some(p)) => ("Battery".into(), format!("{p}%"), true),
+            (false, None) => ("Battery".into(), "unknown".into(), false),
+        },
+        Tile::Bright => (
+            "Brightness".into(),
+            format!("{}%", BRIGHT_PERCENT[(st.bright.clamp(1, 4) - 1) as usize]),
+            true,
+        ),
+        Tile::Speed => (
+            "Speed".into(),
+            SPEED_NAMES[(st.speed.clamp(1, 3) - 1) as usize].into(),
+            true,
+        ),
+        Tile::Hub => match &st.link {
+            Link::Hub => ("Hub".into(), "connected".into(), false),
+            Link::NoWifi => ("No hub".into(), "joining Wi-Fi".into(), false),
+            Link::Looking => ("No hub".into(), "looking for it".into(), false),
+            Link::NotPaired => (
+                "Not paired".into(),
+                format!("key {}", st.key.get(..4).unwrap_or("")),
+                false,
+            ),
+            Link::Refused(_) => ("No hub".into(), "refused".into(), false),
+        },
+        Tile::Power => ("Power off".into(), "asks first".into(), false),
+    }
+}
+
+/// The tiles: the grid of six, the ring, the line of words; the device's name above.
+pub fn tiles(c: &Control, st: &Status, m: &dyn Measure) -> DisplayList {
+    let mut l = DisplayList::default();
+    begin(&mut l);
+    text(&mut l, m, "ShrimpOS", 210.0, 26.0, 14.0, 600, DIM, true);
+    for (i, t) in TILES.iter().enumerate() {
+        let x = 30.0 + (i % 3) as f32 * 63.0;
+        let y = 54.0 + (i / 3) as f32 * 63.0;
+        fill(&mut l, x, y, 54.0, 54.0, 16.0, TILE);
+        if i == c.ring {
+            stroke(&mut l, x - 6.0, y - 6.0, 66.0, 66.0, 22.0, 3.0, W);
+        }
+        let cx = x + 27.0;
+        match t {
+            Tile::Sleep => glyph(&mut l, GlyphId::Moon, cx - 15.0, y + 12.0, 30.0, [W, TILE]),
+            Tile::Power => glyph(&mut l, GlyphId::Power, cx - 15.0, y + 12.0, 30.0, [W, W]),
+            Tile::Battery => {
+                battery(&mut l, cx - 14.0, y + 4.0, 28.0, st, TILE);
+                let p = st
+                    .percent
+                    .map_or_else(|| String::from("–"), |p| format!("{p}"));
+                let w = width(m, &p, 14.0, 700);
+                text(&mut l, m, &p, cx - w / 2.0, y + 31.0, 14.0, 700, W, false);
+            }
+            Tile::Bright => {
+                glyph(&mut l, GlyphId::Sun, cx - 13.0, y + 9.0, 26.0, [W, W]);
+                pips(&mut l, cx, y + 40.0, 4, st.bright);
+            }
+            Tile::Speed => {
+                glyph(&mut l, GlyphId::Speed, cx - 12.0, y + 10.0, 24.0, [W, W]);
+                pips(&mut l, cx, y + 40.0, 3, st.speed);
+            }
+            Tile::Hub => {
+                let n = if st.link == Link::NoWifi { 0 } else { st.bars };
+                bars(&mut l, cx - 14.0, y + 13.0, 28.0, n);
+                if st.link != Link::Hub {
+                    cross_badge(&mut l, cx + 11.0, y + 38.0, TILE);
+                }
+            }
+        }
+    }
+    let (name, state, lit) = line(c.tile(), st);
+    text(&mut l, m, &name, 30.0, 178.0, 17.0, 600, W, false);
+    if lit {
+        text(&mut l, m, &state, 210.0, 179.0, 15.0, 700, W, true);
+    } else {
+        text(&mut l, m, &state, 210.0, 180.0, 14.0, 600, DIM, true);
+    }
+    l
+}
+
+/// The battery's detail: the byline, the percent at 72, "Back".
+pub fn battery_page(st: &Status, m: &dyn Measure) -> DisplayList {
+    let mut l = DisplayList::default();
+    begin(&mut l);
+    let y0 = 62.0;
+    battery(&mut l, 30.0, y0 - 1.0, 22.0, st, K);
+    text(&mut l, m, "Battery", 58.0, y0, 15.0, 600, W, false);
+    if st.charging {
+        text(&mut l, m, "charging", 210.0, y0 + 1.0, 14.0, 600, DIM, true);
+    }
+    let p = st
+        .percent
+        .map_or_else(|| String::from("–"), |p| format!("{p}"));
+    let w = text(&mut l, m, &p, 28.0, y0 + 22.0, 72.0, 700, W, false);
+    text(
+        &mut l,
+        m,
+        "%",
+        28.0 + w + 2.0,
+        y0 + 50.0,
+        36.0,
+        700,
+        W,
+        false,
+    );
+    back(&mut l, m, 30.0, y0 + 112.0);
+    l
+}
+
+/// "This shrimp": the OS, its rows (Hub, Wi-Fi, Key, version), "Back".
+pub fn shrimp_page(st: &Status, m: &dyn Measure) -> DisplayList {
+    let mut l = DisplayList::default();
+    begin(&mut l);
+    let y0 = 34.0;
+    glyph(&mut l, GlyphId::Shrimp, 30.0, y0, 20.0, [W, W]);
+    glyph(&mut l, GlyphId::ShrimpEyeOpen, 30.0, y0, 20.0, [K, K]);
+    text(
+        &mut l,
+        m,
+        "This shrimp",
+        56.0,
+        y0 + 1.0,
+        15.0,
+        600,
+        W,
+        false,
+    );
+    text(&mut l, m, "ShrimpOS", 28.0, y0 + 24.0, 44.0, 700, W, false);
+    let hub = match &st.link {
+        Link::Hub => "connected".into(),
+        Link::NoWifi | Link::Looking => String::from("not reachable"),
+        Link::NotPaired => "not paired".into(),
+        Link::Refused(why) => why.clone(),
+    };
+    let wifi = match (&st.link, st.bars) {
+        (Link::NoWifi, _) => "none",
+        (_, 4) => "very good",
+        (_, 3) => "good",
+        (_, 2) => "fair",
+        _ => "weak",
+    };
+    let mut rows: Vec<(&str, String)> = alloc::vec![("Hub", hub), ("Wi-Fi", wifi.into())];
+    rows.push(("Key", st.key.clone()));
+    rows.push(("Version", st.version.clone()));
+    let mut y = y0 + 80.0;
+    for (k, v) in &rows {
+        text(&mut l, m, k, 30.0, y, 15.0, 500, DIM, false);
+        text(&mut l, m, v, 210.0, y, 15.0, 600, W, true);
+        y += 19.0;
+    }
+    if st.link == Link::NotPaired {
+        text(
+            &mut l,
+            m,
+            "Compare on the hub",
+            30.0,
+            y,
+            15.0,
+            500,
+            DIM,
+            false,
+        );
+        y += 19.0;
+    }
+    back(&mut l, m, 30.0, y + 6.0);
+    l
+}
+
+/// "Keep holding to power off": the power icon, two lines at 28, the bar, "Let go to stay on".
+pub fn keep_holding(p: f32, m: &dyn Measure) -> DisplayList {
+    let mut l = DisplayList::default();
+    begin(&mut l);
+    let y0 = 38.0;
+    glyph(&mut l, GlyphId::Power, 26.0, y0, 52.0, [W, W]);
+    text(
+        &mut l,
+        m,
+        "Keep holding",
+        28.0,
+        y0 + 60.0,
+        28.0,
+        700,
+        W,
+        false,
+    );
+    text(
+        &mut l,
+        m,
+        "to power off",
+        28.0,
+        y0 + 90.0,
+        28.0,
+        700,
+        W,
+        false,
+    );
+    let by = y0 + 132.0;
+    fill(&mut l, 30.0, by, 180.0, 8.0, 4.0, TILE);
+    let w = (180.0 * p.clamp(0.0, 1.0)).max(8.0);
+    fill(&mut l, 30.0, by, w, 8.0, 4.0, W);
+    text(
+        &mut l,
+        m,
+        "Let go to stay on",
+        30.0,
+        by + 16.0,
+        15.0,
+        500,
+        DIM,
+        false,
+    );
+    l
+}
+
+/// "Off": the sleeping shrimp, "Off", "Hold middle to turn on".
+pub fn off(m: &dyn Measure) -> DisplayList {
+    let mut l = DisplayList::default();
+    begin(&mut l);
+    let y0 = 46.0;
+    glyph(&mut l, GlyphId::Shrimp, 26.0, y0, 84.0, [W, W]);
+    glyph(&mut l, GlyphId::ShrimpEyeAsleep, 26.0, y0, 84.0, [K, K]);
+    text(&mut l, m, "Off", 28.0, y0 + 88.0, 44.0, 700, W, false);
+    text(
+        &mut l,
+        m,
+        "Hold middle to turn on",
+        30.0,
+        y0 + 144.0,
+        15.0,
+        500,
+        DIM,
+        false,
+    );
+    l
+}
+
+/// A control-centre page as a display list (the confirm is a widget: the firmware composes it
+/// like the hub's). `peek`: the frame of a widget's peek over the bottom edge, and the widget.
+pub fn compose(
+    c: &Control,
+    st: &Status,
+    peek: Option<(&Frame, &Widget)>,
+    now: Ms,
+    m: &dyn Measure,
+    cache: &mut LayoutCache,
+) -> DisplayList {
+    let mut l = match c.page {
+        Page::Battery => battery_page(st, m),
+        Page::Shrimp => shrimp_page(st, m),
+        _ => tiles(c, st, m),
+    };
+    if let Some((f, w)) = peek {
+        for p in &f.panes {
+            if open_pane(&mut l, p) {
+                rest_content(&mut l, p, w, None, now, m, cache);
+                l.cmds.push(Cmd::Unclip);
+            }
+        }
+    }
+    l.cmds.push(Cmd::Unclip);
+    l
+}
+
+/// The closing [`Cmd::Unclip`] of the screen for the full screens of the hold.
+pub fn finish(mut l: DisplayList) -> DisplayList {
+    l.cmds.push(Cmd::Unclip);
+    l
+}
+
+// ---------------------------------------------------------------------------------------------
+// The hold mark and the option fill (drawn over whatever shows)
+
+/// The hold mark under a held button: a black disc of 30, 2 from the top edge, with a ring of
+/// 3 that closes (`p`, 0…1; grey track, warm white) round a 14-unit glyph: the app for the
+/// middle button, the check for left and right. Pushed after the composed frame.
+pub fn push_mark(l: &mut DisplayList, b: Button, p: f32) {
+    let closed = reopen(l);
+    let cx = BUTTON_X[match b {
+        Button::Top => 0,
+        Button::Middle => 1,
+        Button::Bottom => 2,
+    }];
+    let cy = 17.0;
+    fill(l, cx - 15.0, cy - 15.0, 30.0, 30.0, 15.0, K);
+    stroke(l, cx - 13.5, cy - 13.5, 27.0, 27.0, 13.5, 3.0, QUIET);
+    arc(l, cx, cy, 12.0, 3.0, p, W);
+    let (g, s) = if b == Button::Middle {
+        (GlyphId::HoldApp, 14.0)
+    } else {
+        (GlyphId::MarkCheck, 14.0)
+    };
+    glyph(l, g, cx - s / 2.0, cy - s / 2.0, s, [W, W]);
+    if closed {
+        l.cmds.push(Cmd::Unclip);
+    }
+}
+
+/// Takes off the screen's closing [`Cmd::Unclip`] (true if there was one), so what follows
+/// stays inside the screen's rounded corners.
+fn reopen(l: &mut DisplayList) -> bool {
+    if matches!(l.cmds.last(), Some(Cmd::Unclip)) {
+        l.cmds.pop();
+        true
+    } else {
+        false
+    }
+}
+
+/// A ring's part from 12 o'clock clockwise (`p` of a turn), with round ends.
+pub fn arc(l: &mut DisplayList, cx: f32, cy: f32, r: f32, w: f32, p: f32, c: Color) {
+    if p <= 0.0 {
+        return;
+    }
+    if p >= 1.0 {
+        stroke(
+            l,
+            cx - r - w / 2.0,
+            cy - r - w / 2.0,
+            2.0 * r + w,
+            2.0 * r + w,
+            r + w / 2.0,
+            w,
+            c,
+        );
+        return;
+    }
+    let (s, co) = turn_sin_cos(p);
+    let (ex, ey) = (s * r, -co * r);
+    let fx = |v: f32| to_fx(v, SCALE);
+    l.cmds.push(Cmd::Arc {
+        cx: fx(cx),
+        cy: fx(cy),
+        r: fx(r),
+        width: fx(w),
+        end: pseudo_angle(fx(ex), fx(ey)),
+        color: c,
+        alpha: 255,
+    });
+    fill(l, cx - w / 2.0, cy - r - w / 2.0, w, w, w / 2.0, c);
+    fill(l, cx + ex - w / 2.0, cy + ey - w / 2.0, w, w, w / 2.0, c);
+}
+
+/// While left or right is held on an ask: the option the hold picks (`option`) becomes an
+/// outline and fills in the text colour from the held button's side (`p`, 0…1), its label
+/// inverting where the fill has passed; the other option takes the dimmed colour of the
+/// answered state. Pushed after the composed frame.
+#[allow(clippy::too_many_arguments)]
+pub fn push_option_fill(
+    l: &mut DisplayList,
+    frame: &Frame,
+    w: &Widget,
+    element: u8,
+    option: u8,
+    p: f32,
+    now: Ms,
+    m: &dyn Measure,
+    cache: &mut LayoutCache,
+) {
+    let Some(pane) = frame.panes.iter().find(|q| q.widget == w.id) else {
+        return;
+    };
+    let size = pane.layout_size();
+    let dx = pane.rect.x + (pane.rect.w - size.w) / 2.0;
+    let dy = pane.rect.y + (pane.rect.h - size.h) / 2.0;
+    let lay = pane_layout(cache, pane, w, None, now, m);
+    let colors = pane.surface.colors();
+    let (bg, fg, dim) = (
+        colors.get(ColorRole::Background),
+        colors.get(ColorRole::Text),
+        colors.get(ColorRole::Dim),
+    );
+    let find = |part: Part| {
+        lay.draws
+            .iter()
+            .find(|k| k.key == Key { element, part })
+            .map(|k| &k.draw)
+    };
+    let fx = |v: f32| to_fx(v, SCALE);
+    let closed = reopen(l);
+    // The screen's and the pane's clips, so nothing spills past the pane's corners.
+    l.cmds.push(Cmd::Clip {
+        rect: PxRect::from_units(pane.rect.x, pane.rect.y, pane.rect.w, pane.rect.h),
+        radii: [0; 4],
+    });
+    for i in 0..2u8 {
+        let (
+            Some(Draw::Rect {
+                x, y, w: bw, h, r, ..
+            }),
+            Some(Draw::Text(t)),
+        ) = (find(Part::Button(i)), find(Part::ButtonText(i)))
+        else {
+            continue;
+        };
+        let (bx, by) = (x + dx, y + dy);
+        let held = i == option;
+        let border = crate::tokens::metrics::CHOICE.border;
+        fill(l, bx, by, *bw, *h, *r, bg);
+        stroke(l, bx, by, *bw, *h, *r, border, if held { fg } else { dim });
+        l.push_text(t, t.x + dx, t.y + dy, 1.0, if held { fg } else { dim }, 255);
+        if held && p > 0.0 {
+            let fw = bw * p.clamp(0.0, 1.0);
+            let fx0 = if option == 0 { bx } else { bx + bw - fw };
+            l.cmds.push(Cmd::Clip {
+                rect: PxRect::from_units(bx, by, *bw, *h),
+                radii: [fx(*r); 4],
+            });
+            l.cmds.push(Cmd::Clip {
+                rect: PxRect::from_units(fx0, by, fw, *h),
+                radii: [0; 4],
+            });
+            fill(l, bx, by, *bw, *h, *r, fg);
+            l.push_text(t, t.x + dx, t.y + dy, 1.0, bg, 255);
+            l.cmds.push(Cmd::Unclip);
+            l.cmds.push(Cmd::Unclip);
+        }
+    }
+    l.cmds.push(Cmd::Unclip);
+    if closed {
+        l.cmds.push(Cmd::Unclip);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::font::FontMeasure;
+
+    fn st() -> Status {
+        Status {
+            percent: Some(83),
+            charging: false,
+            bright: 3,
+            speed: 2,
+            link: Link::Hub,
+            bars: 3,
+            key: "21fe-31df-a154".into(),
+            version: "0.1.0".into(),
+        }
+    }
+
+    #[test]
+    fn the_ring_moves_round_the_ends_and_opens_on_sleep() {
+        let mut c = Control::default();
+        c.open(0);
+        assert_eq!(c.tile(), Tile::Sleep);
+        c.press(Button::Top, 1, &st());
+        assert_eq!(c.tile(), Tile::Power);
+        c.press(Button::Bottom, 2, &st());
+        c.press(Button::Bottom, 3, &st());
+        assert_eq!(c.tile(), Tile::Battery);
+        c.ring = 5;
+        c.close();
+        c.open(10);
+        assert_eq!(c.tile(), Tile::Sleep);
+    }
+
+    #[test]
+    fn tiles_act() {
+        let s = st();
+        let mut c = Control::default();
+        c.open(0);
+        assert_eq!(c.press(Button::Middle, 1, &s), Effect::Sleep);
+        assert!(!c.open);
+        c.open(0);
+        c.ring = 1;
+        assert_eq!(c.press(Button::Middle, 1, &s), Effect::None);
+        assert_eq!(c.page, Page::Battery);
+        // Left and right do nothing on a detail; middle goes back.
+        c.press(Button::Bottom, 2, &s);
+        assert_eq!((c.page, c.ring), (Page::Battery, 1));
+        c.press(Button::Middle, 3, &s);
+        assert_eq!(c.page, Page::Tiles);
+        c.ring = 2;
+        assert_eq!(c.press(Button::Middle, 4, &s), Effect::Bright(4));
+        let s4 = Status {
+            bright: 4,
+            ..s.clone()
+        };
+        assert_eq!(c.press(Button::Middle, 5, &s4), Effect::Bright(1));
+        c.ring = 3;
+        assert_eq!(c.press(Button::Middle, 6, &s), Effect::Speed(3));
+        let s3 = Status {
+            speed: 3,
+            ..s.clone()
+        };
+        assert_eq!(c.press(Button::Middle, 7, &s3), Effect::Speed(1));
+        c.ring = 4;
+        c.press(Button::Middle, 8, &s);
+        assert_eq!(c.page, Page::Shrimp);
+        c.press(Button::Middle, 9, &s);
+        c.ring = 5;
+        c.press(Button::Middle, 10, &s);
+        assert_eq!(c.page, Page::Confirm);
+        // A short middle cancels; a hold answers.
+        c.press(Button::Middle, 11, &s);
+        assert_eq!(c.page, Page::Tiles);
+        c.press(Button::Middle, 12, &s);
+        assert_eq!(c.answer(0, 13), Effect::None);
+        assert_eq!((c.page, c.open), (Page::Tiles, true));
+        c.press(Button::Middle, 14, &s);
+        assert_eq!(c.answer(1, 15), Effect::PowerOff);
+        assert!(!c.open);
+    }
+
+    #[test]
+    fn it_closes_after_20_s_without_a_press() {
+        let mut c = Control::default();
+        c.open(1000);
+        assert!(!c.expired(20_999));
+        c.press(Button::Bottom, 15_000, &st());
+        assert!(!c.expired(34_999));
+        assert!(c.expired(35_000));
+    }
+
+    #[test]
+    fn steps_map_onto_the_settings() {
+        assert_eq!(bright_step(255), 4);
+        assert_eq!(bright_step(48), 1);
+        assert_eq!(bright_step(191), 3);
+        assert_eq!(speed_step(2.0), 2);
+        assert_eq!(speed_step(4.0), 3);
+        assert_eq!(speed_step(0.5), 1);
+    }
+
+    #[test]
+    fn lines_say_how_it_stands() {
+        let mut s = st();
+        assert_eq!(line(Tile::Battery, &s).1, "83%");
+        s.charging = true;
+        assert_eq!(line(Tile::Battery, &s).1, "charging");
+        assert_eq!(line(Tile::Bright, &s).1, "75%");
+        assert_eq!(line(Tile::Speed, &s).1, "Normal");
+        s.link = Link::NotPaired;
+        assert_eq!(line(Tile::Hub, &s).0, "Not paired");
+        assert_eq!(line(Tile::Hub, &s).1, "key 21fe");
+        s.link = Link::Looking;
+        assert_eq!(line(Tile::Hub, &s).1, "looking for it");
+    }
+
+    #[test]
+    fn the_screens_compose_and_close_their_clips() {
+        let m = FontMeasure;
+        let mut c = Control::default();
+        c.open(0);
+        let balanced = |l: &DisplayList| {
+            let open = l
+                .cmds
+                .iter()
+                .filter(|c| matches!(c, Cmd::Clip { .. }))
+                .count();
+            let close = l.cmds.iter().filter(|c| matches!(c, Cmd::Unclip)).count();
+            open == close
+        };
+        let mut cache = LayoutCache::default();
+        for page in [Page::Tiles, Page::Battery, Page::Shrimp] {
+            c.page = page;
+            let l = compose(&c, &st(), None, 0, &m, &mut cache);
+            assert!(balanced(&l), "{page:?}");
+        }
+        assert!(balanced(&finish(keep_holding(0.5, &m))));
+        assert!(balanced(&finish(off(&m))));
+        let w = confirm_widget();
+        assert_eq!(w.id, CONFIRM);
+        let f = confirm_frame();
+        let mut l = crate::display::compose(&f, &|id| (id == w.id).then_some(&w), 0, &m);
+        push_option_fill(&mut l, &f, &w, 2, 1, 0.5, 0, &m, &mut cache);
+        push_mark(&mut l, Button::Bottom, 0.5);
+        assert!(balanced(&l));
+    }
+
+    #[test]
+    fn pseudo_angles_grow_clockwise_from_12() {
+        let a = |dx, dy| pseudo_angle(dx, dy);
+        assert_eq!(a(0, -10), 0);
+        assert_eq!(a(10, 0), 1024);
+        assert_eq!(a(0, 10), 2048);
+        assert_eq!(a(-10, 0), 3072);
+        assert!(a(1, -10) < a(10, -10) && a(10, -10) < a(10, -1));
+        assert!(a(-10, -1) < a(-1, -10) + 4096);
+        let (s, c) = turn_sin_cos(0.25);
+        assert!((s - 1.0).abs() < 0.01 && c.abs() < 0.01);
+        let (s, c) = turn_sin_cos(0.5);
+        assert!(s.abs() < 0.01 && (c + 1.0).abs() < 0.01);
+    }
+}

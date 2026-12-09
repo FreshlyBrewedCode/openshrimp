@@ -309,12 +309,16 @@ function unpark(s: Work) {
  *   first pane and bottom the last; moving past the end closes it again, except in an accordion,
  *   which always has an open pane). In focus, page to the previous / next widget.
  * - middle: focus the open pane (or the most urgent one) full screen; again: back to the stack.
- * - long middle: dismiss a notice ("seen"); never an ask, never a calm or working widget.
+ * - long top (the left button held 0.8 s, #69): dismiss the notice you look at ("seen"); never
+ *   an ask, never a calm or working widget. A long press acts on the widget you look at: the
+ *   peek, the focused widget or the open pane. Long top / bottom on an ask pick its first /
+ *   second option on the device itself, which sends `choose`; long middle belongs to the
+ *   device's OS (its control centre) and is not sent. Short presses always navigate.
  * - any button while a peek rises: middle looks at it (focus), top / bottom settle it.
  */
 function button(s: Work, b: "top" | "middle" | "bottom", press: "short" | "long") {
   if (press === "long") {
-    if (b !== "middle") return;
+    if (b !== "top") return;
     const id = s.peek?.widget ?? focusTarget(s) ?? s.open?.widget;
     const w = find(s, id);
     if (w && w.status === "notice") dismiss(s, w.id);

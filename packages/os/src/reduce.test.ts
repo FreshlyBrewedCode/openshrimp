@@ -510,22 +510,24 @@ describe("buttons (left = top = up, right = bottom = down)", () => {
     expect(os().press("middle").scene.panes).toEqual([]);
   });
 
-  test("long middle dismisses a notice, never an ask or a calm widget", () => {
-    const o = os().add("api", "notice").press("middle", "long");
+  test("long top (the left button held) dismisses a notice, never an ask or a calm widget", () => {
+    const o = os().add("api", "notice").press("top", "long");
     expect(o.scene.panes).toEqual([]);
-    const ask = os().add("docs", "needs-you").press("middle", "long");
+    const ask = os().add("docs", "needs-you").press("top", "long");
     expect(ask.panes).toEqual(["docs:full:orange"]);
-    const calm = os().add("pasta").press("middle", "long");
+    const calm = os().add("pasta").press("top", "long");
     expect(calm.panes).toEqual(["pasta:full:black"]);
-    const acc = many(4).status("w2", "notice").press("top").press("bottom").press("middle", "long");
+    const acc = many(4).status("w2", "notice").press("top").press("bottom").press("top", "long");
     expect(acc.scene.panes.map((p) => p.widget)).toEqual(["w1", "w3", "w4"]);
   });
 
-  test("long top and bottom are not assigned", () => {
-    const o = many(3);
+  test("long middle and long bottom change nothing (the device keeps them)", () => {
+    const o = many(3).status("w2", "notice");
     const before = o.state;
-    o.press("top", "long").press("bottom", "long");
+    o.press("middle", "long").press("bottom", "long");
     expect(o.state).toBe(before);
+    const notice = os().add("api", "notice").press("middle", "long").press("bottom", "long");
+    expect(notice.panes).toEqual(["api:full:white"]);
   });
 
   test("during a peek, middle looks at it and top or bottom settle it", () => {
@@ -538,8 +540,8 @@ describe("buttons (left = top = up, right = bottom = down)", () => {
     expect(settle.panes).toEqual(["pasta:half:black", "docs:half:orange"]);
   });
 
-  test("long middle during a peek dismisses a peeking notice", () => {
-    const o = os().add("pasta").add("api", "notice").press("middle", "long");
+  test("long top during a peek dismisses a peeking notice", () => {
+    const o = os().add("pasta").add("api", "notice").press("top", "long");
     expect(o.panes).toEqual(["pasta:full:black"]);
   });
 });

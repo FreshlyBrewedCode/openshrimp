@@ -12,6 +12,7 @@
 //! | `dim`       | brightness when dimmed, 0…255      | 48      |
 //! | `fade`      | brightness fade, ms (0…2000)       | 300     |
 //! | `morph`     | content in a move: `all` (the lab's morph), `crisp` (no text scales), `off` (snap and cross-fade, as before the morph) | all |
+//! | `poweroff`  | the hold's and the power tile's power-off: `real`, or `dry` (shows "Off", writes nothing) | real |
 //!
 //! Measuring switches (`fps`, `nearest`, `strip`, …) are the firmware's own and are not kept.
 
@@ -71,6 +72,10 @@ pub struct Settings {
     pub ease: Ease,
     pub idle: IdleSettings,
     pub morph: MorphMode,
+    /// The power-off at the end of the middle hold and after the power tile's "Turn off":
+    /// `real` writes the power chip; `dry` runs the whole sequence, shows "Off", logs what it
+    /// would write and returns to the scene (for testing without hands at the board).
+    pub power_off_dry: bool,
 }
 
 impl Default for Settings {
@@ -80,6 +85,7 @@ impl Default for Settings {
             ease: Ease::Token,
             idle: IdleSettings::default(),
             morph: MorphMode::default(),
+            power_off_dry: false,
         }
     }
 }
@@ -145,6 +151,13 @@ impl Settings {
                 self.idle.fade = n.min(2000) as Ms;
             }
             "morph" => self.morph = MorphMode::parse(value).ok_or(bad)?,
+            "poweroff" => {
+                self.power_off_dry = match value {
+                    "dry" => true,
+                    "real" => false,
+                    _ => return Err(bad),
+                }
+            }
             _ => return Err(SetError::UnknownKey),
         }
         Ok(())
@@ -154,7 +167,7 @@ impl Settings {
     pub fn line(&self) -> String {
         let i = &self.idle;
         format!(
-            "speed={} ease={} dim_after={} off_after={} bright={} dim={} fade={} morph={}",
+            "speed={} ease={} dim_after={} off_after={} bright={} dim={} fade={} morph={} poweroff={}",
             self.speed,
             self.ease.name(),
             duration_text(i.dim_after),
@@ -162,7 +175,8 @@ impl Settings {
             i.bright,
             i.dim,
             i.fade,
-            self.morph.name()
+            self.morph.name(),
+            if self.power_off_dry { "dry" } else { "real" }
         )
     }
 
@@ -188,7 +202,7 @@ mod tests {
         let s = Settings::default();
         assert_eq!(
             s.line(),
-            "speed=2 ease=token dim_after=2m off_after=3m bright=255 dim=48 fade=300 morph=all"
+            "speed=2 ease=token dim_after=2m off_after=3m bright=255 dim=48 fade=300 morph=all poweroff=real"
         );
         assert_eq!(s.idle.dim_after, 120_000);
         assert_eq!(s.idle.off_after, 180_000);
@@ -205,10 +219,11 @@ mod tests {
         s.set("dim", "20").unwrap();
         s.set("fade", "500").unwrap();
         s.set("morph", "crisp").unwrap();
+        s.set("poweroff", "dry").unwrap();
         let line = s.line();
         assert_eq!(
             line,
-            "speed=2.5 ease=out dim_after=90 off_after=15m bright=200 dim=20 fade=500 morph=crisp"
+            "speed=2.5 ease=out dim_after=90 off_after=15m bright=200 dim=20 fade=500 morph=crisp poweroff=dry"
         );
         assert_eq!(Settings::from_line(&line), s);
     }

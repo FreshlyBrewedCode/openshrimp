@@ -167,7 +167,7 @@ animates by matching panes by widget id. No panes is the empty screen.
   stays until then (`ANSWERED_MS`), so the device can show the choice confirmed before it goes.
 - **Dismissing gives the screen back:** the focus a peek interrupted returns once nothing on
   screen wants attention; the last widget left is full screen.
-- **Buttons:** left / middle / right on the top edge; left (`top`) is always up, right (`bottom`) always down, in navigation and in answering. The table is in [design/README.md](design/README.md#buttons).
+- **Buttons:** left / middle / right on the top edge; left (`top`) is always up, right (`bottom`) always down, in navigation and in answering. Short presses navigate; a long left / right (0.8 s) acts on the widget you look at (an ask's first / second option, "seen" on a notice); the long middle belongs to the device (its control centre, power off) and never reaches the hub (#69). The table is in [design/README.md](design/README.md#buttons).
 
 ## Rendering
 
@@ -331,8 +331,11 @@ once per batch and when a time value ticks, and between two scenes it draws the 
 `interpolate` on an absolute frame schedule (30 fps, 20 once frames stop fitting). Time values
 count on the device clock (SNTP, the hub's clock until SNTP answers) and keep ticking while the
 link is down; the last scene then stays, with a "No hub" strip. The three buttons go to the hub
-as numbered `button` events (re-sent after a reconnect until `ack`ed); while one unanswered
-Choice shows its buttons, top and bottom (left and right) answer it on the device. Moves run
+as numbered `button` events (re-sent after a reconnect until `ack`ed); one clock runs every
+press (`shrimp_core::press`): left or right held 0.8 s on the ask you look at answers it on the
+device, the middle hold opens the device's own control centre (tiles for sleep, battery,
+brightness, speed, the hub link and power off: `shrimp_core::control`, no hub needed) and,
+held on, powers the board off through its power chip (#69). Moves run
 at a device speed factor (2× the tokens by default); after a while without a press or news the
 screen dims, then turns off, and a press or a widget that wants attention wakes it (settings
 kept in NVS). It signs in with its own Ed25519 key (drawn at first boot, kept in NVS, paired by

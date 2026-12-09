@@ -180,12 +180,12 @@ describe("the simulator's device client against a real hub", () => {
     expect(onScreen).toContain("agent-b");
   });
 
-  test("a button press reaches the OS: a long middle press dismisses a notice", async () => {
+  test("a button press reaches the OS: a long top press dismisses a notice", async () => {
     const { client, until, rpc } = start();
     await until("welcome", (x) => x.link === "connected");
     await rpc("show", { widget: noticeSpec });
     await until("the notice", (x) => x.scene.panes.length === 1);
-    client.press("middle", "long");
+    client.press("top", "long");
     await until(
       "the notice gone and the press acknowledged",
       (x) => x.scene.panes.length === 0 && x.pending.length === 0,

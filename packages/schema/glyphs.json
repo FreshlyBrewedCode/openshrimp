@@ -97,6 +97,70 @@
         { "rect": [6, 2, 12, 20, 3], "stroke": "phone", "width": 2.6 },
         { "path": "M11 18h2", "stroke": "phone", "width": 2.6, "cap": "round" }
       ]
+    },
+    "moon": {
+      "viewBox": [0, 0, 24, 24],
+      "parts": [
+        { "circle": [12, 12, 9.8], "fill": "moon" },
+        { "circle": [16.84, 7.16, 6.2], "fill": "cut" }
+      ]
+    },
+    "sun": {
+      "viewBox": [0, 0, 24, 24],
+      "parts": [
+        { "circle": [12, 12, 4.9], "fill": "sun" },
+        {
+          "path": "M12 1.9v2.5M12 19.6v2.5M1.9 12h2.5M19.6 12h2.5M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M4.9 19.1l1.7-1.7M17.4 6.6l1.7-1.7",
+          "stroke": "sun",
+          "width": 2.6,
+          "cap": "round"
+        }
+      ]
+    },
+    "speed": {
+      "viewBox": [0, 0, 24, 24],
+      "parts": [
+        {
+          "path": "M4.4 6.4l6.6 5.6-6.6 5.6M13 6.4l6.6 5.6-6.6 5.6",
+          "stroke": "speed",
+          "width": 3.2,
+          "cap": "round",
+          "join": "round"
+        }
+      ]
+    },
+    "power": {
+      "viewBox": [0, 0, 24, 24],
+      "parts": [
+        { "arc": [12, 13.27, 8.3, 305.3, 289.4], "stroke": "power", "width": 3 },
+        { "circle": [7.2, 6.5, 1.5], "fill": "power" },
+        { "circle": [16.8, 6.5, 1.5], "fill": "power" },
+        { "path": "M12 2.4v8.8", "stroke": "power", "width": 3, "cap": "round" }
+      ]
+    },
+    "battery": {
+      "viewBox": [0, 0, 24, 24],
+      "parts": [
+        { "rect": [2.5, 6.7, 16.4, 10.6, 2.85], "stroke": "battery", "width": 2.2 },
+        { "rect": [20.8, 9.6, 2.2, 4.8, 1.1], "fill": "battery" }
+      ]
+    },
+    "batteryCharging": {
+      "viewBox": [0, 0, 24, 24],
+      "parts": [
+        { "rect": [1.4, 5.6, 18.6, 12.8, 3.8], "fill": "battery" },
+        { "rect": [20.8, 9.6, 2.2, 4.8, 1.1], "fill": "battery" },
+        { "path": "M12.2 7.2L7.2 12.7h3.1l-1 4.1 5.1-5.5h-3.1z", "fill": "bolt" }
+      ]
+    },
+    "holdApp": {
+      "viewBox": [0, 0, 24, 24],
+      "parts": [
+        { "rect": [2.6, 2.6, 8.2, 8.2, 2.6], "fill": "app" },
+        { "rect": [13.2, 2.6, 8.2, 8.2, 2.6], "fill": "app" },
+        { "rect": [2.6, 13.2, 8.2, 8.2, 2.6], "fill": "app" },
+        { "circle": [17.3, 17.3, 4.1], "fill": "app" }
+      ]
     }
   },
   "shrimpStates": {

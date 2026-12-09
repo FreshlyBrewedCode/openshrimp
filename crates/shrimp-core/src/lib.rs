@@ -11,6 +11,9 @@
 //!   ([`display::compose`]).
 //! - [`input`] says which Choice a device's buttons answer and keeps the numbered events
 //!   until the hub acknowledges them.
+//! - [`press`] is one clock for every press: short, the hold mark, long left / right, the
+//!   middle hold (the tiles, then power off); [`control`] is the control centre the device
+//!   draws itself (the tiles, their details, the hold's screens, the hold mark).
 //! - [`buttons`] is the one table from a physical button to what it does; [`idle`] dims the
 //!   screen and turns it off; [`pace`] times a device's moves (speed, easing, the frame
 //!   schedule); [`settings`] are what a person tunes on the device and it keeps.
@@ -27,6 +30,7 @@
 extern crate alloc;
 
 pub mod buttons;
+pub mod control;
 pub mod display;
 pub mod font;
 pub mod frame;
@@ -36,6 +40,7 @@ pub mod layout;
 pub mod morph;
 pub mod num;
 pub mod pace;
+pub mod press;
 pub mod preview;
 pub mod protocol;
 #[cfg(feature = "raster")]

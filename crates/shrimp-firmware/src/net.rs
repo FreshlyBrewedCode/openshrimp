@@ -125,6 +125,16 @@ impl Net {
         self.wifi_up
     }
 
+    /// The signal of the access point we are on (dBm), if joined.
+    pub fn rssi(&self) -> Option<i8> {
+        if !self.wifi_up {
+            return None;
+        }
+        let mut info = sys::wifi_ap_record_t::default();
+        let ok = unsafe { sys::esp_wifi_sta_get_ap_info(&mut info) } == sys::ESP_OK;
+        ok.then_some(info.rssi)
+    }
+
     /// Disconnects the station and keeps it off for `secs`, then lets it rejoin (the serial
     /// command `wifi-drop`: link loss without touching the network).
     pub fn drop_wifi(&mut self, secs: u32) {

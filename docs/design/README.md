@@ -442,6 +442,11 @@ Widths are the 180 units between the paddings; "usable" is the height between th
   shows its next row where a headline would be, a toggle its words where a value would be.
 - **Narrow panes** (columns of a horizontal stack, ≤ 100 wide): the hero over the name, centred
   (`profiles.square-240.narrow`).
+- **Away from a rounded edge:** the first or last pane (rounded on one side only) moves its
+  content 6 away from the rounded edge (`metrics.Pane.cornerShift` / 2). A strip moves it only
+  1.5 (`stripCornerShift` / 2, #94: "it looks like the icon is almost bleeding into the segment
+  above"): centred between its divider and the corner's safe line, which the 46 corner draws
+  2.9 inside the edge where the content starts (30 in).
 
 ## Asks: the buttons never drop
 

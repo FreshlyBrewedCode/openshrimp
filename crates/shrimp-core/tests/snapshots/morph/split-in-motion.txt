@@ -12,10 +12,10 @@ clip 0,0 480x480 r92
   unclip
   clip 0,434+1/16 480x68 r0/0/92/92
     fill 0,434+1/16 480x68 r0/0/92/92 #FF6A3D
-    glyph kindAgent 60,434+1/16 44x44 #000000/#FF6A3D
-    glyph badgeQuestion 85,451+1/16 30x30 #FF6A3D/#000000/#FF6A3D
-    text 122,437+1/16 lh38 w117+7/16 30@600 #000000 "fix-auth"
-    text 387+4/16,438+1/16 lh36 w32+12/16 28@500 #000000 "0s"
+    glyph kindAgent 60,443+1/16 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,460+1/16 30x30 #FF6A3D/#000000/#FF6A3D
+    text 122,446+1/16 lh38 w117+7/16 30@600 #000000 "fix-auth"
+    text 387+4/16,447+1/16 lh36 w32+12/16 28@500 #000000 "0s"
   unclip
 unclip
 == 1 → 2 half-way (960 ms)
@@ -31,8 +31,8 @@ clip 0,0 480x480 r92
   unclip
   clip 0,297+4/16 480x182+12/16 r0/0/92/92
     fill 0,297+4/16 480x182+12/16 r0/0/92/92 #FF6A3D
-    glyph kindAgent 60,322+14/16 44x44 #000000/#FF6A3D
-    glyph badgeQuestion 85,343+15/16 30x30 #FF6A3D/#000000/#FF6A3D
+    glyph kindAgent 60,325+13/16 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,346+14/16 30x30 #FF6A3D/#000000/#FF6A3D
     text 128,293+10/16 lh36 w125+11/16 34@700 #000000 a104 "Run the"
     text 128,329+10/16 lh36 w173+13/16 34@700 #000000 a104 "migration?"
     stroke 60,379+10/16 170x80 r40 w4 #000000 a104

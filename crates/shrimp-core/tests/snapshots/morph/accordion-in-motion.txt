@@ -147,9 +147,9 @@ clip 0,0 480x480 r92
   unclip
   clip 0,396+7/16 480x83+9/16 r0/0/92/92
     fill 0,396+7/16 480x83+9/16 r0/0/92/92 #2A2826
-    glyph kindAgent 60,398+1/16 44x44 #F4EFE8/#2A2826
-    text 122,401+1/16 lh38 w71 30@600 #F4EFE8 "docs"
-    text 184+5/16,417 lh33+6/16 w215+3/16 31+5/16@700 #F4EFE8 "Writing the s…"
+    glyph kindAgent 60,404+2/16 44x44 #F4EFE8/#2A2826
+    text 122,407+2/16 lh38 w71 30@600 #F4EFE8 "docs"
+    text 184+5/16,423+1/16 lh33+6/16 w215+3/16 31+5/16@700 #F4EFE8 "Writing the s…"
   unclip
 unclip
 == 5 → 6 half-way (1080 ms)
@@ -160,9 +160,9 @@ clip 0,0 480x480 r92
   fill 0,408 480x4 #000000
   clip 0,0 480x131+11/16 r92/92/0/0
     fill 0,0 480x131+11/16 r92/92/0/0 #000000
-    glyph kindTimer 60,34+12/16 44x44 #F4EFE8/#000000
-    text 122,37+12/16 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
-    text 254+7/16,54+10/16 lh54+14/16 w123+9/16 51+7/16@700 #F4EFE8 "12:35"
+    glyph kindTimer 60,28+10/16 44x44 #F4EFE8/#000000
+    text 122,31+10/16 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 254+7/16,48+9/16 lh54+14/16 w123+9/16 51+7/16@700 #F4EFE8 "12:35"
     fill 0,95+13/16 301+13/16x4 #F4EFE8 a104
   unclip
   clip 0,135+11/16 480x200+5/16
@@ -181,9 +181,9 @@ clip 0,0 480x480 r92
   unclip
   clip 0,412 480x68 r0/0/92/92
     fill 0,412 480x68 r0/0/92/92 #2A2826
-    glyph kindAgent 60,412 44x44 #F4EFE8/#2A2826
-    text 122,415 lh38 w71 30@600 #F4EFE8 "docs"
-    text 213+12/16,418 lh32 w206+4/16 30@700 #F4EFE8 "Writing the s…"
+    glyph kindAgent 60,421 44x44 #F4EFE8/#2A2826
+    text 122,424 lh38 w71 30@600 #F4EFE8 "docs"
+    text 213+12/16,427 lh32 w206+4/16 30@700 #F4EFE8 "Writing the s…"
   unclip
 unclip
 == 6 → 7 half-way (1080 ms)
@@ -194,9 +194,9 @@ clip 0,0 480x480 r92
   fill 0,456+10/16 480x1+5/16 #000000
   clip 0,0 480x22+1/16 r92/92/0/0
     fill 0,0 480x22+1/16 r92/92/0/0 #000000
-    glyph kindTimer 60,1+1/16 44x44 #F4EFE8/#000000 a83
-    text 122,4+1/16 lh38 w81+7/16 30@600 #F4EFE8 a83 "Pasta"
-    text 348+2/16,7+1/16 lh32 w71+14/16 30@700 #F4EFE8 a83 "12:32"
+    glyph kindTimer 60,-7+15/16 44x44 #F4EFE8/#000000 a83
+    text 122,-4+15/16 lh38 w81+7/16 30@600 #F4EFE8 a83 "Pasta"
+    text 348+2/16,-1+15/16 lh32 w71+14/16 30@700 #F4EFE8 a83 "12:32"
     fill 0,41+1/16 300+13/16x4 #F4EFE8 a83
   unclip
   clip 0,23+6/16 480x409+14/16
@@ -216,9 +216,9 @@ clip 0,0 480x480 r92
   unclip
   clip 0,457+15/16 480x22+1/16 r0/0/92/92
     fill 0,457+15/16 480x22+1/16 r0/0/92/92 #2A2826
-    glyph kindAgent 60,434+15/16 44x44 #F4EFE8/#2A2826 a83
-    text 122,437+15/16 lh38 w71 30@600 #F4EFE8 a83 "docs"
-    text 213+12/16,440+15/16 lh32 w206+4/16 30@700 #F4EFE8 a83 "Writing the s…"
+    glyph kindAgent 60,443+15/16 44x44 #F4EFE8/#2A2826 a83
+    text 122,446+15/16 lh38 w71 30@600 #F4EFE8 a83 "docs"
+    text 213+12/16,449+15/16 lh32 w206+4/16 30@700 #F4EFE8 a83 "Writing the s…"
   unclip
 unclip
 == 7 → 8 half-way (1080 ms)
@@ -229,9 +229,9 @@ clip 0,0 480x480 r92
   fill 0,431+6/16 480x2+11/16 #000000
   clip 0,0 480x45+15/16 r92/92/0/0
     fill 0,0 480x45+15/16 r92/92/0/0 #000000
-    glyph kindTimer 60,12+15/16 44x44 #F4EFE8/#000000 a172
-    text 122,15+15/16 lh38 w81+7/16 30@600 #F4EFE8 a172 "Pasta"
-    text 346+8/16,18+15/16 lh32 w73+8/16 30@700 #F4EFE8 a172 "12:30"
+    glyph kindTimer 60,3+15/16 44x44 #F4EFE8/#000000 a172
+    text 122,6+15/16 lh38 w81+7/16 30@600 #F4EFE8 a172 "Pasta"
+    text 346+8/16,9+15/16 lh32 w73+8/16 30@700 #F4EFE8 a172 "12:30"
     fill 0,52+15/16 299+13/16x4 #F4EFE8 a172
   unclip
   clip 0,48+10/16 480x334+2/16
@@ -250,9 +250,9 @@ clip 0,0 480x480 r92
   unclip
   clip 0,434+1/16 480x45+15/16 r0/0/92/92
     fill 0,434+1/16 480x45+15/16 r0/0/92/92 #2A2826
-    glyph kindAgent 60,423+1/16 44x44 #F4EFE8/#2A2826 a172
-    text 122,426+1/16 lh38 w71 30@600 #F4EFE8 a172 "docs"
-    text 213+12/16,429+1/16 lh32 w206+4/16 30@700 #F4EFE8 a172 "Writing the s…"
+    glyph kindAgent 60,432+1/16 44x44 #F4EFE8/#2A2826 a172
+    text 122,435+1/16 lh38 w71 30@600 #F4EFE8 a172 "docs"
+    text 213+12/16,438+1/16 lh32 w206+4/16 30@700 #F4EFE8 a172 "Writing the s…"
   unclip
 unclip
 == 8 → 9 half-way (1080 ms)
@@ -263,9 +263,9 @@ clip 0,0 480x480 r92
   fill 0,275+11/16 480x4 #000000
   clip 0,0 480x68 r92/92/0/0
     fill 0,0 480x68 r92/92/0/0 #000000
-    glyph kindTimer 60,24 44x44 #F4EFE8/#000000
-    text 122,27 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
-    text 350+1/16,30 lh32 w69+15/16 30@700 #F4EFE8 "12:27"
+    glyph kindTimer 60,15 44x44 #F4EFE8/#000000
+    text 122,18 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 350+1/16,21 lh32 w69+15/16 30@700 #F4EFE8 "12:27"
     fill 0,64 298+13/16x4 #F4EFE8
   unclip
   clip 0,72 480x131+11/16
@@ -283,9 +283,9 @@ clip 0,0 480x480 r92
   unclip
   clip 0,279+11/16 480x200+5/16 r0/0/92/92
     fill 0,279+11/16 480x200+5/16 r0/0/92/92 #ED643B
-    glyph kindAgent 60,314+2/16 44x44 #151514/#ED643B
-    text 148,306+10/16 lh34+10/16 w277+7/16 32+11/16@700 #000000 a104 "Run the migration"
-    text 148,341+4/16 lh34+10/16 w184+10/16 32+11/16@700 #000000 a104 "on staging?"
+    glyph kindAgent 60,317 44x44 #151514/#ED643B
+    text 148,309+9/16 lh34+10/16 w277+7/16 32+11/16@700 #000000 a104 "Run the migration"
+    text 148,344+3/16 lh34+10/16 w184+10/16 32+11/16@700 #000000 a104 "on staging?"
     glyph badgeQuestion 85,321+13/16 30x30 #FF6A3D/#000000/#FF6A3D a104
     stroke 60,370+13/16 170x80 r40 w4 #000000 a104
     text 123+4/16,390+13/16 lh40 w43+9/16 34@600 #000000 a104 "No"
@@ -302,10 +302,10 @@ clip 0,0 480x480 r92
   fill 0,311+15/16 480x4 #000000
   clip 0,0 480x101+12/16 r92/92/0/0
     fill 0,0 480x101+12/16 r92/92/0/0 #000000
-    glyph kindTimer 60,40+14/16 44x44 #F4EFE8/#000000
+    glyph kindTimer 60,37+15/16 44x44 #F4EFE8/#000000
     fill 0,96+7/16 297x5+5/16 #F4EFE8
-    text 122,43+14/16 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
-    text 319,40+15/16 lh43+15/16 w101 42+2/16@700 #F4EFE8 "12:23"
+    text 122,40+15/16 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 319,38 lh43+15/16 w101 42+2/16@700 #F4EFE8 "12:23"
   unclip
   clip 0,105+12/16 480x101+12/16
     fill 0,105+12/16 480x101+12/16 #F4EFE8

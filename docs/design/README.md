@@ -642,3 +642,8 @@ Most relevant first: round 5 refined (`R5bSizes`, `R5bLen*`, `R5bCompare`, `R5bO
 round 3 (`R3Stack`, `R3Ladder`, `R3Elements`, `R3Motion-frame1..5`), round 2 (`R2Split`,
 `R2Motion-frame1..5`, `R2Status` (palette A chosen), `R2Shrimp`), round 1 (`Main`,
 `Perimeter`, `Signal`, `Mascot`, `DotMatrix`, `Terminal`, `Instrument`, `Headline`).
+
+**Not part of this language yet:** round 6, the phone app (`R6*`,
+[round-6-mobile.md](rounds/round-6-mobile.md)): four directions for the design language on
+mobile. The user picked **A · Ember** on 2026-12-09, with changes; the second pass (`R6r*`)
+draws it refined. It moves into this document once the user has judged the second pass.

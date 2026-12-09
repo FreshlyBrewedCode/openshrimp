@@ -330,8 +330,9 @@ right answered a lone ask._ On the C6 the buttons are, left to right on the top 
 KEY.
 
 **A dimmed or dark screen** (the device dims after a while without a press or news, then turns
-off): the first press only wakes it and does nothing else; a widget that newly wants attention
-wakes it too. The middle button's hold counts on from a dark screen (the control centre at 1 s). _From the C6 firmware (#58, #69)._
+off): the first press only wakes it and does nothing else; a widget that wants more attention
+than before wakes it too: it becomes a notice or starts asking (also a done agent that asks), or
+it asks something new; the same state again does not. The middle button's hold counts on from a dark screen (the control centre at 1 s). _From the C6 firmware (#58, #69)._
 
 **A pane you opened stays yours.** The OS folds back only what it opened itself: a pane opened
 or focused with the buttons stays when the ask that came along is answered or goes, until you

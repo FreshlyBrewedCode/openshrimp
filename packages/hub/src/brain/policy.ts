@@ -15,8 +15,11 @@ import { isAbsolute, relative, resolve } from "node:path";
  * **The harness's own tools** (its names, `WebSearch`; on when `brain.json` says so, ADR 0012).
  * The hub does not second-guess the harness: Claude Code runs in mode `default` and decides
  * itself what it asks for; only what it asks for reaches this table.
- * - `runs`: looking up and reading (web search, fetching a page, reading and searching files).
- * - `inside`: writing files runs inside the brain's own folder, and asks outside it.
+ * - `runs`: looking things up (web search, fetching a page).
+ * - `inside`: reading, searching and writing files run inside the brain's own folder, and ask
+ *   outside it (#115: "reading files in its own folder" runs). Reading the user's files without
+ *   asking, next to a web fetch that runs without asking, would let any page the brain reads
+ *   talk it into sending them out.
  * - everything else asks (a shell command, any tool not in the table).
  *
  * An approval nobody answers is a No (the brain's `APPROVAL_TIMEOUT_MS`).
@@ -46,11 +49,11 @@ export const TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
 export const HARNESS_POLICY: Readonly<Record<string, ToolPolicy | "inside">> = {
   WebSearch: "runs",
   WebFetch: "runs",
-  Read: "runs",
-  Glob: "runs",
-  Grep: "runs",
-  LS: "runs",
-  NotebookRead: "runs",
+  Read: "inside",
+  Glob: "inside",
+  Grep: "inside",
+  LS: "inside",
+  NotebookRead: "inside",
   Write: "inside",
   Edit: "inside",
   MultiEdit: "inside",
@@ -61,6 +64,8 @@ export const HARNESS_POLICY: Readonly<Record<string, ToolPolicy | "inside">> = {
 export const RUNS_WITHOUT_ASKING = Object.entries(TOOL_POLICY)
   .filter(([, p]) => p === "runs")
   .map(([tool]) => tool);
+
+const SEARCHES = new Set(["Glob", "Grep", "LS"]);
 
 /** The harness's tools that always run (Claude Code's allowed tools, when the session has them). */
 export const HARNESS_RUNS = Object.entries(HARNESS_POLICY)
@@ -84,7 +89,8 @@ export function policyFor(tool: string, input: unknown = {}, ctx: PolicyContext 
   if (ctx.isAppAction?.(tool)) return "runs";
   const harness = HARNESS_POLICY[tool];
   if (harness === "inside") {
-    const path = filePath(input);
+    // A search with no path searches the working directory: the brain's folder.
+    const path = filePath(input) ?? (SEARCHES.has(tool) ? ctx.folder : undefined);
     return path && ctx.folder && isInside(path, ctx.folder) ? "runs" : "asks";
   }
   return harness ?? "asks";
@@ -131,6 +137,14 @@ export function approvalQuestion(tool: string, input: unknown): string {
     case "MultiEdit": {
       const path = filePath(a);
       return path ? `May I change ${shortPath(path)}?` : "May I change a file?";
+    }
+    case "Read":
+    case "NotebookRead":
+    case "Glob":
+    case "Grep":
+    case "LS": {
+      const path = filePath(a);
+      return path ? `May I read ${shortPath(path)}?` : "May I read your files?";
     }
     case "WebFetch": {
       const url = str(a.url, 90);

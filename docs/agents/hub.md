@@ -236,6 +236,8 @@ OPENSHRIMP_LAN=192.0.2.10 nix develop -c bun run hub serve
   sign; it goes away with the pairing task (D4, to be filed). Never leave it on.
 - On loopback nothing changes for the simulator: an unsigned `hello` gets in there (it pairs
   with step 2). A device that does sign in on loopback is checked like on the LAN.
+- **Talking to the brain** (a sentence, an approval's Yes) is not open to LAN devices, signed or
+  not, until the link is encrypted: `--remote-talk` opens it ([who may talk](#talking-to-the-brain-the-talk-flow)).
 
 Agents: tests use `lan: { hostname: "127.0.0.1", port: 0 }` (or the CLI's `--lan 127.0.0.1:0`)
 and a temp `--config-dir`; never listen on a real LAN address from a test, never touch the
@@ -282,6 +284,14 @@ hand until the phone app has settings; the hub reads it at start:
   assistant's default), `"none"` (only the hub's tools) or a list of the harness's tool names
   (`["WebSearch", "WebFetch"]`). The cheap role has no tools at all: leave it out or say
   `"none"`.
+- `acp.deny`: the harness's tools the role never gets, whatever `tools` says. Default
+  (`DEFAULT_DENY` in `brain/roles.ts`): the tools that **act through the user's account or
+  outlive the session**, kept out like the account's connectors: `RemoteTrigger` (cloud
+  routines), `PushNotification`, `SendToProject`, `SendToProjectContext`, `Artifact`,
+  `ArtifactComments`, `ArtifactData`, `DesignSync`, `ListAgents` and `SendMessage` (the
+  account's other Claude sessions, the user's own coding sessions among them). Web search and
+  fetch, files, the shell, subagents and Claude Code's own scheduling inside the session
+  (`CronCreate`, `ScheduleWakeup`) are not on it. A list replaces the default; `[]` denies none.
 - `api`: any OpenAI-compatible address. **Not built yet**: shown as `failed` ("the API provider
   is not built yet"), every turn ends at once.
 - **No keys in it.** A field that looks like a key, token, secret, password, env or auth is
@@ -311,8 +321,10 @@ hand until the phone app has settings; the hub reads it at start:
   second-guess it. What it asks for reaches the talk flow as an approval (the table below). Seen
   on 2026-12-09 with the pinned adapter: 31 tools, among them `WebSearch`, `WebFetch` (through
   `ToolSearch`), `Bash`, `Read`, `Write`, `Edit`, `Task`, `CronCreate`, `ScheduleWakeup`,
-  `Monitor`. Claude Code runs read-only commands without asking (a background `sleep 30` ran
-  without a question).
+  `Monitor`; with the default `deny` (#117's review, a real run) 21–22: the ten denied ones are
+  gone (Claude Code's `disallowedTools`). Claude Code runs read-only commands without asking (a
+  background `sleep 30` ran without a question) and asks before reading a file outside the
+  session's folder.
 - **The fence** (each default was found wrong, in spike #93 or #107's smoke test), the same for
   every role whatever `tools` says. Every session is opened with: none of the user's settings
   (`settingSources: []`: no hooks, no plugins, no CLAUDE.md, no permission rules, no MCP
@@ -321,14 +333,16 @@ hand until the phone app has settings; the hub reads it at start:
   (`syncClaudeAiPlugins: false`, `syncClaudeAiSkills: false`), no automatic approval mode
   (`disableAutoMode`, `disableBypassPermissionsMode`, `allowDangerouslySkipPermissions: false`;
   all of these are passed for this session only and change no file of the user's), no skills,
-  the harness's tools as configured (`tools`: Claude Code's preset, `[]` or the list), our
+  the harness's tools as configured (`tools`: Claude Code's preset, `[]` or the list) minus the
+  denied ones (`deny`, passed as `disallowedTools`), our
   instructions instead of Claude Code's system prompt, and the permission mode `default` (the
   adapter's own default is `auto`, a classifier that approves tool calls).
 - **The check.** After every `session/new` and `session/resume` the hub sets the mode and reads
   it back. Claude Code names its tools, MCP servers and plugins only at the start of a turn (its
   init message), so the **first turn of every session is held back** until that message passes:
   every MCP tool is the hub's (`mcp__openshrimp__…`), every other tool is one the config gives
-  (`default`: any built-in tool; a list: only those; `none`: no other tool), the only MCP server
+  (`default`: any built-in tool; a list: only those; `none`: no other tool), no denied tool, the
+  only MCP server
   is the hub's, the mode is `default`, and no plugin is loaded but Claude Code's **own built-in
   ones** (`cc-plugin-*`,
   shipped inside the pinned binary and loaded whatever the settings say; any plugin whose files
@@ -340,8 +354,19 @@ hand until the phone app has settings; the hub reads it at start:
   Claude Code on the hub's computer; the brain runs on whatever it is signed in with. The hub
   never reads, copies, stores or asks for a login or a key, and never signs in. The adapter gets
   the hub's environment, minus a parent Claude Code session's markers (`CLAUDECODE`,
-  `CLAUDE_CODE_*`), `MCP_*` and the hub's own `OPENSHRIMP_*` (Claude Code reads what is left,
-  `ANTHROPIC_*` included, itself).
+  `CLAUDE_CODE_*`), the adapter's own switches (`CLAUDE_AGENT_*`: `CLAUDE_AGENT_LOGS` would
+  write the session's options, the brain's token among them, to a file), `MCP_*` and the hub's
+  own `OPENSHRIMP_*` (Claude Code reads what is left, `ANTHROPIC_*` included, itself). The
+  agent's stderr reaches the hub's log with the hub's tokens redacted.
+- **Processes:** a crash of the hub closes the adapter's stdin, and the adapter then ends its
+  sessions and exits; under systemd the unit's control group stops whatever is left. A process
+  the brain starts with `Bash` (after the user's Yes) is a child of Claude Code and stops with
+  it, unless it detaches itself (`setsid`, `nohup … &`): then only the unit's control group (or
+  the user) stops it.
+- **Outside the hub's dirs** Claude Code itself writes, as for any session: the transcript under
+  `~/.claude/projects/<slug of the brain's folder>/` (the assistant; the cheap role keeps none),
+  its own bookkeeping in `~/.claude.json` and `~/.claude/` (the project entry, a built-in
+  plugin's marker). The hub writes nothing there and changes no setting.
 - **NixOS:** the bundled Claude Code is a dynamically linked glibc binary; it runs where nix-ld
   is on (`programs.nix-ld.enable`, as on the development machine). CI never starts it.
 - **Install size:** the Claude Code binary is ~410 MB, and Bun installs the glibc and the musl
@@ -369,19 +394,31 @@ The interface the talk flow uses (`Brain` in `brain/brain.ts`):
   runs ends at once with `error` ("busy"). Never throws.
 - `answerApproval(id, yes)`: Yes allows **this one call** (the adapter's "always allow" is never
   chosen). An approval nobody answers is refused after 120 s; so is every request outside a turn,
-  before the fence check passed, after a cancel, and when the turn ends. The talk flow answers
-  them (below).
+  before the fence check passed, after a cancel, and when the turn ends, and a request for a
+  denied tool at once. Ids are unique for the hub's run (`ap-<run>-<n>`), so a late answer
+  never matches a newer question. The talk flow answers them (below). The adapter names the tool
+  of a request only for MCP tools; for Claude Code's own tools the hub takes the name from the
+  call's `tool_call` update (or the title's first word), so `Read` and `Write` meet the table.
+- **No turn runs longer than 10 minutes** (`TURN_TIMEOUT_MS`, a turn the brain started by
+  itself too): it is cancelled and ends with an error (the failed bubble). A cancelled turn that
+  has not ended 10 s later (`CANCEL_GRACE_MS`: a wedged agent) ends anyway and the process is
+  stopped; the next sentence starts it again and resumes the session. So a dismiss always frees
+  the brain.
 - Which tools run without asking is one table, `brain/policy.ts` (per-tool settings come later,
   epic #104):
 
   |                     | Runs without asking                                                                                                                             | Asks (the approval: No / Yes)                                                                              |
   | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
   | The hub's tools     | `reply`, `say`, `list`, `guide`, `app_list`, `show`, `update`, `dismiss`, `ask`, `app_call`, the running apps' own actions (`reminders_add`, …) | `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause`, `app_remove`, and any tool not in the table |
-  | The harness's tools | `WebSearch`, `WebFetch`, `Read`, `Glob`, `Grep`, `LS`, `NotebookRead`; `Write`, `Edit`, `MultiEdit`, `NotebookEdit` inside the brain's folder   | a file write outside it, `Bash`, and any other tool Claude Code asks for                                   |
+  | The harness's tools | `WebSearch`, `WebFetch`; `Read`, `Glob`, `Grep`, `LS`, `NotebookRead`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` inside the brain's folder   | reading or writing a file outside it, `Bash`, and any other tool Claude Code asks for                      |
 
-  The fixed names go to Claude Code as allowed tools (the harness's only when the session has
-  them); the apps' actions change with the apps, so Claude Code asks for them and the talk flow
-  says Yes at once. The harness's other tools only reach the table when Claude Code asks: what it
+  The fixed names go to Claude Code as allowed tools (the harness's only `WebSearch` and
+  `WebFetch`, when the session has them); the apps' actions change with the apps, so Claude Code
+  asks for them and the talk flow says Yes at once. **Reading runs only inside the brain's
+  folder** (#115 asked for "reading files in its own folder"): a read anywhere without asking,
+  next to a fetch that runs without asking, would let any page the brain reads talk it into
+  sending the user's files out (found in #117's review: `Read` had gone to Claude Code as allowed
+  everywhere). The harness's other tools only reach the table when Claude Code asks: what it
   runs without asking in its mode `default` (read-only commands, its task list, its own
   scheduling) runs. The hub writes the question from the tool and its input
   (`May I run "git push"?`, `May I write ~/notes.md?`), cut to the bubble.
@@ -417,6 +454,24 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
 | `approval`  | the brain wants a tool that asks (the table above): the question, No / Yes     | thinking again; no answer within 120 s is a No                                                                |
 | `error`     | no brain configured, a turn that ended at a usage limit ("resting"), a failure | idle after 5 s                                                                                                |
 
+- **Who may talk** (a sentence, or a Yes that can run a command as the hub's user):
+  - devices **on this machine**: the loopback listener under a loopback name (the simulator in a
+    local browser). Any local process can connect as an unsigned device (a known limit, below);
+  - devices on the **LAN listener** (the link is not encrypted yet: whoever gets between the
+    board and the hub could inject a Yes) and devices **behind an `--allow-host` proxy** (the
+    simulator has no sign-in: anyone who reaches that name) only with `serve --remote-talk`;
+    otherwise their `say` and `talk` events are refused with an `error` and a (throttled) log
+    line. The board does not talk yet, so this costs nothing today;
+  - the API with a compose token (sentences, No, dismiss) or the local key (`openshrimp say`,
+    everything). **A Yes comes from the person**: from a device, or the local key; a token
+    belongs to an agent and gets `403` for a Yes. **A Yes names the question**
+    (`approval`: the id in the `talk` state); one without it is refused (`400`, or an `error` to
+    the device), so a late or blind Yes never answers a newer question. A No needs no id.
+- **Turns the brain starts by itself are capped:** 12 an hour (`SELF_STARTS_PER_HOUR`), counting
+  each such turn and each `say` with no turn open. Past the cap a turn it starts is cancelled at
+  once and its `say` is refused ("show a widget instead"), with one calm log line until the hour
+  has room again and a `by itself REFUSED` entry in the brain log. `GET /health` and
+  `GET /api/say` carry `selfStarted: {lastHour, max}`; `brain status` prints it.
 - **One exchange at a time.** A sentence while the user's turn runs is refused with `409`
   ("busy"); there is no queue for sentences. **Dismiss** cancels the running turn and returns to
   idle at once.
@@ -446,13 +501,16 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
 - **The intake:**
   - `POST /api/say` `{"text": "…"}` (≤ 500 characters): `200 {talk, busy}`, `409` busy, `503` no
     brain (the error bubble shows too), `400` no text.
-  - `GET /api/say`: `{talk, busy, brain}`. `POST /api/say/answer` `{"yes": true|false,
-"approval"?: id}`: `409` when there is no question. `POST /api/say/dismiss`.
+  - `GET /api/say`: `{talk, busy, brain, selfStarted}`. `POST /api/say/answer` `{"yes":
+true|false, "approval": id}` (the id required for a yes; a yes with the local key only):
+    `409` when there is no question or it is gone. `POST /api/say/dismiss`.
   - All need a token with the **compose** grant, or the **local key** `openshrimp say` reads
     from `<data dir>/brain/say.key` (mode 0600, new at every start, removed at stop, good for
     `/api/say*` only: whoever can read the data dir can already change what the apps may do).
     The brain's own token is refused.
   - Devices: the `say` and `talk` events (the simulator's text field and its No / Yes pills).
+- After a dismiss, the brain's `say` and `reply` are refused for the rest of that turn (the
+  overlay the user closed is not reopened).
 - **The brain log** (`brain/log.ts`): `<data dir>/brain/log.jsonl`, append-only JSON lines, mode
   0600: each sentence (and who sent it), every tool call the brain made with its arguments and
   result (cut at 1,000 characters; the harness's own tools with their input and `done` or
@@ -806,8 +864,8 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   still binds 127.0.0.1 only, so only the proxy on this machine can reach it. The page the hub
   serves then connects back to its own origin (`wss://device.example.ts.net/device`).
 - The hub logs a warning at start for every name: **unsigned devices (the simulator) get in
-  there, so anyone who can reach that name can see the screen, answer asks and talk to the
-  brain (with a brain configured).** MCP and the agents
+  there, so anyone who can reach that name can see the screen and answer asks** (and, with
+  `--remote-talk`, talk to the brain and answer its approvals). MCP and the agents
   API still need their tokens. Only use it on a network you trust (a tailnet), and stop the proxy
   and the hub when the playtest is over.
 - It is an escape hatch (principles 5 and 8): off by default, never needed for the normal case.
@@ -821,13 +879,18 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   second listener with `/device` alone, for paired devices (see above).
 - MCP and the agents API need a bearer token; refusals are logged. The hub's own brain has a
   token of its own, in memory only, for `/mcp` only ([the brain](#the-brains-mcp-token)).
-- The brain (when configured) is fenced: no built-in tools, none of the user's settings, plugins
-  or connectors, mode `default`, checked on every session and turn; creating or changing an app
-  and every tool the table does not know needs the user's Yes ([the brain](#turns-and-approvals)).
-- Talking to the brain needs the compose grant or the local key in the data dir; devices may say
-  a sentence and answer its approvals too (the overlay's input), so the known limit below (any
-  local process can connect as an unsigned device) extends to talking: with `--allow-host`,
-  whoever reaches that name can talk to the brain and answer its questions.
+- The brain (when configured) is fenced: none of the user's settings, plugins, hooks, MCP
+  servers or connectors, none of the tools that act through the account (`deny`), mode
+  `default`, checked on every session and turn. The harness's own tools are on (the user's
+  choice, ADR 0012): it looks things up on the web without asking, reads and writes files in its
+  own folder; reading or writing elsewhere, a command, creating or changing an app and every
+  tool the table does not know needs the person's Yes ([the brain](#turns-and-approvals)).
+- Talking to the brain: the compose grant or the local key in the data dir; devices on this
+  machine; devices on the LAN or behind `--allow-host` only with `--remote-talk`. A Yes only
+  from a device or the local key, naming the question. The known limit below (any local process
+  can connect as an unsigned device) extends to talking: **any process of any user on the hub's
+  machine can make the brain act and answer its approvals** (and so run commands as the hub's
+  user). Keep the hub on a machine only you use.
 - Composing the screen is a grant on the token (`compose`, the assistant role); a watched token
   sees no MCP tools. Widgets have owners: `update` and `dismiss` work for the owner and for a
   token with the compose grant (see [Owners](#owners)).

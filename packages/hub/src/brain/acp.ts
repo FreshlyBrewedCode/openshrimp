@@ -30,6 +30,7 @@ import {
   type InitMessage,
 } from "./claude-code.ts";
 import type { ToolsConfig } from "./roles.ts";
+import { HARNESS_POLICY } from "./policy.ts";
 import { killTree, processTree } from "./process-tree.ts";
 
 /**
@@ -62,6 +63,16 @@ import { killTree, processTree } from "./process-tree.ts";
 
 /** An unprompted turn with no word from Claude Code for this long is over. */
 export const UNPROMPTED_QUIET_MS = 60_000;
+/**
+ * No turn runs longer than this (the user's or one Claude Code started by itself): it is
+ * cancelled, so a brain that never ends a turn cannot hold the overlay (and the plan) forever.
+ */
+export const TURN_TIMEOUT_MS = 10 * 60_000;
+/**
+ * A cancelled turn that has not ended this long after the cancel (a wedged agent) ends anyway,
+ * and the process is stopped; the next sentence starts it again and resumes the session.
+ */
+export const CANCEL_GRACE_MS = 10_000;
 
 export interface AcpBrainOptions {
   /** The brain's own folder under the hub's data dir: the session record and the session's cwd. */
@@ -82,6 +93,8 @@ export interface AcpBrainOptions {
   allowedTools?: readonly string[];
   /** The harness's own tools that run without asking (when the session has them). */
   harnessAllowed?: readonly string[];
+  /** The harness's tools the session never gets (`deny`); asserted by the fence, refused if asked. */
+  deny?: readonly string[];
   /** Keep the session id and resume it after a restart (default true; the cheap role: false). */
   keepSession?: boolean;
   /** A fresh session for every turn (the cheap role's one-off jobs). */
@@ -97,6 +110,10 @@ export interface AcpBrainOptions {
   startTimeoutMs?: number;
   /** An unprompted turn ends after this long without a word (default `UNPROMPTED_QUIET_MS`). */
   unpromptedQuietMs?: number;
+  /** A turn is cancelled after this long (default `TURN_TIMEOUT_MS`). */
+  turnTimeoutMs?: number;
+  /** A cancel that has not ended the turn after this long stops the process (`CANCEL_GRACE_MS`). */
+  cancelGraceMs?: number;
 }
 
 interface SessionRecord {
@@ -125,6 +142,12 @@ interface Turn {
   unprompted?: boolean;
   /** Ends a quiet unprompted turn. */
   quiet?: ReturnType<typeof setTimeout>;
+  /** Cancels the turn at `TURN_TIMEOUT_MS`. */
+  limit?: ReturnType<typeof setTimeout>;
+  /** Stops a wedged agent `CANCEL_GRACE_MS` after a cancel the turn did not end at. */
+  grace?: ReturnType<typeof setTimeout>;
+  /** Cancelled by the hub (the time-out), not the user: it ends with this error. */
+  aborted?: string;
   /** Events held back until the fence check passes (the first turn of a session). */
   held: BrainEvent[] | null;
   approvals: Approvals;
@@ -231,6 +254,7 @@ export class AcpBrain implements Brain {
     };
     this.turn = turn;
     this.state = "busy";
+    this.armLimit(turn);
     void this.runTurn(turn, text);
     return turn.stream;
   }
@@ -273,6 +297,7 @@ export class AcpBrain implements Brain {
         await this.failSession(run, why);
         return this.finishTurn(turn, "error", why);
       }
+      if (turn.aborted) return this.finishTurn(turn, "error", turn.aborted);
       this.finishTurn(turn, stopReason(res.stopReason));
     } catch (e) {
       if (turn.failing) await turn.failing;
@@ -284,6 +309,8 @@ export class AcpBrain implements Brain {
   }
 
   private finishTurn(turn: Turn, reason: StopReason, message?: string) {
+    clearTimeout(turn.limit);
+    clearTimeout(turn.grace);
     turn.approvals.refuseAll();
     turn.stream.end(reason, message);
     if (this.turn !== turn) return;
@@ -305,18 +332,49 @@ export class AcpBrain implements Brain {
 
   async cancel(): Promise<void> {
     const turn = this.turn ?? this.loose;
-    if (!turn) return;
+    if (turn) await this.cancelTurn(turn);
+  }
+
+  private async cancelTurn(turn: Turn, why?: string) {
+    if (why) turn.aborted ??= why;
     turn.approvals.refuseAll();
     const run = this.run;
     if (turn === this.loose) {
       if (run?.sessionId)
         await run.conn.agent.notify("session/cancel", { sessionId: run.sessionId }).catch(() => {});
-      this.endLoose("cancelled");
+      this.endLoose(why ? "error" : "cancelled", why);
       return;
     }
-    if (run?.sessionId && !turn.stream.done)
+    if (turn !== this.turn) return;
+    if (run?.sessionId && !turn.stream.done) {
       await run.conn.agent.notify("session/cancel", { sessionId: run.sessionId }).catch(() => {});
-    else if (!run) this.finishTurn(turn, "cancelled");
+      // A wedged agent must not hold the brain: the turn ends anyway and the process stops.
+      turn.grace ??= setTimeout(() => {
+        if (this.turn !== turn || turn.stream.done) return;
+        const grace = Math.round((this.opts.cancelGraceMs ?? CANCEL_GRACE_MS) / 1000);
+        const stopped = `the agent did not stop within ${grace} s of a cancel; it was stopped (the next sentence starts it again)`;
+        this.log(`brain: ${stopped}`);
+        this.finishTurn(turn, why ? "error" : "cancelled", why ?? stopped);
+        void this.kill(run).then(() => {
+          if (!this.run && !this.starting && !this.turn && this.state !== "failed") {
+            this.state = "stopped";
+            this.detail = stopped;
+          }
+        });
+      }, this.opts.cancelGraceMs ?? CANCEL_GRACE_MS);
+    } else if (!run) this.finishTurn(turn, "cancelled", why);
+  }
+
+  /** Cancel the turn once it has run `TURN_TIMEOUT_MS`; it ends with an error that says so. */
+  private armLimit(turn: Turn) {
+    const ms = this.opts.turnTimeoutMs ?? TURN_TIMEOUT_MS;
+    turn.limit = setTimeout(() => {
+      if (turn.stream.done) return;
+      const span = ms % 60_000 === 0 ? `${ms / 60_000} min` : `${ms / 1000} s`;
+      const why = `the turn ran longer than ${span}: cancelled`;
+      this.log(`brain: ${why}`);
+      if (turn === this.turn || turn === this.loose) void this.cancelTurn(turn, why);
+    }, ms);
   }
 
   answerApproval(id: string, allow: boolean): boolean {
@@ -337,6 +395,7 @@ export class AcpBrain implements Brain {
         tools: new Map(),
       };
       this.loose = turn;
+      this.armLimit(turn);
       this.log("brain: Claude Code started a turn by itself");
       if (this.unpromptedHandler) this.unpromptedHandler(turn.stream);
       else this.log("brain: nothing takes unprompted turns; its approvals are refused");
@@ -355,6 +414,7 @@ export class AcpBrain implements Brain {
     if (!turn) return;
     this.loose = null;
     clearTimeout(turn.quiet);
+    clearTimeout(turn.limit);
     turn.approvals.refuseAll();
     turn.stream.end(reason, message);
   }
@@ -416,7 +476,7 @@ export class AcpBrain implements Brain {
       const dec = new TextDecoder();
       for await (const chunk of proc.stderr) {
         for (const line of dec.decode(chunk, { stream: true }).split("\n"))
-          if (line.trim()) stderrTail.push(line.slice(0, 300));
+          if (line.trim()) stderrTail.push(redact(line).slice(0, 300));
         stderrTail.splice(0, Math.max(0, stderrTail.length - 20));
       }
     })().catch(() => {});
@@ -477,6 +537,7 @@ export class AcpBrain implements Brain {
       tools: this.opts.tools,
       allowedTools: this.opts.allowedTools,
       harnessAllowed: this.opts.harnessAllowed,
+      deny: this.opts.deny,
       // A session that is never resumed needs no transcript on disk.
       ...(this.keep ? {} : { persist: false }),
     });
@@ -538,16 +599,19 @@ export class AcpBrain implements Brain {
           this.log("brain: refused an approval request before the fence check");
           return refuse;
         }
+        const tool = approvalTool(params.toolCall, (this.turn ?? this.loose)?.tools);
+        if (this.opts.deny?.includes(tool)) {
+          this.log(`brain: refused ${tool}: a denied tool`);
+          return refuse;
+        }
         // Outside a prompt of ours: Claude Code works by itself; the same policy applies.
         const turn = this.turn ?? this.looseTurn();
         if (turn.failed || (turn.unprompted && !this.unpromptedHandler)) return refuse;
         const { id, answer } = turn.approvals.ask();
-        const meta = (params.toolCall._meta as { claudeCode?: { toolName?: unknown } } | undefined)
-          ?.claudeCode;
         this.emit({
           type: "approval",
           id,
-          tool: typeof meta?.toolName === "string" ? meta.toolName : (params.toolCall.title ?? "?"),
+          tool,
           title: params.toolCall.title ?? "",
           input: params.toolCall.rawInput,
         });
@@ -596,6 +660,7 @@ export class AcpBrain implements Brain {
     const problems = checkInit(init, where, {
       tools: this.opts.tools,
       hubServer: this.opts.mcp !== null,
+      deny: this.opts.deny,
     });
     if (problems.length) {
       const why = `fence: ${problems.join("; ")}`;
@@ -672,6 +737,30 @@ export class AcpBrain implements Brain {
     this.detail = why;
   }
 }
+
+/**
+ * The tool an approval request is for. The adapter names it in `_meta` only for MCP tools and
+ * subagents; for Claude Code's own tools the request has just a title (`Read /home/u/x.md`, found
+ * in #115's review with a real run). The call's `tool_call` update, which comes first and shares
+ * its id, names it; failing that, the title's first word when it is one of Claude Code's tool
+ * names. Without this the policy table would never see `Read` or `Write`.
+ */
+export function approvalTool(
+  toolCall: { toolCallId: string; title?: string | null; _meta?: unknown },
+  known?: Map<string, string>,
+): string {
+  const meta = (toolCall._meta as { claudeCode?: { toolName?: unknown } } | undefined)?.claudeCode;
+  if (typeof meta?.toolName === "string") return meta.toolName;
+  const seen = known?.get(toolCall.toolCallId);
+  if (seen) return seen;
+  const title = toolCall.title ?? "";
+  const word = /^([A-Z][A-Za-z]+)(\s|$)/.exec(title)?.[1];
+  return word && word in HARNESS_POLICY ? word : title || "?";
+}
+
+/** The hub's own secrets, should the agent ever print one (its stderr reaches the hub's log). */
+export const redact = (line: string) =>
+  line.replace(/osh_(brain|say)_[A-Za-z0-9_-]+/g, "osh_$1_[redacted]");
 
 function safeVersion(): string {
   try {

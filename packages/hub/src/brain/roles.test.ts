@@ -2,7 +2,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describeProvider, loadRoles, modelFor, parseRoles, toolsFor } from "./roles.ts";
+import {
+  DEFAULT_DENY,
+  denyFor,
+  describeProvider,
+  loadRoles,
+  modelFor,
+  parseRoles,
+  toolsFor,
+} from "./roles.ts";
 
 let dirs: string[] = [];
 afterEach(() => {
@@ -108,5 +116,32 @@ describe("the roles config", () => {
     bad({ assistant: { acp: { agent: "claude-code", tools: "all" } } }, "assistant.acp.tools");
     bad({ assistant: { acp: { agent: "claude-code", tools: ["rm -rf"] } } }, "assistant.acp.tools");
     expect(parseRoles({ cheap: { acp: { agent: "claude-code", tools: "none" } } }).ok).toBe(true);
+  });
+
+  test("deny: the tools that act through the account by default; a list replaces it, [] denies none", () => {
+    expect(denyFor({ agent: "claude-code" })).toEqual(DEFAULT_DENY);
+    for (const t of ["RemoteTrigger", "PushNotification", "SendToProject", "SendMessage"])
+      expect(DEFAULT_DENY).toContain(t);
+    // Not looking things up, files, the shell, subagents or its own scheduling in the session.
+    for (const t of [
+      "WebSearch",
+      "WebFetch",
+      "Read",
+      "Bash",
+      "Task",
+      "CronCreate",
+      "ScheduleWakeup",
+    ])
+      expect(DEFAULT_DENY).not.toContain(t);
+    const r = parseRoles({ assistant: { acp: { agent: "claude-code", deny: ["Bash"] } } });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const a = (r.roles.assistant as { acp: { agent: "claude-code"; deny?: string[] } }).acp;
+    expect(denyFor(a)).toEqual(["Bash"]);
+    expect(describeProvider(r.roles.assistant!, "assistant")).toBe("claude-code (deny Bash)");
+    expect(denyFor({ agent: "claude-code", deny: [] })).toEqual([]);
+    expect(parseRoles({ assistant: { acp: { agent: "claude-code", deny: ["no such"] } } }).ok).toBe(
+      false,
+    );
   });
 });

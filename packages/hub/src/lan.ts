@@ -21,6 +21,8 @@ export interface DeviceSocketData {
   remote: string;
   /** It came in on the LAN listener. */
   lan: boolean;
+  /** It came in on the loopback listener under an `--allow-host` name (through a proxy). */
+  proxied?: boolean;
 }
 
 export function listenLan(opts: {

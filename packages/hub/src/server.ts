@@ -40,8 +40,9 @@ export const SAY_KEY_FILE = "say.key";
  *                           need the token's compose grant; a watched token sees none)
  *                           (the hub's own brain gets a token of its own, brain/index.ts)
  *   GET  /api/say           the talk state (talk.ts); POST {text}: a sentence for the brain;
- *   POST /api/say/answer    {yes}: answer its approval; POST /api/say/dismiss. A token with the
- *                           compose grant, or the local key `openshrimp say` reads
+ *   POST /api/say/answer    {yes, approval}: answer its approval; POST /api/say/dismiss. A token
+ *                           with the compose grant, or the local key `openshrimp say` reads (a
+ *                           yes: the local key only, a token belongs to an agent)
  *   PUT  /api/agents/:id    agent status from harness hooks; bearer token
  *   GET  /api/agents/:id    its state and an ask's answer
  *   DELETE /api/agents/:id
@@ -109,6 +110,11 @@ export interface ServeOptions {
   lanAllowUnsigned?: boolean;
   /** How long a failed sign-in waits before its answer (default 1 s; tests shorten it). */
   signInFailDelayMs?: number;
+  /**
+   * Devices on the LAN listener and behind an `--allow-host` proxy may talk to the brain and
+   * answer its approvals too (`--remote-talk`; default: only devices on this machine, `mayTalk`).
+   */
+  remoteTalk?: boolean;
   /** Tests: the brain for a role (`brain.json` in the config dir still decides which roles). */
   makeBrain?: BrainsOptions["make"];
 }
@@ -149,6 +155,7 @@ export function serve(opts: ServeOptions): Serving {
     devices: opts.devices,
     lanAllowUnsigned: opts.lanAllowUnsigned,
     signInFailDelayMs: opts.signInFailDelayMs,
+    remoteTalk: opts.remoteTalk,
     order: opts.agentsOrder ? { [AGENTS_OWNER]: opts.agentsOrder } : {},
   });
   const data = opts.dataDir
@@ -180,7 +187,11 @@ export function serve(opts: ServeOptions): Serving {
   const allowed = (opts.allowHosts ?? []).map((h) => h.toLowerCase());
   for (const h of allowed)
     log(
-      `WARNING: --allow-host ${h}: unsigned devices (the simulator) get in on loopback: anyone who can reach ${h} can see the screen, answer asks and talk to the brain`,
+      `WARNING: --allow-host ${h}: unsigned devices (the simulator) get in on loopback: anyone who can reach ${h} can see the screen and answer asks${opts.remoteTalk ? ", and (--remote-talk) talk to the brain and answer its approvals" : ""}`,
+    );
+  if (opts.remoteTalk)
+    log(
+      "WARNING: --remote-talk: devices on the LAN listener (not encrypted yet) and behind --allow-host may talk to the brain and answer its approvals; a Yes can run a command as this user",
     );
   const labDir = opts.labDir && hasLab(opts.labDir) ? opts.labDir : null;
   // The brains start on first use; they reach the hub's MCP server on the port we listen on.
@@ -266,6 +277,7 @@ export function serve(opts: ServeOptions): Serving {
         close: (code, reason) => ws.close(code, reason),
         remote: ws.data.remote,
         lan: ws.data.lan,
+        ...(ws.data.proxied ? { proxied: true } : {}),
       });
     },
     message(ws, message) {
@@ -301,11 +313,14 @@ export function serve(opts: ServeOptions): Serving {
             Object.entries(brains.status()).map(([role, st]) => [role, st.state]),
           ),
           talk: hub.talkState().state,
+          selfStarted: talk.selfStarted,
         });
 
       if (path === DEVICE_PATH) {
         const remote = srv.requestIP(req)?.address ?? "?";
-        if (srv.upgrade(req, { data: { remote, lan: false } })) return undefined;
+        // Under an --allow-host name it came through a proxy: someone on that network.
+        const proxied = !isLoopbackHost(req.headers.get("host"));
+        if (srv.upgrade(req, { data: { remote, lan: false, proxied } })) return undefined;
         return json({ error: "a WebSocket upgrade is expected here" }, 426);
       }
 
@@ -357,6 +372,7 @@ export function serve(opts: ServeOptions): Serving {
             talk: hub.talkState(),
             busy: talk.busy,
             brain: brains.status().assistant.state,
+            selfStarted: talk.selfStarted,
           });
         if (req.method !== "POST")
           return json({ error: "use POST (GET /api/say reads the state)" }, 405, {
@@ -372,6 +388,16 @@ export function serve(opts: ServeOptions): Serving {
           const b = await body();
           if (!b || typeof b.yes !== "boolean")
             return json({ error: 'the body is {"yes": true} or {"yes": false}' }, 400);
+          // A Yes is the person's: from a device, or `openshrimp say --yes` on this machine. A
+          // token belongs to an agent (an MCP client), which must not approve for the person.
+          if (b.yes && !local)
+            return json(
+              {
+                error:
+                  "a yes comes from the person: on the device, or openshrimp say --yes on this machine (a token may say no)",
+              },
+              403,
+            );
           return answer(
             talk.answer(b.yes, by, typeof b.approval === "string" ? b.approval : undefined),
           );

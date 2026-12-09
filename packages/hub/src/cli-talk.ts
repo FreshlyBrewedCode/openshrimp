@@ -85,10 +85,18 @@ export async function sayCommand(o: SayOptions): Promise<number> {
     }
   };
   const started = Date.now();
+  // An answer names the question on show (the hub refuses a yes that does not), and says which.
+  const asked = o.answer ? await call("") : null;
+  const question =
+    asked?.status === 200 && asked.body.talk.state === "approval" ? asked.body.talk : null;
+  if (question) out(`${o.answer === "yes" ? "Yes" : "No"} to: ${question.text}`);
   const r = o.dismiss
     ? await call("/dismiss", {})
     : o.answer
-      ? await call("/answer", { yes: o.answer === "yes" })
+      ? await call("/answer", {
+          yes: o.answer === "yes",
+          ...(question?.approval ? { approval: question.approval } : {}),
+        })
       : await call("", { text: o.text ?? "" });
   if (r.status === 0) {
     err(`the hub on port ${o.port} did not answer (${r.body.error}); is it running there?`);
@@ -194,11 +202,18 @@ export async function brainCommand(
       const res = await fetch(`http://127.0.0.1:${o.port}/health`, {
         signal: AbortSignal.timeout(1000),
       });
-      const h = (await res.json()) as { brain?: Record<string, string>; talk?: string };
+      const h = (await res.json()) as {
+        brain?: Record<string, string>;
+        talk?: string;
+        selfStarted?: { lastHour: number; max: number };
+      };
+      const self = h.selfStarted
+        ? `; turns it started itself in the last hour: ${h.selfStarted.lastHour} of ${h.selfStarted.max}`
+        : "";
       out(
         `hub     on port ${o.port}: ${Object.entries(h.brain ?? {})
           .map(([r, s]) => `${r} ${s}`)
-          .join(", ")}; talk ${h.talk ?? "?"}`,
+          .join(", ")}; talk ${h.talk ?? "?"}${self}`,
       );
     } catch {
       out(`hub     not running on port ${o.port}`);

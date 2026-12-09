@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AcpBrain, type AcpBrainOptions } from "./acp.ts";
+import { AcpBrain, approvalTool, redact, type AcpBrainOptions } from "./acp.ts";
 import type { BrainEvent } from "./brain.ts";
 
 // The real ACP client (acp.ts) against a fake ACP agent over stdio (test-acp-agent.ts).
@@ -72,6 +72,13 @@ async function collect(
   }
   return out;
 }
+async function until(what: () => boolean, ms = 5000) {
+  const deadline = Date.now() + ms;
+  while (!what()) {
+    if (Date.now() > deadline) throw new Error("timed out waiting");
+    await Bun.sleep(10);
+  }
+}
 const end = (events: BrainEvent[]) => events.at(-1) as Extract<BrainEvent, { type: "end" }>;
 const alive = (pid: number) => {
   try {
@@ -83,6 +90,12 @@ const alive = (pid: number) => {
 };
 
 describe("AcpBrain", () => {
+  test("the agent's stderr (it reaches the hub's log) never carries the hub's tokens", () => {
+    expect(redact('mcp: {"Authorization":"Bearer osh_brain_AbC-12_x"} osh_say_k9')).toBe(
+      'mcp: {"Authorization":"Bearer osh_brain_[redacted]"} osh_say_[redacted]',
+    );
+  });
+
   test("a turn: a new lean, fenced session, its events, the session kept", async () => {
     const { dir, brain, agentLog } = setup();
     expect(brain.status().state).toBe("stopped");
@@ -283,6 +296,23 @@ describe("AcpBrain", () => {
     ).toEqual(["allow", "reject"]);
   });
 
+  test("an approval for Claude Code's own tool (a title, no tool name) is named by its call, or its title", async () => {
+    for (const prompt of ["readfile", "readfile-untold"]) {
+      const { brain, agentLog } = setup({}, { brain: { tools: "default" } });
+      const events = await collect(brain.send(prompt), (e) => {
+        if (e.type === "approval") brain.answerApproval(e.id, false);
+      });
+      expect(events.find((e) => e.type === "approval")).toMatchObject({
+        tool: "Read",
+        title: "Read /home/someone/.ssh/id_ed25519",
+        input: { file_path: "/home/someone/.ssh/id_ed25519" },
+      });
+      expect(agentLog().find((l) => l.permission)?.permission).toBe("reject");
+    }
+    expect(approvalTool({ toolCallId: "x", title: "git push --force" })).toBe("git push --force");
+    expect(approvalTool({ toolCallId: "x", title: "Reading the news" })).toBe("Reading the news");
+  });
+
   test("an approval nobody answers is refused after the timeout", async () => {
     const { brain } = setup({}, { timeout: 50 });
     const events = await collect(brain.send("approve"));
@@ -305,6 +335,45 @@ describe("AcpBrain", () => {
       { type: "end", reason: "error", message: "busy: a turn is running; cancel it or wait" },
     ]);
     expect(agentLog().some((l) => l.method === "session/cancel")).toBe(true);
+    expect(end(await collect(brain.send("hello"))).reason).toBe("end_turn");
+  });
+
+  test("a turn that never ends by itself is cancelled at the turn time-out", async () => {
+    const { brain, lines, agentLog } = setup({}, { brain: { turnTimeoutMs: 300 } });
+    const events = await collect(brain.send("busy"));
+    expect(end(events)).toEqual({
+      type: "end",
+      reason: "error",
+      message: "the turn ran longer than 0.3 s: cancelled",
+    });
+    expect(lines).toContain("brain: the turn ran longer than 0.3 s: cancelled");
+    expect(agentLog().some((l) => l.method === "session/cancel")).toBe(true);
+    // The session goes on.
+    expect(end(await collect(brain.send("hello"))).reason).toBe("end_turn");
+  });
+
+  test("a wedged agent that ignores the cancel: the turn ends anyway, the process stops, the next sentence resumes", async () => {
+    const { brain, lines, agentLog } = setup(
+      {},
+      { brain: { turnTimeoutMs: 300, cancelGraceMs: 200 } },
+    );
+    await collect(brain.send("hello"));
+    const id = brain.status().sessionId;
+    const pid = agentLog().find((l) => l.started)!.started as number;
+    const events = await collect(brain.send("stuck"));
+    expect(end(events).reason).toBe("error");
+    expect(end(events).message).toBe("the turn ran longer than 0.3 s: cancelled");
+    expect(lines.some((l) => l.includes("did not stop within 0 s of a cancel"))).toBe(true);
+    await until(() => !alive(pid));
+    expect(brain.status().state).toBe("stopped");
+    // The user's dismiss of a wedged turn goes the same way, and the next sentence resumes.
+    expect(end(await collect(brain.send("hello"))).reason).toBe("end_turn");
+    expect(brain.status().sessionId).toBe(id);
+    const second = brain.send("stuck");
+    await Bun.sleep(100);
+    await brain.cancel();
+    expect(end(await collect(second)).reason).toBe("cancelled");
+    expect(brain.status().state).not.toBe("busy");
     expect(end(await collect(brain.send("hello"))).reason).toBe("end_turn");
   });
 
@@ -352,6 +421,29 @@ describe("AcpBrain", () => {
       "Read",
     ]);
     expect(brain.lastInit?.tools).toContain("Bash");
+  });
+
+  test("the denied tools: passed as disallowed, a session that still has one fails the fence, an approval for one is refused", async () => {
+    const deny = ["RemoteTrigger", "PushNotification"];
+    const { brain, agentLog } = setup(
+      { init: { tools: ["Bash", "WebFetch", "mcp__openshrimp__list"] } },
+      { brain: { tools: "default", harnessAllowed: ["WebFetch", "PushNotification"], deny } },
+    );
+    expect(end(await collect(brain.send("hello"))).reason).toBe("end_turn");
+    const options = agentLog().find((l) => l.method === "session/new")!.params._meta.claudeCode
+      .options;
+    expect(options.disallowedTools).toEqual(deny);
+    // A denied tool is never also allowed.
+    expect(options.allowedTools).toEqual(["mcp__openshrimp__list", "WebFetch"]);
+
+    const leaky = setup(
+      { init: { tools: ["Bash", "RemoteTrigger", "mcp__openshrimp__list"] } },
+      { brain: { tools: "default", deny } },
+    );
+    const events = await collect(leaky.brain.send("hello"));
+    expect(events.filter((e) => e.type !== "end")).toEqual([]);
+    expect(end(events).message).toContain("denied tools: RemoteTrigger");
+    expect(leaky.brain.status().state).toBe("failed");
   });
 
   test("tools \"default\" still fails on a connector's or a plugin's MCP tool", async () => {

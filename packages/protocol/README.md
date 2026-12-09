@@ -74,8 +74,11 @@ ends, after a moment; one that awaits becomes `listening` after its message's ti
 after 30 s without an answer; an error, after 5 s), so a device keeps no timers of its own for
 it (voice will add the device's own ~8 s "no speech" close while listening). The device answers with events: `say` (a sentence; the
 simulator's text field now), `talk` with `yes` / `no` (naming the `approval` it showed, so a late
-press can't answer a newer question) or `dismiss` (closes the overlay and cancels the turn). A
-sentence while one is being answered is ignored by the hub (one exchange at a time).
+press can't answer a newer question; the hub refuses a `yes` without it) or `dismiss` (closes the
+overlay and cancels the turn). A sentence while one is being answered is ignored by the hub (one
+exchange at a time). The hub takes `say` and `talk` only from devices on its own machine unless
+it runs with `--remote-talk` (a device on the LAN listener or behind a reverse proxy gets an
+`error`; docs/agents/hub.md, "Who may talk").
 
 **Compatibility:** all of it is additive inside version 2. A device that does not know `talk`
 ignores it: the Rust core (`crates/shrimp-core`, `protocol.rs`) parses an unknown `t` as

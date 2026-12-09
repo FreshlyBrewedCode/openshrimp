@@ -43,15 +43,17 @@ export function adapterVersion(): string {
 
 /**
  * The environment the adapter runs in: the hub's, minus what marks a parent Claude Code session
- * (the hub may be started from one), points Claude Code at another binary or speaks for MCP, and
- * minus the hub's own variables. `ANTHROPIC_*` (an API key, a base URL) and `CLAUDE_CONFIG_DIR`
+ * (the hub may be started from one), points Claude Code at another binary or speaks for MCP, the
+ * adapter's own switches (`CLAUDE_AGENT_LOGS` would write the session's options, the brain's
+ * token among them, to a file outside the hub's dirs), and the hub's own variables. `ANTHROPIC_*` (an API key, a base URL) and `CLAUDE_CONFIG_DIR`
  * pass through untouched: the hub never reads them, Claude Code does.
  */
 export function adapterEnv(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) continue;
-    if (k === "CLAUDECODE" || /^(CLAUDE_CODE_|MCP_|AI_AGENT|OPENSHRIMP_)/.test(k)) continue;
+    if (k === "CLAUDECODE" || /^(CLAUDE_CODE_|CLAUDE_AGENT_|MCP_|AI_AGENT|OPENSHRIMP_)/.test(k))
+      continue;
     out[k] = v;
   }
   return out;
@@ -72,6 +74,8 @@ export interface SessionOptions {
   allowedTools?: readonly string[];
   /** The harness's own tools (its names, `WebSearch`) that run without asking. */
   harnessAllowed?: readonly string[];
+  /** The harness's tools the session never gets (`deny` in `brain.json`, `DEFAULT_DENY`). */
+  deny?: readonly string[];
   /** false: Claude Code writes no transcript for the session (the cheap role's one-off jobs). */
   persist?: boolean;
 }
@@ -138,8 +142,12 @@ export function sessionParams(o: SessionOptions): NewSessionRequest {
           tools: sdkTools(tools),
           allowedTools: [
             ...(o.mcp ? (o.allowedTools ?? []).map(toolName) : []),
-            ...(o.harnessAllowed ?? []).filter((t) => hasHarnessTool(tools, t)),
+            ...(o.harnessAllowed ?? [])
+              .filter((t) => hasHarnessTool(tools, t))
+              .filter((t) => !o.deny?.includes(t)),
           ],
+          // The tools that act through the user's account or outlive the session: never.
+          ...(o.deny?.length ? { disallowedTools: [...o.deny] } : {}),
           ...(o.model ? { model: o.model } : {}),
           ...(o.persist === false ? { persistSession: false } : {}),
         },
@@ -190,6 +198,8 @@ export interface FenceConfig {
   tools?: ToolsConfig;
   /** The hub's MCP server is in the session (false: the cheap role, no MCP at all). */
   hubServer?: boolean;
+  /** The harness's tools the session must not have (`deny`). */
+  deny?: readonly string[];
 }
 
 /**
@@ -197,7 +207,8 @@ export interface FenceConfig {
  *
  * - **tools:** the hub's (when it has the hub's server) plus the harness's own as configured:
  *   with `"none"` nothing else; with a list only those; with `"default"` any built-in tool, but
- *   never an MCP tool of another server (a connector, a user's or a plugin's server);
+ *   never an MCP tool of another server (a connector, a user's or a plugin's server), and never
+ *   a denied one (`deny`: those that act through the user's account);
  * - **MCP servers:** the hub's only (or none);
  * - **plugins:** none but Claude Code's own built-in ones (`sortPlugins`);
  * - **the mode:** `default`.
@@ -223,6 +234,8 @@ export function checkInit(
       problems.push(
         `tools that are not ${hub ? "the hub's" : "allowed"}${toolsConfig === "none" ? "" : " or configured"}: ${foreign.join(", ")}`,
       );
+    const denied = tools.filter((t) => config.deny?.includes(t));
+    if (denied.length) problems.push(`denied tools: ${denied.join(", ")}`);
   }
   const servers = Array.isArray(init.mcp_servers)
     ? init.mcp_servers.map((s) => String((s as { name?: unknown })?.name))

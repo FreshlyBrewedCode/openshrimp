@@ -143,13 +143,16 @@ export function endedTurn(reason: StopReason, message?: string): TurnStream {
  * Open approval requests: each waits for `answer`, and is refused when nobody answers within
  * the timeout, when the turn is cancelled or ends, or when the brain stops.
  */
+let nextApproval = 1;
+const RUN_TAG = Math.floor(Math.random() * 0x1000000)
+  .toString(16)
+  .padStart(6, "0");
+
 export class Approvals {
   private readonly open = new Map<
     string,
     { resolve: (allow: boolean) => void; cancel: () => void }
   >();
-  private next = 1;
-
   constructor(
     private readonly timeoutMs = APPROVAL_TIMEOUT_MS,
     private readonly later: (ms: number, fn: () => void) => () => void = (ms, fn) => {
@@ -158,9 +161,13 @@ export class Approvals {
     },
   ) {}
 
-  /** A new request: its id and the answer (false on timeout or refusal). */
+  /**
+   * A new request: its id and the answer (false on timeout or refusal). Ids are unique for the
+   * hub's run, across turns and brains (and tagged per run): a late "yes" to an earlier
+   * question never matches a newer one.
+   */
   ask(): { id: string; answer: Promise<boolean> } {
-    const id = `ap-${this.next++}`;
+    const id = `ap-${RUN_TAG}-${nextApproval++}`;
     const answer = new Promise<boolean>((resolve) => {
       const cancel = this.later(this.timeoutMs, () => this.answer(id, false));
       this.open.set(id, { resolve, cancel });

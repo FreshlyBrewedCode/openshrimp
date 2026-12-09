@@ -67,12 +67,16 @@ cost nearly nothing. It ran on the machine's existing Claude Code login.
   doing." Per ACP role, `tools` is `default` (the harness's tools as it ships them), `none` or
   a list. The hub does not micro-manage a brought harness's security: it runs in its own
   permission mode `default`, and what the harness asks for arrives at the hub as an approval
-  that goes through one policy table (looking things up and reading run; a file write runs
+  that goes through one policy table (looking things up runs; reading and writing files run
   inside the brain's own folder; anything else asks, as Yes / No on the device). Stricter
-  defaults apply to a built-in agent on a direct API, when there is one.
+  defaults apply to a built-in agent on a direct API, when there is one. Reading stays inside
+  the folder because a fetch runs without asking: together they would let any page the brain
+  reads talk it into sending the user's files out (#117's review).
 - **The fence, always on for every role:** none of the account's claude.ai connectors, none of
   the user's settings sources, plugins, hooks or MCP servers, no automatic approval mode (auto,
-  bypass). The hub asserts exactly that plus the configured tools after every new and resumed
+  bypass), and none of the harness's tools that act through the user's account or outlive the
+  session (`deny`, overridable in `brain.json`: cloud routines, push notifications, claude.ai
+  projects and pages, messages to the account's other sessions; #117's review). The hub asserts exactly that plus the configured tools after every new and resumed
   session and on every turn, and refuses the turn otherwise. Outside services reach the brain
   through the hub's proxy (epic #104), not through the account. The brain runs in its own
   working directory under the hub's data, so its transcripts stay out of the user's projects,
@@ -114,9 +118,18 @@ cost nearly nothing. It ran on the machine's existing Claude Code login.
 - The adapter changes almost daily and bundles a fixed Claude Code: pin it exactly (like
   json-render) and bump it on purpose, with a smoke test.
 - On a subscription the brain shares the plan's limits with the user's own sessions; the hub
-  needs a calm "resting until …" state and a cap on wake-ups per hour.
+  shows a calm "resting" bubble for a turn that hit a limit, caps the turns the brain starts by
+  itself at 12 an hour and cancels any turn after 10 minutes (#117's review). A "resting until …"
+  state that stops trying until then is still to come.
 - A brain that reads untrusted content (an email through the proxy) must not hold an outbound
   tool that runs without approval: when the proxy brings such content, the policy table must
   tighten web fetching for that session (epic #104).
-- A brain that wakes itself can loop: the hub still needs a cap on its own turns per hour.
+- A brain that wakes itself can loop: the cap above bounds it (past it, a turn it starts is
+  cancelled and its `say` refused).
+- **Who may answer the brain:** a Yes can run a command as the hub's user, so it comes only from
+  the person: a device on the hub's machine or `openshrimp say` there (devices on the LAN, whose
+  link is not encrypted yet, and behind `--allow-host` only with `--remote-talk`), never from a
+  token (an agent's), and it names the question it answers (#117's review). Any process on the
+  hub's machine can still connect as the unsigned simulator: the hub belongs on a machine only
+  its user uses, until the simulator pairs.
 - Open: which `claude` runs (the adapter's bundled one is recommended).

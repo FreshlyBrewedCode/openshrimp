@@ -18,7 +18,9 @@ import type { BrainRole } from "./brain.ts";
  * (all of them, as the harness ships them; the assistant's default), `"none"` (only the hub's
  * tools; the cheap role's only choice) or a list of the harness's tool names (`["WebSearch",
  * "WebFetch"]`). Always off, whatever this says: the account's connectors, the user's settings,
- * plugins, hooks and MCP servers, and the automatic approval modes (claude-code.ts).
+ * plugins, hooks and MCP servers, and the automatic approval modes (claude-code.ts). `deny`
+ * lists the harness's tools the role never gets (default `DEFAULT_DENY`: those that act through
+ * the user's account or outlive the session).
  *
  * **No keys in it** (ADR 0013): a field that looks like a key, a token or an environment is
  * refused, and so is any unknown field. **The login belongs to the harness** (ADR 0012): a Claude
@@ -57,8 +59,50 @@ const AcpProvider = z.strictObject({
   model: Model.optional(),
   /** The harness's own tools (above); default: `"default"` for the assistant, `"none"` for cheap. */
   tools: ToolsConfig.optional(),
+  /**
+   * The harness's tools this role never gets, whatever `tools` says (`DEFAULT_DENY`: the ones
+   * that act through the user's account or outlive the session). A list here replaces the
+   * default; `[]` denies nothing.
+   */
+  deny: z.array(HarnessTool).max(60).optional(),
 });
 export type AcpProviderConfig = z.infer<typeof AcpProvider>;
+
+/**
+ * The harness's tools a role never gets by default (Claude Code's names): the ones that **act
+ * through the user's account** or **outlive the session**, which the fence keeps out like the
+ * account's connectors (ADR 0012). Not web search or fetch, files, the shell, subagents or the
+ * harness's own scheduling inside the session (`CronCreate`, `ScheduleWakeup`): those stay the
+ * user's choice through `tools`.
+ *
+ * - `RemoteTrigger`: cloud routines on the account, which run after the session is gone;
+ * - `PushNotification`: a push to the user's phone and computers through the account;
+ * - `SendToProject`, `SendToProjectContext`: write into the account's claude.ai projects;
+ * - `Artifact`, `ArtifactComments`, `ArtifactData`, `DesignSync`: publish and change pages and
+ *   designs on claude.ai;
+ * - `ListAgents`, `SendMessage`: reach the account's other Claude sessions (the user's own
+ *   coding sessions on this machine, cloud and Remote Control ones). Subagents (`Task`) still
+ *   work; the brain cannot message one again after it returns.
+ *
+ * `deny` in `brain.json` replaces this list (`[]`: none).
+ */
+export const DEFAULT_DENY: readonly string[] = [
+  "RemoteTrigger",
+  "PushNotification",
+  "SendToProject",
+  "SendToProjectContext",
+  "Artifact",
+  "ArtifactComments",
+  "ArtifactData",
+  "DesignSync",
+  "ListAgents",
+  "SendMessage",
+];
+
+/** A role's denied harness tools: what `brain.json` says, else `DEFAULT_DENY`. */
+export function denyFor(acp: AcpProviderConfig): readonly string[] {
+  return acp.deny ?? DEFAULT_DENY;
+}
 
 /** The cheap role's model when `brain.json` names none: small and quick. */
 export const DEFAULT_CHEAP_MODEL = "haiku";
@@ -166,6 +210,7 @@ export function describeProvider(p: ProviderConfig, role?: BrainRole): string {
       ...(tools === undefined || tools === "default"
         ? []
         : [`tools ${tools === "none" ? "none" : tools.join(" ") || "none"}`]),
+      ...(p.acp.deny ? [`deny ${p.acp.deny.join(" ") || "none"}`] : []),
     ];
     return `${p.acp.agent}${parts.length ? ` (${parts.join(", ")})` : ""}`;
   }

@@ -4,7 +4,10 @@
 //
 // A prompt's text picks the turn: "hello" (text and a read-only tool call), "approve" (asks
 // for a tool and says what it was told), "slow" (streams until cancelled), "silent" (no init
-// message), "crash" (exits), "wake" (ends at once, then starts a turn by itself 100 ms later:
+// message), "crash" (exits), "stuck" (never ends, ignores a cancel: a wedged agent), "busy" (a
+// tool call every 20 ms until cancelled: a turn that never ends by itself), "readfile" (asks to
+// read a file outside its folder the way Claude Code does for its own tools: the request has a
+// title and no tool name), "wake" (ends at once, then starts a turn by itself 100 ms later:
 // running, a tool call, a Bash approval, a word, idle; as Claude Code after a background task).
 import { appendFileSync } from "node:fs";
 import * as acp from "@agentclientprotocol/sdk";
@@ -199,6 +202,52 @@ const app = acp
       setTimeout(() => void wake(), 100);
       await say("I'll be back");
       return { stopReason: "end_turn" };
+    }
+    if (text === "readfile" || text === "readfile-untold") {
+      // As Claude Code for its own tools: the call's update names the tool, the request only
+      // has a title ("readfile-untold": no update before the request).
+      const title = "Read /home/someone/.ssh/id_ed25519";
+      const rawInput = { file_path: "/home/someone/.ssh/id_ed25519" };
+      if (text === "readfile")
+        await update({
+          sessionUpdate: "tool_call",
+          toolCallId: "r1",
+          title,
+          status: "pending",
+          rawInput,
+          _meta: { claudeCode: { toolName: "Read" } },
+        });
+      const res: acp.RequestPermissionResponse = await client.request(
+        "session/request_permission",
+        {
+          sessionId,
+          toolCall: { toolCallId: "r1", title, status: "pending", rawInput },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "reject", name: "Reject", kind: "reject_once" },
+          ],
+        },
+      );
+      log({ permission: res.outcome.outcome === "selected" ? res.outcome.optionId : "cancelled" });
+      return { stopReason: "end_turn" };
+    }
+    if (text === "stuck") {
+      await say("thinking");
+      await new Promise(() => {});
+    }
+    if (text === "busy") {
+      for (let i = 0; !cancelled.has(sessionId); i++) {
+        await update({
+          sessionUpdate: "tool_call",
+          toolCallId: `b${i}`,
+          title: "Grep",
+          status: "pending",
+          rawInput: { pattern: "x" },
+          _meta: { claudeCode: { toolName: "Grep" } },
+        });
+        await Bun.sleep(20);
+      }
+      return { stopReason: "cancelled" };
     }
     if (text === "slow") {
       for (let i = 0; i < 400 && !cancelled.has(sessionId); i++) {

@@ -324,13 +324,18 @@ configured in `brain.json` in the config dir (no keys in it); no file means no b
 - **Tools and approvals belong to the hub:** the brain reaches the hub's MCP server with a token
   the hub mints for itself in memory. One table in `brain/policy.ts` says which tools run without
   asking (reading, `reply`, `say`, the screen tools for its own widgets, `app_call` and the
-  running apps' own actions; of the harness's: web search, fetching a page, reading files, and
-  writing files inside its own folder) and which ask (creating, testing, keeping, editing, pausing
-  or removing an app, a shell command or a file write that Claude Code asks for, and anything
-  unknown); those become the talk flow's approval, Yes / No on the device.
+  running apps' own actions; of the harness's: web search, fetching a page, and reading and
+  writing files inside its own folder) and which ask (creating, testing, keeping, editing,
+  pausing or removing an app, a shell command, reading or writing a file elsewhere, and anything
+  unknown); those become the talk flow's approval, Yes / No on the device. A Yes comes from the
+  person (a device on the hub's machine, or `openshrimp say` there; LAN and proxied devices only
+  with `--remote-talk`), never from a token, and names the question it answers. The tools that
+  act through the user's account or outlive the session (`RemoteTrigger`, `PushNotification`,
+  the claude.ai projects and pages, the account's other sessions) are denied (`deny`).
 - **Turns the brain starts by itself** (its own background tasks and scheduling bring it back
   after `reply(done)`): Claude Code's session state marks them; they reach the talk flow as a
-  turn like any other, under the same policy.
+  turn like any other, under the same policy, at most 12 an hour. No turn runs longer than 10
+  minutes; a cancel a wedged agent ignores stops its process after 10 s.
 - **The cheap role:** Claude Code with `haiku`, no tools and no MCP server at all, a fresh
   session for every job on a warm process, no transcript kept. No caller in the hub yet;
   `openshrimp brain cheap` runs one job.

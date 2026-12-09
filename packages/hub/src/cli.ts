@@ -59,6 +59,9 @@ Options:
   --lan <addr>[:port] serve: also listen on this address for devices (env OPENSHRIMP_LAN): /device
                       only, paired devices with a valid signature only. Off by default; the port
                       defaults to --port. Not encrypted yet: a network you trust only
+  --remote-talk       serve: devices on the LAN listener and behind --allow-host may talk to the
+                      brain and answer its approvals too (default: only devices on this machine;
+                      the LAN link is not encrypted yet and the simulator has no sign-in)
   --lan-allow-unsigned  serve: TEMPORARY development switch: unsigned devices get in on the LAN
                       listener too (the firmware's first link check). Goes away with the pairing task (D4, to be filed)
   --config-dir <dir>  Where tokens, paired devices and the hub id live (default ~/.config/openshrimp, env OPENSHRIMP_CONFIG_DIR)
@@ -104,6 +107,7 @@ const BOOLEAN_OPTIONS = new Set([
   "no-mcp",
   "no-plugin",
   "lan-allow-unsigned",
+  "remote-talk",
   "mcp-full-schema",
   "help",
   "yes",
@@ -174,6 +178,7 @@ async function main(argv: string[]): Promise<number> {
       "agents-order": { type: "string" },
       headline: { type: "string" },
       "lan-allow-unsigned": { type: "boolean", default: false },
+      "remote-talk": { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
       no: { type: "boolean", default: false },
       dismiss: { type: "boolean", default: false },
@@ -372,6 +377,7 @@ async function main(argv: string[]): Promise<number> {
       devices,
       lan,
       lanAllowUnsigned: values["lan-allow-unsigned"],
+      remoteTalk: values["remote-talk"],
       agentsDoneAfterMs: agentsDoneAfter(values["agents-done-after"]),
       agentsOrder: order,
     });

@@ -36,7 +36,7 @@ export type BrainLogEntry = { at: string } & (
   | { kind: "fallback"; text: string }
   | { kind: "end"; reason: string; message?: string }
   | { kind: "dismiss"; by: string }
-  | { kind: "unprompted" }
+  | { kind: "unprompted"; capped?: true; what?: string }
   | { kind: "rotate"; from?: string; summary?: string; error?: string }
 );
 
@@ -145,7 +145,9 @@ export function formatEntry(e: BrainLogEntry): string {
     case "dismiss":
       return `${time}  dismiss   (${e.by})`;
     case "unprompted":
-      return `${time}  by itself (the brain started a turn)`;
+      return e.capped
+        ? `${time}  by itself REFUSED (${e.what ?? "a turn"}): the cap on turns it starts itself per hour`
+        : `${time}  by itself (the brain started a turn)`;
     case "rotate":
       return `${time}  rotate    ${e.from ?? "?"}: ${e.summary ? q(e.summary) : `no summary${e.error ? ` (${e.error})` : ""}`}`;
   }

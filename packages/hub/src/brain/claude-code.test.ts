@@ -109,6 +109,9 @@ describe("Claude Code's fence", () => {
         ANTHROPIC_API_KEY: "sk",
         MCP_TIMEOUT: "1",
         OPENSHRIMP_PORT: "7970",
+        // The adapter's own log would hold the session's options, the brain's token among them.
+        CLAUDE_AGENT_LOGS: "/tmp/agent-logs",
+        CLAUDE_AGENT_ACP_PROTOCOL: "v2",
         UNSET: undefined,
       }),
     ).toEqual({

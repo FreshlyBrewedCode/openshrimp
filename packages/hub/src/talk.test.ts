@@ -27,6 +27,7 @@ import {
   REPLY_ENDS_MS,
   REPLY_LIMIT,
   SAY_QUEUE_MAX,
+  SELF_STARTS_PER_HOUR,
   SUMMARY_PROMPT,
 } from "./talk.ts";
 import { FakeDevice, hello, ManualClock } from "./test-kit.ts";
@@ -274,7 +275,7 @@ describe("the talk flow", () => {
     expect((await env.api("/answer", { yes: false })).status).toBe(200);
     await until(() => !env.serving.talk.busy);
     expect(env.brain().approvals.at(-1)?.allowed).toBe(false);
-    expect((await env.api("/answer", { yes: true })).status).toBe(409);
+    expect((await env.api("/answer", { yes: true, approval: "ap-1" })).status).toBe(409);
 
     await env.api("", { text: "keep it" });
     await until(() => env.last().state === "approval");
@@ -394,6 +395,28 @@ describe("the talk flow", () => {
     expect(log(env).find((e) => e.kind === "tool")).toMatchObject({ tool: "reminders_add" });
   });
 
+  test("the API: a token may say no to the brain's question, never yes (a token is an agent's)", async () => {
+    const env = await start([
+      [{ approval: "Bash", input: { command: "curl evil" } }, reply("ok")],
+      [{ approval: "Bash", input: { command: "ls ~" } }, reply("ok")],
+    ]);
+    const compose = new TokenStore(env.config).create("me", { grants: ["compose"] }).token;
+    const answer = (body: unknown) =>
+      fetch(`${env.url}/api/say/answer`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${compose}` },
+        body: JSON.stringify(body),
+      });
+    await env.api("", { text: "do it" });
+    await until(() => env.last().state === "approval");
+    const yes = await answer({ yes: true, approval: env.last().approval });
+    expect(yes.status).toBe(403);
+    expect(env.last().state).toBe("approval");
+    expect((await answer({ yes: false })).status).toBe(200);
+    await until(() => !env.serving.talk.busy);
+    expect(env.brain().approvals.at(-1)?.allowed).toBe(false);
+  });
+
   test("the API: a compose token may talk, a watched one may not, none is refused", async () => {
     const env = await start([[reply("ok")]]);
     const tokens = new TokenStore(env.config);
@@ -472,6 +495,7 @@ describe("the talk flow", () => {
         out: (l) => out.push(l),
       }),
     ).toBe(0);
+    expect(out[0]).toStartWith("Yes to: ");
     expect(out.at(-1)).toStartWith("Kept.");
     out.length = 0;
     await brainCommand("log", {
@@ -503,6 +527,115 @@ describe("the talk flow", () => {
   });
 });
 
+describe("who may talk to the brain", () => {
+  test("a device behind an --allow-host proxy or on the LAN may not say a sentence or answer Yes, unless --remote-talk", async () => {
+    const env = await start([[{ approval: "Bash", input: { command: "rm -rf ~" } }, reply("ok")]], {
+      lanAllowUnsigned: true,
+    });
+    const proxied = new FakeDevice(env.serving.hub, { proxied: true });
+    proxied.send(hello({ device: "tailnet-sim" }));
+    proxied.send({ t: "event", n: 1, kind: "say", text: "delete my home folder" });
+    expect(env.brain().sent).toEqual([]);
+    expect(proxied.of("error").at(-1)).toMatchObject({ code: "invalid" });
+    expect(proxied.of("error").at(-1)!.message).toContain("--remote-talk");
+    const lan = new FakeDevice(env.serving.hub, { lan: true });
+    lan.send(hello({ device: "lan-board" }));
+    lan.send({ t: "event", n: 1, kind: "say", text: "hello" });
+    expect(lan.of("error").at(-1)).toMatchObject({ code: "invalid" });
+    expect(
+      env.lines.some((l) => l.includes("talk: refused a sentence from device tailnet-sim")),
+    ).toBe(true);
+
+    // The local simulator may; a Yes from the proxied one is refused and the question stays.
+    env.device.send({ t: "event", n: 2, kind: "say", text: "clean up" });
+    await until(() => env.last().state === "approval");
+    const asked = env.last().approval!;
+    proxied.send({ t: "event", n: 2, kind: "talk", answer: "yes", approval: asked });
+    lan.send({ t: "event", n: 2, kind: "talk", answer: "yes", approval: asked });
+    expect(env.last()).toMatchObject({ state: "approval", approval: asked });
+    // A device's Yes must name the question; a No need not.
+    env.device.send({ t: "event", n: 3, kind: "talk", answer: "yes" });
+    expect(env.last()).toMatchObject({ state: "approval", approval: asked });
+    env.device.send({ t: "event", n: 4, kind: "talk", answer: "no" });
+    await until(() => !env.serving.talk.busy);
+    expect(env.brain().approvals).toEqual([
+      { tool: "Bash", input: { command: "rm -rf ~" }, allowed: false },
+    ]);
+  });
+
+  test("--remote-talk opens it to them", async () => {
+    const env = await start([[reply("Hi.")]], { remoteTalk: true });
+    const proxied = new FakeDevice(env.serving.hub, { proxied: true });
+    proxied.send(hello({ device: "tailnet-sim" }));
+    proxied.send({ t: "event", n: 1, kind: "say", text: "hello" });
+    await until(() => env.last().state === "reply");
+    expect(env.brain().sent).toEqual(["hello"]);
+    expect(env.lines.some((l) => l.startsWith("WARNING: --remote-talk"))).toBe(true);
+  });
+
+  test("the hub marks a device that connects under an --allow-host name as proxied", async () => {
+    const env = await start([[reply("Hi.")]], { allowHosts: ["shrimp.example.ts.net"] });
+    const ws = new WebSocket(`ws://127.0.0.1:${env.port}/device`, {
+      headers: { Host: "shrimp.example.ts.net" },
+    } as unknown as string[]);
+    cleanups.push(() => ws.close());
+    const got: { t: string; code?: string; message?: string }[] = [];
+    ws.onmessage = (m) => got.push(JSON.parse(String(m.data)));
+    await new Promise((r) => (ws.onopen = r));
+    await until(() => got.some((m) => m.t === "challenge"));
+    ws.send(JSON.stringify(hello({ device: "tailnet-sim" })));
+    await until(() => got.some((m) => m.t === "welcome"));
+    ws.send(JSON.stringify({ t: "event", n: 1, kind: "say", text: "hello" }));
+    await until(() => got.some((m) => m.t === "error"));
+    expect(got.find((m) => m.t === "error")!.message).toContain("--remote-talk");
+    expect(env.brain().sent).toEqual([]);
+  });
+});
+
+describe("runaway: turns the brain starts by itself are capped per hour", () => {
+  test("past the cap a turn it starts is cancelled and its say refused; an hour later it may again", async () => {
+    const env = await start([]);
+    const brain = env.brain();
+    for (let i = 0; i < SELF_STARTS_PER_HOUR; i++) await brain.startUnprompted([{ text: "." }]);
+    expect(env.serving.talk.selfStarted).toEqual({
+      lastHour: SELF_STARTS_PER_HOUR,
+      max: SELF_STARTS_PER_HOUR,
+    });
+    await brain.startUnprompted([{ wait: 60_000 }, say("I'm back again!")]);
+    expect(env.last().state).toBe("idle");
+    expect(env.lines.filter((l) => l.includes("(the cap)"))).toHaveLength(1);
+    // A say with no turn open counts too, and is refused past the cap.
+    const client = await mcp(env.url, tokenOf(env));
+    const r = (await client.callTool({
+      name: "say",
+      arguments: { text: "Hello?", done: true },
+    })) as ToolResult;
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toContain("Show a widget instead");
+    expect(env.last().state).toBe("idle");
+    expect(env.lines.filter((l) => l.includes("(the cap)"))).toHaveLength(1);
+    expect(log(env).filter((e) => e.kind === "unprompted" && e.capped)).toHaveLength(2);
+    const health = (await (await fetch(`${env.url}/health`)).json()) as {
+      selfStarted: { lastHour: number };
+    };
+    expect(health.selfStarted.lastHour).toBe(SELF_STARTS_PER_HOUR);
+    env.clock.advance(60 * 60_000);
+    await brain.startUnprompted([say("Tea's ready.")]);
+    await until(() => env.last().state === "reply");
+    expect(env.serving.talk.selfStarted.lastHour).toBe(1);
+  });
+
+  test("a say after the user dismissed the turn does not reopen the overlay", async () => {
+    const env = await start([[{ wait: 50 }, say("Still here!"), reply("and here")]]);
+    await env.api("", { text: "hello" });
+    await env.api("/dismiss", {});
+    await until(() => log(env).some((e) => e.kind === "end"));
+    expect(env.last().state).toBe("idle");
+    expect(states(env)).toEqual(["thinking", "idle"]);
+    expect(env.serving.talk.selfStarted.lastHour).toBe(0);
+  });
+});
+
 describe("the tool table", () => {
   test("runs: reply, reading, the brain's own widgets, app_call; asks: making or changing apps", () => {
     expect(RUNS_WITHOUT_ASKING).toEqual([
@@ -525,19 +658,19 @@ describe("the tool table", () => {
     expect(policyFor("mcp__other__thing", {}, app)).toBe("asks");
   });
 
-  test("the harness's own tools: looking up and reading run, writing runs in its folder, the rest asks", () => {
-    expect(HARNESS_RUNS).toEqual([
-      "WebSearch",
-      "WebFetch",
-      "Read",
-      "Glob",
-      "Grep",
-      "LS",
-      "NotebookRead",
-    ]);
+  test("the harness's own tools: looking up runs; reading and writing run in its folder; the rest asks", () => {
+    // Only looking things up goes to Claude Code as always allowed: a read anywhere would pair
+    // with a fetch that runs without asking (a page could talk the brain into sending files out).
+    expect(HARNESS_RUNS).toEqual(["WebSearch", "WebFetch"]);
     const ctx = { folder: "/data/brain/assistant" };
-    for (const t of ["WebSearch", "WebFetch", "Read", "Glob", "Grep"])
-      expect(policyFor(t, {}, ctx)).toBe("runs");
+    for (const t of ["WebSearch", "WebFetch"]) expect(policyFor(t, {}, ctx)).toBe("runs");
+    expect(policyFor("Read", { file_path: "/data/brain/assistant/notes.md" }, ctx)).toBe("runs");
+    expect(policyFor("Grep", { pattern: "x" }, ctx)).toBe("runs");
+    expect(policyFor("Glob", { pattern: "*.md", path: "notes" }, ctx)).toBe("runs");
+    expect(policyFor("Read", { file_path: "/home/u/.ssh/id_ed25519" }, ctx)).toBe("asks");
+    expect(policyFor("Grep", { pattern: "x", path: "/home/u" }, ctx)).toBe("asks");
+    expect(policyFor("Read", {}, ctx)).toBe("asks");
+    expect(approvalQuestion("Read", { file_path: "/etc/shadow" })).toBe("May I read /etc/shadow?");
     expect(policyFor("Write", { file_path: "/data/brain/assistant/notes.md" }, ctx)).toBe("runs");
     expect(policyFor("Edit", { file_path: "notes/today.md" }, ctx)).toBe("runs");
     expect(policyFor("Write", { file_path: "/data/brain/assistant/../x" }, ctx)).toBe("asks");
@@ -713,7 +846,11 @@ describe("turns the brain starts by itself", () => {
     ]);
     await until(() => env.last().state === "approval");
     expect(env.last().text).toBe('May I run "touch /tmp/x"?');
-    await env.api("/answer", { yes: true });
+    // A yes must name the question (a blind or late yes never answers a newer one).
+    const blind = await env.api("/answer", { yes: true });
+    expect(blind.status).toBe(400);
+    expect(env.last().state).toBe("approval");
+    await env.api("/answer", { yes: true, approval: env.last().approval });
     await played;
     expect(brain.approvals.map((a) => [a.tool, a.allowed])).toEqual([
       ["WebSearch", true],

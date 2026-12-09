@@ -88,6 +88,11 @@ export interface DeviceLink {
   remote?: string;
   /** It came in on the LAN listener (`--lan`): only signed, paired devices get in. */
   lan?: boolean;
+  /**
+   * It came in on the loopback listener under an `--allow-host` name (through a reverse proxy
+   * such as `tailscale serve`), not a loopback name: someone on that network, not this machine.
+   */
+  proxied?: boolean;
 }
 
 /** What the transport calls on the hub for a connection. */
@@ -128,6 +133,18 @@ export interface Actor {
 export const tokenOwner = (name: string): Owner => `token:${name}`;
 
 /** `update` and `dismiss` work for the widget's owner and for any actor with the compose grant. */
+/**
+ * Whether a device may say sentences to the brain and answer its approvals (a Yes can run a
+ * command as the hub's user). Devices on this machine may: the loopback listener under a loopback
+ * name (the simulator in a local browser, a board on USB later). Devices on the LAN listener (the
+ * link is not encrypted yet: anyone who can get between the board and the hub could inject a
+ * "yes") and devices behind an `--allow-host` proxy (the simulator has no sign-in: anyone who can
+ * reach that name) may only with `remoteTalk` (`serve --remote-talk`).
+ */
+export function mayTalk(link: Pick<DeviceLink, "lan" | "proxied">, remoteTalk: boolean): boolean {
+  return remoteTalk || (!link.lan && !link.proxied);
+}
+
 export function mayChange(owner: Owner, by: Actor): boolean {
   return by.compose || by.owner === owner;
 }
@@ -233,6 +250,8 @@ export class Hub {
     lanAllowUnsigned: boolean;
     failDelayMs: number;
   };
+  /** Devices on the LAN listener or behind an `--allow-host` proxy may talk too (`--remote-talk`). */
+  private readonly remoteTalk: boolean;
 
   constructor(
     opts: {
@@ -245,6 +264,12 @@ export class Hub {
       lanAllowUnsigned?: boolean;
       /** How long a failed sign-in waits before it is answered (default 1 s). */
       signInFailDelayMs?: number;
+      /**
+       * Devices on the LAN listener and behind an `--allow-host` proxy may say sentences to the
+       * brain and answer its approvals (default false: only devices on this machine may; the LAN
+       * link is not encrypted yet and the simulator has no sign-in). See `mayTalk`.
+       */
+      remoteTalk?: boolean;
       /** How each owner's widgets are ordered (order.ts); merged over `DEFAULT_ORDER` (the agents by attention, the rest by arrival). */
       order?: OrderSettings;
       /**
@@ -265,6 +290,7 @@ export class Hub {
       lanAllowUnsigned: opts.lanAllowUnsigned ?? false,
       failDelayMs: opts.signInFailDelayMs ?? SIGN_IN_FAIL_DELAY_MS,
     };
+    this.remoteTalk = opts.remoteTalk ?? false;
     // Load (or create) the hub id now: a broken `hub.json` fails at start, not at a sign-in.
     void this.signIn.directory.hubId;
   }
@@ -888,6 +914,16 @@ export class Hub {
     if (e.kind === "say" || e.kind === "talk") {
       const device = describeDevice(d.who!);
       if (!this.talkListener) return this.error(d, "invalid", "this hub has no talk flow");
+      if (!mayTalk(d.link, this.remoteTalk)) {
+        this.refusals.line(
+          `talk: refused a ${e.kind === "say" ? "sentence" : "talk answer"} from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}): only devices on this machine may talk to the brain (serve --remote-talk opens it)`,
+        );
+        return this.error(
+          d,
+          "invalid",
+          "talking to the shrimp is only open to devices on the hub's machine (serve --remote-talk)",
+        );
+      }
       return this.talkListener(
         e.kind === "say"
           ? { kind: "say", text: e.text, device }

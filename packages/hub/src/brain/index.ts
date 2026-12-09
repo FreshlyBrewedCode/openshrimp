@@ -8,6 +8,7 @@ import { BRAIN_ROLES, type Brain, type BrainRole, type BrainStatus } from "./bra
 import { CHEAP_INSTRUCTIONS } from "./cheap.ts";
 import { HARNESS_RUNS, RUNS_WITHOUT_ASKING } from "./policy.ts";
 import {
+  denyFor,
   describeProvider,
   loadRoles,
   modelFor,
@@ -23,7 +24,14 @@ export { HANDOVER_FILE, readHandover } from "./log.ts";
 export { AcpBrain } from "./acp.ts";
 export { ApiBrain } from "./api.ts";
 export { FakeBrain, type FakeStep, type FakeTurn } from "./fake.ts";
-export { loadRoles, parseRoles, ROLES_FILE, type ProviderConfig, type Roles } from "./roles.ts";
+export {
+  DEFAULT_DENY,
+  loadRoles,
+  parseRoles,
+  ROLES_FILE,
+  type ProviderConfig,
+  type Roles,
+} from "./roles.ts";
 export {
   approvalQuestion,
   HARNESS_POLICY,
@@ -95,6 +103,7 @@ export function makeAcpBrain(
     tools,
     allowedTools: ASSISTANT_AUTO_ALLOW,
     harnessAllowed: HARNESS_RUNS,
+    deny: denyFor(acp),
   });
 }
 

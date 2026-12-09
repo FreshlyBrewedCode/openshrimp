@@ -52,6 +52,14 @@ export const AWAIT_MS = LISTEN_MS;
 export const ERROR_MS = 5000;
 /** Bubbles the brain says by itself while the user is in an exchange wait; at most this many. */
 export const SAY_QUEUE_MAX = 3;
+/**
+ * Turns the brain starts by itself (and `say` bubbles with no turn open) count against this cap
+ * per hour (ADR 0012: a brain that wakes itself can loop, and on a subscription every turn spends
+ * the plan the user's own sessions share). Past it, a turn it starts is cancelled at once and its
+ * `say` is refused, with one calm line in the log, until the hour has room again.
+ */
+export const SELF_STARTS_PER_HOUR = 12;
+const HOUR_MS = 3_600_000;
 /** The daily rotation's summary must come within this long; else the session rotates without. */
 export const SUMMARY_TIMEOUT_MS = 60_000;
 /** The handed-over summary is cut to this many characters. */
@@ -97,6 +105,8 @@ export interface TalkFlowOptions {
   /** The brain's own folder: the harness's file writes inside it run without asking. */
   brainFolder?: string;
   approvalTimeoutMs?: number;
+  /** Turns the brain may start by itself in an hour (default `SELF_STARTS_PER_HOUR`). */
+  selfStartsPerHour?: number;
   /** The zone the daily rotation counts days in (default: the hub's, `TZ`). */
   timeZone?: string;
 }
@@ -136,6 +146,10 @@ export class TalkFlow {
   private readonly waiting: Bubble[] = [];
   private readonly log: Log;
   private closed = false;
+  /** When the brain started a turn by itself (or said something with no turn), the last hour. */
+  private selfStarts: number[] = [];
+  /** The cap's calm line was logged for this stretch at the cap. */
+  private capNoted = false;
 
   constructor(private readonly opts: TalkFlowOptions) {
     this.log = opts.log ?? (() => {});
@@ -149,6 +163,40 @@ export class TalkFlow {
   /** The user's turn is running (a sentence is with the brain, or finishing after a reply). */
   get busy(): boolean {
     return this.turn !== null && !this.turn.dismissed && !this.turn.unprompted;
+  }
+
+  /** Turns the brain started by itself in the last hour, and the cap. */
+  get selfStarted(): { lastHour: number; max: number } {
+    return { lastHour: this.recentSelfStarts().length, max: this.selfStartCap };
+  }
+
+  private get selfStartCap(): number {
+    return this.opts.selfStartsPerHour ?? SELF_STARTS_PER_HOUR;
+  }
+
+  private recentSelfStarts(): number[] {
+    const now = this.opts.clock.now();
+    this.selfStarts = this.selfStarts.filter((t) => now - t < HOUR_MS);
+    return this.selfStarts;
+  }
+
+  /** Count one start by the brain itself; false past the cap (logged once per stretch). */
+  private selfStart(what: string): boolean {
+    const recent = this.recentSelfStarts();
+    if (recent.length >= this.selfStartCap) {
+      if (!this.capNoted) {
+        this.capNoted = true;
+        const room = new Date(recent[0]! + HOUR_MS);
+        this.log(
+          `talk: the brain started ${recent.length} turns by itself in the last hour (the cap); further ones are refused until ${room.toISOString().slice(11, 16)} UTC`,
+        );
+      }
+      this.opts.brainLog?.append({ kind: "unprompted", capped: true, what });
+      return false;
+    }
+    this.capNoted = false;
+    recent.push(this.opts.clock.now());
+    return true;
   }
 
   /** Bubbles that wait for the overlay (said by the brain while the user was in an exchange). */
@@ -222,6 +270,14 @@ export class TalkFlow {
       // Nothing to take it (no brain, or the user's turn runs): its approvals are refused.
       void (async () => {
         for await (const e of events) if (e.type === "approval") brain?.answerApproval(e.id, false);
+      })();
+      return;
+    }
+    if (!this.selfStart("a turn")) {
+      // Past the cap: the turn is cancelled at once, its approvals refused.
+      void brain.cancel();
+      void (async () => {
+        for await (const e of events) if (e.type === "approval") brain.answerApproval(e.id, false);
       })();
       return;
     }
@@ -339,11 +395,20 @@ export class TalkFlow {
     return summary ? handoverPrompt(summary, sentence) : sentence;
   }
 
-  /** Yes or No to the approval on show (`approval`: the id the device saw, if it says). */
+  /**
+   * Yes or No to the approval on show. `approval` is the id the answerer saw: a Yes must name it
+   * (a late or blind Yes must never answer a newer question); a No may leave it out.
+   */
   answer(yes: boolean, by: string, approval?: string): TalkResult {
     const x = this.turn;
     const a = x && !x.dismissed ? x.approval : null;
     if (!x || !a) return { ok: false, status: 409, error: "there is no question to answer" };
+    if (yes && approval === undefined)
+      return {
+        ok: false,
+        status: 400,
+        error: "a yes names the question it answers (approval: the id the talk state shows)",
+      };
     if (approval !== undefined && approval !== a.id)
       return { ok: false, status: 409, error: "that question is gone" };
     this.settleApproval(x, yes, by);
@@ -397,6 +462,12 @@ export class TalkFlow {
     if (x?.phase === "summary")
       return result("Not now: write the summary as plain text, with no tools.", true);
     if (!x) {
+      // The user closed this conversation while the brain was still on it: not reopened.
+      if (this.turn?.dismissed && !this.turn.unprompted)
+        return result(
+          "The user closed this conversation: do not reopen it now. End your turn.",
+          true,
+        );
       if (via === "reply")
         return result(
           "Nobody is listening: the user closed the conversation. To speak up by yourself, use say.",
@@ -419,6 +490,11 @@ export class TalkFlow {
 
   /** `say` with no turn running at all: open the overlay now, or wait for it. */
   private sayByItself(b: Bubble): CallToolResult {
+    if (!this.selfStart("say"))
+      return result(
+        `You have spoken up by yourself ${this.selfStartCap} times in the last hour, the most allowed. Show a widget instead, or wait for the user.`,
+        true,
+      );
     if (this.view().state !== "idle") return this.enqueue(b, "say");
     this.opts.brainLog?.append({ kind: "reply", text: b.text, done: b.done, via: "say" });
     this.log("talk: the brain speaks up by itself");

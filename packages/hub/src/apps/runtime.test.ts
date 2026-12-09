@@ -1092,6 +1092,15 @@ describe("a countdown known only at run time (#96)", () => {
     expect(drawn(w.device, "pomodoro.timer.main")?.left).toEqual({
       text: { $countdown: breakEnd },
     });
+
+    // Stop (#96 review): the timer goes, its schedule with it, nothing asks later.
+    await w.advance(ANSWERED_MS); // the answered ask's got-it
+    await w.apps.call("pomodoro", "stop", {});
+    await w.settle();
+    expect(w.hub.ids()).toEqual([]);
+    expect(w.data.schedules.list("app:pomodoro")).toEqual([]);
+    await w.advance(10 * MIN);
+    expect(w.hub.ids()).toEqual([]);
     await w.stop();
   });
 });

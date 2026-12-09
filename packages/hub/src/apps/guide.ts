@@ -124,6 +124,10 @@ export const POMODORO_EXAMPLE = {
       description: "Start 25 minutes of focus.",
       code: 'return await tools.call("run", { what: "Focus", min: 25 });',
     },
+    stop: {
+      description: "Stop the pomodoro.",
+      code: 'await tools.schedule.cancel("timer");\nawait tools.screen.dismiss("main");',
+    },
   },
   functions: {
     run: {

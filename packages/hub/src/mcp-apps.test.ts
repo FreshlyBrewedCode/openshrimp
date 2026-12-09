@@ -198,6 +198,16 @@ describe("building apps", () => {
     expect(p.errors).toEqual([]);
     expect(p.warnings).toEqual([]);
     expect(APP_GUIDE).toContain(JSON.stringify(POMODORO_EXAMPLE));
+    expect(Object.keys(POMODORO_EXAMPLE.actions)).toEqual(["start", "stop"]);
+  });
+
+  test("the pomodoro example passes app_define, its stop action included (#96 review)", async () => {
+    const { call } = await setup();
+    const r = await call("app_define", { manifest: POMODORO_EXAMPLE });
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toContain('Valid: "pomodoro" (Pomodoro).');
+    expect(r.text).not.toContain("failed");
+    expect(r.text).toContain("; stop: ok;");
   });
 
   test("the pomodoro's other tries say exactly what to write (#96)", async () => {

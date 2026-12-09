@@ -302,12 +302,13 @@ tokens: `@anthropic-ai/tokenizer`, the legacy Claude tokenizer, relative rather 
 | instructions                                                            |    823 |    195 |
 | **an assistant session**                                                |  9,762 |  2,497 |
 | a watched session (no tools, its instructions)                          |    333 |     79 |
-| `guide` widget's answer (only when called)                              | 10,090 |  2,884 |
-| `guide` app's answer (only when called)                                 |  9,563 |  2,688 |
+| `guide` widget's answer (only when called)                              | 10,114 |  2,889 |
+| `guide` app's answer (only when called)                                 |  9,703 |  2,725 |
 
 The guide rows were measured for #96: the run-time countdown and the pomodoro example added
 1,142 and 3,045 bytes (324 and 890 tokens) to the two answers, and nothing to a session (`show`'s
-brief is unchanged).
+brief is unchanged). #96's review added the pomodoro's `stop` action and #95's the List's
+"one beside a caption" (the app answer +132 bytes, 37 tokens; the widget answer +22, 5).
 
 Before #54 `show` alone was 24,754 bytes (7,367 tokens): its input schema spelled out the whole
 catalog and its description was the design prompt, and an assistant session came to about 9,550

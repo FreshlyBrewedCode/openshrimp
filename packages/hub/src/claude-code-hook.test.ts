@@ -459,6 +459,67 @@ describe("hook script → hub", () => {
       ).toBe("do it");
     });
 
+    // gawk in a UTF-8 locale once rejected a byte range in the script's first awk program, and
+    // the hook sent nothing at all (#91). The tests run the hook with a bare environment (the C
+    // locale), so each locale is set here. C.UTF-8 is built into glibc (no locale archive).
+    const LOCALES = (
+      [
+        {},
+        { LANG: "C" },
+        { LC_ALL: "C" },
+        { LANG: "C.UTF-8" },
+        { LC_ALL: "C.UTF-8" },
+        { LANG: "en_US.UTF-8" },
+        { LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8", LC_CTYPE: "en_US.UTF-8" },
+      ] as Record<string, string>[]
+    ).map((l) =>
+      process.env.LOCALE_ARCHIVE ? { ...l, LOCALE_ARCHIVE: process.env.LOCALE_ARCHIVE } : l,
+    );
+
+    test.each(LOCALES)("any locale, the same headline from non-ASCII text: %o", async (locale) => {
+      const prompt = "Überprüfe die Größenänderung der Überschriften für schmale Spalten";
+      expect(await headlineOf(prompt, { env: locale })).toBe(cutWords(prompt, 40));
+      expect(await headlineOf("Grüße 🦐 aus Köln", { env: locale })).toBe("Grüße 🦐 aus Köln");
+      const title = JSON.stringify({
+        type: "custom-title",
+        customTitle: "Überschriften: **größer** für 🦐",
+        sessionId: SID,
+      });
+      const turn = JSON.stringify({ type: "user", message: { role: "user", content: "Ärger" } });
+      expect(
+        await headlineOf("Mach weiter, bitte", { env: locale, transcript: [turn, title] }),
+      ).toBe("Überschriften: größer für 🦐");
+    });
+
+    test.each(LOCALES)("any locale, a non-ASCII project name and question: %o", async (locale) => {
+      const { serving, token } = start();
+      const dir = project("Größenänderungs-Überschriften-Projekt");
+      const env = {
+        OPENSHRIMP_URL: serving.url,
+        OPENSHRIMP_TOKEN: token,
+        CLAUDE_PROJECT_DIR: dir,
+        ...locale,
+      };
+      const r = await hook(
+        event(
+          "PreToolUse",
+          {
+            tool_name: "AskUserQuestion",
+            tool_input: { questions: [{ question: "Soll ich die Größe ändern?", options: [] }] },
+          },
+          dir,
+        ),
+        env,
+      );
+      expect(r).toMatchObject({ code: 0, out: "", err: "" });
+      // At most 24 characters, never half of one.
+      expect(await until(() => seen(serving, SID), "agent")).toMatchObject({
+        project: "Größenänderungs-Überschr",
+        headline: "Soll ich die Größe ändern?",
+        state: "Needs you",
+      });
+    });
+
     test("headline=off: no headline and no question leave the session", async () => {
       expect(await headlineOf("my secret plan", { env: { OPENSHRIMP_HEADLINE: "off" } })).toBe(
         undefined,

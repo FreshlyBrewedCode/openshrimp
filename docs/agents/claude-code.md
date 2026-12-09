@@ -163,7 +163,9 @@ commands' arguments, the transcript. The token goes to `curl` on stdin, not on i
 ## How it stays out of the way
 
 The hooks must never slow down or break a session, so `hooks/report.sh` is POSIX `sh` + `curl` +
-`awk` (nothing to install: no node, bun or jq). It exits 0 and prints nothing whatever happens
+`awk` (nothing to install: no node, bun or jq). Every `awk` and `tr` runs with `LC_ALL=C`, so the
+user's locale changes nothing (#91: gawk under a UTF-8 locale rejected the script's byte range
+and the hook sent nothing); the tests run it under `C`, `C.UTF-8` and `en_US.UTF-8`. It exits 0 and prints nothing whatever happens
 (hub not running, no token, odd input), reads only the first 16 KB of the event (and at a prompt the transcript's last 256 KB, for the title), and sends in the
 background with a 1 s connect and 2 s total timeout. Only SessionEnd waits (at most 1 s, while
 the session closes), so a late "done" can never undo the removal. Measured on a VM (100 runs, a real event): a hook takes about 5 ms wall time, about 2 ms more

@@ -29,8 +29,8 @@
 //!
 //! Idle (`shrimp_core::idle`): without a press or news the screen dims after `dim_after` and
 //! turns off after `off_after` (the panel asleep, nothing drawn, the link and the clock up); a
-//! press wakes it (that first press does nothing else), and so does a widget that newly wants
-//! attention. Speed, easing, the idle times and the brightness are `tune` settings kept in NVS
+//! press wakes it (that first press does nothing else), and so does a widget that wants more
+//! attention than before (it starts asking, also after done; a new ask; [`idle::rising`]). Speed, easing, the idle times and the brightness are `tune` settings kept in NVS
 //! ([`store`]).
 //!
 //! Panel preview (a design tool over USB): `preview.sh` streams an image over the serial
@@ -1329,9 +1329,10 @@ fn main() -> anyhow::Result<()> {
 
         let now = now_us();
         let now_ms = now / 1000;
-        // News for the idle count: a widget new on screen, or newly wanting attention.
+        // News for the idle count: a widget new on screen, or wanting attention more than before
+        // (starting to ask, also after done; a new ask; a peek).
         if let Some(scene) = hub.scene.as_ref().filter(|_| had_events) {
-            let next = idle::seen(scene, &|id| hub.widget(id).map(|w| w.status));
+            let next = idle::seen(scene, |id| hub.widget(id));
             if next != seen {
                 let n = idle::news(&seen, &next);
                 // Nobody must miss an ask: attention ends a preview.
@@ -1346,9 +1347,9 @@ fn main() -> anyhow::Result<()> {
                 // An ask while the tiles are open: its peek shows over them, and leaving lands
                 // on it.
                 if n == News::Attention && cc.open {
-                    if let Some(w) = next.wanting.iter().find(|w| !seen.wanting.contains(w)) {
+                    if let Some(w) = idle::rising(&seen, &next) {
                         log::info!("control: {w} wants attention; its peek shows over the tiles");
-                        cc.peek = Some(w.clone());
+                        cc.peek = Some(w.into());
                         dirty = true;
                     }
                 }

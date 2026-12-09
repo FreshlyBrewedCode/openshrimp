@@ -18,6 +18,8 @@
 //! - [`buttons`] is the one table from a physical button to what it does; [`idle`] dims the
 //!   screen and turns it off; [`pace`] times a device's moves (speed, easing, the frame
 //!   schedule); [`settings`] are what a person tunes on the device and it keeps.
+//! - [`overlay`] is the shrimp overlay (talking with the shrimp): the hub's `talk` state drawn
+//!   over the dimmed scene, the buttons while it is open, and the double press that opens it.
 //! - [`preview`] is the panel preview's wire format: an image streamed over USB to the panel
 //!   for judging a design at true size (a development tool, not the hub's protocol).
 //! - [`sign_in`] signs the hub's challenge with the device's Ed25519 key (ADR 0009).
@@ -41,6 +43,7 @@ pub mod input;
 pub mod layout;
 pub mod morph;
 pub mod num;
+pub mod overlay;
 pub mod pace;
 pub mod press;
 pub mod preview;

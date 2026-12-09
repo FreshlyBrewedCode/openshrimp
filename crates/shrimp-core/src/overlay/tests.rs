@@ -1,0 +1,490 @@
+//! The overlay's state machine, its button map, the double press, the text fit and what it
+//! draws. The lab's `packages/lab/src/sim/overlay.test.ts` checks the same numbers.
+
+use super::*;
+use crate::font::EstimateMeasure;
+use alloc::string::ToString;
+use alloc::vec;
+
+const M: EstimateMeasure = EstimateMeasure;
+
+fn dismiss() -> Option<Event> {
+    Some(Event::Talk {
+        answer: "dismiss",
+        approval: None,
+    })
+}
+
+fn reply(text: &str, awaits: bool) -> Talk {
+    Talk {
+        awaits,
+        ..Talk::with_text(TalkState::Reply, text)
+    }
+}
+
+fn approval() -> Talk {
+    Talk {
+        approval: Some("q1".into()),
+        no: Some("No".into()),
+        yes: Some("Yes".into()),
+        ..Talk::with_text(TalkState::Approval, "Send it to the list?")
+    }
+}
+
+/// An overlay the hub has opened in `t` at 0, the shrimp up.
+fn showing(t: Talk) -> Overlay {
+    let mut o = Overlay::default();
+    o.hub(t, 0, &M);
+    o
+}
+
+// ---------- the double press ----------
+
+#[test]
+fn a_second_press_within_the_window_is_a_double_press() {
+    let mut d = DoublePress::default();
+    d.first(1000);
+    assert!(d.pending());
+    assert_eq!(d.next_at(), Some(1000 + DOUBLE_MS));
+    assert!(!d.poll(1000 + DOUBLE_MS - 1));
+    assert!(d.second(1000 + DOUBLE_MS - 1));
+    assert!(!d.pending());
+    // The single press is used up: nothing acts later.
+    assert!(!d.poll(5000));
+}
+
+#[test]
+fn a_single_press_acts_when_the_window_has_passed() {
+    let mut d = DoublePress::default();
+    d.first(1000);
+    assert!(!d.second(1000 + DOUBLE_MS), "the window ends at 250 ms");
+    assert!(d.poll(1000 + DOUBLE_MS));
+    assert!(!d.poll(1000 + DOUBLE_MS + 1), "once");
+    assert!(!d.second(1100 + DOUBLE_MS), "nothing waits now");
+    assert_eq!(DOUBLE_MS, 250);
+}
+
+#[test]
+fn a_press_with_no_single_press_waiting_is_no_second_press() {
+    let mut d = DoublePress::default();
+    assert!(!d.second(10));
+    d.first(20);
+    d.cancel();
+    assert!(!d.second(30));
+    assert_eq!(d.next_at(), None);
+}
+
+// ---------- the state machine and the buttons ----------
+
+#[test]
+fn the_double_press_opens_listening_and_says_listen_start() {
+    let mut o = Overlay::default();
+    assert!(!o.open());
+    assert_eq!(o.begin(100), Event::ListenStart);
+    assert!(o.open());
+    assert!(o.mine());
+    assert_eq!(o.talk().state, TalkState::Listening);
+    // The hub agrees: nothing changes on screen.
+    let before = o.clone();
+    o.hub(Talk::of(TalkState::Listening), 150, &M);
+    assert_eq!(o, before);
+}
+
+#[test]
+fn listening_middle_sends_left_dismisses_right_does_nothing() {
+    let mut o = Overlay::default();
+    o.begin(0);
+    assert_eq!(o.press(Button::Bottom, 10), None);
+    assert_eq!(o.talk().state, TalkState::Listening);
+    assert_eq!(
+        o.press(Button::Middle, 20),
+        Some(Event::ListenEnd { text: None })
+    );
+    assert_eq!(o.talk().state, TalkState::Thinking);
+
+    let mut o = Overlay::default();
+    o.begin(0);
+    assert_eq!(o.press(Button::Top, 20), dismiss());
+    assert!(!o.open());
+}
+
+#[test]
+fn thinking_left_dismisses_and_nothing_else_does_anything() {
+    let mut o = showing(Talk::of(TalkState::Thinking));
+    assert_eq!(o.press(Button::Middle, 10), None);
+    assert_eq!(o.press(Button::Bottom, 10), None);
+    assert_eq!(o.talk().state, TalkState::Thinking);
+    assert_eq!(o.press(Button::Top, 10), dismiss());
+    assert!(!o.open());
+}
+
+#[test]
+fn a_reply_that_ends_goes_on_any_press() {
+    for b in [Button::Top, Button::Middle, Button::Bottom] {
+        let mut o = showing(reply("Pasta timer set: 12 minutes.", false));
+        assert_eq!(o.press(b, 10), dismiss(), "{b:?}");
+        assert!(!o.open());
+    }
+}
+
+#[test]
+fn a_reply_that_awaits_goes_on_left_and_middle_listens_at_once() {
+    let mut o = showing(reply("For how long?", true));
+    assert_eq!(o.press(Button::Bottom, 10), None);
+    assert_eq!(o.talk().state, TalkState::Reply);
+    assert_eq!(o.press(Button::Middle, 10), Some(Event::ListenStart));
+    assert_eq!(o.talk().state, TalkState::Listening);
+    assert!(o.mine());
+
+    let mut o = showing(reply("For how long?", true));
+    assert_eq!(o.press(Button::Top, 10), dismiss());
+}
+
+#[test]
+fn an_approval_takes_left_for_no_and_right_for_yes_with_its_id() {
+    let mut o = showing(approval());
+    assert_eq!(o.press(Button::Middle, 10), None);
+    assert_eq!(o.talk().state, TalkState::Approval);
+    assert_eq!(
+        o.press(Button::Top, 10),
+        Some(Event::Talk {
+            answer: "no",
+            approval: Some("q1".into())
+        })
+    );
+    assert_eq!(o.talk().state, TalkState::Thinking);
+
+    let mut o = showing(approval());
+    assert_eq!(
+        o.press(Button::Bottom, 10),
+        Some(Event::Talk {
+            answer: "yes",
+            approval: Some("q1".into())
+        })
+    );
+}
+
+#[test]
+fn an_error_goes_on_any_press_and_says_nothing() {
+    for b in [Button::Top, Button::Middle, Button::Bottom] {
+        let mut o = showing(Talk::with_text(TalkState::Error, "I can't talk here yet."));
+        assert_eq!(o.press(b, 10), None);
+        assert!(!o.open());
+    }
+}
+
+#[test]
+fn a_closed_overlay_takes_no_press() {
+    let mut o = Overlay::default();
+    assert_eq!(o.press(Button::Middle, 0), None);
+    assert!(!o.open());
+}
+
+#[test]
+fn the_hub_is_the_truth_again_after_a_press() {
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 100);
+    o.hub(reply("Done.", false), 900, &M);
+    assert_eq!(o.talk().state, TalkState::Reply);
+    o.hub(Talk::idle(), 5000, &M);
+    assert!(!o.open());
+    assert!(!o.mine());
+}
+
+// ---------- the device's timers ----------
+
+#[test]
+fn listening_without_speech_closes_after_8_s_on_the_device_that_opened_it() {
+    let mut o = Overlay::default();
+    o.begin(1000);
+    assert_eq!(o.next_at(1000 + RISE_MS), Some(1000 + SILENCE_MS));
+    assert_eq!(o.poll(1000 + SILENCE_MS - 1), None);
+    assert_eq!(o.poll(1000 + SILENCE_MS), dismiss());
+    assert!(!o.open());
+    assert_eq!(SILENCE_MS, 8000);
+}
+
+#[test]
+fn speech_holds_the_silence_and_it_counts_again_when_speech_stops() {
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.hear(true, 2000);
+    assert_eq!(o.poll(20_000), None);
+    assert_eq!(o.next_at(20_000), None);
+    o.hear(false, 20_000);
+    assert_eq!(o.poll(20_000 + SILENCE_MS - 1), None);
+    assert_eq!(o.poll(20_000 + SILENCE_MS), dismiss());
+}
+
+#[test]
+fn listening_the_hub_started_elsewhere_does_not_time_out_here() {
+    // A second device sees the hub's listening (a reply that awaited): its timer does not run.
+    let mut o = showing(Talk::of(TalkState::Listening));
+    assert!(!o.mine());
+    assert_eq!(o.poll(60_000), None);
+    assert!(o.open());
+}
+
+#[test]
+fn listening_after_a_reply_that_awaits_times_out_on_the_device_that_sent() {
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 500);
+    o.hub(reply("For how long?", true), 2000, &M);
+    o.hub(Talk::of(TalkState::Listening), 6000, &M);
+    assert_eq!(o.poll(6000 + SILENCE_MS), dismiss());
+}
+
+#[test]
+fn an_error_closes_after_5_s_and_says_nothing() {
+    let mut o = showing(Talk::with_text(TalkState::Error, "I can't talk here yet."));
+    assert_eq!(o.next_at(RISE_MS), Some(ERROR_MS));
+    assert_eq!(o.poll(ERROR_MS - 1), None);
+    assert!(o.open());
+    assert_eq!(o.poll(ERROR_MS), None);
+    assert!(!o.open());
+}
+
+// ---------- the shrimp's rise ----------
+
+#[test]
+fn the_shrimp_rises_in_640_ms_and_sinks_as_long() {
+    let mut o = Overlay::default();
+    o.begin(1000);
+    assert_eq!(o.up(1000), 0.0);
+    assert!(o.up(1320) > 0.0 && o.up(1320) < 1.0);
+    assert_eq!(o.up(1000 + RISE_MS), 1.0);
+    assert_eq!(o.next_at(1100), Some(1100 + FRAME_MS));
+    o.press(Button::Top, 3000);
+    assert!(!o.open());
+    assert!(o.shows(3000 + RISE_MS - 1));
+    assert!(!o.shows(3000 + RISE_MS));
+    // Opened again while it sinks: it rises from where it is.
+    o.begin(3000 + RISE_MS / 2);
+    let mid = o.up(3000 + RISE_MS / 2);
+    assert!(mid > 0.0 && mid < 1.0, "{mid}");
+    assert_eq!(o.up(3000 + RISE_MS), 1.0);
+}
+
+// ---------- text that does not fit ----------
+
+#[test]
+fn a_short_text_is_three_lines_of_17_or_fewer() {
+    let f = fit(
+        "Trash goes out at 7. I set a reminder for a quarter to.",
+        &M,
+    );
+    assert_eq!(f.size, 17.0);
+    assert_eq!(f.line_height, 21.0);
+    assert_eq!(f.pages.len(), 1);
+    assert!(f.lines() <= 3, "{:?}", f.pages);
+    assert!(f.w <= 176.0);
+}
+
+#[test]
+fn a_longer_text_takes_the_floor_of_15_in_four_lines() {
+    let t = "The pasta timer is set for twelve minutes and I will tell you when the water boils.";
+    let f = fit(t, &M);
+    assert_eq!(f.size, 15.0);
+    assert_eq!(f.line_height, 19.0);
+    assert_eq!(f.pages.len(), 1, "{:?}", f.pages);
+    assert!(f.lines() <= 4);
+    assert_eq!(f.pages[0].join(" "), t);
+}
+
+#[test]
+fn the_longest_text_pages_and_each_page_that_goes_on_says_so() {
+    let t = "I moved the dentist to Thursday at 10, told Sam you will be late, and set a reminder for the train at 8:40 so you have time to pack the bag.";
+    assert!(t.len() <= 140);
+    let f = fit(t, &M);
+    assert_eq!(f.size, 15.0);
+    assert_eq!(f.pages.len(), 2, "{:?}", f.pages);
+    // The lab's `overlay.test.ts` lays it out the same.
+    assert_eq!(f.pages.iter().map(Vec::len).collect::<Vec<_>>(), vec![4, 3]);
+    assert!(f.pages.iter().all(|p| p.len() <= 4));
+    assert!(f.pages[0].last().unwrap().ends_with(MORE));
+    assert!(!f.pages[1].last().unwrap().ends_with(MORE));
+    let joined = f
+        .pages
+        .iter()
+        .flatten()
+        .map(|l| l.trim_end_matches(MORE).to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(joined, t);
+    for (p, ws) in f.pages.iter().zip(&f.widths) {
+        for (l, w) in p.iter().zip(ws) {
+            assert!(*w <= 176.0 + 0.01, "{l}: {w}");
+        }
+    }
+    // Each page stays a message's time of its lines, then round again.
+    let first = message_ms(f.pages[0].len());
+    assert_eq!(f.page_at(0), 0);
+    assert_eq!(f.page_at(first - 1), 0);
+    assert_eq!(f.page_at(first), 1);
+    let total = first + message_ms(f.pages[1].len());
+    assert_eq!(f.page_at(total), 0);
+    assert_eq!(f.next_turn(10), Some(first));
+    assert_eq!(f.next_turn(first), Some(total));
+}
+
+#[test]
+fn a_word_wider_than_the_bubble_breaks() {
+    let f = fit("Supercalifragilisticexpialidociousandthensome", &M);
+    assert!(f.pages.iter().flatten().count() >= 2);
+    assert!(f.w <= 176.0);
+}
+
+#[test]
+fn a_message_lasts_4_s_and_1_5_s_a_further_line() {
+    assert_eq!(message_ms(1), 4000);
+    assert_eq!(message_ms(3), 7000);
+    assert_eq!(message_ms(0), 4000);
+}
+
+// ---------- what it draws ----------
+
+fn drawn(o: &Overlay, now: Ms) -> DisplayList {
+    let mut l = DisplayList::default();
+    o.push(&mut l, now);
+    l
+}
+
+fn glyphs(l: &DisplayList) -> Vec<GlyphId> {
+    l.cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Glyph { glyph, .. } => Some(*glyph),
+            _ => None,
+        })
+        .collect()
+}
+
+fn texts(l: &DisplayList) -> Vec<String> {
+    l.cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Text(t) => Some(t.text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_bubble_shows_once_the_shrimp_is_up() {
+    let o = showing(reply("Trash goes out at 7.", false));
+    let rising = drawn(&o, RISE_MS / 2);
+    assert_eq!(glyphs(&rising), vec![GlyphId::Assistant]);
+    assert!(texts(&rising).is_empty());
+    let up = drawn(&o, RISE_MS);
+    assert_eq!(glyphs(&up), vec![GlyphId::Assistant, GlyphId::TalkTail]);
+    assert_eq!(texts(&up), vec!["Trash goes out at 7.".to_string()]);
+}
+
+#[test]
+fn the_shrimp_sits_36_below_the_edge_and_the_bubble_72_above_it() {
+    let o = showing(reply("Trash goes out at 7.", false));
+    let l = drawn(&o, RISE_MS);
+    let Some(Cmd::Glyph { rect, .. }) = l.cmds.iter().find(|c| matches!(c, Cmd::Glyph { .. }))
+    else {
+        panic!("no shrimp")
+    };
+    assert_eq!(*rect, PxRect::from_units(70.0, 164.0, 112.0, 112.0));
+    // The bubble: warm white, its bottom at 168, one line of 21 and 11 above and below.
+    let bubble = l
+        .cmds
+        .iter()
+        .find_map(|c| match c {
+            Cmd::Fill { rect, color, .. } if *color == W => Some(*rect),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(bubble.y + bubble.h, to_fx(168.0, SCALE));
+    assert_eq!(bubble.h, to_fx(43.0, SCALE));
+}
+
+#[test]
+fn listening_and_thinking_have_no_tail() {
+    let l = drawn(&showing(Talk::of(TalkState::Listening)), RISE_MS);
+    assert_eq!(glyphs(&l), vec![GlyphId::Assistant]);
+    let l = drawn(&showing(Talk::of(TalkState::Thinking)), RISE_MS);
+    assert_eq!(glyphs(&l), vec![GlyphId::Assistant]);
+}
+
+#[test]
+fn thinking_changes_only_the_dots_and_only_every_300_ms() {
+    let o = showing(Talk::of(TalkState::Thinking));
+    // 1200 ms: the fourth round's first step (the first dot); 1500: the second dot.
+    let a = drawn(&o, 1200);
+    let b = drawn(&o, 1400);
+    assert_eq!(a, b, "the same step draws the same commands");
+    let c = drawn(&o, 1500);
+    assert_eq!(a.cmds.len(), c.cmds.len());
+    let changed: Vec<usize> = (0..a.cmds.len())
+        .filter(|i| a.cmds[*i] != c.cmds[*i])
+        .collect();
+    assert_eq!(changed.len(), 2, "one dot lifts, one settles: {changed:?}");
+    // The beat with none (900 to 1200 ms): only the lifted dot settles.
+    let beat = drawn(&o, 1000);
+    let changed = (0..a.cmds.len())
+        .filter(|i| a.cmds[*i] != beat.cmds[*i])
+        .count();
+    assert_eq!(changed, 1);
+    assert_eq!(o.next_at(1000), Some(1200));
+}
+
+#[test]
+fn an_approval_draws_no_and_yes_under_the_side_buttons() {
+    let l = drawn(&showing(approval()), RISE_MS);
+    let t = texts(&l);
+    assert_eq!(t, vec!["Send it to the list?", "No", "Yes"]);
+    let pills: Vec<PxRect> = l
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Stroke { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pills.len(), 2);
+    assert_eq!(pills[0], PxRect::from_units(32.0, 6.0, 56.0, 28.0));
+    assert_eq!(pills[1], PxRect::from_units(152.0, 6.0, 56.0, 28.0));
+}
+
+#[test]
+fn a_long_reply_turns_its_pages() {
+    let t = "I moved the dentist to Thursday at 10, told Sam you will be late, and set a reminder for the train at 8:40 so you have time to pack the bag.";
+    let o = showing(reply(t, false));
+    let f = o.fit().unwrap().clone();
+    let first = texts(&drawn(&o, RISE_MS));
+    assert_eq!(first, f.pages[0]);
+    let turn = message_ms(f.pages[0].len());
+    assert_eq!(texts(&drawn(&o, turn)), f.pages[1]);
+    assert_eq!(o.next_at(RISE_MS), Some(turn));
+}
+
+#[test]
+fn nothing_is_drawn_once_the_shrimp_has_sunk() {
+    let mut o = showing(reply("Done.", false));
+    o.hub(Talk::idle(), 5000, &M);
+    assert!(!drawn(&o, 5000 + RISE_MS / 2).cmds.is_empty());
+    assert!(drawn(&o, 5000 + RISE_MS).cmds.is_empty());
+}
+
+#[test]
+fn the_dim_keeps_half_of_every_colour() {
+    assert_eq!(dim_color(Color(0xF4EFE8), 0.5), Color(0x7A7874));
+    assert_eq!(dim_color(Color(0xFF6A3D), 0.5), Color(0x80351F));
+    assert_eq!(dim_color(K, 0.5), K);
+    let mut l = DisplayList::default();
+    fill(&mut l, 0.0, 0.0, 10.0, 10.0, 0.0, Color(0xFFFFFF));
+    dim(&mut l);
+    assert!(matches!(
+        l.cmds[0],
+        Cmd::Fill {
+            color: Color(0x808080),
+            ..
+        }
+    ));
+}

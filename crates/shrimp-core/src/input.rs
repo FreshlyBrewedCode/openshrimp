@@ -116,8 +116,10 @@ impl Pending {
     }
 
     fn keep_ms(&self) -> Ms {
-        match self.event {
-            Event::Button { .. } => BUTTON_KEEP_MS,
+        match &self.event {
+            // A press, and talking: news only now (an approval's answer keeps like a choice's).
+            Event::Button { .. } | Event::ListenStart | Event::ListenEnd { .. } => BUTTON_KEEP_MS,
+            Event::Talk { answer, .. } if *answer == "dismiss" => BUTTON_KEEP_MS,
             _ => ANSWER_KEEP_MS,
         }
     }

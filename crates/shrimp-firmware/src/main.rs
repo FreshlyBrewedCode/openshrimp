@@ -77,10 +77,11 @@ use shrimp_core::idle::{self, Idle, News, Power, Seen};
 use shrimp_core::input::{button_choice, ButtonChoice, Outbox};
 use shrimp_core::layout::Answer;
 use shrimp_core::morph::Content;
+use shrimp_core::overlay::{self as ov, DoublePress, Overlay};
 use shrimp_core::press::{Act, Presses, View};
 use shrimp_core::preview::{Fault, Header, Reply};
 use shrimp_core::protocol::{
-    Edge, Event as HubEvent, Hello, HubMessage, SceneDots, ScenePeek, PROTOCOL_VERSION,
+    Edge, Event as HubEvent, Hello, HubMessage, SceneDots, ScenePeek, Talk, PROTOCOL_VERSION,
 };
 use shrimp_core::raster::Filter;
 use shrimp_core::settings::{SetError, Settings};
@@ -666,6 +667,12 @@ fn main() -> anyhow::Result<()> {
     let mut dots_at: Option<i64> = None;
     let mut was_active = true;
     let mut os_was = false;
+    // The shrimp overlay (`shrimp_core::overlay`, #118): the hub's talk state drawn over the
+    // dimmed scene, the double press of the middle button that opens it, and when its picture
+    // changes next by itself (the shrimp rising, the dots, a page; monotonic ms).
+    let mut talk = Overlay::default();
+    let mut double = DoublePress::default();
+    let mut talk_at: Option<i64> = None;
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
     let mut target = locals.boot.frame.clone();
     let mut on_screen = target.clone();
@@ -707,6 +714,22 @@ fn main() -> anyhow::Result<()> {
                 "input: button {} {} to the hub{}",
                 $b.name(),
                 if $long { "long" } else { "short" },
+                if live { "" } else { " (waits for the link)" }
+            );
+        }};
+    }
+    // Talking: the overlay's events to the hub (numbered, waiting for the link like a press).
+    macro_rules! to_talk {
+        ($e:expr, $ms:expr) => {{
+            let e: HubEvent = $e;
+            let live = link == Link::Live;
+            let what = format!("{e:?}");
+            let json = outbox.push(e, $ms, live);
+            if live && net.as_mut().is_some_and(|n| n.send(&json)) {
+                sent_events += 1;
+            }
+            log::info!(
+                "talk: {what} to the hub{}",
                 if live { "" } else { " (waits for the link)" }
             );
         }};
@@ -866,6 +889,10 @@ fn main() -> anyhow::Result<()> {
             }
         }
         if let Some(t) = idle.next_at(now / 1000, FADE_STEP_MS) {
+            wake = wake.min(t * 1000);
+        }
+        // The overlay's next picture or timer, and the end of the double press's window.
+        for t in [talk_at, double.next_at()].into_iter().flatten() {
             wake = wake.min(t * 1000);
         }
         // The press clock's next step or frame, the OS's "Off", the tiles closing by themselves.
@@ -1081,7 +1108,18 @@ fn main() -> anyhow::Result<()> {
                             );
                         }
                         side = None;
-                        if b != Button::Middle && !woke && power_at.is_none() {
+                        // The second press of a double press opens the overlay, listening, as
+                        // it goes down; the rest of this press does nothing.
+                        if b == Button::Middle && !woke && double.second(ms) {
+                            let e = talk.begin(ms);
+                            log::info!("NUM|talk|open|double_press|uptime_ms={}", ms - t_boot / 1000);
+                            to_talk!(e, ms);
+                            swallow = Some(b);
+                            dirty = true;
+                            continue;
+                        }
+                        // While the overlay is open a hold on left or right answers nothing.
+                        if b != Button::Middle && !woke && power_at.is_none() && !talk.open() {
                             side = if cc.open {
                                 let w = &locals.confirm;
                                 (cc.page == Page::Confirm)
@@ -1184,6 +1222,8 @@ fn main() -> anyhow::Result<()> {
                         if link != Link::Down {
                             link = Link::Down;
                             hub.reset();
+                            talk.hub(Talk::idle(), t / 1000, &FontMeasure);
+                            double.cancel();
                         }
                         t_down.get_or_insert(t);
                     }
@@ -1219,6 +1259,10 @@ fn main() -> anyhow::Result<()> {
                     }
                     link = Link::Down;
                     hub.reset();
+                    // Nobody to talk to: the overlay closes (the hub sends it again after the
+                    // next `welcome` if it is still open there).
+                    talk.hub(Talk::idle(), t / 1000, &FontMeasure);
+                    double.cancel();
                     // A refusal stays on screen while the board keeps trying and the hub keeps
                     // answering; a connect that fails (the hub is gone) says so instead.
                     if !was_open || !why.refused() {
@@ -1247,6 +1291,24 @@ fn main() -> anyhow::Result<()> {
                             if outbox.ack(k).is_some() {
                                 acks += 1;
                             }
+                        }
+                        Effect::Talk(said) => {
+                            let ms = t / 1000;
+                            let (was, state) = (talk.open(), said.state);
+                            talk.hub(said, ms, &FontMeasure);
+                            log::info!(
+                                "NUM|talk|hub|state={}|pages={}|size={}",
+                                state.name(),
+                                talk.fit().map_or(0, |f| f.pages.len()),
+                                talk.fit().map_or(0.0, |f| f.size)
+                            );
+                            // The shrimp addresses you: a dimmed or dark screen wakes.
+                            if !was && talk.open() {
+                                idle.news(News::Attention, ms);
+                                double.cancel();
+                            }
+                            dirty = true;
+                            pending_rx.get_or_insert(t);
                         }
                         Effect::Challenge { v, hub_id, nonce } => {
                             let since_open = t_open.map_or(-1, |o| (t - o) / 1000);
@@ -1320,6 +1382,8 @@ fn main() -> anyhow::Result<()> {
                             link = Link::Live;
                             n.welcomed();
                             why = Why::Hub;
+                            // The hub sends its talk state after `welcome` when it is not idle.
+                            talk.hub(Talk::idle(), t / 1000, &FontMeasure);
                             // What the hub never acknowledged, if it is still fresh: once more.
                             let again = outbox.resend(t / 1000);
                             if !again.is_empty() {
@@ -1467,6 +1531,27 @@ fn main() -> anyhow::Result<()> {
                         );
                         effect!(eff, ms);
                         dirty = true;
+                    } else if talk.open() {
+                        // The overlay takes every press while it is open.
+                        let before = talk.talk().state;
+                        let e = talk.press(b, ms);
+                        log::info!(
+                            "talk: {} on {} -> {}",
+                            b.name(),
+                            before.name(),
+                            talk.talk().state.name()
+                        );
+                        if let Some(e) = e {
+                            to_talk!(e, ms);
+                        }
+                        dirty = true;
+                    } else if b == Button::Middle
+                        && link == Link::Live
+                        && showing == Showing::Hub(None)
+                    {
+                        // A double press means something here: the single press waits for the
+                        // window (`overlay::DOUBLE_MS`), then goes to the hub.
+                        double.first(ms);
                     } else if matches!(showing, Showing::Hub(_)) {
                         to_hub!(b, false, ms);
                     } else {
@@ -1532,6 +1617,28 @@ fn main() -> anyhow::Result<()> {
                     dirty = true;
                 }
             }
+        }
+
+        // The double press's window has passed: the single middle press acts now.
+        if double.poll(now_ms) {
+            if talk.open() || cc.open || !matches!(showing, Showing::Hub(_)) {
+                log::info!("input: middle dropped (the screen changed under it)");
+            } else {
+                to_hub!(Button::Middle, false, now_ms);
+            }
+        }
+        // The overlay's own timers: listening without speech closes, an error bubble closes.
+        let was_open = talk.open();
+        if let Some(e) = talk.poll(now_ms) {
+            log::info!("talk: closes (no speech for {} s)", ov::SILENCE_MS / 1000);
+            to_talk!(e, now_ms);
+        }
+        if was_open != talk.open() {
+            dirty = true;
+        }
+        // While it is open the screen stays lit.
+        if talk.open() {
+            idle.hold(now_ms);
         }
 
         // Idle: dim, off, and the panel's power and brightness.
@@ -1863,13 +1970,14 @@ fn main() -> anyhow::Result<()> {
 
         let ticked = tick_at.is_some_and(|t| now >= t);
         let dots_due = dots_at.is_some_and(|t| now_ms >= t);
+        let talk_due = talk_at.is_some_and(|t| now_ms >= t);
         let frame_due = moving.as_ref().is_some_and(|m| now >= m.next_at());
         let draw = if os_now || !panel_awake || preview.is_some() {
             false
         } else if moving.is_some() {
             frame_due
         } else {
-            dirty || ticked || dots_due
+            dirty || ticked || dots_due || talk_due
         };
         // The dots draw over the hub's own picture in focus (not over the "No hub" strip).
         let dots_on: Option<SceneDots> = matches!(showing, Showing::Hub(None))
@@ -1917,6 +2025,11 @@ fn main() -> anyhow::Result<()> {
                         let s = dots::surface_under(&frame);
                         dots.push(&mut list, d, s, settings.dots, t0 / 1000);
                     }
+                    // The scene keeps playing under the overlay, dimmed.
+                    if talk.shows(t0 / 1000) {
+                        ov::dim(&mut list);
+                        talk.push(&mut list, t0 / 1000);
+                    }
                     list
                 }
                 _ => {
@@ -1931,6 +2044,10 @@ fn main() -> anyhow::Result<()> {
                     if let Some(d) = &dots_on {
                         let s = dots::surface_under(&frame);
                         dots.push(&mut l, d, s, settings.dots, t0 / 1000);
+                    }
+                    if talk.shows(t0 / 1000) {
+                        ov::dim(&mut l);
+                        talk.push(&mut l, t0 / 1000);
                     }
                     // A hold under way: the mark, and the option filling on the ask.
                     if let Some(v) = view {
@@ -1992,6 +2109,7 @@ fn main() -> anyhow::Result<()> {
             on_screen = frame;
             os_shown = false;
             redraws += 1;
+            talk_at = talk.next_at(t0 / 1000);
             if let Some(m) = moving.as_mut() {
                 m.drawn(t0, t2 - t0, t1 - t0, d.render_us);
                 if last {
@@ -2029,6 +2147,17 @@ fn main() -> anyhow::Result<()> {
                 if d.total_us > tick_max.0 {
                     tick_max = (d.total_us, d.strips, d.rows);
                 }
+            } else if rest && talk_due && !ticked && !dirty_before && view.is_none() {
+                log::info!(
+                    "NUM|talk_frame|{}|up={}|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}",
+                    talk.talk().state.name(),
+                    (talk.up(t0 / 1000) * 100.0) as i32,
+                    t1 - t0,
+                    d.render_us,
+                    d.total_us,
+                    d.strips,
+                    d.rows
+                );
             } else if rest && dots_due && !ticked && !dirty_before && view.is_none() {
                 log::info!(
                     "NUM|dots_frame|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}",
@@ -2066,7 +2195,7 @@ fn main() -> anyhow::Result<()> {
             t_steady = now;
             let (free, min) = heap();
             log::info!(
-                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|clock={:?}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}|tick_max_rows={}|moves={moves}|morphs={morphs}|in_place={in_place}|crisp_fallbacks={crisp_fallbacks}|moving_fallbacks={moving_fallbacks}|presses={presses_n}|os_frames={os_frames}|cc={}|events_sent={sent_events}|acks={acks}|pending={}",
+                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|clock={:?}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}|tick_max_rows={}|moves={moves}|morphs={morphs}|in_place={in_place}|crisp_fallbacks={crisp_fallbacks}|moving_fallbacks={moving_fallbacks}|presses={presses_n}|os_frames={os_frames}|cc={}|talk={}|events_sent={sent_events}|acks={acks}|pending={}",
                 (now - t_boot) / 1_000_000,
                 net.as_ref().is_some_and(|n| n.wifi_up()),
                 clock.source,
@@ -2075,6 +2204,7 @@ fn main() -> anyhow::Result<()> {
                 tick_max.1,
                 tick_max.2,
                 cc.open,
+                talk.talk().state.name(),
                 outbox.pending().len()
             );
             tick_max = (0, 0, 0);

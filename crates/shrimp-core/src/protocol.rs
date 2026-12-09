@@ -188,8 +188,101 @@ enum Raw {
         #[serde(default)]
         fatal: bool,
     },
+    Talk {
+        state: String,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        awaits: bool,
+        #[serde(default)]
+        approval: Option<String>,
+        #[serde(default)]
+        no: Option<String>,
+        #[serde(default)]
+        yes: Option<String>,
+    },
     #[serde(other)]
     Unknown,
+}
+
+/// What the shrimp overlay shows, as the hub's `talk` message says (the talk flow, #108;
+/// drawn by [`crate::overlay`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TalkState {
+    /// No overlay.
+    #[default]
+    Idle,
+    /// The shrimp waits for the person's sentence (the level of their voice).
+    Listening,
+    /// The sentence is with the brain (the dots).
+    Thinking,
+    /// The shrimp answers: it ends the exchange, or `awaits` the person's next sentence.
+    Reply,
+    /// The shrimp asks before it acts: No / Yes.
+    Approval,
+    /// A short calm bubble (no brain, resting, a refusal).
+    Error,
+}
+
+impl TalkState {
+    pub fn from_name(s: &str) -> Option<TalkState> {
+        Some(match s {
+            "idle" => TalkState::Idle,
+            "listening" => TalkState::Listening,
+            "thinking" => TalkState::Thinking,
+            "reply" => TalkState::Reply,
+            "approval" => TalkState::Approval,
+            "error" => TalkState::Error,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            TalkState::Idle => "idle",
+            TalkState::Listening => "listening",
+            TalkState::Thinking => "thinking",
+            TalkState::Reply => "reply",
+            TalkState::Approval => "approval",
+            TalkState::Error => "error",
+        }
+    }
+}
+
+/// The hub's `talk` message: the overlay's state, one per hub.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Talk {
+    pub state: TalkState,
+    /// The reply, the approval's question or the error.
+    pub text: Option<String>,
+    /// A reply that waits for the person's next sentence (listening follows).
+    pub awaits: bool,
+    /// The approval's id: an answer names it.
+    pub approval: Option<String>,
+    /// The approval's two labels (No / Yes when absent).
+    pub no: Option<String>,
+    pub yes: Option<String>,
+}
+
+impl Talk {
+    pub fn idle() -> Talk {
+        Talk::default()
+    }
+
+    pub fn of(state: TalkState) -> Talk {
+        Talk {
+            state,
+            ..Talk::default()
+        }
+    }
+
+    pub fn with_text(state: TalkState, text: &str) -> Talk {
+        Talk {
+            state,
+            text: Some(text.into()),
+            ..Talk::default()
+        }
+    }
 }
 
 /// A message from the hub.
@@ -227,6 +320,9 @@ pub enum HubMessage {
         message: String,
         fatal: bool,
     },
+    /// What the shrimp overlay shows (a `talk` in a state this core does not know is
+    /// [`HubMessage::Unknown`]).
+    Talk(Talk),
     /// A message type this core does not know (a newer hub): ignore it.
     Unknown,
 }
@@ -290,6 +386,24 @@ impl HubMessage {
                 code,
                 message,
                 fatal,
+            },
+            Raw::Talk {
+                state,
+                text,
+                awaits,
+                approval,
+                no,
+                yes,
+            } => match TalkState::from_name(&state) {
+                Some(state) => HubMessage::Talk(Talk {
+                    state,
+                    text,
+                    awaits,
+                    approval,
+                    no,
+                    yes,
+                }),
+                None => HubMessage::Unknown,
             },
             Raw::Unknown => HubMessage::Unknown,
         })
@@ -365,6 +479,20 @@ pub enum Event {
     Dismiss {
         widget: String,
     },
+    /// The shrimp overlay opened, listening (the double press, or the middle button on a reply
+    /// that awaits): the hub can warm up speech to text. Voice (#119) adds the audio's format.
+    ListenStart,
+    /// The middle button sent what was said. `text`: the typed stand-in for speech (the
+    /// simulator); without it and without audio nothing was said.
+    ListenEnd {
+        text: Option<String>,
+    },
+    /// The overlay was answered: `dismiss` closes it (and cancels the shrimp's work), `yes` /
+    /// `no` answer the approval `approval` names.
+    Talk {
+        answer: &'static str,
+        approval: Option<String>,
+    },
 }
 
 impl Event {
@@ -408,6 +536,20 @@ impl Event {
                 put("kind", "dismiss".into());
                 put("widget", widget.as_str().into());
             }
+            Event::ListenStart => put("kind", "listen-start".into()),
+            Event::ListenEnd { text } => {
+                put("kind", "listen-end".into());
+                if let Some(t) = text {
+                    put("text", t.as_str().into());
+                }
+            }
+            Event::Talk { answer, approval } => {
+                put("kind", "talk".into());
+                put("answer", (*answer).into());
+                if let Some(a) = approval {
+                    put("approval", a.as_str().into());
+                }
+            }
         }
         Value::Object(m).to_string()
     }
@@ -418,6 +560,63 @@ mod tests {
     use super::*;
     use crate::time::{TimeFormat, TimeText};
     use crate::widget::{Kind, Text};
+
+    #[test]
+    fn parses_the_talk_state() {
+        let m = HubMessage::parse(
+            r#"{"t":"talk","state":"approval","text":"Run git push?","approval":"a1","no":"No","yes":"Yes"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            m,
+            HubMessage::Talk(Talk {
+                state: TalkState::Approval,
+                text: Some("Run git push?".into()),
+                awaits: false,
+                approval: Some("a1".into()),
+                no: Some("No".into()),
+                yes: Some("Yes".into()),
+            })
+        );
+        let m = HubMessage::parse(r#"{"t":"talk","state":"reply","text":"Hm?","awaits":true}"#);
+        assert!(matches!(m, Ok(HubMessage::Talk(Talk { awaits: true, .. }))));
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"talk","state":"idle"}"#).unwrap(),
+            HubMessage::Talk(Talk::idle())
+        );
+        // A state a newer hub knows: ignored, like any message this core does not know.
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"talk","state":"singing"}"#).unwrap(),
+            HubMessage::Unknown
+        );
+    }
+
+    #[test]
+    fn writes_the_talk_events() {
+        assert_eq!(
+            Event::ListenStart.to_json(Some(3)),
+            r#"{"kind":"listen-start","n":3,"t":"event"}"#
+        );
+        assert_eq!(
+            Event::ListenEnd { text: None }.to_json(None),
+            r#"{"kind":"listen-end","t":"event"}"#
+        );
+        assert_eq!(
+            Event::ListenEnd {
+                text: Some("hi".into())
+            }
+            .to_json(None),
+            r#"{"kind":"listen-end","t":"event","text":"hi"}"#
+        );
+        assert_eq!(
+            Event::Talk {
+                answer: "yes",
+                approval: Some("a1".into())
+            }
+            .to_json(None),
+            r#"{"answer":"yes","approval":"a1","kind":"talk","t":"event"}"#
+        );
+    }
 
     #[test]
     fn parses_a_define_with_time_values_and_unknown_elements() {

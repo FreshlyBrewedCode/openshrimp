@@ -47,6 +47,9 @@ pub enum Effect {
     Talk(Talk),
     /// Stop capturing audio (`stop`, voice): the main loop hands it to the overlay.
     Stop(StopReason),
+    /// A non-fatal `error` (the code): the link stays. A listen the hub has not taken yet ends
+    /// on it (a hub that does not know voice answers `listen-start` this way).
+    Error(String),
 }
 
 /// A Choice answered on this device.
@@ -233,7 +236,7 @@ impl Hub {
                 if fatal {
                     Effect::Refused(code)
                 } else {
-                    Effect::None
+                    Effect::Error(code)
                 }
             }
         }

@@ -344,8 +344,13 @@ pub struct Overlay {
     rise: Rise,
     /// This device opened the conversation or sent last: its silence closes the listening.
     mine: bool,
-    /// Speech is heard now (voice later; the simulator's typed sentence stands in).
+    /// Speech is heard now (the microphone's reading, `audio::speech`; in the simulator the
+    /// typed sentence stands in).
     speech: bool,
+    /// The level of the voice while listening (`audio::level`, 0 to `audio::LEVEL_STEPS`);
+    /// None: no microphone reading yet (the bars are flat in silence and full while speech is
+    /// heard, as the simulator draws them).
+    level: Option<u8>,
 }
 
 impl Overlay {
@@ -385,6 +390,7 @@ impl Overlay {
         }
         let was = self.open();
         self.since = now;
+        self.level = None;
         self.fit = match (&t.text, m) {
             (Some(s), Some(m))
                 if t.state != TalkState::Listening && t.state != TalkState::Thinking =>
@@ -429,7 +435,7 @@ impl Overlay {
     pub fn begin(&mut self, now: Ms) -> Event {
         self.set(Talk::of(TalkState::Listening), now, None);
         self.mine = true;
-        Event::ListenStart
+        Event::ListenStart { audio: None }
     }
 
     /// Whether speech is heard now (the simulator: a sentence is typed). Speech holds the
@@ -439,6 +445,19 @@ impl Overlay {
             self.since = now;
         }
         self.speech = speech;
+    }
+
+    /// The level of the voice now (`audio::level`): the listening bars follow it. True if the
+    /// picture changes (only while listening, and only when the step changes).
+    pub fn level(&mut self, q: u8) -> bool {
+        let q = q.min(crate::audio::LEVEL_STEPS);
+        if self.talk.state != TalkState::Listening || self.level == Some(q) {
+            return false;
+        }
+        let was = self.level;
+        self.level = Some(q);
+        // No reading yet drew flat bars in silence: a first reading of 0 changes nothing.
+        !(was.is_none() && q == 0 && !self.speech)
     }
 
     /// The hub's `stop` (voice, epic #102): capturing stops (no speech is heard any more). A
@@ -615,9 +634,15 @@ impl Overlay {
         let (ix, iy) = (x + O.pad_x, y + O.pad_y);
         match self.talk.state {
             TalkState::Listening => {
-                let quiet = !self.speech;
+                // How far the bars stand up: the microphone's level, else flat in silence and
+                // full while speech is heard.
+                let up = match self.level {
+                    Some(q) => q as f32 / crate::audio::LEVEL_STEPS as f32,
+                    None if self.speech => 1.0,
+                    None => 0.0,
+                };
                 for (i, bar) in O.level.iter().enumerate() {
-                    let bh = if quiet { O.level_bar } else { *bar };
+                    let bh = round(O.level_bar + (bar - O.level_bar) * up);
                     let bx = ix + i as f32 * O.level_step;
                     let by = iy + (O.level_h - bh) / 2.0;
                     fill(l, bx, by, O.level_bar, bh, O.level_bar / 2.0, K);

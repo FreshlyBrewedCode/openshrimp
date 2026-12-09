@@ -8,6 +8,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use esp_idf_svc::{
@@ -40,6 +41,34 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// While the serial command `wifi-drop` holds the station down: until this time (whole seconds
 /// since boot; the C6 has no 64-bit atomics), the station does not rejoin (0: not held).
 static HOLD_UNTIL_S: AtomicU32 = AtomicU32::new(0);
+
+/// The open socket for the audio task (`audio`): the client's handle (as an address) and its
+/// generation. Set while the socket is open; cleared under the lock before the client is
+/// dropped, so a send that holds the lock never reaches a destroyed client.
+static AUDIO_LINK: Mutex<Option<(usize, u32)>> = Mutex::new(None);
+
+/// Sends one binary frame (an audio chunk) on the socket of generation `g`, from the audio
+/// task. ESP-IDF's WebSocket client takes its own lock per send, so this runs beside the main
+/// loop's text frames. Waits at most `timeout_ms` for room in the socket's buffer. False if the
+/// socket is gone (or another one's) or the send failed.
+pub fn send_audio(g: u32, frame: &[u8], timeout_ms: u32) -> bool {
+    let link = AUDIO_LINK.lock().unwrap();
+    let Some((handle, gen)) = *link else {
+        return false;
+    };
+    if gen != g {
+        return false;
+    }
+    let r = unsafe {
+        sys::esp_websocket_client_send_bin(
+            handle as sys::esp_websocket_client_handle_t,
+            frame.as_ptr().cast(),
+            frame.len() as i32,
+            timeout_ms, // ticks = ms (CONFIG_FREERTOS_HZ=1000)
+        )
+    };
+    r == frame.len() as i32
+}
 
 fn hold_until_us() -> i64 {
     HOLD_UNTIL_S.load(Ordering::Relaxed) as i64 * 1_000_000
@@ -233,6 +262,8 @@ impl Net {
 
     fn drop_client(&mut self, now: i64) {
         self.open = false;
+        // The audio task's sends end before the client does.
+        *AUDIO_LINK.lock().unwrap() = None;
         if self.ws.take().is_some() {
             self.schedule_retry(now);
         }
@@ -247,7 +278,15 @@ impl Net {
     /// The socket of client `g` opened; false if `g` is an old client.
     pub fn opened(&mut self, g: u32) -> bool {
         self.open = g == self.generation && self.ws.is_some();
+        if let Some(ws) = self.ws.as_ref().filter(|_| self.open) {
+            *AUDIO_LINK.lock().unwrap() = Some((ws.handle() as usize, g));
+        }
         self.open
+    }
+
+    /// The current client's generation (the audio task sends on it only).
+    pub fn generation(&self) -> u32 {
+        self.generation
     }
 
     /// Sends a WebSocket ping. Called right after the socket opens: ESP-IDF 5.5.2's WebSocket

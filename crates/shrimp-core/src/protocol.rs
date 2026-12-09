@@ -493,6 +493,21 @@ impl<'a> Hello<'a> {
     }
 }
 
+/// The audio a `listen-start` announces: the frames' payload format and its sample rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioFormat {
+    pub format: &'static str,
+    pub rate: u32,
+}
+
+impl AudioFormat {
+    /// Raw PCM, the device's format so far ([`crate::audio`]).
+    pub const PCM16: AudioFormat = AudioFormat {
+        format: crate::audio::FORMAT,
+        rate: crate::audio::RATE,
+    };
+}
+
 /// Something the user did.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -514,8 +529,12 @@ pub enum Event {
         widget: String,
     },
     /// The shrimp overlay opened, listening (the double press, or the middle button on a reply
-    /// that awaits): the hub can warm up speech to text. Voice (#119) adds the audio's format.
-    ListenStart,
+    /// that awaits): the hub can warm up speech to text. `audio`: the device streams audio
+    /// frames in this format until `listen-end` (voice, #119; [`crate::audio`]); without it the
+    /// device types (the simulator's stand-in).
+    ListenStart {
+        audio: Option<AudioFormat>,
+    },
     /// The middle button sent what was said. `text`: the typed stand-in for speech (the
     /// simulator); without it and without audio nothing was said.
     ListenEnd {
@@ -570,7 +589,13 @@ impl Event {
                 put("kind", "dismiss".into());
                 put("widget", widget.as_str().into());
             }
-            Event::ListenStart => put("kind", "listen-start".into()),
+            Event::ListenStart { audio } => {
+                put("kind", "listen-start".into());
+                if let Some(a) = audio {
+                    put("format", a.format.into());
+                    put("rate", a.rate.into());
+                }
+            }
             Event::ListenEnd { text } => {
                 put("kind", "listen-end".into());
                 if let Some(t) = text {
@@ -646,8 +671,15 @@ mod tests {
     #[test]
     fn writes_the_talk_events() {
         assert_eq!(
-            Event::ListenStart.to_json(Some(3)),
+            Event::ListenStart { audio: None }.to_json(Some(3)),
             r#"{"kind":"listen-start","n":3,"t":"event"}"#
+        );
+        assert_eq!(
+            Event::ListenStart {
+                audio: Some(AudioFormat::PCM16)
+            }
+            .to_json(Some(4)),
+            r#"{"format":"pcm16","kind":"listen-start","n":4,"rate":16000,"t":"event"}"#
         );
         assert_eq!(
             Event::ListenEnd { text: None }.to_json(None),

@@ -20,6 +20,7 @@
 //!   schedule); [`settings`] are what a person tunes on the device and it keeps.
 //! - [`overlay`] is the shrimp overlay (talking with the shrimp): the hub's `talk` state drawn
 //!   over the dimmed scene, the buttons while it is open, and the double press that opens it.
+//! - [`audio`] is voice on the link: the binary audio frames and the level of the voice.
 //! - [`preview`] is the panel preview's wire format: an image streamed over USB to the panel
 //!   for judging a design at true size (a development tool, not the hub's protocol).
 //! - [`sign_in`] signs the hub's challenge with the device's Ed25519 key (ADR 0009).
@@ -32,6 +33,7 @@
 
 extern crate alloc;
 
+pub mod audio;
 pub mod buttons;
 pub mod control;
 pub mod display;

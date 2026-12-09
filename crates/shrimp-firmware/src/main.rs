@@ -45,6 +45,8 @@
 //! forgets it. Numbers go to the log on lines starting with `NUM|` (see
 //! docs/agents/firmware.md).
 
+mod audio;
+mod bench;
 mod buttons;
 mod clock;
 mod console;
@@ -81,7 +83,8 @@ use shrimp_core::overlay::{self as ov, DoublePress, Overlay};
 use shrimp_core::press::{Act, Presses, View};
 use shrimp_core::preview::{Fault, Header, Reply};
 use shrimp_core::protocol::{
-    Edge, Event as HubEvent, Hello, HubMessage, SceneDots, ScenePeek, Talk, PROTOCOL_VERSION,
+    AudioFormat, Edge, Event as HubEvent, Hello, HubMessage, SceneDots, ScenePeek, StopReason,
+    Talk, TalkState, PROTOCOL_VERSION,
 };
 use shrimp_core::raster::Filter;
 use shrimp_core::settings::{SetError, Settings};
@@ -174,7 +177,24 @@ pub enum Event {
     PreviewFault(Fault),
     /// Serial command `preview off`.
     PreviewOff,
+    /// Serial command `press <button> double`: the console sent the first down edge; the main
+    /// loop sends the rest.
+    Double(Button),
+    /// A hub message made on the board (serial commands `talk`, `talk-stop`, `scene`; `bench`):
+    /// handled as if the current connection had sent it.
+    Local(String),
+    /// Serial command `scene <name>`.
+    Scene(String),
+    /// Serial command `mic <seconds> <sink>` (None: `mic stop`).
+    Mic(Option<(u32, audio::Sink)>),
+    /// The audio task's reading of the voice: RMS and peak, dBFS.
+    Level(f32, f32),
+    /// Capture `.0` ended (stopped, its seconds were up, or it could not start).
+    CaptureEnded(u32),
 }
+
+/// The generation [`Event::Local`] messages pass as.
+const LOCAL: u32 = u32::MAX;
 
 /// A panel preview on screen.
 struct Preview {
@@ -314,6 +334,8 @@ fn hello_json(key: &str, sig: &str) -> String {
     let mut h = Hello::new(DEVICE, &firmware);
     // Three buttons, no touch: a Choice is answered with the buttons.
     h.touch = false;
+    // The microphones (ES7210): voice capture (#123).
+    h.audio = true;
     h.key = Some(key);
     h.sig = Some(sig);
     h.to_json()
@@ -588,7 +610,8 @@ fn main() -> anyhow::Result<()> {
     let mut acts: Vec<Act> = Vec::new();
     let mut swallow: Option<Button> = None;
     // Simulated presses (`press … hold=`): their up edges, due at (µs).
-    let mut sim_up: Vec<(Button, i64)> = Vec::new();
+    // … and the edges of `press … double` (button, down, due at µs).
+    let mut sim_up: Vec<(Button, bool, i64)> = Vec::new();
     // The control centre, the confirm's frame, and the OS's "Off" after the power tile (until
     // the power-off) or after a dry power-off (until it returns to the scene), in ms.
     let mut cc = Control::default();
@@ -602,6 +625,10 @@ fn main() -> anyhow::Result<()> {
     let mut os_frames = 0u32;
 
     let (tx, rx) = mpsc::channel::<Event>();
+    // Voice capture (#123): the audio task, started at the first listen; and the main loop's own
+    // way into its channel (the bench's scenes).
+    let mut capture = audio::Capture::new(tx.clone());
+    let tx_local = tx.clone();
     if let Err(e) = console::start(tx.clone()) {
         log::warn!("console: no serial commands ({e})");
     }
@@ -673,6 +700,12 @@ fn main() -> anyhow::Result<()> {
     let mut talk = Overlay::default();
     let mut double = DoublePress::default();
     let mut talk_at: Option<i64> = None;
+    // Voice (#123): the `listen-start` the hub has not acknowledged yet (the audio waits for
+    // its `ack`), the hub's `stop` holding the capture until the next listen, and a level the
+    // overlay draws next.
+    let mut listen_n: Option<u32> = None;
+    let mut capture_held = false;
+    let mut level_due = false;
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
     let mut target = locals.boot.frame.clone();
     let mut on_screen = target.clone();
@@ -721,8 +754,24 @@ fn main() -> anyhow::Result<()> {
     // Talking: the overlay's events to the hub (numbered, waiting for the link like a press).
     macro_rules! to_talk {
         ($e:expr, $ms:expr) => {{
-            let e: HubEvent = $e;
+            let mut e: HubEvent = $e;
             let live = link == Link::Live;
+            if let (HubEvent::ListenStart { .. }, true) = (&e, live) {
+                // Voice (#123): the capture starts now; its frames wait for the hub's `ack`.
+                if let Some(old) = listen_n.take() {
+                    outbox.ack(old);
+                }
+                capture_held = false;
+                let g = net.as_ref().map(|n| n.generation());
+                if let Some(g) = g {
+                    if capture.start(audio::Sink::Link(g), None) {
+                        e = HubEvent::ListenStart {
+                            audio: Some(AudioFormat::PCM16),
+                        };
+                        listen_n = Some(outbox.next_number());
+                    }
+                }
+            }
             let what = format!("{e:?}");
             let json = outbox.push(e, $ms, live);
             if live && net.as_mut().is_some_and(|n| n.send(&json)) {
@@ -826,11 +875,8 @@ fn main() -> anyhow::Result<()> {
                 bars: bars(net.as_ref().and_then(|n| n.rssi())),
                 key: fingerprint.clone(),
                 version: format!("{VERSION}+{BUILD}"),
-                time: utc_offset.and_then(|z| {
-                    clock
-                        .now()
-                        .map(|t| shrimp_core::time::clock_text(t, z))
-                }),
+                time: utc_offset
+                    .and_then(|z| clock.now().map(|t| shrimp_core::time::clock_text(t, z))),
             }
         }};
     }
@@ -922,7 +968,7 @@ fn main() -> anyhow::Result<()> {
         if let Some(t) = net.as_mut().and_then(|n| n.poll()) {
             wake = wake.min(t);
         }
-        for (_, t) in &sim_up {
+        for (_, _, t) in &sim_up {
             wake = wake.min(*t);
         }
         let wait = (wake - now).clamp(0, 1_000_000) as u64;
@@ -936,9 +982,9 @@ fn main() -> anyhow::Result<()> {
 
         // Simulated releases that are due: the same up edge a button sends.
         let due = now_us();
-        sim_up.retain(|&(b, t)| {
+        sim_up.retain(|&(b, down, t)| {
             if t <= due {
-                events.push(Event::Edge(b, false, t));
+                events.push(Event::Edge(b, down, t));
                 false
             } else {
                 true
@@ -1112,7 +1158,10 @@ fn main() -> anyhow::Result<()> {
                         // it goes down; the rest of this press does nothing.
                         if b == Button::Middle && !woke && double.second(ms) {
                             let e = talk.begin(ms);
-                            log::info!("NUM|talk|open|double_press|uptime_ms={}", ms - t_boot / 1000);
+                            log::info!(
+                                "NUM|talk|open|double_press|uptime_ms={}",
+                                ms - t_boot / 1000
+                            );
                             to_talk!(e, ms);
                             swallow = Some(b);
                             dirty = true;
@@ -1191,7 +1240,52 @@ fn main() -> anyhow::Result<()> {
                     continue;
                 }
                 Event::Press(b, hold) => {
-                    sim_up.push((b, now_us() + hold as i64 * 1000));
+                    sim_up.push((b, false, now_us() + hold as i64 * 1000));
+                    continue;
+                }
+                Event::Double(b) => {
+                    // The console sent the first down edge: up at 60 ms, down again at 150 ms
+                    // (90 ms after the release, inside `overlay::DOUBLE_MS`), up at 210 ms.
+                    let t = now_us();
+                    sim_up.push((b, false, t + 60_000));
+                    sim_up.push((b, true, t + 150_000));
+                    sim_up.push((b, false, t + 210_000));
+                    continue;
+                }
+                Event::Scene(name) => {
+                    match bench::scene(&name) {
+                        Some(msgs) => {
+                            log::info!("bench: scene {name}");
+                            for m in msgs {
+                                let _ = tx_local.send(Event::Local(m));
+                            }
+                        }
+                        None => log::warn!("bench: scene focus-a|focus-b|peek|split|defs"),
+                    }
+                    continue;
+                }
+                Event::Mic(Some((secs, sink))) => {
+                    log::info!("bench: capture into {} for {secs} s", sink.name());
+                    capture.start(sink, Some(secs));
+                    continue;
+                }
+                Event::Mic(None) => {
+                    capture.stop("serial");
+                    continue;
+                }
+                Event::CaptureEnded(id) => {
+                    capture.ended(id);
+                    continue;
+                }
+                Event::Level(rms, _peak) => {
+                    // The overlay's level while it listens (the hub's or ours).
+                    if talk.talk().state == TalkState::Listening {
+                        let ms = now_us() / 1000;
+                        talk.hear(shrimp_core::audio::speech(rms), ms);
+                        if talk.level(shrimp_core::audio::level(rms)) {
+                            level_due = true;
+                        }
+                    }
                     continue;
                 }
                 Event::WifiDrop(s) => {
@@ -1204,6 +1298,11 @@ fn main() -> anyhow::Result<()> {
                 _ => {}
             }
             let Some(n) = net.as_mut() else { break };
+            // A message made on the board passes as one from the current connection.
+            let e = match e {
+                Event::Local(text) => Event::Text(LOCAL, now_us(), text),
+                e => e,
+            };
             match e {
                 Event::Wifi(up, t) => {
                     if up {
@@ -1270,7 +1369,7 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 Event::Text(g, t, text) => {
-                    if !n.current(g) {
+                    if g != LOCAL && !n.current(g) {
                         continue;
                     }
                     msgs += 1;
@@ -1290,6 +1389,24 @@ fn main() -> anyhow::Result<()> {
                         Effect::Ack(k) => {
                             if outbox.ack(k).is_some() {
                                 acks += 1;
+                            }
+                            // The hub took the listen: the audio goes out.
+                            if listen_n == Some(k) {
+                                listen_n = None;
+                                log::info!("NUM|talk|listen_taken|n={k}");
+                                capture.go();
+                            }
+                        }
+                        Effect::Error(code) => {
+                            // A listen the hub has not taken ends on an error: a hub that does
+                            // not know voice answers `listen-start` so. Nothing was sent.
+                            if let Some(k) = listen_n.take() {
+                                outbox.ack(k);
+                                capture_held = true;
+                                log::info!("NUM|talk|listen_refused|error={code}");
+                                talk.stop(StopReason::Refused, t / 1000, &FontMeasure);
+                                dirty = true;
+                                pending_rx.get_or_insert(t);
                             }
                         }
                         Effect::Talk(said) => {
@@ -1311,10 +1428,11 @@ fn main() -> anyhow::Result<()> {
                             pending_rx.get_or_insert(t);
                         }
                         Effect::Stop(reason) => {
-                            // No microphone yet (voice capture is its own subtask): only the
-                            // overlay's calm bubble for a refused or unavailable listen.
+                            // Capturing stops (until the next listen); a refused or unavailable
+                            // listen shows the overlay's calm bubble.
                             let ms = t / 1000;
                             log::info!("NUM|talk|stop|reason={reason:?}");
+                            capture_held = true;
                             talk.stop(reason, ms, &FontMeasure);
                             dirty = true;
                             pending_rx.get_or_insert(t);
@@ -1649,6 +1767,26 @@ fn main() -> anyhow::Result<()> {
         if talk.open() {
             idle.hold(now_ms);
         }
+        // Voice: the capture for the hub runs while this device's overlay listens on a live link
+        // and the hub has not said `stop`; else it stops, and a `listen-start` the hub never
+        // took is forgotten (not sent again after a reconnect).
+        if let Some(audio::Sink::Link(_)) = capture.sink() {
+            let why = if link != Link::Live {
+                Some("link")
+            } else if capture_held {
+                Some("stop")
+            } else if talk.talk().state != TalkState::Listening || !talk.mine() {
+                Some(talk.talk().state.name())
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                capture.stop(why);
+                if let Some(k) = listen_n.take() {
+                    outbox.ack(k);
+                }
+            }
+        }
 
         // Idle: dim, off, and the panel's power and brightness.
         if let Some(p) = idle.update(now_ms) {
@@ -1879,11 +2017,8 @@ fn main() -> anyhow::Result<()> {
             }
         }
         if os_now && cc.open {
-            let time = utc_offset.and_then(|z| {
-                clock
-                    .now()
-                    .map(|t| shrimp_core::time::clock_text(t, z))
-            });
+            let time =
+                utc_offset.and_then(|z| clock.now().map(|t| shrimp_core::time::clock_text(t, z)));
             if time != tiles_clock {
                 tiles_clock = time;
                 dirty = true;
@@ -1986,7 +2121,7 @@ fn main() -> anyhow::Result<()> {
         } else if moving.is_some() {
             frame_due
         } else {
-            dirty || ticked || dots_due || talk_due
+            dirty || ticked || dots_due || talk_due || level_due
         };
         // The dots draw over the hub's own picture in focus (not over the "No hub" strip).
         let dots_on: Option<SceneDots> = matches!(showing, Showing::Hub(None))
@@ -2119,6 +2254,7 @@ fn main() -> anyhow::Result<()> {
             os_shown = false;
             redraws += 1;
             talk_at = talk.next_at(t0 / 1000);
+            let level_drawn = std::mem::take(&mut level_due);
             if let Some(m) = moving.as_mut() {
                 m.drawn(t0, t2 - t0, t1 - t0, d.render_us);
                 if last {
@@ -2156,11 +2292,17 @@ fn main() -> anyhow::Result<()> {
                 if d.total_us > tick_max.0 {
                     tick_max = (d.total_us, d.strips, d.rows);
                 }
-            } else if rest && talk_due && !ticked && !dirty_before && view.is_none() {
+            } else if rest
+                && (talk_due || level_drawn)
+                && !ticked
+                && !dirty_before
+                && view.is_none()
+            {
                 log::info!(
-                    "NUM|talk_frame|{}|up={}|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}",
+                    "NUM|talk_frame|{}|up={}|level={}|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}",
                     talk.talk().state.name(),
                     (talk.up(t0 / 1000) * 100.0) as i32,
+                    level_drawn,
                     t1 - t0,
                     d.render_us,
                     d.total_us,
@@ -2204,7 +2346,7 @@ fn main() -> anyhow::Result<()> {
             t_steady = now;
             let (free, min) = heap();
             log::info!(
-                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|clock={:?}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}|tick_max_rows={}|moves={moves}|morphs={morphs}|in_place={in_place}|crisp_fallbacks={crisp_fallbacks}|moving_fallbacks={moving_fallbacks}|presses={presses_n}|os_frames={os_frames}|cc={}|talk={}|events_sent={sent_events}|acks={acks}|pending={}",
+                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|clock={:?}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}|tick_max_rows={}|moves={moves}|morphs={morphs}|in_place={in_place}|crisp_fallbacks={crisp_fallbacks}|moving_fallbacks={moving_fallbacks}|presses={presses_n}|os_frames={os_frames}|cc={}|talk={}|capture={}|events_sent={sent_events}|acks={acks}|pending={}",
                 (now - t_boot) / 1_000_000,
                 net.as_ref().is_some_and(|n| n.wifi_up()),
                 clock.source,
@@ -2214,6 +2356,7 @@ fn main() -> anyhow::Result<()> {
                 tick_max.2,
                 cc.open,
                 talk.talk().state.name(),
+                capture.sink().map_or("off", |k| k.name()),
                 outbox.pending().len()
             );
             tick_max = (0, 0, 0);

@@ -121,12 +121,12 @@ export class DocStore {
     return true;
   }
 
-  /** The names of the stored documents, sorted. */
+  /** The names of the stored documents, sorted. Only files count (a directory is not one). */
   names(): string[] {
     if (!existsSync(this.dir)) return [];
-    return readdirSync(this.dir)
-      .filter((f) => f.endsWith(".json"))
-      .map((f) => f.slice(0, -".json".length))
+    return readdirSync(this.dir, { withFileTypes: true })
+      .filter((f) => (f.isFile() || f.isSymbolicLink()) && f.name.endsWith(".json"))
+      .map((f) => f.name.slice(0, -".json".length))
       .filter((n) => DOC_NAME.test(n))
       .sort();
   }

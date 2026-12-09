@@ -371,6 +371,29 @@ describe("surfaces", () => {
     expect(o.panes).toEqual(["pasta:half:black", "api:half:white"]);
     expect(nextDeadline(o.state)).toBe(t + NOTICE_CALM_MS);
   });
+  test("an add with an earlier `since` (put back after a restart) keeps the notice's age", () => {
+    const add = (widget: string, since: number) =>
+      ({ type: "add", widget, status: "notice", since }) as const;
+    const o = os()
+      .add("pasta")
+      .at(NOTICE_CALM_MS + 10_000);
+    // Six minutes old: quiet at once, no peek.
+    o.do(add("old", 0));
+    expect(o.state.peek).toBeNull();
+    expect(o.panes).toEqual(["pasta:half:black", "old:half:calm2"]);
+    // Two minutes old: news for its remaining three minutes.
+    const t = NOTICE_CALM_MS + 10_000;
+    o.do(add("new", t - 120_000));
+    const quiet = () => o.state.widgets.find((w) => w.id === "new")!.quiet;
+    expect(quiet()).toBe(false);
+    o.tick(t + NOTICE_CALM_MS - 120_000 - 1);
+    expect(quiet()).toBe(false);
+    o.tick(t + NOTICE_CALM_MS - 120_000);
+    expect(quiet()).toBe(true);
+    // A `since` ahead of now counts as now.
+    const p = os().at(1000).do(add("x", 50_000));
+    expect(p.state.widgets[0]!.since).toBe(1000);
+  });
 });
 
 describe("priority", () => {

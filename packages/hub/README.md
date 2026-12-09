@@ -59,5 +59,14 @@ Third-party notices (the sandbox's engine): [NOTICE.md](NOTICE.md).
 - `talk.ts`: the talk flow (#108): a sentence to the brain, the talk state (thinking, reply that
   ends or awaits, approval, error) to the devices, the `reply` tool's rules. `cli-talk.ts`:
   `openshrimp say` and `openshrimp brain log | status`.
+- `voice/`: voice (epic #102, guide: [docs/agents/hub.md](../../docs/agents/hub.md#voice-speech-to-text)).
+  `voice.ts` (`Voice`: listen-start, audio chunks, listen-end per device connection into the talk
+  flow), `intake.ts` (an utterance's chunks in order: gaps, repeats, the start-up click, the
+  30 s cap), `speech.ts` (the `SpeechToText` interface and `WorkerSpeech`: the warm worker
+  process, its load on the first listen and its idle stop), `worker.ts` (the worker itself:
+  Silero VAD and Parakeet through sherpa-onnx), `model.ts` (the model files, their checksums,
+  `voice setup`), `fake.ts` (`FakeSpeech` for tests) and `fake-worker.ts` (a stand-in worker
+  process for the life-cycle tests), `wav.ts` (WAV files in and out). `cli-voice.ts`:
+  `openshrimp voice setup | status | transcribe | say`.
 - `tokens.ts`, `config.ts`, `cli.ts`, `cli-apps.ts`: tokens (hashed, in the config dir, with
   their grants and roles), paths, the CLI (`openshrimp app …` in `cli-apps.ts`).

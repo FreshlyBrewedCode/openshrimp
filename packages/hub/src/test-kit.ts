@@ -140,6 +140,10 @@ export class FakeDevice {
   send(m: DeviceMessage) {
     this.handle.receive(encode(m));
   }
+  /** A binary frame (audio, packages/protocol `audio.ts`). */
+  sendBinary(bytes: Uint8Array) {
+    this.handle.receive(bytes);
+  }
   /** Messages since the last call. */
   take(): HubMessage[] {
     return this.received.splice(0);

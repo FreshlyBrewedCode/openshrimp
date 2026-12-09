@@ -63,6 +63,22 @@ export function agentsDoneAfter(
 }
 
 /**
+ * `--voice-idle <minutes>` (or `OPENSHRIMP_VOICE_IDLE`): the speech worker stops this long after
+ * its last use (default 10; ~1 GB comes back). In ms; undefined: the default.
+ */
+export function voiceIdle(
+  flag?: string,
+  env: Record<string, string | undefined> = process.env,
+): number | undefined {
+  const raw = (flag ?? env.OPENSHRIMP_VOICE_IDLE ?? "").trim();
+  if (raw === "") return undefined;
+  const n = Number(raw);
+  if (!/^\d+(\.\d+)?$/.test(raw) || !Number.isFinite(n) || n <= 0)
+    throw new Error(`--voice-idle: "${raw}" is not a number of minutes above 0`);
+  return Math.round(n * 60_000);
+}
+
+/**
  * `--agents-order attention|fixed` (or `OPENSHRIMP_AGENTS_ORDER`): how the agents are ordered on
  * the screen (order.ts; #86, ADR 0011). Default `attention`: what needs the user first; `fixed`
  * keeps them by arrival, as every other widget. A bad flag refuses to start, as every flag does.

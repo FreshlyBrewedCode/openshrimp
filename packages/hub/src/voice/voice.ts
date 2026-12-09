@@ -1,0 +1,200 @@
+import type { AudioFormat, StopMessage } from "@openshrimp/protocol";
+import type { Clock, Log } from "../hub.ts";
+import type { TalkFlow } from "../talk.ts";
+import { Assembly, MAX_UTTERANCE_MS } from "./intake.ts";
+import type { SpeechToText } from "./speech.ts";
+
+/**
+ * Voice on the hub (epic #102): a device's audio in, a sentence for the talk flow out.
+ *
+ *   listen-start {format}  the overlay listens: the talk state is `listening`, speech to text
+ *                          warms (it loads while the person speaks)
+ *   audio frames           into the intake (intake.ts), in order, the start-up click dropped
+ *   listen-end             `thinking`; the audio goes through the voice detector and Parakeet;
+ *                          the text is a sentence like a typed one (`source: voice`); no speech
+ *                          (silence, noise, an empty transcript) closes the overlay quietly
+ *   talk dismiss           the audio is thrown away (and a transcription under way is ignored)
+ *
+ * A sentence is sent only on the person's press (`listen-end`): no end-of-speech detection, no
+ * auto-send after a pause (the user's decision). Audio lives in memory, per device connection,
+ * and is gone after the transcription: never written to disk, never logged (the hub log has
+ * sizes and counts, the brain log the transcript like a typed sentence).
+ */
+
+/** An utterance with no `listen-end` this long after `listen-start` is thrown away. */
+export const UTTERANCE_TIMEOUT_MS = MAX_UTTERANCE_MS + 30_000;
+/** Less audio than this is no sentence (a slip of the finger): ms. */
+export const MIN_UTTERANCE_MS = 300;
+
+/** What the hub hands to voice (hub.ts `onVoiceInput`), per device connection. */
+export type VoiceInput =
+  | { kind: "start"; connection: number; device: string; format?: AudioFormat }
+  | { kind: "chunk"; connection: number; device: string; seq: number; audio: Uint8Array }
+  | { kind: "end"; connection: number; device: string }
+  | { kind: "dismiss"; connection: number; device: string }
+  | { kind: "gone"; connection: number; device: string };
+
+export interface VoiceOptions {
+  talk: TalkFlow;
+  /** Speech to text; null when it is not set up (`notSetUp` says why). */
+  speech: SpeechToText | null;
+  notSetUp?: string;
+  /** Tell one device connection to stop streaming. */
+  stopAudio: (connection: number, reason: StopMessage["reason"]) => void;
+  clock: Clock;
+  log?: Log;
+}
+
+interface Open {
+  device: string;
+  assembly: Assembly;
+  cancelTimeout: () => void;
+}
+
+export class Voice {
+  private readonly open = new Map<number, Open>();
+  /** Transcriptions under way, per connection: a dismiss makes them count for nothing. */
+  private readonly hearing = new Map<number, number>();
+  private nextHearing = 1;
+  /** Connections whose stray chunks (no utterance open) were already logged. */
+  private readonly strayNoted = new Set<number>();
+  private readonly log: Log;
+  private closed = false;
+
+  constructor(private readonly opts: VoiceOptions) {
+    this.log = opts.log ?? (() => {});
+  }
+
+  /** `not-set-up`, `off`, `loading`, `ready` or `failed`. */
+  state(): string {
+    return this.opts.speech?.state() ?? "not-set-up";
+  }
+
+  input(i: VoiceInput) {
+    if (this.closed) return;
+    if (i.kind === "start") return this.start(i);
+    if (i.kind === "chunk") return this.chunk(i);
+    if (i.kind === "end") return void this.end(i);
+    if (i.kind === "dismiss") {
+      // The person closed the overlay: the audio, and a sentence still being heard, count for
+      // nothing (the talk flow closes the overlay itself).
+      this.hearing.delete(i.connection);
+      this.drop(i.connection, "dismissed");
+      return;
+    }
+    // The device went away: what it sent before is still heard; an open utterance is lost.
+    this.strayNoted.delete(i.connection);
+    if (this.drop(i.connection, "the device went away"))
+      this.opts.talk.quiet(`device ${i.device}`, "the device went away");
+  }
+
+  async close() {
+    this.closed = true;
+    for (const c of [...this.open.keys()]) this.drop(c, "the hub stops");
+    this.hearing.clear();
+    await this.opts.speech?.stop();
+  }
+
+  private start(i: Extract<VoiceInput, { kind: "start" }>) {
+    // Without a format the device has no microphone (the person types): nothing to hear.
+    if (!i.format) return;
+    const by = `device ${i.device}`;
+    const speech = this.opts.speech;
+    if (!speech || speech.state() === "not-set-up") {
+      this.log(`voice: ${by} wants to talk, but ${this.opts.notSetUp ?? "voice is not set up"}`);
+      this.opts.stopAudio(i.connection, "unavailable");
+      this.opts.talk.voiceUnavailable();
+      return;
+    }
+    const r = this.opts.talk.listenFor(by, UTTERANCE_TIMEOUT_MS + 1000);
+    if (!r.ok) {
+      this.log(`voice: ${by} wants to talk, refused: ${r.error}`);
+      this.opts.stopAudio(i.connection, "busy");
+      return;
+    }
+    if (this.open.has(i.connection)) this.drop(i.connection, "a new listen-start");
+    const cancelTimeout = this.opts.clock.later(UTTERANCE_TIMEOUT_MS, () => {
+      if (!this.open.has(i.connection)) return;
+      this.drop(i.connection, `no listen-end within ${UTTERANCE_TIMEOUT_MS / 1000} s`);
+      this.opts.talk.quiet(by, "timed out");
+    });
+    this.open.set(i.connection, {
+      device: i.device,
+      assembly: new Assembly(i.format),
+      cancelTimeout,
+    });
+    this.strayNoted.delete(i.connection);
+    speech.warm();
+    this.log(`voice: ${by} listens (${i.format})`);
+  }
+
+  private chunk(i: Extract<VoiceInput, { kind: "chunk" }>) {
+    const u = this.open.get(i.connection);
+    if (!u) {
+      if (!this.strayNoted.has(i.connection)) {
+        this.strayNoted.add(i.connection);
+        this.log(`voice: device ${i.device} sends audio with no listen-start: dropped`);
+      }
+      return;
+    }
+    if (u.assembly.push(i.seq, i.audio) === "capped") {
+      this.log(
+        `voice: device ${i.device} reached the ${MAX_UTTERANCE_MS / 1000} s cap: told to stop (the audio so far is kept)`,
+      );
+      this.opts.stopAudio(i.connection, "cap");
+    }
+  }
+
+  private async end(i: Extract<VoiceInput, { kind: "end" }>) {
+    const u = this.open.get(i.connection);
+    if (!u) return; // a device without audio (the typed stand-in): nothing to hear
+    this.open.delete(i.connection);
+    u.cancelTimeout();
+    const by = `device ${i.device}`;
+    const utt = u.assembly.finish();
+    const ms = Math.round((utt.samples.length / 16000) * 1000);
+    const odd = [
+      utt.missing ? `${utt.missing} missing` : "",
+      utt.late ? `${utt.late} repeated or late` : "",
+      utt.overCap ? `${utt.overCap} past the cap` : "",
+      utt.bad ? `${utt.bad} malformed` : "",
+    ].filter(Boolean);
+    this.log(
+      `voice: ${by} sent ${(ms / 1000).toFixed(1)} s of audio (${utt.chunks} chunks, ${utt.format}${odd.length ? `; ${odd.join(", ")}` : ""})`,
+    );
+    if (ms < MIN_UTTERANCE_MS) return this.opts.talk.quiet(by, "too short");
+    const ticket = this.nextHearing++;
+    this.hearing.set(i.connection, ticket);
+    this.opts.talk.hearing(by);
+    const speech = this.opts.speech!;
+    const t0 = this.opts.clock.now();
+    let text: string;
+    try {
+      const t = await speech.transcribe(utt.samples);
+      text = t.text.replace(/\s+/g, " ").trim();
+      this.log(
+        `voice: ${t.speech ? `speech ${(t.speechMs / 1000).toFixed(1)} s` : "no speech"}, ${t.decodeMs} ms to text, ${this.opts.clock.now() - t0} ms after the press; ${text.length} characters`,
+      );
+    } catch (e) {
+      if (this.hearing.get(i.connection) !== ticket || this.closed) return;
+      this.hearing.delete(i.connection);
+      this.log(`voice: speech to text failed: ${(e as Error).message}`);
+      return this.opts.talk.voiceFailed();
+    }
+    if (this.hearing.get(i.connection) !== ticket || this.closed) return; // dismissed meanwhile
+    this.hearing.delete(i.connection);
+    if (!text) return this.opts.talk.quiet(by, "no speech");
+    const r = await this.opts.talk.say(text, by, { source: "voice" });
+    if (!r.ok) this.log(`voice: the sentence from ${by} was refused: ${r.error}`);
+  }
+
+  /** Throw an open utterance away; whether there was one. */
+  private drop(connection: number, why: string): boolean {
+    const u = this.open.get(connection);
+    if (!u) return false;
+    this.open.delete(connection);
+    u.cancelTimeout();
+    this.log(`voice: device ${u.device}'s audio thrown away (${why})`);
+    return true;
+  }
+}

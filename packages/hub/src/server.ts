@@ -18,6 +18,9 @@ import { listenLan, type DeviceSocketData } from "./lan.ts";
 import { hasLab, serveStatic } from "./static.ts";
 import { TalkFlow, type TalkResult } from "./talk.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
+import { modelStatus } from "./voice/model.ts";
+import { WorkerSpeech, type SpeechToText } from "./voice/speech.ts";
+import { Voice } from "./voice/voice.ts";
 
 export const DEVICE_PATH = "/device";
 export const MCP_PATH = "/mcp";
@@ -117,6 +120,13 @@ export interface ServeOptions {
   remoteTalk?: boolean;
   /** Tests: the brain for a role (`brain.json` in the config dir still decides which roles). */
   makeBrain?: BrainsOptions["make"];
+  /**
+   * Speech to text (epic #102). Default: the Parakeet worker when `openshrimp voice setup` has
+   * fetched the model into the data dir, else none ("voice is not set up"). Tests: a FakeSpeech.
+   */
+  speech?: SpeechToText | null;
+  /** The speech worker stops after this long unused (default 10 minutes, `--voice-idle`). */
+  voiceIdleMs?: number;
 }
 
 export interface Serving {
@@ -137,6 +147,8 @@ export interface Serving {
   brains: Brains;
   /** The talk flow: `POST /api/say`, the talk state, the `reply` tool. */
   talk: TalkFlow;
+  /** Voice: devices' audio to sentences (voice/voice.ts). */
+  voice: Voice;
   stop(): Promise<void>;
 }
 
@@ -235,6 +247,23 @@ export function serve(opts: ServeOptions): Serving {
       if (!r.ok) log(`talk: an answer from ${by} was refused: ${r.error}`);
     }
   });
+  // Voice: a device's audio becomes a sentence for the talk flow. The model is the data dir's.
+  const model = opts.dataDir ? modelStatus(opts.dataDir) : null;
+  const speech: SpeechToText | null =
+    opts.speech !== undefined
+      ? opts.speech
+      : model?.ready
+        ? new WorkerSpeech({ model: model.model, clock, log, idleMs: opts.voiceIdleMs })
+        : null;
+  const voice = new Voice({
+    talk,
+    speech,
+    notSetUp: model && !model.ready ? model.why : "voice is not set up (openshrimp voice setup)",
+    stopAudio: (connection, reason) => hub.stopAudio(connection, reason),
+    clock,
+    log,
+  });
+  hub.onVoiceInput((input) => voice.input(input));
   const talkMcp = {
     reply: talk.reply.bind(talk),
     say: talk.speakUp.bind(talk),
@@ -288,7 +317,12 @@ export function serve(opts: ServeOptions): Serving {
       });
     },
     message(ws, message) {
-      ws.data.handle?.receive(typeof message === "string" ? message : message.toString());
+      // Text frames are JSON; binary frames are audio (packages/protocol, audio.ts).
+      ws.data.handle?.receive(
+        typeof message === "string"
+          ? message
+          : new Uint8Array(message.buffer, message.byteOffset, message.byteLength),
+      );
     },
     close(ws) {
       ws.data.handle?.closed();
@@ -321,6 +355,7 @@ export function serve(opts: ServeOptions): Serving {
           ),
           talk: hub.talkState().state,
           selfStarted: talk.selfStarted,
+          voice: voice.state(),
         });
 
       if (path === DEVICE_PATH) {
@@ -464,6 +499,7 @@ export function serve(opts: ServeOptions): Serving {
       stopping = true;
       stopRequests();
       talk.close();
+      void voice.close();
       if (sayKeyFile) rmSync(sayKeyFile, { force: true });
       void brains.stop();
       void data?.schedules.stop();
@@ -494,10 +530,12 @@ export function serve(opts: ServeOptions): Serving {
     lanUrl: lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null,
     brains,
     talk,
+    voice,
     async stop() {
       stopping = true;
       stopWatching();
       talk.close();
+      await voice.close();
       if (sayKeyFile) rmSync(sayKeyFile, { force: true });
       await brains.stop();
       await ready.catch(() => {});

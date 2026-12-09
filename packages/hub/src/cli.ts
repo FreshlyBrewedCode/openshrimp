@@ -13,6 +13,7 @@ import {
   agentsOrder,
   resolvePort,
   mcpFullSchema,
+  voiceIdle,
 } from "./config.ts";
 import {
   connect,
@@ -25,6 +26,7 @@ import {
 } from "./connect.ts";
 import { appCommand } from "./cli-apps.ts";
 import { brainCommand, cheapCommand, sayCommand, TALK_HELP } from "./cli-talk.ts";
+import { VOICE_HELP, voiceCommand } from "./cli-voice.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { DeviceStore } from "./devices.ts";
 import { serve } from "./server.ts";
@@ -51,7 +53,7 @@ ${DEVICE_HELP}  connect claude-code [--role assistant|watched]
   app approve <id>               Approve what an app may do (grants beyond screen, store, schedule)
                                  Changes reach a running hub within a second; without one they
                                  are applied when it starts
-${TALK_HELP}
+${TALK_HELP}${VOICE_HELP}
 Options:
   --port <n>          Port on 127.0.0.1 (default ${DEFAULT_PORT}, env OPENSHRIMP_PORT; 0 = any free port)
   --allow-host <name> Also answer to this host name (repeatable, env OPENSHRIMP_ALLOW_HOSTS): for a
@@ -60,8 +62,12 @@ Options:
                       only, paired devices with a valid signature only. Off by default; the port
                       defaults to --port. Not encrypted yet: a network you trust only
   --remote-talk       serve: devices on the LAN listener and behind --allow-host may talk to the
-                      brain and answer its approvals too (default: only devices on this machine;
-                      the LAN link is not encrypted yet and the simulator has no sign-in)
+                      brain and answer its approvals too, and send their voice (default: only
+                      devices on this machine; the LAN link is not encrypted yet and the
+                      simulator has no sign-in)
+  --voice-idle <min>  serve: speech to text stops this many minutes after its last use (default
+                      10, env OPENSHRIMP_VOICE_IDLE); it loads again when a device listens
+  --format <f>        voice transcribe, voice say: pcm16 (default) or ima-adpcm
   --lan-allow-unsigned  serve: TEMPORARY development switch: unsigned devices get in on the LAN
                       listener too (the firmware's first link check). Goes away with the pairing task (D4, to be filed)
   --config-dir <dir>  Where tokens, paired devices and the hub id live (default ~/.config/openshrimp, env OPENSHRIMP_CONFIG_DIR)
@@ -102,6 +108,8 @@ const STRING_OPTIONS = new Set([
   "lines",
   "limit",
   "job",
+  "voice-idle",
+  "format",
 ]);
 const BOOLEAN_OPTIONS = new Set([
   "no-mcp",
@@ -186,6 +194,8 @@ async function main(argv: string[]): Promise<number> {
       lines: { type: "string", short: "n" },
       limit: { type: "string" },
       job: { type: "string" },
+      "voice-idle": { type: "string" },
+      format: { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -321,6 +331,23 @@ async function main(argv: string[]): Promise<number> {
     });
   }
 
+  if (command === "voice") {
+    if (positionals.length > 3) {
+      console.error(`unknown command: ${positionals.join(" ")}\n\n${HELP}`);
+      return 1;
+    }
+    const code = await voiceCommand(action, arg, {
+      dataDir: dataDir(values["data-dir"]),
+      port: port === 0 ? DEFAULT_PORT : port,
+      ...(values.format ? { format: values.format } : {}),
+    });
+    if (code !== null) return code;
+    console.error(
+      "usage: openshrimp voice setup | status | transcribe <file.wav> | say <file.wav> [--format ima-adpcm]",
+    );
+    return 1;
+  }
+
   if (command === "brain" && action === "cheap") {
     const text = positionals.slice(2).join(" ").trim();
     const limit = values.limit === undefined ? undefined : Number(values.limit);
@@ -380,6 +407,7 @@ async function main(argv: string[]): Promise<number> {
       remoteTalk: values["remote-talk"],
       agentsDoneAfterMs: agentsDoneAfter(values["agents-done-after"]),
       agentsOrder: order,
+      voiceIdleMs: voiceIdle(values["voice-idle"]),
     });
     // Handlers first: a SIGTERM right after the banner (a test, a supervisor) stops it cleanly.
     const stopped = new Promise<number>((resolve) => {
@@ -403,6 +431,9 @@ async function main(argv: string[]): Promise<number> {
     console.log(`  agents  ${serving.url}/api/agents/<id>  (bearer token)`);
     console.log(`  data    ${data}`);
     console.log(`  brain   ${serving.brains.summary()}`);
+    console.log(
+      `  voice   ${serving.voice.state() === "not-set-up" ? "not set up (openshrimp voice setup)" : "set up: speech to text loads when a device listens"}`,
+    );
     await serving.ready;
     console.log(
       `  apps    ${

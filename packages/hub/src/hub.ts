@@ -12,12 +12,14 @@ import {
 import {
   encode,
   MAX_DEVICE_MESSAGE,
+  parseBinaryFrame,
   parseDeviceMessage,
   PROTOCOL_VERSION,
   type ERROR_CODES,
   type Event,
   type Hello,
   type HubMessage,
+  type StopMessage,
   type Talk,
 } from "@openshrimp/protocol";
 import {
@@ -51,6 +53,7 @@ import {
 import { catalog1Support, COMPAT_CATALOG, toCatalog1 } from "./catalog1.ts";
 import { AttentionOrder, DEFAULT_ORDER, type OrderSettings } from "./order.ts";
 import { RefusalLog } from "./refusal-log.ts";
+import type { VoiceInput } from "./voice/voice.ts";
 
 /** At most one patch per widget per this many ms (≤ 2/s); the last value wins. */
 export const PATCH_INTERVAL_MS = 500;
@@ -104,7 +107,8 @@ export interface DeviceLink {
 
 /** What the transport calls on the hub for a connection. */
 export interface DeviceHandle {
-  receive(text: string): void;
+  /** A text frame (JSON), or a binary frame (audio, epic #102). */
+  receive(data: string | Uint8Array): void;
   closed(): void;
 }
 
@@ -221,6 +225,8 @@ interface Session {
   who: DeviceIdentity | null;
   /** A failed sign-in is being answered: ignore everything until the link closes. */
   refusing: boolean;
+  /** The last `listen-start` streams audio (it had a `format`) and its `listen-end` is due. */
+  audio: boolean;
 }
 
 type ErrorCode = (typeof ERROR_CODES)[number];
@@ -246,6 +252,7 @@ export class Hub {
   private readonly listeners = new Set<(e: WidgetEvent) => void>();
   private talk: Talk = { t: "talk", state: "idle" };
   private talkListener: ((input: TalkInput) => void) | null = null;
+  private voiceListener: ((input: VoiceInput) => void) | null = null;
   private os: OsState = createState({ profile: "square-240" });
   /** The order per owner (order.ts); owners not named keep theirs by arrival. */
   private readonly order: OrderSettings;
@@ -635,6 +642,17 @@ export class Hub {
     this.talkListener = fn;
   }
 
+  /** Hear devices' voice: listen-start, audio chunks, listen-end (one listener: voice.ts). */
+  onVoiceInput(fn: ((input: VoiceInput) => void) | null) {
+    this.voiceListener = fn;
+  }
+
+  /** Tell one device connection to stop streaming audio (`stop`). */
+  stopAudio(connection: number, reason: StopMessage["reason"]) {
+    for (const d of this.devices)
+      if (d.id === connection && d.hello) return this.send(d, { t: "stop", reason });
+  }
+
   // ---------- the scene policy ----------
 
   /**
@@ -732,6 +750,7 @@ export class Hub {
       nonce: c.nonce,
       who: null,
       refusing: false,
+      audio: false,
     };
     this.devices.add(d);
     this.send(d, c.message);
@@ -739,9 +758,12 @@ export class Hub {
       if (!d.hello) this.fatal(d, "hello-first", `no hello within ${HELLO_TIMEOUT_MS / 1000} s`);
     });
     return {
-      receive: (text) => this.receive(d, text),
+      receive: (data) =>
+        typeof data === "string" ? this.receive(d, data) : this.receiveBinary(d, data),
       closed: () => {
         d.cancelHello?.();
+        if (d.who)
+          this.voiceListener?.({ kind: "gone", connection: d.id, device: describeDevice(d.who) });
         if (this.devices.delete(d) && d.who) {
           this.log(`device ${describeDevice(d.who)} disconnected (connection #${d.id})`);
           if (d.who.key) this.signIn.directory.seen?.(d.who.key, this.clock.now());
@@ -815,6 +837,32 @@ export class Hub {
     if (m.t === "hello") return this.hello(d, m);
     if (!d.hello) return this.fatal(d, "hello-first", "say hello first");
     this.event(d, m);
+  }
+
+  /**
+   * A binary frame: an audio chunk (epic #102, packages/protocol `audio.ts`). Only after `hello`,
+   * only from a device that may talk (`mayTalk`: audio crosses an unencrypted link only with
+   * `--remote-talk`); voice drops chunks with no utterance open.
+   */
+  private receiveBinary(d: Session, bytes: Uint8Array) {
+    if (!this.devices.has(d) || d.refusing) return;
+    if (!d.hello) return this.fatal(d, "hello-first", "say hello first (a binary frame came)");
+    const device = describeDevice(d.who!);
+    if (!mayTalk(d.link, this.remoteTalk)) {
+      this.refusals.line(
+        `voice: dropped audio from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}): audio crosses this link only with serve --remote-talk until it is encrypted`,
+      );
+      return;
+    }
+    const f = parseBinaryFrame(bytes);
+    if (!f.ok) return this.error(d, "invalid", f.error);
+    this.voiceListener?.({
+      kind: "chunk",
+      connection: d.id,
+      device,
+      seq: f.chunk.seq,
+      audio: f.chunk.audio,
+    });
   }
 
   private hello(d: Session, m: Hello) {
@@ -931,6 +979,9 @@ export class Hub {
         this.refusals.line(
           `talk: refused a ${what} from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}): only devices on this machine may talk to the brain (serve --remote-talk opens it)`,
         );
+        // Audio is worse than screen content to leak: it crosses a link that is not encrypted
+        // yet (the LAN listener, a proxy) only with --remote-talk (epic #103 encrypts it).
+        if (e.kind === "listen-start" && e.format) this.send(d, { t: "stop", reason: "refused" });
         // The overlay on that device must not hang listening or thinking: a calm bubble, to
         // it alone, which it closes by itself (the device's error time, shrimp_core::overlay).
         // Not for a dismiss: the overlay is closing already.
@@ -941,6 +992,31 @@ export class Hub {
           "invalid",
           "talking to the shrimp is only open to devices on the hub's machine (serve --remote-talk)",
         );
+      }
+      if (e.kind === "talk" && e.answer === "dismiss") {
+        d.audio = false;
+        this.voiceListener?.({ kind: "dismiss", connection: d.id, device });
+      }
+      // Voice (epic #102): a listen-start with a `format` streams audio, which voice hears (it
+      // sets the talk state itself, warms speech to text, and tells the device `stop` if it
+      // cannot listen); without one the device types (#118's stand-in) and the talk flow alone
+      // shows `listening`. The listen-end that follows audio goes to voice; one with typed text
+      // goes to the talk flow, and any audio still open counts for nothing.
+      if (e.kind === "listen-start") {
+        if (d.audio) this.voiceListener?.({ kind: "dismiss", connection: d.id, device });
+        d.audio = !!e.format;
+        if (e.format) {
+          if (!this.voiceListener) {
+            d.audio = false;
+            return this.send(d, { t: "stop", reason: "unavailable" });
+          }
+          return this.voiceListener({ kind: "start", connection: d.id, device, format: e.format });
+        }
+      }
+      if (e.kind === "listen-end" && d.audio) {
+        d.audio = false;
+        if (!e.text) return this.voiceListener?.({ kind: "end", connection: d.id, device });
+        this.voiceListener?.({ kind: "dismiss", connection: d.id, device });
       }
       return this.talkListener(
         e.kind === "say"

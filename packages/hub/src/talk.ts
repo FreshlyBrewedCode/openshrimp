@@ -99,6 +99,8 @@ export const BUBBLES = {
   resting: "I'm resting for now. Try me again later.",
   refusal: "I can't help with that one.",
   failed: "Sorry, that didn't work. Try again?",
+  voiceOff: "Voice isn't set up on my hub yet.",
+  voiceFailed: "Sorry, I couldn't listen just now. Try again?",
 } as const;
 
 export type TalkResult = { ok: true; talk: Talk } | { ok: false; status: number; error: string };
@@ -217,8 +219,11 @@ export class TalkFlow {
     return this.waiting.length;
   }
 
-  /** A sentence from the user (`POST /api/say`, `openshrimp say`, a device's `say` event). */
-  async say(raw: string, from: string): Promise<TalkResult> {
+  /**
+   * A sentence from the user (`POST /api/say`, `openshrimp say`, a device's `say` event, or a
+   * device's voice: `source: "voice"`, the transcript of what it heard).
+   */
+  async say(raw: string, from: string, opts: { source?: "voice" } = {}): Promise<TalkResult> {
     const text = raw.replace(/\s+/g, " ").trim();
     if (!text) return { ok: false, status: 400, error: "say something: the text is empty" };
     if (text.length > SAY_MAX)
@@ -259,8 +264,15 @@ export class TalkFlow {
     const rotate = !midExchange && this.dayChanged(brain);
     const x = this.exchange(brain, false);
     this.turn = x;
-    this.opts.brainLog?.append({ kind: "say", text, from });
-    this.log(`talk: a sentence from ${from} (${text.length} characters) goes to the brain`);
+    this.opts.brainLog?.append({
+      kind: "say",
+      text,
+      from,
+      ...(opts.source ? { source: opts.source } : {}),
+    });
+    this.log(
+      `talk: a sentence from ${from} (${opts.source ? `${opts.source}, ` : ""}${text.length} characters) goes to the brain`,
+    );
     this.show({ t: "talk", state: "thinking" });
     void (async () => {
       const prompt = rotate ? await this.rotate(x, text) : text;
@@ -268,6 +280,52 @@ export class TalkFlow {
       await this.run(x, brain.send(prompt));
     })().finally(() => x.resolveEnded());
     return { ok: true, talk: this.view() };
+  }
+
+  // ---------- voice (voice/voice.ts) ----------
+
+  /**
+   * A device listens to the person (`listen-start` with audio): the overlay shows `listening`
+   * for at most `ms`. Refused while the user's turn runs or a question waits for its answer.
+   */
+  listenFor(from: string, ms: number): TalkResult {
+    if (this.closed) return { ok: false, status: 409, error: "the hub stops" };
+    if (this.busy)
+      return { ok: false, status: 409, error: "busy: the shrimp is still on the last sentence" };
+    if (this.view().state === "approval")
+      return { ok: false, status: 409, error: "a question waits for its answer" };
+    // A turn the brain started by itself gives way, as to a typed sentence.
+    if (this.turn?.unprompted && !this.turn.dismissed) this.supersede(this.turn);
+    this.show({ t: "talk", state: "listening" }, ms);
+    this.log(`talk: ${from} listens`);
+    return { ok: true, talk: this.view() };
+  }
+
+  /** The person pressed send: the audio becomes text now (`thinking`, until `say` or `quiet`). */
+  hearing(from: string) {
+    if (this.busy || this.closed) return;
+    this.show({ t: "talk", state: "thinking" });
+    this.log(`talk: ${from}'s voice becomes text`);
+  }
+
+  /** Nothing was said (silence, noise, an empty transcript): the overlay closes quietly. */
+  quiet(from: string, why: string) {
+    this.log(`talk: nothing to send from ${from} (${why})`);
+    if (this.busy || this.closed) return;
+    const s = this.view().state;
+    if (s === "listening" || s === "thinking") this.toIdle();
+  }
+
+  /** A device wanted to talk, but voice is not set up on this hub: a short error bubble. */
+  voiceUnavailable() {
+    if (this.busy || this.closed) return;
+    this.show({ t: "talk", state: "error", text: BUBBLES.voiceOff }, ERROR_MS);
+  }
+
+  /** Speech to text failed: a short error bubble. */
+  voiceFailed() {
+    if (this.busy || this.closed) return;
+    this.show({ t: "talk", state: "error", text: BUBBLES.voiceFailed }, ERROR_MS);
   }
 
   /**

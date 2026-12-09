@@ -80,6 +80,12 @@
             pkgs.cargo-watch
           ];
 
+          # Voice (epic #102): sherpa-onnx's prebuilt Node addon links libstdc++, which NixOS has
+          # on no default path. The hub hands this to its speech worker's LD_LIBRARY_PATH only
+          # (never its own). Nothing new to fetch: the shell's C compiler already brings it.
+          OPENSHRIMP_VOICE_LIBRARY_PATH =
+            pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${pkgs.stdenv.cc.cc.lib}/lib";
+
           shellHook = ''
             echo "openshrimp devshell: bun $(bun --version), $(rustc --version)"
           '';

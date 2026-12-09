@@ -28,7 +28,7 @@ const MAX_BYTES = 1024 * 1024;
 export const LOG_CUT = 1000;
 
 export type BrainLogEntry = { at: string } & (
-  | { kind: "say"; text: string; from: string }
+  | { kind: "say"; text: string; from: string; source?: "voice" }
   | { kind: "tool"; tool: string; args: string; result: string; error?: true }
   | { kind: "approval"; tool: string; question: string }
   | { kind: "answer"; tool: string; answer: "yes" | "no"; by: string }

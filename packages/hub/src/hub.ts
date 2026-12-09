@@ -48,7 +48,7 @@ import {
   type DeviceIdentity,
 } from "./device-auth.ts";
 import { catalog1Support, COMPAT_CATALOG, toCatalog1 } from "./catalog1.ts";
-import { AttentionOrder, type OrderSettings } from "./order.ts";
+import { AttentionOrder, DEFAULT_ORDER, type OrderSettings } from "./order.ts";
 import { RefusalLog } from "./refusal-log.ts";
 
 /** At most one patch per widget per this many ms (≤ 2/s); the last value wins. */
@@ -233,7 +233,7 @@ export class Hub {
       lanAllowUnsigned?: boolean;
       /** How long a failed sign-in waits before it is answered (default 1 s). */
       signInFailDelayMs?: number;
-      /** How each owner's widgets are ordered (order.ts); default: all by arrival (`fixed`). */
+      /** How each owner's widgets are ordered (order.ts); merged over `DEFAULT_ORDER` (the agents by attention, the rest by arrival). */
       order?: OrderSettings;
     } = {},
   ) {
@@ -241,7 +241,7 @@ export class Hub {
     this.log = opts.log ?? (() => {});
     this.refusals = new RefusalLog(this.log, this.clock);
     this.version = opts.version ?? "0.0.0";
-    this.order = { ...opts.order };
+    this.order = { ...DEFAULT_ORDER, ...opts.order };
     this.signIn = {
       directory: opts.devices ?? memoryDirectory(),
       lanAllowUnsigned: opts.lanAllowUnsigned ?? false,

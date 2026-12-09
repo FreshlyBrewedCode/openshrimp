@@ -25,7 +25,7 @@ import {
  * a quiet notice back. `add` may say `since`: when the widget's status began, if before now (a
  * widget the hub puts back after a restart), so a notice keeps its age and goes quiet on time.
  *
- * `arrange` (the hub, for an owner that orders its widgets by attention; experiment #86) puts the
+ * `arrange` (the hub, for an owner that orders its widgets by attention; #86, ADR 0011) puts the
  * named widgets in that order, in the places they hold now; every other widget keeps its place.
  * It waits while the user is on a widget (`orderHold`); the hub sends it again after every input
  * and when a hold runs out, so it lands as soon as the hold ends.

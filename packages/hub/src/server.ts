@@ -79,7 +79,7 @@ export interface ServeOptions {
   timeZone?: string;
   /** A done or failed agent leaves this long after it finished (default ten minutes; 0 keeps it). */
   agentsDoneAfterMs?: number;
-  /** How the agents are ordered (order.ts; default `fixed`, by arrival). */
+  /** How the agents are ordered (order.ts; default `attention`, ADR 0011). */
   agentsOrder?: WidgetOrder;
   /** Install the built-in apps (Reminders); true by default. */
   builtins?: boolean;
@@ -127,7 +127,7 @@ export function serve(opts: ServeOptions): Serving {
     devices: opts.devices,
     lanAllowUnsigned: opts.lanAllowUnsigned,
     signInFailDelayMs: opts.signInFailDelayMs,
-    order: { [AGENTS_OWNER]: opts.agentsOrder ?? "fixed" },
+    order: opts.agentsOrder ? { [AGENTS_OWNER]: opts.agentsOrder } : {},
   });
   const data = opts.dataDir
     ? openData(opts.dataDir, { clock, log, timeZone: opts.timeZone })

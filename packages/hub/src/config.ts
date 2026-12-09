@@ -63,11 +63,12 @@ export function agentsDoneAfter(
 }
 
 /**
- * `--agents-order fixed|attention` (or `OPENSHRIMP_AGENTS_ORDER`): how the agents are ordered on
- * the screen (order.ts; #86, an experiment). Default `fixed`: by arrival, as every other widget.
- * A bad flag refuses to start, as every flag does. A bad environment value falls back to `fixed`
- * with a warning instead (unlike the hub's other variables, which refuse): a typo in a service's
- * environment must not turn into a restart loop that takes the whole hub down for an experiment.
+ * `--agents-order attention|fixed` (or `OPENSHRIMP_AGENTS_ORDER`): how the agents are ordered on
+ * the screen (order.ts; #86, ADR 0011). Default `attention`: what needs the user first; `fixed`
+ * keeps them by arrival, as every other widget. A bad flag refuses to start, as every flag does.
+ * A bad environment value falls back to the default with a warning instead (unlike the hub's
+ * other variables, which refuse): a typo in a service's environment must not turn into a restart
+ * loop that takes the whole hub down over the order of the agents.
  */
 export function agentsOrder(
   flag?: string,
@@ -82,10 +83,10 @@ export function agentsOrder(
     return raw;
   }
   const raw = (env.OPENSHRIMP_AGENTS_ORDER ?? "").trim();
-  if (raw === "") return "fixed";
+  if (raw === "") return "attention";
   if (known(raw)) return raw;
-  warn(`OPENSHRIMP_AGENTS_ORDER: "${raw}" is not ${choices}; the agents are ordered fixed`);
-  return "fixed";
+  warn(`OPENSHRIMP_AGENTS_ORDER: "${raw}" is not ${choices}; the agents are ordered by attention`);
+  return "attention";
 }
 
 export const isWildcard = (hostname: string) => hostname === "0.0.0.0" || hostname === "::";

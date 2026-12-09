@@ -111,9 +111,31 @@ impl TextCmd {
     /// Each glyph and the x of its origin (1/256 px), on the pen the layout measured with, in
     /// integers (the rasterizer's).
     pub fn glyphs256(&self, mut each: impl FnMut(char, i32)) {
-        face(self.weight).place_fx(&self.text, self.size, self.track, |c, x| {
+        self.glyphs256_while(|c, x| {
+            each(c, x);
+            true
+        });
+    }
+
+    /// [`TextCmd::glyphs256`] until `each` returns false.
+    pub fn glyphs256_while(&self, mut each: impl FnMut(char, i32) -> bool) {
+        face(self.weight).place_fx_while(&self.text, self.size, self.track, |c, x| {
             each(c, self.x * 16 + x)
         });
+    }
+
+    /// Whether each glyph of the run starts right of the one before (1/256 px): the face's
+    /// smallest step at this size, less a rounding, plus the letter spacing, is positive, and
+    /// the run has no character without width.
+    pub fn glyphs_advance(&self) -> bool {
+        let f = face(self.weight);
+        (f.min_step as i64 * self.size as i64 * 16) / f.units_per_em as i64 - 1 + self.track as i64
+            > 0
+            // No character without width (a combining mark: none below U+0300).
+            && self
+                .text
+                .chars()
+                .all(|c| (c as u32) < 0x300 || f.advance(c) > 0)
     }
 
     /// Each glyph and the x of its origin (1/16 px), on the pen the layout measured with.

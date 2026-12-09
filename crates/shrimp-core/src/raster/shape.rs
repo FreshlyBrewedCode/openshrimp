@@ -2,6 +2,7 @@
 //! partial coverage of one pixel (anti-aliased edges and corners). Integer only.
 
 use crate::display::{Fx, PxRect, Radii};
+use core::cell::Cell;
 
 /// Floor of the square root.
 #[inline]
@@ -90,6 +91,55 @@ static SCREEN_INSET: [u16; SCREEN_R as usize] = {
     t
 };
 
+/// One remembered corner inset: (radius, dy, inset).
+pub(crate) type Slot = Cell<(Fx, Fx, Fx)>;
+
+/// Corner insets computed lately (radius, dy → inset), so a row's lower edge is not worked out
+/// again as the next row's upper edge, nor a row again in the next strip or frame when the
+/// slots outlive the draw (`raster::Memo`): each is a square root on the C6. An inset depends
+/// on nothing else, so a remembered one is always right. Sets of [`WAYS`] by the pixel row of
+/// `dy` (a stroke's outer and inner edge and a fill beside it share a row's set); a miss
+/// replaces the ways in turn. `roots` counts the square roots taken (for the work count).
+pub(crate) struct Insets<'a> {
+    slots: &'a [Slot],
+    /// The way the next miss replaces.
+    next: Cell<usize>,
+    pub roots: Cell<u32>,
+}
+
+/// Slots per set of [`Insets`].
+pub(crate) const WAYS: usize = 4;
+
+impl<'a> Insets<'a> {
+    /// Over `slots`: a power of two, at least [`WAYS`].
+    pub fn new(slots: &'a [Slot]) -> Insets<'a> {
+        debug_assert!(slots.len().is_power_of_two() && slots.len() >= WAYS);
+        Insets {
+            slots,
+            next: Cell::new(0),
+            roots: Cell::new(0),
+        }
+    }
+
+    fn get(&self, r: Fx, dy: Fx) -> Fx {
+        let sets = self.slots.len() / WAYS;
+        let at = ((dy >> 4) as usize & (sets - 1)) * WAYS;
+        let set = &self.slots[at..at + WAYS];
+        for slot in set {
+            let (sr, sdy, v) = slot.get();
+            if sr == r && sdy == dy {
+                return v;
+            }
+        }
+        let v = inset_computed(r, dy);
+        self.roots.set(self.roots.get() + 1);
+        let way = self.next.get();
+        self.next.set((way + 1) % WAYS);
+        set[way].set((r, dy, v));
+        v
+    }
+}
+
 /// A rectangle with a radius per corner (top left, top right, bottom right, bottom left),
 /// 1/16 px, radii clamped to half the shorter side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,7 +201,7 @@ impl RRect {
     /// The screen's radius (every pane in a screen corner has it) comes from a table: the
     /// square root costs about 16 µs per corner row on the C6, which has no FPU.
     #[inline]
-    fn inset_at(r: Fx, dy: Fx) -> Fx {
+    fn inset_at(r: Fx, dy: Fx, memo: &Insets) -> Fx {
         if r <= 0 || dy <= 0 {
             return 0;
         }
@@ -161,29 +211,39 @@ impl RRect {
         if r == SCREEN_R {
             return SCREEN_INSET[dy as usize] as Fx;
         }
-        inset_computed(r, dy)
+        memo.get(r, dy)
     }
 
     /// The inset of one side (left: corners tl, bl) over the row `[ya, yb)`: (largest, smallest).
     #[inline]
-    fn side(&self, top: Fx, bottom: Fx, ya: Fx, yb: Fx) -> (Fx, Fx) {
+    fn side(&self, top: Fx, bottom: Fx, ya: Fx, yb: Fx, memo: &Insets) -> (Fx, Fx) {
         let mut far = 0;
         let mut near = 0;
         let ct = self.y0 + top;
         if ya < ct {
-            far = far.max(Self::inset_at(top, ct - ya));
-            near = near.max(Self::inset_at(top, ct - yb));
+            far = far.max(Self::inset_at(top, ct - ya, memo));
+            near = near.max(Self::inset_at(top, ct - yb, memo));
         }
         let cb = self.y1 - bottom;
         if yb > cb {
-            far = far.max(Self::inset_at(bottom, yb - cb));
-            near = near.max(Self::inset_at(bottom, ya - cb));
+            far = far.max(Self::inset_at(bottom, yb - cb, memo));
+            near = near.max(Self::inset_at(bottom, ya - cb, memo));
         }
         (far, near)
     }
 
     /// The pixels of row `y` it covers.
+    #[cfg(test)]
     pub fn row(&self, y: i32) -> Span {
+        let slots: [Slot; 16] = Default::default();
+        self.row_in(y, i32::MIN / 32, i32::MAX / 32, &Insets::new(&slots))
+    }
+
+    /// [`RRect::row`] as seen through columns `[x0, x1)`: a side whose corners do not reach
+    /// those columns is taken as straight (its insets would only move the span's ends outside
+    /// them). The same pixels within the columns, and no square roots for corners a strip
+    /// does not meet.
+    pub fn row_in(&self, y: i32, x0: i32, x1: i32, memo: &Insets) -> Span {
         let ya = (y * 16).max(self.y0);
         let yb = (y * 16 + 16).min(self.y1);
         if ya >= yb || self.x0 >= self.x1 {
@@ -210,8 +270,20 @@ impl RRect {
                 s1: o0,
             };
         }
-        let (lf, ln) = self.side(tl, bl, ya, yb);
-        let (rf, rn) = self.side(tr, br, ya, yb);
+        let (left, right) = self.reach(x0, x1);
+        let (lf, ln) = if left {
+            self.side(tl, bl, ya, yb, memo)
+        } else {
+            (0, 0)
+        };
+        // Both sides alike (a pill, a button, a pane's top or bottom): the same insets.
+        let (rf, rn) = if !right {
+            (0, 0)
+        } else if left && (tr, br) == (tl, bl) {
+            (lf, ln)
+        } else {
+            self.side(tr, br, ya, yb, memo)
+        };
         let o0 = floor16(self.x0 + ln);
         let o1 = ceil16(self.x1 - rn);
         if o0 >= o1 {
@@ -225,6 +297,24 @@ impl RRect {
             (o0, o0)
         };
         Span { o0, o1, s0, s1 }
+    }
+
+    /// Whether the left and the right corners reach into columns `[x0, x1)`.
+    #[inline]
+    fn reach(&self, x0: i32, x1: i32) -> (bool, bool) {
+        let [tl, tr, br, bl] = self.r;
+        (
+            x0 * 16 < self.x0 + tl.max(bl),
+            x1 * 16 > self.x1 - tr.max(br),
+        )
+    }
+
+    /// Whether [`RRect::row_in`] meets a corner on row `y` (for counting work).
+    pub fn curved(&self, y: i32) -> bool {
+        let ya = (y * 16).max(self.y0);
+        let yb = (y * 16 + 16).min(self.y1);
+        let [tl, tr, br, bl] = self.r;
+        ya < yb && self.x0 < self.x1 && !(ya >= self.y0 + tl.max(tr) && yb <= self.y1 - br.max(bl))
     }
 
     /// Coverage of pixel (x, y), 0..=256: by the signed distance of its centre to the edge.
@@ -250,7 +340,26 @@ impl RRect {
             cy - (self.y1 - r)
         };
         let d = if qx > 0 && qy > 0 {
-            isqrt((qx * qx + qy * qy) as u32) as i32 - r
+            // Only a centre within half a pixel of the arc needs the distance: inside it the
+            // pixel is covered, outside it empty (what the clamp below gives).
+            let q = qx * qx + qy * qy;
+            let (a, b) = ((r - 8).max(0), r + 8);
+            if q <= a * a {
+                return 256;
+            }
+            if q >= b * b {
+                return 0;
+            }
+            // The root lies in [a, b): four halvings of that window, not a square root.
+            let mut t = a;
+            let mut step = 8;
+            while step > 0 {
+                if (t + step) * (t + step) <= q {
+                    t += step;
+                }
+                step >>= 1;
+            }
+            t - r
         } else {
             qx.max(qy) - r
         };
@@ -267,13 +376,128 @@ mod tests {
         assert_eq!(SCREEN_R, 46 * 2 * 16);
         for dy in 1..SCREEN_R {
             assert_eq!(
-                RRect::inset_at(SCREEN_R, dy),
+                RRect::inset_at(
+                    SCREEN_R,
+                    dy,
+                    &Insets::new(&[(); WAYS].map(|_| Slot::default()))
+                ),
                 inset_computed(SCREEN_R, dy),
                 "{dy}"
             );
         }
-        assert_eq!(RRect::inset_at(SCREEN_R, 0), 0);
-        assert_eq!(RRect::inset_at(SCREEN_R, SCREEN_R), SCREEN_R);
+        let slots: [Slot; WAYS] = Default::default();
+        let m = Insets::new(&slots);
+        assert_eq!(RRect::inset_at(SCREEN_R, 0, &m), 0);
+        assert_eq!(RRect::inset_at(SCREEN_R, SCREEN_R, &m), SCREEN_R);
+    }
+
+    /// A small deterministic generator for the exhaustive-ish checks below.
+    fn rng(seed: &mut u32) -> i32 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 17;
+        *seed ^= *seed << 5;
+        (*seed >> 1) as i32
+    }
+
+    /// Rounded rectangles of every kind the display list has: pills, pane corners, mixed
+    /// radii, fractional edges.
+    fn shapes() -> alloc::vec::Vec<RRect> {
+        let mut seed = 0x9e37_79b9;
+        let mut v = alloc::vec::Vec::new();
+        for i in 0..400 {
+            let w = 16 + rng(&mut seed) % 4000;
+            let h = 16 + rng(&mut seed) % 2400;
+            let r = |s: &mut u32| match rng(s) % 4 {
+                0 => 0,
+                1 => SCREEN_R,
+                _ => rng(s) % 1600,
+            };
+            let radii = if i % 3 == 0 {
+                [h / 2; 4]
+            } else {
+                [r(&mut seed), r(&mut seed), r(&mut seed), r(&mut seed)]
+            };
+            v.push(RRect::new(
+                &PxRect {
+                    x: rng(&mut seed) % 4000 - 200,
+                    y: rng(&mut seed) % 4000 - 200,
+                    w,
+                    h,
+                },
+                radii,
+            ));
+        }
+        v
+    }
+
+    /// The coverage before the window: the square root of the whole distance.
+    fn cov_by_root(r: &RRect, x: i32, y: i32) -> u32 {
+        let (cx, cy) = (x * 16 + 8, y * 16 + 8);
+        let left = cx * 2 < r.x0 + r.x1;
+        let top = cy * 2 < r.y0 + r.y1;
+        let rad = match (top, left) {
+            (true, true) => r.r[0],
+            (true, false) => r.r[1],
+            (false, false) => r.r[2],
+            (false, true) => r.r[3],
+        };
+        let qx = if left {
+            r.x0 + rad - cx
+        } else {
+            cx - (r.x1 - rad)
+        };
+        let qy = if top {
+            r.y0 + rad - cy
+        } else {
+            cy - (r.y1 - rad)
+        };
+        let d = if qx > 0 && qy > 0 {
+            isqrt((qx * qx + qy * qy) as u32) as i32 - rad
+        } else {
+            qx.max(qy) - rad
+        };
+        ((8 - d) * 16).clamp(0, 256) as u32
+    }
+
+    #[test]
+    fn coverage_from_the_window_is_the_square_roots() {
+        for r in shapes() {
+            let (x0, y0) = (r.x0 >> 4, r.y0 >> 4);
+            for y in y0 - 1..(r.y1 >> 4) + 2 {
+                for x in (x0 - 1..(r.x1 >> 4) + 2).step_by(3) {
+                    assert_eq!(r.cov(x, y), cov_by_root(&r, x, y), "{r:?} {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_through_a_strip_is_the_row_within_it() {
+        // One memo for everything, as a strip's draw keeps it across shapes and rows.
+        let slots: [Slot; 16] = Default::default();
+        let memo = Insets::new(&slots);
+        for r in shapes() {
+            for x0 in (-16..260).step_by(29) {
+                for w in [1, 13, 48] {
+                    let (a, b) = (x0, x0 + w);
+                    let clip = |s: Span| {
+                        s.and(Span {
+                            o0: a,
+                            o1: b,
+                            s0: a,
+                            s1: b,
+                        })
+                    };
+                    for y in (r.y0 >> 4) - 1..(r.y1 >> 4) + 2 {
+                        assert_eq!(
+                            clip(r.row_in(y, a, b, &memo)),
+                            clip(r.row(y)),
+                            "{r:?} row {y} in [{a}, {b})"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     fn rr(x: i32, y: i32, w: i32, h: i32, r: i32) -> RRect {
@@ -424,5 +648,38 @@ mod tests {
                 s1: 12
             })
             .is_empty());
+    }
+
+    #[test]
+    fn a_pill_and_its_outline_are_remembered_across_strips() {
+        // A button's outline as the split draws it (a pill at a fractional row, its inner edge
+        // 4 px in): the first pass over four strips takes a root per row edge once; the next
+        // pass (the next frame, the button at rest) takes none.
+        let slots: [Slot; 256] = core::array::from_fn(|_| Default::default());
+        let m = Insets::new(&slots);
+        let outer = RRect::new(
+            &PxRect {
+                x: 4000,
+                y: 5687,
+                w: 2720,
+                h: 1280,
+            },
+            [640; 4],
+        );
+        let inner = outer.inset(64);
+        let pass = || {
+            let before = m.roots.get();
+            for x0 in [240, 288, 336, 384] {
+                let (a, b) = outer.rows();
+                for y in a..b {
+                    outer.row_in(y, x0, x0 + 48, &m);
+                    inner.row_in(y, x0, x0 + 48, &m);
+                }
+            }
+            m.roots.get() - before
+        };
+        let first = pass();
+        assert!(first > 0 && first <= 2 * 82, "{first}");
+        assert_eq!(pass(), 0);
     }
 }

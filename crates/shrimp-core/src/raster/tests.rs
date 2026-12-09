@@ -471,3 +471,69 @@ fn a_pixel_run_fills_whatever_its_start_and_length() {
         }
     }
 }
+
+#[test]
+fn a_blended_run_is_each_pixel_blended() {
+    let mut seed = 0x1234_5678u32;
+    let mut px: Vec<u16> = (0..500)
+        .map(|i| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            // Runs of equal pixels and single ones.
+            if i % 7 < 4 {
+                0x1234
+            } else {
+                seed as u16
+            }
+        })
+        .collect();
+    for a in [8, 100, 200, 255] {
+        let want: Vec<u16> = px.iter().map(|p| blend(*p, 0xF81F, a)).collect();
+        let mut got = px.clone();
+        let computed = blend_run(&mut got, 0xF81F, a);
+        assert_eq!(got, want);
+        assert!(computed < px.len() as u32);
+    }
+    px.clear();
+    assert_eq!(blend_run(&mut px, 0, 100), 0);
+}
+
+#[test]
+fn drawing_in_motion_leaves_out_only_what_is_fainter_than_the_floor() {
+    let text = |alpha: u8, y: i32| match text(40 * 16, y * 16, 88 * 16, 700, "Fixing", WHITE) {
+        Cmd::Text(t) => Cmd::Text(TextCmd { alpha, ..t }),
+        _ => unreachable!(),
+    };
+    let fill = |alpha: u8| Cmd::Fill {
+        rect: PxRect {
+            x: 16 * 16,
+            y: 300 * 16,
+            w: 200 * 16,
+            h: 60 * 16,
+        },
+        radii: [30 * 16; 4],
+        color: Color(0xFF6A3D),
+        alpha,
+    };
+    let faint = FADE_FLOOR - 1;
+    let all = DisplayList {
+        cmds: vec![
+            text(255, 40),
+            text(faint, 140),
+            text(FADE_FLOOR, 220),
+            fill(faint),
+            fill(200),
+        ],
+    };
+    let kept = DisplayList {
+        cmds: vec![text(255, 40), text(FADE_FLOOR, 220), fill(200)],
+    };
+    let area = Area::screen();
+    let (mut a, mut b) = (vec![0u16; area.pixels()], vec![0u16; area.pixels()]);
+    draw_moving(&all, area, &mut a, &Options::default());
+    draw(&kept, area, &mut b, &Options::default());
+    assert!(a == b);
+    draw(&all, area, &mut b, &Options::default());
+    assert!(a != b, "the faint draws show in `draw`");
+}

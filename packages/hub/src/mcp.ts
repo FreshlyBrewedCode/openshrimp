@@ -11,7 +11,7 @@ import { compile } from "./compile.ts";
 import type { Actor, Hub, Snapshot } from "./hub.ts";
 import { APP_GUIDE } from "./apps/guide.ts";
 import { APPS_INSTRUCTIONS, type AppTools } from "./mcp-apps.ts";
-import { REPLY_LIMIT } from "./talk.ts";
+import { REPLY_AIM, REPLY_LIMIT } from "./talk.ts";
 
 /** Claude Code shows the tools as `mcp__openshrimp__<tool>`. */
 export const MCP_SERVER_NAME = "openshrimp";
@@ -146,7 +146,7 @@ const BUBBLE_SCHEMA = {
 /** `reply`: the hub's own brain answers in the speech bubble (talk.ts). Only its token sees it. */
 export const REPLY_TOOL = {
   name: "reply",
-  description: `Answer the user in the speech bubble on their desk screen: at most ${REPLY_LIMIT} characters (longer is refused; say it shorter). done true ends the conversation (the bubble closes by itself; you may keep working); false waits for the user's next sentence.`,
+  description: `Answer the user in the speech bubble on their desk screen: aim for ${REPLY_AIM} characters or fewer (one bubble); at most ${REPLY_LIMIT} (longer is refused). done true ends the conversation (the bubble closes by itself; you may keep working); false waits for the user's next sentence.`,
   inputSchema: BUBBLE_SCHEMA,
 };
 
@@ -156,7 +156,7 @@ export const REPLY_TOOL = {
  */
 export const SAY_TOOL = {
   name: "say",
-  description: `Open the speech bubble by yourself, when no conversation is open (e.g. to report back on something you promised): at most ${REPLY_LIMIT} characters. Use it only when the user needs a direct word from you; otherwise a widget may suffice. done as for reply. In a conversation it is the same as reply; while the user talks with you about something else, it waits its turn.`,
+  description: `Open the speech bubble by yourself, when no conversation is open (e.g. to report back on something you promised): aim for ${REPLY_AIM} characters or fewer, at most ${REPLY_LIMIT}. Use it only when the user needs a direct word from you; otherwise a widget may suffice. done as for reply. In a conversation it is the same as reply; while the user talks with you about something else, it waits its turn.`,
   inputSchema: BUBBLE_SCHEMA,
 };
 

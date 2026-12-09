@@ -37,6 +37,12 @@ import { localTimeZone, wallTime } from "./wallclock.ts";
 
 /** The bubble's limit, in characters: `reply`'s and `say`'s descriptions say it, the tools enforce it. */
 export const REPLY_LIMIT = TALK_TEXT_MAX;
+/**
+ * What the brain aims for, in characters: one bubble at the overlay's floor size, no paging
+ * (#118: about 85 fit at 15). The tools' descriptions and the instructions say it; only
+ * `REPLY_LIMIT` is enforced.
+ */
+export const REPLY_AIM = 80;
 /** A reply that ends stays this long after the turn ends, then the overlay closes. */
 export const REPLY_ENDS_MS = 4000;
 /** A message's time on screen: this for the first line … */

@@ -25,6 +25,7 @@ import {
   LISTEN_MS,
   messageMs,
   REPLY_ENDS_MS,
+  REPLY_AIM,
   REPLY_LIMIT,
   replyEndsMs,
   SAY_QUEUE_MAX,
@@ -457,7 +458,9 @@ describe("the talk flow", () => {
     const brain = await mcp(env.url, tokenOf(env));
     const tools = (await brain.listTools()).tools;
     expect(tools[0]!.name).toBe("reply");
-    expect(tools[0]!.description).toContain(`${REPLY_LIMIT} characters`);
+    expect(tools[0]!.description).toContain(`aim for ${REPLY_AIM} characters or fewer`);
+    expect(tools[0]!.description).toContain(`at most ${REPLY_LIMIT}`);
+    expect(tools[1]!.description).toContain(`aim for ${REPLY_AIM} characters or fewer`);
     // Outside a turn nobody listens.
     const outside = (await brain.callTool({
       name: "reply",

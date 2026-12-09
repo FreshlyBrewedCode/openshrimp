@@ -380,7 +380,8 @@ comes back as the **talk state**, one per hub, which every device gets as the `t
   queue for sentences. The next sentence continues the session from any other state.
 - **The bubble comes from `reply(text, done)`,** a tool the hub's MCP server offers only to its
   own brain: at most 140 characters (the description says so; a longer text is refused with the
-  limit, so the model shortens it). A reply that awaits shows for a message's time (4 s + 1.5 s
+  limit, so the model shortens it), and it aims for 80 or fewer (the description and the
+  instructions say so: one bubble at the floor size, no paging). A reply that awaits shows for a message's time (4 s + 1.5 s
   per further line of ~17 characters), then the state is `listening` (voice acts on it later;
   typed, the exchange stays open 30 s). Plain text the model writes without it is a fallback,
   cut at the limit; neither is a short error bubble. A turn that ends at a usage limit shows a

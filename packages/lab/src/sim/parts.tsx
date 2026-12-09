@@ -12,6 +12,7 @@ import { P } from "../render/tokens.ts";
 import type { Frame } from "./frame.ts";
 import { DEVICE, Device, unitFor, type DeviceButton, type Press } from "./Device.tsx";
 import type { ContentLayer } from "./motion.ts";
+import type { DotDraw } from "./dots.ts";
 import { FrameView, type WidgetInput } from "./SceneView.tsx";
 
 /** Pieces both simulator sources (a local scenario, the hub) share. */
@@ -116,6 +117,7 @@ function useFit(ref: RefObject<HTMLElement | null>, reserveW: number, reserveH: 
  */
 export function Screens({
   frame,
+  dots,
   layers,
   now,
   pressed,
@@ -127,6 +129,8 @@ export function Screens({
   children,
 }: {
   frame: Frame;
+  /** The position dots at this moment (`dots.ts` `dotsAt`). */
+  dots?: DotDraw[];
   layers: Map<string, ContentLayer>;
   now: number;
   contentMotion?: ContentMotion;
@@ -147,6 +151,7 @@ export function Screens({
     <Device unit={u} pressed={pressed} onButton={onButton}>
       <FrameView
         frame={frame}
+        dots={dots}
         layers={layers}
         now={now}
         scale={1}

@@ -163,7 +163,10 @@ Noise) comes with the pairing flow (ADR 0009, step 2), as a version bump.
 `Scene` (also exported from `@openshrimp/os`, which makes them) lists the panes in stack order,
 each with widget id, size class (`full` … `strip`), exact length in design units and surface; one
 may be `open` (accordion); an optional `peek` rises over a focused pane; `overflow` counts
-widgets with no room. It lives here so the wire format stays Apache-2.0 while the policy is FSL.
+widgets with no room; in focus with two or more widgets, `dots` (`{at, statuses}`) says what the
+one pane hides: the widgets left and right page through, by status, and which one is in view
+(the position dots, #81; [ADR 0003](../../docs/adr/0003-device-protocol-and-controller.md),
+amendment 2). A device that does not know `dots` ignores it. It lives here so the wire format stays Apache-2.0 while the policy is FSL.
 
 ## Files other languages read
 

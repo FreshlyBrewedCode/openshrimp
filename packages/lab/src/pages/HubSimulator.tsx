@@ -14,6 +14,7 @@ import {
   useReducedMotion,
   type Source,
 } from "../sim/parts.tsx";
+import { dotsAt } from "../sim/dots.ts";
 import { useMotion, type WidgetInput } from "../sim/SceneView.tsx";
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
 
@@ -70,9 +71,11 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   const pressed = useButtonKeys(onButton);
 
   const bare = new URLSearchParams(location.search).has("bare");
+  const frame = frameAt(motion.transition, anim);
   const screens = (
     <Screens
-      frame={frameAt(motion.transition, anim)}
+      frame={frame}
+      dots={dotsAt(motion.dots, frame, anim)}
       layers={layersAt(motion, anim, reduced, contentMotion !== "snap")}
       now={client.now()}
       pressed={pressed}

@@ -463,6 +463,60 @@ describe("dismissing gives the screen back", () => {
   });
 });
 
+describe("position dots (#81)", () => {
+  test("focus with two or more widgets carries them: the paging order by status, and which", () => {
+    const o = many(5)
+      .status("w1", "working")
+      .status("w2", "notice")
+      .status("w3", "needs-you")
+      .at(PEEK_MS + 1)
+      .tick(PEEK_MS + 1);
+    o.press("top"); // the ask is open: top moves to the pane above
+    o.press("middle");
+    expect(o.panes).toEqual(["w2:full:white"]);
+    expect(o.scene.dots).toEqual({
+      at: 1,
+      statuses: ["working", "notice", "needs-you", "calm", "calm"],
+    });
+    o.press("bottom");
+    expect(o.scene.dots?.at).toBe(2);
+    o.press("top").press("top").press("top");
+    expect(o.scene.dots?.at).toBe(4);
+  });
+
+  test("a quiet notice is calm", () => {
+    const o = many(2).status("w2", "notice").press("middle");
+    expect(o.scene.dots?.statuses).toEqual(["calm", "notice"]);
+    o.tick(NOTICE_CALM_MS + 1);
+    expect(o.scene.dots?.statuses).toEqual(["calm", "calm"]);
+  });
+
+  test("none with one widget, in a stack, in an accordion", () => {
+    expect(os().add("pasta").scene.dots).toBeUndefined();
+    expect(many(2).scene.dots).toBeUndefined();
+    expect(many(3).scene.dots).toBeUndefined();
+    expect(many(6).scene.dots).toBeUndefined();
+    expect(os({ focus: "pasta" }).add("pasta").add("web").scene.dots).toEqual({
+      at: 0,
+      statuses: ["calm", "calm"],
+    });
+  });
+
+  test("an ask elsewhere changes its dot, not the focus", () => {
+    const o = many(3).press("middle").press("bottom");
+    o.status("w3", "needs-you");
+    // The ask rises as a peek over the focused pane; the dots say where it sits.
+    expect(o.scene.peek?.widget).toBe("w3");
+    expect(o.scene.dots).toEqual({ at: 1, statuses: ["calm", "calm", "needs-you"] });
+  });
+
+  test("parked widgets are not paged through and get no dot", () => {
+    const o = many(7).press("middle");
+    expect(o.scene.overflow).toBe(1);
+    expect(o.scene.dots?.statuses).toHaveLength(6);
+  });
+});
+
 describe("buttons (left = top = up, right = bottom = down)", () => {
   test("from an even split top opens the first pane, bottom the last", () => {
     const open = (o: ReturnType<typeof many>) => o.scene.panes.findIndex((p) => p.open);

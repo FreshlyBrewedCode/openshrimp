@@ -88,6 +88,13 @@ How it is built (`src/sim/`):
   eased progress); `SceneView` draws `content.ts`'s items in Cross-fade and Morph, and
   `WidgetPane` at rest. Panes sit at whole units plus a sub-unit `translate`, so at the slow ends
   of a move they creep smoothly instead of stepping a unit at a time.
+- `dots.ts`: the position dots (#81) as the device draws them (`shrimp_core::dots`, the same
+  numbers): `followDots` keeps their clock in the view's memory (`Motion.dots`: a move or
+  arriving in focus starts the 2 s), `dotsAt` says what to draw at a time (all of them, the
+  shrink, then only the asks), `FrameView` draws them over the panes. Frame stepping and
+  `?capture` replay them like the panes (a scene seeked to shows all of them, as `shrimp-render`
+  draws them; `play=2500` shows them at rest). The device's wake and `tune dots=` have no
+  counterpart here; `dotsAt` takes the mode. Tests: `dots.test.ts`.
 - `playback.ts`: the local scene source: a scenario played through the reducer as the clock
   runs (`advance`, `seek`), plus inputs and hand-made widgets (`send`, `put`, `remove`,
   `setStatus`). Tests: `playback.test.ts`. The hub will be another source: it sends `scene`

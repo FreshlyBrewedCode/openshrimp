@@ -71,6 +71,9 @@
           },
           "onAccent": {
             "type": "string"
+          },
+          "quiet": {
+            "type": "string"
           }
         },
         "required": [
@@ -82,7 +85,8 @@
           "accent",
           "muted",
           "off",
-          "onAccent"
+          "onAccent",
+          "quiet"
         ],
         "additionalProperties": false
       },

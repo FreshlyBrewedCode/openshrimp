@@ -25,7 +25,7 @@ use shrimp_core::font::FontMeasure;
 use shrimp_core::frame::{frame_of, interpolate, transition_ms, Frame};
 use shrimp_core::layout::Answer;
 use shrimp_core::morph::{self, Content, Morph};
-use shrimp_core::protocol::{HubMessage, Scene};
+use shrimp_core::protocol::{HubMessage, Scene, SceneDots};
 use shrimp_core::raster::{draw, from_wire, Area, Options};
 use shrimp_core::widget::{Kind, Widget};
 use std::collections::BTreeMap;
@@ -62,6 +62,8 @@ pub struct Step {
     pub widgets: BTreeMap<String, Widget>,
     /// The answers the device shows (an answered Choice during its "got it"), by widget.
     pub answers: BTreeMap<String, Answer>,
+    /// The scene's position dots (focus with two or more widgets).
+    pub dots: Option<SceneDots>,
 }
 
 impl Step {
@@ -73,6 +75,21 @@ impl Step {
             self.now,
             &FontMeasure,
         )
+    }
+
+    /// [`Step::list`] with the position dots over it as they show right after a move (all of
+    /// them, as the lab's simulator shows a scene it was seeked to).
+    pub fn list_with_dots(&self) -> DisplayList {
+        let mut l = self.list();
+        with_dots(&mut l, self.dots.as_ref(), &self.frame);
+        l
+    }
+}
+
+/// Pushes the scene's dots, all of them whole, on the surface under them in `frame`.
+pub fn with_dots(l: &mut DisplayList, dots: Option<&SceneDots>, frame: &Frame) {
+    if let Some(d) = dots {
+        shrimp_core::dots::push(l, d, shrimp_core::dots::surface_under(frame), &[1.0; 6]);
     }
 }
 
@@ -108,12 +125,14 @@ pub fn scenario(id: &str) -> Vec<Step> {
                     ))
                 })
                 .collect();
+            let scene = Scene::parse(&sc["scene"].to_string()).unwrap();
             Step {
                 at: sc["at"].as_i64().unwrap(),
                 now: sc["now"].as_i64().unwrap(),
-                frame: frame_of(&Scene::parse(&sc["scene"].to_string()).unwrap()),
+                frame: frame_of(&scene),
                 widgets,
                 answers,
+                dots: scene.dots,
             }
         })
         .collect()

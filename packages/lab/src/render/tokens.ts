@@ -25,6 +25,7 @@ export interface SurfaceColors {
   muted: string;
   off: string;
   onAccent: string;
+  quiet: string;
 }
 
 /** A surface's colour roles, resolved to hex. */
@@ -41,6 +42,7 @@ export function surfaceColors(name: SurfaceName): SurfaceColors {
     muted: color(s.muted),
     off: color(s.off),
     onAccent: color(s.onAccent),
+    quiet: color(s.quiet),
   };
 }
 

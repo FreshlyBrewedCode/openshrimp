@@ -70,6 +70,7 @@ use esp_idf_svc::{
 use shrimp_core::buttons::Button;
 use shrimp_core::control::{self, Control, Effect as CcEffect, Page};
 use shrimp_core::display::{compose_answered, compose_cached, LayoutCache};
+use shrimp_core::dots::{self, Dots};
 use shrimp_core::font::FontMeasure;
 use shrimp_core::frame::{frame_of, Frame, FrameLayout};
 use shrimp_core::idle::{self, Idle, News, Power, Seen};
@@ -79,7 +80,7 @@ use shrimp_core::morph::Content;
 use shrimp_core::press::{Act, Presses, View};
 use shrimp_core::preview::{Fault, Header, Reply};
 use shrimp_core::protocol::{
-    Edge, Event as HubEvent, Hello, HubMessage, ScenePeek, PROTOCOL_VERSION,
+    Edge, Event as HubEvent, Hello, HubMessage, SceneDots, ScenePeek, PROTOCOL_VERSION,
 };
 use shrimp_core::raster::Filter;
 use shrimp_core::settings::{SetError, Settings};
@@ -650,6 +651,13 @@ fn main() -> anyhow::Result<()> {
     let mut pending_rx: Option<i64> = None;
     // When a time value on screen changes next (monotonic µs).
     let mut tick_at: Option<i64> = None;
+    // The position dots (#81): their clock, the hub's dots last seen, when they change next by
+    // themselves (monotonic ms), whether the screen was active and an OS screen up last time.
+    let mut dots = Dots::default();
+    let mut dots_seen: Option<SceneDots> = None;
+    let mut dots_at: Option<i64> = None;
+    let mut was_active = true;
+    let mut os_was = false;
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
     let mut target = locals.boot.frame.clone();
     let mut on_screen = target.clone();
@@ -836,8 +844,13 @@ fn main() -> anyhow::Result<()> {
         let mut wake = now + 1_000_000;
         if let Some(m) = &moving {
             wake = wake.min(m.next_at());
-        } else if let Some(t) = tick_at.filter(|_| panel_awake && preview.is_none() && !os_shown) {
-            wake = wake.min(t);
+        } else {
+            if let Some(t) = tick_at.filter(|_| panel_awake && preview.is_none() && !os_shown) {
+                wake = wake.min(t);
+            }
+            if let Some(t) = dots_at.filter(|_| panel_awake && preview.is_none() && !os_shown) {
+                wake = wake.min(t * 1000);
+            }
         }
         if let Some(t) = idle.next_at(now / 1000, FADE_STEP_MS) {
             wake = wake.min(t * 1000);
@@ -987,6 +1000,8 @@ fn main() -> anyhow::Result<()> {
                 Event::Tune(args) => {
                     if tune.set(&mut screen, &mut settings, &args) {
                         idle.set(settings.idle, ms_now());
+                        // `dots=` shows at once.
+                        dots_at = Some(ms_now());
                         let saved = if settings == Settings::default() {
                             store.reset()
                         } else {
@@ -1341,6 +1356,16 @@ fn main() -> anyhow::Result<()> {
                 seen = next;
             }
         }
+        // The position dots: a move or arriving in focus starts their brief; an ask elsewhere
+        // (the same widget in view) only redraws them.
+        if had_events {
+            let scene_dots = hub.scene.as_ref().and_then(|s| s.dots.clone());
+            let started = dots.scene(hub.scene.as_ref(), now_ms);
+            if started || scene_dots != dots_seen {
+                dots_seen = scene_dots;
+                dots_at = Some(now_ms);
+            }
+        }
         // Once a second: SNTP's time, and events too old to send (an answer that never reached
         // the hub can be given again).
         if now - t_second >= 1_000_000 {
@@ -1531,6 +1556,14 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
+        // A wake (from dimmed or dark) shows all the dots again.
+        let active = idle.power() == Power::Active;
+        if active && !was_active {
+            dots.wake(now_ms);
+            dots_at = Some(now_ms);
+        }
+        was_active = active;
+
         // An OS screen: the tiles (or a detail, the confirm), "Keep holding", "Off".
         let view = presses.view(now_ms);
         if view != last_view {
@@ -1540,6 +1573,12 @@ fn main() -> anyhow::Result<()> {
         let off_shows = power_at.is_some() || off_until.is_some() || view.is_some_and(|v| v.off);
         let keep_shows = view.and_then(|v| v.keep);
         let os_now = cc.open || off_shows || keep_shows.is_some();
+        // Back from the tiles or the hold's screens: like a wake, the dots show again.
+        if os_was && !os_now {
+            dots.wake(now_ms);
+            dots_at = Some(now_ms);
+        }
+        os_was = os_now;
         if os_now {
             if let Some(m) = moving.take() {
                 m.log("interrupted");
@@ -1788,15 +1827,21 @@ fn main() -> anyhow::Result<()> {
         }
 
         let ticked = tick_at.is_some_and(|t| now >= t);
+        let dots_due = dots_at.is_some_and(|t| now_ms >= t);
         let frame_due = moving.as_ref().is_some_and(|m| now >= m.next_at());
         let draw = if os_now || !panel_awake || preview.is_some() {
             false
         } else if moving.is_some() {
             frame_due
         } else {
-            dirty || ticked
+            dirty || ticked || dots_due
         };
+        // The dots draw over the hub's own picture in focus (not over the "No hub" strip).
+        let dots_on: Option<SceneDots> = matches!(showing, Showing::Hub(None))
+            .then(|| hub.scene.as_ref().and_then(|s| s.dots.clone()))
+            .flatten();
         if draw {
+            let dirty_before = dirty;
             let t0 = now_us();
             let hub_now = clock.now().unwrap_or(0);
             let (frame, k) = match moving.as_mut() {
@@ -1833,6 +1878,10 @@ fn main() -> anyhow::Result<()> {
                         &FontMeasure,
                         &mut layouts,
                     );
+                    if let Some(d) = &dots_on {
+                        let s = dots::surface_under(&frame);
+                        dots.push(&mut list, d, s, settings.dots, t0 / 1000);
+                    }
                     list
                 }
                 _ => {
@@ -1844,6 +1893,10 @@ fn main() -> anyhow::Result<()> {
                         &FontMeasure,
                         &mut layouts,
                     );
+                    if let Some(d) = &dots_on {
+                        let s = dots::surface_under(&frame);
+                        dots.push(&mut l, d, s, settings.dots, t0 / 1000);
+                    }
                     // A hold under way: the mark, and the option filling on the ask.
                     if let Some(v) = view {
                         if let (Some(Side::Ask(c)), Some(p), Some(i)) =
@@ -1921,6 +1974,9 @@ fn main() -> anyhow::Result<()> {
                     Showing::Hub(_) => hub.next_change(hub_now).and_then(|at| clock.local_us(at)),
                     _ => None,
                 };
+                dots_at = dots_on
+                    .as_ref()
+                    .and_then(|_| dots.next_change(settings.dots, t0 / 1000));
             }
             if let Some(rx_t) = pending_rx.take() {
                 log::info!(
@@ -1938,6 +1994,15 @@ fn main() -> anyhow::Result<()> {
                 if d.total_us > tick_max.0 {
                     tick_max = (d.total_us, d.strips, d.rows);
                 }
+            } else if rest && dots_due && !ticked && !dirty_before && view.is_none() {
+                log::info!(
+                    "NUM|dots_frame|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}",
+                    t1 - t0,
+                    d.render_us,
+                    d.total_us,
+                    d.strips,
+                    d.rows
+                );
             } else if rest && !ticked && view.is_none() {
                 log::info!(
                     "NUM|redraw|compose_us={}|render_us={}|draw_us={}|strips={}",

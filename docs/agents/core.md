@@ -8,22 +8,23 @@ WebAssembly in the lab. `crates/shrimp-render` (std) renders the shared scenario
 
 ## How it is organised
 
-| Module                                         | What it does                                                                                                                       | Lab reference                         |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `tokens`                                       | Colours, surfaces, statuses, motion, the `square-240` profile, generated from the schema files                                     | `render/tokens.ts`                    |
-| `font`                                         | Space Grotesk advances and pair kerning per weight; `Measure`, `FontMeasure`, `EstimateMeasure`                                    | `render/measure.ts`                   |
-| `time`                                         | `$countdown`, `$elapsed`, `$progress`; ISO timestamps; `time_shape` (a time's widest form)                                         | `packages/schema/src/time.ts`         |
-| `protocol`, `widget`                           | Hub messages parsed from JSON (`define` with `kind`, `mark`, `since`; `patch`, `scene`, …), `hello` (catalog 2) and events written | `packages/protocol`                   |
-| `layout` (`column`, `ask`, `row`, `byline`, …) | Widget + pane → which elements show, in which form, where (design units, keyed per element part); the byline the OS draws          | `render/layout.ts`                    |
-| `frame`                                        | `frame_of(scene)`, `interpolate(a, b, t, ms)`, easing, corners, separators                                                         | `sim/frame.ts`                        |
-| `display`                                      | `compose(frame, widgets, now, measure)`: the screen as commands in 1/16 device pixels                                              | `render/WidgetPane.tsx`, `SceneView`  |
-| `morph`                                        | `Morph`: a move with its content morphing between two layouts, prepared once, a list per frame                                     | `render/interpolate.ts`, `content.ts` |
-| `input`                                        | Which Choice a device's buttons answer (`button_choice`); numbered events until `ack` (`Outbox`)                                   | `device/state.ts`                     |
-| `buttons`                                      | The one table: physical button → protocol name → navigates / answers                                                               | `sim/Device.tsx` (the button row)     |
-| `pace`                                         | A device's motion speed and easing; `Timeline`: a move's absolute frame schedule                                                   | (device only)                         |
-| `idle`                                         | Dim and screen off: `Idle` (active → dimmed → off, fades), news between scenes, countdowns                                         | (device only)                         |
-| `settings`                                     | The `tune` settings a device keeps: parsed, clamped, written back as one `key=value` line                                          | (device only)                         |
-| `raster` (feature `raster`)                    | `draw(list, area, buf, opts)`: any rectangle of a display list into RGB565; `raster::baked` data                                   | the browser's canvas                  |
+| Module                                         | What it does                                                                                                                                                  | Lab reference                         |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `tokens`                                       | Colours, surfaces, statuses, motion, the `square-240` profile, generated from the schema files                                                                | `render/tokens.ts`                    |
+| `font`                                         | Space Grotesk advances and pair kerning per weight; `Measure`, `FontMeasure`, `EstimateMeasure`                                                               | `render/measure.ts`                   |
+| `time`                                         | `$countdown`, `$elapsed`, `$progress`; ISO timestamps; `time_shape` (a time's widest form)                                                                    | `packages/schema/src/time.ts`         |
+| `protocol`, `widget`                           | Hub messages parsed from JSON (`define` with `kind`, `mark`, `since`; `patch`, `scene`, …), `hello` (catalog 2) and events written                            | `packages/protocol`                   |
+| `layout` (`column`, `ask`, `row`, `byline`, …) | Widget + pane → which elements show, in which form, where (design units, keyed per element part); the byline the OS draws                                     | `render/layout.ts`                    |
+| `frame`                                        | `frame_of(scene)`, `interpolate(a, b, t, ms)`, easing, corners, separators                                                                                    | `sim/frame.ts`                        |
+| `display`                                      | `compose(frame, widgets, now, measure)`: the screen as commands in 1/16 device pixels                                                                         | `render/WidgetPane.tsx`, `SceneView`  |
+| `morph`                                        | `Morph`: a move with its content morphing between two layouts, prepared once, a list per frame                                                                | `render/interpolate.ts`, `content.ts` |
+| `input`                                        | Which Choice a device's buttons answer (`button_choice`); numbered events until `ack` (`Outbox`)                                                              | `device/state.ts`                     |
+| `buttons`                                      | The one table: physical button → protocol name → navigates / answers                                                                                          | `sim/Device.tsx` (the button row)     |
+| `pace`                                         | A device's motion speed and easing; `Timeline`: a move's absolute frame schedule                                                                              | (device only)                         |
+| `idle`                                         | Dim and screen off: `Idle` (active → dimmed → off, fades), news between scenes, countdowns                                                                    | (device only)                         |
+| `dots`                                         | The position dots (#81): the scene's `dots` drawn on the right edge; `Dots`, their clock (all for 2 s after a move or a wake, then only the asks); `DotsMode` | `sim/dots.ts`                         |
+| `settings`                                     | The `tune` settings a device keeps: parsed, clamped, written back as one `key=value` line                                                                     | (device only)                         |
+| `raster` (feature `raster`)                    | `draw(list, area, buf, opts)`: any rectangle of a display list into RGB565; `raster::baked` data                                                              | the browser's canvas                  |
 
 The way through: `HubMessage::parse` → `Widget` / `Scene` → `frame_of` (or `interpolate`) →
 `compose` → `DisplayList` → `raster::draw` per strip; in motion `Morph::new` once, then
@@ -327,10 +328,19 @@ nix develop -c cargo run --release -p shrimp-render -- <scenario>|all --out /tmp
 nix develop -c cargo run --release -p shrimp-render -- split-in-motion --motion           # + morph frames (t 0.25, 0.5, 0.75)
 nix develop -c cargo run --release -p shrimp-render -- split-in-motion --move 7 0,480,960  # one move at those ms
 nix develop -c cargo run --release -p shrimp-render --bin bench                           # time, stack, heap, flash
+nix develop -c cargo run --release -p shrimp-render --bin dots -- /tmp/dots                 # the position dots, against Cc2eDots
 nix develop -c bun run lab &                                                              # then:
 nix develop -c crates/shrimp-render/scripts/core-vs-lab.sh /tmp/core-vs-lab [scenario…]  # side by side
 nix develop -c crates/shrimp-render/scripts/morph-vs-lab.sh /tmp/morph-vs-lab            # moves, frame by frame
 ```
+
+Scenes in focus with two or more widgets get the position dots as they show right after a
+move (all of them; the lab shows a seeked scene so). **The position dots** (`dots`, #81): the
+column is pushed after the composed frame (`Dots::push`, `dots::push`), one opaque fill per dot
+and also for a hidden one (an empty rectangle in its place), so their coming and going changes
+commands in place and the firmware redraws only those rows in the rightmost strip (`bench -- c6`
+costs each frame of the shrink). `Dots` is their clock: `scene` (a move or arriving in focus
+starts the 2 s), `wake`, `scale`, `next_change`.
 
 `shrimp-render` plays a scenario's fixture (the compiled widgets, the scene of every step and
 the answer a device shows on a Choice, `tests/fixtures/`) through `compose` and draws each frame strip by strip (`--columns N`, default

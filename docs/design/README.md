@@ -41,11 +41,13 @@ The machine-readable source is [`packages/schema/tokens.json`](../../packages/sc
 | track on white  | `#DDD7CF` | bar and gauge tracks on the white surface                               |
 | track on orange | `#C9502C` | bar and gauge tracks on the orange surface; the dimmed button on orange |
 | off on grey     | `#6E6964` | the dimmed button on the working surface                                |
-| off on white    | `#B4AEA6` | the dimmed button on the white surface                                  |
+| off on white    | `#B4AEA6` | the dimmed button on the white surface; quiet dots on white             |
 
 Every fill is opaque: nothing on the device blends a translucent layer (no blur, no dimming
 overlay). Where something is "dimmed" (the button not chosen) it takes an opaque muted colour of
-its surface, the `off` role (`#5A5652` on black and calm 2).
+its surface, the `off` role (`#5A5652` on black and calm 2). The position dots' quiet grey is the
+`quiet` role: dim (`#8A8580`) on black, calm 2 and grey, off on white (`#B4AEA6`) on white,
+track on orange (`#C9502C`) on orange.
 
 ## Status and surfaces
 
@@ -96,6 +98,10 @@ trash out" with Later / Done asks none: a bell, no badge (`R5bMixed`).
      reserved for status;
    - four columns only for short values.
 
+4. **Position dots** (OS chrome, #81, board `Cc2eDots` in draft PR #64): in focus with two or
+   more widgets, a column on the right edge says how many there are, which one this is and which
+   of the others ask. Below.
+
 How the OS applies these (peek timing, who opens, the seventh widget, surfaces) is in
 [architecture.md, Scene policy](../architecture.md#scene-policy-the-os). Rules the boards don't
 show, decided while building `packages/os` and **proposed, not yet confirmed by the user**:
@@ -123,6 +129,30 @@ show, decided while building `packages/os` and **proposed, not yet confirmed by 
   filled with a check, the other one dimmed, no more touches. The OS keeps an answered widget
   on screen for 1 s after the answer (`ANSWERED_MS`) before a dismissal takes it away, so the
   confirmation is seen; the device knows what it chose, so the scene needs nothing new.
+
+### Position dots
+
+Chosen on #69 (2026-12-08): **the dots of variant 1 with the behaviour of variant 3**
+(`CcDots`, the rules in `control-centre.md` and `Cc2eDots`, draft PR #64). Built in #81: the OS
+fills the scene's `dots`, the device (`shrimp_core::dots`) and the simulator (`sim/dots.ts`)
+draw and time them alike.
+
+- **Where:** only in full screen (focus) with two or more widgets; a split, a stack, an
+  accordion and the device's own screens (the tiles, "No hub") have none: everything is on
+  screen there. A column centred on the right edge, 13 units in (inside the 30-unit margin,
+  never over content). Dots of 8, 6 apart; the one in view is the long mark, 8 × 20. Top to
+  bottom is the order left (up) and right (down) step through; at most six (the OS pages
+  through six at most). Tokens: `metrics.Dots`.
+- **Colours** (opaque, the surface's roles): the one in view and a widget with news (`notice`)
+  in the text colour; an ask in the accent (orange, black on orange); the rest in `quiet`. The
+  surface is the pane's under the column.
+- **When** (`brief`, the default): all of them for 2 s after a move (another widget in view),
+  on arriving in focus and after a wake (on the device also when the control centre closes);
+  then they shrink to nothing in 0.2 s and **only the asks stay**, each in its own place in the
+  column, never the one in view. Nobody else asks: no dots. An orange dot appears the moment
+  its widget asks and goes when it is answered (a scene with new statuses; no new brief).
+- **A setting, later:** `always` (all of them all the time) and `off` exist on the device as
+  `tune dots=brief|always|off` (kept); nothing on the device or the phone offers it yet.
 
 ### Motion
 

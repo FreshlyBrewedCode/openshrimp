@@ -13,7 +13,8 @@
 //!   until the hub acknowledges them.
 //! - [`press`] is one clock for every press: short, the hold mark, long left / right, the
 //!   middle hold (the tiles, then power off); [`control`] is the control centre the device
-//!   draws itself (the tiles, their details, the hold's screens, the hold mark).
+//!   draws itself (the tiles, their details, the hold's screens, the hold mark); [`dots`] are
+//!   the position dots in full screen (where you are, and which of the others ask).
 //! - [`buttons`] is the one table from a physical button to what it does; [`idle`] dims the
 //!   screen and turns it off; [`pace`] times a device's moves (speed, easing, the frame
 //!   schedule); [`settings`] are what a person tunes on the device and it keeps.
@@ -32,6 +33,7 @@ extern crate alloc;
 pub mod buttons;
 pub mod control;
 pub mod display;
+pub mod dots;
 pub mod font;
 pub mod frame;
 pub mod idle;

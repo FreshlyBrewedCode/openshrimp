@@ -26,7 +26,16 @@ export {
   Welcome,
   type Parsed,
 } from "./messages.ts";
-export { Direction, Edge, Layout, Scene, ScenePane, ScenePeek, WidgetId } from "./scene.ts";
+export {
+  Direction,
+  Edge,
+  Layout,
+  Scene,
+  SceneDots,
+  ScenePane,
+  ScenePeek,
+  WidgetId,
+} from "./scene.ts";
 export {
   Base64url,
   formatFingerprint,

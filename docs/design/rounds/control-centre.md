@@ -4,10 +4,33 @@
 > power off, how full screen shows what else is there, and what a long press does
 > ([#69](https://github.com/FreshlyBrewedCode/openshrimp/issues/69), from
 > [#58](https://github.com/FreshlyBrewedCode/openshrimp/issues/58) and
-> [#30](https://github.com/FreshlyBrewedCode/openshrimp/issues/30)). **The first part is the
-> chosen design, written as rules to build from. Nothing is implemented.** The first pass (three
-> directions, A / B / C) is kept below as the record. Everything builds on the refined round-5
-> design ([round-5.md](round-5.md#refined-direction-second-pass)).
+> [#30](https://github.com/FreshlyBrewedCode/openshrimp/issues/30)). **"Decided and built" is
+> what holds now; the boards are not redrawn, so where they or the rules below differ from it,
+> it wins.** Then the chosen design as it was written to build from, and the first pass (three
+> directions, A / B / C) as the record. Everything builds on the refined round-5 design
+> ([round-5.md](round-5.md#refined-direction-second-pass)).
+
+## Decided and built
+
+Built in #73 (the control centre, the hold, the long press) and #82 (the dots), adjusted after
+the user's walkthrough in #98 (#94). The design README's
+[buttons](../README.md#buttons) and [position dots](../README.md#position-dots) say the same.
+
+- **The middle hold:** the mark at 0.3 s; **the tiles open at 0.8 s** (was 1 s; tunable,
+  `tune hold_tiles`, 500 to 1500 ms); **"Keep holding to power off" at 1.6 s** (twice that);
+  **"Off" from 0.75 of the chip's hold time T and at least 1.2 s before the power-off** (4.5 s
+  of 6; on a 4 s chip at T − 1.5 s), so it can be read; the firmware powers off at T − 0.3 s.
+- **A hold that begins inside the tiles** closes them, and its mark shows **a back arrow**
+  (`holdBack`) instead of the app icon.
+- **The tiles show the time at the top left** (`HH:MM`, the text colour, from the hub's
+  `utcOffset` in `welcome`; none without it) and "ShrimpOS" dim at the right.
+- **Position dots only in full screen** with two or more widgets: all of them for 2 s after a
+  move, on arriving and after a wake (also when the tiles close), then only the asks (`brief`).
+- **Long right and long left answer an ask** on the widget you look at (the second and the first
+  option). **Long left removes a notice**, and an answered ask, which settles at once into a quiet
+  notice with the check.
+- **The middle button's double press is reserved for talking** (a later voice feature:
+  [round-5-grid-overlay.md](round-5-grid-overlay.md#talking), `R5dTalk`). Not built.
 
 The picks (2026-12-08): **direction C, Tiles**; the hold redesigned by the user (a small mark
 under the middle button, the tiles at 1 s, then "Keep holding to power off", then "Off"); the

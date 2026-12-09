@@ -728,7 +728,10 @@ describe("a List is the content (#95)", () => {
 
   test("alone: four rows fit at full (as many as it has), two at half", () => {
     expect(rows(at(todo(["l", "n"]), 240))).toBe(3);
-    expect(rows(at(todo(["l", "n"]), 120))).toBe(2);
+    // The real half is 119 (a pane gap): the list gives up its gap above for the byline's
+    // (#95 review); beside a caption one row.
+    expect(rows(at(todo(["l", "n"]), 119))).toBe(2);
+    expect(rows(at(todo(["h", "l", "n"]), 119))).toBe(1);
   });
 
   test("below a half the next row (the first not done) takes the second line; a strip drops it", () => {

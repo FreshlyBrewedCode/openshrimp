@@ -1066,8 +1066,12 @@ function columnBlocks(
   if (listBlock) {
     const budget = ctx.size.h - 2 * ctx.padY;
     const i = blocks.indexOf(listBlock.block);
+    // Right under the byline (no caption), the list first gives up its own gap above: the
+    // byline's gap stays (two rows fit at half so).
+    const above = i === 1 && total(blocks) > budget ? 0 : listBlock.block.above;
+    blocks[i] = { ...blocks[i]!, above };
     for (let n = listBlock.block.rows! - 1; n >= 1 && total(blocks) > budget; n--)
-      blocks[i] = listBlock.at(n);
+      blocks[i] = { ...listBlock.at(n), above };
   }
   return blocks;
 }

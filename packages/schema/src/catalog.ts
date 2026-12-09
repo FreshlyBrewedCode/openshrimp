@@ -186,7 +186,7 @@ export const ELEMENTS: Record<ElementType, ElementDef> = {
   List: {
     props: z.strictObject({ rows: z.array(ListRow).min(1).max(8) }),
     description:
-      "Checklist rows, each done, current or todo; keep each row short (about 14 characters show whole). The List is the widget's content: its rows fill the pane from the first not done (up to four at full, two at half), the next one below a half. A Headline or Value beside it is a small caption, e.g. '1 of 3 done'.",
+      "Checklist rows, each done, current or todo; keep each row short (about 14 characters show whole). The List is the widget's content: its rows fill the pane from the first not done (up to four at full; at half two, one beside a caption), the next one below a half. A Headline or Value beside it is a small caption, e.g. '1 of 3 done'.",
     fallback: "Detail",
     events: [],
     dynamic: {},

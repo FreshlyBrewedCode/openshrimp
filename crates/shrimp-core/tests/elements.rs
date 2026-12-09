@@ -477,3 +477,51 @@ fn a_list_is_the_content() {
     }
     snapshot("elements/list", &out);
 }
+
+/// #95 review: at half a List without a caption shows two rows (it gives up its own gap above
+/// for the byline's), beside a caption one. The real half, 119 high, rounded at the top and at
+/// the bottom.
+#[test]
+fn a_list_at_half_shows_two_rows_without_a_caption_and_one_beside_it() {
+    let todo = |caption: bool| {
+        widget(&format!(
+            r#"{{"t":"define","id":"t","rev":0,"status":"calm","elements":[
+            {}{{"key":"list","type":"List","props":{{"rows":[{{"text":"One","state":"todo"}},{{"text":"Two","state":"todo"}},{{"text":"Three","state":"todo"}},{{"text":"Four","state":"todo"}},{{"text":"Five","state":"todo"}}]}}}},
+            {{"key":"name","type":"Label","props":{{"text":"Todo"}}}}]}}"#,
+            if caption {
+                r#"{"key":"count","type":"Headline","props":{"text":"0 of 5 done"}},"#
+            } else {
+                ""
+            }
+        ))
+    };
+    let rows = |l: &PaneLayout| {
+        l.draws
+            .iter()
+            .filter(|d| matches!((&d.key.part, &d.draw), (Part::RowText(_), Draw::Text(_))))
+            .count()
+    };
+    let r = 46.0;
+    for corners in [
+        Corners {
+            tl: r,
+            tr: r,
+            ..Corners::default()
+        },
+        Corners {
+            bl: r,
+            br: r,
+            ..Corners::default()
+        },
+    ] {
+        let half = Pane {
+            size: Size { w: 240.0, h: 119.0 },
+            corners,
+            surface: None,
+            step: None,
+            answer: None,
+        };
+        assert_eq!(rows(&lay(&todo(false), &half)), 2);
+        assert_eq!(rows(&lay(&todo(true), &half)), 1);
+    }
+}

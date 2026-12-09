@@ -330,10 +330,17 @@ fn blocks(ctx: &Ctx, set: &[El], options: &[(f32, usize)], h: usize) -> Vec<Bloc
     ) = (list_at, list)
     {
         let budget = ctx.size.h - 2.0 * ctx.pad_y;
+        // Right under the byline (no caption), the list first gives up its own gap above: the
+        // byline's gap stays (two rows fit at half so).
+        if i == 1 && total(&blocks) > budget {
+            blocks[i].above = 0.0;
+        }
         let mut n = blocks[i].rows.unwrap_or(1);
         while n > 1 && total(&blocks) > budget {
             n -= 1;
+            let above = blocks[i].above;
             blocks[i] = list_block(ctx, *index, rows, n, x, content_w);
+            blocks[i].above = above.min(blocks[i].above);
         }
     }
     blocks

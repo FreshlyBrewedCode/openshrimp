@@ -17,6 +17,7 @@ const KEYS: Record<string, DeviceButton> = {
 export function useButtonKeys(
   onButton: (button: DeviceButton, press: Press) => void,
   other?: (e: KeyboardEvent) => void,
+  onDown?: (button: DeviceButton) => void,
 ): ReadonlySet<DeviceButton> {
   const [pressed, setPressed] = useState<ReadonlySet<DeviceButton>>(new Set());
   const held = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; fired: boolean }>());
@@ -36,6 +37,7 @@ export function useButtonKeys(
         }, LONG_PRESS_MS),
       };
       keys.set(e.key, h);
+      onDown?.(b);
       setPressed((p) => new Set(p).add(b));
     };
     const up = (e: KeyboardEvent) => {

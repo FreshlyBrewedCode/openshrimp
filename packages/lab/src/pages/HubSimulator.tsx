@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { describeLink, hubUrl } from "../device/hub-url.ts";
 import { servedByHub } from "../device/served.ts";
+import { canvasMeasure } from "../render/measure.ts";
 import { withAnswer } from "../render/answered.ts";
 import { useDevice } from "../device/useDevice.ts";
 import { type DeviceButton, type Press } from "../sim/Device.tsx";
@@ -16,7 +17,21 @@ import {
 } from "../sim/parts.tsx";
 import { dotsAt } from "../sim/dots.ts";
 import { useMotion, type WidgetInput } from "../sim/SceneView.tsx";
-import { TalkBubble } from "../sim/TalkBubble.tsx";
+import { Overlay } from "../sim/Overlay.tsx";
+import {
+  begin,
+  createOverlay,
+  fromHub,
+  hear,
+  isOpen,
+  poll,
+  press,
+  secondPress,
+  windowPassed,
+  type DoublePress,
+  type OverlayEvent,
+  type OverlayState,
+} from "../sim/overlay.ts";
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
 
 /**
@@ -44,12 +59,15 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // watch a transition (the hub's clock and time values are not slowed).
   const [speed, setSpeed] = useState(1);
   const [anim, setAnim] = useState(0);
+  // Real time for the overlay (its timers are the device's: never slowed).
+  const [wall, setWall] = useState(0);
   useEffect(() => {
     let last = performance.now();
     let raf = requestAnimationFrame(function frame(t) {
       const dt = Math.min(250, t - last) * speed;
       last = t;
       setAnim((a) => a + dt);
+      setWall(t);
       raf = requestAnimationFrame(frame);
     });
     return () => cancelAnimationFrame(raf);
@@ -64,17 +82,101 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     [state.widgets],
   );
   const motion = useMotion(state.scene, widgets, anim, reduced);
-  const onButton = (button: DeviceButton, press: Press) => client.press(button, press);
+  const [sentence, setSentenceState] = useState("");
+  const sentenceRef = useRef("");
+  const setSentence = (v: string) => {
+    sentenceRef.current = v;
+    setSentenceState(v);
+  };
+
+  // The shrimp overlay (#118): the hub's talk state, the device's own step ahead of it, its
+  // timers and the double press, as the board does it (`shrimp_core::overlay`). Real time.
+  // `ovRef` is the truth (handlers read it at once); `ov` follows it for drawing.
+  const [ov, setOv] = useState<OverlayState>(createOverlay);
+  const ovRef = useRef(ov);
+  const double = useRef<{ first: DoublePress; swallow: boolean }>({ first: null, swallow: false });
+  const toHub = (e: OverlayEvent | null) => {
+    if (!e) return;
+    if (e.kind === "listen-start") client.listenStart();
+    else if (e.kind === "listen-end") {
+      client.listenEnd(sentenceRef.current.trim() || undefined);
+      setSentence("");
+    } else client.answerTalk(e.answer, e.approval);
+  };
+  const step = (f: (o: OverlayState) => [OverlayState, OverlayEvent | null]) => {
+    const [next, e] = f(ovRef.current);
+    ovRef.current = next;
+    setOv(next);
+    toHub(e);
+  };
+  useEffect(() => {
+    const next = fromHub(ovRef.current, state.talk, performance.now(), canvasMeasure);
+    ovRef.current = next;
+    setOv(next);
+  }, [state.talk]);
+  useEffect(() => {
+    const next = hear(ovRef.current, sentence.trim() !== "", performance.now());
+    ovRef.current = next;
+    setOv(next);
+  }, [sentence]);
+  // The device's timers: the double press's window, no speech, an error bubble. One interval
+  // for the page's life (the page renders every animation frame): it calls the latest `tick`.
+  const tick = useRef(() => {});
+  useEffect(() => {
+    tick.current = () => {
+      const now = performance.now();
+      const d = double.current;
+      if (windowPassed(d.first, now)) {
+        d.first = null;
+        if (!isOpen(ovRef.current)) client.press("middle", "short");
+      }
+      const [next, e] = poll(ovRef.current, now);
+      if (next !== ovRef.current) {
+        ovRef.current = next;
+        setOv(next);
+      }
+      toHub(e);
+    };
+  });
+  useEffect(() => {
+    const id = setInterval(() => tick.current(), 25);
+    return () => clearInterval(id);
+  }, []);
+
+  const onButtonDown = (button: DeviceButton) => {
+    const d = double.current;
+    if (button !== "middle" || !secondPress(d.first, performance.now())) return;
+    // The second press of a double press: the overlay opens as it goes down.
+    d.first = null;
+    d.swallow = true;
+    step((o) => begin(o, performance.now()));
+  };
+  const onButton = (button: DeviceButton, kind: Press) => {
+    const d = double.current;
+    if (button === "middle" && d.swallow) {
+      d.swallow = false;
+      return;
+    }
+    if (isOpen(ovRef.current)) {
+      // The overlay takes every press while it is open (a long one too: a hold means nothing
+      // there, so its release is a short press on the device).
+      if (button !== "middle" || kind === "short") step((o) => press(o, button, performance.now()));
+      return;
+    }
+    if (button === "middle" && kind === "short" && state.link === "connected") {
+      // A double press means something here: the single press waits for the window.
+      d.first = performance.now();
+      return;
+    }
+    client.press(button, kind);
+  };
   const onTouch = (w: WidgetInput) =>
     w.event === "choose"
       ? client.choose(w.widget, w.element, String(w.value))
       : client.toggle(w.widget, w.element, w.value === true);
-  const pressed = useButtonKeys(onButton);
-  const [sentence, setSentence] = useState("");
+  const pressed = useButtonKeys(onButton, undefined, onButtonDown);
   const talk = state.talk;
-  const overlay = (
-    <TalkBubble talk={talk} onAnswer={(answer, approval) => client.answerTalk(answer, approval)} />
-  );
+  const overlay = <Overlay overlay={ov} now={wall} />;
 
   const bare = new URLSearchParams(location.search).has("bare");
   const frame = frameAt(motion.transition, anim);
@@ -86,6 +188,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       now={client.now()}
       pressed={pressed}
       onButton={onButton}
+      onButtonDown={onButtonDown}
       onTouch={onTouch}
       contentMotion={contentMotion}
       bare={bare}
@@ -114,6 +217,9 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
             e.preventDefault();
             const text = sentence.trim();
             if (!text) return;
+            // Listening: this is what was said (the middle button sends it, so does Enter).
+            if (ov.talk.state === "listening")
+              return step((o) => press(o, "middle", performance.now()));
             client.say(text);
             setSentence("");
           }}
@@ -128,14 +234,12 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
           <button type="submit" disabled={state.link !== "connected"}>
             Say
           </button>
-          <button
-            type="button"
-            disabled={talk.state === "idle"}
-            onClick={() => client.answerTalk("dismiss")}
-          >
-            Dismiss
-          </button>
         </form>
+        <p className="desc talk-help">
+          Talking: press the middle button twice to open the shrimp; type here (it stands in for
+          your voice), then the middle button sends it. Left dismisses; on a question left is No and
+          right is Yes. {talk.state !== "idle" ? `The shrimp: ${talk.state}.` : ""}
+        </p>
         <label className="sim-row">
           <span>Motion speed</span>
           <select

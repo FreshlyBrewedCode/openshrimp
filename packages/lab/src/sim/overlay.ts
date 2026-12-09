@@ -1,0 +1,505 @@
+import type { Talk } from "@openshrimp/protocol";
+import { color } from "@openshrimp/schema";
+import type { Measure } from "../render/measure.ts";
+import { P } from "../render/tokens.ts";
+import { ease } from "./frame.ts";
+
+/**
+ * The shrimp overlay (#118, epic #101; round 5's "Stage", `R5dStage`, `R5dTalkFlow`) as the
+ * device draws it (`shrimp_core::overlay`, the same numbers from `metrics.Overlay`): the hub's
+ * talk state over the dimmed scene, the buttons while it is open, the double press that opens
+ * it, the device's own timers (no speech for 8 s closes listening on the device that opened it;
+ * an error bubble closes after 5 s) and text that does not fit (17, then the floor of 15, then
+ * pages). Pure: the state goes in with the time and comes out new, so the simulator and the
+ * tests replay it. `Overlay.tsx` draws `overlayDraws`.
+ */
+
+type Num =
+  | "shrimp"
+  | "shrimpX"
+  | "shrimpBelow"
+  | "rise"
+  | "riseMs"
+  | "viewBox"
+  | "eyeX"
+  | "eyeY"
+  | "eyeTalk"
+  | "eyeListen"
+  | "dim"
+  | "bubbleBottom"
+  | "padX"
+  | "padY"
+  | "radius"
+  | "ring"
+  | "textWidth"
+  | "weight"
+  | "tail"
+  | "tailX"
+  | "tailTop"
+  | "dot"
+  | "dotGap"
+  | "dotsW"
+  | "dotsH"
+  | "dotLift"
+  | "dotStepMs"
+  | "levelBar"
+  | "levelStep"
+  | "levelH"
+  | "pillW"
+  | "pillH"
+  | "pillTop"
+  | "pillBorder"
+  | "pillPad"
+  | "doubleMs"
+  | "silenceMs"
+  | "errorMs"
+  | "messageMs"
+  | "lineMs";
+type List = "textSizes" | "lineHeights" | "lines" | "level" | "pillX";
+export const O = P.metrics.Overlay as Record<Num, number> & Record<List, number[]>;
+
+export const DOUBLE_MS = O.doubleMs;
+export const SILENCE_MS = O.silenceMs;
+export const ERROR_MS = O.errorMs;
+export const RISE_MS = O.riseMs;
+export const DOT_STEP_MS = O.dotStepMs;
+export const FRAME_MS = 33;
+/** What a page that goes on ends with. */
+export const MORE = " …";
+
+const W = color("warmWhite");
+const K = color("black");
+const PALE = color("pale");
+const ORANGE = color("orange");
+const SCREEN = P.canvas.width;
+
+/** How long a text of `lines` lines stays on screen (a page of a long one, too). */
+export function messageMs(lines: number): number {
+  return O.messageMs + O.lineMs * (Math.max(1, lines) - 1);
+}
+
+// ---------- the double press ----------
+
+/** The release of a single middle press waiting for the window, or null. */
+export type DoublePress = number | null;
+
+/** The middle button went down at `at`: is it the second press of a double press? */
+export function secondPress(first: DoublePress, at: number): boolean {
+  return first !== null && at - first < DOUBLE_MS;
+}
+
+/** Has the window of a waiting single press passed at `now` (it acts now)? */
+export function windowPassed(first: DoublePress, now: number): boolean {
+  return first !== null && now - first >= DOUBLE_MS;
+}
+
+// ---------- text that fits the bubble ----------
+
+export interface Fit {
+  size: number;
+  lineHeight: number;
+  pages: string[][];
+  widths: number[][];
+  w: number;
+}
+
+const measured = (m: Measure, size: number) => (s: string) => m(s, size, O.weight, 0);
+
+/** Greedy word wrap; line `i` may be `max(i)` wide; a word wider than its line breaks. */
+function wrap(text: string, width: (s: string) => number, max: (i: number) => number): string[] {
+  const lines: string[] = [];
+  let cur = "";
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const cand = cur ? `${cur} ${word}` : word;
+    if (width(cand) <= max(lines.length)) {
+      cur = cand;
+      continue;
+    }
+    if (cur) lines.push(cur);
+    cur = "";
+    let rest = [...word];
+    while (width(rest.join("")) > max(lines.length)) {
+      let cut = 1;
+      for (let i = 2; i < rest.length; i++) {
+        if (width(rest.slice(0, i).join("")) > max(lines.length)) break;
+        cut = i;
+      }
+      lines.push(rest.slice(0, cut).join(""));
+      rest = rest.slice(cut);
+    }
+    cur = rest.join("");
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+/** Three lines of 17 in 176 units; else four of 15 (the floor); else pages of four of 15. */
+export function fit(text: string, m: Measure): Fit {
+  const done = (i: number, pages: string[][]): Fit => {
+    const width = measured(m, O.textSizes[i]!);
+    const widths = pages.map((p) => p.map(width));
+    return {
+      size: O.textSizes[i]!,
+      lineHeight: O.lineHeights[i]!,
+      pages,
+      widths,
+      w: Math.max(0, ...widths.flat()),
+    };
+  };
+  for (let i = 0; i < O.textSizes.length; i++) {
+    const l = wrap(text, measured(m, O.textSizes[i]!), () => O.textWidth);
+    if (l.length <= O.lines[i]!) return done(i, [l]);
+  }
+  const last = O.textSizes.length - 1;
+  const per = O.lines[last]!;
+  const width = measured(m, O.textSizes[last]!);
+  const more = width(MORE);
+  const l = wrap(text, width, (i) => (i % per === per - 1 ? O.textWidth - more : O.textWidth));
+  const pages: string[][] = [];
+  for (let i = 0; i < l.length; i += per) pages.push(l.slice(i, i + per));
+  for (const p of pages.slice(0, -1)) p[p.length - 1] += MORE;
+  return done(last, pages);
+}
+
+/** Which page shows `t` ms after the text appeared (each a message's time, then round again). */
+export function pageAt(f: Fit, t: number): number {
+  const total = f.pages.reduce((a, p) => a + messageMs(p.length), 0);
+  if (f.pages.length < 2) return 0;
+  let r = Math.max(0, t) % total;
+  for (let i = 0; i < f.pages.length; i++) {
+    const d = messageMs(f.pages[i]!.length);
+    if (r < d) return i;
+    r -= d;
+  }
+  return 0;
+}
+
+/** When the page after the one at `t` turns (ms after the text appeared). */
+export function nextTurn(f: Fit, t: number): number | null {
+  if (f.pages.length < 2) return null;
+  const total = f.pages.reduce((a, p) => a + messageMs(p.length), 0);
+  let at = Math.max(0, t) - (Math.max(0, t) % total);
+  for (const p of f.pages) {
+    at += messageMs(p.length);
+    if (at > t) return at;
+  }
+  return at;
+}
+
+// ---------- the state ----------
+
+export interface OverlayState {
+  talk: Talk;
+  /** When the content on show began (the dots, the pages and the timers count from here). */
+  since: number;
+  fit: Fit | null;
+  pills: [{ label: string; w: number }, { label: string; w: number }] | null;
+  /** The shrimp: from (0 down, 1 up) to, starting at. */
+  rise: { from: number; to: number; at: number };
+  /** This device opened the conversation or sent last: its silence closes the listening. */
+  mine: boolean;
+  /** Speech is heard (the typed sentence stands in). */
+  speech: boolean;
+}
+
+/** What the device sends the hub. */
+export type OverlayEvent =
+  | { kind: "listen-start" }
+  | { kind: "listen-end" }
+  | { kind: "talk"; answer: "yes" | "no" | "dismiss"; approval?: string };
+
+export const IDLE: Talk = { t: "talk", state: "idle" };
+
+export function createOverlay(): OverlayState {
+  return {
+    talk: IDLE,
+    since: 0,
+    fit: null,
+    pills: null,
+    rise: { from: 0, to: 0, at: 0 },
+    mine: false,
+    speech: false,
+  };
+}
+
+export const isOpen = (o: OverlayState) => o.talk.state !== "idle";
+
+function linear(o: OverlayState, now: number): number {
+  const { from, to, at } = o.rise;
+  const span = Math.abs(to - from);
+  if (span <= 0) return to;
+  const k = Math.min(1, Math.max(0, (now - at) / (RISE_MS * span)));
+  return from + (to - from) * k;
+}
+
+/** How far the shrimp is up at `now`, eased (0…1). */
+export const upAt = (o: OverlayState, now: number) => ease(linear(o, now));
+/** Anything to draw (open, or the shrimp still sinking). */
+export const shows = (o: OverlayState, now: number) => isOpen(o) || linear(o, now) > 0;
+
+const same = (a: Talk, b: Talk) => JSON.stringify(a) === JSON.stringify(b);
+
+function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
+  if (same(t, o.talk)) return o;
+  const was = isOpen(o);
+  const textual = t.state !== "listening" && t.state !== "thinking";
+  const pillW = m ? measured(m, O.textSizes[0]!) : () => 0;
+  const next: OverlayState = {
+    ...o,
+    talk: t,
+    since: now,
+    fit: t.text && m && textual ? fit(t.text, m) : null,
+    pills:
+      t.state === "approval" && m
+        ? [
+            { label: t.no ?? "No", w: pillW(t.no ?? "No") },
+            { label: t.yes ?? "Yes", w: pillW(t.yes ?? "Yes") },
+          ]
+        : null,
+  };
+  const open = isOpen(next);
+  if (open !== was) next.rise = { from: linear(o, now), to: open ? 1 : 0, at: now };
+  if (!open) next.mine = false;
+  return next;
+}
+
+/** The hub's `talk`. */
+export const fromHub = (o: OverlayState, t: Talk, now: number, m: Measure) => set(o, t, now, m);
+
+/** The double press: the overlay opens listening and says `listen-start`. */
+export function begin(o: OverlayState, now: number): [OverlayState, OverlayEvent] {
+  return [
+    { ...set(o, { t: "talk", state: "listening" }, now), mine: true },
+    { kind: "listen-start" },
+  ];
+}
+
+/** Speech heard or not (the typed sentence); when it stops, the silence counts again. */
+export function hear(o: OverlayState, speech: boolean, now: number): OverlayState {
+  if (speech === o.speech) return o;
+  const since = o.speech && !speech && o.talk.state === "listening" ? now : o.since;
+  return { ...o, speech, since };
+}
+
+const dismiss = (o: OverlayState, now: number): [OverlayState, OverlayEvent] => [
+  set(o, IDLE, now),
+  { kind: "talk", answer: "dismiss" },
+];
+
+export type Button = "top" | "middle" | "bottom";
+
+/** A short press while open: what it does at once, and what goes to the hub. */
+export function press(
+  o: OverlayState,
+  b: Button,
+  now: number,
+): [OverlayState, OverlayEvent | null] {
+  const { state, awaits, approval } = o.talk;
+  switch (state) {
+    case "idle":
+      return [o, null];
+    case "listening":
+      if (b === "top") return dismiss(o, now);
+      if (b === "middle")
+        return [
+          { ...set(o, { t: "talk", state: "thinking" }, now), mine: true },
+          { kind: "listen-end" },
+        ];
+      return [o, null];
+    case "thinking":
+      return b === "top" ? dismiss(o, now) : [o, null];
+    case "reply":
+      if (b === "top") return dismiss(o, now);
+      if (awaits) return b === "middle" ? begin(o, now) : [o, null];
+      return dismiss(o, now);
+    case "approval":
+      if (b === "middle") return [o, null];
+      return [
+        { ...set(o, { t: "talk", state: "thinking" }, now), mine: true },
+        {
+          kind: "talk",
+          answer: b === "bottom" ? "yes" : "no",
+          ...(approval ? { approval } : {}),
+        },
+      ];
+    case "error":
+      return [set(o, IDLE, now), null];
+  }
+}
+
+/** The device's timers: no speech closes listening (dismiss), an error bubble closes. */
+export function poll(o: OverlayState, now: number): [OverlayState, OverlayEvent | null] {
+  if (o.talk.state === "listening" && o.mine && !o.speech && now - o.since >= SILENCE_MS)
+    return dismiss(o, now);
+  if (o.talk.state === "error" && now - o.since >= ERROR_MS) return [set(o, IDLE, now), null];
+  return [o, null];
+}
+
+/** When the picture or the state changes next. */
+export function nextAt(o: OverlayState, now: number): number | null {
+  if (linear(o, now) !== o.rise.to) return now + FRAME_MS;
+  const t = now - o.since;
+  switch (o.talk.state) {
+    case "idle":
+      return null;
+    case "thinking":
+      return o.since + (Math.floor(t / DOT_STEP_MS) + 1) * DOT_STEP_MS;
+    case "listening":
+      return o.mine && !o.speech ? o.since + SILENCE_MS : null;
+    case "error":
+      return o.since + ERROR_MS;
+    default: {
+      const turn = o.fit ? nextTurn(o.fit, t) : null;
+      return turn === null ? null : o.since + turn;
+    }
+  }
+}
+
+// ---------- what it draws ----------
+
+/** A draw in design units, in paint order. */
+export type OverlayDraw =
+  | { kind: "glyph"; glyph: "assistant" | "talkTail"; x: number; y: number; size: number }
+  | { kind: "rect"; x: number; y: number; w: number; h: number; r: number; fill: string }
+  | { kind: "stroke"; x: number; y: number; w: number; h: number; r: number; width: number }
+  | {
+      kind: "text";
+      text: string;
+      x: number;
+      y: number;
+      size: number;
+      lineHeight: number;
+      color: string;
+    };
+
+const levelW = () => O.level.length * O.levelStep - (O.levelStep - O.levelBar);
+
+/** What the overlay draws at `now` over the dimmed scene (`shrimp_core::overlay::push`). */
+export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
+  const out: OverlayDraw[] = [];
+  if (!shows(o, now)) return out;
+  const up = upAt(o, now);
+  const k = O.shrimp / O.viewBox;
+  const snap = (v: number) => Math.round(v * 2) / 2;
+  const top = snap(SCREEN + O.shrimpBelow - O.shrimp + O.rise * (1 - up));
+  if (top < SCREEN) {
+    out.push({ kind: "glyph", glyph: "assistant", x: O.shrimpX, y: top, size: O.shrimp });
+    const r = k * (o.talk.state === "listening" ? O.eyeListen : O.eyeTalk);
+    const cx = O.shrimpX + O.eyeX * k;
+    const cy = top + O.eyeY * k;
+    out.push({ kind: "rect", x: cx - r, y: cy - r, w: 2 * r, h: 2 * r, r, fill: K });
+  }
+  if (!isOpen(o) || up < 1) return out;
+
+  const t = now - o.since;
+  const state = o.talk.state;
+  const [cw, ch] =
+    state === "listening"
+      ? [levelW(), O.levelH]
+      : state === "thinking" || !o.fit
+        ? [O.dotsW, O.dotsH]
+        : [o.fit.w, Math.max(...o.fit.pages.map((p) => p.length)) * o.fit.lineHeight];
+  const w = Math.round(cw) + 2 * O.padX;
+  const h = ch + 2 * O.padY;
+  const x = Math.round(SCREEN / 2 - w / 2);
+  const bottom = SCREEN - O.bubbleBottom;
+  const y = bottom - h;
+  const r = Math.min(O.radius, h / 2);
+  const ring = O.ring;
+  out.push({
+    kind: "rect",
+    x: x - ring,
+    y: y - ring,
+    w: w + 2 * ring,
+    h: h + 2 * ring,
+    r: r + ring,
+    fill: K,
+  });
+  if (state === "reply" || state === "approval" || state === "error")
+    out.push({ kind: "glyph", glyph: "talkTail", x: O.tailX, y: bottom + O.tailTop, size: O.tail });
+  out.push({ kind: "rect", x, y, w, h, r, fill: W });
+  const ix = x + O.padX;
+  const iy = y + O.padY;
+  if (state === "listening") {
+    O.level.forEach((bar, i) => {
+      const bh = o.speech ? bar : O.levelBar;
+      out.push({
+        kind: "rect",
+        x: ix + i * O.levelStep,
+        y: iy + (O.levelH - bh) / 2,
+        w: O.levelBar,
+        h: bh,
+        r: O.levelBar / 2,
+        fill: K,
+      });
+    });
+  } else if (state === "thinking") {
+    const step = Math.floor(t / DOT_STEP_MS) % 4;
+    for (let i = 0; i < 3; i++) {
+      const on = i === step;
+      const d = O.dot;
+      const cx = ix + d + 1 + i * O.dotGap;
+      const cy = iy + O.dotsH / 2 - (on ? O.dotLift : 0);
+      out.push({
+        kind: "rect",
+        x: cx - d,
+        y: cy - d,
+        w: 2 * d,
+        h: 2 * d,
+        r: d,
+        fill: on ? K : PALE,
+      });
+    }
+  } else if (o.fit) {
+    const lines = o.fit.pages[pageAt(o.fit, t)]!;
+    const py = iy + (ch - lines.length * o.fit.lineHeight) / 2;
+    lines.forEach((text, i) =>
+      out.push({
+        kind: "text",
+        text,
+        x: ix,
+        y: py + i * o.fit!.lineHeight,
+        size: o.fit!.size,
+        lineHeight: o.fit!.lineHeight,
+        color: K,
+      }),
+    );
+  }
+  if (state === "approval" && o.pills) {
+    o.pills.forEach(({ label, w: tw }, i) => {
+      const pw = Math.max(O.pillW, Math.round(tw) + 2 * O.pillPad);
+      const px = O.pillX[i]! - pw / 2;
+      out.push({
+        kind: "rect",
+        x: px,
+        y: O.pillTop,
+        w: pw,
+        h: O.pillH,
+        r: O.pillH / 2,
+        fill: i === 0 ? K : W,
+      });
+      out.push({
+        kind: "stroke",
+        x: px,
+        y: O.pillTop,
+        w: pw,
+        h: O.pillH,
+        r: O.pillH / 2,
+        width: O.pillBorder,
+      });
+      out.push({
+        kind: "text",
+        text: label,
+        x: O.pillX[i]! - tw / 2,
+        y: O.pillTop + (O.pillH - O.lineHeights[0]!) / 2,
+        size: O.textSizes[0]!,
+        lineHeight: O.lineHeights[0]!,
+        color: i === 0 ? W : K,
+      });
+    });
+  }
+  return out;
+}
+
+/** The colours the overlay draws with (the dim is the scene's, `dim` of each colour). */
+export const OVERLAY_COLORS = { W, K, PALE, ORANGE, dim: O.dim };

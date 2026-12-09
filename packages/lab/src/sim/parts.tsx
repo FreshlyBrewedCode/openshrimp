@@ -122,6 +122,7 @@ export function Screens({
   now,
   pressed,
   onButton,
+  onButtonDown,
   onTouch,
   contentMotion = "morph",
   captions = true,
@@ -137,11 +138,13 @@ export function Screens({
   contentMotion?: ContentMotion;
   pressed: ReadonlySet<DeviceButton>;
   onButton: (button: DeviceButton, press: Press) => void;
+  /** A button went down (the double press of the middle button opens the overlay then). */
+  onButtonDown?: (button: DeviceButton) => void;
   onTouch: (input: WidgetInput) => void;
   captions?: boolean;
   /** Only the 480 px screen, no captions (`?bare`, for screenshots). */
   bare?: boolean;
-  /** Drawn over the screen, in design units (the talk bubble). */
+  /** Drawn over the screen, in design units (the shrimp overlay). */
   overlay?: ReactNode;
   children?: ReactNode;
 }) {
@@ -151,7 +154,7 @@ export function Screens({
   const showCaption = captions && !coarse;
   const unit = useFit(ref, real ? DEVICE.w * REAL_UNIT + GAP : 0, showCaption ? CAPTION_H : 0);
   const screen = (u: number) => (
-    <Device unit={u} pressed={pressed} onButton={onButton}>
+    <Device unit={u} pressed={pressed} onButton={onButton} onButtonDown={onButtonDown}>
       <FrameView
         frame={frame}
         dots={dots}

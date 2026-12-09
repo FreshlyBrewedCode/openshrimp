@@ -168,7 +168,9 @@ export type Action =
   | { kind: "toggle"; widget: string; element: string; value: boolean }
   | { kind: "dismiss"; widget: string }
   | { kind: "say"; text: string }
-  | { kind: "talk"; answer: "yes" | "no" | "dismiss"; approval?: string };
+  | { kind: "talk"; answer: "yes" | "no" | "dismiss"; approval?: string }
+  | { kind: "listen-start" }
+  | { kind: "listen-end"; text?: string };
 
 /**
  * Number an action and keep it until it is acknowledged. A toggle also shows its new state at

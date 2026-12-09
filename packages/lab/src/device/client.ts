@@ -104,6 +104,14 @@ export class DeviceClient {
   say(text: string) {
     this.send({ kind: "say", text });
   }
+  /** The overlay opened listening (the double press; #118). */
+  listenStart() {
+    this.send({ kind: "listen-start" });
+  }
+  /** The middle button sent what was said: the typed sentence stands in for speech. */
+  listenEnd(text?: string) {
+    this.send({ kind: "listen-end", ...(text ? { text } : {}) });
+  }
   /** Answer the overlay: Yes / No to the approval on show, or dismiss it. */
   answerTalk(answer: "yes" | "no" | "dismiss", approval?: string) {
     this.send({ kind: "talk", answer, ...(approval ? { approval } : {}) });

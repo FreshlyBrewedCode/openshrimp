@@ -3,10 +3,15 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    glyph kindApp 60,110 44x44 #F4EFE8
-    text 122,113 lh38 w114+10/16 30@600 #F4EFE8 "Packing"
-    text 60,170 lh152 w220+1/16 144@700 #F4EFE8 "2/4"
-    text 60,330 lh40 w148+10/16 32@500 #8A8580 "Keys · 2/4"
+    glyph kindApp 60,82 44x44 #F4EFE8
+    text 122,85 lh38 w114+10/16 30@600 #F4EFE8 "Packing"
+    text 60,146 lh36 w54 34@700 #F4EFE8 "2/4"
+    fill 60,213 32x32 r16 #8A8580
+    text 112,204 lh50 w152+12/16 40@600 #8A8580 "Charger"
+    stroke 60,285 32x32 r16 w6 #FF6A3D
+    text 112,276 lh50 w93+1/16 40@600 #F4EFE8 "Keys"
+    stroke 60,357 32x32 r16 w6 #5A5652
+    text 112,348 lh50 w140+1/16 40@600 #F4EFE8 "Tickets"
   unclip
 unclip
 == scene 1 at 15000 ms
@@ -14,10 +19,15 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    glyph kindApp 60,110 44x44 #F4EFE8
-    text 122,113 lh38 w114+10/16 30@600 #F4EFE8 "Packing"
-    text 60,170 lh152 w222+1/16 144@700 #F4EFE8 "3/4"
-    text 60,330 lh40 w186+6/16 32@500 #8A8580 "Tickets · 3/4"
+    glyph kindApp 60,82 44x44 #F4EFE8
+    text 122,85 lh38 w114+10/16 30@600 #F4EFE8 "Packing"
+    text 60,146 lh36 w54+7/16 34@700 #F4EFE8 "3/4"
+    fill 60,213 32x32 r16 #8A8580
+    text 112,204 lh50 w152+12/16 40@600 #8A8580 "Charger"
+    fill 60,285 32x32 r16 #8A8580
+    text 112,276 lh50 w93+1/16 40@600 #8A8580 "Keys"
+    stroke 60,357 32x32 r16 w6 #FF6A3D
+    text 112,348 lh50 w140+1/16 40@600 #F4EFE8 "Tickets"
   unclip
 unclip
 == scene 2 at 30000 ms
@@ -25,11 +35,16 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #F4EFE8
-    glyph kindApp 60,83 112x112 #000000
-    glyph badgeCheck 133+12/16,152+12/16 62+8/16x62+8/16 #F4EFE8/#000000/#F4EFE8
-    text 60,217 lh38 w114+10/16 30@600 #000000 "Packing"
-    text 60,259 lh92 w138+3/16 88@700 #000000 "4/4"
-    text 60,357 lh40 w187+3/16 32@500 #5A5652 "Tickets · 4/4"
+    glyph kindApp 60,82 44x44 #000000
+    glyph badgeCheck 85,105 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,85 lh38 w114+10/16 30@600 #000000 "Packing"
+    text 60,146 lh36 w55+7/16 34@700 #000000 "4/4"
+    fill 60,213 32x32 r16 #5A5652
+    text 112,204 lh50 w152+12/16 40@600 #5A5652 "Charger"
+    fill 60,285 32x32 r16 #5A5652
+    text 112,276 lh50 w93+1/16 40@600 #5A5652 "Keys"
+    fill 60,357 32x32 r16 #5A5652
+    text 112,348 lh50 w140+1/16 40@600 #5A5652 "Tickets"
   unclip
 unclip
 == scene 3 at 30000 ms
@@ -37,11 +52,16 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #F4EFE8
-    glyph kindApp 60,83 112x112 #000000
-    glyph badgeCheck 133+12/16,152+12/16 62+8/16x62+8/16 #F4EFE8/#000000/#F4EFE8
-    text 60,217 lh38 w114+10/16 30@600 #000000 "Packing"
-    text 60,259 lh92 w138+3/16 88@700 #000000 "4/4"
-    text 60,357 lh40 w187+3/16 32@500 #5A5652 "Tickets · 4/4"
+    glyph kindApp 60,82 44x44 #000000
+    glyph badgeCheck 85,105 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,85 lh38 w114+10/16 30@600 #000000 "Packing"
+    text 60,146 lh36 w55+7/16 34@700 #000000 "4/4"
+    fill 60,213 32x32 r16 #5A5652
+    text 112,204 lh50 w152+12/16 40@600 #5A5652 "Charger"
+    fill 60,285 32x32 r16 #5A5652
+    text 112,276 lh50 w93+1/16 40@600 #5A5652 "Keys"
+    fill 60,357 32x32 r16 #5A5652
+    text 112,348 lh50 w140+1/16 40@600 #5A5652 "Tickets"
   unclip
 unclip
 == scene 4 at 40000 ms

@@ -37,7 +37,8 @@ pub enum Effect {
         nonce: String,
     },
     /// The hub let us in; its clock (epoch ms).
-    Welcome(Ms),
+    /// The hub's clock and its time zone (minutes east of UTC; None from an older hub).
+    Welcome(Ms, Option<i32>),
     /// The hub handled event `n`.
     Ack(u32),
     /// The hub refused us and closes the link (`error` with `fatal`): show the code.
@@ -129,12 +130,17 @@ impl Hub {
     pub fn apply(&mut self, msg: HubMessage) -> Effect {
         match msg {
             HubMessage::Challenge { v, hub_id, nonce } => Effect::Challenge { v, hub_id, nonce },
-            HubMessage::Welcome { v, hub, now } => {
-                log::info!("hub: welcome (protocol {v}, hub {hub})");
+            HubMessage::Welcome {
+                v,
+                hub,
+                now,
+                utc_offset,
+            } => {
+                log::info!("hub: welcome (protocol {v}, hub {hub}, utc offset {utc_offset:?} min)");
                 self.stale = std::mem::take(&mut self.widgets);
                 self.welcomed = true;
                 self.fresh_scene = false;
-                Effect::Welcome(now)
+                Effect::Welcome(now, utc_offset)
             }
             HubMessage::Define(w) => {
                 if self.widgets.get(&w.id).is_some_and(|old| old.rev == w.rev) {

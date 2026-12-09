@@ -1,10 +1,11 @@
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
-import { Agents } from "./agents.ts";
+import { Agents, AGENTS_OWNER } from "./agents.ts";
 import { watchRequests } from "./apps/admin.ts";
 import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
 import { AppRuntime } from "./apps/runtime.ts";
 import { HOST, type LanListen } from "./config.ts";
 import { openData, type Data } from "./data.ts";
+import type { WidgetOrder } from "./order.ts";
 import type { DeviceDirectory } from "./device-auth.ts";
 import { Hub, systemClock, tokenOwner, type Clock, type Log } from "./hub.ts";
 import { handleMcp } from "./mcp.ts";
@@ -78,6 +79,8 @@ export interface ServeOptions {
   timeZone?: string;
   /** A done or failed agent leaves this long after it finished (default ten minutes; 0 keeps it). */
   agentsDoneAfterMs?: number;
+  /** How the agents are ordered (order.ts; default `attention`, ADR 0011). */
+  agentsOrder?: WidgetOrder;
   /** Install the built-in apps (Reminders); true by default. */
   builtins?: boolean;
   /** `show` with the whole widget schema in the tool list (config.ts `mcpFullSchema`). */
@@ -124,11 +127,17 @@ export function serve(opts: ServeOptions): Serving {
     devices: opts.devices,
     lanAllowUnsigned: opts.lanAllowUnsigned,
     signInFailDelayMs: opts.signInFailDelayMs,
+    order: opts.agentsOrder ? { [AGENTS_OWNER]: opts.agentsOrder } : {},
   });
-  const agents = new Agents(hub, clock, { doneAfterMs: opts.agentsDoneAfterMs, log });
   const data = opts.dataDir
     ? openData(opts.dataDir, { clock, log, timeZone: opts.timeZone })
     : null;
+  // Reported agents come back first (with a data dir), as they were before the restart.
+  const agents = new Agents(hub, clock, {
+    doneAfterMs: opts.agentsDoneAfterMs,
+    log,
+    store: data?.agents,
+  });
   // Apps come back first (their schedule handlers too), then the scheduler fires what is due,
   // including what came due while the hub was down (once, late).
   // Built-in ids are reserved from the start: no app can take "reminders" before it installs.

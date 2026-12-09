@@ -64,15 +64,20 @@ export {
 } from "./scenario.ts";
 export { scenarios } from "./scenarios.ts";
 export {
+  bindTimes,
   Countdown,
+  CountdownInput,
   Elapsed,
+  ElapsedInput,
   evaluateTime,
   formatClock,
   formatShort,
   timeShape,
   isTimeDirective,
   Progress,
+  ProgressInput,
   timeDirectives,
+  timeFields,
   Timestamp,
   type TimeDirective,
 } from "./time.ts";

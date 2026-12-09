@@ -64,6 +64,8 @@ pub fn lab_key(w: &Widget, k: &Key) -> String {
         Part::Button(i) => format!("{el}/option{i}/button"),
         Part::ButtonText(i) => format!("{el}/option{i}/text@0"),
         Part::ButtonCheck(i) => format!("{el}/option{i}/check"),
+        Part::RowDot(i) => format!("{el}/row{i}/dot"),
+        Part::RowText(i) => format!("{el}/row{i}/text@0"),
     }
 }
 
@@ -246,5 +248,7 @@ pub fn item_key(k: &shrimp_core::morph::ItemKey) -> String {
         Part::Edge => format!("{el}/edge"),
         Part::Button(i) => format!("{el}/option{i}/button"),
         Part::ButtonCheck(i) => format!("{el}/option{i}/check"),
+        Part::RowDot(i) => format!("{el}/row{i}/dot"),
+        Part::RowText(i) => format!("{el}/row{i}/text"),
     }
 }

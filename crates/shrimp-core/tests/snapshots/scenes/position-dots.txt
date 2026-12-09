@@ -1,0 +1,176 @@
+== scene 0 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindAgent 60,70 44x44 #F4EFE8/#2A2826
+    text 122,73 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 327+10/16,74 lh36 w92+6/16 28@500 #8A8580 "2m 14s"
+    text 60,134 lh92 w240+7/16 88@700 #F4EFE8 "Fixing"
+    text 60,226 lh92 w354+12/16 88@700 #F4EFE8 "the login"
+    text 60,318 lh92 w316+13/16 88@700 #F4EFE8 "redirect"
+  unclip
+unclip
+== scene 1 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #2A2826
+    glyph kindAgent 60,46 44x44 #F4EFE8/#2A2826
+    text 122,49 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 327+10/16,50 lh36 w92+6/16 28@500 #8A8580 "2m 14s"
+    text 60,100 lh58 w252+13/16 56@700 #F4EFE8 "Fixing the"
+    text 60,158 lh58 w340+1/16 56@700 #F4EFE8 "login redirect"
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #000000
+    glyph kindTimer 60,274 44x44 #F4EFE8/#000000
+    text 122,277 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,324 lh100 w237+14/16 96@700 #F4EFE8 "12:40"
+  unclip
+unclip
+== scene 2 at 2500 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,158 480x4 #000000
+  fill 0,320 480x4 #000000
+  clip 0,0 480x158 r92/92/0/0
+    fill 0,0 480x158 r92/92/0/0 #2A2826
+    glyph kindAgent 60,43 44x44 #F4EFE8/#2A2826
+    text 122,46 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 328,47 lh36 w92 28@500 #8A8580 "2m 16s"
+    text 60,93 lh46 w341+4/16 44@700 #F4EFE8 "Fixing the login…"
+  unclip
+  clip 0,162 480x158
+    fill 0,162 480x158 #000000
+    glyph kindTimer 60,219 44x44 #F4EFE8/#000000
+    text 122,222 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 285+8/16,212 lh58 w134+8/16 56@700 #F4EFE8 "12:38"
+  unclip
+  clip 0,324 480x156 r0/0/92/92
+    fill 0,324 480x156 r0/0/92/92 #1A1816
+    glyph kindMail 60,336 44x44 #F4EFE8/#1A1816
+    text 122,339 lh38 w59+5/16 30@600 #F4EFE8 "Mail"
+    text 60,386 lh58 w224+13/16 56@700 #F4EFE8 "3 unread"
+  unclip
+unclip
+== scene 3 at 5000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,118 480x4 #000000
+  fill 0,240 480x4 #000000
+  fill 0,360 480x4 #000000
+  clip 0,0 480x118 r92/92/0/0
+    fill 0,0 480x118 r92/92/0/0 #2A2826
+    glyph kindAgent 60,30 44x44 #F4EFE8/#2A2826
+    text 122,33 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 328,34 lh36 w92 28@500 #8A8580 "2m 19s"
+    text 60,76 lh36 w355+12/16 34@700 #F4EFE8 "Fixing the login redir…"
+  unclip
+  clip 0,122 480x118
+    fill 0,122 480x118 #000000
+    glyph kindTimer 60,159 44x44 #F4EFE8/#000000
+    text 122,162 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 304+11/16,156 lh50 w115+5/16 48@700 #F4EFE8 "12:35"
+  unclip
+  clip 0,244 480x116
+    fill 0,244 480x116 #1A1816
+    glyph kindMail 60,261 44x44 #F4EFE8/#1A1816
+    text 122,264 lh38 w59+5/16 30@600 #F4EFE8 "Mail"
+    text 60,307 lh36 w141+15/16 34@700 #F4EFE8 "3 unread"
+  unclip
+  clip 0,364 480x116 r0/0/92/92
+    fill 0,364 480x116 r0/0/92/92 #F4EFE8
+    glyph kindAgent 60,369 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,386 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,372 lh38 w238 30@600 #000000 "shrimp-firmware"
+    text 378+6/16,373 lh36 w41+10/16 28@500 #5A5652 "4m"
+    text 60,415 lh36 w338+2/16 34@700 #000000 "Display driver ported"
+  unclip
+unclip
+== scene 4 at 7500 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,68 480x4 #000000
+  fill 0,140 480x4 #000000
+  fill 0,212 480x4 #000000
+  fill 0,284 480x4 #000000
+  clip 0,0 480x68 r92/92/0/0
+    fill 0,0 480x68 r92/92/0/0 #2A2826
+    glyph kindAgent 60,15 44x44 #F4EFE8/#2A2826
+    text 122,18 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 195+5/16,21 lh32 w224+11/16 30@700 #F4EFE8 "Fixing the logi…"
+  unclip
+  clip 0,72 480x68
+    fill 0,72 480x68 #000000
+    glyph kindTimer 60,84 44x44 #F4EFE8/#000000
+    text 122,87 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 347+11/16,90 lh32 w72+5/16 30@700 #F4EFE8 "12:33"
+  unclip
+  clip 0,144 480x68
+    fill 0,144 480x68 #1A1816
+    glyph kindMail 60,156 44x44 #F4EFE8/#1A1816
+    text 122,159 lh38 w59+5/16 30@600 #F4EFE8 "Mail"
+    text 294+12/16,162 lh32 w125+4/16 30@700 #F4EFE8 "3 unread"
+  unclip
+  clip 0,216 480x68
+    fill 0,216 480x68 #F4EFE8
+    glyph kindAgent 60,228 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,245 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,231 lh38 w238 30@600 #000000 "shrimp-firmware"
+  unclip
+  clip 0,288 480x192 r0/0/92/92
+    fill 0,288 480x192 r0/0/92/92 #FF6A3D
+    glyph kindAgent 60,314 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,333 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,320 lh32 w278 30@700 #000000 "Delete the dist fol…"
+    stroke 60,362 172x68 r34 w4 #000000
+    text 109+14/16,378 lh36 w72+3/16 30@600 #000000 "Keep"
+    fill 248,362 172x68 r34 #000000
+    stroke 248,362 172x68 r34 w4 #000000
+    text 287+10/16,378 lh36 w92+12/16 30@600 #FF6A3D "Delete"
+  unclip
+unclip
+== scene 5 at 10000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #FF6A3D
+    glyph kindAgent 60,92 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,115 30x30 #FF6A3D/#000000/#FF6A3D
+    text 122,95 lh38 w71 30@600 #000000 "docs"
+    text 370+7/16,96 lh36 w49+9/16 28@500 #000000 "50s"
+    text 60,152 lh58 w262+8/16 56@700 #000000 "Delete the"
+    text 60,210 lh58 w294+4/16 56@700 #000000 "dist folder?"
+    stroke 60,296 170x92 r46 w4 #000000
+    text 104+1/16,322 lh40 w81+13/16 34@600 #000000 "Keep"
+    fill 250,296 170x92 r46 #000000
+    stroke 250,296 170x92 r46 w4 #000000
+    text 282+7/16,322 lh40 w105+2/16 34@600 #FF6A3D "Delete"
+  unclip
+unclip
+== scene 6 at 13000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #F4EFE8
+    glyph kindAgentLarge 60,71 112x112 #000000/#F4EFE8
+    glyph badgeCheck 133+12/16,140+12/16 62+8/16x62+8/16 #F4EFE8/#000000/#F4EFE8
+    text 60,205 lh38 w238 30@600 #000000 "shrimp-firmware"
+    text 327+6/16,205 lh38 w92+10/16 28@500 #5A5652 "4m 13s"
+    text 60,247 lh58 w346+2/16 56@700 #000000 "Display driver"
+    text 60,305 lh58 w174+11/16 56@700 #000000 "ported"
+    text 60,369 lh40 w290+6/16 32@500 #5A5652 "12 files · tests pass"
+  unclip
+unclip
+== scene 7 at 17000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #1A1816
+    glyph kindMail 60,162 44x44 #F4EFE8/#1A1816
+    text 122,165 lh38 w59+5/16 30@600 #F4EFE8 "Mail"
+    text 60,226 lh92 w353+5/16 88@700 #F4EFE8 "3 unread"
+  unclip
+unclip

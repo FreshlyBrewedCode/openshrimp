@@ -48,6 +48,7 @@ export const CORE_ELEMENTS: ReadonlySet<ElementType> = new Set<ElementType>([
   "Value",
   "Detail",
   "Bar",
+  "List",
   "Choice",
 ]);
 

@@ -13,16 +13,28 @@
 //! | `fade`      | brightness fade, ms (0…2000)       | 300     |
 //! | `morph`     | content in a move: `all` (the lab's morph), `crisp` (no text scales), `off` (snap and cross-fade, as before the morph) | all |
 //! | `poweroff`  | the hold's and the power tile's power-off: `real`, or `dry` (shows "Off", writes nothing) | real |
+//! | `budget`    | ms a frame of a move may take at the slower rate before it counts as over budget for the steps down (40…80) | 55 |
+//! | `dots`      | the position dots in full screen: `brief` (all for 2 s after a move or a wake, then only the asks), `always`, `off` | brief |
+//! | `hold_tiles` | ms the middle button is held to open the tiles (500…1500); "Keep holding to power off" at twice that | 800 |
 //!
 //! Measuring switches (`fps`, `nearest`, `strip`, …) are the firmware's own and are not kept.
 
 use alloc::format;
 use alloc::string::String;
 
+use crate::dots::DotsMode;
 use crate::idle::IdleSettings;
 use crate::morph::Scope;
 use crate::pace::{Ease, SPEED_DEFAULT, SPEED_MAX, SPEED_MIN};
+use crate::press::{TILES_MAX_MS, TILES_MIN_MS, TILES_MS};
 use crate::time::Ms;
+
+/// The frame budget for a move's steps down, ms (`budget`): a frame over it at the slower rate
+/// counts towards a step down. Above the slower rate's 50 ms period: a frame of 50 to 55 ms
+/// runs late on the absolute schedule (a skipped slot) instead of stepping down (#79).
+pub const BUDGET_DEFAULT: u32 = 55;
+pub const BUDGET_MIN: u32 = 40;
+pub const BUDGET_MAX: u32 = 80;
 
 /// How a move draws the content of its panes (`tune morph=…`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -76,6 +88,13 @@ pub struct Settings {
     /// `real` writes the power chip; `dry` runs the whole sequence, shows "Off", logs what it
     /// would write and returns to the scene (for testing without hands at the board).
     pub power_off_dry: bool,
+    /// ms a frame of a move may take at the slower rate before it counts as over budget for
+    /// the steps down (`draw_moving`, then crisp).
+    pub budget: u32,
+    /// When the position dots show (#81).
+    pub dots: DotsMode,
+    /// ms the middle button is held to open the tiles (`crate::press`, #94).
+    pub hold_tiles: Ms,
 }
 
 impl Default for Settings {
@@ -86,6 +105,9 @@ impl Default for Settings {
             idle: IdleSettings::default(),
             morph: MorphMode::default(),
             power_off_dry: false,
+            budget: BUDGET_DEFAULT,
+            dots: DotsMode::default(),
+            hold_tiles: TILES_MS,
         }
     }
 }
@@ -151,12 +173,21 @@ impl Settings {
                 self.idle.fade = n.min(2000) as Ms;
             }
             "morph" => self.morph = MorphMode::parse(value).ok_or(bad)?,
+            "dots" => self.dots = DotsMode::parse(value).ok_or(bad)?,
             "poweroff" => {
                 self.power_off_dry = match value {
                     "dry" => true,
                     "real" => false,
                     _ => return Err(bad),
                 }
+            }
+            "budget" => {
+                let n: u32 = value.parse().map_err(|_| bad)?;
+                self.budget = n.clamp(BUDGET_MIN, BUDGET_MAX);
+            }
+            "hold_tiles" => {
+                let n: Ms = value.parse().map_err(|_| bad)?;
+                self.hold_tiles = n.clamp(TILES_MIN_MS, TILES_MAX_MS);
             }
             _ => return Err(SetError::UnknownKey),
         }
@@ -167,7 +198,7 @@ impl Settings {
     pub fn line(&self) -> String {
         let i = &self.idle;
         format!(
-            "speed={} ease={} dim_after={} off_after={} bright={} dim={} fade={} morph={} poweroff={}",
+            "speed={} ease={} dim_after={} off_after={} bright={} dim={} fade={} morph={} poweroff={} budget={} dots={} hold_tiles={}",
             self.speed,
             self.ease.name(),
             duration_text(i.dim_after),
@@ -176,7 +207,10 @@ impl Settings {
             i.dim,
             i.fade,
             self.morph.name(),
-            if self.power_off_dry { "dry" } else { "real" }
+            if self.power_off_dry { "dry" } else { "real" },
+            self.budget,
+            self.dots.name(),
+            self.hold_tiles
         )
     }
 
@@ -202,7 +236,7 @@ mod tests {
         let s = Settings::default();
         assert_eq!(
             s.line(),
-            "speed=2 ease=token dim_after=2m off_after=3m bright=255 dim=48 fade=300 morph=all poweroff=real"
+            "speed=2 ease=token dim_after=2m off_after=3m bright=255 dim=48 fade=300 morph=all poweroff=real budget=55 dots=brief hold_tiles=800"
         );
         assert_eq!(s.idle.dim_after, 120_000);
         assert_eq!(s.idle.off_after, 180_000);
@@ -220,10 +254,13 @@ mod tests {
         s.set("fade", "500").unwrap();
         s.set("morph", "crisp").unwrap();
         s.set("poweroff", "dry").unwrap();
+        s.set("budget", "50").unwrap();
+        s.set("dots", "always").unwrap();
+        s.set("hold_tiles", "1000").unwrap();
         let line = s.line();
         assert_eq!(
             line,
-            "speed=2.5 ease=out dim_after=90 off_after=15m bright=200 dim=20 fade=500 morph=crisp poweroff=dry"
+            "speed=2.5 ease=out dim_after=90 off_after=15m bright=200 dim=20 fade=500 morph=crisp poweroff=dry budget=50 dots=always hold_tiles=1000"
         );
         assert_eq!(Settings::from_line(&line), s);
     }
@@ -261,8 +298,19 @@ mod tests {
         assert_eq!(s.idle.dim, 255);
         assert_eq!(s.set("ease", "bounce"), Err(SetError::BadValue));
         assert_eq!(s.set("morph", "some"), Err(SetError::BadValue));
+        assert_eq!(s.set("dots", "sometimes"), Err(SetError::BadValue));
         s.set("morph", "off").unwrap();
         assert_eq!(s.morph.scope(), None);
+        s.set("budget", "20").unwrap();
+        assert_eq!(s.budget, BUDGET_MIN);
+        s.set("budget", "500").unwrap();
+        assert_eq!(s.budget, BUDGET_MAX);
+        assert_eq!(s.set("budget", "fast"), Err(SetError::BadValue));
+        s.set("hold_tiles", "100").unwrap();
+        assert_eq!(s.hold_tiles, TILES_MIN_MS);
+        s.set("hold_tiles", "4000").unwrap();
+        assert_eq!(s.hold_tiles, TILES_MAX_MS);
+        assert_eq!(s.set("hold_tiles", "0.8s"), Err(SetError::BadValue));
         assert_eq!(s.set("fps", "30"), Err(SetError::UnknownKey));
     }
 
@@ -276,6 +324,16 @@ mod tests {
         // A line kept by a firmware before the morph setting: the morph is on.
         let old = Settings::from_line("speed=2 ease=token dim_after=2m off_after=10m bright=255");
         assert_eq!(old.morph, MorphMode::All);
+        assert_eq!(
+            old.budget, BUDGET_DEFAULT,
+            "a line from before the budget: the default"
+        );
+        assert_eq!(
+            old.dots,
+            DotsMode::Brief,
+            "a line from before the dots: brief"
+        );
         assert_eq!(old.idle.off_after, 600_000, "a kept time stays kept");
+        assert_eq!(old.hold_tiles, 800, "a line from before hold_tiles: 0.8 s");
     }
 }

@@ -13,9 +13,14 @@
 //! - Stack: the peak of one `draw` call, measured by painting the stack (x86-64; RISC-V frames
 //!   are smaller, pointers are half as wide).
 //! - Flash: the baked bitmaps per size.
+//! - **The C6 estimate** (first, and alone with `-- c6`): the board's moves (#78) frame by
+//!   frame as the firmware draws them, costed with the work the rasterizer counts and the C6's
+//!   measured cost per unit (`shrimp_render::c6`), next to what the board measured. Then the
+//!   position dots (#81): each frame of their brief ending, an ask's dot arriving, and what they
+//!   add to a whole frame.
 
 use shrimp_core::display::{Cmd, DisplayList};
-use shrimp_core::raster::{baked, draw, Area, Filter, Options, STACK_BYTES};
+use shrimp_core::raster::{baked, draw, Area, Filter, Memo, Options, STACK_BYTES};
 use shrimp_render::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -122,6 +127,7 @@ fn six() -> Step {
         frame: shrimp_core::frame::frame_of(&Scene::parse(&scene).unwrap()),
         widgets,
         answers: Default::default(),
+        dots: None,
     }
 }
 
@@ -184,6 +190,11 @@ fn stack_peak(f: &dyn Fn()) -> usize {
 }
 
 fn main() {
+    c6_estimate();
+    c6_dots();
+    if std::env::args().any(|a| a == "c6") {
+        return;
+    }
     let agents = scenario("agents-and-timer");
     let ladder = scenario("ladder-agent");
     let accordion = six();
@@ -462,4 +473,269 @@ fn morph_bench(heap: &mut usize) {
             m.heap_bytes()
         );
     }
+}
+
+/// What the board measured on #79's second run (`ac0226b`, straight to crisp; `speed=2`,
+/// `nearest=1`, `morph=all`, 12 runs each): fps, busy p50 / max ms, then the frames of one
+/// typical run (* crisp).
+const BOARD: [(&str, &str); 5] = [
+    (
+        "21.5 fps, 44 / 52",
+        "47, 42, 43, 46, 46, 47, 43, 44, 43, 38, 42",
+    ),
+    (
+        "18.7 fps, 51 / 74",
+        "49, 49, 48, 47, 71, 52*, 53*, 48*, 52*, 54*",
+    ),
+    (
+        "26.0 fps, 25 / 49",
+        "35, 25, 47, 22, 25, 23, 46, 38, 24, 22, 23, 25, 20, 23",
+    ),
+    (
+        "19.2 fps, 49 / 71",
+        "59, 56, 57*, 53*, 63*, 45*, 48*, 44*, 33*, 39*",
+    ),
+    (
+        "≈30 fps, 17 / 47",
+        "46, 16, 16, 16, 16, 23, 17, 17, 17, 17, 17, 17, 17, 17, 1",
+    ),
+];
+
+/// A short name of a command, for the by-command table.
+fn label(c: &Cmd) -> String {
+    match c {
+        Cmd::Text(t) => format!(
+            "text \"{}\" {:.0} px, alpha {}",
+            t.text,
+            t.size as f32 / 16.0,
+            t.alpha
+        ),
+        Cmd::Fill { rect, alpha, .. } => {
+            format!("fill {}×{}, alpha {alpha}", rect.w / 16, rect.h / 16)
+        }
+        Cmd::Stroke { rect, alpha, .. } => {
+            format!("stroke {}×{}, alpha {alpha}", rect.w / 16, rect.h / 16)
+        }
+        Cmd::Glyph { glyph, alpha, .. } => format!("glyph {glyph:?}, alpha {alpha}"),
+        Cmd::Arc { alpha, .. } => format!("arc, alpha {alpha}"),
+        Cmd::Clip { .. } | Cmd::Unclip => "clip".into(),
+    }
+}
+
+/// The C6 estimate: busy ms per frame of the board's moves (`c6::board_moves`) on the
+/// firmware's schedule, each frame drawn after the one before, nearest neighbour while moving.
+fn c6_estimate() {
+    use shrimp_core::morph::{Options as MorphOptions, Scope};
+    use shrimp_render::c6::{self, Run, Weights};
+    let w = Weights::C6;
+    let runs = [
+        (
+            "firmware now (`budget=55`): `draw_moving`, then crisp",
+            Run::BOARD,
+        ),
+        ("`budget=50` (`8e03d13`)", Run::BUDGET_50),
+        ("`tune floor=off`: straight to crisp", Run::CRISP_ONLY),
+        ("`ac0226b` (no memo, straight to crisp)", Run::AC0226B),
+        ("morph, no step down", Run::NO_FALLBACK),
+        (
+            "`crisp` throughout",
+            Run {
+                scope: MorphOptions {
+                    scope: Scope::Crisp,
+                },
+                ..Run::NO_FALLBACK
+            },
+        ),
+        (
+            "`draw_moving` throughout",
+            Run {
+                floor: true,
+                ..Run::NO_FALLBACK
+            },
+        ),
+    ];
+    println!("C6 estimate: frames a second, busy ms per frame (compose + render + wire) p50 / max over a move's frames on the firmware's schedule (speed 2, nearest while moving); ~ = from that frame `draw_moving`, * = crisp\n");
+    let head: Vec<&str> = runs.iter().map(|r| r.0).collect();
+    println!("| Move | {} | Board `ac0226b` |", head.join(" | "));
+    println!("|{}", "---|".repeat(runs.len() + 2));
+    let moves = c6::board_moves();
+    let steps = |f: &[c6::MoveFrame]| {
+        let at = |p: &dyn Fn(&c6::MoveFrame) -> bool, s: &str| {
+            f.iter()
+                .position(p)
+                .map_or(String::new(), |i| format!(" {s}{}", i + 1))
+        };
+        format!("{}{}", at(&|f| f.moving, "~"), at(&|f| f.crisp, "*"))
+    };
+    for ((name, a, b), board) in moves.iter().zip(BOARD) {
+        let cells: Vec<String> = runs
+            .iter()
+            .map(|(_, run)| {
+                let f = c6::move_frames(a, b, *run, &w);
+                let (p50, max) = c6::busy_p50_max(&f);
+                let s = if run.floor { String::new() } else { steps(&f) };
+                format!("{:.1} fps, {p50:.1} / {max:.1}{s}", c6::fps(&f))
+            })
+            .collect();
+        println!("| {name} | {} | {} |", cells.join(" | "), board.0);
+    }
+    for (what, run) in [
+        ("`ac0226b`, against the board", Run::AC0226B),
+        ("`budget=50`", Run::BUDGET_50),
+        ("firmware now (`budget=55`)", Run::BOARD),
+    ] {
+        println!("\nFrame by frame, {what} (t: busy ms; ~ `draw_moving`, * crisp)\n");
+        for ((name, a, b), board) in moves.iter().zip(BOARD) {
+            let f = c6::move_frames(a, b, run, &w);
+            let cells: Vec<String> = f
+                .iter()
+                .map(|f| {
+                    format!(
+                        "{:.2}: {:.0}{}{}",
+                        f.t,
+                        f.frame.busy_ms,
+                        if f.moving { "~" } else { "" },
+                        if f.crisp { "*" } else { "" }
+                    )
+                })
+                .collect();
+            println!("- {name}: {}", cells.join(", "));
+            if !run.memo {
+                println!("  - board: {}", board.1);
+            }
+        }
+    }
+    let nn = Options {
+        filter: Filter::Nearest,
+    };
+    println!("\nWhere the time goes, half-way through each move (morph `all`, nearest), ms of render for the whole screen\n");
+    println!("| Move | Fills and strokes | Opaque text | Text with alpha | Glyphs | All (with the clear) |");
+    println!("|---|---|---|---|---|---|");
+    for (name, a, b) in &moves {
+        let mut m = morph(a, b, MorphOptions { scope: Scope::All });
+        let list = morph_at(&mut m, a, b, 0.5);
+        let cells: Vec<String> = c6::by_kind(&list, &nn, &w)
+            .iter()
+            .map(|(_, f)| format!("{:.1}", f.render_ms))
+            .collect();
+        println!("| {name} | {} |", cells.join(" | "));
+    }
+    // The heaviest frame of the split, command by command, drawn after the frame before it.
+    let (name, a, b) = &moves[1];
+    let frames = c6::move_frames(a, b, Run::NO_FALLBACK, &w);
+    let k = (0..frames.len() - 1)
+        .max_by(|&i, &j| frames[i].frame.busy_ms.total_cmp(&frames[j].frame.busy_ms))
+        .unwrap();
+    let mut m = morph(a, b, MorphOptions { scope: Scope::All });
+    let old = c6::as_drawn(morph_at(&mut m, a, b, frames[k - 1].t));
+    let list = c6::as_drawn(morph_at(&mut m, a, b, frames[k].t));
+    println!(
+        "\nThe heaviest frame of {name} (frame {}, t {:.2}), ms of render by command, `draw` / `draw_moving` (render {:.1} / {:.1})\n",
+        k + 1,
+        frames[k].t,
+        c6::frame_drawn(Some(&old), &list, &nn, false, Some(&Memo::default()), &w).render_ms,
+        c6::frame_drawn(Some(&old), &list, &nn, true, Some(&Memo::default()), &w).render_ms,
+    );
+    println!("| Command | `draw` | `draw_moving` |");
+    println!("|---|---|---|");
+    let moving: std::collections::BTreeMap<usize, f64> =
+        c6::by_command(Some(&old), &list, &nn, true, &Memo::default(), &w)
+            .into_iter()
+            .collect();
+    for (i, ms) in c6::by_command(Some(&old), &list, &nn, false, &Memo::default(), &w) {
+        if ms >= 0.3 {
+            println!(
+                "| {} | {ms:.1} | {:.1} |",
+                label(&list.cmds[i]),
+                moving.get(&i).copied().unwrap_or(0.0)
+            );
+        }
+    }
+    println!();
+}
+
+/// The position dots (#81) on the C6, after the board's full-screen agent (grey, five dots, the
+/// ask third): each frame of the brief ending (all → only the ask, `dots::LEAVE_MS` at the
+/// firmware's 33 ms a frame) drawn after the one before, as `screen.rs` draws it (only the rows
+/// that changed, in the strips they reach); an ask's dot arriving at rest; and what the dots add
+/// to a whole frame (a move's frame redraws everything anyway).
+fn c6_dots() {
+    use shrimp_core::dots::{self, Dots, BRIEF_MS, LEAVE_FRAME_MS, LEAVE_MS};
+    use shrimp_core::protocol::{Scene, SceneDots};
+    use shrimp_core::tokens::Status;
+    use shrimp_render::c6::{self, Weights};
+    let w = Weights::C6;
+    let opts = Options::default();
+    let moves = c6::board_moves();
+    let step = &moves[0].1;
+    let statuses = vec![
+        Status::Working,
+        Status::Notice,
+        Status::NeedsYou,
+        Status::Calm,
+        Status::Calm,
+    ];
+    let d = SceneDots { at: 0, statuses };
+    let scene = Scene::parse(
+        r#"{"profile":"square-240","layout":"focus","panes":[{"widget":"a","size":"full","length":240,"surface":"grey"}],"dots":{"at":0,"statuses":["working","notice","needs-you","calm","calm"]}}"#,
+    )
+    .unwrap();
+    let mut clock = Dots::default();
+    clock.scene(Some(&scene), 0);
+    let surface = dots::surface_under(&step.frame);
+    let at = |d: &SceneDots, t: i64| {
+        let mut l = step.list();
+        clock.push(&mut l, d, surface, dots::DotsMode::Brief, t);
+        c6::as_drawn(l)
+    };
+    println!("The position dots (#81) on the C6: a full-screen agent, five dots\n");
+    println!("| Frame | Strips | Rows | Render ms | Busy ms |");
+    println!("|---|---|---|---|---|");
+    let whole = c6::frame(None, &at(&d, 0), &opts, &w);
+    println!(
+        "| the whole screen with all the dots (a move's frame, for scale) | {} | {} | {:.1} | {:.1} |",
+        whole.strips, whole.rows, whole.render_ms, whole.busy_ms
+    );
+    let mut ts: Vec<i64> = Vec::new();
+    let mut t = BRIEF_MS;
+    while t < BRIEF_MS + LEAVE_MS {
+        ts.push(t);
+        t += LEAVE_FRAME_MS;
+    }
+    ts.push(BRIEF_MS + LEAVE_MS);
+    let mut prev = at(&d, BRIEF_MS - 1);
+    for t in ts {
+        let list = at(&d, t);
+        let f = c6::frame(Some(&prev), &list, &opts, &w);
+        println!(
+            "| shrinking, {} ms after the move | {} | {} | {:.2} | {:.2} |",
+            t, f.strips, f.rows, f.render_ms, f.busy_ms
+        );
+        prev = list;
+    }
+    // An ask's dot arriving at rest: the same widget in view, its status in the dots changes.
+    let calm = SceneDots {
+        at: 0,
+        statuses: vec![
+            Status::Working,
+            Status::Notice,
+            Status::Calm,
+            Status::Calm,
+            Status::Calm,
+        ],
+    };
+    let late = BRIEF_MS + LEAVE_MS + 1000;
+    let f = c6::frame(Some(&at(&calm, late)), &at(&d, late), &opts, &w);
+    println!(
+        "| an ask's dot arrives at rest | {} | {} | {:.2} | {:.2} |",
+        f.strips, f.rows, f.render_ms, f.busy_ms
+    );
+    // What the dots cost inside a whole frame: the frame without them, subtracted.
+    let bare = c6::frame(None, &c6::as_drawn(step.list()), &opts, &w);
+    println!(
+        "\nIn a whole frame (a move): the dots add {:.2} ms of render ({:.1} with, {:.1} without).\n",
+        whole.render_ms - bare.render_ms,
+        whole.render_ms,
+        bare.render_ms
+    );
 }

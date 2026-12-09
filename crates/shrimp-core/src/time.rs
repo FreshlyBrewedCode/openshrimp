@@ -124,7 +124,31 @@ impl Progress {
     }
 }
 
+/// The wall-clock time `HH:MM` (24 hours) at epoch ms `t` in a zone `utc_offset` minutes east
+/// of UTC: the control centre's clock (#94; the hub sends its zone in `welcome`).
+///
+/// ```
+/// use shrimp_core::time::clock_text;
+/// assert_eq!(clock_text(0, 90), "01:30");
+/// assert_eq!(clock_text(0, -30), "23:30");
+/// ```
+pub fn clock_text(t: Ms, utc_offset: i32) -> String {
+    let minutes = (t.div_euclid(60_000) + utc_offset as Ms).rem_euclid(24 * 60);
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// The next whole minute after epoch ms `t` (when [`clock_text`] changes).
+pub fn next_minute(t: Ms) -> Ms {
+    (t.div_euclid(60_000) + 1) * 60_000
+}
+
 /// `12:40`, `0:05`, `1:02:03` (clock) or `45s`, `3m 12s`, `1h 5m`, `2d 3h` (short).
+///
+/// ```
+/// use shrimp_core::time::{format_seconds, TimeFormat};
+/// assert_eq!(format_seconds(5, TimeFormat::Clock), "0:05");
+/// assert_eq!(format_seconds(192, TimeFormat::Short), "3m 12s");
+/// ```
 pub fn format_seconds(seconds: i64, format: TimeFormat) -> String {
     let s = seconds.max(0);
     match format {
@@ -242,6 +266,20 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clock_text_is_local_hours_and_minutes() {
+        // 2026-12-09 06:05:30 UTC.
+        let t = 1_796_796_330_000;
+        assert_eq!(clock_text(t, 0), "06:05");
+        assert_eq!(clock_text(t, 60), "07:05");
+        assert_eq!(clock_text(t, -300), "01:05");
+        assert_eq!(clock_text(t, 330), "11:35");
+        assert_eq!(clock_text(t, -420), "23:05", "the day before");
+        assert_eq!(clock_text(t, 840), "20:05");
+        assert_eq!(next_minute(t), 1_796_796_360_000);
+        assert_eq!(next_minute(1_796_796_360_000), 1_796_796_420_000);
+    }
+
     use super::*;
 
     const T0: Ms = 1_796_407_200_000; // 2026-12-04T18:00:00Z

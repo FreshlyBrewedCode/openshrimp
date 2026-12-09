@@ -23,10 +23,10 @@ clip 0,0 480x480 r92
   unclip
   clip 0,412 480x68 r0/0/92/92
     fill 0,412 480x68 r0/0/92/92 #FF6A3D
-    glyph kindAgent 60,412 44x44 #000000/#FF6A3D
-    glyph badgeQuestion 85,429 30x30 #FF6A3D/#000000/#FF6A3D
-    text 122,415 lh38 w71 30@600 #000000 "docs"
-    text 216+4/16,418 lh32 w203+12/16 30@700 #000000 "Review 12 ch…"
+    glyph kindAgent 60,421 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,438 30x30 #FF6A3D/#000000/#FF6A3D
+    text 122,424 lh38 w71 30@600 #000000 "docs"
+    text 216+4/16,427 lh32 w203+12/16 30@700 #000000 "Review 12 ch…"
   unclip
 unclip
 == scene 2 at 7000 ms

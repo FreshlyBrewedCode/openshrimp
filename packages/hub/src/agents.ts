@@ -1,6 +1,14 @@
-import { HEADLINE_MAX, SCHEMA_VERSION, STATE_WORDS, type WidgetSpec } from "@openshrimp/schema";
+import {
+  HEADLINE_MAX,
+  SCHEMA_VERSION,
+  STATE_WORDS,
+  validateWidget,
+  type WidgetSpec,
+} from "@openshrimp/schema";
+import { ANSWERED_MS } from "@openshrimp/os";
 import { z } from "zod";
 import type { Actor, Clock, Hub, Log, Result } from "./hub.ts";
+import { TooLargeError, type DocStore } from "./store.ts";
 
 /**
  * Agent status for harness integrations (the Claude Code plugin's hooks, others later). A hook
@@ -26,7 +34,9 @@ import type { Actor, Clock, Hub, Log, Result } from "./hub.ts";
  * A done or failed agent leaves by itself {@link DONE_AFTER_MS} after it finished (configurable,
  * 0 keeps it), unless the user is looking at it full screen then: it leaves when they move on. A
  * done agent that left (or that the user dismissed) does not come back for another "done"; it
- * does when it works or needs the user again.
+ * does when it works or needs the user again. An answered ask settles a second after the answer
+ * (`agentWidget`, #94) and is treated like a finished agent from then on: it leaves by itself and
+ * stays away for the same ask again.
  *
  * A session that dies without saying goodbye (a killed terminal, a crash: no SessionEnd) would
  * stay on the screen for ever, so an agent the hub has not heard from for {@link AGENT_TTL_MS}
@@ -35,6 +45,16 @@ import type { Actor, Clock, Hub, Log, Result } from "./hub.ts";
  * Agent widgets are owned by `agents` (see `Owner` in hub.ts), whichever token reported them:
  * the agents API changes only its own widgets, and an assistant (compose grant) may dismiss them.
  * The headline and the question are the user's words: they are shown, never logged.
+ *
+ * With a data dir the agents survive a hub restart (#84): each one is a document
+ * `agents/agent-<id>.json` (what the hub knows, when it last heard from it, when a finished one
+ * leaves), written when it changes. At start the hub puts them back as they were, with their
+ * `since`, their ask and its answer, and applies the same rules as if it had never stopped: an
+ * agent silent for {@link AGENT_TTL_MS} (counted from its last report, the downtime included) is
+ * dropped, a finished one whose time is up has left, the others keep their remaining time. They
+ * come back in their stack places (`Known.place`), an answered ask without its buttons, and a
+ * finished one's news with its age. One bad document is set aside or skipped, never stops the
+ * hub (`load`); the API checks a report before anything is written (#85's review).
  */
 
 /** The owner of every agent widget. */
@@ -45,6 +65,8 @@ const AS_AGENTS: Actor = { owner: AGENTS_OWNER, compose: false };
 export const AGENT_TTL_MS = 6 * 60 * 60 * 1000;
 /** A done or failed agent leaves this long after it finished (the notice has gone quiet by then). */
 export const DONE_AFTER_MS = 10 * 60 * 1000;
+/** A report that changes nothing else rewrites the agent's document at most this often. */
+const HEARD_SAVE_MS = 60 * 1000;
 /** While the user looks at a finished agent full screen, check this often whether they moved on. */
 const LOOKING_POLL_MS = 1000;
 
@@ -57,7 +79,18 @@ export const AgentId = z
   .string()
   .regex(/^[A-Za-z0-9._-]{1,57}$/, "an agent id is 1 to 57 letters, digits, dots, dashes or _");
 
-const Text = (max: number) => z.string().trim().max(max);
+/**
+ * Control characters become spaces and lone surrogates U+FFFD: the device draws neither, and so
+ * every UTF-16 unit costs at most 3 bytes in a document (the 8 KiB cap holds for any report).
+ */
+// oxlint-disable-next-line no-control-regex -- matching them is the point
+const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").toWellFormed();
+const Text = (max: number) => z.string().overwrite(clean).trim().max(max);
+
+/** Bounds of any time the hub keeps (ms): the latest a Date can show. */
+const MAX_MS = 8.64e15;
+/** A start time or a document's time may be this far ahead of the hub's clock (clock skew). */
+const FUTURE_SLACK_MS = 24 * 60 * 60 * 1000;
 
 export const AgentReport = z
   .object({
@@ -74,7 +107,10 @@ export const AgentReport = z
     question: Text(400).optional(),
     /** Needs you with a question: two answers make it an ask (buttons on the device). */
     choices: z.tuple([Text(60).min(1), Text(60).min(1)]).optional(),
-    /** When the current state began (ISO 8601 or epoch ms). Default: when the hub saw it change. */
+    /**
+     * When the current state began (ISO 8601 or epoch ms, from 1970 to a day after the hub's
+     * clock: checked in `report`). Default: when the hub saw it change.
+     */
     startedAt: z
       .union([z.iso.datetime({ offset: true }), z.number().int().nonnegative()])
       .optional(),
@@ -147,15 +183,41 @@ export interface AgentView {
   choices?: [string, string];
   /** The start of the elapsed time (ms). */
   since: number;
+  /** The ask's answer, once given on a device. */
+  answer?: { label: string };
 }
 
-/** The agent widget. */
+/** An ask the user answered: it is settled (calm, dismissible) until the agent reports again. */
+export const isAnswered = (a: AgentView): boolean =>
+  a.state === "needs-you" && !!a.question && !!a.choices && !!a.answer;
+
+/** Finished, or an answered ask: it leaves by itself and stays away once it left. */
+const settled = (a: AgentView) => finished(a.state) || isAnswered(a);
+
+/**
+ * The agent widget. An answered ask is settled at once (#94): a notice with the check, shown
+ * quiet (calm, never news; `Agents` shows it with `quiet`), the chosen option as its headline
+ * and the question as its detail, no buttons; so it reads "done: Push" at a glance, a long left
+ * marks it seen like any finished agent, and it looks the same on every device and after a
+ * restart. The device's own "got it" look shows for the second before (`ANSWERED_MS`).
+ */
 export function agentWidget(a: AgentView): WidgetSpec {
   const ask = a.state === "needs-you" && a.question;
-  let headline = cutWords((ask ? a.question : a.headline) || "", HEADLINE_MAX);
+  const answered = isAnswered(a) ? a.answer!.label : undefined;
+  const chosen = answered ? cutWords(answered, HEADLINE_MAX) : "";
+  let headline =
+    answered && chosen && !isStateWord(chosen)
+      ? chosen
+      : cutWords((ask ? a.question : a.headline) || "", HEADLINE_MAX);
   if (!headline || isStateWord(headline)) headline = FALLBACK_HEADLINE[a.state];
-  const choices = ask && a.choices ? a.choices : undefined;
-  const detail = a.detail ? cut(a.detail, DETAIL_MAX) : undefined;
+  const choices = ask && a.choices && !answered ? a.choices : undefined;
+  // Answered: the question under the choice (unless the choice stands in for it).
+  const question = answered && headline === chosen ? a.question : undefined;
+  const detail = question
+    ? cutWords(question, DETAIL_MAX)
+    : !answered && a.detail
+      ? cut(a.detail, DETAIL_MAX)
+      : undefined;
   return {
     schemaVersion: SCHEMA_VERSION,
     root: "widget",
@@ -163,10 +225,10 @@ export function agentWidget(a: AgentView): WidgetSpec {
       widget: {
         type: "Widget",
         props: {
-          status: STATUS[a.state],
+          status: answered ? "notice" : STATUS[a.state],
           kind: "agent",
           ...(a.state === "failed" ? { surface: "black", mark: "cross" } : {}),
-          ...(a.state === "done" ? { mark: "check" } : {}),
+          ...(a.state === "done" || answered ? { mark: "check" } : {}),
           since: { $elapsed: iso(a.since) },
         },
         children: [
@@ -199,37 +261,135 @@ export function agentWidget(a: AgentView): WidgetSpec {
 interface Known extends AgentView {
   /** It left the screen while finished (by itself or dismissed): another "done" keeps it away. */
   left: boolean;
-  /** The ask's answer, once the user gave it on a device. */
+  /** The ask's answer, once the user gave it on a device. The first answer stays. */
   answer?: { value: string; label: string; choice: 0 | 1 };
+  /**
+   * Its place in the stack: a counter taken each time its widget is added to the screen (first
+   * shown, or shown again after it left), so a restart puts the widgets back in the same order.
+   */
+  place: number;
+  /** Its widget is off the screen (left, or dismissed) until a report shows it again. */
+  hidden: boolean;
+  /** When the hub last heard from it (ms): the silence timer counts from here. */
+  heard: number;
+  /** A finished agent leaves at this time (ms); unset while none is due. */
+  leaveAt?: number;
 }
+
+const Ms = z.number().int().nonnegative().max(MAX_MS);
+const Str = z.string().max(400);
+/**
+ * An agent's document in the data dir. Version 1; `place` came with #85's review (a document
+ * without one is put back by `heard`, before the others).
+ */
+const Stored = z.object({
+  v: z.literal(1),
+  state: z.enum(AGENT_STATES),
+  project: z.string().min(1).max(200),
+  headline: Str.optional(),
+  detail: Str.optional(),
+  question: Str.optional(),
+  choices: z.tuple([z.string().max(60), z.string().max(60)]).optional(),
+  since: Ms,
+  left: z.boolean(),
+  answer: z
+    .object({ value: z.string(), label: z.string(), choice: z.union([z.literal(0), z.literal(1)]) })
+    .optional(),
+  hidden: z.boolean(),
+  heard: Ms,
+  leaveAt: Ms.optional(),
+  place: z.number().int().nonnegative().optional(),
+});
+
+const docName = (id: string) => `agent-${id}`;
+
+/** The agent's widget, or why the screen can't show it. */
+function showable(a: AgentView): WidgetSpec | string {
+  try {
+    const spec = agentWidget(a);
+    const valid = validateWidget(spec);
+    if (valid.ok) return spec;
+    const issue = valid.issues.find((i) => i.severity === "error");
+    return `not a widget the screen can show: ${issue?.message ?? "invalid"}`;
+  } catch (e) {
+    return `not a widget the screen can show: ${(e as Error).message}`;
+  }
+}
+
+/** The document of an agent, its keys always in this order (so equal agents give equal text). */
+function docOf(a: Known): z.input<typeof Stored> {
+  return {
+    v: 1,
+    state: a.state,
+    project: a.project,
+    ...(a.headline !== undefined ? { headline: a.headline } : {}),
+    ...(a.detail !== undefined ? { detail: a.detail } : {}),
+    ...(a.question !== undefined ? { question: a.question } : {}),
+    ...(a.choices !== undefined ? { choices: a.choices } : {}),
+    since: a.since,
+    left: a.left,
+    ...(a.answer !== undefined ? { answer: a.answer } : {}),
+    hidden: a.hidden,
+    heard: a.heard,
+    ...(a.leaveAt !== undefined ? { leaveAt: a.leaveAt } : {}),
+    place: a.place,
+  };
+}
+
+/** A document's text without `heard`: what decides whether it must be written again. */
+const bodyOf = (a: Known) => JSON.stringify({ ...docOf(a), heard: 0 });
 
 /** Agent reports → widgets in the hub. */
 export class Agents {
   private readonly known = new Map<string, Known>();
   private readonly expiry = new Map<string, () => void>();
   private readonly leaving = new Map<string, () => void>();
+  /** An ask just answered: its settled widget comes after the device's "got it". */
+  private readonly answering = new Map<string, () => void>();
   private readonly warnedOld = new Set<string>();
   private readonly doneAfterMs: number;
   private readonly log: Log;
+  private readonly store: DocStore | undefined;
+  /** Per agent what its document holds (without `heard`) and the `heard` written with it. */
+  private readonly saved = new Map<string, { body: string; heard: number }>();
+  /** The next stack place (see `Known.place`). */
+  private nextPlace = 0;
   private readonly off: () => void;
+  private closed = false;
 
   constructor(
     private readonly hub: Hub,
     private readonly clock: Clock,
-    opts: { doneAfterMs?: number; log?: Log } = {},
+    opts: { doneAfterMs?: number; log?: Log; store?: DocStore } = {},
   ) {
     this.doneAfterMs = opts.doneAfterMs ?? DONE_AFTER_MS;
     this.log = opts.log ?? (() => {});
+    this.store = opts.store;
     this.off = hub.onWidgetEvent((e) => {
       if (e.owner !== AGENTS_OWNER || !e.id.startsWith("agent-")) return;
-      const a = this.known.get(e.id.slice("agent-".length));
+      const id = e.id.slice("agent-".length);
+      const a = this.known.get(id);
       if (!a) return;
-      if (e.kind === "gone" && finished(a.state)) a.left = true;
+      if (e.kind === "gone") {
+        a.hidden = true;
+        if (settled(a)) a.left = true;
+      }
       if (e.kind === "choose" && a.choices) {
+        // The first answer counts: a poller that read it must never see another one.
+        if (a.answer) {
+          this.log(`agents: ${id} was answered already; a second answer is ignored`);
+          return;
+        }
         const choice = e.value === "1" ? 1 : 0;
         a.answer = { value: a.choices[choice], label: e.label, choice };
+        // Its leave time starts with the answer and is saved with it: a restart inside the
+        // got-it second still brings it back with a time to leave.
+        this.leaveLater(id);
+        this.settleLater(id);
       }
+      this.save(id);
     });
+    this.restore();
   }
 
   static widgetId(id: string): string {
@@ -245,6 +405,15 @@ export class Agents {
       return { ok: false, error: `${i.path.join(".") || "body"}: ${i.message}` };
     }
     const r = parsed.data;
+    const now = this.clock.now();
+    const startedAt =
+      r.startedAt === undefined
+        ? undefined
+        : typeof r.startedAt === "number"
+          ? r.startedAt
+          : Date.parse(r.startedAt);
+    if (startedAt !== undefined && !(startedAt >= 0 && startedAt <= now + FUTURE_SLACK_MS))
+      return { ok: false, error: "startedAt: from 1970 to a day from now" };
     const widget = Agents.widgetId(id);
     const old = r.project === undefined;
     if (old && !this.warnedOld.has(id)) {
@@ -267,32 +436,54 @@ export class Agents {
       detail: old ? undefined : keep("detail"),
       question: r.state === "needs-you" ? keep("question") : undefined,
       choices: r.state === "needs-you" ? keep("choices") : undefined,
-      since:
-        r.startedAt !== undefined
-          ? typeof r.startedAt === "number"
-            ? r.startedAt
-            : Date.parse(r.startedAt)
-          : prev && sameState
-            ? prev.since
-            : this.clock.now(),
-      left: sameState ? (prev?.left ?? false) : false,
+      since: startedAt ?? (prev && sameState ? prev.since : now),
+      left: false,
+      hidden: false,
+      heard: now,
+      leaveAt: sameState ? prev?.leaveAt : undefined,
+      place: this.hub.has(widget) && prev ? prev.place : this.nextPlace,
     };
-    if (prev?.answer && sameState && prev.question === next.question) next.answer = prev.answer;
+    // The same ask repeated keeps its answer: any report while the answered ask is on the screen,
+    // and one that does not carry the choices again after it left. A report that carries them
+    // after it left (timed out or dismissed) asks again: a new ask, shown, waiting for an answer.
+    const askedAgain = !!prev?.left && r.choices !== undefined;
+    if (prev?.answer && sameState && prev.question === next.question && !askedAgain)
+      next.answer = prev.answer;
+    // It stays away after it left while it says the same: finished, or the same answered ask.
+    if (prev && sameState && (finished(next.state) || next.answer)) next.left = prev.left;
+    // Check the widget before keeping anything: a report the screen can't show is refused, never
+    // written to the data dir.
+    const spec = showable(next);
+    if (typeof spec === "string") return { ok: false, error: spec };
+    if (next.place === this.nextPlace) this.nextPlace++;
     this.known.set(id, next);
     this.expireLater(id);
 
     // A finished agent that left stays away for another "done" (Claude Code's idle notification
     // after a Stop, a repeated hook).
-    if (next.left && !this.hub.has(widget)) return { ok: true, widget };
-    if (finished(next.state)) {
+    if (next.left && !this.hub.has(widget)) {
+      next.hidden = true;
+      this.save(id);
+      return { ok: true, widget };
+    }
+    if (settled(next)) {
       if (!sameState || !this.leaving.has(id)) this.leaveLater(id);
     } else this.stayOn(id);
+    // The same answered ask inside the got-it second: the beat runs to its end, the settled
+    // look comes with it (`settleLater`), not with this report.
+    const inBeat = this.answering.has(id) && isAnswered(next);
+    if (!inBeat) this.cancelSettle(id);
+    this.save(id);
+    if (inBeat) return { ok: true, widget };
 
-    const spec = agentWidget(next);
     const current = this.hub.get(widget);
     if (current && JSON.stringify(current.spec) === JSON.stringify(spec))
       return { ok: true, widget };
-    const shown = this.hub.show(spec, { id: widget, owner: AGENTS_OWNER });
+    const shown = this.hub.show(spec, {
+      id: widget,
+      owner: AGENTS_OWNER,
+      ...(isAnswered(next) ? { quiet: true } : {}),
+    });
     return shown.ok ? { ok: true, widget } : shown;
   }
 
@@ -313,34 +504,80 @@ export class Agents {
 
   remove(id: string): boolean {
     this.known.delete(id);
+    this.forget(id);
     this.warnedOld.delete(id);
     this.expiry.get(id)?.();
     this.expiry.delete(id);
     this.stayOn(id);
+    this.cancelSettle(id);
     return this.hub.dismiss(Agents.widgetId(id), AS_AGENTS).ok;
   }
 
   /** Stop the timers (the hub is closing). */
   close() {
+    this.closed = true;
     this.off();
-    for (const cancel of [...this.expiry.values(), ...this.leaving.values()]) cancel();
+    for (const cancel of [
+      ...this.expiry.values(),
+      ...this.leaving.values(),
+      ...this.answering.values(),
+    ])
+      cancel();
     this.expiry.clear();
     this.leaving.clear();
+    this.answering.clear();
   }
 
-  /** (Re)start the silence timer of an agent. */
-  private expireLater(id: string) {
-    this.expiry.get(id)?.();
-    this.expiry.set(
+  /**
+   * An ask was just answered on a device: after the device's "got it" (`ANSWERED_MS`) its
+   * widget settles (`agentWidget`: calm, the choice with the check, dismissible), without
+   * waiting for the agent's next report, and it leaves by itself like a finished agent.
+   */
+  private settleLater(id: string) {
+    this.cancelSettle(id);
+    this.answering.set(
       id,
-      this.clock.later(AGENT_TTL_MS, () => this.remove(id)),
+      this.clock.later(ANSWERED_MS, () => {
+        this.answering.delete(id);
+        const a = this.known.get(id);
+        const widget = Agents.widgetId(id);
+        if (!a || !isAnswered(a) || !this.hub.has(widget)) return;
+        const shown = this.hub.show(agentWidget(a), {
+          id: widget,
+          owner: AGENTS_OWNER,
+          quiet: true,
+        });
+        if (!shown.ok) this.log(`agents: ${id} not settled: ${shown.error}`);
+        if (!this.leaving.has(id)) this.leaveLater(id);
+        this.save(id);
+      }),
     );
   }
 
-  /** A finished agent leaves after a while; 0 keeps it. */
-  private leaveLater(id: string) {
+  private cancelSettle(id: string) {
+    this.answering.get(id)?.();
+    this.answering.delete(id);
+  }
+
+  /** (Re)start the silence timer of an agent: {@link AGENT_TTL_MS} after it was last heard. */
+  private expireLater(id: string) {
+    this.expiry.get(id)?.();
+    const heard = this.known.get(id)?.heard ?? this.clock.now();
+    this.expiry.set(
+      id,
+      this.clock.later(Math.max(0, heard + AGENT_TTL_MS - this.clock.now()), () => this.remove(id)),
+    );
+  }
+
+  /**
+   * A finished agent leaves after a while; 0 keeps it. `at` (restoring) keeps the time already
+   * set; otherwise it is {@link DONE_AFTER_MS} from now.
+   */
+  private leaveLater(id: string, at?: number) {
     this.stayOn(id);
-    if (this.doneAfterMs <= 0) return;
+    const a = this.known.get(id);
+    if (this.doneAfterMs <= 0 || !a) return;
+    a.leaveAt = at ?? this.clock.now() + this.doneAfterMs;
     const go = () => {
       const widget = Agents.widgetId(id);
       if (this.hub.fullScreen() === widget) {
@@ -350,14 +587,157 @@ export class Agents {
       }
       this.leaving.delete(id);
       const a = this.known.get(id);
-      if (a) a.left = true;
+      if (a) {
+        a.left = true;
+        a.leaveAt = undefined;
+      }
       this.hub.dismiss(widget, AS_AGENTS);
+      this.save(id);
     };
-    this.leaving.set(id, this.clock.later(this.doneAfterMs, go));
+    this.leaving.set(id, this.clock.later(Math.max(0, a.leaveAt - this.clock.now()), go));
   }
 
   private stayOn(id: string) {
     this.leaving.get(id)?.();
     this.leaving.delete(id);
+    const a = this.known.get(id);
+    if (a) a.leaveAt = undefined;
+  }
+
+  /**
+   * Write an agent's document when it changed. A report that only says "still here" moves
+   * `heard`, which is written at most every {@link HEARD_SAVE_MS} (the silence timer is hours).
+   * A failed write is logged and the hub carries on: the agent lives in memory as before. Its old
+   * document is removed then (when it can be), so a restart forgets the agent rather than bring
+   * back an older state of it. (Over the cap cannot happen for a report the API took: texts are
+   * capped and cleaned, see `clean`; it is handled the same way all the same.)
+   */
+  private save(id: string) {
+    const a = this.known.get(id);
+    if (!this.store || this.closed || !a) return;
+    const body = bodyOf(a);
+    const last = this.saved.get(id);
+    if (last && last.body === body && a.heard - last.heard < HEARD_SAVE_MS) return;
+    try {
+      this.store.set(docName(id), docOf(a));
+      this.saved.set(id, { body, heard: a.heard });
+    } catch (e) {
+      const why = e instanceof TooLargeError ? "too large" : (e as Error).message;
+      this.log(`agents: ${id} not saved (${why}); its old document is removed`);
+      this.forget(id);
+    }
+  }
+
+  private forget(id: string) {
+    this.saved.delete(id);
+    if (!this.store || this.closed) return;
+    try {
+      this.store.delete(docName(id));
+    } catch (e) {
+      this.log(`agents: ${id} not removed from the data dir: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * Read one saved agent: the agent, or why it can't come back. A document that is readable but
+   * wrong (not the schema, dated in the future, a widget the screen can't show) is set aside as
+   * `<name>.json.corrupt-<time>`; one that can't be read at all (permissions, an I/O error) is
+   * left where it is for a human, and logged. Never throws: one bad document must not stop the
+   * hub.
+   */
+  private load(name: string, now: number): Known | null {
+    const id = name.slice("agent-".length);
+    const aside = (why: string) => {
+      try {
+        this.store!.setAside(name, why);
+      } catch (e) {
+        this.log(`agents: ${name} ${why}, and not set aside: ${(e as Error).message}`);
+      }
+      return null;
+    };
+    let doc: unknown;
+    try {
+      doc = this.store!.get(name);
+    } catch (e) {
+      this.log(`agents: ${name} not read (${(e as Error).message}); left as it is, skipped`);
+      return null;
+    }
+    if (doc === undefined) return null;
+    const parsed = Stored.safeParse(doc);
+    if (!AgentId.safeParse(id).success || !parsed.success)
+      return aside("is not an agent the hub saved");
+    const { v: _, place, ...rest } = parsed.data;
+    const a: Known = { ...rest, place: place ?? -1 };
+    if (a.since > now + FUTURE_SLACK_MS || a.heard > now + FUTURE_SLACK_MS)
+      return aside("is dated in the future");
+    if (typeof showable(a) === "string") return aside("is not a widget the screen can show");
+    return a;
+  }
+
+  /**
+   * Put the saved agents back (at start), in their stack places (`Known.place`), so the screen
+   * shows them in the order it did. The rules run as if the hub had never stopped: silent too
+   * long → dropped; finished and its time is up → left; otherwise its widget is shown again and
+   * its timers run on. A finished agent's news keeps its age (its quiet time is not restarted).
+   * A document is written again only when restoring changed it.
+   */
+  private restore() {
+    if (!this.store) return;
+    const now = this.clock.now();
+    const loaded: [string, Known][] = [];
+    let names: string[] = [];
+    try {
+      names = this.store.names();
+    } catch (e) {
+      this.log(`agents: the saved agents were not read: ${(e as Error).message}`);
+    }
+    for (const name of names) {
+      if (!name.startsWith("agent-")) continue;
+      const a = this.load(name, now);
+      if (a) loaded.push([name.slice("agent-".length), a]);
+    }
+    loaded.sort((x, y) => x[1].place - y[1].place || x[1].heard - y[1].heard);
+    let back = 0;
+    let dropped = 0;
+    for (const [id, a] of loaded) {
+      if (now - a.heard >= AGENT_TTL_MS) {
+        dropped++;
+        this.forget(id);
+        continue;
+      }
+      // Documents from before places were saved go first, in the order they were heard.
+      if (a.place < 0) a.place = this.nextPlace;
+      this.nextPlace = Math.max(this.nextPlace, a.place) + 1;
+      const body = bodyOf(a);
+      this.known.set(id, a);
+      this.saved.set(id, { body, heard: a.heard });
+      this.expireLater(id);
+      // An answered ask saved without a leave time (answered under an older hub) gets one now.
+      if (isAnswered(a) && !a.left && a.leaveAt === undefined) this.leaveLater(id);
+      else if (settled(a) && !a.left && a.leaveAt !== undefined) {
+        if (a.leaveAt <= now) {
+          a.left = true;
+          a.hidden = true;
+          a.leaveAt = undefined;
+        } else this.leaveLater(id, Math.min(a.leaveAt, now + Math.max(this.doneAfterMs, 0)));
+      }
+      if (!a.hidden) {
+        const shown = this.hub.show(agentWidget(a), {
+          id: Agents.widgetId(id),
+          owner: AGENTS_OWNER,
+          since: Math.min(a.since, now),
+          ...(isAnswered(a) ? { quiet: true } : {}),
+        });
+        if (!shown.ok) {
+          this.log(`agents: ${id} not shown again: ${shown.error}`);
+          a.hidden = true;
+        } else back++;
+      }
+      if (bodyOf(a) !== body) this.save(id);
+    }
+    if (loaded.length)
+      this.log(
+        `agents: ${back} back on the screen, ${loaded.length - back - dropped} kept off it, ${dropped} silent for too long and dropped`,
+      );
   }
 }

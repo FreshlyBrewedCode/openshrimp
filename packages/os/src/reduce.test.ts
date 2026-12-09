@@ -5,6 +5,8 @@ import {
   createState,
   nextDeadline,
   NOTICE_CALM_MS,
+  ORDER_CALM_MS,
+  orderHold,
   PEEK_MS,
   reduce,
   Scene,
@@ -371,6 +373,52 @@ describe("surfaces", () => {
     expect(o.panes).toEqual(["pasta:half:black", "api:half:white"]);
     expect(nextDeadline(o.state)).toBe(t + NOTICE_CALM_MS);
   });
+  test("a settled notice (`quiet`, an answered ask) is calm at once: no peek, folds back, still seen with a long top", () => {
+    // Three widgets: the ask opens; once answered it settles and its pane folds back.
+    const o = os().add("pasta").add("api", "working").at(1000).add("ask", "needs-you");
+    expect(o.panes).toEqual(["pasta:strip:black", "api:strip:grey", "ask:half:orange*"]);
+    o.at(5000).do({ type: "update", widget: "ask", status: "notice", news: true, quiet: true });
+    expect(o.panes).toEqual(["pasta:third:black", "api:third:grey", "ask:third:black"]);
+    expect(nextDeadline(o.state)).toBeNull();
+    // The same again changes nothing; news without `quiet` wakes it as any notice.
+    const before = o.state;
+    o.do({ type: "update", widget: "ask", status: "notice", quiet: true });
+    expect(o.state).toBe(before);
+    // Added settled over a focused widget: no peek.
+    const f = os()
+      .add("pasta")
+      .at(1000)
+      .do({ type: "add", widget: "q", status: "notice", quiet: true });
+    expect(f.state.peek).toBeNull();
+    expect(f.panes).toEqual(["pasta:half:black", "q:half:calm2"]);
+    // A long top on it (looked at full screen) marks it seen.
+    f.press("bottom").press("top", "long");
+    expect(f.state.widgets.map((w) => w.id)).toEqual(["pasta"]);
+  });
+
+  test("an add with an earlier `since` (put back after a restart) keeps the notice's age", () => {
+    const add = (widget: string, since: number) =>
+      ({ type: "add", widget, status: "notice", since }) as const;
+    const o = os()
+      .add("pasta")
+      .at(NOTICE_CALM_MS + 10_000);
+    // Six minutes old: quiet at once, no peek.
+    o.do(add("old", 0));
+    expect(o.state.peek).toBeNull();
+    expect(o.panes).toEqual(["pasta:half:black", "old:half:calm2"]);
+    // Two minutes old: news for its remaining three minutes.
+    const t = NOTICE_CALM_MS + 10_000;
+    o.do(add("new", t - 120_000));
+    const quiet = () => o.state.widgets.find((w) => w.id === "new")!.quiet;
+    expect(quiet()).toBe(false);
+    o.tick(t + NOTICE_CALM_MS - 120_000 - 1);
+    expect(quiet()).toBe(false);
+    o.tick(t + NOTICE_CALM_MS - 120_000);
+    expect(quiet()).toBe(true);
+    // A `since` ahead of now counts as now.
+    const p = os().at(1000).do(add("x", 50_000));
+    expect(p.state.widgets[0]!.since).toBe(1000);
+  });
 });
 
 describe("priority", () => {
@@ -460,6 +508,60 @@ describe("dismissing gives the screen back", () => {
     const more = many(2).press("middle").add("ask", "needs-you").dismiss("w1");
     expect(more.scene.peek).toBeUndefined();
     expect(more.panes).toEqual(["w2:half:black", "ask:half:orange"]);
+  });
+});
+
+describe("position dots (#81)", () => {
+  test("focus with two or more widgets carries them: the paging order by status, and which", () => {
+    const o = many(5)
+      .status("w1", "working")
+      .status("w2", "notice")
+      .status("w3", "needs-you")
+      .at(PEEK_MS + 1)
+      .tick(PEEK_MS + 1);
+    o.press("top"); // the ask is open: top moves to the pane above
+    o.press("middle");
+    expect(o.panes).toEqual(["w2:full:white"]);
+    expect(o.scene.dots).toEqual({
+      at: 1,
+      statuses: ["working", "notice", "needs-you", "calm", "calm"],
+    });
+    o.press("bottom");
+    expect(o.scene.dots?.at).toBe(2);
+    o.press("top").press("top").press("top");
+    expect(o.scene.dots?.at).toBe(4);
+  });
+
+  test("a quiet notice is calm", () => {
+    const o = many(2).status("w2", "notice").press("middle");
+    expect(o.scene.dots?.statuses).toEqual(["calm", "notice"]);
+    o.tick(NOTICE_CALM_MS + 1);
+    expect(o.scene.dots?.statuses).toEqual(["calm", "calm"]);
+  });
+
+  test("none with one widget, in a stack, in an accordion", () => {
+    expect(os().add("pasta").scene.dots).toBeUndefined();
+    expect(many(2).scene.dots).toBeUndefined();
+    expect(many(3).scene.dots).toBeUndefined();
+    expect(many(6).scene.dots).toBeUndefined();
+    expect(os({ focus: "pasta" }).add("pasta").add("web").scene.dots).toEqual({
+      at: 0,
+      statuses: ["calm", "calm"],
+    });
+  });
+
+  test("an ask elsewhere changes its dot, not the focus", () => {
+    const o = many(3).press("middle").press("bottom");
+    o.status("w3", "needs-you");
+    // The ask rises as a peek over the focused pane; the dots say where it sits.
+    expect(o.scene.peek?.widget).toBe("w3");
+    expect(o.scene.dots).toEqual({ at: 1, statuses: ["calm", "calm", "needs-you"] });
+  });
+
+  test("parked widgets are not paged through and get no dot", () => {
+    const o = many(7).press("middle");
+    expect(o.scene.overflow).toBe(1);
+    expect(o.scene.dots?.statuses).toHaveLength(6);
   });
 });
 
@@ -661,5 +763,122 @@ describe("purity", () => {
   test("adding a widget twice is an update", () => {
     const o = many(2).add("w1", "notice");
     expect(o.panes).toEqual(["w1:half:white", "w2:half:black"]);
+  });
+});
+
+describe("arrange (the hub's attention order, #86)", () => {
+  const order = (o: ReturnType<typeof os>) => o.state.widgets.map((w) => w.id);
+  const arrange = (o: ReturnType<typeof os>, ...widgets: string[]) =>
+    o.do({ type: "arrange", widgets });
+
+  test("the named widgets take that order in the places they hold; the others keep theirs", () => {
+    const o = many(4);
+    arrange(o, "w4", "w2");
+    expect(order(o)).toEqual(["w1", "w4", "w3", "w2"]);
+    // Unknown ids are ignored, the first mention wins.
+    arrange(o, "nope", "w2", "w4", "w2");
+    expect(order(o)).toEqual(["w1", "w2", "w3", "w4"]);
+  });
+
+  test("an order already in place returns the same state", () => {
+    const o = many(3);
+    const before = o.state;
+    arrange(o, "w1", "w3");
+    expect(o.state).toBe(before);
+  });
+
+  test("the open pane, the dots and left / right follow the widgets", () => {
+    const o = many(3).status("w3", "needs-you");
+    expect(o.state.open).toEqual({ widget: "w3", by: "attention" });
+    arrange(o, "w3", "w1", "w2");
+    expect(o.panes).toEqual(["w3:half:orange*", "w1:strip:black", "w2:strip:calm2"]);
+    o.press("middle");
+    expect(o.scene.dots).toEqual({
+      at: 0,
+      statuses: ["needs-you", "calm", "calm"],
+    });
+    o.press("bottom");
+    expect(o.scene.panes[0]!.widget).toBe("w1");
+  });
+
+  test("held while a widget is full screen among others, also under a rising peek", () => {
+    const o = many(2).press("middle");
+    expect(o.scene.layout).toBe("focus");
+    arrange(o, "w2", "w1");
+    expect(order(o)).toEqual(["w1", "w2"]);
+    o.press("middle");
+    expect(o.scene.layout).toBe("stack");
+    arrange(o, "w2", "w1");
+    expect(order(o)).toEqual(["w2", "w1"]);
+
+    const p = os().add("a", "working").press("middle").add("b", "needs-you");
+    expect(p.scene.peek?.widget).toBe("b");
+    arrange(p, "b", "a");
+    expect(order(p)).toEqual(["a", "b"]);
+    p.tick(PEEK_MS);
+    arrange(p, "b", "a");
+    expect(order(p)).toEqual(["b", "a"]);
+  });
+
+  test("held while the user moves through the stack (a pane they opened)", () => {
+    // Also back from full screen among three: the pane the user looked at stays open.
+    const o = many(3).press("top");
+    expect(o.state.open).toEqual({ widget: "w1", by: "user" });
+    arrange(o, "w3", "w1");
+    expect(order(o)).toEqual(["w1", "w2", "w3"]);
+    // Up past the first pane closes it again: the order lands.
+    o.press("top");
+    expect(o.state.open).toBeNull();
+    arrange(o, "w3", "w1");
+    expect(order(o)).toEqual(["w3", "w2", "w1"]);
+  });
+
+  test("held for the got-it beat after a choice; the hold says until when", () => {
+    const o = many(3).status("w3", "needs-you").at(100).do({
+      type: "input",
+      widget: "w3",
+      element: "c",
+      event: "choose",
+      value: "0",
+    });
+    expect(orderHold(o.state, 100)).toEqual({ until: 100 + ANSWERED_MS });
+    // Not a deadline of the OS: scenarios play as before.
+    expect(nextDeadline(o.state)).toBeNull();
+    arrange(o, "w3", "w1", "w2");
+    expect(order(o)).toEqual(["w1", "w2", "w3"]);
+    o.at(100 + ANSWERED_MS);
+    expect(orderHold(o.state, 100 + ANSWERED_MS)).toBeNull();
+    arrange(o, "w3", "w1", "w2");
+    expect(order(o)).toEqual(["w3", "w1", "w2"]);
+  });
+
+  test("the calm period: a user hold ends ORDER_CALM_MS after the last press that changed something", () => {
+    const o = many(3).press("middle");
+    expect(o.scene.layout).toBe("focus");
+    expect(orderHold(o.state, 0)).toEqual({ until: ORDER_CALM_MS });
+    // A press that changes nothing (long middle) does not extend it; one that pages does.
+    o.at(10_000).press("middle", "long");
+    expect(orderHold(o.state, 10_000)).toEqual({ until: ORDER_CALM_MS });
+    o.at(20_000).press("bottom");
+    expect(orderHold(o.state, 20_000)).toEqual({ until: 20_000 + ORDER_CALM_MS });
+    arrange(o, "w3", "w2", "w1");
+    expect(order(o)).toEqual(["w1", "w2", "w3"]);
+    // Nobody presses: the hold is over, and the order lands with the next input (the hub ticks).
+    expect(orderHold(o.state, 20_000 + ORDER_CALM_MS)).toBeNull();
+    o.at(20_000 + ORDER_CALM_MS);
+    arrange(o, "w3", "w2", "w1");
+    expect(order(o)).toEqual(["w3", "w2", "w1"]);
+    expect(o.scene.panes[0]!.widget).toBe("w2"); // the full screen one stays
+    // Not a deadline of the OS: scenarios play as before.
+    expect(nextDeadline(o.state)).toBeNull();
+  });
+
+  test("a focus nobody pressed for (the hint) holds nothing; a pane the user opened does, for the calm", () => {
+    const hinted = os({ focus: "w1" }).add("w1").add("w2");
+    expect(hinted.scene.layout).toBe("focus");
+    expect(orderHold(hinted.state, 0)).toBeNull();
+    const opened = many(3).at(500).press("top");
+    expect(opened.state.open).toEqual({ widget: "w1", by: "user" });
+    expect(orderHold(opened.state, 500)).toEqual({ until: 500 + ORDER_CALM_MS });
   });
 });

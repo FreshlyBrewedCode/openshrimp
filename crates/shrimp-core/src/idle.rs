@@ -8,8 +8,11 @@
 //! **Activity** (restarts the count while active):
 //! - a button press. While dimmed or off the first press only wakes: it is not sent to the
 //!   hub and answers nothing ([`Idle::press`] says so);
-//! - a widget that newly wants attention ([`News::Attention`]: its status becomes notice or
-//!   needs-you, or a peek appears): it also wakes a dimmed or dark screen;
+//! - a widget that wants attention more than before ([`News::Attention`], [`rising`]): it
+//!   becomes a notice (done, failed) or starts asking, whatever it was before (done → asking
+//!   too), it asks something new (another question or options, a second ask), or a peek
+//!   appears. It also wakes a dimmed or dark screen. The same state again is not news;
+//!   an ask being answered (its options gone) is not either;
 //! - a widget newly on screen ([`News::New`]), while active only;
 //! - a countdown on screen with under a minute left keeps an active screen awake
 //!   ([`countdown_soon`]); it does not wake a dimmed one.
@@ -73,37 +76,151 @@ pub enum News {
     None,
     /// A widget newly on screen.
     New,
-    /// A widget newly wants attention (notice, needs-you, or a peek).
+    /// A widget wants attention more than before: it starts asking, rises in urgency, asks
+    /// something new, or peeks.
     Attention,
+}
+
+/// How much a widget on screen wants attention: 0 none (calm, working), 1 a notice (done,
+/// failed, a peek), 2 it needs you.
+pub fn urgency(status: Status) -> u8 {
+    match status {
+        Status::Calm | Status::Working => 0,
+        Status::Notice => 1,
+        Status::NeedsYou => 2,
+    }
+}
+
+/// An open ask: the question (the Headline, else the Value) and the Choice's option labels.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ask {
+    pub question: String,
+    pub options: Vec<String>,
+}
+
+impl Ask {
+    /// The ask of a widget that needs you (answered or not); `None` for any other.
+    pub fn of(w: &Widget) -> Option<Ask> {
+        if w.status != Status::NeedsYou {
+            return None;
+        }
+        let text = |f: fn(&Kind) -> Option<&Text>| w.elements.iter().find_map(|e| f(&e.kind));
+        let question = text(|k| match k {
+            Kind::Headline { text } => Some(text),
+            _ => None,
+        })
+        .or_else(|| {
+            text(|k| match k {
+                Kind::Value { text } => Some(text),
+                _ => None,
+            })
+        })
+        .map_or(String::new(), |t| t.at(0));
+        let options = w
+            .elements
+            .iter()
+            .find_map(|e| match &e.kind {
+                Kind::Choice { options, .. } => {
+                    Some(options.iter().map(|o| o.label.clone()).collect())
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        Some(Ask { question, options })
+    }
+
+    /// Whether `self` is a new ask after `before`: another question, or other options to answer
+    /// (the options going away is the ask being answered, no news).
+    fn new_after(&self, before: Option<&Ask>) -> bool {
+        match before {
+            None => true,
+            Some(b) => {
+                self.question != b.question
+                    || (!self.options.is_empty() && self.options != b.options)
+            }
+        }
+    }
+}
+
+/// A widget on screen that wants attention, and how much.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wanting {
+    pub widget: String,
+    /// [`urgency`], at least 1.
+    pub urgency: u8,
+    pub ask: Option<Ask>,
 }
 
 /// Which widgets a scene shows, and which of them want attention.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seen {
     pub shown: Vec<String>,
-    pub wanting: Vec<String>,
+    pub wanting: Vec<Wanting>,
+}
+
+impl Seen {
+    fn want(&self, id: &str) -> Option<&Wanting> {
+        self.wanting.iter().find(|w| w.widget == id)
+    }
+
+    fn add(&mut self, id: &str, urgency: u8, ask: Option<Ask>) {
+        if !self.shown.iter().any(|s| s == id) {
+            self.shown.push(id.into());
+        }
+        if urgency == 0 {
+            return;
+        }
+        match self.wanting.iter_mut().find(|w| w.widget == id) {
+            Some(w) => w.urgency = w.urgency.max(urgency),
+            None => self.wanting.push(Wanting {
+                widget: id.into(),
+                urgency,
+                ask,
+            }),
+        }
+    }
 }
 
 /// What `scene` shows: its panes and its peek; wanting attention are the panes whose widget is
-/// a notice or needs you, and the peek (a peek always rises for attention).
-pub fn seen(scene: &Scene, status: &dyn Fn(&str) -> Option<Status>) -> Seen {
+/// a notice or needs you, and the peek (a peek always rises for attention, at least as a
+/// notice).
+pub fn seen<'w>(scene: &Scene, widget: impl Fn(&str) -> Option<&'w Widget>) -> Seen {
     let mut s = Seen::default();
+    let of = |id: &str| {
+        let w = widget(id);
+        (w.map_or(0, |w| urgency(w.status)), w.and_then(Ask::of))
+    };
     for p in &scene.panes {
-        s.shown.push(p.widget.clone());
-        if matches!(status(&p.widget), Some(Status::Notice | Status::NeedsYou)) {
-            s.wanting.push(p.widget.clone());
-        }
+        let (u, ask) = of(&p.widget);
+        s.add(&p.widget, u, ask);
     }
     if let Some(p) = &scene.peek {
-        s.shown.push(p.widget.clone());
-        s.wanting.push(p.widget.clone());
+        let (u, ask) = of(&p.widget);
+        s.add(&p.widget, u.max(1), ask);
     }
     s
 }
 
+/// The first widget in `after` that wants attention more than in `before`: newly wanting, more
+/// urgent (working → done → needs you, done → needs you), or asking something new (another
+/// question or other options, also a second ask while the first was unanswered). Wanting the
+/// same as before is not news.
+pub fn rising<'a>(before: &Seen, after: &'a Seen) -> Option<&'a str> {
+    after
+        .wanting
+        .iter()
+        .find(|w| match before.want(&w.widget) {
+            None => true,
+            Some(b) => {
+                w.urgency > b.urgency || w.ask.as_ref().is_some_and(|a| a.new_after(b.ask.as_ref()))
+            }
+        })
+        .map(|w| w.widget.as_str())
+}
+
 /// The news from `before` to `after`.
 pub fn news(before: &Seen, after: &Seen) -> News {
-    if after.wanting.iter().any(|w| !before.wanting.contains(w)) {
+    if rising(before, after).is_some() {
         News::Attention
     } else if after.shown.iter().any(|w| !before.shown.contains(w)) {
         News::New
@@ -531,29 +648,116 @@ mod tests {
         .unwrap()
     }
 
+    /// A widget `id` with `status`, a Headline and, with options, a Choice.
+    fn widget(id: &str, status: &str, headline: &str, options: &[&str]) -> Widget {
+        let opts: Vec<String> = options
+            .iter()
+            .enumerate()
+            .map(|(i, l)| format!(r#"{{"label":"{l}","value":"{i}"}}"#))
+            .collect();
+        let choice = if options.is_empty() {
+            String::new()
+        } else {
+            format!(
+                r#",{{"key":"c","type":"Choice","props":{{"options":[{}]}}}}"#,
+                opts.join(",")
+            )
+        };
+        match HubMessage::parse(&format!(
+            r#"{{"t":"define","id":"{id}","rev":1,"status":"{status}","elements":[
+                {{"key":"h","type":"Headline","props":{{"text":"{headline}"}}}}{choice}]}}"#
+        ))
+        .unwrap()
+        {
+            HubMessage::Define(w) => w,
+            m => panic!("{m:?}"),
+        }
+    }
+
+    /// What `scene(panes, peek)` shows with these widgets (an unknown one is calm).
+    fn seen_with(panes: &[&str], peek: Option<&str>, ws: &[Widget]) -> Seen {
+        seen(&scene(panes, peek), |id| ws.iter().find(|w| w.id == id))
+    }
+
     #[test]
     fn news_between_scenes() {
-        let status = |id: &str| match id {
-            "ask" => Some(Status::NeedsYou),
-            "done" => Some(Status::Notice),
-            "work" => Some(Status::Working),
-            _ => Some(Status::Calm),
-        };
-        let a = seen(&scene(&["work"], None), &status);
+        let ws = [
+            widget("ask", "needs-you", "Deploy?", &["Yes", "No"]),
+            widget("done", "notice", "Done", &[]),
+            widget("work", "working", "Building", &[]),
+        ];
+        let a = seen_with(&["work"], None, &ws);
         assert_eq!(news(&a, &a), News::None);
-        let b = seen(&scene(&["work", "cal"], None), &status);
+        let b = seen_with(&["work", "cal"], None, &ws);
         assert_eq!(news(&a, &b), News::New);
-        let c = seen(&scene(&["work", "ask"], None), &status);
+        let c = seen_with(&["work", "ask"], None, &ws);
         assert_eq!(news(&a, &c), News::Attention);
+        assert_eq!(rising(&a, &c), Some("ask"));
         assert_eq!(news(&c, &c), News::None, "still wanting is not news");
-        let d = seen(&scene(&["work"], Some("cal")), &status);
+        let d = seen_with(&["work"], Some("cal"), &ws);
         assert_eq!(news(&a, &d), News::Attention, "a peek rises");
-        // The same widget becoming a notice (status from a new define).
-        let before = seen(&scene(&["work"], None), &status);
-        let after = seen(&scene(&["work"], None), &|_| Some(Status::Notice));
-        assert_eq!(news(&before, &after), News::Attention);
+        assert_eq!(news(&d, &d), News::None);
         // A widget leaving is no news.
         assert_eq!(news(&b, &a), News::None);
+        assert_eq!(news(&c, &a), News::None);
+    }
+
+    /// The same widget `a` in one pane, defined anew between two scenes.
+    fn change(before: Widget, after: Widget) -> News {
+        news(
+            &seen_with(&["a"], None, &[before]),
+            &seen_with(&["a"], None, &[after]),
+        )
+    }
+
+    #[test]
+    fn a_rise_in_urgency_is_attention() {
+        let working = widget("a", "working", "Building", &[]);
+        let done = widget("a", "notice", "Done", &[]);
+        let failed = widget("a", "notice", "Stopped on an error", &[]);
+        let asking = widget("a", "needs-you", "Deploy?", &["Yes", "No"]);
+        assert_eq!(change(working.clone(), done.clone()), News::Attention);
+        assert_eq!(change(working.clone(), failed.clone()), News::Attention);
+        assert_eq!(change(working.clone(), asking.clone()), News::Attention);
+        // The soak's bug: a done agent starting to ask did not wake a dark screen.
+        assert_eq!(change(done.clone(), asking.clone()), News::Attention);
+        assert_eq!(change(failed.clone(), asking.clone()), News::Attention);
+        // Falling or staying is not news.
+        assert_eq!(change(asking.clone(), done.clone()), News::None);
+        assert_eq!(change(asking.clone(), working.clone()), News::None);
+        assert_eq!(change(done.clone(), done.clone()), News::None);
+        assert_eq!(change(done.clone(), failed), News::None, "notice to notice");
+        assert_eq!(
+            change(asking.clone(), asking.clone()),
+            News::None,
+            "a repeat"
+        );
+        // A peek is at least a notice: a done widget peeking is no rise, asking in the peek is.
+        let peeked = |w: &Widget| seen_with(&[], Some("a"), core::slice::from_ref(w));
+        assert_eq!(news(&peeked(&done), &peeked(&done)), News::None);
+        assert_eq!(news(&peeked(&done), &peeked(&asking)), News::Attention);
+        assert_eq!(news(&peeked(&working), &peeked(&done)), News::None);
+    }
+
+    #[test]
+    fn a_new_ask_is_attention_its_answer_is_not() {
+        let asking = widget("a", "needs-you", "Deploy?", &["Yes", "No"]);
+        // Another question, or other options, while still asking.
+        let other = widget("a", "needs-you", "Delete the branch?", &["Yes", "No"]);
+        assert_eq!(change(asking.clone(), other.clone()), News::Attention);
+        let options = widget("a", "needs-you", "Deploy?", &["Yes", "Later"]);
+        assert_eq!(change(asking.clone(), options), News::Attention);
+        // Answered (the hub drops the Choice; the question stays): no news.
+        let answered = widget("a", "needs-you", "Deploy?", &[]);
+        assert_eq!(change(asking.clone(), answered.clone()), News::None);
+        // The same question asked again after the answer: a new ask.
+        assert_eq!(change(answered, asking.clone()), News::Attention);
+        // A second agent asking while the first is unanswered.
+        let second = widget("b", "needs-you", "Run the tests?", &["Yes", "No"]);
+        let one = seen_with(&["a"], None, core::slice::from_ref(&asking));
+        let two = seen_with(&["a", "b"], None, &[asking, second]);
+        assert_eq!(rising(&one, &two), Some("b"));
+        assert_eq!(news(&two, &two), News::None);
     }
 
     #[test]

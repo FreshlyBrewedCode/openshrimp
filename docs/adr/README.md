@@ -11,5 +11,6 @@
 | [0007](0007-apps-on-the-hub.md)                  | Apps on the hub: a manifest of widget templates and sandboxed functions, run without a model | accepted |
 | [0008](0008-integrations-plugins-and-secrets.md) | The hub as MCP client and gateway, plugins with trust tiers, secrets encrypted at rest       | accepted |
 | [0009](0009-device-identity-and-pairing.md)      | A key pair per device; pairing by hand first, then QR plus short code                        | accepted |
+| [0011](0011-widget-order-per-owner.md)           | Widget order per owner; the agents ordered by attention by default                           | accepted |
 
 New ADR: next number, `NNNN-short-title.md`, sections Context / Decision / Consequences.

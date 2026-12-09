@@ -5,6 +5,7 @@ import {
   focusTarget,
   limits,
   NOTICE_CALM_MS,
+  ORDER_CALM_MS,
   PEEK_MS,
   PRIORITY,
   rank,
@@ -21,11 +22,34 @@ import {
  * change (the hub knows the spec; the OS needs nothing else from it). `update` also says whether
  * it is `news`: the widget itself was replaced with a different one (new content, not just new
  * values). News restarts a notice's five minutes, also when the status stays notice, and brings
- * a quiet notice back.
+ * a quiet notice back. `add` may say `since`: when the widget's status began, if before now (a
+ * widget the hub puts back after a restart), so a notice keeps its age and goes quiet on time.
+ * Both may say `quiet`: a notice that is settled from the start (an answered ask: what was chosen,
+ * nothing new to look at). It is drawn and ranked calm at once, never peeks or opens, and a long
+ * top still marks it seen; without `quiet` a notice is news as before.
+ *
+ * `arrange` (the hub, for an owner that orders its widgets by attention; #86, ADR 0011) puts the
+ * named widgets in that order, in the places they hold now; every other widget keeps its place.
+ * It waits while the user is on a widget (`orderHold`); the hub sends it again after every input
+ * and when a hold runs out, so it lands as soon as the hold ends.
  */
 export type OsInput =
-  | { type: "add"; widget: string; status: Status; surface?: WidgetSurface }
-  | { type: "update"; widget: string; status: Status; surface?: WidgetSurface; news?: boolean }
+  | {
+      type: "add";
+      widget: string;
+      status: Status;
+      surface?: WidgetSurface;
+      since?: number;
+      quiet?: boolean;
+    }
+  | {
+      type: "update";
+      widget: string;
+      status: Status;
+      surface?: WidgetSurface;
+      news?: boolean;
+      quiet?: boolean;
+    }
   | { type: "status"; widget: string; status: Status }
   | { type: "dismiss"; widget: string }
   | { type: "button"; button: "top" | "middle" | "bottom"; press?: "short" | "long" }
@@ -36,6 +60,7 @@ export type OsInput =
       event: "choose" | "toggle";
       value: string | boolean;
     }
+  | { type: "arrange"; widgets: string[] }
   | { type: "tick" };
 
 /**
@@ -55,11 +80,19 @@ export function reduce(state: OsState, input: OsInput, now: number): OsState {
         delete held.leaving;
         delete held.answered;
       }
-      upsert(s, input.widget, input.status, input.surface, false);
+      upsert(s, input.widget, input.status, input.surface, false, input.since, input.quiet);
       break;
     }
     case "update":
-      upsert(s, input.widget, input.status, input.surface, input.news ?? false);
+      upsert(
+        s,
+        input.widget,
+        input.status,
+        input.surface,
+        input.news ?? false,
+        undefined,
+        input.quiet,
+      );
       break;
     case "status": {
       const w = find(s, input.widget);
@@ -69,18 +102,26 @@ export function reduce(state: OsState, input: OsInput, now: number): OsState {
     case "dismiss":
       dismiss(s, input.widget);
       break;
-    case "button":
+    case "button": {
+      const before = JSON.stringify(s);
       button(s, input.button, input.press ?? "short");
+      if (JSON.stringify(s) !== before) s.touched = now;
       break;
+    }
     case "input": {
       // Touching a peeking widget's choice settles the peek; the answer itself comes back from
       // the hub as a status change or a dismissal, which waits a moment (`ANSWERED_MS`).
       if (s.peek) settlePeek(s);
       const w = find(s, input.widget);
-      if (w && input.event === "choose" && typeof input.value === "string")
+      if (w && input.event === "choose" && typeof input.value === "string") {
         w.answered = { element: input.element, value: input.value, at: now };
+        s.touched = now;
+      }
       break;
     }
+    case "arrange":
+      arrange(s, input.widgets);
+      break;
     case "tick":
       break;
   }
@@ -139,39 +180,48 @@ function settlePeek(s: Work) {
 
 /** Add a widget, or (already there: `add` is idempotent, `update` is the same) take its new
  * status and surface. Content changes are not the OS's business, except that `news` (the widget
- * was replaced) counts as a new status for the time rules. */
+ * was replaced) counts as a new status for the time rules. `settled`: a notice that is quiet
+ * from the start (see `OsInput`). */
 function upsert(
   s: Work,
   id: string,
   status: Status,
   surface: WidgetSurface | undefined,
   news: boolean,
+  since?: number,
+  settled = false,
 ) {
   const existing = find(s, id);
   if (existing) {
     if (surface) existing.surface = surface;
     else delete existing.surface;
-    setStatus(s, existing, status, news);
+    setStatus(s, existing, status, news, settled);
     return;
   }
   const target = focusTarget(s);
-  const w: WidgetEntry = { id, status, seq: s.seq++, since: s.now, parked: false, quiet: false };
+  const began = since === undefined ? s.now : Math.min(since, s.now);
+  const quiet = status === "notice" && (settled || s.now >= began + NOTICE_CALM_MS);
+  const w: WidgetEntry = { id, status, seq: s.seq++, since: began, parked: false, quiet };
   if (surface) w.surface = surface;
   s.widgets.push(w);
   place(s, w);
   if (!w.parked && wantsAttention(w)) onAttention(s, w, target);
 }
 
-/** A new status, or with `news` the same one again: its clock restarts, a quiet notice wakes. */
-function setStatus(s: Work, w: WidgetEntry, status: Status, news = false) {
-  if (w.status === status && !news) return;
+/**
+ * A new status, or with `news` the same one again: its clock restarts, a quiet notice wakes.
+ * `settled`: it becomes (or stays) a quiet notice instead, whatever it was before.
+ */
+function setStatus(s: Work, w: WidgetEntry, status: Status, news = false, settled = false) {
+  const quiet = settled && status === "notice";
+  if (w.status === status && !news && (!quiet || w.quiet)) return;
   // An answer belongs to the question it answered; a new status or new content starts over.
   if (w.leaving === undefined) delete w.answered;
   const target = focusTarget(s);
   const before = rank(w);
   w.status = status;
   w.since = s.now;
-  w.quiet = false;
+  w.quiet = quiet;
   const after = rank(w);
   if (w.parked && after > before) place(s, w);
   if (after > before && wantsAttention(w)) onAttention(s, w, target);
@@ -296,6 +346,49 @@ function unpark(s: Work) {
     if (visible(s).length >= limits(s).maxPanes) break;
     w.parked = false;
   }
+}
+
+// --- order ------------------------------------------------------------------------------
+
+/**
+ * Whether the stack order must stay as it is because the user is on a widget (#86), and until
+ * when: null when nothing holds it. Every hold ends by itself (`until`), so an order never stays
+ * stale while nobody touches the device:
+ * - the user is on a widget: one full screen with others to page to (also while a peek rises
+ *   over it; left / right and the position dots step through the order), or a pane of the
+ *   accordion they opened themselves. Held until {@link ORDER_CALM_MS} after their last press
+ *   (`touched`), and while a peek rises over it: a user who walked away, or a focus nobody
+ *   pressed for (a hint), holds nothing, so an ask answered elsewhere leaves the top within a
+ *   minute without a touch;
+ * - a choice was just made on a device: the answer shows confirmed in its place for the got-it
+ *   beat (`ANSWERED_MS`).
+ * `until` is when the last of them ends; it is not a deadline of the OS's own (nothing else
+ * changes then, so scenarios play as before): the hub ticks then. An ask the OS opened is no
+ * hold: the oldest ask is first anyway, so it does not move.
+ */
+export function orderHold(s: OsState, now: number): { until: number } | null {
+  const ends: number[] = [];
+  const onWidget = (focusTarget(s) && visible(s).length >= 2) || s.open?.by === "user";
+  const calm = (s.touched ?? -Infinity) + ORDER_CALM_MS;
+  if (onWidget && now < calm) ends.push(calm);
+  if (onWidget && s.peek) ends.push(s.peek.since + PEEK_MS);
+  for (const w of s.widgets)
+    if (w.answered && now < w.answered.at + ANSWERED_MS) ends.push(w.answered.at + ANSWERED_MS);
+  return ends.length ? { until: Math.max(...ends) } : null;
+}
+
+/**
+ * Put `ids` (those that are live, first mention wins) in that order, in the places they hold in
+ * the stack; the other widgets keep theirs. Nothing moves while the order is held. Focus, the
+ * open pane and a peek name widgets by id, so they follow their widget.
+ */
+function arrange(s: Work, ids: string[]) {
+  if (orderHold(s, s.now)) return;
+  const live = new Map(s.widgets.map((w) => [w.id, w]));
+  const order = [...new Set(ids)].filter((id) => live.has(id));
+  const members = new Set(order);
+  let k = 0;
+  s.widgets = s.widgets.map((w) => (members.has(w.id) ? live.get(order[k++]!)! : w));
 }
 
 // --- buttons ------------------------------------------------------------------------------

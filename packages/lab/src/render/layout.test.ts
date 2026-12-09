@@ -464,7 +464,7 @@ describe("strips and rows of value widgets", () => {
 });
 
 describe("every scenario widget lays out at every size", () => {
-  test("the hero never drops above a strip; nothing is drawn below 14 units", () => {
+  test("the hero (or a List, the content beside it) never drops above a strip; nothing is drawn below 14 units", () => {
     for (const id of Object.keys(scenarios)) {
       const s = validateScenario(scenarios[id]).scenario as Scenario;
       for (const [key, w] of Object.entries(s.widgets))
@@ -480,9 +480,11 @@ describe("every scenario widget lays out at every size", () => {
             if (d.kind === "text")
               for (const r of d.lines.flat())
                 expect([key, st.name, r.size >= 14]).toEqual([key, st.name, true]);
-          const hero = Object.values(w.elements).find(
-            (e) => e.type === "Headline" || e.type === "Value",
-          );
+          // A List is the content (#95): below a half its next row takes the headline's place.
+          const els = Object.values(w.elements);
+          const hero =
+            els.find((e) => e.type === "List") ??
+            els.find((e) => e.type === "Headline" || e.type === "Value");
           if (hero && st.name !== "strip" && l.arrangement !== "celebrate")
             expect([key, st.name, l.shown.some((e) => e.type === hero.type)]).toEqual([
               key,
@@ -682,5 +684,81 @@ describe("time values keep their fit while they tick", () => {
     expect(d && d.kind === "text" && d.lines.map((ln) => ln.map((r) => r.text).join(""))).toEqual([
       "3m 12s",
     ]);
+  });
+});
+
+describe("a List is the content (#95)", () => {
+  const todo = (children: string[]) =>
+    ({
+      schemaVersion: 2,
+      root: "w",
+      elements: {
+        w: { type: "Widget", props: { status: "calm" }, children },
+        h: { type: "Headline", props: { text: "1 of 3 done" } },
+        l: {
+          type: "List",
+          props: {
+            rows: [
+              { text: "Dentist", state: "done" },
+              { text: "Rent", state: "todo" },
+              { text: "Plants", state: "todo" },
+            ],
+          },
+        },
+        n: { type: "Label", props: { text: "Todo" } },
+      },
+    }) as WidgetSpec;
+  const at = (spec: WidgetSpec, h: number) =>
+    layoutWidget(spec, { w: 240, h }, { measure: estimateMeasure });
+  const rows = (l: ReturnType<typeof at>) =>
+    l.draws.filter((d) => d.kind === "text" && d.key?.startsWith("l/row")).length;
+  const size = (l: ReturnType<typeof at>, key: string) =>
+    l.draws.find((d) => d.kind === "text" && d.key?.startsWith(key)) as
+      | { lines: { size: number }[][] }
+      | undefined;
+
+  test("beside a headline: the headline is a 17 caption, the rows take the room", () => {
+    const full = at(todo(["h", "l", "n"]), 240);
+    expect(size(full, "h")!.lines[0]![0]!.size).toBe(17);
+    expect(rows(full)).toBe(3);
+    const half = at(todo(["h", "l", "n"]), 120);
+    expect(size(half, "h")!.lines[0]![0]!.size).toBe(17);
+    expect(rows(half)).toBe(1);
+  });
+
+  test("alone: four rows fit at full (as many as it has), two at half", () => {
+    expect(rows(at(todo(["l", "n"]), 240))).toBe(3);
+    // The real half is 119 (a pane gap): the list gives up its gap above for the byline's
+    // (#95 review); beside a caption one row.
+    expect(rows(at(todo(["l", "n"]), 119))).toBe(2);
+    expect(rows(at(todo(["h", "l", "n"]), 119))).toBe(1);
+  });
+
+  test("below a half the next row (the first not done) takes the second line; a strip drops it", () => {
+    for (const h of [80, 60]) {
+      const l = at(todo(["h", "l", "n"]), h);
+      expect(l.draws.some((d) => d.key === "l/row1/text")).toBe(true);
+      expect(rows(l)).toBe(1);
+    }
+    expect(rows(at(todo(["h", "l", "n"]), 34))).toBe(0);
+  });
+
+  test("all done: the last rows at every size, as a third and a quarter show the last (#95 review)", () => {
+    const done = todo(["h", "l", "n"]);
+    const l = done.elements.l as unknown as { props: { rows: { text: string; state: string }[] } };
+    l.props.rows = ["Dentist", "Rent", "Plants", "Insurance", "Taxes"].map((text) => ({
+      text,
+      state: "done",
+    }));
+    const texts = (h: number) =>
+      at(done, h)
+        .draws.filter((d) => d.kind === "text" && d.key?.startsWith("l/row"))
+        .map((d) => d.key);
+    expect(texts(240)).toEqual(["l/row2/text", "l/row3/text", "l/row4/text"]);
+    for (const h of [119, 80, 60]) expect(texts(h)).toEqual(["l/row4/text"]);
+  });
+
+  test("the keep-order does not matter: the list keeps its place either way", () => {
+    expect(rows(at(todo(["l", "h", "n"]), 120))).toBe(rows(at(todo(["h", "l", "n"]), 120)));
   });
 });

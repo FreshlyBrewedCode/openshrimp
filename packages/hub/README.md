@@ -31,7 +31,8 @@ How to run it, the HTTP and MCP surface and the security model: [docs/agents/hub
 - `connect.ts`: `openshrimp connect|disconnect claude-code` (token, client file, MCP entry, plugin
   via the `claude` CLI).
 - `data.ts`, `store.ts`, `schedule.ts`, `wallclock.ts`: the data dir (what survives a restart):
-  atomic, capped JSON documents (app stores, the runtime's record per app), versioned ones (app
+  atomic, capped JSON documents (app stores, the runtime's record per app, reported agents in
+  `agents.ts`), versioned ones (app
   manifests), and the schedule store with its single timer and wall-clock times in the hub's zone.
 
 Third-party notices (the sandbox's engine): [NOTICE.md](NOTICE.md).

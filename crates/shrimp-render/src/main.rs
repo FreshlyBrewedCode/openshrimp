@@ -1,6 +1,7 @@
 //! `shrimp-render <scenario>|all [--out DIR] [--columns N | --bands N] [--nearest] [--motion]
 //! [--snap] [--crisp] [--move I MS,MS,…]`: each scene of a shared scenario as a 480 × 480 PNG,
-//! drawn strip by strip like the device.
+//! drawn strip by strip like the device, with the position dots of a focus scene as they show
+//! right after a move (all of them; the lab shows a seeked scene so).
 //! - `--motion`: also every transition at a quarter, half and three quarters of its time, the
 //!   content morphing (`<scenario>-<i>-<i+1>-t25.png`); `--snap` draws them as before the
 //!   morph (content snapping to one layout), `--crisp` with the morph's
@@ -84,11 +85,12 @@ fn main() {
             let mut m = morph(a, b, options);
             for &at in &times {
                 let t = at as f32 / ms as f32;
-                let list = if snap {
+                let mut list = if snap {
                     between(a, b, t)
                 } else {
                     morph_at(&mut m, a, b, t)
                 };
+                with_dots(&mut list, b.dots.as_ref(), &b.frame);
                 let path = out.join(format!("{id}-{i}-m{at}.png"));
                 write_png(&path, &rgb(&render(&list, cut, &opts)), 480, 480);
                 println!("{}", path.display());
@@ -99,7 +101,7 @@ fn main() {
     for id in ids {
         let steps = scenario(&id);
         for (i, step) in steps.iter().enumerate() {
-            let frame = render(&step.list(), cut, &opts);
+            let frame = render(&step.list_with_dots(), cut, &opts);
             let path = out.join(format!("{id}-{i}.png"));
             write_png(&path, &rgb(&frame), 480, 480);
             println!("{} (at {} ms)", path.display(), step.at);
@@ -109,11 +111,12 @@ fn main() {
                 let (a, b) = (&pair[0], &pair[1]);
                 let mut m = morph(a, b, options);
                 for t in [0.25, 0.5, 0.75] {
-                    let list = if snap {
+                    let mut list = if snap {
                         between(a, b, t)
                     } else {
                         morph_at(&mut m, a, b, t)
                     };
+                    with_dots(&mut list, b.dots.as_ref(), &b.frame);
                     let frame = render(&list, cut, &opts);
                     let path = out.join(format!("{id}-{i}-{}-t{}.png", i + 1, (t * 100.0) as u32));
                     write_png(&path, &rgb(&frame), 480, 480);

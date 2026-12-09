@@ -54,7 +54,7 @@ describe("good widgets", () => {
       },
     };
     const r = validateWidget(agent);
-    expect(r.issues).toEqual([]);
+    expect(r.issues.map((i) => i.message)).toEqual([]);
     expect(r.ok).toBe(true);
     expect(r.widget?.root).toBe("widget");
     expect(WidgetSpecSchema.safeParse(agent).success).toBe(true);
@@ -71,7 +71,7 @@ describe("good widgets", () => {
       }),
       state: { name: "Pasta" },
     });
-    expect(r.issues).toEqual([]);
+    expect(r.issues.map((i) => i.message)).toEqual([]);
   });
 
   test("every element type in some valid widget", () => {
@@ -597,5 +597,91 @@ describe("bad widgets: readable, actionable errors", () => {
     );
     expectError(42, "", "A widget is a JSON object");
     expectError("hello", "", "The widget is a string; pass the JSON object itself");
+  });
+});
+
+describe("time values bound to state (#96)", () => {
+  const timer = (state?: Record<string, unknown>, rootProps?: Record<string, unknown>) => ({
+    ...widget(
+      {
+        bar: {
+          type: "Bar",
+          props: { value: { $progress: { $state: "/start" }, to: { $state: "/end" } } },
+        },
+      },
+      rootProps,
+    ),
+    elements: {
+      ...widget({}, rootProps).elements,
+      widget: {
+        type: "Widget",
+        props: rootProps ?? { status: "calm" },
+        children: ["value", "bar"],
+      },
+      value: { type: "Value", props: { text: { $countdown: { $state: "/end" } } } },
+      bar: {
+        type: "Bar",
+        props: { value: { $progress: { $state: "/start" }, to: { $state: "/end" } } },
+      },
+    },
+    ...(state ? { state } : {}),
+  });
+
+  test("a template without the times yet: valid, a warning that the hub must supply them", () => {
+    const r = validateWidget(timer());
+    expect(r.ok).toBe(true);
+    expect(r.issues.filter((i) => /the hub must supply it/.test(i.message))).toHaveLength(3);
+  });
+
+  test("with ISO times in state: valid, nothing to say", () => {
+    const r = validateWidget(
+      timer({ start: "2026-12-04T09:00:00Z", end: "2026-12-04T10:25:00+01:00" }),
+    );
+    expect(r.issues.map((i) => i.message)).toEqual([]);
+  });
+
+  test("a state value that is not a time says what to put there", () => {
+    expectError(
+      timer({ start: "2026-12-04T09:00:00Z", end: 1500 }),
+      "/elements/value/props/text/$countdown",
+      "binds /end, which is 1500; the state must hold an ISO 8601 time with a zone there, e.g. new Date(ctx.now + 25 * 60000).toISOString()",
+    );
+  });
+
+  test("a whole time value through state says to bind its time instead", () => {
+    const w = widget();
+    w.elements.value = { type: "Value", props: { text: { $state: "/left" } } };
+    expectError(
+      { ...w, state: { left: { $countdown: "2026-12-04T09:25:00Z" } } },
+      "/elements/value/props/text",
+      'bind its time instead: "text": { "$countdown": { "$state": "/end" } }',
+    );
+  });
+
+  test("the root's status bound to state says to write a template per status", () => {
+    const errs = errors(widget({}, { status: { $state: "/status" } }));
+    expect(errs).toHaveLength(1);
+    expect(errs[0]!.path).toBe("/elements/widget/props/status");
+    expect(errs[0]!.message).toContain("Write one template (or widget) per status");
+  });
+
+  test("the root's mark or surface bound to state gives an example of its own (#96 review)", () => {
+    const of = (k: string) => errors(widget({}, { status: "notice", [k]: { $state: `/${k}` } }));
+    const mark = of("mark");
+    expect(mark).toHaveLength(1);
+    expect(mark[0]!.message).toContain(
+      'per mark, e.g. "passed" with mark "check" and "failed" with mark "cross"',
+    );
+    const surface = of("surface");
+    expect(surface).toHaveLength(1);
+    expect(surface[0]!.message).toContain(
+      'per surface, e.g. "day" with surface "white" and "night" with surface "black"',
+    );
+    for (const e of [...mark, ...surface]) expect(e.message).not.toContain('status "working"');
+  });
+
+  test("a camelCase key says the key to write", () => {
+    const w = widget({ lastTool: { type: "Detail", props: { text: "Edit" } } });
+    expectError(w, "/elements/lastTool", 'write "last-tool"');
   });
 });

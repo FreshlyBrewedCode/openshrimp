@@ -71,3 +71,43 @@ test("the directives plug into json-render's resolver", () => {
   );
   expect(value).toEqual(["npm test", "3m 12s", "14 calls"]);
 });
+
+describe("a time bound to state that is not there (#96 review)", () => {
+  test("draws nothing, never NaN: no text, an empty bar", async () => {
+    const { resolveWidget } = await import("./resolve.ts");
+    const spec = {
+      schemaVersion: 2,
+      root: "w",
+      elements: {
+        w: {
+          type: "Widget",
+          props: { status: "working", kind: "timer" },
+          children: ["left", "bar", "since"],
+        },
+        left: { type: "Value", props: { text: { $countdown: { $state: "/end" } } } },
+        since: {
+          type: "Value",
+          props: { text: { $elapsed: { $state: "/start" }, format: "short" } },
+        },
+        bar: {
+          type: "Bar",
+          props: {
+            value: { $progress: { $state: "/start" }, to: { $state: "/end" }, remaining: true },
+          },
+        },
+      },
+    } as never;
+    const r = resolveWidget(spec, Date.UTC(2026, 11, 9), {});
+    const props = (k: string) =>
+      (r.elements as Record<string, { props: Record<string, unknown> }>)[k]!.props;
+    expect(props("left").text).toBe("");
+    expect(props("since").text).toBe("");
+    expect(props("bar").value).toBe(0);
+    expect(JSON.stringify(r)).not.toContain("NaN");
+  });
+
+  test("an unreadable time string draws nothing too", () => {
+    expect(evaluateTime({ $countdown: "not a time" }, 0)).toBe("");
+    expect(evaluateTime({ $progress: "2026-12-09T00:00:00Z", to: "nope" }, 0)).toBe(0);
+  });
+});

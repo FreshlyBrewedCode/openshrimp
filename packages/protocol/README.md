@@ -15,7 +15,7 @@ Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in
 | `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig` |
 | `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose`, `toggle`, `dismiss`; optional `n`                                              |
 | `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                               |
-| `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms). Drop every widget you hold.                                                                     |
+| `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms), its time zone (`utcOffset`, minutes east of UTC; optional). Drop every widget you hold.         |
 | `define`    | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                                                       |
 | `patch`     | hub → device | `id`, `rev`, `set[elementKey][prop]` = new whole value                                                                                               |
 | `scene`     | hub → device | `scene`: what is on screen (`Scene`, below)                                                                                                          |
@@ -163,7 +163,10 @@ Noise) comes with the pairing flow (ADR 0009, step 2), as a version bump.
 `Scene` (also exported from `@openshrimp/os`, which makes them) lists the panes in stack order,
 each with widget id, size class (`full` … `strip`), exact length in design units and surface; one
 may be `open` (accordion); an optional `peek` rises over a focused pane; `overflow` counts
-widgets with no room. It lives here so the wire format stays Apache-2.0 while the policy is FSL.
+widgets with no room; in focus with two or more widgets, `dots` (`{at, statuses}`) says what the
+one pane hides: the widgets left and right page through, by status, and which one is in view
+(the position dots, #81; [ADR 0003](../../docs/adr/0003-device-protocol-and-controller.md),
+amendment 2). A device that does not know `dots` ignores it. It lives here so the wire format stays Apache-2.0 while the policy is FSL.
 
 ## Files other languages read
 

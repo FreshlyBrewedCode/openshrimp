@@ -137,6 +137,9 @@ pub enum Part {
     Button(u8),
     ButtonText(u8),
     ButtonCheck(u8),
+    /// A list row's dot and its text, by the row's index in the List.
+    RowDot(u8),
+    RowText(u8),
 }
 
 /// The element (index in the widget's keep-order, or [`BYLINE`]) and the part.
@@ -307,7 +310,13 @@ pub fn layout(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> P
     let c = pane.corners;
     let top = c.tl > 0.0 || c.tr > 0.0;
     let bottom = c.bl > 0.0 || c.br > 0.0;
-    let corner_shift = metrics::PANE.corner_shift / 2.0;
+    // A pane rounded on one side only moves its content away from that edge; a strip less
+    // (#94): centred between its divider and the corner's safe line at the content's edge.
+    let corner_shift = if real_step == Step::Strip {
+        metrics::PANE.strip_corner_shift
+    } else {
+        metrics::PANE.corner_shift
+    } / 2.0;
     let ctx = Ctx {
         step,
         size,

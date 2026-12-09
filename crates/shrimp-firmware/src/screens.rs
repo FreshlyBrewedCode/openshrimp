@@ -1,4 +1,6 @@
-//! The device's own screens, made of the same widgets the hub sends (one design language): the
+//! The device's own screens, made of the same widgets the hub sends (one design language, catalog
+//! version 2: the byline's kind icon and name, a headline, a detail; a mark makes the full-screen
+//! outcome with the big icon and its badge): the
 //! boot screen, the "no hub" screen while the link is down, and the sign-in's screens ("not
 //! paired", "sign-in failed", "other hub"). Each is a widget plus a one-pane
 //! scene, drawn by the core like any other. While the hub is away after it was there, its last
@@ -20,14 +22,15 @@ pub struct Local {
 /// below can carry.
 fn plain(s: &str) -> String {
     s.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == ' ')
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | ' ' | '.' | '+'))
         .take(20)
         .collect()
 }
 
-fn widget(id: &str, status: &str, elements: &str) -> Widget {
+/// `head`: the define's version-2 fields after the status (`"kind":"device"`, a mark).
+fn widget(id: &str, status: &str, head: &str, elements: &str) -> Widget {
     let define = format!(
-        r#"{{"t":"define","id":"{id}","rev":1,"status":"{status}","elements":[{elements}]}}"#
+        r#"{{"t":"define","id":"{id}","rev":1,"status":"{status}",{head},"elements":[{elements}]}}"#
     );
     let Ok(HubMessage::Define(widget)) = HubMessage::parse(&define) else {
         panic!("screens: the {id} widget does not parse");
@@ -35,8 +38,8 @@ fn widget(id: &str, status: &str, elements: &str) -> Widget {
     widget
 }
 
-fn local(id: &str, status: &str, surface: &str, elements: &str) -> Local {
-    let widget = widget(id, status, elements);
+fn local(id: &str, status: &str, head: &str, surface: &str, elements: &str) -> Local {
+    let widget = widget(id, status, head, elements);
     let scene = format!(
         r#"{{"profile":"square-240","layout":"focus","panes":[{{"widget":"{id}","size":"full","length":240,"surface":"{surface}"}}]}}"#
     );
@@ -47,19 +50,20 @@ fn local(id: &str, status: &str, surface: &str, elements: &str) -> Local {
     }
 }
 
-/// Boot: orange from edge to edge, the shrimp, "ShrimpOS" and the firmware version. Nothing the
-/// hub sends looks like it, so a glance (or a photo) tells that this firmware runs.
+/// Boot: orange from edge to edge, the shrimp (the `agent` kind's icon) with "ShrimpOS" in the
+/// byline, the firmware version as the headline, the build and "starting" in the detail. Nothing
+/// the hub sends looks like it, so a glance (or a photo) tells that this firmware runs.
 pub fn boot(version: &str, build: &str) -> Local {
     let version = plain(version);
     let build = plain(build);
     local(
         "~boot",
         "needs-you",
+        r#""kind":"agent""#,
         "orange",
         &format!(
-            r#"{{"key":"value","type":"Value","props":{{"text":"ShrimpOS"}}}},
-               {{"key":"label","type":"Label","props":{{"text":"v{version}"}}}},
-               {{"key":"shrimp","type":"Shrimp","props":{{"state":"celebrating"}}}},
+            r#"{{"key":"name","type":"Label","props":{{"text":"ShrimpOS"}}}},
+               {{"key":"state","type":"Headline","props":{{"text":"v{version}"}}}},
                {{"key":"detail","type":"Detail","props":{{"text":["{build}","starting"]}}}}"#
         ),
     )
@@ -95,64 +99,32 @@ impl Why {
     }
 }
 
-/// No hub: black, the shrimp asleep, a large line and in the detail line what the device waits
-/// for. The sign-in's refusals put the key's fingerprint in the label, so it can be compared
-/// with `openshrimp device list` (later: the pairing QR code, ADR 0009 step 2).
+/// No hub: black, the device's icon and "ShrimpOS" (or the key's fingerprint) in the byline, a
+/// headline and in the detail what the device waits for or what to do. The plain column, no mark:
+/// the full-screen outcome a mark would make drops the detail under a two-line headline, and the
+/// detail is what the user acts on. The sign-in's refusals put the key's fingerprint in the
+/// byline, so it can be compared with `openshrimp device list` (later: the pairing QR code, ADR
+/// 0009 step 2).
 pub fn no_hub(why: &Why) -> Local {
     let key = |fp: &str| format!("key {}", plain(fp));
-    let (value, label, shrimp, detail) = match why {
-        Why::Wifi => (
-            "No hub",
-            "ShrimpOS".to_string(),
-            "asleep",
-            "joining Wi-Fi".to_string(),
-        ),
-        Why::Hub => (
-            "No hub",
-            "ShrimpOS".to_string(),
-            "asleep",
-            "hub not answering".to_string(),
-        ),
-        Why::Refused(code) => (
-            "No hub",
-            "ShrimpOS".to_string(),
-            "asleep",
-            format!("refused: {}", plain(code)),
-        ),
-        // The user has something to do: the shrimp asks.
-        Why::NotPaired(fp) => (
-            "Not paired",
-            key(fp),
-            "asks",
-            "add it on the hub".to_string(),
-        ),
-        Why::SignInFailed(fp) => (
-            "Sign-in failed",
-            key(fp),
-            "asleep",
-            "hub refused the key".to_string(),
-        ),
-        Why::OtherHub => (
-            "Other hub",
-            "ShrimpOS".to_string(),
-            "asleep",
-            "hold KEY at boot".to_string(),
-        ),
-        Why::NotSetUp => (
-            "Not set up",
-            "ShrimpOS".to_string(),
-            "asleep",
-            "no Wi-Fi in this build".to_string(),
-        ),
+    let os = || "ShrimpOS".to_string();
+    let (headline, name, detail) = match why {
+        Why::Wifi => ("No hub", os(), "joining Wi-Fi".to_string()),
+        Why::Hub => ("No hub", os(), "hub not answering".to_string()),
+        Why::Refused(code) => ("No hub", os(), format!("refused: {}", plain(code))),
+        Why::NotPaired(fp) => ("Not paired", key(fp), "add it on the hub".to_string()),
+        Why::SignInFailed(fp) => ("Sign-in failed", key(fp), "hub refused the key".to_string()),
+        Why::OtherHub => ("Other hub", os(), "hold KEY at boot".to_string()),
+        Why::NotSetUp => ("Not set up", os(), "no Wi-Fi in this build".to_string()),
     };
     local(
         "~no-hub",
         "calm",
+        r#""kind":"device""#,
         "black",
         &format!(
-            r#"{{"key":"value","type":"Value","props":{{"text":"{value}"}}}},
-               {{"key":"label","type":"Label","props":{{"text":"{label}"}}}},
-               {{"key":"shrimp","type":"Shrimp","props":{{"state":"{shrimp}"}}}},
+            r#"{{"key":"name","type":"Label","props":{{"text":"{name}"}}}},
+               {{"key":"state","type":"Headline","props":{{"text":"{headline}"}}}},
                {{"key":"detail","type":"Detail","props":{{"text":"{detail}"}}}}"#
         ),
     )
@@ -161,20 +133,21 @@ pub fn no_hub(why: &Why) -> Local {
 /// The strip's widget id.
 pub const LINK: &str = "~link";
 
-/// The strip over the hub's last scene while the link is down: the shrimp asleep, why, "No hub".
+/// The strip over the hub's last scene while the link is down: the device's icon, "No hub" as
+/// the name and why as the headline (a strip keeps a short headline whole beside the name).
 /// `Why::Wifi` or `Why::Hub` (a refusal takes the whole screen instead).
 pub fn link(why: &Why) -> Widget {
-    let detail = match why {
+    let headline = match why {
         Why::Wifi => "joining Wi-Fi",
         _ => "hub away",
     };
     widget(
         LINK,
         "calm",
+        r#""kind":"device""#,
         &format!(
-            r#"{{"key":"value","type":"Value","props":{{"text":"No hub"}}}},
-               {{"key":"label","type":"Label","props":{{"text":"{detail}"}}}},
-               {{"key":"shrimp","type":"Shrimp","props":{{"state":"asleep"}}}}"#
+            r#"{{"key":"name","type":"Label","props":{{"text":"No hub"}}}},
+               {{"key":"state","type":"Headline","props":{{"text":"{headline}"}}}}"#
         ),
     )
 }

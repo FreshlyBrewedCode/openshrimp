@@ -615,6 +615,7 @@ mod tests {
             panes,
             peek: None,
             overflow: None,
+            dots: None,
         }
     }
 

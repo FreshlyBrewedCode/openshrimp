@@ -19,7 +19,10 @@
 #     Claude asks one. Never file contents, commands' arguments, tool output or the rest of a
 #     prompt. Only to a loopback URL.
 #   - The headline is sent once per user turn (UserPromptSubmit); the hub keeps it until the next.
-#   - POSIX sh, curl, awk, tail and head: nothing else has to be installed (no node, bun or jq).
+#   - POSIX sh, curl, awk, tr, tail and head: nothing else has to be installed (no node, bun or
+#     jq). awk and tr run with LC_ALL=C, whatever the user's locale: they work on bytes (UTF-8 is
+#     counted by hand where it matters), and gawk in a UTF-8 locale rejects a byte range in a
+#     regex, which once silenced the whole hook (#91).
 #
 # Where it finds the hub: $OPENSHRIMP_CONFIG_DIR (else ${XDG_CONFIG_HOME:-~/.config}/openshrimp)/
 # claude-code.env, written by `openshrimp connect claude-code`, with url= and token= lines, and
@@ -77,11 +80,11 @@ input=$(
 
 # JSON in, eight lines out: method, session id, state, detail, cwd, transcript path, what the
 # text is (prompt, question or nothing) and the text: its first line that says something,
-# decoded, not yet cleaned. Nothing when the event is not one we report. The program is plain POSIX awk (no gawk extras). Everything it prints in the
-# detail comes from values it has checked against a strict pattern (tool and file names, hosts),
-# so it holds no quote, backslash or control character and can go into JSON as it is.
+# decoded, not yet cleaned. Nothing when the event is not one we report. The program is plain
+# POSIX awk (no gawk extras), byte-wise (LC_ALL=C). Everything it prints in the detail comes from
+# values it has checked against a strict pattern (tool and file names, hosts), so it holds no quote, backslash or control character and can go into JSON as it is.
 out=$(
-  printf '%s' "$input" | awk '
+  printf '%s' "$input" | LC_ALL=C awk '
   # The first "key": "value" of the input, escapes decoded, at most 200 characters.
   function str(key,   s, n, i, c, o) {
     if (!match(J, "\"" key "\"[ \t]*:[ \t]*\"")) return ""
@@ -292,9 +295,23 @@ while [ -n "$d" ]; do
 done
 [ -n "$name" ] || name=claude
 case $name in
-  *'"'* | *'\'* | *[[:cntrl:]]*) name=$(printf '%s' "$name" | tr -d '"\\[:cntrl:]') ;;
+  *'"'* | *'\'* | *[[:cntrl:]]*) name=$(printf '%s' "$name" | LC_ALL=C tr -d '"\\[:cntrl:]') ;;
 esac
-[ ${#name} -gt 24 ] && name=$(printf '%.24s' "$name")
+# At most 24 characters, never half of one (the shell's ${#…} and printf count bytes or
+# characters depending on the shell and the locale).
+case $name in
+  ?????????????????????????*)
+    name=$(printf '%s\n' "$name" | LC_ALL=C awk '
+    BEGIN { for (i = 128; i < 192; i++) CONT = CONT sprintf("%c", i) }
+    {
+      n = length($0); chars = 0
+      for (i = 1; i <= n; i++)
+        if (!index(CONT, substr($0, i, 1))) { if (chars == 24) break; chars++ }
+      print substr($0, 1, i - 1)
+      exit
+    }')
+    ;;
+esac
 
 # A line of text as a headline: plain words. Markdown marks go (headings, quotes, list bullets,
 # emphasis, code ticks, links keep their text), a URL becomes its host (a query string can hold

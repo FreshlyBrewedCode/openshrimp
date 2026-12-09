@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { Hub, PATCH_INTERVAL_MS } from "./hub.ts";
+import { Hub, localUtcOffset, PATCH_INTERVAL_MS } from "./hub.ts";
+import { PROTOCOL_VERSION } from "@openshrimp/protocol";
 import { ANSWERED_MS } from "@openshrimp/os";
 import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
 
@@ -20,6 +21,27 @@ const ok = <T>(r: ({ ok: true } & T) | { ok: false; error: string }): T => {
   if (!r.ok) throw new Error(r.error);
   return r;
 };
+
+describe("welcome", () => {
+  test("it carries the hub's clock and its time zone, for the device's clock (#94)", () => {
+    const clock = new ManualClock();
+    const hub = new Hub({ clock, utcOffset: (ms) => (ms === clock.now() ? 60 : 0) });
+    const d = ready(hub);
+    expect(d.take()[0]).toEqual({
+      t: "welcome",
+      v: PROTOCOL_VERSION,
+      hub: hub.version,
+      now: clock.now(),
+      utcOffset: 60,
+    });
+    // By default the process's zone (TZ), at the time asked, in the range of real zones.
+    for (const ms of [0, Date.UTC(2026, 0, 15), Date.UTC(2026, 6, 15)]) {
+      const m = localUtcOffset(ms);
+      expect(m).toBe(-new Date(ms).getTimezoneOffset());
+      expect(m >= -720 && m <= 840).toBe(true);
+    }
+  });
+});
 
 describe("show", () => {
   test("a device gets define, then the scene with the widget full screen", () => {

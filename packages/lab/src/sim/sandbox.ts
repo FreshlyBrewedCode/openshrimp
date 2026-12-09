@@ -62,6 +62,36 @@ export function agentWidget(name: string, status: Status, since: number): Widget
   return r.widget;
 }
 
+/**
+ * A hand-made ask once answered, as the hub settles an agent's ask (#94, `agentWidget` in
+ * packages/hub): a notice with the check, the chosen option as the headline, the question as
+ * the detail, no buttons. The simulator shows it with `quiet` (calm at once).
+ */
+export function settledAsk(spec: WidgetSpec, value: string): WidgetSpec {
+  const el = spec.elements as Record<string, { type: string; props: Record<string, unknown> }>;
+  const root = el[spec.root]!;
+  const options = (el.choice?.props.options ?? []) as { label: string; value: string }[];
+  const label = options.find((o) => o.value === value)?.label ?? value;
+  const question = el.headline?.props.text as string;
+  const out = {
+    schemaVersion: SCHEMA_VERSION,
+    root: "widget",
+    elements: {
+      widget: {
+        type: "Widget",
+        props: { ...root.props, status: "notice", mark: "check" },
+        children: ["headline", "name", "detail"],
+      },
+      headline: { type: "Headline", props: { text: label } },
+      name: el.name,
+      detail: { type: "Detail", props: { text: question } },
+    },
+  };
+  const r = validateWidget(out);
+  if (!r.widget) throw new Error(`settled ask does not validate: ${JSON.stringify(r.issues)}`);
+  return r.widget;
+}
+
 /** The status a widget declares (its root's `status`). */
 export function statusOf(spec: WidgetSpec): Status {
   const root = spec.elements[spec.root];

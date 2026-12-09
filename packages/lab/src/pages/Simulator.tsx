@@ -16,8 +16,9 @@ import {
   type Playback,
 } from "../sim/playback.ts";
 import { ANSWERED_MS } from "@openshrimp/os";
-import { agentWidget, SANDBOX, statusOf } from "../sim/sandbox.ts";
+import { agentWidget, SANDBOX, settledAsk, statusOf } from "../sim/sandbox.ts";
 import { ease } from "../sim/frame.ts";
+import { dotsAt } from "../sim/dots.ts";
 import { follow, frameAt, layersAt, startMotion, type Motion } from "../sim/motion.ts";
 import {
   ContentMotionPicker,
@@ -98,14 +99,16 @@ function tick(s: Sim, dt: number): Sim {
 }
 
 /**
- * A hand-made ask that was answered goes back to work (the hub's job later), once its answer
- * has shown confirmed for `ANSWERED_MS` (the "got it").
+ * A hand-made ask that was answered settles as the hub settles an agent's (#94): once its
+ * answer has shown confirmed for `ANSWERED_MS` (the "got it"), it is a calm notice with the
+ * check and the chosen option (`settledAsk`), which a long left marks seen.
  */
 function backToWork(pb: Playback, manual: string[]): Playback {
   for (const id of manual) {
     const w = pb.state.widgets.find((x) => x.id === id);
-    if (w?.answered && w.status === "needs-you" && pb.t >= w.answered.at + ANSWERED_MS)
-      pb = put(pb, id, agentWidget(id, "working", clockOf(pb)));
+    const spec = pb.widgets[id];
+    if (w?.answered && spec && w.status === "needs-you" && pb.t >= w.answered.at + ANSWERED_MS)
+      pb = put(pb, id, settledAsk(spec, String(w.answered.value)), true);
   }
   return pb;
 }
@@ -306,6 +309,7 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
   const screens = (
     <Screens
       frame={frame}
+      dots={dotsAt(sim.motion.dots, frame, sim.anim)}
       layers={layers}
       now={now}
       pressed={pressed}

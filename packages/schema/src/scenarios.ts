@@ -7,7 +7,9 @@ import ladderTemperature from "../scenarios/ladder-temperature.json" with { type
 import ladderTimer from "../scenarios/ladder-timer.json" with { type: "json" };
 import outcomes from "../scenarios/outcomes.json" with { type: "json" };
 import pairing from "../scenarios/pairing.json" with { type: "json" };
+import positionDots from "../scenarios/position-dots.json" with { type: "json" };
 import splitInMotion from "../scenarios/split-in-motion.json" with { type: "json" };
+import todoList from "../scenarios/todo-list.json" with { type: "json" };
 
 /**
  * Every scenario file, unvalidated, by id (a test checks that this list matches the folder and
@@ -24,4 +26,6 @@ export const scenarios: Record<string, unknown> = {
   handoff,
   "split-in-motion": splitInMotion,
   "accordion-in-motion": accordionInMotion,
+  "position-dots": positionDots,
+  "todo-list": todoList,
 };

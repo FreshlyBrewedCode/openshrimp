@@ -1,8 +1,10 @@
 import type { Define, DefinedElement } from "@openshrimp/protocol";
 import {
+  bindTimes,
   ELEMENTS,
   ELEMENT_TYPES,
   isTimeDirective,
+  timeFields,
   type ElementType,
   type WidgetSpec,
 } from "@openshrimp/schema";
@@ -65,8 +67,18 @@ export function stateBindings(spec: WidgetSpec): { path: string; at: string }[] 
   for (const [key, el] of Object.entries(spec.elements))
     for (const [prop, value] of Object.entries(el.props as Props)) {
       const values = Array.isArray(value) ? value : [value];
-      for (const v of values)
+      for (const v of values) {
         if (isStateRef(v)) out.push({ path: v.$state, at: `/elements/${key}/props/${prop}` });
+        // A time value's times may be bound too (#96): { "$countdown": { "$state": "/end" } }.
+        else if (isTimeDirective(v)) {
+          const k = Object.keys(v).find((x) => x.startsWith("$")) as "$countdown";
+          for (const f of timeFields(k)) {
+            const t = (v as Record<string, unknown>)[f];
+            if (isStateRef(t))
+              out.push({ path: t.$state, at: `/elements/${key}/props/${prop}/${f}` });
+          }
+        }
+      }
     }
   return out;
 }
@@ -86,7 +98,8 @@ export function missingBindings(spec: WidgetSpec, state: unknown): string[] {
 
 function resolveValue(value: unknown, state: unknown): unknown {
   if (isStateRef(value)) return getPointer(state, value.$state).value;
-  return value;
+  // The device gets timestamps only: a time value's bound times are read here.
+  return bindTimes(value, (p) => getPointer(state, p).value);
 }
 
 function resolveProps(type: ElementType, props: Props, state: unknown): Props {

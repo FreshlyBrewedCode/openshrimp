@@ -63,3 +63,26 @@ replace the hub for harness integration.
 - **Wave-1 security:** loopback only, host and origin checked on every request, bearer tokens
   (hashed, in the user's config dir) for MCP and the API, an unauthenticated device socket until
   pairing exists.
+
+## Amendment 2 (2026-12-08): the position dots are part of the scene
+
+The position dots (#81, chosen on #69: in full screen, where you are and which other widgets ask)
+need to know what focus hides. Two ways were possible:
+
+- **Derived on the device** from what it already holds: it has every widget's `define` (with its
+  status), but not the order left and right page through (the OS's stack order, without parked
+  widgets), nor which widgets the OS counts as on screen. The device would have to re-implement
+  part of the reducer, and the lab's simulator the same part again.
+- **A field of the scene** the OS fills (`dots: {at, statuses}`): the paging order by status
+  (a quiet notice is calm) and the index of the widget in view, only in focus with two or more
+  widgets; at most six entries (the OS never pages through more).
+
+**Decision: the scene carries it.** One optional field, filled by `sceneOf` from what the
+reducer already pages through, so the hub's simulator, the lab and the device draw the same dots
+from the same data with no policy on the device (principles 2 and 3). It is additive: an older
+device ignores the unknown field, and the core reads it leniently (a field that does not parse
+leaves the scene as it was). **Timing stays on the device:** all the dots for 2 s after a move
+(another widget in view), on arriving in focus and after a wake, then only the asks; the 2 s,
+the shrink and the setting (`tune dots=brief|always|off`) live in `shrimp_core::dots` and the
+lab's `sim/dots.ts`, so no timer crosses the wire and a status change elsewhere only redraws
+the dots.

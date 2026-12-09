@@ -41,11 +41,13 @@ The machine-readable source is [`packages/schema/tokens.json`](../../packages/sc
 | track on white  | `#DDD7CF` | bar and gauge tracks on the white surface                               |
 | track on orange | `#C9502C` | bar and gauge tracks on the orange surface; the dimmed button on orange |
 | off on grey     | `#6E6964` | the dimmed button on the working surface                                |
-| off on white    | `#B4AEA6` | the dimmed button on the white surface                                  |
+| off on white    | `#B4AEA6` | the dimmed button on the white surface; quiet dots on white             |
 
 Every fill is opaque: nothing on the device blends a translucent layer (no blur, no dimming
 overlay). Where something is "dimmed" (the button not chosen) it takes an opaque muted colour of
-its surface, the `off` role (`#5A5652` on black and calm 2).
+its surface, the `off` role (`#5A5652` on black and calm 2). The position dots' quiet grey is the
+`quiet` role: dim (`#8A8580`) on black, calm 2 and grey, off on white (`#B4AEA6`) on white,
+track on orange (`#C9502C`) on orange.
 
 ## Status and surfaces
 
@@ -70,7 +72,7 @@ The validator refuses the rest (`MARK_STATUSES` in `packages/schema/src/catalog.
 | Mark     | calm       | working | notice | needs you | For an agent                          |
 | -------- | ---------- | ------- | ------ | --------- | ------------------------------------- |
 | none     | yes        | yes     | yes    | yes       | working, idle                         |
-| check    | once quiet | no      | yes    | no        | done                                  |
+| check    | once quiet | no      | yes    | no        | done; an answered ask (settled)       |
 | cross    | once quiet | no      | yes    | yes       | failed                                |
 | warning  | once quiet | no      | yes    | yes       | a warning                             |
 | info     | yes        | no      | yes    | no        | an info                               |
@@ -96,6 +98,10 @@ trash out" with Later / Done asks none: a bell, no badge (`R5bMixed`).
      reserved for status;
    - four columns only for short values.
 
+4. **Position dots** (OS chrome, #81, board `Cc2eDots` in draft PR #64): in focus with two or
+   more widgets, a column on the right edge says how many there are, which one this is and which
+   of the others ask. Below.
+
 How the OS applies these (peek timing, who opens, the seventh widget, surfaces) is in
 [architecture.md, Scene policy](../architecture.md#scene-policy-the-os). Rules the boards don't
 show, decided while building `packages/os` and **proposed, not yet confirmed by the user**:
@@ -119,10 +125,49 @@ show, decided while building `packages/os` and **proposed, not yet confirmed by 
 - A notice goes quiet (calm surface, calm priority) after five minutes on screen. New content
   is news again: an `update` that replaces the widget with a different one (not just new state
   values) restarts the five minutes, also from notice to notice, and wakes a quiet notice.
+- **Order by attention (the agents, by default):** widgets keep their place, except the agents,
+  which the hub orders by attention (the user's verdict after the playtest: "the ordering looks
+  right"): an agent that asks moves to the top (below an older ask), a finished one above the
+  working ones, an answered one back down. Never while the user is on a widget (full screen, a pane they opened, the got-it beat);
+  a minute after their last press they count as gone, and the order lands.
+  The rule, the exception and what would make it stay: [ADR 0011](../adr/0011-widget-order-per-owner.md).
+  Still open: the morph today slides a pane that moves up _under_ the others (a black gap where
+  it is going for about a third of the move); it should draw it over them.
 - **Got it:** answering a choice on the device shows the answer at once: the chosen button
   filled with a check, the other one dimmed, no more touches. The OS keeps an answered widget
   on screen for 1 s after the answer (`ANSWERED_MS`) before a dismissal takes it away, so the
   confirmation is seen; the device knows what it chose, so the scene needs nothing new.
+- **An answered agent ask settles** (#94, the user's walkthrough: "an answered ask should turn
+  calm and it should be dismissible then also"): after the got-it second the hub turns it into
+  a notice with the check that is **quiet from the start** (calm surface and rank, no peek, no
+  orange dot, back down in the attention order), its headline the chosen option and its detail
+  the question, no buttons: `[shrimp ✓] api … Push` in a strip, the outcome form full screen.
+  It does not wait for the agent's next report; a long left marks it seen like a finished
+  agent, and it leaves by itself like one. No "Answered:" label: the badge says it.
+
+### Position dots
+
+Chosen on #69 (2026-12-08): **the dots of variant 1 with the behaviour of variant 3**
+(`CcDots`, the rules in `control-centre.md` and `Cc2eDots`, draft PR #64). Built in #81: the OS
+fills the scene's `dots`, the device (`shrimp_core::dots`) and the simulator (`sim/dots.ts`)
+draw and time them alike.
+
+- **Where:** only in full screen (focus) with two or more widgets; a split, a stack, an
+  accordion and the device's own screens (the tiles, "No hub") have none: everything is on
+  screen there. A column centred on the right edge, 13 units in (inside the 30-unit margin,
+  never over content). Dots of 8, 6 apart; the one in view is the long mark, 8 × 20. Top to
+  bottom is the order left (up) and right (down) step through; at most six (the OS pages
+  through six at most). Tokens: `metrics.Dots`.
+- **Colours** (opaque, the surface's roles): the one in view and a widget with news (`notice`)
+  in the text colour; an ask in the accent (orange, black on orange); the rest in `quiet`. The
+  surface is the pane's under the column.
+- **When** (`brief`, the default): all of them for 2 s after a move (another widget in view),
+  on arriving in focus and after a wake (on the device also when the control centre closes);
+  then they shrink to nothing in 0.2 s and **only the asks stay**, each in its own place in the
+  column, never the one in view. Nobody else asks: no dots. An orange dot appears the moment
+  its widget asks and goes when it is answered (a scene with new statuses; no new brief).
+- **A setting, later:** `always` (all of them all the time) and `off` exist on the device as
+  `tune dots=brief|always|off` (kept); nothing on the device or the phone offers it yet.
 
 ### Motion
 
@@ -265,14 +310,18 @@ means up** (the pane above, the previous widget, the first one or option), **rig
 | middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                                | back to the stack, it open  | look at it (focus)       |
 | long left        | on the widget you look at: an unanswered ask's first option; a notice: "seen" (dismiss it)                                                         | the same                    | the same, on the peek    |
 | long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                    | the same                    | the same, on the peek    |
-| long middle      | the device's own: the control centre at 1 s, then power off (never sent to the hub)                                                                | the same                    | the same                 |
+| long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                              | the same                    | the same                 |
 
 **One clock for every press** (#69, `control-centre.md`): under 0.3 s a press is short and fires
 on release; from 0.3 s a hold shows a mark under the held button and a release does nothing; left
 and right act at **0.8 s** while still down, where a hold means something; the middle button opens
-the control centre at 1 s, says "Keep holding to power off" at 2 s and powers off just before the
+the control centre at 0.8 s (`tune hold_tiles`, #94: 1 s was "a bit long"), says "Keep holding to
+power off" at twice that (1.6 s), shows "Off" from three quarters of the power chip's hold time
+(4.5 s of 6, at least 1.2 s before the power-off, so it reads: #94) and powers off just before the
 power chip would. Where a hold means nothing (left or right on a calm or working widget, in the
-tiles, right on a notice) nothing shows and the release is a short press however long it took.
+tiles, right on a notice) nothing shows and the release is a short press however long it took. The middle hold's mark shows the app icon when it opens the control centre and a back
+arrow (`holdBack`) when it began in the control centre and so closes it (#94: "maybe there we
+could have a different icon then. Like a back icon").
 
 **Short presses always navigate. Answering is a long press** on the widget you look at: the
 focused widget, the open pane of a stack, or the peek; in an even split (nothing open) the only
@@ -292,8 +341,9 @@ right answered a lone ask._ On the C6 the buttons are, left to right on the top 
 KEY.
 
 **A dimmed or dark screen** (the device dims after a while without a press or news, then turns
-off): the first press only wakes it and does nothing else; a widget that newly wants attention
-wakes it too. The middle button's hold counts on from a dark screen (the control centre at 1 s). _From the C6 firmware (#58, #69)._
+off): the first press only wakes it and does nothing else; a widget that wants more attention
+than before wakes it too: it becomes a notice or starts asking (also a done agent that asks), or
+it asks something new; the same state again does not. The middle button's hold counts on from a dark screen (the control centre at 0.8 s). _From the C6 firmware (#58, #69)._
 
 **A pane you opened stays yours.** The OS folds back only what it opened itself: a pane opened
 or focused with the buttons stays when the ask that came along is answered or goes, until you
@@ -380,7 +430,9 @@ Widths are the 180 units between the paddings; "usable" is the height between th
 - **In a strip the headline goes before the name is touched:** it shows whole or cut while at
   least ten of its characters fit beside the whole name (`Headline.stripMinChars`); otherwise
   the time takes its place if it fits; otherwise the right side is empty and the badge alone
-  says the state. The name is cut only when it does not fit alone.
+  says the state. The name is cut only when it does not fit alone. So strips next to each other
+  differ by their names, not their states: "billing Migrate inv…" beside "shrimp-site … 1m"
+  is the rule (`R5bMixed`'s "api Fixing the logi…"), checked in #94.
 - **An outcome or a notice at full screen** (a widget's check, cross, warning or info, and only
   a Label, a Headline or Value with its Unit, a Detail) takes the big-icon form: the icon at 56
   with a 25 badge, 11 below it the name with the time at the right, then the headline (44 or 36
@@ -394,8 +446,24 @@ Widths are the 180 units between the paddings; "usable" is the height between th
 - **Other elements** (steps, the handoff glyph, a short code, a bar, lists, a trend, a toggle,
   buttons) follow the hero in the column at full and half (`columnOrder`); below a half a list
   shows its next row where a headline would be, a toggle its words where a value would be.
+- **A list is the content** wherever it shows (#95; not on a round-5 board, read from
+  `R3Ladder.png` with the byline of round 5): it keeps its place like the hero, and its rows take
+  the room there is, from the first row not done (four at full, two at half, fewer when other
+  elements need room: beside a caption one at half). Right under the byline (no caption) a list
+  that is short of room first gives up its own gap above (`List.gapAbove`) for the byline's,
+  then rows: so two rows fit in a half. Every row done: the last rows at every size (the
+  caption says so), as a third and a quarter show the last row. A Headline or Value beside it does not take the hero sizes: it is one
+  line in the small headline style (17, else 15, cut), between the byline and the rows. At a
+  third and a quarter the byline stands over the next row, the headline or value at its right
+  end while the row's text shows whole beside it. In a strip the list drops and the row is the
+  ordinary one (icon, name … headline or value).
 - **Narrow panes** (columns of a horizontal stack, ≤ 100 wide): the hero over the name, centred
   (`profiles.square-240.narrow`).
+- **Away from a rounded edge:** the first or last pane (rounded on one side only) moves its
+  content 6 away from the rounded edge (`metrics.Pane.cornerShift` / 2). A strip moves it only
+  1.5 (`stripCornerShift` / 2, #94: "it looks like the icon is almost bleeding into the segment
+  above"): centred between its divider and the corner's safe line, which the 46 corner draws
+  2.9 inside the edge where the content starts (30 in).
 
 ## Asks: the buttons never drop
 
@@ -413,7 +481,9 @@ Widths are the 180 units between the paddings; "usable" is the height between th
   they are both 15 (always 15 in a third). The catalog's 10 characters fit at 15.
 - **Answered:** the chosen button is filled and wears a check before its label (the check alone
   when both do not fit), the other one takes its surface's opaque `off` colour; neither takes
-  touches; the OS holds the widget for a second (`ANSWERED_MS`) before it goes.
+  touches; the OS holds the widget for a second (`ANSWERED_MS`) before it goes. An agent's ask
+  then settles into a calm notice with the check and the chosen option (see the presentation
+  modes).
 - The OS never leaves an unanswered ask below a third on its own (see the presentation modes).
 
 ## Collapse: one layout per widget
@@ -450,7 +520,7 @@ size; the OS takes the largest that fits.
 | Style          | Weight, tracking | full           | half           | third    | quarter | strip    |
 | -------------- | ---------------- | -------------- | -------------- | -------- | ------- | -------- |
 | headline       | 700, −0.03 em    | 44 36 28       | 32 28 22       | 28 22    | –       | –        |
-| headline small | 700, −0.01 em    | –              | 17 15 (an ask) | 15       | 17      | 15       |
+| headline small | 700, −0.01 em    | 17 15 (a list) | 17 15 (an ask) | 15       | 17      | 15       |
 | value          | 700, −0.03 em    | 72 60 44 36 28 | 48 40 32 22    | 28 24 22 | 24 22   | 15 14    |
 | unit           | 700              | 36 22          | 22             | 14       | 14      | as value |
 | name (label)   | 600              | 15             | 15             | 15       | 15      | 15       |
@@ -483,7 +553,7 @@ plus the root.
 | bar          | thins at a third; becomes the pane's bottom edge below that                                  |
 | edge gauge   | the screen border as a gauge; full screen only, an occasional touch                          |
 | steps        | up to seven segments; ends in a check; drops below a third                                   |
-| list row     | four at full, two at half, the next one below that                                           |
+| list row     | the content: four at full, two at half (fewer beside a caption), the next one below that     |
 | toggle       | becomes the words on / off below a half                                                      |
 | choice       | two buttons, down to a third; long left / right answer it                                    |
 | trend        | up to twelve bars; full and half only                                                        |

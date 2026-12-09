@@ -86,6 +86,24 @@ pub struct ScenePeek {
     pub surface: Surface,
 }
 
+/// The position dots (`SceneDots` in `packages/protocol`, #81): in focus, the widgets left and
+/// right page through by status, and which one is in view. Drawn and timed by [`crate::dots`].
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SceneDots {
+    /// Index into `statuses` of the widget in view.
+    pub at: u32,
+    pub statuses: Vec<Status>,
+}
+
+/// The dots, or None when they do not read (a newer hub's status, a broken field): the scene
+/// itself still shows.
+fn lenient_dots<'de, D: Deserializer<'de>>(d: D) -> Result<Option<SceneDots>, D::Error> {
+    let v = Value::deserialize(d)?;
+    Ok(serde_json::from_value::<SceneDots>(v)
+        .ok()
+        .filter(|s| (s.at as usize) < s.statuses.len()))
+}
+
 /// What is on screen (`Scene` in `packages/protocol`).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Scene {
@@ -98,6 +116,8 @@ pub struct Scene {
     pub peek: Option<ScenePeek>,
     #[serde(default)]
     pub overflow: Option<u32>,
+    #[serde(default, deserialize_with = "lenient_dots")]
+    pub dots: Option<SceneDots>,
 }
 
 impl Scene {
@@ -131,6 +151,8 @@ enum Raw {
         v: u32,
         hub: String,
         now: i64,
+        #[serde(default, rename = "utcOffset")]
+        utc_offset: Option<i32>,
     },
     Define {
         id: String,
@@ -184,6 +206,8 @@ pub enum HubMessage {
         v: u32,
         hub: String,
         now: i64,
+        /// The hub's time zone at `now`, minutes east of UTC (#94); None from an older hub.
+        utc_offset: Option<i32>,
     },
     Define(Widget),
     Patch {
@@ -213,7 +237,18 @@ impl HubMessage {
         let raw: Raw = serde_json::from_str(json).map_err(|e| e.to_string())?;
         Ok(match raw {
             Raw::Challenge { v, hub_id, nonce } => HubMessage::Challenge { v, hub_id, nonce },
-            Raw::Welcome { v, hub, now } => HubMessage::Welcome { v, hub, now },
+            Raw::Welcome {
+                v,
+                hub,
+                now,
+                utc_offset,
+            } => HubMessage::Welcome {
+                v,
+                hub,
+                now,
+                // Out of the zones there are: as if none were sent.
+                utc_offset: utc_offset.filter(|m| (-720..=840).contains(m)),
+            },
             Raw::Define {
                 id,
                 rev,
@@ -462,14 +497,52 @@ mod tests {
         assert_eq!(s.layout, Layout::Stack);
         assert_eq!(s.panes[1].surface, Surface::Orange);
         assert_eq!(s.panes[0].size, Step::Half);
+        assert_eq!(s.dots, None);
+        // The position dots; a field that does not read leaves the scene as it is.
+        let focus = |dots: &str| {
+            Scene::parse(&alloc::format!(
+                r#"{{"profile":"square-240","layout":"focus","panes":[{{"widget":"a","size":"full","length":240,"surface":"black"}}],"dots":{dots}}}"#
+            ))
+            .unwrap()
+            .dots
+        };
+        assert_eq!(
+            focus(r#"{"at":1,"statuses":["calm","needs-you","notice"]}"#),
+            Some(SceneDots {
+                at: 1,
+                statuses: alloc::vec![Status::Calm, Status::NeedsYou, Status::Notice]
+            })
+        );
+        assert_eq!(focus(r#"{"at":1,"statuses":["calm","dancing"]}"#), None);
+        assert_eq!(focus(r#"{"at":2,"statuses":["calm","calm"]}"#), None);
+        assert_eq!(focus(r#""soon""#), None);
         assert_eq!(
             HubMessage::parse(r#"{"t":"welcome","v":1,"hub":"0.1","now":5}"#).unwrap(),
             HubMessage::Welcome {
                 v: 1,
                 hub: "0.1".into(),
-                now: 5
+                now: 5,
+                utc_offset: None
             }
         );
+        // #94: the hub's time zone; one out of range counts as none.
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"welcome","v":2,"hub":"0.1","now":5,"utcOffset":60}"#)
+                .unwrap(),
+            HubMessage::Welcome {
+                v: 2,
+                hub: "0.1".into(),
+                now: 5,
+                utc_offset: Some(60)
+            }
+        );
+        assert!(matches!(
+            HubMessage::parse(r#"{"t":"welcome","v":2,"hub":"0.1","now":5,"utcOffset":9999}"#),
+            Ok(HubMessage::Welcome {
+                utc_offset: None,
+                ..
+            })
+        ));
         assert_eq!(
             HubMessage::parse(
                 r#"{"t":"challenge","v":2,"hubId":"oKGio6SlpqeoqaqrrK2urw","nonce":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}"#
@@ -494,7 +567,9 @@ mod tests {
         let h = Hello::new("desk", "0.0.0").to_json();
         assert!(h.starts_with(r#"{"t":"hello","v":2,"device":"desk","profile":"square-240""#));
         assert!(h.contains(r#""catalog":2"#));
-        assert!(h.contains(r#""elements":["Label","Headline","Value","Detail","Bar","Choice"]"#));
+        assert!(
+            h.contains(r#""elements":["Label","Headline","Value","Detail","Bar","List","Choice"]"#)
+        );
         assert!(
             !h.contains("key") && !h.contains("sig"),
             "unsigned: no key, no sig"

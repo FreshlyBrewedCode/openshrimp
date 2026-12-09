@@ -112,7 +112,8 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   elements it draws (if not all), capabilities (touch, audio, buttons), firmware version; a board
   signs in here: its Ed25519 public key and a signature over the challenge (domain separator,
   version, hub id, nonce, its key). The hub checks the signature, then whether the key is paired.
-- `welcome` (hub → device): the hub's version and clock. The device drops what it held; the full
+- `welcome` (hub → device): the hub's version and clock, and its time zone (`utcOffset`, #94: the
+  control centre's clock; optional both ways). The device drops what it held; the full
   state follows (every `define`, then the `scene`), so a reconnect needs no resume logic.
 - `define` (hub → device): a compiled widget: elements in keep-order, `$state` resolved,
   fallbacks applied for this device, only time bindings left. `id` + `rev`; idempotent.
@@ -147,8 +148,9 @@ re-exported by `packages/os`) is plain JSON:
 the profile; the layout (`focus`, `stack`, `accordion`) and, for stacks, the direction; the panes
 in stack order, each with widget id, size class (`full`, `half`, `third`, `quarter`, `strip`),
 exact length in design units and surface, one of them `open` in an accordion; an optional `peek`
-(widget, edge, size, surface); and `overflow`, the count of live widgets with no room. A renderer
-animates by matching panes by widget id. No panes is the empty screen.
+(widget, edge, size, surface); `overflow`, the count of live widgets with no room; and in focus
+with two or more widgets `dots`, the position dots' data (below). A renderer animates by
+matching panes by widget id. No panes is the empty screen.
 
 **Rules** (each has a test in `packages/os`):
 
@@ -172,8 +174,15 @@ animates by matching panes by widget id. No panes is the empty screen.
   lower newcomer never takes the open pane. When the ask is answered or dismissed, the pane the OS
   opened folds back (an ask still on screen opens instead); a pane the user opened or focused
   stays (no visual cue for that yet).
-- **Stability:** widgets keep their position; nothing reorders on a status change; an `update`
-  without a status (or surface) change returns the same state.
+- **Stability:** a widget keeps its place unless its owner orders by attention; nothing else
+  reorders on a status change; an `update` without a status (or surface) change returns the same
+  state. **Ordering by attention** ([ADR 0011](adr/0011-widget-order-per-owner.md), #86): the
+  agents by default (`serve --agents-order fixed` turns it off), no other owner yet. The
+  hub sends an `arrange` input after every input, and the OS moves that owner's widgets among
+  the places they hold (asks first, the
+  oldest on top; failed; done, the newest first; working; calm). It waits while the user is on a
+  widget: full screen among others or a pane they opened (at most a minute after their last
+  press, the calm period), and 1 s after a choice.
 - **Surfaces:** by status (calm black, working grey, notice white, needs-you orange) unless the
   widget sets its own. A calm pane is black unless the pane before it is black, then calm 2;
   computed over the stack order in every layout, so a pane keeps its surface when it opens or
@@ -181,6 +190,16 @@ animates by matching panes by widget id. No panes is the empty screen.
   with a different widget is news and restarts the five minutes (input `update` with `news`).
 - **Got it:** an answered widget (a Choice `input`) that is dismissed within 1 s of the answer
   stays until then (`ANSWERED_MS`), so the device can show the choice confirmed before it goes.
+- **Settled notices** (#94): `add` and `update` may say `quiet`: a notice that is quiet from the
+  start (calm surface and rank, no peek, never opens; a long top still marks it seen). The hub
+  shows an answered agent ask this way, a second after the answer: the chosen option with the
+  check, not waiting for the agent's next report.
+- **Position dots** (#81): in focus with two or more widgets on screen, the scene's `dots` lists
+  their statuses in the order left and right page through (a quiet notice counts as calm) and
+  `at`, the one in view. The renderer draws the column on the right edge and runs its timing
+  (all of them for 2 s after a move, on arriving in focus and after a wake, then only the asks):
+  the OS sends data, not timers ([ADR 0003](adr/0003-device-protocol-and-controller.md),
+  amendment 2). A stack, an accordion and the device's own screens have none.
 - **Dismissing gives the screen back:** the focus a peek interrupted returns once nothing on
   screen wants attention; the last widget left is full screen.
 - **Buttons:** left / middle / right on the top edge; left (`top`) is always up, right (`bottom`) always down, in navigation and in answering. Short presses navigate; a long left / right (0.8 s) acts on the widget you look at (an ask's first / second option, "seen" on a notice); the long middle belongs to the device (its control centre, power off) and never reaches the hub (#69). The table is in [design/README.md](design/README.md#buttons).

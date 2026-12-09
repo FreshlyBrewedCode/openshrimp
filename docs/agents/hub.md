@@ -71,6 +71,7 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   apps/<id>/<n>.json      app manifests, one file per version (the newest 10 kept)
   stores/<id>.json        each app's store, one JSON document (≤ 64 KiB)
   runtime/<id>.json       the apps runtime's record per app: paused, approved grants, the widgets it shows
+  agents/agent-<id>.json  each reported agent: its last report filled in, its answer, its timers (≤ 8 KiB)
   requests/               changes the CLI asked for (openshrimp app pause …), until a hub applies them
 ```
 
@@ -87,12 +88,43 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
 - **A corrupt file** (not JSON, or not the expected shape) is logged and renamed to
   `<file>.corrupt-<time>`, kept for a human to look at; the hub starts without it. A corrupt
   newest manifest version falls back to the one before.
-- **Live widgets are not persisted.** Widgets shown by plain tokens (MCP `show`, agent reports)
-  stay in memory, as before: a restart starts with an empty screen, and integrations report
-  again on their next hook. App widgets come back: the apps runtime remembers which widgets each
-  app shows (template, key, state) and puts them back at start, before the scheduler fires what
-  came due meanwhile ([apps.md](apps.md#lifecycle)). Keeping one-off widgets would bring back
-  stale cards whose author is gone.
+- **Reported agents come back** (#84): every agent the agents API knows is a document in
+  `agents/`, written when it changes (a report that changes nothing rewrites it at most once a
+  minute, for its "last heard" time). At start the hub puts them back as they were, before a
+  device connects: state, headline, `since`, the ask and its answer, **in the stack order they
+  had** (each document keeps its place: a counter taken when the widget was added to the screen,
+  not the last report). An answered ask comes back settled: no buttons, the answer as its
+  headline, with its leave time (one saved without it gets one at load), and `GET` returns the first answer (a second tap is ignored). A
+  finished agent's news keeps its age: it goes quiet five minutes after it finished, not five
+  minutes after the start. A document is rewritten at start only when restoring changed it (an
+  agent that left meanwhile). The agents rules run as if
+  the hub had never stopped, the downtime included: an agent last heard **six hours** ago or more
+  is dropped (its harness is gone: the same silence rule as while running, see
+  [the agents API](#the-agents-api-for-harness-integrations)); a finished one whose ten minutes
+  ran out while the hub was down has left and stays away for another `done`; the others keep
+  their remaining time. A dismissed agent stays off the screen until it reports again; a
+  `DELETE` removes its document.
+- **One bad agent document never stops the hub.** Each is read on its own: one that is readable
+  but wrong (not the schema, a time no `Date` can show or more than a day ahead, a widget the
+  screen can't show) is set aside as `<file>.corrupt-<time>`; one that can't be read (permissions,
+  an I/O error) is left where it is, logged in one line and skipped; a directory with a
+  document's name is ignored. The rest come back. The API refuses what would make such a
+  document (`startedAt` before 1970 or more than a day ahead: `400`), so a report is checked
+  before anything is written.
+- **A failed agent write** (a full disk) is logged; the agent lives on in memory, and its older
+  document is removed, so a restart forgets it rather than bring back an older state. Over the
+  8 KiB cap cannot happen: the API cuts every text to its length and turns control characters
+  into spaces (and lone surrogates into U+FFFD), so the largest report fits.
+- **Upgrade, downgrade, upgrade:** a hub before #84 ignores `agents/`. An agent removed (`DELETE`
+  or the six hours) while such an older hub ran comes back from its old document on the next
+  upgrade, until six hours after its last report.
+- **Other live widgets are not persisted.** Widgets shown over MCP (`show`, `ask`) stay in
+  memory: a restart starts without them. Keeping one-off widgets would bring back stale cards
+  whose author is gone. An MCP `ask` is answered through its held-open request, which a restart
+  ends: the caller gets an error (the connection closed), and the question is **not** shown
+  again, so the device never offers buttons nobody is waiting for. App widgets come back: the
+  apps runtime remembers which widgets each app shows (template, key, state) and puts them back
+  at start, before the scheduler fires what came due meanwhile ([apps.md](apps.md#lifecycle)).
 
 ### Schedules
 
@@ -109,7 +141,8 @@ owner's (the same id again replaces the entry).
 | `at: "19:00", repeat: "daily"` | every day at 19:00 (`"weekdays"`: Monday to Friday)            |
 | `every: 300` or `"5m"`         | every 5 minutes from now (at least 10 s)                       |
 
-- **Time zone:** wall-clock times are in the hub's local zone (`TZ`); tests pin one. A daily
+- **Time zone:** wall-clock times are in the hub's local zone (`TZ`); tests pin one. The same
+  zone goes to every device in `welcome` (`utcOffset`) for the control centre's clock (#94). A daily
   entry keeps "19:00", so it follows DST. Over a DST change it still fires once that day: a time
   in the skipped hour moves forward by the gap (02:30 → 03:30), a time in the repeated hour
   fires at the first of the two. `every` is plain elapsed time.
@@ -261,15 +294,21 @@ Every assistant session pays for the tool list and the instructions, whether it 
 not, so they stay small (#54). Measured with Reminders installed (bytes: JSON of the definitions;
 tokens: `@anthropic-ai/tokenizer`, the legacy Claude tokenizer, relative rather than exact):
 
-| What                                                                    | Bytes | Tokens |
-| ----------------------------------------------------------------------- | ----: | -----: |
-| `show` (the brief)                                                      | 1,679 |    513 |
-| `update`, `ask`, `dismiss`, `list`, `guide`                             | 2,833 |    694 |
-| the app tools and Reminders' actions ([apps.md](apps.md#the-mcp-tools)) | 4,427 |  1,095 |
-| instructions                                                            |   823 |    195 |
-| **an assistant session**                                                | 9,762 |  2,497 |
-| a watched session (no tools, its instructions)                          |   333 |     79 |
-| `guide` widget's answer (only when called)                              | 7,599 |  2,227 |
+| What                                                                    |  Bytes | Tokens |
+| ----------------------------------------------------------------------- | -----: | -----: |
+| `show` (the brief)                                                      |  1,679 |    513 |
+| `update`, `ask`, `dismiss`, `list`, `guide`                             |  2,833 |    694 |
+| the app tools and Reminders' actions ([apps.md](apps.md#the-mcp-tools)) |  4,427 |  1,095 |
+| instructions                                                            |    823 |    195 |
+| **an assistant session**                                                |  9,762 |  2,497 |
+| a watched session (no tools, its instructions)                          |    333 |     79 |
+| `guide` widget's answer (only when called)                              | 10,114 |  2,889 |
+| `guide` app's answer (only when called)                                 |  9,703 |  2,725 |
+
+The guide rows were measured for #96: the run-time countdown and the pomodoro example added
+1,142 and 3,045 bytes (324 and 890 tokens) to the two answers, and nothing to a session (`show`'s
+brief is unchanged). #96's review added the pomodoro's `stop` action and #95's the List's
+"one beside a caption" (the app answer +132 bytes, 37 tokens; the widget answer +22, 5).
 
 Before #54 `show` alone was 24,754 bytes (7,367 tokens): its input schema spelled out the whole
 catalog and its description was the design prompt, and an assistant session came to about 9,550
@@ -382,9 +421,22 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   - `question` (needs you): Claude's question; it is the headline while the state stays.
     `choices` (two strings, with a question): the widget is an **ask** with two buttons; the
     answer can be read with `GET` (an integration that can act on it polls; the Claude Code
-    plugin sends no choices, as its hooks cannot answer the session).
-  - `startedAt`: ISO 8601 or epoch ms, when the current state began. Default: when the hub saw
-    the state change (so the byline's time reads "how long it has been working / waiting / done").
+    plugin sends no choices, as its hooks cannot answer the session). Once answered, a second
+    later (after the device's "got it") the ask **settles** without waiting for a report (#94):
+    a notice with the check that is quiet from the start (calm, no peek, no dot, back down in
+    the attention order), the chosen option as its headline and the question as its detail, no
+    buttons; a long left marks it seen and it leaves by itself like a finished agent (its leave
+    time starts with the answer, so a restart inside the got-it second keeps it). **The same ask
+    repeated vs asked again:** while the answered ask is on the screen, any report of the same
+    question keeps it answered (inside the got-it second too: the settled look still comes one
+    second after the answer). Once it left (timed out or dismissed), a report that only repeats
+    the state (no `choices`) keeps it away and answered; a report that **carries the `choices`
+    again** asks again: a new ask, shown with its buttons, and `GET` has no answer until the
+    user gives a new one. A new question is always a new ask. Until then the first answer stays.
+  - Texts: control characters become spaces; then each is trimmed and cut as said.
+  - `startedAt`: ISO 8601 or epoch ms, when the current state began, from 1970 to a day after the
+    hub's clock (else `400`). Default: when the hub saw the state change (so the byline's time
+    reads "how long it has been working / waiting / done").
   - Leaving out `detail` or `question` while the state stays the same keeps them (a second
     signal for the same thing changes nothing); a new state starts without them.
   - Answers `200 {"widget":"agent-<id>"}`, or `400 {"error":…}`. Idempotent: the same report
@@ -401,8 +453,23 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   that left (or was dismissed on the device) stays away for another `done`; it comes back when it
   works or needs the user again, at the end of the stack (the OS has no "old place" for a widget
   yet).
+- **Order by attention (the default for the agents, #86, [ADR 0011](../adr/0011-widget-order-per-owner.md)):**
+  the hub orders the agents by what needs the user: asks first (the oldest on top), then failed,
+  done (the newest first), working (as they are), calm. The agents move among the places they
+  hold; other widgets keep theirs. `serve --agents-order fixed` (env `OPENSHRIMP_AGENTS_ORDER`)
+  keeps them by arrival instead, and the banner then says `order   agents by arrival`. The
+  order lives in `order.ts` (a setting per owner, the shape an app's would take); the OS's
+  `arrange` input does the moving and holds it while the user is on a widget, at most a minute
+  after their last press (the calm period, ADR 0011): an ask answered in the terminal leaves the
+  top by itself. Asks are ordered by the agent's `since` (when it began asking), so the order
+  holds across a restart. `--agents-order` with another value refuses to start; a bad
+  `OPENSHRIMP_AGENTS_ORDER` logs a warning and falls back to `attention` (unlike the hub's other
+  variables, which refuse: the order of the agents must not put a service into a restart loop).
 - An agent the hub hasn't heard from (any report, even an unchanged one) for six hours is
   removed: a session that died without saying goodbye does not stay on the screen for ever.
+  With a data dir the agents survive a restart, and the six hours count the downtime too
+  ([the data dir](#the-data-dir)): a harness that died while the hub was down shows its last
+  state until six hours after its last report, the same as one that dies while the hub runs.
 - The headline and the question are the user's words: the hub shows them on the screen (and so
   to `list` and every paired device) but never logs them.
 
@@ -470,8 +537,8 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   someone pose as it until `device remove`.
 - One scene for all: every connected device (several simulator tabs, a board) sees the same
   screen, and a button on one changes it for all. The profile is `square-240`.
-- Widgets live in memory: a restart starts empty (integrations report again on their next hook);
-  apps put their own widgets back. Apps, their stores and schedules live in the data dir (above),
+- Widgets shown over MCP live in memory: a restart starts without them. Reported agents and
+  apps' widgets come back from the data dir. Apps, their stores and schedules live in the data dir (above),
   mode 0700, readable by the user only.
 - App functions run in a sandbox (QuickJS-NG in WebAssembly, a fresh instance per run): no
   network, file system or host globals, only the tools the app was granted, with limits per run

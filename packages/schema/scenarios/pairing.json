@@ -1,62 +1,111 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "pairing",
   "title": "Pairing a phone",
   "description": "The pairing flow (R4Handoff, top row): a code to scan on white, a short code to compare, then the celebration.",
   "profile": "square-240",
   "start": "2026-12-04T10:00:00Z",
-  "sceneHint": { "layout": "focus", "focus": "pairing" },
+  "sceneHint": {
+    "layout": "focus",
+    "focus": "pairing"
+  },
   "widgets": {
     "pair-scan": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "calm", "surface": "white" },
+          "props": {
+            "status": "calm",
+            "surface": "white",
+            "kind": "device"
+          },
           "children": ["code", "label"]
         },
-        "code": { "type": "ScanCode", "props": { "data": "openshrimp://pair/7K2-94Q" } },
-        "label": { "type": "Label", "props": { "text": "Scan to pair" } }
+        "code": {
+          "type": "ScanCode",
+          "props": {
+            "data": "openshrimp://pair/7K2-94Q"
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Scan to pair"
+          }
+        }
       }
     },
     "pair-compare": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "calm" },
-          "children": ["code", "question", "choice"]
+          "props": {
+            "status": "calm",
+            "kind": "device"
+          },
+          "children": ["code", "label", "choice"]
         },
-        "code": { "type": "ShortCode", "props": { "code": "4815" } },
-        "question": {
+        "code": {
+          "type": "ShortCode",
+          "props": {
+            "code": "4815"
+          }
+        },
+        "label": {
           "type": "Label",
-          "props": { "text": "Same on your phone?", "short": "Pairing" }
+          "props": {
+            "text": "Same on your phone?"
+          }
         },
         "choice": {
           "type": "Choice",
           "props": {
             "options": [
-              { "label": "No", "value": "no" },
-              { "label": "Yes", "value": "yes" }
+              {
+                "label": "No",
+                "value": "no"
+              },
+              {
+                "label": "Yes",
+                "value": "yes"
+              }
             ]
           }
         }
       }
     },
     "paired": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "calm" },
+          "props": {
+            "status": "calm",
+            "kind": "device"
+          },
           "children": ["state", "celebrate", "detail"]
         },
-        "state": { "type": "Value", "props": { "text": "Paired" } },
-        "celebrate": { "type": "Celebrate", "props": {} },
-        "detail": { "type": "Detail", "props": { "text": "Phone connected" } }
+        "state": {
+          "type": "Headline",
+          "props": {
+            "text": "Paired"
+          }
+        },
+        "celebrate": {
+          "type": "Celebrate",
+          "props": {}
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "Phone connected"
+          }
+        }
       }
     }
   },
@@ -91,6 +140,10 @@
       "spec": "paired",
       "note": "the flow ends in the celebration"
     },
-    { "at": 22000, "type": "dismiss", "widget": "pairing" }
+    {
+      "at": 22000,
+      "type": "dismiss",
+      "widget": "pairing"
+    }
   ]
 }

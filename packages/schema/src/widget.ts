@@ -3,10 +3,12 @@ import { z } from "zod";
 import {
   ELEMENTS,
   ELEMENT_TYPES,
+  MARK_STATUSES,
   MAX_ELEMENTS,
   SCHEMA_VERSION,
   WidgetProps,
   type ElementType,
+  type Mark,
 } from "./catalog.ts";
 import { Countdown, Elapsed, Progress, TIME_DIRECTIVE_KEYS } from "./time.ts";
 
@@ -20,8 +22,37 @@ import { Countdown, Elapsed, Progress, TIME_DIRECTIVE_KEYS } from "./time.ts";
 export const INTERACTIVE: readonly ElementType[] = ["Choice", "PhoneOption", "Toggle"];
 /** Element keys: short, lower case, readable in events and patches. */
 export const ELEMENT_KEY = /^[a-z][a-z0-9-]{0,23}$/;
-/** A Value longer than this still validates, with a warning: values should be one word. */
-export const VALUE_SOFT_LIMIT = 12;
+/**
+ * Words that only say a state. A widget never writes one as its hero: the surface and the badge
+ * say it (round 5). Compared without case and trailing punctuation.
+ */
+export const STATE_WORDS = [
+  "working",
+  "done",
+  "failed",
+  "needs you",
+  "asks",
+  "waiting",
+  "finished",
+  "error",
+  "idle",
+];
+const isStateWord = (text: string) =>
+  STATE_WORDS.includes(
+    text
+      .trim()
+      .toLowerCase()
+      .replace(/[.!…]+$/, ""),
+  );
+
+/** What changed from version 1, said once where a version-1 widget is refused. */
+const VERSION_1 = `Version ${SCHEMA_VERSION} changed: a Shrimp is now kind "agent" on the Widget, a Result is mark on the Widget, Label and Value lost "short", and a phrase or a question goes in a Headline instead of a Value.`;
+
+/** Elements version 1 had, and what to write instead. */
+const GONE: Record<string, string> = {
+  Shrimp: `Shrimp is gone in version ${SCHEMA_VERSION}: set "kind": "agent" on the Widget root and the OS draws the shrimp as the widget's icon. Remove this element.`,
+  Result: `Result is gone in version ${SCHEMA_VERSION}: set "mark" ("check", "cross", "warning" or "info") on the Widget root and the OS draws it as a badge on the icon. Remove this element.`,
+};
 
 export const StateRef = z.strictObject({ $state: z.string().startsWith("/") });
 const TimeText = z.union([Countdown, Elapsed]);
@@ -346,7 +377,7 @@ export function validateWidget(input: unknown): ValidationResult {
   else if (spec.schemaVersion !== SCHEMA_VERSION)
     error(
       "/schemaVersion",
-      `schemaVersion is ${describeValue(spec.schemaVersion)}; this catalog reads schemaVersion ${SCHEMA_VERSION}.`,
+      `schemaVersion is ${describeValue(spec.schemaVersion)}; this catalog reads schemaVersion ${SCHEMA_VERSION}.${spec.schemaVersion === 1 ? ` ${VERSION_1}` : ""}`,
     );
   for (const k of Object.keys(spec))
     if (!["schemaVersion", "root", "elements", "state"].includes(k))
@@ -420,6 +451,10 @@ export function validateWidget(input: unknown): ValidationResult {
       );
       continue;
     }
+    if (typeof type === "string" && type in GONE) {
+      error(`${base}/type`, `${q(key)}: ${GONE[type]}`);
+      continue;
+    }
     if (typeof type !== "string" || !(ELEMENT_TYPES as readonly string[]).includes(type)) {
       error(
         `${base}/type`,
@@ -457,7 +492,15 @@ function checkProps(
     error(base, `${label}: props must be an object.`);
     return;
   }
-  const sub = substituteBindings(key, type, props, state);
+  if ((type === "Label" || type === "Value") && "short" in props) {
+    error(
+      `${base}/short`,
+      `${label}: "short" is gone in version ${SCHEMA_VERSION}; remove it. ${type === "Label" ? "The OS cuts a long name with an ellipsis instead of swapping it." : "A Value is short already: a number, a time or one word."}`,
+    );
+    const { short: _, ...rest } = props;
+    props = rest;
+  }
+  const sub = substituteBindings(key, type, props as Record<string, unknown>, state);
   issues.push(...sub.issues);
   const parsed = def.props.safeParse(sub.props);
   if (!parsed.success) {
@@ -514,17 +557,13 @@ function checkProps(
         );
       break;
     }
-    case "Value": {
+    case "Value":
+    case "Headline": {
       const text = p.text;
-      if (
-        !skipped("text") &&
-        typeof text === "string" &&
-        text.length > VALUE_SOFT_LIMIT &&
-        props.short === undefined
-      )
-        warn(
+      if (!skipped("text") && typeof text === "string" && isStateWord(text))
+        error(
           `${base}/text`,
-          `${label}: text is ${text.length} characters. A Value should be a number, a time or one word; if it is a question, add a one-word "short" (e.g. "asks") for small panes.`,
+          `${label}: "${text}" only says a state; the surface and the badge already say it. Write what is happening as a Headline in plain words (e.g. "Fixing the login redirect", "Tests pass").`,
         );
       break;
     }
@@ -539,7 +578,15 @@ function checkRoot(
   warn: (p: string, m: string) => void,
 ) {
   const base = ptr("elements", rootKey);
-  const props = isObject(root.props) ? root.props : {};
+  let props = isObject(root.props) ? root.props : {};
+  if (props.mark === "question") {
+    error(
+      `${base}/props/mark`,
+      `The root Widget: mark "question" is not yours to set; the OS draws it while a Choice waits for an answer. Remove the mark.`,
+    );
+    const { mark: _, ...rest } = props;
+    props = rest;
+  }
   const parsed = WidgetProps.safeParse(props);
   if (!parsed.success) {
     for (const iss of parsed.error.issues)
@@ -559,6 +606,9 @@ function checkRoot(
         `${base}/props/surface`,
         `The grey surface means status "working" (this widget is "${status}"). Drop the surface; status picks it.`,
       );
+    const mark = parsed.data.mark;
+    if (mark && !MARK_STATUSES[mark].includes(status))
+      error(`${base}/props/mark`, `The root Widget: ${markRule(mark, status)}`);
   }
 
   const children = root.children;
@@ -620,10 +670,15 @@ function checkRoot(
       `${base}/children`,
       `The Unit rides on a Value, but the widget has no Value; add one or drop the Unit.`,
     );
-  if (!counts.has("Label") && !counts.has("Value"))
+  if (counts.has("Headline") && counts.has("Value"))
     error(
       `${base}/children`,
-      `The widget has no Label and no Value, so nothing would remain when it shrinks to a strip. Add a Label (its name) or a Value.`,
+      `The widget has a Headline and a Value; it has one hero. Keep the Headline for a phrase, the Value for a number or a time, and move the other into a Detail.`,
+    );
+  if (!counts.has("Label") && !counts.has("Headline") && !counts.has("Value"))
+    error(
+      `${base}/children`,
+      `The widget has no Label, Headline or Value, so nothing would remain when it shrinks to a strip. Add a Label (its name) and a Headline or a Value.`,
     );
   if (
     parsed.success &&
@@ -635,6 +690,26 @@ function checkRoot(
       `${base}/props/surface`,
       `White means news (status "notice"); this widget is "${parsed.data.status}". Use white only for news or behind a ScanCode.`,
     );
+}
+
+/** Why a mark does not go with a status, and what to do instead. */
+function markRule(mark: Mark, status: string): string {
+  const allowed = MARK_STATUSES[mark].map((s) => `"${s}"`).join(" or ");
+  const why: Record<Mark, string> = {
+    check: "a check is news: done, it worked",
+    cross: "a cross is news or needs the user: it failed",
+    warning: "a warning is news or needs the user: it goes on, but look",
+    info: "an info is calm or news: something to know",
+  };
+  const working =
+    status === "working"
+      ? " A working widget wears no mark: grey already says it is not finished."
+      : "";
+  const calm =
+    status === "calm"
+      ? " A notice goes quiet (calm) by itself after a while and keeps its mark; a widget cannot ask for that."
+      : "";
+  return `mark "${mark}" does not go with status "${status}"; ${why[mark]}, so use status ${allowed}.${working}${calm}`;
 }
 
 /** Issues as plain lines, the form the hub hands back to a model. */

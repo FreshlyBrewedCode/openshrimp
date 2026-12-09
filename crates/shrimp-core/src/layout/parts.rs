@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use super::text::{Run, Str};
 use super::{Ctx, Draw, Hit, Key, Keyed, Part};
-use crate::tokens::{metrics, shrimp_look, type_scale, ColorRole, GlyphId};
+use crate::tokens::{metrics, shrimp_look, type_scale, ColorRole, GlyphId, Step};
 use crate::widget::{ChoiceOption, Mark};
 
 fn key(element: u8, part: Part) -> Key {
@@ -162,14 +162,16 @@ pub fn choice(
     hits: &mut Vec<Hit>,
 ) -> Vec<Keyed> {
     let m = metrics::CHOICE;
-    let bw = (w - m.gap) / 2.0;
+    // The gap per pane is catalog version 2's; the core keeps the full screen's until #68.
+    let gap = m.gap.get(Step::Full);
+    let bw = (w - gap) / 2.0;
     let size = type_scale::BUTTON.first(ctx.step, 17.0);
     let lh = type_scale::BUTTON.line_box(size);
     let chosen = chosen.filter(|&i| i < options.len());
     let primary = chosen.unwrap_or(primary);
     let mut out = Vec::new();
     for (i, o) in options.iter().enumerate().take(2) {
-        let bx = x + i as f32 * (bw + m.gap);
+        let bx = x + i as f32 * (bw + gap);
         let is_primary = i == primary;
         let dimmed = chosen.is_some() && !is_primary;
         if chosen.is_none() {

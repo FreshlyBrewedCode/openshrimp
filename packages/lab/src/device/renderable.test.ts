@@ -12,14 +12,22 @@ describe("compiled → renderable", () => {
     }
   });
 
-  test("the root lists the elements in keep-order, with the widget's status and surface", () => {
+  test("the root lists the elements in keep-order, with the widget's root props", () => {
     const spec = renderable(agentDefine("a", 0, { surface: "white" }));
     expect(spec.elements[spec.root]).toEqual({
       type: "Widget",
-      props: { status: "working", surface: "white" },
-      children: ["state", "name", "shrimp", "detail"],
+      props: {
+        status: "working",
+        surface: "white",
+        kind: "agent",
+        since: { $elapsed: "2026-12-04T09:00:00Z" },
+      },
+      children: ["state", "name", "detail"],
     });
-    expect(spec.elements.state).toEqual({ type: "Value", props: { text: "Working" } });
+    expect(spec.elements.state).toEqual({
+      type: "Headline",
+      props: { text: "Fixing the login redirect" },
+    });
   });
 
   test("an element called `widget` doesn't collide with the root", () => {

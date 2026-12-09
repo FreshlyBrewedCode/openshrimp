@@ -401,6 +401,7 @@ fn text_between_sizes_scales_smoothly() {
 }
 
 #[test]
+#[ignore = "headline: no baked size is reduced since catalog version 2 (the 96 value went); #68"]
 fn a_character_the_big_size_lacks_comes_from_a_smaller_one() {
     let big = baked::sizes_of(700).last().unwrap();
     assert!(big.reduced && big.mask('D').is_none() && big.mask('4').is_some());

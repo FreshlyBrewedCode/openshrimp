@@ -15,7 +15,7 @@ export function R4Handoff() {
     "calm",
     [
       ["ScanCode", { data: "OPENSHRIMP://PR/482" }],
-      ["Value", { text: "PR 482" }],
+      ["Value", { text: "#482" }],
       ["Label", { text: "Scan to open" }],
     ],
     "white",

@@ -668,11 +668,13 @@ export class Hub {
         "profile",
         `unknown profile "${m.profile}"; known: ${PROFILE_IDS.join(", ")}`,
       );
-    if (m.catalog > SCHEMA_VERSION)
+    // Widgets are written for one catalog version: a device on another would draw them wrong
+    // (ADR 0002, amendment 2), so it is told to update instead.
+    if (m.catalog !== SCHEMA_VERSION)
       return this.fatal(
         d,
         "catalog",
-        `this hub knows catalog version ${SCHEMA_VERSION}, not ${m.catalog}`,
+        `this hub speaks catalog version ${SCHEMA_VERSION}, not ${m.catalog}${m.catalog < SCHEMA_VERSION ? ": update the device's firmware" : ""}`,
       );
     d.cancelHello?.();
     d.cancelHello = null;

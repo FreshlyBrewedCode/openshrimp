@@ -19,7 +19,7 @@
   name@0: text 30,19.75 w22.16 lh19 15@600 #000000 "api"
   question@0: text 68.76,17.75 w141.24 lh23 22@700 #000000 "Push to main?"
 == strip: strip Row on orange · Value:show Label:show
-  name@0: text 30,8 w20.68 lh18 14@600 #000000 "api"
+  name@0: text 30,7.5 w22.16 lh19 15@600 #000000 "api"
   question@0: text 179.22,9 w30.78 lh16 15@700 #000000 "asks"
 == narrow: third Narrow on orange · Value:show Label:show
   question@0: text 12.66,96.5 w53.35 lh27 26@700 #000000 "asks"

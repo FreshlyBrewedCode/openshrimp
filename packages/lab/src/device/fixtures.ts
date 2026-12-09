@@ -7,10 +7,11 @@ export const agentDefine = (id = "w1", rev = 0, over: Partial<Define> = {}): Def
   id,
   rev,
   status: "working",
+  kind: "agent",
+  since: { $elapsed: "2026-12-04T09:00:00Z" },
   elements: [
-    { key: "state", type: "Value", props: { text: "Working" } },
+    { key: "state", type: "Headline", props: { text: "Fixing the login redirect" } },
     { key: "name", type: "Label", props: { text: "fix-auth" } },
-    { key: "shrimp", type: "Shrimp", props: { state: "working" } },
     {
       key: "detail",
       type: "Detail",
@@ -25,8 +26,9 @@ export const askDefine = (id = "ask1"): Define => ({
   id,
   rev: 0,
   status: "needs-you",
+  kind: "agent",
   elements: [
-    { key: "question", type: "Value", props: { text: "Push to main?", short: "asks" } },
+    { key: "question", type: "Headline", props: { text: "Push to main?" } },
     { key: "name", type: "Label", props: { text: "openshrimp" } },
     {
       key: "choice",

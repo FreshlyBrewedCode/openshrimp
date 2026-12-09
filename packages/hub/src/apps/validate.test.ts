@@ -104,7 +104,7 @@ describe("validate", () => {
     );
     const v = await validate(app, deps());
     expect(v.errors[0]).toContain(
-      `/functions/fire: the test run with params {"id":"r1"} failed: Error: tools.screen.show failed: Error at /elements/text/props/text: "text" (Value): text is 54 characters; the limit is 40.`,
+      `/functions/fire: the test run with params {"id":"r1"} failed: Error: tools.screen.show failed: Error at /elements/text/props/text: "text" (Headline): text is 54 characters; the limit is 40.`,
     );
   });
 });

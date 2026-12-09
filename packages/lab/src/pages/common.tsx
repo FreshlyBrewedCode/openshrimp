@@ -1,8 +1,11 @@
 import {
   color,
+  SCHEMA_VERSION,
   validateScenario,
   scenarios,
   type ElementType,
+  type Kind,
+  type Mark,
   type Scenario,
   type Status,
   type SurfaceName,
@@ -92,22 +95,41 @@ export function scenarioWidget(id: string, key: string): { widget: WidgetSpec; s
   return { widget, start: Date.parse(s.start) };
 }
 
+/** The root's props besides the status: the kind icon, the badge, the byline's time. */
+export interface RootProps {
+  kind?: Kind;
+  mark?: Mark;
+  since?: string | { $elapsed: string };
+}
+
 /**
- * A widget for a page cell: elements in keep-order as [type, props], keyed by position.
+ * A widget for a page cell: elements in keep-order as [type, props], keyed by position (a
+ * Label is `name`, a Headline `headline`, a Value `value`, so they morph across sizes).
  * Specs built here are the pages' own examples; they go through the same renderer.
  */
 export function widget(
   status: Status,
   elements: [ElementType, Record<string, unknown>][],
   surface?: Exclude<SurfaceName, "calm2">,
+  root: RootProps = {},
 ): WidgetSpec {
-  const keys = elements.map((_, i) => `e${i}`);
+  const NAMED: Partial<Record<ElementType, string>> = {
+    Label: "name",
+    Headline: "headline",
+    Value: "value",
+    Choice: "choice",
+  };
+  const keys = elements.map(([type], i) => NAMED[type] ?? `e${i}`);
   return {
-    schemaVersion: 1,
+    schemaVersion: SCHEMA_VERSION,
     root: "widget",
     elements: {
-      widget: { type: "Widget", props: surface ? { status, surface } : { status }, children: keys },
-      ...Object.fromEntries(elements.map(([type, props], i) => [`e${i}`, { type, props }])),
+      widget: {
+        type: "Widget",
+        props: { status, ...(surface ? { surface } : {}), ...root },
+        children: keys,
+      },
+      ...Object.fromEntries(elements.map(([type, props], i) => [keys[i], { type, props }])),
     },
   } as unknown as WidgetSpec;
 }

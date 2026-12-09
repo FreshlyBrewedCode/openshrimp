@@ -132,7 +132,7 @@ describe("hub end to end", () => {
 
     const bad = await client.callTool({
       name: "show",
-      arguments: { widget: { ...agentSpec(), schemaVersion: 2 } },
+      arguments: { widget: { ...agentSpec(), schemaVersion: 1 } },
     });
     expect(bad.isError).toBe(true);
     expect(textOf(bad)).toContain("Error at /schemaVersion");
@@ -145,13 +145,16 @@ describe("hub end to end", () => {
           ...agentSpec(),
           elements: {
             ...agentSpec().elements,
-            state: { type: "Value", props: { text: "Testing" } },
+            state: { type: "Headline", props: { text: "Running the tests" } },
           },
         },
       },
     });
     expect(up.isError).toBeFalsy();
-    expect(await device.next("patch")).toMatchObject({ id, set: { state: { text: "Testing" } } });
+    expect(await device.next("patch")).toMatchObject({
+      id,
+      set: { state: { text: "Running the tests" } },
+    });
 
     await client.callTool({ name: "dismiss", arguments: { id } });
     expect((await device.next("scene")).scene.panes).toEqual([]);
@@ -219,7 +222,7 @@ describe("hub end to end", () => {
     again.send(hello());
     await again.next("welcome");
     const define = await again.next("define");
-    expect(define.elements.map((e) => e.key)).toEqual(["state", "name", "shrimp", "detail"]);
+    expect(define.elements.map((e) => e.key)).toEqual(["state", "name", "detail"]);
     expect((await again.next("scene")).scene.panes).toHaveLength(1);
   });
 

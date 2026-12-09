@@ -14,7 +14,7 @@ function widget(
   rootProps: Record<string, unknown> = { status: "calm" },
 ): TestWidget {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     root: "widget",
     elements: {
       widget: { type: "Widget", props: rootProps, children: ["value", ...Object.keys(extra)] },
@@ -35,19 +35,18 @@ function expectError(input: unknown, path: string, fragment: string) {
 }
 
 describe("good widgets", () => {
-  test("the agent widget from the ladder", () => {
+  test("the agent widget: a byline and a headline", () => {
     const agent = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       root: "widget",
       elements: {
         widget: {
           type: "Widget",
-          props: { status: "working" },
-          children: ["state", "name", "shrimp", "detail"],
+          props: { status: "working", kind: "agent", since: { $elapsed: "2026-12-04T09:12:30Z" } },
+          children: ["headline", "name", "detail"],
         },
-        state: { type: "Value", props: { text: "Working" } },
+        headline: { type: "Headline", props: { text: "Fixing the login redirect" } },
         name: { type: "Label", props: { text: "fix-auth" } },
-        shrimp: { type: "Shrimp", props: { state: "working" } },
         detail: {
           type: "Detail",
           props: { text: ["npm test", { $elapsed: "2026-12-04T09:12:30Z" }] },
@@ -102,7 +101,6 @@ describe("good widgets", () => {
           type: "Trend",
           props: { values: [1, 2, 3, 2, 5, 4, 3, 2, 3, 1, 2, 4], highlight: 4 },
         },
-        result: { type: "Result", props: { mark: "cross" } },
         celebrate: { type: "Celebrate", props: {} },
       },
       {
@@ -121,7 +119,6 @@ describe("good widgets", () => {
             primary: 1,
           },
         },
-        shrimp: { type: "Shrimp", props: { state: "asleep" } },
       },
       {
         phone: {
@@ -139,15 +136,158 @@ describe("good widgets", () => {
       const r = validateWidget(widget(extra));
       expect(formatIssues(r.issues)).toBe("");
     }
+    const headline = widget({}, { status: "notice", kind: "mail", mark: "check", since: "now" });
+    headline.elements.value = { type: "Headline", props: { text: "Message sent" } };
+    expect(formatIssues(validateWidget(headline).issues)).toBe("");
   });
 
-  test("a long question with a short form validates without a warning", () => {
-    const w = widget({}, { status: "needs-you" });
-    w.elements.value = {
-      type: "Value",
-      props: { text: "Run the migration on staging?", short: "asks" },
-    };
+  test("an ask: a question as the Headline and a Choice, no mark (the OS draws it)", () => {
+    const w = widget(
+      {
+        name: { type: "Label", props: { text: "docs" } },
+        choice: {
+          type: "Choice",
+          props: {
+            options: [
+              { label: "Keep", value: "keep" },
+              { label: "Delete", value: "delete" },
+            ],
+          },
+        },
+      },
+      { status: "needs-you", kind: "agent", since: { $elapsed: "2026-12-04T09:12:30Z" } },
+    );
+    w.elements.value = { type: "Headline", props: { text: "Delete the dist folder?" } };
     expect(validateWidget(w).issues).toEqual([]);
+  });
+
+  test("kind defaults to app; every kind validates", () => {
+    for (const kind of ["agent", "timer", "reminder", "mail", "battery", "device", "app"])
+      expect(validateWidget(widget({}, { status: "calm", kind })).ok).toBe(true);
+    expectError(
+      widget({}, { status: "calm", kind: "rocket" }),
+      "/elements/widget/props/kind",
+      'kind is "rocket"; use one of: "agent", "timer"',
+    );
+  });
+});
+
+describe("marks against statuses (round 5's table)", () => {
+  const STATUSES = ["calm", "working", "notice", "needs-you"] as const;
+  const TABLE: Record<string, readonly string[]> = {
+    check: ["notice"],
+    cross: ["notice", "needs-you"],
+    warning: ["notice", "needs-you"],
+    info: ["calm", "notice"],
+  };
+  for (const [mark, allowed] of Object.entries(TABLE))
+    for (const status of STATUSES)
+      test(`${mark} on ${status}: ${allowed.includes(status) ? "yes" : "rejected"}`, () => {
+        const r = validateWidget(widget({}, { status, mark }));
+        expect(r.ok).toBe(allowed.includes(status));
+        if (!r.ok)
+          expectError(
+            widget({}, { status, mark }),
+            "/elements/widget/props/mark",
+            `mark "${mark}" does not go with status "${status}"`,
+          );
+      });
+
+  test("no mark goes with every status", () => {
+    for (const status of STATUSES) expect(validateWidget(widget({}, { status })).ok).toBe(true);
+  });
+
+  test("the reasons say what to do", () => {
+    expectError(
+      widget({}, { status: "working", mark: "check" }),
+      "/elements/widget/props/mark",
+      'use status "notice". A working widget wears no mark',
+    );
+    expectError(
+      widget({}, { status: "calm", mark: "check" }),
+      "/elements/widget/props/mark",
+      "goes quiet (calm) by itself",
+    );
+    expectError(
+      widget({}, { status: "needs-you", mark: "question" }),
+      "/elements/widget/props/mark",
+      'mark "question" is not yours to set; the OS draws it',
+    );
+  });
+
+  test("failed on black: a notice with surface black and the cross", () => {
+    expect(
+      validateWidget(widget({}, { status: "notice", surface: "black", mark: "cross" })).ok,
+    ).toBe(true);
+  });
+});
+
+describe("version 1 widgets are refused with what to change", () => {
+  test("schemaVersion 1 says what changed", () => {
+    expectError(
+      { ...widget(), schemaVersion: 1 },
+      "/schemaVersion",
+      'schemaVersion is 1; this catalog reads schemaVersion 2. Version 2 changed: a Shrimp is now kind "agent" on the Widget, a Result is mark on the Widget',
+    );
+  });
+
+  test("a Shrimp and a Result", () => {
+    expectError(
+      widget({ shrimp: { type: "Shrimp", props: { state: "working" } } }),
+      "/elements/shrimp/type",
+      'Shrimp is gone in version 2: set "kind": "agent" on the Widget root',
+    );
+    expectError(
+      widget({ result: { type: "Result", props: { mark: "check" } } }),
+      "/elements/result/type",
+      'Result is gone in version 2: set "mark"',
+    );
+  });
+
+  test("short on a Label or a Value", () => {
+    expectError(
+      widget({ label: { type: "Label", props: { text: "api · fix-auth", short: "api" } } }),
+      "/elements/label/props/short",
+      '"short" is gone in version 2; remove it. The OS cuts a long name',
+    );
+    const w = widget();
+    w.elements.value = { type: "Value", props: { text: "asks", short: "asks" } };
+    expectError(w, "/elements/value/props/short", '"short" is gone in version 2');
+  });
+
+  test("a state word or a question as the Value", () => {
+    const working = widget();
+    working.elements.value = { type: "Value", props: { text: "Working" } };
+    expectError(
+      working,
+      "/elements/value/props/text",
+      '"Working" only says a state; the surface and the badge already say it. Write what is happening as a Headline',
+    );
+    const done = widget();
+    done.elements.value = { type: "Headline", props: { text: "Done." } };
+    expectError(done, "/elements/value/props/text", '"Done." only says a state');
+    const question = widget();
+    question.elements.value = { type: "Value", props: { text: "Run the migration on staging?" } };
+    expectError(
+      question,
+      "/elements/value/props/text",
+      "text is 29 characters; the limit is 12. A Value is a number, a time or one word; a phrase or a question goes in a Headline.",
+    );
+  });
+
+  test("a Headline and a Value together; a Headline too long", () => {
+    expectError(
+      widget({ head: { type: "Headline", props: { text: "Pasta water boiling" } } }),
+      "/elements/widget/children",
+      "The widget has a Headline and a Value; it has one hero.",
+    );
+    const long = widget();
+    long.elements.value = { type: "Headline", props: { text: "x".repeat(41) } };
+    expectError(
+      long,
+      "/elements/value/props/text",
+      "text is 41 characters; the limit is 40. A Headline is a phrase of at most 40 characters",
+    );
   });
 });
 
@@ -178,11 +318,11 @@ describe("bad widgets: readable, actionable errors", () => {
     );
   });
 
-  test("an unknown shrimp state", () => {
+  test("an unknown list row state", () => {
     expectError(
-      widget({ shrimp: { type: "Shrimp", props: { state: "dancing" } } }),
-      "/elements/shrimp/props/state",
-      'state is "dancing"; use one of: "idle", "working", "asleep", "asks".',
+      widget({ list: { type: "List", props: { rows: [{ text: "Keys", state: "maybe" }] } } }),
+      "/elements/list/props/rows/0/state",
+      'rows[0].state is "maybe"; use one of: "done", "current", "todo".',
     );
   });
 
@@ -232,7 +372,7 @@ describe("bad widgets: readable, actionable errors", () => {
     expectError(
       widget({ card: { type: "Card", props: {} } }),
       "/elements/card/type",
-      "not in the device catalog. Use one of: Label, Value",
+      "not in the device catalog. Use one of: Label, Headline, Value",
     );
   });
 
@@ -341,8 +481,8 @@ describe("bad widgets: readable, actionable errors", () => {
 
   test("composition rules", () => {
     const noName = widget();
-    noName.elements.value = { type: "Shrimp", props: { state: "idle" } };
-    expectError(noName, "/elements/widget/children", "no Label and no Value");
+    noName.elements.value = { type: "Bar", props: { value: 0.5 } };
+    expectError(noName, "/elements/widget/children", "no Label, Headline or Value");
 
     const unit = widget({ unit: { type: "Unit", props: { text: "°" } } });
     unit.elements.value = { type: "Label", props: { text: "x" } };
@@ -417,17 +557,19 @@ describe("bad widgets: readable, actionable errors", () => {
     expectError(
       widget({ label: { type: "Label", props: { text: "x", color: "red" } } }),
       "/elements/label/props",
-      'unknown prop "color"; this element takes: "text", "short". There are no colours or styles to set: the widget\'s status (on the Widget) sets the surface and every colour, and the OS sizes and places the elements.',
+      'unknown prop "color"; this element takes: "text". There are no colours or styles to set: the widget\'s status (on the Widget) sets the surface and every colour, and the OS sizes and places the elements.',
     );
     expectError(
       widget({ label: { type: "Label", props: { text: "x", fontSize: 12 } } }),
       "/elements/label/props",
-      'unknown prop "fontSize"; this element takes: "text", "short". There are no colours',
+      'unknown prop "fontSize"; this element takes: "text". There are no colours',
     );
     // Not styling: no hint.
     expect(
       errors(widget({ label: { type: "Label", props: { text: "x", note: "y" } } }))[0]?.message,
-    ).toBe('"label" (Label): unknown prop "note"; this element takes: "text", "short".');
+    ).toBe(
+      '"label" (Label): unknown prop "note"; this element takes: "text". A Label is one name (a project, a room, an app); the OS cuts it if it must.',
+    );
     expectError(
       widget({ toggle: { type: "Toggle", props: { on: "yes" } } }),
       "/elements/toggle/props/on",
@@ -437,11 +579,11 @@ describe("bad widgets: readable, actionable errors", () => {
 
   test("envelope: schemaVersion, keys, top-level fields", () => {
     const { schemaVersion: _, ...noVersion } = widget();
-    expectError(noVersion, "/schemaVersion", 'add "schemaVersion": 1');
+    expectError(noVersion, "/schemaVersion", 'add "schemaVersion": 2');
     expectError(
-      { ...widget(), schemaVersion: 2 },
+      { ...widget(), schemaVersion: 3 },
       "/schemaVersion",
-      "this catalog reads schemaVersion 1",
+      "this catalog reads schemaVersion 2",
     );
     expectError(
       { ...widget(), layout: "grid" },
@@ -455,14 +597,5 @@ describe("bad widgets: readable, actionable errors", () => {
     );
     expectError(42, "", "A widget is a JSON object");
     expectError("hello", "", "The widget is a string; pass the JSON object itself");
-  });
-
-  test("a long value without a short form is a warning, not an error", () => {
-    const w = widget();
-    w.elements.value = { type: "Value", props: { text: "Review 12 changed files?" } };
-    const r = validateWidget(w);
-    expect(r.ok).toBe(true);
-    expect(r.issues).toHaveLength(1);
-    expect(r.issues[0]?.severity).toBe("warning");
   });
 });

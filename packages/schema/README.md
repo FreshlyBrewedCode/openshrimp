@@ -11,9 +11,11 @@ Plain JSON, no comments, no TypeScript-only constructs:
   durations between scenes), and per form-factor profile
   (`square-240`) the canvas, pane sizes, stack limits, type scale (sizes, weight, tracking, line
   height), narrow-pane sizes, drop table and element metrics (sizes, gaps, paddings).
-- [`glyphs.json`](glyphs.json): the shapes lifted from the boards (shrimp and its eyes per
-  state, result disc and marks, handoff glyph, phone mark) as arcs, circles, rects and SVG
-  paths, each painted with a colour role the renderer maps to the surface.
+- [`glyphs.json`](glyphs.json): the shapes lifted from the boards (the kind icons `kind*`, the
+  five badges `badge*`, the shrimp and its eyes, the answered check, handoff glyph, phone mark)
+  as arcs, circles, rects and SVG paths (moves, lines and curves: no arcs, the Rust baker draws
+  none), each painted with a colour role the renderer maps to the surface. `disc*` and
+  `markCross` are version 1's result marks, kept until the Rust core follows (#68).
 - [`scenarios/*.json`](scenarios/): widgets plus a timeline both renderers play.
 - [`generated/`](generated/): JSON Schemas for widgets, app manifests (`app.schema.json`), scenarios, tokens and glyphs, and the LLM prompt
   (`prompt.md`). Generated from the Zod schemas by `bun run generate`; a test fails when they are
@@ -28,8 +30,9 @@ Everything is exported from `@openshrimp/schema`:
 - `widgetBrief()` / `widgetGuide()`: what the hub's MCP tools teach, generated from the catalog: the
   brief in `show`'s description (elements, props, text limits, the main rules) and the whole
   prompt plus examples that `guide {"topic": "widget"}` returns.
-- `ELEMENTS`, `ELEMENT_TYPES`, `DROPS_BELOW`: the 18 elements with props, description, fallback,
-  events and limits.
+- `ELEMENTS`, `ELEMENT_TYPES`, `DROPS_BELOW`: the 17 elements with props, description, fallback,
+  events and limits; `KINDS`, `MARKS`, `MARK_STATUSES`: the root's icons and badges, and which
+  mark goes with which status.
 - `evaluateTime`, `timeDirectives`: `$countdown`, `$elapsed`, `$progress` (reference version).
 - `resolveWidget`: a widget with bindings and time values resolved at a moment (for the lab).
 - `validateScenario`, `applyStep`, `scenarios`: the scenario files, checked and playable.
@@ -45,28 +48,30 @@ Everything is exported from `@openshrimp/schema`:
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "root": "widget",
   "elements": {
     "widget": {
       "type": "Widget",
-      "props": { "status": "working" },
-      "children": ["state", "name", "shrimp", "detail"]
+      "props": {
+        "status": "working",
+        "kind": "agent",
+        "since": { "$elapsed": "2026-12-04T09:12:30Z" }
+      },
+      "children": ["headline", "name", "detail"]
     },
-    "state": { "type": "Value", "props": { "text": "Working" } },
+    "headline": { "type": "Headline", "props": { "text": "Fixing the login redirect" } },
     "name": { "type": "Label", "props": { "text": "fix-auth" } },
-    "shrimp": { "type": "Shrimp", "props": { "state": "working" } },
-    "detail": {
-      "type": "Detail",
-      "props": { "text": ["npm test", { "$elapsed": "2026-12-04T09:12:30Z" }] }
-    }
+    "detail": { "type": "Detail", "props": { "text": ["Edit", "auth/redirect.ts"] } }
   }
 }
 ```
 
 json-render's flat spec: a `Widget` root whose `children` list every element, **most important
 first**. That order is the keep-order: as the pane shrinks the OS keeps the first elements and
-drops the rest. It says nothing about where things go; the OS places elements by type.
+drops the rest. It says nothing about where things go; the OS places elements by type: the
+byline (the kind icon with the mark as its badge, the Label, `since`) first, the Headline or
+Value under it.
 
 ## Scripts
 

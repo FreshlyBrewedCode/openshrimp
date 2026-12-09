@@ -129,11 +129,10 @@ describe("list", () => {
       ],
     });
     expect(listed.widgets[1]).toMatchObject({ id: "agent-s1", owner: "agents", status: "working" });
+    expect(listed.widgets[1]).toMatchObject({ kind: "agent" });
     expect(listed.widgets[1].elements.map((e: { type: string }) => e.type)).toEqual([
-      "Value",
+      "Headline",
       "Label",
-      "Shrimp",
-      "Detail",
     ]);
   });
 
@@ -226,7 +225,7 @@ describe("show's brief and the guide", () => {
   };
   const tooLong = () => {
     const w = notice("x");
-    w.elements.value.props.text = "a".repeat(41);
+    w.elements.value = { type: "Headline", props: { text: "a".repeat(41) } } as never;
     return w;
   };
 
@@ -238,7 +237,8 @@ describe("show's brief and the guide", () => {
     });
     expect(show.description).toContain(widgetBrief());
     for (const t of ELEMENT_TYPES) expect(show.description).toContain(`${t}{`);
-    expect(JSON.stringify(show).length).toBeLessThan(1800);
+    // Version 2 names the root's props (kind, mark, since) too: 1836 bytes (1800 before).
+    expect(JSON.stringify(show).length).toBeLessThan(1900);
   });
 
   test("the full schema up front, on request", () => {

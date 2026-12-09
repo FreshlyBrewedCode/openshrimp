@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { checkManifest, checkParams, paramsJsonSchema, usedTools, type ParamSpec } from "./app.ts";
 
 const notice = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   root: "widget",
   elements: {
     widget: { type: "Widget", props: { status: "notice" }, children: ["value", "label"] },
@@ -11,11 +11,11 @@ const notice = {
   },
 };
 const ask = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   root: "widget",
   elements: {
     widget: { type: "Widget", props: { status: "needs-you" }, children: ["text", "choice"] },
-    text: { type: "Value", props: { text: { $state: "/text" } } },
+    text: { type: "Headline", props: { text: { $state: "/text" } } },
     choice: {
       type: "Choice",
       props: {
@@ -98,7 +98,7 @@ describe("checkManifest", () => {
     const bad = structuredClone(notice) as typeof notice;
     (bad.elements.label.props as { text: string }).text = "x".repeat(40);
     expect(errors(app({ widgets: { count: bad, ask } }))).toEqual([
-      '/widgets/count/elements/label/props/text: Template "count": "label" (Label): text is 40 characters; the limit is 24.',
+      '/widgets/count/elements/label/props/text: Template "count": "label" (Label): text is 40 characters; the limit is 24. A Label is one name (a project, a room, an app); the OS cuts it if it must.',
     ]);
   });
 

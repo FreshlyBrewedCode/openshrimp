@@ -102,6 +102,57 @@
             "orange"
           ]
         },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "timer",
+            "reminder",
+            "mail",
+            "battery",
+            "device",
+            "app"
+          ]
+        },
+        "mark": {
+          "type": "string",
+          "enum": [
+            "check",
+            "cross",
+            "warning",
+            "info"
+          ]
+        },
+        "since": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8
+            },
+            {
+              "type": "object",
+              "properties": {
+                "$elapsed": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "clock",
+                    "short"
+                  ]
+                }
+              },
+              "required": [
+                "$elapsed"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
         "elements": {
           "maxItems": 8,
           "type": "array",
@@ -125,11 +176,39 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 24
-                      },
-                      "short": {
+                      }
+                    },
+                    "required": [
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "key",
+                  "type",
+                  "props"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,23}$"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "Headline"
+                  },
+                  "props": {
+                    "type": "object",
+                    "properties": {
+                      "text": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 12
+                        "maxLength": 40
                       }
                     },
                     "required": [
@@ -166,7 +245,7 @@
                               {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 40
+                                "maxLength": 12
                               },
                               {
                                 "type": "number"
@@ -220,11 +299,6 @@
                             ]
                           }
                         ]
-                      },
-                      "short": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 10
                       }
                     },
                     "required": [
@@ -713,43 +787,6 @@
                   },
                   "type": {
                     "type": "string",
-                    "const": "Shrimp"
-                  },
-                  "props": {
-                    "type": "object",
-                    "properties": {
-                      "state": {
-                        "type": "string",
-                        "enum": [
-                          "idle",
-                          "working",
-                          "asleep",
-                          "asks"
-                        ]
-                      }
-                    },
-                    "required": [
-                      "state"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "required": [
-                  "key",
-                  "type",
-                  "props"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "key": {
-                    "type": "string",
-                    "pattern": "^[a-z][a-z0-9-]{0,23}$"
-                  },
-                  "type": {
-                    "type": "string",
                     "const": "Trend"
                   },
                   "props": {
@@ -771,41 +808,6 @@
                     },
                     "required": [
                       "values"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "required": [
-                  "key",
-                  "type",
-                  "props"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "key": {
-                    "type": "string",
-                    "pattern": "^[a-z][a-z0-9-]{0,23}$"
-                  },
-                  "type": {
-                    "type": "string",
-                    "const": "Result"
-                  },
-                  "props": {
-                    "type": "object",
-                    "properties": {
-                      "mark": {
-                        "type": "string",
-                        "enum": [
-                          "check",
-                          "cross"
-                        ]
-                      }
-                    },
-                    "required": [
-                      "mark"
                     ],
                     "additionalProperties": false
                   }

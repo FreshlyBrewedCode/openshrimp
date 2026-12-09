@@ -9,7 +9,10 @@ import { focusTarget, visible, type OsState, type WidgetEntry } from "./state.ts
  * Geometry on the 240 square: focus is one 240 pane. A stack splits the canvas into equal panes
  * (half, third, quarter) with the profile's pane gap between them. An accordion folds every
  * pane but the open one to a strip (34) and gives the open one the rest; its size class is the
- * largest that fits. A peek is a strip over the focused pane's edge.
+ * largest that fits. An open ask is never left below `stack.askMin` (a third: its buttons show
+ * down to there): the strips give way down to `stack.minStrip` (30) to make room, so in an
+ * accordion of six the ask takes 80 and the strips 30 (round 5, R5bMixed). A peek is a strip
+ * over the focused pane's edge.
  */
 export function sceneOf(s: OsState): Scene {
   const p = profile(s.profile);
@@ -57,7 +60,15 @@ export function sceneOf(s: OsState): Scene {
   const n = vis.length;
   const free = canvas - (n - 1) * p.paneGap;
   if (s.open) {
-    const openLength = free - (n - 1) * strip;
+    const open = vis.find((w) => w.id === s.open!.widget);
+    const askMin = sizes.find((x) => x.name === p.stack.askMin)!.size;
+    let stripLength = strip;
+    let openLength = free - (n - 1) * strip;
+    // An ask (also for the second its answer shows) keeps its buttons: the strips give way.
+    if (open?.status === "needs-you" && openLength < askMin) {
+      stripLength = Math.max(p.stack.minStrip, Math.floor((free - askMin) / (n - 1)));
+      openLength = free - (n - 1) * stripLength;
+    }
     const size = sizes.find((x) => x.size <= openLength)?.name ?? "strip";
     return {
       ...base,
@@ -66,7 +77,7 @@ export function sceneOf(s: OsState): Scene {
       panes: vis.map((w) =>
         w.id === s.open!.widget
           ? { ...pane(w, size, openLength), open: true as const }
-          : pane(w, "strip", strip),
+          : pane(w, "strip", stripLength),
       ),
     };
   }

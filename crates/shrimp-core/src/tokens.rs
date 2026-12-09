@@ -52,6 +52,17 @@ impl PerStep {
     }
 }
 
+/// A list token that varies by pane step (e.g. a headline's lines per size); empty where unset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PerStepList(pub [&'static [f32]; STEP_COUNT]);
+
+impl PerStepList {
+    /// The list at `step` (empty where the tokens leave it unset).
+    pub const fn get(&self, step: Step) -> &'static [f32] {
+        self.0[step as usize]
+    }
+}
+
 /// A text role of the type scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypeStyle {

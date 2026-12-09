@@ -147,7 +147,7 @@ describe("Reminders through MCP, end to end", () => {
       status: "needs-you",
     });
     expect(due[0]!.elements).toEqual([
-      { key: "text", type: "Value", text: "Take out the trash", short: "due" },
+      { key: "text", type: "Headline", text: "Take out the trash" },
       {
         key: "choice",
         type: "Choice",
@@ -156,8 +156,9 @@ describe("Reminders through MCP, end to end", () => {
           { label: "Done", value: "done" },
         ],
       },
-      { key: "label", type: "Label", text: "Reminder" },
+      { key: "label", type: "Label", text: "Reminders" },
     ]);
+    expect(due[0]).toMatchObject({ kind: "reminder" });
     expect(h.device.of("define").some((m) => m.id === "reminders.due.r1")).toBe(true);
     expect(JSON.parse((await h.call("reminders_list")).text).reminders[0]).toMatchObject({
       id: "r1",
@@ -171,7 +172,7 @@ describe("Reminders through MCP, end to end", () => {
     await h.advance(ANSWERED_MS);
     let screen = (await h.screen()).widgets;
     expect(screen.map((w) => [w.id, w.status])).toEqual([["reminders.done.r1", "notice"]]);
-    expect(screen[0]!.elements[1]).toMatchObject({ type: "Result", mark: "check" });
+    expect(screen[0]).toMatchObject({ kind: "reminder", mark: "check" });
     let list = JSON.parse((await h.call("reminders_list")).text);
     expect(list.reminders.map((r: { id: string }) => r.id)).toEqual(["r2"]);
 
@@ -280,11 +281,11 @@ describe("apps and a signed device, together", () => {
     const asked = h.serving.hub.waitForChoice(
       (
         h.serving.hub.show({
-          schemaVersion: 1,
+          schemaVersion: 2,
           root: "w",
           elements: {
             w: { type: "Widget", props: { status: "needs-you" }, children: ["q", "choice"] },
-            q: { type: "Value", props: { text: "Push?" } },
+            q: { type: "Headline", props: { text: "Push?" } },
             choice: {
               type: "Choice",
               props: {
@@ -353,7 +354,7 @@ describe("an app built through the tools, end to end", () => {
       state: { fired: 0 },
       widgets: {
         card: {
-          schemaVersion: 1,
+          schemaVersion: 2,
           root: "widget",
           elements: {
             widget: { type: "Widget", props: { status: "calm" }, children: ["value", "label"] },

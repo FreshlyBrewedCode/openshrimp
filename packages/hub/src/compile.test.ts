@@ -39,8 +39,8 @@ describe("compile", () => {
   test("keeps the keep-order and leaves time bindings for the device", () => {
     const c = compile(spec(agentSpec()), {});
     expect(c.status).toBe("working");
-    expect(c.elements.map((e) => e.key)).toEqual(["state", "name", "shrimp", "detail"]);
-    expect(c.elements[3]!.props.text).toEqual(["npm test", { $elapsed: "2026-12-04T09:00:00Z" }]);
+    expect(c.elements.map((e) => e.key)).toEqual(["state", "name", "detail"]);
+    expect(c.elements[2]!.props.text).toEqual(["npm test", { $elapsed: "2026-12-04T09:00:00Z" }]);
     asDefine(c);
   });
 
@@ -115,24 +115,35 @@ describe("fallbacks", () => {
       asDefine(c);
     });
 
-  test("a chain: Celebrate → Result, and on to nothing when Result is missing too", () => {
+  test("Celebrate has no fallback in version 2: a device without it keeps the headline", () => {
     const s = spec({
       schemaVersion: SCHEMA_VERSION,
       root: "w",
       elements: {
-        w: { type: "Widget", props: { status: "notice" }, children: ["v", "c"] },
-        v: { type: "Value", props: { text: "Merged" } },
+        w: { type: "Widget", props: { status: "notice", mark: "check" }, children: ["v", "c"] },
+        v: { type: "Headline", props: { text: "Merged" } },
         c: { type: "Celebrate", props: {} },
       },
     });
-    expect(compile(s, {}, without("Celebrate")).elements[1]).toEqual({
-      key: "c",
-      type: "Result",
-      props: { mark: "check" },
+    const c = compile(s, {}, without("Celebrate"));
+    expect(c.elements.map((e) => e.key)).toEqual(["v"]);
+    expect(c.mark).toBe("check");
+  });
+
+  test("the root's kind, mark and since travel with the define", () => {
+    const s = agentSpec();
+    s.elements.widget.props = {
+      status: "notice",
+      kind: "agent",
+      mark: "check",
+      since: { $elapsed: "2026-12-04T09:00:00Z" },
+    } as never;
+    expect(compile(spec(s), {})).toMatchObject({
+      status: "notice",
+      kind: "agent",
+      mark: "check",
+      since: { $elapsed: "2026-12-04T09:00:00Z" },
     });
-    expect(compile(s, {}, without("Celebrate", "Result")).elements.map((e) => e.key)).toEqual([
-      "v",
-    ]);
   });
 
   test("a fallback that would be a second Bar is dropped", () => {
@@ -150,8 +161,8 @@ describe("fallbacks", () => {
   });
 
   test("an element without a fallback is dropped", () => {
-    const c = compile(spec(agentSpec()), {}, without("Shrimp"));
-    expect(c.elements.map((e) => e.key)).toEqual(["state", "name", "detail"]);
+    const c = compile(spec(agentSpec()), {}, without("Detail"));
+    expect(c.elements.map((e) => e.key)).toEqual(["state", "name"]);
   });
 });
 

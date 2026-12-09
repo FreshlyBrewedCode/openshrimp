@@ -104,6 +104,22 @@ pub fn handle(cmd: &str) -> bool {
             let n = w.next().and_then(|s| s.parse().ok()).unwrap_or(20usize);
             Box::new(move || bench(n))
         }
+        #[cfg(all(
+            feature = "bench",
+            any(feature = "pake-spake2", feature = "pake-cpace")
+        ))]
+        Some("pake-bench") => {
+            let n = w.next().and_then(|s| s.parse().ok()).unwrap_or(20usize);
+            let kb = w.next().and_then(|s| s.parse().ok()).unwrap_or(24usize);
+            Box::new(move || pake::bench(n, kb * 1024))
+        }
+        #[cfg(any(feature = "pake-spake2", feature = "pake-cpace"))]
+        Some("pake-listen") => {
+            let port = w.next().and_then(|s| s.parse().ok()).unwrap_or(7971u16);
+            let count = w.next().and_then(|s| s.parse().ok()).unwrap_or(20usize);
+            let code = w.next().unwrap_or("481516").to_string();
+            Box::new(move || pake::listen(port, count, &code))
+        }
         Some("noise-listen") => {
             let port = w.next().and_then(|s| s.parse().ok()).unwrap_or(7971u16);
             let count = w.next().and_then(|s| s.parse().ok()).unwrap_or(60usize);
@@ -551,5 +567,188 @@ mod tls {
         })();
         unsafe { sys::esp_tls_conn_destroy(tls) };
         res
+    }
+}
+
+#[cfg(any(feature = "pake-spake2", feature = "pake-cpace"))]
+mod pake {
+    //! Spike #110: the device's side of ADR 0010's pairing (the PAKE inside NX) on the board.
+    //!
+    //! - `pake-bench [n] [stack KB]`: in memory, per PAKE: `n` exchanges (the device's side
+    //!   timed: its reply, then the check of the hub's mac), the device's heap, and the stack of
+    //!   a fresh thread that runs only the device's side (default 24 KB; `12` runs it in 12 KB).
+    //! - `pake-listen <port> <count> <code>`: a peer connects (the TCP direction reversed, as in
+    //!   #83) and sends `S` (SPAKE2) or `K` (CPace); the board pairs as the device, showing
+    //!   `code`. Each session runs on a fresh 24 KB thread: wall time, the device's work, heap
+    //!   and stack per session.
+
+    use super::*;
+    use link::pair::{self, Pake};
+
+    fn pakes() -> Vec<Pake> {
+        vec![
+            #[cfg(feature = "pake-spake2")]
+            Pake::Spake2,
+            #[cfg(feature = "pake-cpace")]
+            Pake::CPace,
+        ]
+    }
+
+    /// Runs `f` on a fresh thread with `stack` bytes; returns its result and the stack it used.
+    fn on_thread<T: Send + 'static>(
+        stack: usize,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<(T, u32)> {
+        std::thread::Builder::new()
+            .name("pake".into())
+            .stack_size(stack)
+            .spawn(move || {
+                let r = f();
+                (r, stack as u32 - stack_left())
+            })
+            .ok()?
+            .join()
+            .ok()
+    }
+
+    fn signing_key() -> link::pair::SigningKey {
+        let mut seed = [0u8; 32];
+        unsafe { sys::esp_fill_random(seed.as_mut_ptr().cast(), 32) };
+        link::pair::SigningKey::from_bytes(&seed)
+    }
+
+    #[cfg(feature = "bench")]
+    pub fn bench(n: usize, stack: usize) {
+        log::info!("NUM|pake|bench|n={n}|stack={stack}|free={}", free());
+        // A thread that only logs: the floor under the stack figures below.
+        if let Some((_, used)) = on_thread(stack, || {
+            log::info!("NUM|pake|control|free={}", free());
+        }) {
+            log::info!("NUM|pake|stack|control|used={used}|of={stack}");
+        }
+        let h = [0x5au8; 32];
+        for p in pakes() {
+            let name = p.name();
+            // The device's side alone on a fresh thread: one reply and one check.
+            let (hub, start) = pair::Hub::start(p, "481516", &h);
+            let r = on_thread(stack, move || {
+                let (d, reply) = pair::device_reply(p, "481516", &h, &start).unwrap();
+                (d, reply)
+            });
+            let Some(((d, reply), used)) = r else {
+                log::warn!("NUM|pake|stack|{name}|thread failed");
+                continue;
+            };
+            let confirm = hub.finish(&reply).unwrap();
+            let ok = d.check(&confirm).is_ok();
+            log::info!("NUM|pake|stack|{name}|device_only_used={used}|of={stack}|ok={ok}");
+            pause();
+
+            let (mut dev, mut rep, mut chk, mut hubt) = (vec![], vec![], vec![], vec![]);
+            let (mut peak_rust, mut peak_sys) = (0usize, 0usize);
+            let mut all_ok = true;
+            for _ in 0..n {
+                let t = now();
+                let (hub, start) = pair::Hub::start(p, "481516", &h);
+                let mut ht = now() - t;
+                let base = reset_peak();
+                let fb = free();
+                let lm = LocalMin::start();
+                let t = now();
+                let (d, reply) = pair::device_reply(p, "481516", &h, &start).unwrap();
+                let tr = now() - t;
+                peak_rust = peak_rust.max(peak() - base);
+                peak_sys = peak_sys.max(fb.saturating_sub(lm.stop()));
+                let t = now();
+                let confirm = hub.finish(&reply).unwrap();
+                ht += now() - t;
+                let t = now();
+                all_ok &= d.check(&confirm).is_ok();
+                let tc = now() - t;
+                rep.push(tr);
+                chk.push(tc);
+                dev.push(tr + tc);
+                hubt.push(ht);
+                pause();
+            }
+            log::info!(
+                "NUM|pake|time|{name}|n={n}|device_ms={}|device_reply_ms={}|device_check_ms={}|hub_side_on_board_ms={}|all_ok={all_ok}",
+                link::mmm(&mut dev),
+                link::mmm(&mut rep),
+                link::mmm(&mut chk),
+                link::mmm(&mut hubt)
+            );
+            log::info!(
+                "NUM|pake|heap|{name}|device_peak_rust={peak_rust}|device_peak_system={peak_sys}"
+            );
+            // A wrong code, in memory: the hub refuses the device's mac; the device gets FAIL.
+            let (hub, start) = pair::Hub::start(p, "481517", &h);
+            let (d, reply) = pair::device_reply(p, "481516", &h, &start).unwrap();
+            let hub_says = hub.finish(&reply).err();
+            let dev_says = d.check(&[pair::FAIL]).err();
+            log::info!("NUM|pake|wrong|{name}|hub={hub_says:?}|device={dev_says:?}");
+            pause();
+        }
+        // The `pair` message's Ed25519 signature (the same crate as sign-in).
+        let key = signing_key();
+        let mut sg = vec![];
+        for _ in 0..n.min(10) {
+            let t = now();
+            let _ = pair::pair_message(&key, &h);
+            sg.push(now() - t);
+            pause();
+        }
+        log::info!("NUM|pake|sign|n={}|ms={}", sg.len(), link::mmm(&mut sg));
+        log::info!("NUM|pake|bench|done|free={}", free());
+    }
+
+    pub fn listen(port: u16, count: usize, code: &str) {
+        let l = match TcpListener::bind(("0.0.0.0", port)) {
+            Ok(l) => l,
+            Err(e) => return log::warn!("pake: listen {port}: {e}"),
+        };
+        log::info!("NUM|pake|listen|port={port}|count={count}|free={}", free());
+        let mut fails = 0u32;
+        for _ in 0..count {
+            let Ok((mut s, _)) = l.accept() else { continue };
+            let _ = s.set_nodelay(true);
+            let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+            let mut mode = [0u8; 1];
+            if s.read_exact(&mut mode).is_err() {
+                continue;
+            }
+            if mode[0] == b'Q' {
+                break;
+            }
+            let Some(p) = pair::pake_from_mode(mode[0]) else {
+                continue;
+            };
+            let code = code.to_string();
+            let r = on_thread(STACK, move || {
+                let key = signing_key();
+                let base = reset_peak();
+                let fb = free();
+                let lm = LocalMin::start();
+                let r = pair::device_session(&mut s, p, &code, &key, &now);
+                (r, peak() - base, fb.saturating_sub(lm.stop()))
+            });
+            match r {
+                Some(((Ok(rep), pr, ps), used)) => {
+                    if !rep.identity_sent {
+                        fails += 1;
+                    }
+                    log::info!(
+                        "NUM|pake|net|{}|peak_rust={pr}|peak_system={ps}|stack_used={used}|of={STACK}|failed_attempts={fails}",
+                        rep.line()
+                    );
+                }
+                Some(((Err(e), _, _), used)) => {
+                    log::warn!("NUM|pake|net|error|{e}|stack_used={used}")
+                }
+                None => log::warn!("NUM|pake|net|thread failed"),
+            }
+            pause();
+        }
+        log::info!("NUM|pake|listen|done|free={}", free());
     }
 }

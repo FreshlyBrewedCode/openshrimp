@@ -136,3 +136,88 @@ pub fn bench(n: usize) -> String {
     }
     out.join("\n")
 }
+
+// ---- spike #110: the pairing exchange (ADR 0010 section 3) ----
+
+use link::pair;
+
+fn pake(name: &str) -> Result<pair::Pake, JsError> {
+    match name {
+        "spake2" => Ok(pair::Pake::Spake2),
+        "cpace" => Ok(pair::Pake::CPace),
+        _ => Err(JsError::new("pake: spake2 or cpace")),
+    }
+}
+
+/// The hub's side (A): `start()` gives pake-start, `finish(reply)` pake-confirm (or throws `Mac`).
+#[wasm_bindgen]
+pub struct HubPair {
+    st: Option<pair::Hub>,
+    start: Vec<u8>,
+}
+
+#[wasm_bindgen]
+impl HubPair {
+    #[wasm_bindgen(constructor)]
+    pub fn new(pake_name: &str, code: &str, h: &[u8]) -> Result<HubPair, JsError> {
+        let (st, start) = pair::Hub::start(pake(pake_name)?, code, h);
+        Ok(HubPair {
+            st: Some(st),
+            start,
+        })
+    }
+    pub fn start(&self) -> Vec<u8> {
+        self.start.clone()
+    }
+    pub fn finish(&mut self, reply: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.st
+            .take()
+            .ok_or_else(|| JsError::new("used"))?
+            .finish(reply)
+            .map_err(err)
+    }
+}
+
+/// The device's side (B): the reply to pake-start, then `check(confirm)`.
+#[wasm_bindgen]
+pub struct DevicePair {
+    st: pair::Device,
+    reply: Vec<u8>,
+}
+
+#[wasm_bindgen]
+impl DevicePair {
+    #[wasm_bindgen(constructor)]
+    pub fn new(pake_name: &str, code: &str, h: &[u8], start: &[u8]) -> Result<DevicePair, JsError> {
+        let (st, reply) = pair::device_reply(pake(pake_name)?, code, h, start).map_err(err)?;
+        Ok(DevicePair { st, reply })
+    }
+    pub fn reply(&self) -> Vec<u8> {
+        self.reply.clone()
+    }
+    pub fn check(&self, confirm: &[u8]) -> Result<(), JsError> {
+        self.st.check(confirm).map_err(err)
+    }
+}
+
+/// The hub checks the device's `pair` message; returns the device's Ed25519 key.
+#[wasm_bindgen]
+pub fn verify_pair(m: &[u8], h: &[u8]) -> Result<Vec<u8>, JsError> {
+    pair::verify_pair(m, h).map(|k| k.to_vec()).map_err(err)
+}
+
+/// A device's `pair` message from a 32-byte seed (the in-process test).
+#[wasm_bindgen]
+pub fn pair_message(seed: &[u8], h: &[u8]) -> Vec<u8> {
+    let key = link::pair::SigningKey::from_bytes(seed.try_into().expect("32 bytes"));
+    pair::pair_message(&key, h)
+}
+
+/// The same benchmark as the board's `pake-bench`, as lines.
+#[wasm_bindgen]
+pub fn pake_bench(n: usize) -> String {
+    let now = now_us;
+    [pair::Pake::Spake2, pair::Pake::CPace]
+        .map(|p| pair::bench(p, n, &now))
+        .join("\n")
+}

@@ -27,3 +27,32 @@ bun spike/noise/browser.ts   # then chromium --headless --enable-logging=stderr 
 ./with-env.sh ./flash.sh --send "noise-listen 7971 43" $PORT 150 &
 bun spike/noise/peer.ts <board> 7971 3 20 && python3 spike/noise/tls_peer.py <board> 7971 20 cert.pem key.pem
 ```
+
+## Spike #110: the typed code (SPAKE2 or CPace inside NX)
+
+The verdict and the numbers are on issue #110. ADR 0010 section 3's exchange: NX, then the PAKE
+inside the channel with identities and macs bound to `h`, the device's identity only after the
+hub's mac.
+
+- `link/src/pair.rs`: both sides, sans-IO (`Hub`, `device_reply`, `Device::check`,
+  `pair_message`, `verify_pair`), the device's whole session over a stream (`device_session`,
+  used by the board and by `link/examples/device.rs`, the board's stand-in on the host), and a
+  benchmark. SPAKE2 is `spake2 =0.4.0`, CPace `pake-cpace =0.1.7`.
+- `link/tests/pair.rs`: the right code pairs, a wrong code fails before the identity, a rogue
+  hub's confirmation is refused, two hashes (a man in the middle) do not match, the SPAKE2
+  vector (`vectors.json`, `VECTORS_WRITE=1` rewrites it).
+- `py_pair.py`: python-spake2 + noiseprotocol as the hub (`vectors` checks the vector byte for
+  byte; `hub` pairs with the device over TCP).
+- `pair_peer.ts`: the hub as WebAssembly under Bun (`local`: in-process; else over TCP).
+- `crates/shrimp-firmware/src/spike.rs`: `pake-bench [n] [stack KB]` and
+  `pake-listen <port> <count> <code>` (features `pake-spake2`, `pake-cpace`).
+
+```sh
+(cd spike/noise && cargo test --release -p noise-spike-link)
+bun spike/noise/pair_peer.ts local
+python3 spike/noise/py_pair.py vectors spike/noise/vectors.json    # with spake2, noiseprotocol, cryptography
+# the board (firmware shell): pake-bench, then pake-listen; the peers connect to it
+./with-env.sh ./flash.sh --send "pake-bench 20" $PORT 60
+./with-env.sh ./flash.sh --send "pake-listen 7971 12 <code>" $PORT 120 &
+bun spike/noise/pair_peer.ts <board> 7971 <code> 3 3 1 && python3 spike/noise/py_pair.py hub <board> 7971 <code> 2
+```

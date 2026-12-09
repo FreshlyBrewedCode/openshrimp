@@ -1,5 +1,9 @@
 //! Spike #83: what the board and the hub (as WebAssembly) share. `snow` does every bit of the
 //! cryptography; this adds only the ADR 0010 short code, a commitment and a benchmark.
+//! Spike #110 adds `pair`: the typed code through SPAKE2 (or CPace) inside NX.
+
+#[cfg(any(feature = "spake2", feature = "cpace"))]
+pub mod pair;
 
 use sha2::{Digest, Sha256};
 pub use snow;

@@ -29,14 +29,17 @@ esp-idf-svc = "=0.54.2"
 log = "0.4"
 anyhow = "1"
 shrimp-core = { path = "../shrimp-core", features = ["raster"] }
-# Spike #83 (never merges).
+# Spikes #83 and #110 (never merge).
 noise-spike-link = { path = "../../spike/noise/link", default-features = false }
 
 [features]
-default = ["bench"]
+default = ["bench", "pake-spake2", "pake-cpace"]
 # The benchmarks and BLAKE2s; off, the image holds only what pairing and connecting need.
 bench = ["noise-spike-link/blake2"]
 tls = []
+# Spike #110: the typed code's PAKE inside NX (`pake-bench`, `pake-listen`).
+pake-spake2 = ["noise-spike-link/spake2"]
+pake-cpace = ["noise-spike-link/cpace"]
 
 [build-dependencies]
 embuild = "0.33"

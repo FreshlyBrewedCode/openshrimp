@@ -8,22 +8,22 @@ WebAssembly in the lab. `crates/shrimp-render` (std) renders the shared scenario
 
 ## How it is organised
 
-| Module                        | What it does                                                                                     | Lab reference                         |
-| ----------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------- |
-| `tokens`                      | Colours, surfaces, statuses, motion, the `square-240` profile, generated from the schema files   | `render/tokens.ts`                    |
-| `font`                        | Space Grotesk advances and pair kerning per weight; `Measure`, `FontMeasure`, `EstimateMeasure`  | `render/measure.ts`                   |
-| `time`                        | `$countdown`, `$elapsed`, `$progress`; ISO timestamps; `time_shape` (a time's widest form)       | `packages/schema/src/time.ts`         |
-| `protocol`, `widget`          | Hub messages parsed from JSON (`define`, `patch`, `scene`, …), `hello` and events written        | `packages/protocol`                   |
-| `layout` (`column`, `row`, …) | Widget + pane → which elements show, in which form, where (design units, keyed per element part) | `render/layout.ts`                    |
-| `frame`                       | `frame_of(scene)`, `interpolate(a, b, t, ms)`, easing, corners, separators                       | `sim/frame.ts`                        |
-| `display`                     | `compose(frame, widgets, now, measure)`: the screen as commands in 1/16 device pixels            | `render/WidgetPane.tsx`, `SceneView`  |
-| `morph`                       | `Morph`: a move with its content morphing between two layouts, prepared once, a list per frame   | `render/interpolate.ts`, `content.ts` |
-| `input`                       | Which Choice a device's buttons answer (`button_choice`); numbered events until `ack` (`Outbox`) | `device/state.ts`                     |
-| `buttons`                     | The one table: physical button → protocol name → navigates / answers                             | `sim/Device.tsx` (the button row)     |
-| `pace`                        | A device's motion speed and easing; `Timeline`: a move's absolute frame schedule                 | (device only)                         |
-| `idle`                        | Dim and screen off: `Idle` (active → dimmed → off, fades), news between scenes, countdowns       | (device only)                         |
-| `settings`                    | The `tune` settings a device keeps: parsed, clamped, written back as one `key=value` line        | (device only)                         |
-| `raster` (feature `raster`)   | `draw(list, area, buf, opts)`: any rectangle of a display list into RGB565; `raster::baked` data | the browser's canvas                  |
+| Module                                         | What it does                                                                                                                       | Lab reference                         |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `tokens`                                       | Colours, surfaces, statuses, motion, the `square-240` profile, generated from the schema files                                     | `render/tokens.ts`                    |
+| `font`                                         | Space Grotesk advances and pair kerning per weight; `Measure`, `FontMeasure`, `EstimateMeasure`                                    | `render/measure.ts`                   |
+| `time`                                         | `$countdown`, `$elapsed`, `$progress`; ISO timestamps; `time_shape` (a time's widest form)                                         | `packages/schema/src/time.ts`         |
+| `protocol`, `widget`                           | Hub messages parsed from JSON (`define` with `kind`, `mark`, `since`; `patch`, `scene`, …), `hello` (catalog 2) and events written | `packages/protocol`                   |
+| `layout` (`column`, `ask`, `row`, `byline`, …) | Widget + pane → which elements show, in which form, where (design units, keyed per element part); the byline the OS draws          | `render/layout.ts`                    |
+| `frame`                                        | `frame_of(scene)`, `interpolate(a, b, t, ms)`, easing, corners, separators                                                         | `sim/frame.ts`                        |
+| `display`                                      | `compose(frame, widgets, now, measure)`: the screen as commands in 1/16 device pixels                                              | `render/WidgetPane.tsx`, `SceneView`  |
+| `morph`                                        | `Morph`: a move with its content morphing between two layouts, prepared once, a list per frame                                     | `render/interpolate.ts`, `content.ts` |
+| `input`                                        | Which Choice a device's buttons answer (`button_choice`); numbered events until `ack` (`Outbox`)                                   | `device/state.ts`                     |
+| `buttons`                                      | The one table: physical button → protocol name → navigates / answers                                                               | `sim/Device.tsx` (the button row)     |
+| `pace`                                         | A device's motion speed and easing; `Timeline`: a move's absolute frame schedule                                                   | (device only)                         |
+| `idle`                                         | Dim and screen off: `Idle` (active → dimmed → off, fades), news between scenes, countdowns                                         | (device only)                         |
+| `settings`                                     | The `tune` settings a device keeps: parsed, clamped, written back as one `key=value` line                                          | (device only)                         |
+| `raster` (feature `raster`)                    | `draw(list, area, buf, opts)`: any rectangle of a display list into RGB565; `raster::baked` data                                   | the browser's canvas                  |
 
 The way through: `HubMessage::parse` → `Widget` / `Scene` → `frame_of` (or `interpolate`) →
 `compose` → `DisplayList` → `raster::draw` per strip; in motion `Morph::new` once, then
@@ -47,7 +47,8 @@ token that is renamed or removed, which then fails to compile. Shapes map like t
   `f32`, a per-pane map is `PerStep`, a list is `&[f32]`;
 - `type` styles become `type_scale::VALUE` and friends, `drop` becomes `drop_form(type, step)`,
   surfaces, statuses and panes become enums (`Surface`, `Status`, `Step`);
-- glyph names become `GlyphId`, `shrimpStates` becomes `shrimp_look(state)`.
+- glyph names become `GlyphId` (with `roles()`, the colour roles in order: a `Draw::Glyph`
+  carries up to three colours in that order), `shrimpStates` becomes `shrimp_look(state)`.
 
 The fonts are the lab's own faces (`packages/lab/fonts/*.woff2`, Latin subset, OFL), decompressed
 to TTF (`woff2_decompress` from `nixpkgs#woff2`) so the build can read them. Widths are kept in
@@ -76,8 +77,9 @@ pixels of the whole frame there (tested on every scene), so the firmware picks t
   other size is drawn **bilinear from the nearest larger baked size** at sub-pixel positions
   (`Filter::Nearest`: the cheaper fallback). A character the size lacks comes scaled from the
   nearest size that has it (larger first).
-- **Glyphs of `glyphs.json`**: bilinear from the nearest larger rung of their ladder, one colour
-  per role, fitted and centred in the command's box like an SVG view box.
+- **Glyphs of `glyphs.json`**: at a baked size crisp at whole pixels (the icons and badges at
+  rest), else bilinear from the nearest larger baked size; one colour per role, fitted and
+  centred in the command's box like an SVG view box.
 - **Opacity** per command multiplies the coverage; blending is RGB565 with 5-bit alpha.
 - Colours convert to RGB565 by rounding each channel (truncating tints the warm white pink).
 
@@ -93,14 +95,23 @@ changes the baked set by changing `tokens.json` or `glyphs.json`:
 - **Characters in three tiers**: below 64 px every character of the face (229, the lab's Latin
   subset); from 64 px printable ASCII plus German letters and the typographic marks widgets use
   (`LATIN_EXTRA`); from 160 px only digits and what time and number values use
-  (`REDUCED_CHARS`). Thresholds are constants at the top of `bake.rs`.
+  (`REDUCED_CHARS`; no size of catalog version 2 is that large: the value's 72 is 144 px).
+  Thresholds are constants at the top of `bake.rs`. A character a size lacks (an "é" at 144 px)
+  comes scaled from the nearest size that has it.
 - **4-bit coverage**, two pixels to a byte (`baked::texel`).
-- **Glyphs**: every glyph and colour role of `glyphs.json` at a ladder of four rungs per octave
-  from 16 to 192 px (the view box's long side), drawn with a small vector rasterizer (arcs, paths
-  with lines and curves, circles, rounded rectangles; 6×6 supersampling).
+- **Glyphs**: the glyphs the core draws, every colour role, at the sizes the layout draws them,
+  from the tokens (`glyph_sizes` in `bake.rs`): the kind icons at `Icon.size` and `Icon.large`
+  (44 and 112 px; the shrimp's heavy cut `kindAgent` only at 44, `kindAgentLarge` only at 112),
+  the badges with their ring at `Badge.size` and `Badge.large` (30 and 63 px), and four rungs
+  per octave between the two (a morph between a split and an outcome scales through them; spike
+  #22's rule: drawn from the nearest larger size); the answered check at the button sizes.
+  Glyphs the core does not draw (the shrimp and its eyes, the handoff glyph, the phone mark) are
+  not baked. Drawn with a small vector rasterizer (paths with lines and curves, circles, rounded
+  rectangles; 6×6 supersampling).
 
-Flash: about 2.3 MB in total, 2.0 MB of text (the 144 px size alone is 346 KB) and 254 KB of
-glyphs. `cargo run --release -p shrimp-render --bin bench` prints the table per size.
+Flash: about 2.0 MB in total (catalog version 1: 2.3 MB): 1.9 MB of text (the 144 px size alone
+is 346 KB) and 160 KB of glyphs (254 KB before). `cargo run --release -p shrimp-render --bin
+bench` prints the table per size.
 
 ## The content morph (`morph`)
 
@@ -119,7 +130,10 @@ align`; the middle when the two ends align differently; on the first line's midd
   from the new one, both scaled to the same box. A text that reads differently (another string,
   a short form, other line breaks) cross-fades in that box: texts that mostly agree (`similar`:
   one is the other cut shorter) swap around the middle (k 0.4 to 0.6), others take turns
-  (`FADE` = 0.55 each way). Colours of the same text mix by line.
+  (`FADE` = 0.55 each way). Colours of the same text mix by line, and so does its letter
+  spacing (a headline is tighter than the small one: the tracking moves with the size, so the
+  glyphs keep one size across the switch from the old lines to the new; width follows without
+  measuring, as letter spacing adds the same after every character).
 - **Shapes**: rectangle, radius, colours (fill, stroke) and glyph boxes interpolate. Draws in
   one end only fade out (over the first 0.55 of the move, centred in the moving pane as its
   layout was) or in (over the last 0.55).
@@ -130,7 +144,13 @@ align`; the middle when the two ends align differently; on the first line's midd
   old end); one that changes in place (its pane stays) morphs over `motion.durations.content`
   from the move's start, eased; a surface change alone follows the surface's cross-fade. For a
   change without a new scene, make a `Morph` from the frame to itself with
-  `ms = motion::CONTENT_MS`.
+  `ms = motion::CONTENT_MS`. Colours follow a surface cross-fade while it runs; once it is over
+  the old end counts as on the new surface (the lab lays it out again there), so its colours
+  have arrived.
+- **Pairing keys of the byline**: the icon, the badge and the time are keyed `byline` (element
+  [`BYLINE`]) with parts `Icon`, `Badge`, `Time`, the name by its Label: the same at every pane
+  size, so they morph. The shrimp's two cuts are two glyphs: between an outcome and a split
+  the icon cross-fades instead of scaling, as in the lab.
 - **Interrupted moves**: `Morph::snapshot(frame, t)` keeps what each morphing pane shows; the
   next `Morph::new(…, Some(snapshot))` starts those panes from that picture (the lab's `drawn`).
 - **Panes that only shift** (same size and corners, same widget, same surface) keep the rest
@@ -194,15 +214,31 @@ frames of the same moments. `core-vs-lab.sh` shoots the lab's simulator at the s
 happen together only the last scene is compared. The bench's numbers are relative: compare
 rows, and compare with the board (#34), not with the C6's budget.
 
+### What it draws
+
+Catalog version 2: Label (the byline's name), Headline, Value, Detail, Bar, Choice, and the
+byline from the root (`kind`, `mark`, `since`; the OS adds the question badge to an ask). The
+hub sends fallbacks for the rest (Steps becomes a Bar, ShortCode a Value; Unit, Celebrate and
+ScanCode have none and drop), so those scenarios differ from the lab on purpose.
+
+**Cost of round 5** (bench, host, 32-column strips, at rest, against catalog version 1 on the
+same panes): a full-screen agent 0.24 ms (0.25), two panes 0.24 (0.23), four 0.30 (0.21), an
+accordion of six 0.40 (0.23). The extra is content: every pane draws a name, a time and a
+headline (three text runs, longer than "Working") and an icon with its badge, and an ask keeps
+its two stroked buttons down to a third (0.09 ms of the six's). Glyphs at a baked size take the
+crisp path; a stroke walks only its ring.
+
 ## Add an element
 
 1. `widget.rs`: a `Kind` variant, its props in `Kind::parse`, its type name in `type_name`, and
    the type in `DRAWN` (the `hello` list: the hub stops sending a fallback for it).
 2. `layout/`: where it goes. In the column (full, half) a block in `column.rs` (its place in the
-   visual order comes from `columnOrder` in the tokens); in a row (third, quarter, strip) its part
-   of the line in `row.rs`; a shared draw in `parts.rs`. Its form at each size comes from the drop
-   table; its sizes from its `metrics`.
-3. `display.rs` only if it needs a new kind of command.
+   visual order comes from `columnOrder` in the tokens); in the ask or the outcome (`ask.rs`) if
+   the lab's `layoutAsk` / `isOutcome` take it; in a row (third, quarter, strip) its part of the
+   line in `row.rs`; a shared draw in `parts.rs`. Its form at each size comes from the drop table;
+   its sizes from its `metrics`.
+3. `display.rs` only if it needs a new kind of command; `build/bake.rs` (`glyph_sizes`) if it
+   draws a glyph of `glyphs.json`.
 4. Add it to `CORE_ELEMENTS` in `packages/lab/src/core-fixtures.ts`, run `bun run core:fixtures`,
    and give it a widget in `tests/elements.rs`.
 
@@ -226,13 +262,14 @@ nix develop -c bun run core:fixtures                         # rewrite the lab f
   size change, a ticking time during a move, an interrupted move, the first and last frame of
   every move against the rest frames, and morph frames as display lists
   (`tests/snapshots/morph/`).
-- `tests/elements.rs`: each element at every size class with the real font metrics; snapshots in
-  `tests/snapshots/elements/`.
+- `tests/elements.rs`: agents (working, waiting, asking, done, failed) and a timer at every size
+  class with the real font metrics: the byline, the hero, the ask down to a third, the outcome;
+  snapshots in `tests/snapshots/elements/`.
 - `tests/scenes.rs`: every scenario's scenes as display lists (`tests/snapshots/scenes/`), list
   size, strips, a ticking value that keeps its layout for a whole minute, a surface cross-fade.
 - Unit tests next to the code (time, fonts, protocol, text fitting, frames); `raster/tests.rs`
   and `raster/shape.rs`: strips against whole frames, the screen corner, clips, opacity,
-  fractional edges, strokes, crisp and scaled text, the reduced character set, glyphs.
+  fractional edges, strokes, crisp and scaled text, a character a size lacks, glyphs.
 - `crates/shrimp-render/tests/golden.rs`: six scenes against PNGs in `tests/golden/`
   (`UPDATE_SNAPSHOTS=1` rewrites them; look at them first), and every scene of every scenario
   drawn the same in 32- and 13-column strips, bands and one piece, bilinear and nearest.

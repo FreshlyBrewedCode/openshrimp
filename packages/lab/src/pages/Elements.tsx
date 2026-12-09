@@ -41,9 +41,23 @@ export function R3Elements() {
   const items: Item[] = [
     {
       title: "Label",
-      text: "Stays down to the strip",
+      text: "The byline's name beside the kind icon, cut last",
       step: "full",
-      widget: widget("calm", [["Label", { text: "Pasta" }]]),
+      widget: widget("calm", [["Label", { text: "Pasta" }]], undefined, { kind: "timer" }),
+    },
+    {
+      title: "Headline",
+      text: "A phrase in plain words. Steps down, cut last, never drops",
+      step: "half",
+      widget: widget(
+        "working",
+        [
+          ["Headline", { text: "Fixing the login redirect" }],
+          ["Label", { text: "api" }],
+        ],
+        undefined,
+        { kind: "agent", since: "2m" },
+      ),
     },
     {
       title: "Value",
@@ -63,7 +77,7 @@ export function R3Elements() {
     },
     {
       title: "Detail",
-      text: "One dim line. Full and half only",
+      text: "One dim line. Full screen only",
       step: "full",
       widget: widget("calm", [
         ["Detail", { text: "Heating to 22°" }],
@@ -112,7 +126,7 @@ export function R3Elements() {
     },
     {
       title: "Choice",
-      text: "Two buttons. Only in a pane of a half or more",
+      text: "Two buttons. Down to a third; a long press of left or right answers",
       step: "half",
       widget: widget("calm", [
         [
@@ -125,12 +139,6 @@ export function R3Elements() {
           },
         ],
       ]),
-    },
-    {
-      title: "Shrimp",
-      text: "Four states. Drops below a third",
-      step: "full",
-      widget: widget("calm", [["Shrimp", { state: "idle" }]]),
     },
     {
       title: "Trend",
@@ -156,16 +164,24 @@ export function R3Elements() {
 export function R4Elements() {
   const items: Item[] = [
     {
-      title: "Result",
-      text: "Check or cross in a disc. A bare mark below a half",
+      title: "Mark",
+      text: "A badge on the kind icon (on the root, not an element)",
       step: "half",
-      widget: widget("calm", [["Result", { mark: "check" }]]),
+      widget: widget(
+        "notice",
+        [
+          ["Headline", { text: "Tests pass" }],
+          ["Label", { text: "api" }],
+        ],
+        undefined,
+        { kind: "agent", mark: "check", since: "now" },
+      ),
     },
     {
       title: "Celebrate",
       text: "Happy shrimp and confetti. Full screen only, to end a flow",
       step: "full",
-      widget: widget("calm", [["Celebrate", {}]]),
+      widget: widget("calm", [["Celebrate", {}]], undefined, { kind: "agent" }),
     },
     {
       title: "Code to scan",

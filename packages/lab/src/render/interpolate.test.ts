@@ -66,7 +66,7 @@ describe("display list keys", () => {
 
   test("the same element keeps its key at every size", () => {
     const keys = (h: number) => new Set(end(working, { w: 240, h }).draws.map((d) => d.key));
-    for (const k of ["name", "state", "shrimp/body"]) {
+    for (const k of ["name", "headline", "byline/icon", "byline/time"]) {
       expect(keys(240).has(k)).toBe(true);
       expect(keys(119).has(k)).toBe(true);
     }
@@ -91,6 +91,18 @@ describe("interpolateContent", () => {
   });
 
   test("morph: a text in both moves and scales continuously, its size monotonic", () => {
+    // A value that reads the same at both ends: 72 at full, 48 at half.
+    const timer = {
+      schemaVersion: 2,
+      root: "w",
+      elements: {
+        w: { type: "Widget", props: { status: "calm", kind: "timer" }, children: ["state", "n"] },
+        state: { type: "Value", props: { text: "12:40" } },
+        n: { type: "Label", props: { text: "Pasta" } },
+      },
+    } as WidgetSpec;
+    const full = end(timer, { w: 240, h: 240 });
+    const half = end(timer, { w: 240, h: 119 });
     const frames = 30;
     let prev: ReturnType<typeof box> | undefined;
     const sizes: number[] = [];
@@ -118,12 +130,12 @@ describe("interpolateContent", () => {
   });
 
   test("morph: shapes and glyphs in both move between their boxes", () => {
-    const mid = at(full, half, 0.5).find((i) => i.key === "shrimp/body")!.draw as Draw & {
+    const mid = at(full, half, 0.5).find((i) => i.key === "byline/icon")!.draw as Draw & {
       x: number;
       w: number;
     };
-    const a = full.draws.find((d) => d.key === "shrimp/body") as typeof mid;
-    const b = half.draws.find((d) => d.key === "shrimp/body") as typeof mid;
+    const a = full.draws.find((d) => d.key === "byline/icon") as typeof mid;
+    const b = half.draws.find((d) => d.key === "byline/icon") as typeof mid;
     expect(mid.x).toBeCloseTo((a.x + b.x) / 2, 6);
     expect(mid.w).toBeCloseTo((a.w + b.w) / 2, 6);
   });
@@ -139,17 +151,17 @@ describe("interpolateContent", () => {
 
   test("morph: a text that reads differently cross-fades in place, scaled alike", () => {
     const ask = agentWidget("api", "needs-you", 0);
-    const a = end(ask, { w: 240, h: 34 }); // the strip: the short form, "asks"
-    const b = end(ask, { w: 240, h: 119 }); // half: the question
-    const ta = a.draws.find((d) => d.key === "question") as TextDraw;
-    const tb = b.draws.find((d) => d.key === "question") as TextDraw;
+    const a = end(ask, { w: 240, h: 34 }); // the strip: the question on one line, small
+    const b = end(ask, { w: 240, h: 240 }); // full: the question on two lines
+    const ta = a.draws.find((d) => d.key === "headline") as TextDraw;
+    const tb = b.draws.find((d) => d.key === "headline") as TextDraw;
     expect(ta.lines[0]![0]!.text).not.toBe(tb.lines[0]![0]!.text);
     const k = 0.5;
-    const items = at(a, b, k).filter((i) => i.key.startsWith("question"));
-    expect(items.map((i) => i.key).sort()).toEqual(["question", "question~out"]);
+    const items = at(a, b, k).filter((i) => i.key.startsWith("headline"));
+    expect(items.map((i) => i.key).sort()).toEqual(["headline", "headline~out"]);
     const [out, inn] = [
-      items.find((i) => i.key === "question~out")!,
-      items.find((i) => i.key === "question")!,
+      items.find((i) => i.key === "headline~out")!,
+      items.find((i) => i.key === "headline")!,
     ];
     expect(out.opacity).toBeCloseTo(fadeOut(k), 9);
     expect(inn.opacity).toBeCloseTo(fadeIn(k), 9);

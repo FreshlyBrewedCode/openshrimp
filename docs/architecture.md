@@ -34,7 +34,8 @@
   `update`, `ask`, `dismiss`, apps, reading the screen) through a token with the compose grant;
   the hub reaches it through ACP for voice.
 - **Watched agents:** agents doing their own work (coding agents first) **report** their status
-  (working, needs you, done) through a thin integration per harness to the hub's agents API
+  (working, needs you, done, failed), their project and a headline (what they are doing, in plain
+  words) through a thin integration per harness to the hub's agents API
   (`PUT /api/agents/:id`); the hub builds the agent widget, so every harness looks the same. They
   don't compose the screen. The first is the Claude Code plugin (`integrations/claude-code/`:
   hooks, one POSIX shell script, no runtime to install; `openshrimp connect claude-code` sets it
@@ -49,15 +50,25 @@
 A widget is **content**, not layout ([ADR 0002](adr/0002-widget-format.md)):
 
 - **Envelope:** a json-render spec using our **device catalog**: a `Widget` root with a
-  **flat, ordered** list of elements from the 18-element catalog
-  ([design/README.md](design/README.md#element-catalog)), plus `schemaVersion`. Root props:
-  `status` (`calm | working | notice | needs-you`) and an optional `surface`.
+  **flat, ordered** list of elements from the 17-element catalog
+  ([design/README.md](design/README.md#element-catalog)), plus `schemaVersion` (2 since design
+  round 5, [ADR 0002](adr/0002-widget-format.md) amendment 2). Root props: `status`
+  (`calm | working | notice | needs-you`), an optional `surface`, and what the OS draws in the
+  **byline**: `kind` (the icon: `agent`, `timer`, `reminder`, `mail`, `battery`, `device`, `app`),
+  `mark` (the state badge: `check`, `cross`, `warning`, `info`, validated against the status;
+  the OS adds `question` to an ask) and `since` (the time).
+- **A byline over a hero:** every pane starts with the kind icon and its badge, the name (the
+  `Label`) and the time, all drawn by the OS; then the **hero**, a `Headline` (a phrase in plain
+  words) or a `Value` (a number, a time), never both, never a state word. The drop order is the
+  same everywhere: the detail, the seconds of the time, the time, the headline steps down, the
+  headline is cut, the name is cut. An ask keeps its buttons down to a third.
 - **Keep-order is the order of the root's children**, most important first: as the pane shrinks,
   the OS fills the space it has from the front of that list and drops the rest. It is not a
-  visual order: the OS places elements by type (label above or left of the value, detail below,
-  …). One list means the two can't drift apart, and the widget can't smuggle layout in
+  visual order: the OS places elements by type (the byline first, the hero under it, the detail
+  below, …). One list means the two can't drift apart, and the widget can't smuggle layout in
   (principle 2). Where each element drops out is the profile's **drop table** in
-  `packages/schema/tokens.json`.
+  `packages/schema/tokens.json`; every other rule that is a number (sizes, gaps, the ask forms,
+  the badge) is a token there too, so the lab and the Rust core read the same rules.
 - **Strict rules on top of json-render:** no nesting beyond the root, only device-catalog
   elements, size limits per element (e.g. up to 7 steps, 12 trend bars). Loosening a rule later
   is a schema change, not a format migration.
@@ -66,7 +77,10 @@ A widget is **content**, not layout ([ADR 0002](adr/0002-widget-format.md)):
   480×480 panel) defines pane sizes, stacking rules and drop thresholds. A new screen shape is a
   new profile, and existing widgets keep working.
 - **Fallbacks:** each element declares a simpler fallback (e.g. steps → bar) for profiles or
-  devices that lack it. The device announces its profile and catalog version in `hello`.
+  devices that lack it. The device announces its profile and catalog version in `hello`; the
+  hub refuses a device on another catalog version, except version 1 until the firmware follows
+  (#68): it gets each widget compiled down to version 1 (`packages/hub/src/catalog1.ts`), and a
+  `define` carries the root's `kind`, `mark` and `since` next to `status` and `surface`.
 - **Source of truth:** `packages/schema` (Apache-2.0) holds the catalog, `validateWidget()`
   (errors written for the model to fix), the time-value evaluator, `tokens.json`, the scenario
   files and JSON Schemas generated from the Zod schemas.
@@ -145,7 +159,9 @@ animates by matching panes by widget id. No panes is the empty screen.
   split (R2Motion: full → peek → half); a more urgent newcomer takes over a peek.
 - **Stack:** up to four equal panes (half, third, quarter) in one direction, new widgets at the
   end. **Accordion:** one open pane plus strips, always vertical; more than four widgets always
-  form one (six at most: one open plus five strips). Its open pane gets what the strips leave.
+  form one (six at most: one open plus five strips). Its open pane gets what the strips leave;
+  an open ask is never left below a third (`stack.askMin`): the strips give way down to 30
+  (`stack.minStrip`), so in an accordion of six the ask gets 80.
 - **Seventh widget** (and beyond): it waits off screen and the scene counts it in `overflow`. A
   newcomer that needs attention takes the place of the lowest-ranked widget on screen (the oldest
   among equals; never the focused or open one). A freed place goes to the waiting widget with the
@@ -167,7 +183,7 @@ animates by matching panes by widget id. No panes is the empty screen.
   stays until then (`ANSWERED_MS`), so the device can show the choice confirmed before it goes.
 - **Dismissing gives the screen back:** the focus a peek interrupted returns once nothing on
   screen wants attention; the last widget left is full screen.
-- **Buttons:** left / middle / right on the top edge; left (`top`) is always up, right (`bottom`) always down, in navigation and in answering. The table is in [design/README.md](design/README.md#buttons).
+- **Buttons:** left / middle / right on the top edge; left (`top`) is always up, right (`bottom`) always down, in navigation and in answering. Short presses navigate; a long left / right (0.8 s) acts on the widget you look at (an ask's first / second option, "seen" on a notice); the long middle belongs to the device (its control centre, power off) and never reaches the hub (#69). The table is in [design/README.md](design/README.md#buttons).
 
 ## Rendering
 
@@ -189,8 +205,10 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
   motion line by line. On the C6 it renders in column strips, right to left, paced to the
   panel's scan (spike #22; no PSRAM); on the S3 it can render full frames from PSRAM. Text is
   measured from Space Grotesk's metrics; glyphs are baked at build time as 4-bit bitmaps at every
-  size of the type scale (about 2.3 MB of flash with the shrimp and the marks), blitted crisp at
-  rest and bilinear from the next larger size in between. A ticking time is measured in its
+  size of the type scale, the kind icons and badges at the sizes the layout draws them (about
+  2.0 MB of flash), blitted crisp at rest and bilinear from the next larger size in between.
+  The byline (kind icon with its badge, name, time) is the OS's: the core draws it from the
+  root's `kind`, `mark` and `since` on every pane. A ticking time is measured in its
   widest form (the lab's rule), so it never re-fits. `crates/shrimp-render` (std) plays the shared scenarios on
   the host into PNGs through the same strip path and benchmarks it. Guide:
   [agents/core.md](agents/core.md).
@@ -331,8 +349,11 @@ once per batch and when a time value ticks, and between two scenes it draws the 
 `interpolate` on an absolute frame schedule (30 fps, 20 once frames stop fitting). Time values
 count on the device clock (SNTP, the hub's clock until SNTP answers) and keep ticking while the
 link is down; the last scene then stays, with a "No hub" strip. The three buttons go to the hub
-as numbered `button` events (re-sent after a reconnect until `ack`ed); while one unanswered
-Choice shows its buttons, top and bottom (left and right) answer it on the device. Moves run
+as numbered `button` events (re-sent after a reconnect until `ack`ed); one clock runs every
+press (`shrimp_core::press`): left or right held 0.8 s on the ask you look at answers it on the
+device, the middle hold opens the device's own control centre (tiles for sleep, battery,
+brightness, speed, the hub link and power off: `shrimp_core::control`, no hub needed) and,
+held on, powers the board off through its power chip (#69). Moves run
 at a device speed factor (2× the tokens by default); after a while without a press or news the
 screen dims, then turns off, and a press or a widget that wants attention wakes it (settings
 kept in NVS). It signs in with its own Ed25519 key (drawn at first boot, kept in NVS, paired by

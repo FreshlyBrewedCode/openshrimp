@@ -1,23 +1,41 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "handoff",
   "title": "Hand off to the phone",
   "description": "An ask that moves to the phone (R4Handoff, middle row): it arrives over a timer, goes to the phone, stays calm while you are away and comes back as a result.",
   "profile": "square-240",
   "start": "2026-12-04T18:00:00Z",
-  "sceneHint": { "layout": "focus", "focus": "pasta" },
+  "sceneHint": {
+    "layout": "focus",
+    "focus": "pasta"
+  },
   "widgets": {
     "pasta": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "calm" },
+          "props": {
+            "status": "calm",
+            "kind": "timer"
+          },
           "children": ["value", "label", "bar"]
         },
-        "value": { "type": "Value", "props": { "text": { "$countdown": "2026-12-04T18:12:40Z" } } },
-        "label": { "type": "Label", "props": { "text": "Pasta" } },
+        "value": {
+          "type": "Value",
+          "props": {
+            "text": {
+              "$countdown": "2026-12-04T18:12:40Z"
+            }
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Pasta"
+          }
+        },
         "bar": {
           "type": "Bar",
           "props": {
@@ -31,64 +49,136 @@
       }
     },
     "offer": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "needs-you" },
+          "props": {
+            "status": "needs-you",
+            "kind": "agent",
+            "since": {
+              "$elapsed": "2026-12-04T18:00:05Z"
+            }
+          },
           "children": ["question", "phone", "name"]
         },
         "question": {
-          "type": "Value",
-          "props": { "text": "Review 12 changed files?", "short": "asks" }
+          "type": "Headline",
+          "props": {
+            "text": "Review 12 changed files?"
+          }
         },
         "phone": {
           "type": "PhoneOption",
           "props": {
             "options": [
-              { "label": "Later", "value": "later" },
-              { "label": "Phone", "value": "phone", "phone": true }
+              {
+                "label": "Later",
+                "value": "later"
+              },
+              {
+                "label": "Phone",
+                "value": "phone",
+                "phone": true
+              }
             ]
           }
         },
-        "name": { "type": "Label", "props": { "text": "docs" } }
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "docs"
+          }
+        }
       }
     },
     "handed-off": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "calm" },
+          "props": {
+            "status": "calm",
+            "kind": "agent",
+            "since": {
+              "$elapsed": "2026-12-04T18:00:09Z"
+            }
+          },
           "children": ["state", "handoff", "name", "detail"]
         },
-        "state": { "type": "Value", "props": { "text": "On your phone", "short": "phone" } },
-        "handoff": { "type": "Handoff", "props": {} },
-        "name": { "type": "Label", "props": { "text": "docs" } },
-        "detail": { "type": "Detail", "props": { "text": ["docs", "review 12 files"] } }
+        "state": {
+          "type": "Headline",
+          "props": {
+            "text": "Reviewing on your phone"
+          }
+        },
+        "handoff": {
+          "type": "Handoff",
+          "props": {}
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "docs"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": ["docs", "review 12 files"]
+          }
+        }
       }
     },
     "approved": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "notice" },
-          "children": ["state", "result", "name", "detail", "next"]
+          "props": {
+            "status": "notice",
+            "kind": "agent",
+            "mark": "check",
+            "since": "now"
+          },
+          "children": ["state", "name", "detail", "next"]
         },
-        "state": { "type": "Value", "props": { "text": "Approved" } },
-        "result": { "type": "Result", "props": { "mark": "check" } },
-        "name": { "type": "Label", "props": { "text": "docs" } },
-        "detail": { "type": "Detail", "props": { "text": "From your phone" } },
-        "next": { "type": "Detail", "props": { "text": "docs carries on" } }
+        "state": {
+          "type": "Headline",
+          "props": {
+            "text": "Approved on your phone"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "docs"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "From your phone"
+          }
+        },
+        "next": {
+          "type": "Detail",
+          "props": {
+            "text": "docs carries on"
+          }
+        }
       }
     }
   },
   "timeline": [
-    { "at": 0, "type": "add", "widget": "pasta" },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "pasta"
+    },
     {
       "at": 5000,
       "type": "add",
@@ -119,6 +209,10 @@
       "spec": "approved",
       "note": "the answer returns as a result"
     },
-    { "at": 36000, "type": "dismiss", "widget": "docs" }
+    {
+      "at": 36000,
+      "type": "dismiss",
+      "widget": "docs"
+    }
   ]
 }

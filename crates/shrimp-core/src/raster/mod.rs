@@ -15,8 +15,8 @@
 //!   baked size** at sub-pixel positions ([`Filter::Nearest`] is the cheaper fallback). A
 //!   character a size lacks (the biggest sizes carry only digits and the like) is drawn scaled
 //!   from the nearest size that has it. Glyphs sit on the pen the layout measured with.
-//! - **Glyphs of `glyphs.json`** (shrimp, eyes, discs, marks): bilinear from the nearest larger
-//!   rung of their ladder, one colour per role.
+//! - **Glyphs of `glyphs.json`** (kind icons, badges, the check): crisp at whole pixels at a
+//!   baked size, else bilinear from the nearest larger one, one colour per role.
 //! - **Opacity** per command; coverage is blended onto what is already there.
 //!
 //! The buffer holds pixels in **wire order** (big-endian RGB565, as the panel takes them), so the
@@ -25,11 +25,11 @@
 pub mod baked;
 mod shape;
 
-use crate::display::{Cmd, DisplayList, PxRect, TextCmd};
+use crate::display::{Cmd, DisplayList, Fx, PxRect, TextCmd};
 use crate::tokens::{Color, GlyphId};
 use baked::{texel, BakedFont, Mask};
 use core::cell::Cell;
-use shape::{RRect, Span};
+use shape::{ceil16, floor16, RRect, Span};
 
 /// How deep clips nest (the screen, a pane, and room to spare).
 pub const MAX_CLIPS: usize = 6;
@@ -267,6 +267,21 @@ impl Canvas<'_> {
                 }
             }
             Cmd::Text(t) => self.text(t),
+            Cmd::Arc {
+                cx,
+                cy,
+                r,
+                width,
+                end,
+                color,
+                alpha,
+            } => {
+                if let Some(b) = cmd.bounds() {
+                    if self.area.touches(&b, 1) {
+                        self.arc(*cx, *cy, *r, *width, *end, *color, cov8(*alpha));
+                    }
+                }
+            }
             Cmd::Glyph {
                 glyph,
                 rect,
@@ -465,6 +480,40 @@ impl Canvas<'_> {
         }
     }
 
+    /// Part of a ring (`Cmd::Arc`): anti-aliased across the line, cut sharp along the radius at
+    /// both ends (round ends are discs the caller adds).
+    #[allow(clippy::too_many_arguments)]
+    fn arc(&mut self, cx: Fx, cy: Fx, r: Fx, width: Fx, end: i32, color: Color, alpha: u32) {
+        if alpha < 8 || end <= 0 {
+            return;
+        }
+        let src = u16::from_be(rgb565(color)) as u32;
+        let (ro, ri) = (r + width / 2, (r - width / 2).max(0));
+        let y0 = floor16(cy - ro).max(self.area.y);
+        let y1 = ceil16(cy + ro).min(self.area.y1());
+        let x0 = floor16(cx - ro).max(self.area.x);
+        let x1 = ceil16(cx + ro).min(self.area.x1());
+        for y in y0..y1 {
+            let base = self.row_base(y);
+            let dy = y * 16 + 8 - cy;
+            for x in x0..x1 {
+                let dx = x * 16 + 8 - cx;
+                let d = shape::isqrt((dx * dx + dy * dy) as u32) as i32;
+                // 1/16 px of the pixel inside the line, on each side.
+                let co = (ro - d + 8).clamp(0, 16);
+                let ci = (d - ri + 8).clamp(0, 16);
+                if co == 0 || ci == 0 {
+                    continue;
+                }
+                if end < 4096 && crate::display::pseudo_angle(dx, dy) > end {
+                    continue;
+                }
+                let a = (((co * ci) as u32) * self.clip_cov(x, y, false)) >> 8;
+                self.put((base + x as isize) as usize, src, (a * alpha) >> 8);
+            }
+        }
+    }
+
     fn stroke(&mut self, outer: &RRect, inner: &RRect, color: Color, alpha: u32) {
         if alpha < 8 {
             return;
@@ -479,10 +528,14 @@ impl Canvas<'_> {
             }
             let si = inner.row(y);
             let base = self.row_base(y);
-            for x in so.o0..so.o1 {
-                if x >= si.s0 && x < si.s1 {
-                    continue;
-                }
+            // Only the ring: the inner shape's solid run is skipped, not walked (a button's
+            // stroke is mostly interior).
+            let (h0, h1) = if si.s0 < si.s1 {
+                (si.s0.clamp(so.o0, so.o1), si.s1.clamp(so.o0, so.o1))
+            } else {
+                (so.o1, so.o1)
+            };
+            for x in (so.o0..h0).chain(h1..so.o1) {
                 let co = if x >= so.s0 && x < so.s1 {
                     256
                 } else {
@@ -551,7 +604,7 @@ impl Canvas<'_> {
     // -----------------------------------------------------------------------------------------
     // Glyphs of glyphs.json
 
-    fn glyph(&mut self, glyph: GlyphId, rect: &PxRect, colors: &[Color; 2], op: u32) {
+    fn glyph(&mut self, glyph: GlyphId, rect: &PxRect, colors: &[Color; 3], op: u32) {
         let (vw, vh) = glyph.view_box();
         let (vw, vh) = (vw as i64, vh as i64);
         // Scale to fit the box (centred), in 1/16 px per unit, as a fraction num/den.
@@ -574,8 +627,16 @@ impl Canvas<'_> {
                 }
             }
             let Some(icon) = best else { continue };
-            let k = ((need as i64) << 12) / icon.px as i64;
             let src = u16::from_be(rgb565(*color)) as u32;
+            if icon.px as i32 * 16 == need {
+                // At a baked size (the icons and badges at rest): crisp at whole pixels, as text.
+                let m = &icon.mask;
+                let x = ((ox as i32 + 128) >> 8) + m.x as i32;
+                let y = ((oy as i32 + 128) >> 8) + m.y as i32;
+                self.blit(icon.bytes(), m, x, y, src, op);
+                continue;
+            }
+            let k = ((need as i64) << 12) / icon.px as i64;
             self.blit_scaled(
                 icon.bytes(),
                 &icon.mask,

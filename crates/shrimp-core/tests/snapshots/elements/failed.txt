@@ -1,25 +1,28 @@
-== full: full Column on white · Result:disc Label:show Value:show
-  result/disc: glyph disc 30,57.5 52x52 #FF6A3D
-  result/discCross: glyph discCross 30,57.5 52x52 #F4EFE8
-  name@0: text 92,76 w63.17 lh15 12@700 #5A5652 "WEB · E2E"
-  state@0: text 30,119.5 w160.26 lh63 60@700 #000000 "Failed"
-== half: half Column on white · Result:disc Label:show Value:show
-  name@0: text 30,31 w67.23 lh19 15@600 #5A5652 "web · e2e"
-  result/disc: glyph disc 30,58 34x34 #FF6A3D
-  result/discCross: glyph discCross 30,58 34x34 #F4EFE8
-  state@0: text 74,50 w128.21 lh50 48@700 #000000 "Failed"
-== third: third Row on white · Value:show Result:mark Label:show
-  name@0: text 30,29.84 w67.23 lh19 15@600 #5A5652 "web · e2e"
-  state@0: text 135.21,24.84 w74.79 lh29 28@700 #000000 "Failed"
-  result/markCross: glyph markCross 110.21,30.34 18x18 #FF6A3D
-== quarter: quarter Row on white · Value:show Result:mark Label:show
-  name@0: text 30,19.75 w67.23 lh19 15@600 #5A5652 "web · e2e"
-  state@0: text 145.9,16.75 w64.1 lh25 24@700 #000000 "Failed"
-  result/markCross: glyph markCross 120.9,20.25 18x18 #FF6A3D
-== strip: strip Row on white · Value:show Result:mark Label:show
-  name@0: text 30,8 w62.75 lh18 14@600 #5A5652 "web · e2e"
-  state@0: text 169.94,9 w40.06 lh16 15@700 #000000 "Failed"
-  result/markCross: glyph markCross 144.94,8 18x18 #FF6A3D
-== narrow: third Narrow on white · Value:show Label:show
-  state@0: text 4.61,96.5 w69.45 lh27 26@700 #000000 "Failed"
-  name@0: text 7.96,125.5 w62.75 lh18 14@600 #5A5652 "web · e2e"
+== full: full Outcome on black · Label:show Headline:show
+  byline/icon: glyph kindAgentLarge 30,30 56x56 #8A8580
+  byline/badge: glyph badgeCross 66.88,64.88 31.25x31.25 #000000
+  name@0: text 30,97 w67.23 lh19 15@600 #F4EFE8 "web · e2e"
+  headline@0: text 30,118 w101.2 lh46 44@700 #F4EFE8 "Build"
+  headline@1: text 30,164 w113.21 lh46 44@700 #F4EFE8 "failed"
+== half: half Column on black · Label:show Headline:show
+  byline/icon: glyph kindAgent 30,35 22x22 #8A8580
+  byline/badge: glyph badgeCross 42.5,46.5 15x15 #000000
+  name@0: text 61,36.5 w67.23 lh19 15@600 #F4EFE8 "web · e2e"
+  headline@0: text 30,62 w163.1 lh34 32@700 #F4EFE8 "Build failed"
+== third: third Row on black · Label:show Headline:show
+  byline/icon: glyph kindAgent 30,12.33 22x22 #8A8580
+  byline/badge: glyph badgeCross 42.5,21.84 15x15 #000000
+  name@0: text 61,13.83 w67.23 lh19 15@600 #F4EFE8 "web · e2e"
+  headline@0: text 30,37.34 w142.72 lh29 28@700 #F4EFE8 "Build failed"
+== quarter: quarter Row on black · Label:show Headline:show
+  byline/icon: glyph kindAgent 30,8.75 22x22 #8A8580
+  byline/badge: glyph badgeCross 42.5,17.25 15x15 #000000
+  name@0: text 61,10.25 w67.23 lh19 15@600 #F4EFE8 "web · e2e"
+  headline@0: text 30,31.75 w90.73 lh18 17@700 #F4EFE8 "Build failed"
+== strip: strip Row on black · Label:show
+  byline/icon: glyph kindAgent 30,6 22x22 #8A8580
+  byline/badge: glyph badgeCross 42.5,14.5 15x15 #000000
+  name@0: text 61,7.5 w67.23 lh19 15@600 #F4EFE8 "web · e2e"
+== narrow: third Narrow on black · Headline:show Label:show
+  headline@0: text 6.36,102.5 w65.94 lh15 14@700 #F4EFE8 "Build fail…"
+  name@0: text 7.96,119.5 w62.75 lh18 14@600 #8A8580 "web · e2e"

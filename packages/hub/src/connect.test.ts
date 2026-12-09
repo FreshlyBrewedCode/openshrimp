@@ -194,6 +194,25 @@ describe("connect claude-code", () => {
     expect(tokens.verify(second)).not.toBeNull();
   });
 
+  test("--headline off is written for the hooks, kept by a later connect, and undone by on", () => {
+    const config = tempDir("config");
+    const { bin } = stubClaude();
+    const file = join(config, "claude-code.env");
+    const args = ["connect", "claude-code", "--role", "watched", "--config-dir", config];
+    let r = run([...args, "--headline", "off"], {}, withStub(bin));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("headline off: no title, prompt or question leaves the session");
+    expect(readFileSync(file, "utf8")).toMatch(/^headline=off$/m);
+    r = run(args, {}, withStub(bin)); // no flag: the choice stays
+    expect(readFileSync(file, "utf8")).toMatch(/^headline=off$/m);
+    r = run([...args, "--headline", "on"], {}, withStub(bin));
+    expect(r.out).toContain("headline on:");
+    expect(readFileSync(file, "utf8")).not.toContain("headline=");
+    const bad = run([...args, "--headline", "maybe"], {}, withStub(bin));
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain('--headline: "maybe" is not on or off');
+  });
+
   test("--no-mcp and --no-plugin skip their part", () => {
     const config = tempDir("config");
     const { bin, calls } = stubClaude();

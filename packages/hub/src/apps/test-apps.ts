@@ -6,15 +6,15 @@
  */
 
 const due = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   root: "widget",
   elements: {
     widget: {
       type: "Widget",
-      props: { status: "needs-you" },
+      props: { status: "needs-you", kind: "reminder" },
       children: ["text", "choice", "label"],
     },
-    text: { type: "Value", props: { text: { $state: "/text" }, short: "due" } },
+    text: { type: "Headline", props: { text: { $state: "/text" } } },
     choice: {
       type: "Choice",
       props: {
@@ -29,13 +29,16 @@ const due = {
 };
 
 const done = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   root: "widget",
   elements: {
-    widget: { type: "Widget", props: { status: "notice" }, children: ["result", "value", "label"] },
-    result: { type: "Result", props: { mark: "check" } },
-    value: { type: "Value", props: { text: "Done" } },
-    label: { type: "Label", props: { text: { $state: "/text" } } },
+    widget: {
+      type: "Widget",
+      props: { status: "notice", kind: "reminder", mark: "check" },
+      children: ["value", "label"],
+    },
+    value: { type: "Headline", props: { text: { $state: "/text" } } },
+    label: { type: "Label", props: { text: "Reminder" } },
   },
 };
 
@@ -127,7 +130,7 @@ export function lampApp() {
     state: { on: false, nudges: 0, ticks: 0, last: null },
     widgets: {
       switch: {
-        schemaVersion: 1,
+        schemaVersion: 2,
         root: "widget",
         elements: {
           widget: { type: "Widget", props: { status: "calm" }, children: ["toggle", "label"] },
@@ -137,7 +140,7 @@ export function lampApp() {
         state: { on: false },
       },
       nudge: {
-        schemaVersion: 1,
+        schemaVersion: 2,
         root: "widget",
         elements: {
           widget: { type: "Widget", props: { status: "notice" }, children: ["value", "label"] },
@@ -175,7 +178,7 @@ export function countdownApp() {
     state: { to: null, label: "" },
     widgets: {
       card: {
-        schemaVersion: 1,
+        schemaVersion: 2,
         root: "widget",
         elements: {
           widget: { type: "Widget", props: { status: "calm" }, children: ["value", "label"] },

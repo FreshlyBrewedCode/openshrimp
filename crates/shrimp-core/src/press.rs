@@ -1,0 +1,453 @@
+//! Press, hold and long press: one clock for every press (#69, the design's
+//! `control-centre.md`, "Every press has one clock"). The firmware feeds it button edges and the
+//! time; it says what a press does and what the screen shows meanwhile.
+//!
+//! | Held for                 | Middle                                            | Left or right, where a hold means something   |
+//! | ------------------------ | ------------------------------------------------- | --------------------------------------------- |
+//! | under 0.3 s              | nothing shows; the release is a short press       | the same                                      |
+//! | from 0.3 s               | the hold mark; a release now does nothing         | the same, and the option fills                |
+//! | 0.8 s                    |                                                   | it acts ([`Act::Long`]), the button still down |
+//! | 1 s                      | the tiles open or close ([`Act::Tiles`])          |                                               |
+//! | 2 s                      | "Keep holding to power off" ([`Act::KeepHolding`]) |                                              |
+//! | T − 1 s                  | "Off", decided ([`Act::Off`])                     |                                               |
+//! | T − 0.3 s                | the power goes ([`Act::PowerOff`])                |                                               |
+//!
+//! T is the power chip's own power-key hold time (read at boot). Where a hold on left or right
+//! means nothing, nothing shows and the release is a short press however long it took. A press
+//! that woke a dimmed or dark screen only wakes: released early it does nothing; the middle
+//! button's hold counts on with the same steps (left and right do nothing more). While one
+//! button is down the others are ignored.
+
+use crate::buttons::Button;
+use crate::time::Ms;
+
+/// From here a hold shows (the mark), and a release is no short press any more.
+pub const MARK_MS: Ms = 300;
+/// Left or right act here, where a hold means something.
+pub const SIDE_MS: Ms = 800;
+/// The middle button opens (or closes) the tiles here.
+pub const TILES_MS: Ms = 1000;
+/// "Keep holding to power off".
+pub const KEEP_MS: Ms = 2000;
+/// "Off" shows this long before T, decided.
+pub const OFF_BEFORE_MS: Ms = 1000;
+/// The firmware switches the power off this long before T.
+pub const CUT_BEFORE_MS: Ms = 300;
+/// The shortest T the steps fit in (1 s of "Keep holding").
+pub const POWER_KEY_MIN_MS: Ms = 4000;
+
+/// What a press does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// A short press: navigation, on release.
+    Short(Button),
+    /// Left or right held to [`SIDE_MS`] where that means something: the first or the second
+    /// option of the ask you look at, or "seen" on a notice (left).
+    Long(Button),
+    /// The middle button held to [`TILES_MS`]: the tiles open, or close if open.
+    Tiles,
+    /// Held to [`KEEP_MS`]: "Keep holding to power off".
+    KeepHolding,
+    /// Let go during "Keep holding": back to the tiles, nothing is switched off.
+    StayOn,
+    /// T − 1 s: "Off" shows; letting go no longer stops it.
+    Off,
+    /// T − 0.3 s: switch the power off.
+    PowerOff,
+}
+
+/// Where a middle hold is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Pressed,
+    Mark,
+    Tiles,
+    Keep,
+    Off,
+}
+
+/// What the screen shows of a press under way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    pub button: Button,
+    /// The hold mark under the held button, and how far its ring has closed (0…1).
+    pub mark: Option<f32>,
+    /// Left or right: how far the picked option has filled (0…1).
+    pub fill: Option<f32>,
+    /// "Keep holding": how far its bar has run (0…1).
+    pub keep: Option<f32>,
+    /// "Off" shows.
+    pub off: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    button: Button,
+    at: Ms,
+    /// Left or right: a hold means something here.
+    acts: bool,
+    /// The press woke the screen.
+    woke: bool,
+    stage: Stage,
+    /// Left or right acted.
+    fired: bool,
+    /// Let go (after "Off": the power-off still comes).
+    up: bool,
+}
+
+/// The press under way, if any.
+#[derive(Clone, Debug)]
+pub struct Presses {
+    /// T: the power chip's power-key hold time.
+    power_key_ms: Ms,
+    held: Option<Held>,
+}
+
+impl Presses {
+    /// `power_key_ms`: T, at least [`POWER_KEY_MIN_MS`].
+    pub fn new(power_key_ms: Ms) -> Presses {
+        Presses {
+            power_key_ms: power_key_ms.max(POWER_KEY_MIN_MS),
+            held: None,
+        }
+    }
+
+    pub fn power_key_ms(&self) -> Ms {
+        self.power_key_ms
+    }
+
+    /// When "Off" shows.
+    pub fn off_at(&self) -> Ms {
+        self.power_key_ms - OFF_BEFORE_MS
+    }
+
+    /// When the power goes.
+    pub fn cut_at(&self) -> Ms {
+        self.power_key_ms - CUT_BEFORE_MS
+    }
+
+    /// Whether a press is under way (down, or decided and waiting for the power-off).
+    pub fn busy(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// A button went down at `at`. `acts`: for left and right, whether a hold means something
+    /// on what is looked at now. `woke`: this press woke the screen. False if ignored (another
+    /// button is down).
+    pub fn down(&mut self, b: Button, at: Ms, acts: bool, woke: bool) -> bool {
+        if self.held.is_some() {
+            return false;
+        }
+        self.held = Some(Held {
+            button: b,
+            at,
+            acts: acts && !woke && b != Button::Middle,
+            woke,
+            stage: Stage::Pressed,
+            fired: false,
+            up: false,
+        });
+        true
+    }
+
+    /// A button went up at `at`.
+    pub fn up(&mut self, b: Button, at: Ms) -> Option<Act> {
+        let h = self.held.as_mut().filter(|h| h.button == b && !h.up)?;
+        let held = at - h.at;
+        if b == Button::Middle {
+            let act = match h.stage {
+                Stage::Pressed if held < MARK_MS && !h.woke => Some(Act::Short(b)),
+                Stage::Keep => Some(Act::StayOn),
+                Stage::Off => {
+                    // Decided: the power-off still comes.
+                    h.up = true;
+                    return None;
+                }
+                _ => None,
+            };
+            self.held = None;
+            return act;
+        }
+        let act = if h.woke || h.fired {
+            None
+        } else if !h.acts || held < MARK_MS {
+            Some(Act::Short(b))
+        } else {
+            None // let go before it acted: the fill drains, nothing happens
+        };
+        self.held = None;
+        act
+    }
+
+    /// What is due at `now`: one act per call (call again until None).
+    pub fn poll(&mut self, now: Ms) -> Option<Act> {
+        let (off_at, cut_at) = (self.off_at(), self.cut_at());
+        let h = self.held.as_mut()?;
+        let t = now - h.at;
+        if h.button != Button::Middle {
+            if h.acts && !h.fired && t >= SIDE_MS {
+                h.fired = true;
+                return Some(Act::Long(h.button));
+            }
+            return None;
+        }
+        let (next, act) = match h.stage {
+            Stage::Pressed if t >= MARK_MS => (Stage::Mark, None),
+            Stage::Mark if t >= TILES_MS => (Stage::Tiles, Some(Act::Tiles)),
+            Stage::Tiles if t >= KEEP_MS => (Stage::Keep, Some(Act::KeepHolding)),
+            Stage::Keep if t >= off_at => (Stage::Off, Some(Act::Off)),
+            Stage::Off if t >= cut_at => {
+                self.held = None;
+                return Some(Act::PowerOff);
+            }
+            _ => return None,
+        };
+        h.stage = next;
+        if act.is_none() {
+            return self.poll(now);
+        }
+        act
+    }
+
+    /// When the next step is due, or the next frame while something on screen grows (every
+    /// `frame` ms).
+    pub fn next_at(&self, now: Ms, frame: Ms) -> Option<Ms> {
+        let h = self.held.as_ref()?;
+        let step = |t: Ms| h.at + t;
+        let at = if h.button != Button::Middle {
+            if !h.acts || h.fired {
+                return None;
+            }
+            if now - h.at < MARK_MS {
+                step(MARK_MS)
+            } else {
+                step(SIDE_MS)
+            }
+        } else {
+            match h.stage {
+                Stage::Pressed => step(MARK_MS),
+                Stage::Mark => step(TILES_MS),
+                Stage::Tiles => step(KEEP_MS),
+                Stage::Keep => step(self.off_at()),
+                Stage::Off => step(self.cut_at()),
+            }
+        };
+        let v = self.view(now);
+        let grows = v.is_some_and(|v| {
+            v.mark.is_some_and(|m| m < 1.0) || v.fill.is_some() || v.keep.is_some()
+        });
+        // Frames on the press's own schedule (from when it went down), so a frame's draw time
+        // does not stretch the interval.
+        let next_frame = h.at + ((now - h.at).max(0) / frame + 1) * frame;
+        Some(if grows { at.min(next_frame) } else { at })
+    }
+
+    /// What the screen shows of the press at `now`.
+    pub fn view(&self, now: Ms) -> Option<View> {
+        let h = self.held.as_ref()?;
+        let t = now - h.at;
+        let frac = |a: Ms, b: Ms| ((t - a) as f32 / (b - a) as f32).clamp(0.0, 1.0);
+        let mut v = View {
+            button: h.button,
+            mark: None,
+            fill: None,
+            keep: None,
+            off: false,
+        };
+        if h.button != Button::Middle {
+            if h.acts && !h.fired && t >= MARK_MS {
+                let p = frac(MARK_MS, SIDE_MS);
+                v.mark = Some(p);
+                v.fill = Some(p);
+            }
+            return Some(v);
+        }
+        match h.stage {
+            Stage::Pressed => {}
+            Stage::Mark | Stage::Tiles => v.mark = Some(frac(MARK_MS, TILES_MS)),
+            Stage::Keep => v.keep = Some(frac(KEEP_MS, self.off_at())),
+            Stage::Off => v.off = true,
+        }
+        Some(v)
+    }
+
+    /// Forget the press under way (the screen went away under it).
+    pub fn cancel(&mut self) {
+        self.held = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    /// Every act from `from` to `to`, polled every 5 ms (the button driver's poll).
+    fn run(p: &mut Presses, from: Ms, to: Ms) -> Vec<(Ms, Act)> {
+        let mut out = Vec::new();
+        let mut t = from;
+        while t <= to {
+            while let Some(a) = p.poll(t) {
+                out.push((t, a));
+            }
+            t += 5;
+        }
+        out
+    }
+
+    #[test]
+    fn a_short_press_fires_on_release() {
+        for b in [Button::Top, Button::Middle, Button::Bottom] {
+            let mut p = Presses::new(6000);
+            assert!(p.down(b, 0, true, false));
+            assert!(run(&mut p, 0, 295).is_empty());
+            assert_eq!(p.view(200).unwrap().mark, None);
+            assert_eq!(p.up(b, 295), Some(Act::Short(b)));
+            assert!(!p.busy());
+        }
+    }
+
+    #[test]
+    fn the_middle_hold_runs_the_whole_clock_on_a_6_s_chip() {
+        let mut p = Presses::new(6000);
+        p.down(Button::Middle, 1000, false, false);
+        let acts = run(&mut p, 1000, 8000);
+        assert_eq!(
+            acts,
+            [
+                (2000, Act::Tiles),
+                (3000, Act::KeepHolding),
+                (6000, Act::Off),
+                (6700, Act::PowerOff)
+            ]
+        );
+        assert!(!p.busy());
+    }
+
+    #[test]
+    fn a_4_s_chip_has_one_second_of_keep_holding() {
+        let mut p = Presses::new(4000);
+        p.down(Button::Middle, 0, false, false);
+        let acts = run(&mut p, 0, 5000);
+        assert_eq!(
+            acts,
+            [
+                (1000, Act::Tiles),
+                (2000, Act::KeepHolding),
+                (3000, Act::Off),
+                (3700, Act::PowerOff)
+            ]
+        );
+        // A shorter T is taken as the shortest the steps fit in.
+        assert_eq!(Presses::new(2000).power_key_ms(), POWER_KEY_MIN_MS);
+        for t in [8000, 10_000] {
+            let p = Presses::new(t);
+            assert_eq!((p.off_at(), p.cut_at()), (t - 1000, t - 300));
+        }
+    }
+
+    #[test]
+    fn letting_go_of_the_middle_button_at_each_stage() {
+        // (let go at, acts on the way, the release's act)
+        let cases: [(Ms, &[Act], Option<Act>); 5] = [
+            (250, &[], Some(Act::Short(Button::Middle))),
+            (700, &[], None),
+            (1500, &[Act::Tiles], None),
+            (3500, &[Act::Tiles, Act::KeepHolding], Some(Act::StayOn)),
+            (5200, &[Act::Tiles, Act::KeepHolding, Act::Off], None),
+        ];
+        for (up, way, release) in cases {
+            let mut p = Presses::new(6000);
+            p.down(Button::Middle, 0, false, false);
+            let acts: Vec<Act> = run(&mut p, 0, up).into_iter().map(|(_, a)| a).collect();
+            assert_eq!(acts, way, "let go at {up}");
+            assert_eq!(p.up(Button::Middle, up), release, "let go at {up}");
+        }
+        // After "Off" letting go does not stop it.
+        let mut p = Presses::new(6000);
+        p.down(Button::Middle, 0, false, false);
+        run(&mut p, 0, 5200);
+        assert_eq!(p.up(Button::Middle, 5200), None);
+        assert!(p.busy());
+        assert_eq!(run(&mut p, 5205, 6000), [(5700, Act::PowerOff)]);
+    }
+
+    #[test]
+    fn the_mark_closes_from_0_3_to_1_s_then_stays_whole() {
+        let mut p = Presses::new(6000);
+        p.down(Button::Middle, 0, false, false);
+        run(&mut p, 0, 650);
+        assert_eq!(p.view(650).unwrap().mark, Some(0.5));
+        run(&mut p, 650, 1500);
+        assert_eq!(p.view(1500).unwrap().mark, Some(1.0));
+        run(&mut p, 1500, 3500);
+        let v = p.view(3500).unwrap();
+        assert_eq!((v.mark, v.keep), (None, Some(0.5)));
+        run(&mut p, 3500, 5100);
+        assert!(p.view(5100).unwrap().off);
+    }
+
+    #[test]
+    fn left_and_right_act_at_0_8_s_where_a_hold_means_something() {
+        let mut p = Presses::new(6000);
+        p.down(Button::Bottom, 0, true, false);
+        assert_eq!(p.view(550).unwrap().fill, Some(0.5));
+        assert_eq!(run(&mut p, 0, 2000), [(800, Act::Long(Button::Bottom))]);
+        assert_eq!(p.view(900).unwrap().fill, None);
+        assert_eq!(p.up(Button::Bottom, 2000), None);
+        // Let go before 0.8 s: the fill drains, nothing happens.
+        p.down(Button::Top, 0, true, false);
+        run(&mut p, 0, 600);
+        assert_eq!(p.up(Button::Top, 600), None);
+        // Where a hold means nothing, any release is a short press and nothing shows.
+        p.down(Button::Top, 0, false, false);
+        assert!(run(&mut p, 0, 3000).is_empty());
+        assert_eq!(p.view(2000).unwrap().mark, None);
+        assert_eq!(p.up(Button::Top, 3000), Some(Act::Short(Button::Top)));
+    }
+
+    #[test]
+    fn a_press_that_woke_the_screen_only_wakes() {
+        let mut p = Presses::new(6000);
+        p.down(Button::Bottom, 0, true, true);
+        assert!(run(&mut p, 0, 1500).is_empty());
+        assert_eq!(p.up(Button::Bottom, 1500), None);
+        p.down(Button::Middle, 0, false, true);
+        assert_eq!(p.up(Button::Middle, 100), None);
+        // The middle hold counts on from a dark screen.
+        p.down(Button::Middle, 0, false, true);
+        assert_eq!(run(&mut p, 0, 1200), [(1000, Act::Tiles)]);
+    }
+
+    #[test]
+    fn a_second_button_is_ignored_while_one_is_down() {
+        let mut p = Presses::new(6000);
+        p.down(Button::Middle, 0, false, false);
+        assert!(!p.down(Button::Top, 100, true, false));
+        assert_eq!(p.up(Button::Top, 200), None);
+        assert_eq!(p.up(Button::Middle, 250), Some(Act::Short(Button::Middle)));
+    }
+
+    #[test]
+    fn next_at_steps_and_frames() {
+        let mut p = Presses::new(6000);
+        assert_eq!(p.next_at(0, 33), None);
+        p.down(Button::Middle, 0, false, false);
+        assert_eq!(p.next_at(0, 33), Some(300));
+        run(&mut p, 0, 400);
+        assert_eq!(p.next_at(400, 33), Some(429));
+        assert_eq!(p.next_at(410, 33), Some(429));
+        run(&mut p, 400, 1100);
+        // The mark is whole: nothing grows until "Keep holding".
+        assert_eq!(p.next_at(1100, 33), Some(2000));
+        // Left or right where a hold means something: the mark at 0.3 s, then frames.
+        let mut p = Presses::new(6000);
+        p.down(Button::Top, 0, true, false);
+        assert_eq!(p.next_at(10, 33), Some(300));
+        assert_eq!(p.next_at(310, 33), Some(330));
+        // Where it means nothing: no wake-ups at all.
+        let mut p = Presses::new(6000);
+        p.down(Button::Top, 0, false, false);
+        assert_eq!(p.next_at(10, 33), None);
+    }
+}

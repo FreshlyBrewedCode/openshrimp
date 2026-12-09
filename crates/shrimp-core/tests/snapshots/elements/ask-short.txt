@@ -1,26 +1,45 @@
-== full: full Column on orange · Label:show Value:show Choice:buttons
-  name@0: text 30,34.5 w20.9 lh15 12@700 #000000 "API"
-  question@0: text 30,51.5 w151.98 lh46 44@700 #000000 "Push to"
-  question@1: text 30,97.5 w120.65 lh46 44@700 #000000 "main?"
-  choice/option0/button: rect 30,159.5 85x46 r23 stroke #000000 2
-  choice/option0/text@0: text 51.28,172.5 w42.43 lh20 17@600 #000000 "Later"
-  choice/option1/button: rect 125,159.5 85x46 r23 fill #000000 stroke #000000 2
-  choice/option1/text@0: text 147.46,172.5 w40.09 lh20 17@600 #FF6A3D "Push"
-  hit choice "later": 30,159.5 85x46
-  hit choice "push": 125,159.5 85x46
-== half: half Column on orange · Label:show Value:show
-  name@0: text 30,23 w20.9 lh15 12@700 #000000 "API"
-  question@0: text 30,40 w110.53 lh34 32@700 #000000 "Push to"
-  question@1: text 30,74 w87.74 lh34 32@700 #000000 "main?"
-== third: third Row on orange · Value:show Label:show
-  name@0: text 30,29.84 w22.16 lh19 15@600 #000000 "api"
-  question@0: text 68.76,27.84 w141.24 lh23 22@700 #000000 "Push to main?"
-== quarter: quarter Row on orange · Value:show Label:show
-  name@0: text 30,19.75 w22.16 lh19 15@600 #000000 "api"
-  question@0: text 68.76,17.75 w141.24 lh23 22@700 #000000 "Push to main?"
-== strip: strip Row on orange · Value:show Label:show
-  name@0: text 30,8 w20.68 lh18 14@600 #000000 "api"
-  question@0: text 179.22,9 w30.78 lh16 15@700 #000000 "asks"
-== narrow: third Narrow on orange · Value:show Label:show
-  question@0: text 12.66,96.5 w53.35 lh27 26@700 #000000 "asks"
-  name@0: text 29,125.5 w20.68 lh18 14@600 #000000 "api"
+== full: full Ask on orange · Label:show Headline:show Choice:buttons
+  byline/icon: glyph kindAgent 30,37 22x22 #000000
+  byline/badge: glyph badgeQuestion 42.5,48.5 15x15 #FF6A3D
+  name@0: text 61,38.5 w22.16 lh19 15@600 #000000 "api"
+  question@0: text 30,67 w124.34 lh38 36@700 #000000 "Push to"
+  question@1: text 30,105 w98.71 lh38 36@700 #000000 "main?"
+  choice/option0/button: rect 30,157 85x46 r23 stroke #000000 2
+  choice/option0/text@0: text 51.28,170 w42.43 lh20 17@600 #000000 "Later"
+  choice/option1/button: rect 125,157 85x46 r23 fill #000000 stroke #000000 2
+  choice/option1/text@0: text 147.46,170 w40.09 lh20 17@600 #FF6A3D "Push"
+  hit choice "later": 30,157 85x46
+  hit choice "push": 125,157 85x46
+== half: half Ask on orange · Headline:show Choice:buttons
+  byline/icon: glyph kindAgent 30,31 22x22 #000000
+  byline/badge: glyph badgeQuestion 42.5,42.5 15x15 #FF6A3D
+  question@0: text 64,33 w113.56 lh18 17@700 #000000 "Push to main?"
+  choice/option0/button: rect 30,67 85x40 r20 stroke #000000 2
+  choice/option0/text@0: text 51.28,77 w42.43 lh20 17@600 #000000 "Later"
+  choice/option1/button: rect 125,67 85x40 r20 fill #000000 stroke #000000 2
+  choice/option1/text@0: text 147.46,77 w40.09 lh20 17@600 #FF6A3D "Push"
+  hit choice "later": 30,67 85x40
+  hit choice "push": 125,67 85x40
+== third: third Ask on orange · Headline:show Choice:buttons
+  byline/icon: glyph kindAgent 30,10.33 22x22 #000000
+  byline/badge: glyph badgeQuestion 42.5,19.83 15x15 #FF6A3D
+  question@0: text 64,13.33 w100.2 lh16 15@700 #000000 "Push to main?"
+  choice/option0/button: rect 30,34.34 86x34 r17 stroke #000000 2
+  choice/option0/text@0: text 54.28,42.34 w37.44 lh18 15@600 #000000 "Later"
+  choice/option1/button: rect 124,34.34 86x34 r17 fill #000000 stroke #000000 2
+  choice/option1/text@0: text 149.32,42.34 w35.37 lh18 15@600 #FF6A3D "Push"
+  hit choice "later": 30,34.34 86x34
+  hit choice "push": 124,34.34 86x34
+== quarter: quarter Row on orange · Label:show Headline:show
+  byline/icon: glyph kindAgent 30,8.75 22x22 #000000
+  byline/badge: glyph badgeQuestion 42.5,17.25 15x15 #FF6A3D
+  name@0: text 61,10.25 w22.16 lh19 15@600 #000000 "api"
+  question@0: text 30,31.75 w113.56 lh18 17@700 #000000 "Push to main?"
+== strip: strip Row on orange · Label:show Headline:show
+  byline/icon: glyph kindAgent 30,6 22x22 #000000
+  byline/badge: glyph badgeQuestion 42.5,14.5 15x15 #FF6A3D
+  name@0: text 61,7.5 w22.16 lh19 15@600 #000000 "api"
+  question@0: text 109.8,9 w100.2 lh16 15@700 #000000 "Push to main?"
+== narrow: third Narrow on orange · Headline:show Label:show
+  question@0: text 9.82,102.5 w59.02 lh15 14@700 #000000 "Push to…"
+  name@0: text 29,119.5 w20.68 lh18 14@600 #000000 "api"

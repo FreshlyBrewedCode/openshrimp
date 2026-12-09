@@ -1,23 +1,40 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "split-in-motion",
   "title": "Split in motion",
   "description": "R2Motion as the OS plays it: a timer makes room for an agent that asks (peek, then a split), the ask is looked at full screen, a door alert makes thirds, and the timer gets the screen back.",
   "profile": "square-240",
   "start": "2026-12-04T18:00:00Z",
-  "sceneHint": { "layout": "focus" },
+  "sceneHint": {
+    "layout": "focus"
+  },
   "widgets": {
     "pasta": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "calm" },
+          "props": {
+            "status": "calm",
+            "kind": "timer"
+          },
           "children": ["value", "label", "bar", "detail"]
         },
-        "value": { "type": "Value", "props": { "text": { "$countdown": "2026-12-04T18:12:40Z" } } },
-        "label": { "type": "Label", "props": { "text": "Pasta" } },
+        "value": {
+          "type": "Value",
+          "props": {
+            "text": {
+              "$countdown": "2026-12-04T18:12:40Z"
+            }
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Pasta"
+          }
+        },
         "bar": {
           "type": "Bar",
           "props": {
@@ -28,47 +45,94 @@
             }
           }
         },
-        "detail": { "type": "Detail", "props": { "text": "of 20 min" } }
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "of 20 min"
+          }
+        }
       }
     },
     "fix-auth": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "needs-you" },
+          "props": {
+            "status": "needs-you",
+            "kind": "agent",
+            "since": {
+              "$elapsed": "2026-12-04T18:00:03Z"
+            }
+          },
           "children": ["question", "name", "choice"]
         },
-        "question": { "type": "Value", "props": { "text": "Run migration?", "short": "asks" } },
-        "name": { "type": "Label", "props": { "text": "fix-auth" } },
+        "question": {
+          "type": "Headline",
+          "props": {
+            "text": "Run the migration?"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "fix-auth"
+          }
+        },
         "choice": {
           "type": "Choice",
           "props": {
             "options": [
-              { "label": "No", "value": "no" },
-              { "label": "Yes", "value": "yes" }
+              {
+                "label": "No",
+                "value": "no"
+              },
+              {
+                "label": "Yes",
+                "value": "yes"
+              }
             ]
           }
         }
       }
     },
     "back-door": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "root": "widget",
       "elements": {
         "widget": {
           "type": "Widget",
-          "props": { "status": "notice" },
+          "props": {
+            "status": "notice",
+            "kind": "app",
+            "mark": "warning",
+            "since": "now"
+          },
           "children": ["value", "label"]
         },
-        "value": { "type": "Value", "props": { "text": "open" } },
-        "label": { "type": "Label", "props": { "text": "Back door" } }
+        "value": {
+          "type": "Value",
+          "props": {
+            "text": "open"
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Back door"
+          }
+        }
       }
     }
   },
   "timeline": [
-    { "at": 0, "type": "add", "widget": "pasta", "note": "the timer, full screen" },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "pasta",
+      "note": "the timer, full screen"
+    },
     {
       "at": 3000,
       "type": "add",
@@ -102,7 +166,12 @@
       "value": "yes",
       "note": "tap Yes"
     },
-    { "at": 18500, "type": "dismiss", "widget": "fix-auth", "note": "answered: the ask leaves" },
+    {
+      "at": 18500,
+      "type": "dismiss",
+      "widget": "fix-auth",
+      "note": "answered: the ask leaves"
+    },
     {
       "at": 22000,
       "type": "dismiss",

@@ -3,22 +3,26 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    text 60,111 lh40 w86+14/16 32@600 #8A8580 "Pasta"
-    text 60,151 lh126 w297+6/16 120@700 #F4EFE8 "12:40"
-    fill 60,297 240x12 r6 #2A2826
-    fill 60,297 152x12 r6 #F4EFE8
-    text 60,329 lh40 w144+9/16 32@500 #8A8580 "of 20 min"
+    glyph kindTimer 60,101 44x44 #F4EFE8/#000000
+    text 122,104 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,161 lh126 w297+6/16 120@700 #F4EFE8 "12:40"
+    fill 60,307 240x12 r6 #2A2826
+    fill 60,307 152x12 r6 #F4EFE8
+    text 60,339 lh40 w144+9/16 32@500 #8A8580 "of 20 min"
   unclip
 unclip
 == scene 1 at 760000 ms
 clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
-    fill 0,0 480x480 r92 #000000
-    text 60,98 lh40 w86+14/16 32@600 #8A8580 "Pasta"
-    text 60,138 lh152 w338+9/16 144@700 #F4EFE8 "Done"
-    fill 60,310 240x12 r6 #2A2826
-    text 60,342 lh40 w144+9/16 32@500 #8A8580 "of 20 min"
+    fill 0,0 480x480 r92 #F4EFE8
+    glyph kindTimer 60,88 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,111 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,91 lh38 w81+7/16 30@600 #000000 "Pasta"
+    text 363+9/16,92 lh36 w56+7/16 28@500 #5A5652 "now"
+    text 60,148 lh152 w305+9/16 144@700 #000000 "0:00"
+    fill 60,320 240x12 r6 #DDD7CF
+    text 60,352 lh40 w144+9/16 32@500 #5A5652 "of 20 min"
   unclip
 unclip
 == scene 2 at 760000 ms
@@ -26,10 +30,13 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #F4EFE8
-    text 60,98 lh40 w86+14/16 32@600 #5A5652 "Pasta"
-    text 60,138 lh152 w338+9/16 144@700 #000000 "Done"
-    fill 60,310 240x12 r6 #DDD7CF
-    text 60,342 lh40 w144+9/16 32@500 #5A5652 "of 20 min"
+    glyph kindTimer 60,88 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,111 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,91 lh38 w81+7/16 30@600 #000000 "Pasta"
+    text 363+9/16,92 lh36 w56+7/16 28@500 #5A5652 "now"
+    text 60,148 lh152 w305+9/16 144@700 #000000 "0:00"
+    fill 60,320 240x12 r6 #DDD7CF
+    text 60,352 lh40 w144+9/16 32@500 #5A5652 "of 20 min"
   unclip
 unclip
 == scene 3 at 790000 ms

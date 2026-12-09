@@ -3,11 +3,12 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    text 60,111 lh40 w86+14/16 32@600 #8A8580 "Pasta"
-    text 60,151 lh126 w297+6/16 120@700 #F4EFE8 "12:40"
-    fill 60,297 240x12 r6 #2A2826
-    fill 60,297 152x12 r6 #F4EFE8
-    text 60,329 lh40 w144+9/16 32@500 #8A8580 "of 20 min"
+    glyph kindTimer 60,101 44x44 #F4EFE8/#000000
+    text 122,104 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,161 lh126 w297+6/16 120@700 #F4EFE8 "12:40"
+    fill 60,307 240x12 r6 #2A2826
+    fill 60,307 152x12 r6 #F4EFE8
+    text 60,339 lh40 w144+9/16 32@500 #8A8580 "of 20 min"
   unclip
 unclip
 == scene 1 at 3000 ms
@@ -15,16 +16,19 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    text 60,111 lh40 w86+14/16 32@600 #8A8580 "Pasta"
-    text 60,151 lh126 w282+12/16 120@700 #F4EFE8 "12:37"
-    fill 60,297 240x12 r6 #2A2826
-    fill 60,297 151+6/16x12 r6 #F4EFE8
-    text 60,329 lh40 w144+9/16 32@500 #8A8580 "of 20 min"
+    glyph kindTimer 60,101 44x44 #F4EFE8/#000000
+    text 122,104 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,161 lh126 w282+12/16 120@700 #F4EFE8 "12:37"
+    fill 60,307 240x12 r6 #2A2826
+    fill 60,307 151+6/16x12 r6 #F4EFE8
+    text 60,339 lh40 w144+9/16 32@500 #8A8580 "of 20 min"
   unclip
   clip 0,412 480x68 r0/0/92/92
     fill 0,412 480x68 r0/0/92/92 #FF6A3D
-    text 60,416 lh36 w109+10/16 28@600 #000000 "fix-auth"
-    text 358+7/16,418 lh32 w61+9/16 30@700 #000000 "asks"
+    glyph kindAgent 60,412 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,429 30x30 #FF6A3D/#000000/#FF6A3D
+    text 122,415 lh38 w117+7/16 30@600 #000000 "fix-auth"
+    text 387+4/16,416 lh36 w32+12/16 28@500 #000000 "0s"
   unclip
 unclip
 == scene 2 at 5000 ms
@@ -33,15 +37,23 @@ clip 0,0 480x480 r92
   fill 0,238 480x4 #000000
   clip 0,0 480x238 r92/92/0/0
     fill 0,0 480x238 r92/92/0/0 #000000
-    text 60,50 lh38 w81+7/16 30@600 #8A8580 "Pasta"
-    text 60,88 lh100 w230+9/16 96@700 #F4EFE8 "12:35"
-    fill 60,200 240x12 r6 #2A2826
-    fill 60,200 151x12 r6 #F4EFE8
+    glyph kindTimer 60,44 44x44 #F4EFE8/#000000
+    text 122,47 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,94 lh100 w230+9/16 96@700 #F4EFE8 "12:35"
+    fill 60,206 240x12 r6 #2A2826
+    fill 60,206 151x12 r6 #F4EFE8
   unclip
   clip 0,242 480x238 r0/0/92/92
     fill 0,242 480x238 r0/0/92/92 #FF6A3D
-    text 60,307 lh38 w117+7/16 30@600 #000000 "fix-auth"
-    text 60,345 lh46 w304+1/16 44@700 #000000 "Run migration?"
+    glyph kindAgent 60,280 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,303 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,266 lh36 w125+11/16 34@700 #000000 "Run the"
+    text 128,302 lh36 w173+13/16 34@700 #000000 "migration?"
+    stroke 60,352 170x80 r40 w4 #000000
+    text 123+4/16,372 lh40 w43+9/16 34@600 #000000 "No"
+    fill 250,352 170x80 r40 #000000
+    stroke 250,352 170x80 r40 w4 #000000
+    text 307+2/16,372 lh40 w55+12/16 34@600 #FF6A3D "Yes"
   unclip
 unclip
 == scene 3 at 8000 ms
@@ -49,14 +61,17 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #FF6A3D
-    text 60,85 lh30 w120+2/16 24@700 #000000 "FIX-AUTH"
-    text 60,119 lh76 w127+12/16 72@700 #000000 "Run"
-    text 60,195 lh76 w353+11/16 72@700 #000000 "migration?"
-    stroke 60,303 170x92 r46 w4 #000000
-    text 123+4/16,329 lh40 w43+9/16 34@600 #000000 "No"
-    fill 250,303 170x92 r46 #000000
-    stroke 250,303 170x92 r46 w4 #000000
-    text 307+2/16,329 lh40 w55+12/16 34@600 #FF6A3D "Yes"
+    glyph kindAgent 60,74 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,97 30x30 #FF6A3D/#000000/#FF6A3D
+    text 122,77 lh38 w117+7/16 30@600 #000000 "fix-auth"
+    text 388+8/16,78 lh36 w31+8/16 28@500 #000000 "5s"
+    text 60,134 lh76 w256+2/16 72@700 #000000 "Run the"
+    text 60,210 lh76 w353+11/16 72@700 #000000 "migration?"
+    stroke 60,314 170x92 r46 w4 #000000
+    text 123+4/16,340 lh40 w43+9/16 34@600 #000000 "No"
+    fill 250,314 170x92 r46 #000000
+    stroke 250,314 170x92 r46 w4 #000000
+    text 307+2/16,340 lh40 w55+12/16 34@600 #FF6A3D "Yes"
   unclip
 unclip
 == scene 4 at 11000 ms
@@ -65,15 +80,23 @@ clip 0,0 480x480 r92
   fill 0,238 480x4 #000000
   clip 0,0 480x238 r92/92/0/0
     fill 0,0 480x238 r92/92/0/0 #000000
-    text 60,50 lh38 w81+7/16 30@600 #8A8580 "Pasta"
-    text 60,88 lh100 w230+9/16 96@700 #F4EFE8 "12:29"
-    fill 60,200 240x12 r6 #2A2826
-    fill 60,200 149+13/16x12 r6 #F4EFE8
+    glyph kindTimer 60,44 44x44 #F4EFE8/#000000
+    text 122,47 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,94 lh100 w230+9/16 96@700 #F4EFE8 "12:29"
+    fill 60,206 240x12 r6 #2A2826
+    fill 60,206 149+13/16x12 r6 #F4EFE8
   unclip
   clip 0,242 480x238 r0/0/92/92
     fill 0,242 480x238 r0/0/92/92 #FF6A3D
-    text 60,307 lh38 w117+7/16 30@600 #000000 "fix-auth"
-    text 60,345 lh46 w304+1/16 44@700 #000000 "Run migration?"
+    glyph kindAgent 60,280 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,303 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,266 lh36 w125+11/16 34@700 #000000 "Run the"
+    text 128,302 lh36 w173+13/16 34@700 #000000 "migration?"
+    stroke 60,352 170x80 r40 w4 #000000
+    text 123+4/16,372 lh40 w43+9/16 34@600 #000000 "No"
+    fill 250,352 170x80 r40 #000000
+    stroke 250,352 170x80 r40 w4 #000000
+    text 307+2/16,372 lh40 w55+12/16 34@600 #FF6A3D "Yes"
   unclip
 unclip
 == scene 5 at 14000 ms
@@ -83,19 +106,28 @@ clip 0,0 480x480 r92
   fill 0,320 480x4 #000000
   clip 0,0 480x158 r92/92/0/0
     fill 0,0 480x158 r92/92/0/0 #000000
-    text 60,62 lh38 w81+7/16 30@600 #8A8580 "Pasta"
+    glyph kindTimer 60,59 44x44 #F4EFE8/#000000
+    text 122,62 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
     text 285+4/16,52 lh58 w134+12/16 56@700 #F4EFE8 "12:26"
     fill 60,122 360x8 r4 #2A2826
     fill 60,122 223+13/16x8 r4 #F4EFE8
   unclip
   clip 0,162 480x158
     fill 0,162 480x158 #FF6A3D
-    text 60,222 lh38 w117+7/16 30@600 #000000 "fix-auth"
-    text 212+11/16,225 lh32 w207+5/16 30@700 #000000 "Run migration?"
+    glyph kindAgent 60,183 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,202 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,189 lh32 w271+9/16 30@700 #000000 "Run the migration?"
+    stroke 60,231 172x68 r34 w4 #000000
+    text 126+13/16,247 lh36 w38+7/16 30@600 #000000 "No"
+    fill 248,231 172x68 r34 #000000
+    stroke 248,231 172x68 r34 w4 #000000
+    text 309+7/16,247 lh36 w49+3/16 30@600 #FF6A3D "Yes"
   unclip
   clip 0,324 480x156 r0/0/92/92
     fill 0,324 480x156 r0/0/92/92 #F4EFE8
-    text 60,371 lh38 w146+10/16 30@600 #5A5652 "Back door"
+    glyph kindApp 60,368 44x44 #000000
+    glyph badgeWarning 85,387 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,371 lh38 w146+10/16 30@600 #000000 "Back door"
     text 289+15/16,361 lh58 w130+1/16 56@700 #000000 "open"
   unclip
 unclip
@@ -106,19 +138,28 @@ clip 0,0 480x480 r92
   fill 0,320 480x4 #000000
   clip 0,0 480x158 r92/92/0/0
     fill 0,0 480x158 r92/92/0/0 #000000
-    text 60,62 lh38 w81+7/16 30@600 #8A8580 "Pasta"
+    glyph kindTimer 60,59 44x44 #F4EFE8/#000000
+    text 122,62 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
     text 286+10/16,52 lh58 w133+6/16 56@700 #F4EFE8 "12:22"
     fill 60,122 360x8 r4 #2A2826
     fill 60,122 222+10/16x8 r4 #F4EFE8
   unclip
   clip 0,162 480x158
     fill 0,162 480x158 #FF6A3D
-    text 60,222 lh38 w117+7/16 30@600 #000000 "fix-auth"
-    text 212+11/16,225 lh32 w207+5/16 30@700 #000000 "Run migration?"
+    glyph kindAgent 60,183 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,202 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,189 lh32 w271+9/16 30@700 #000000 "Run the migration?"
+    stroke 60,231 172x68 r34 w4 #000000
+    text 126+13/16,247 lh36 w38+7/16 30@600 #000000 "No"
+    fill 248,231 172x68 r34 #000000
+    stroke 248,231 172x68 r34 w4 #000000
+    text 309+7/16,247 lh36 w49+3/16 30@600 #FF6A3D "Yes"
   unclip
   clip 0,324 480x156 r0/0/92/92
     fill 0,324 480x156 r0/0/92/92 #F4EFE8
-    text 60,371 lh38 w146+10/16 30@600 #5A5652 "Back door"
+    glyph kindApp 60,368 44x44 #000000
+    glyph badgeWarning 85,387 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,371 lh38 w146+10/16 30@600 #000000 "Back door"
     text 289+15/16,361 lh58 w130+1/16 56@700 #000000 "open"
   unclip
 unclip
@@ -129,19 +170,28 @@ clip 0,0 480x480 r92
   fill 0,320 480x4 #000000
   clip 0,0 480x158 r92/92/0/0
     fill 0,0 480x158 r92/92/0/0 #000000
-    text 60,62 lh38 w81+7/16 30@600 #8A8580 "Pasta"
+    glyph kindTimer 60,59 44x44 #F4EFE8/#000000
+    text 122,62 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
     text 286+10/16,52 lh58 w133+6/16 56@700 #F4EFE8 "12:22"
     fill 60,122 360x8 r4 #2A2826
     fill 60,122 222+7/16x8 r4 #F4EFE8
   unclip
   clip 0,162 480x158
     fill 0,162 480x158 #FF6A3D
-    text 60,222 lh38 w117+7/16 30@600 #000000 "fix-auth"
-    text 212+11/16,225 lh32 w207+5/16 30@700 #000000 "Run migration?"
+    glyph kindAgent 60,183 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,202 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,189 lh32 w271+9/16 30@700 #000000 "Run the migration?"
+    stroke 60,231 172x68 r34 w4 #000000
+    text 126+13/16,247 lh36 w38+7/16 30@600 #000000 "No"
+    fill 248,231 172x68 r34 #000000
+    stroke 248,231 172x68 r34 w4 #000000
+    text 309+7/16,247 lh36 w49+3/16 30@600 #FF6A3D "Yes"
   unclip
   clip 0,324 480x156 r0/0/92/92
     fill 0,324 480x156 r0/0/92/92 #F4EFE8
-    text 60,371 lh38 w146+10/16 30@600 #5A5652 "Back door"
+    glyph kindApp 60,368 44x44 #000000
+    glyph badgeWarning 85,387 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,371 lh38 w146+10/16 30@600 #000000 "Back door"
     text 289+15/16,361 lh58 w130+1/16 56@700 #000000 "open"
   unclip
 unclip
@@ -151,15 +201,19 @@ clip 0,0 480x480 r92
   fill 0,238 480x4 #000000
   clip 0,0 480x238 r92/92/0/0
     fill 0,0 480x238 r92/92/0/0 #000000
-    text 60,50 lh38 w81+7/16 30@600 #8A8580 "Pasta"
-    text 60,88 lh100 w215+1/16 96@700 #F4EFE8 "12:21"
-    fill 60,200 240x12 r6 #2A2826
-    fill 60,200 148+3/16x12 r6 #F4EFE8
+    glyph kindTimer 60,44 44x44 #F4EFE8/#000000
+    text 122,47 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,94 lh100 w215+1/16 96@700 #F4EFE8 "12:21"
+    fill 60,206 240x12 r6 #2A2826
+    fill 60,206 148+3/16x12 r6 #F4EFE8
   unclip
   clip 0,242 480x238 r0/0/92/92
     fill 0,242 480x238 r0/0/92/92 #F4EFE8
-    text 60,267 lh38 w146+10/16 30@600 #5A5652 "Back door"
-    text 60,305 lh126 w278+12/16 120@700 #000000 "open"
+    glyph kindApp 60,274 44x44 #000000
+    glyph badgeWarning 85,297 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,277 lh38 w146+10/16 30@600 #000000 "Back door"
+    text 363+9/16,278 lh36 w56+7/16 28@500 #5A5652 "now"
+    text 60,324 lh100 w223 96@700 #000000 "open"
   unclip
 unclip
 == scene 9 at 22000 ms
@@ -167,10 +221,11 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
     fill 0,0 480x480 r92 #000000
-    text 60,111 lh40 w86+14/16 32@600 #8A8580 "Pasta"
-    text 60,151 lh126 w269+8/16 120@700 #F4EFE8 "12:18"
-    fill 60,297 240x12 r6 #2A2826
-    fill 60,297 147+10/16x12 r6 #F4EFE8
-    text 60,329 lh40 w144+9/16 32@500 #8A8580 "of 20 min"
+    glyph kindTimer 60,101 44x44 #F4EFE8/#000000
+    text 122,104 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,161 lh126 w269+8/16 120@700 #F4EFE8 "12:18"
+    fill 60,307 240x12 r6 #2A2826
+    fill 60,307 147+10/16x12 r6 #F4EFE8
+    text 60,339 lh40 w144+9/16 32@500 #8A8580 "of 20 min"
   unclip
 unclip

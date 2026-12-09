@@ -1,27 +1,49 @@
-== full: full Column on orange · Label:show Value:show Choice:buttons
-  name@0: text 30,37 w34.94 lh15 12@700 #000000 "DOCS"
-  question@0: text 30,54 w99.6 lh29 28@700 #000000 "Run the"
-  question@1: text 30,83 w161.17 lh29 28@700 #000000 "migration on"
-  question@2: text 30,112 w112.95 lh29 28@700 #000000 "staging?"
-  choice/option0/button: rect 30,157 85x46 r23 stroke #000000 2
-  choice/option0/text@0: text 61.61,170 w21.78 lh20 17@600 #000000 "No"
-  choice/option1/button: rect 125,157 85x46 r23 fill #000000 stroke #000000 2
-  choice/option1/text@0: text 153.57,170 w27.86 lh20 17@600 #FF6A3D "Yes"
-  hit choice "no": 30,157 85x46
-  hit choice "yes": 125,157 85x46
-== half: half Column on orange · Label:show Value:show
-  name@0: text 30,34 w34.94 lh15 12@700 #000000 "DOCS"
-  question@0: text 30,51 w179.19 lh23 22@700 #000000 "Run the migration"
-  question@1: text 30,74 w119.37 lh23 22@700 #000000 "on staging?"
-== third: third Row on orange · Value:show Label:show
-  name@0: text 30,29.84 w35.49 lh19 15@600 #000000 "docs"
-  question@0: text 152.54,24.84 w57.46 lh29 28@700 #000000 "asks"
-== quarter: quarter Row on orange · Value:show Label:show
-  name@0: text 30,19.75 w35.49 lh19 15@600 #000000 "docs"
-  question@0: text 160.75,16.75 w49.25 lh25 24@700 #000000 "asks"
-== strip: strip Row on orange · Value:show Label:show
-  name@0: text 30,8 w33.12 lh18 14@600 #000000 "docs"
-  question@0: text 179.22,9 w30.78 lh16 15@700 #000000 "asks"
-== narrow: third Narrow on orange · Value:show Label:show
-  question@0: text 12.66,96.5 w53.35 lh27 26@700 #000000 "asks"
-  name@0: text 22.77,125.5 w33.12 lh18 14@600 #000000 "docs"
+== full: full Ask on orange · Label:show Headline:show Choice:buttons
+  byline/icon: glyph kindAgent 30,40.5 22x22 #000000
+  byline/badge: glyph badgeQuestion 42.5,52 15x15 #FF6A3D
+  name@0: text 61,42 w35.49 lh19 15@600 #000000 "docs"
+  byline/time@0: text 191.91,42.5 w18.09 lh18 14@500 #000000 "1m"
+  question@0: text 30,70.5 w179.19 lh23 22@700 #000000 "Run the migration"
+  question@1: text 30,93.5 w146.54 lh23 22@700 #000000 "on the staging"
+  question@2: text 30,116.5 w74.18 lh23 22@700 #000000 "server?"
+  choice/option0/button: rect 30,153.5 85x46 r23 stroke #000000 2
+  choice/option0/text@0: text 61.61,166.5 w21.78 lh20 17@600 #000000 "No"
+  choice/option1/button: rect 125,153.5 85x46 r23 fill #000000 stroke #000000 2
+  choice/option1/text@0: text 153.57,166.5 w27.86 lh20 17@600 #FF6A3D "Yes"
+  hit choice "no": 30,153.5 85x46
+  hit choice "yes": 125,153.5 85x46
+== half: half Ask on orange · Headline:show Choice:buttons
+  byline/icon: glyph kindAgent 30,31 22x22 #000000
+  byline/badge: glyph badgeQuestion 42.5,42.5 15x15 #FF6A3D
+  question@0: text 64,26 w127.27 lh16 15@700 #000000 "Run the migration"
+  question@1: text 64,42 w140.4 lh16 15@700 #000000 "on the staging ser…"
+  choice/option0/button: rect 30,67 85x40 r20 stroke #000000 2
+  choice/option0/text@0: text 61.61,77 w21.78 lh20 17@600 #000000 "No"
+  choice/option1/button: rect 125,67 85x40 r20 fill #000000 stroke #000000 2
+  choice/option1/text@0: text 153.57,77 w27.86 lh20 17@600 #FF6A3D "Yes"
+  hit choice "no": 30,67 85x40
+  hit choice "yes": 125,67 85x40
+== third: third Ask on orange · Headline:show Choice:buttons
+  byline/icon: glyph kindAgent 30,10.33 22x22 #000000
+  byline/badge: glyph badgeQuestion 42.5,19.83 15x15 #FF6A3D
+  question@0: text 64,13.33 w139.1 lh16 15@700 #000000 "Run the migration…"
+  choice/option0/button: rect 30,34.34 86x34 r17 stroke #000000 2
+  choice/option0/text@0: text 63.39,42.34 w19.22 lh18 15@600 #000000 "No"
+  choice/option1/button: rect 124,34.34 86x34 r17 fill #000000 stroke #000000 2
+  choice/option1/text@0: text 154.71,42.34 w24.59 lh18 15@600 #FF6A3D "Yes"
+  hit choice "no": 30,34.34 86x34
+  hit choice "yes": 124,34.34 86x34
+== quarter: quarter Row on orange · Label:show Headline:show
+  byline/icon: glyph kindAgent 30,8.75 22x22 #000000
+  byline/badge: glyph badgeQuestion 42.5,17.25 15x15 #FF6A3D
+  name@0: text 61,10.25 w35.49 lh19 15@600 #000000 "docs"
+  byline/time@0: text 191.91,10.75 w18.09 lh18 14@500 #000000 "1m"
+  question@0: text 30,31.75 w171.92 lh18 17@700 #000000 "Run the migration o…"
+== strip: strip Row on orange · Label:show Headline:show
+  byline/icon: glyph kindAgent 30,6 22x22 #000000
+  byline/badge: glyph badgeQuestion 42.5,14.5 15x15 #FF6A3D
+  name@0: text 61,7.5 w35.49 lh19 15@600 #000000 "docs"
+  question@0: text 108.56,9 w101.45 lh16 15@700 #000000 "Run the migr…"
+== narrow: third Narrow on orange · Headline:show Label:show
+  question@0: text 9.1,102.5 w60.47 lh15 14@700 #000000 "Run the…"
+  name@0: text 22.77,119.5 w33.12 lh18 14@600 #000000 "docs"

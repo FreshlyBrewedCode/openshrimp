@@ -62,7 +62,8 @@ describe("scenarios", () => {
   test("resolveWidget evaluates time values and joins detail parts", () => {
     const s = validateScenario(scenarios["ladder-agent"]).scenario as Scenario;
     const w = resolveWidget(s.widgets["fix-auth"]!, Date.parse(s.start));
-    expect(w.elements.detail?.props).toEqual({ text: "npm test · 1m 30s" });
+    expect(w.elements.detail?.props).toEqual({ text: "npm test" });
+    expect(w.elements.widget?.props).toMatchObject({ since: "1m 30s" });
     expect(w.times).toEqual(["1m 30s"]);
     const t = validateScenario(scenarios["ladder-timer"]).scenario as Scenario;
     const timer = resolveWidget(t.widgets.pasta!, Date.parse(t.start));
@@ -100,23 +101,22 @@ describe("tokens", () => {
   test("drop points match the catalog in docs/design", () => {
     expect(DROPS_BELOW).toEqual({
       Label: "strip",
+      Headline: "strip",
       Value: "strip",
-      Unit: "quarter",
-      Detail: "half",
+      Unit: "strip",
+      Detail: "full",
       Bar: "strip",
       EdgeGauge: "full",
       Steps: "third",
       List: "quarter",
       Toggle: "strip",
-      Choice: "half",
-      Shrimp: "third",
+      Choice: "third",
       Trend: "half",
-      Result: "strip",
       Celebrate: "full",
       ScanCode: "full",
       ShortCode: "half",
       Handoff: "strip",
-      PhoneOption: "half",
+      PhoneOption: "third",
     });
   });
 
@@ -129,8 +129,8 @@ describe("tokens", () => {
 });
 
 describe("catalog", () => {
-  test("18 elements plus the root, each with a fallback that exists", () => {
-    expect(ELEMENT_TYPES).toHaveLength(18);
+  test("17 elements plus the root, each with a fallback that exists", () => {
+    expect(ELEMENT_TYPES).toHaveLength(17);
     expect(catalog.componentNames).toEqual(["Widget", ...ELEMENT_TYPES]);
     for (const t of ELEMENT_TYPES) {
       const fb = ELEMENTS[t].fallback;
@@ -148,7 +148,9 @@ describe("catalog", () => {
   test("the brief (show's description) names every element with its props and text limits", () => {
     const brief = widgetBrief();
     for (const t of ELEMENT_TYPES) expect(brief).toContain(`${t}{`);
-    expect(brief).toContain("Label{text≤24, short?≤12}");
+    expect(brief).toContain("Label{text≤24}");
+    expect(brief).toContain("Headline{text≤40}");
+    expect(brief).toContain("Widget{status, kind?: agent|timer|reminder|mail|battery|device|app");
     expect(brief).toContain("List{rows: [{text≤20, state: done|current|todo}]}");
     expect(brief).toContain("Steps{count: 2-7, done: 0-7}");
     // Its example is a valid widget, and it stays short: every assistant session carries it.

@@ -120,7 +120,7 @@ impl End {
     pub fn of_layout(l: &layout::PaneLayout, w: &Widget, size: Size, pane: Size) -> End {
         let mut items: Vec<Item> = Vec::with_capacity(l.draws.len());
         for d in &l.draws {
-            let element = &w.elements[d.key.element as usize].key;
+            let element = d.key.element_key(w);
             match (&d.draw, d.key.part) {
                 (Draw::Text(t), Part::Line(i)) => {
                     if i > 0 {
@@ -130,7 +130,7 @@ impl End {
                             ..
                         }) = items.last_mut()
                         {
-                            if key.element == *element && key.part == Part::Line(0) {
+                            if key.element == element && key.part == Part::Line(0) {
                                 lines.push(t.clone());
                                 continue;
                             }
@@ -340,15 +340,15 @@ struct View<'a> {
 }
 
 enum ViewKind<'a> {
-    /// Lines moved by (dx, dy), then scaled about `origin`; line colours mixed between two
-    /// ends' lines by `ck` when `mix` is set (the same text in both).
+    /// Lines moved by (dx, dy), then scaled about `origin`; line colours and letter spacing
+    /// between the two ends' lines when `blend` is set (the same text in both).
     Text {
         lines: &'a [TextLine],
         dx: f32,
         dy: f32,
         scale: f32,
         origin: Option<(f32, f32)>,
-        mix: Option<(&'a [TextLine], &'a [TextLine], f32)>,
+        blend: Option<Blend<'a>>,
     },
     Shape(Draw),
 }
@@ -362,16 +362,19 @@ impl View<'_> {
                 dy,
                 scale,
                 origin,
-                mix,
+                blend,
             } => {
                 let lines = lines
                     .iter()
                     .enumerate()
                     .map(|(i, l)| {
+                        let b = blended(l, i, *blend);
                         let mut l = l.clone();
-                        l.x += dx;
+                        l.x = b.x + dx;
                         l.y += dy;
-                        l.color = line_color(&l, i, *mix);
+                        l.color = b.color;
+                        l.letter_spacing = b.letter_spacing;
+                        l.w = b.w;
                         l
                     })
                     .collect();
@@ -402,15 +405,16 @@ impl View<'_> {
                 dy,
                 scale,
                 origin,
-                mix,
+                blend,
             } => {
                 for (i, l) in lines.iter().enumerate() {
-                    let (mut x, mut y) = (l.x + dx, l.y + dy);
+                    let b = blended(l, i, *blend);
+                    let (mut x, mut y) = (b.x + dx, l.y + dy);
                     if let Some((ox, oy)) = origin {
                         x = ox + scale * (x - ox);
                         y = oy + scale * (y - oy);
                     }
-                    list.push_text(l, x + px, y + py, *scale, line_color(l, i, *mix), a);
+                    list.push_line(l, x + px, y + py, *scale, b.color, b.letter_spacing, b.w, a);
                 }
             }
             ViewKind::Shape(d) => list.push_draw(d, px, py, a),
@@ -418,14 +422,50 @@ impl View<'_> {
     }
 }
 
-fn line_color(l: &TextLine, i: usize, mix: Option<(&[TextLine], &[TextLine], f32)>) -> Color {
-    match mix {
-        Some((a, b, ck)) => match (a.get(i), b.get(i)) {
-            (Some(ra), Some(rb)) => ra.color.mix(rb.color, ck),
-            _ => l.color,
-        },
-        None => l.color,
+/// How the same text's lines blend between its two ends: colours at `ck`, letter spacing at
+/// `k` (a headline is tighter than a small one: the tracking moves with the size, so the
+/// glyphs keep one size across the switch from the old lines to the new; the lab's `recolor`
+/// and `tracked`).
+#[derive(Clone, Copy)]
+struct Blend<'a> {
+    a: &'a [TextLine],
+    b: &'a [TextLine],
+    k: f32,
+    ck: f32,
+}
+
+/// A line as a blend draws it.
+struct Blended {
+    color: Color,
+    letter_spacing: f32,
+    /// Its width at that spacing, and where its ink starts in its box.
+    w: f32,
+    x: f32,
+}
+
+fn blended(l: &TextLine, i: usize, blend: Option<Blend>) -> Blended {
+    let mut out = Blended {
+        color: l.color,
+        letter_spacing: l.letter_spacing,
+        w: l.w,
+        x: l.x,
+    };
+    let Some(Blend { a, b, k, ck }) = blend else {
+        return out;
+    };
+    let (Some(ra), Some(rb)) = (a.get(i), b.get(i)) else {
+        return out;
+    };
+    out.color = ra.color.mix(rb.color, ck);
+    if ra.letter_spacing != rb.letter_spacing {
+        // Letter spacing adds the same after every character (as CSS and both measures do),
+        // so the width follows without measuring; the line keeps its aligned side in its box.
+        out.letter_spacing = lerp(ra.letter_spacing, rb.letter_spacing, k);
+        let n = l.text.chars().count() as f32;
+        out.w = l.w + (out.letter_spacing - l.letter_spacing) * l.size * n;
+        out.x = l.x + (l.w - out.w) * l.align;
     }
+    out
 }
 
 /// An item as it is, moved by `off` (its origin with it), at `opacity`.
@@ -437,7 +477,7 @@ fn shifted<'a>(it: &'a Item, off: (f32, f32), opacity: f32, pairs: bool) -> View
             dy: off.1,
             scale: it.scale,
             origin: it.origin.map(|(x, y)| (x + off.0, y + off.1)),
-            mix: None,
+            blend: None,
         },
         Thing::Shape(d) => {
             let mut d = d.clone();
@@ -609,11 +649,18 @@ fn morph_text<'a>(
 
     if same {
         let from_a = k < 0.5;
-        let (src, src_w, anchor, off, fs) = if from_a {
-            (a, ia.1, anchor_a, off_a, fa)
+        let (src, anchor, off, fs) = if from_a {
+            (a, anchor_a, off_a, fa)
         } else {
-            (b, ib.1, anchor_b, off_b, fb)
+            (b, anchor_b, off_b, fb)
         };
+        let blend = Blend { a, b, k, ck };
+        // The source's ink at the tracking between the ends'.
+        let src_w = src
+            .iter()
+            .enumerate()
+            .map(|(i, l)| blended(l, i, Some(blend)).w)
+            .fold(0.0, f32::max);
         let width = lerp(sa * ia.1, ib.1, k);
         let scale = if src_w > 0.0 {
             width / src_w
@@ -631,7 +678,7 @@ fn morph_text<'a>(
                 dy,
                 scale: exact(scale),
                 origin: Some(p),
-                mix: Some((a, b, ck)),
+                blend: Some(blend),
             },
         });
         return;
@@ -662,7 +709,7 @@ fn morph_text<'a>(
                 dy,
                 scale: exact(size / fa),
                 origin: Some(p),
-                mix: None,
+                blend: None,
             },
         });
     }
@@ -678,7 +725,7 @@ fn morph_text<'a>(
                 dy,
                 scale: exact(size / fb),
                 origin: Some(p),
-                mix: None,
+                blend: None,
             },
         });
     }
@@ -755,7 +802,11 @@ fn morph_shape(a: &Draw, off_a: (f32, f32), b: &Draw, off_b: (f32, f32), k: f32,
             y: pos(*ya, off_a.1, *yb, off_b.1),
             w: lerp(*wa, *wb, k),
             h: lerp(*ha, *hb, k),
-            colors: [ca[0].mix(cb[0], ck), ca[1].mix(cb[1], ck)],
+            colors: [
+                ca[0].mix(cb[0], ck),
+                ca[1].mix(cb[1], ck),
+                ca[2].mix(cb[2], ck),
+            ],
         },
         _ => moved(b, off_b),
     }
@@ -1080,8 +1131,13 @@ impl Morph {
             }
             Clock::Surface => p.mix,
         };
+        // While the surface cross-fades, colours follow it; once it is over, the old end is
+        // the old content on the new surface (the lab's `fromSurfaceOf`), whose colours are
+        // the new end's when only the surface changed: they are reached.
         let ck = if p.from.is_some() && p.mix < 1.0 {
             p.mix
+        } else if m.lay_a.surface != m.lay_b.surface {
+            1.0
         } else {
             k
         };

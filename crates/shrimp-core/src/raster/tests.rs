@@ -110,14 +110,14 @@ fn scene() -> DisplayList {
             fill(px(250, 380, 170, 92), [46 * 16; 4], BLACK, 200),
             Cmd::Unclip,
             Cmd::Glyph {
-                glyph: GlyphId::Shrimp,
+                glyph: GlyphId::KindTimer,
                 rect: PxRect {
                     x: 60 * 16 + 7,
                     y: 70 * 16,
                     w: 152 * 16,
                     h: 152 * 16,
                 },
-                colors: [WHITE, BLACK],
+                colors: [WHITE, BLACK, BLACK],
                 alpha: 255,
             },
             text(240 * 16, 120 * 16, 120 * 16, 700, "12:40", WHITE),
@@ -402,11 +402,15 @@ fn text_between_sizes_scales_smoothly() {
 
 #[test]
 fn a_character_the_big_size_lacks_comes_from_a_smaller_one() {
+    // From 64 px a size carries ASCII and a few marks (and from 160 px only what numbers and
+    // times use; no size of catalog version 2 is that large): an "é" at the value's 144 px comes
+    // from a smaller size that has every character of the face.
     let big = baked::sizes_of(700).last().unwrap();
-    assert!(big.reduced && big.mask('D').is_none() && big.mask('4').is_some());
+    assert!(big.mask('é').is_none() && big.mask('C').is_some());
+    assert!(baked::sizes_of(700).iter().any(|f| f.mask('é').is_some()));
     let size = big.px as i32 * 16;
     let list = DisplayList {
-        cmds: vec![text(20 * 16, 100 * 16, size, 700, "Done", WHITE)],
+        cmds: vec![text(20 * 16, 100 * 16, size, 700, "Café", WHITE)],
     };
     // It is drawn (scaled up), about as wide as the layout measured.
     let buf = frame(&list, &Options::default());
@@ -424,24 +428,25 @@ fn a_character_the_big_size_lacks_comes_from_a_smaller_one() {
 #[test]
 fn glyphs_fill_their_box() {
     let list = DisplayList {
+        // The badge's ring is a disc the size of its box: all three roles white, a white disc.
         cmds: vec![Cmd::Glyph {
-            glyph: GlyphId::Disc,
-            rect: px(100, 100, 104, 104),
-            colors: [WHITE, BLACK],
+            glyph: GlyphId::BadgeCheck,
+            rect: px(100, 100, 60, 60),
+            colors: [WHITE, WHITE, WHITE],
             alpha: 255,
         }],
     };
     let buf = frame(&list, &Options::default());
-    assert_eq!(at(&buf, 152, 152), WHITE);
-    assert_eq!(at(&buf, 152, 101), WHITE);
+    assert_eq!(at(&buf, 130, 130), WHITE);
+    assert_eq!(at(&buf, 130, 101), WHITE);
     assert_eq!(at(&buf, 100, 100), BLACK);
-    assert_eq!(at(&buf, 152, 98), BLACK);
+    assert_eq!(at(&buf, 130, 98), BLACK);
     // About the disc's area.
     let area = buf
         .iter()
         .map(|p| from_wire(*p).g() as f64 / 255.0)
         .sum::<f64>();
-    let want = core::f64::consts::PI * 52.0 * 52.0;
+    let want = core::f64::consts::PI * 30.0 * 30.0;
     assert!((area - want).abs() / want < 0.03, "{area} {want}");
 }
 

@@ -11,14 +11,22 @@ import { SCHEMA_VERSION, type WidgetSpec } from "@openshrimp/schema";
  * elements' keys, in order. No re-validation, no `$state` (there is none). The time bindings
  * stay in the props, so they tick on whatever clock the view passes to `WidgetPane`.
  */
-export function renderable(define: Pick<Define, "status" | "surface" | "elements">): WidgetSpec {
+export function renderable(
+  define: Pick<Define, "status" | "surface" | "kind" | "mark" | "since" | "elements">,
+): WidgetSpec {
   // The root's key must not collide with an element's (a spec may call a child "widget").
   let root = "widget";
   while (define.elements.some((el) => el.key === root)) root += "-";
   const elements: Record<string, unknown> = {
     [root]: {
       type: "Widget",
-      props: { status: define.status, ...(define.surface ? { surface: define.surface } : {}) },
+      props: {
+        status: define.status,
+        ...(define.surface ? { surface: define.surface } : {}),
+        ...(define.kind ? { kind: define.kind } : {}),
+        ...(define.mark ? { mark: define.mark } : {}),
+        ...(define.since !== undefined ? { since: define.since } : {}),
+      },
       children: define.elements.map((el) => el.key),
     },
   };

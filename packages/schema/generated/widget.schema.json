@@ -6,7 +6,7 @@
   "properties": {
     "schemaVersion": {
       "type": "number",
-      "const": 1
+      "const": 2
     },
     "root": {
       "type": "string",
@@ -46,6 +46,57 @@
                       "grey",
                       "white",
                       "orange"
+                    ]
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "agent",
+                      "timer",
+                      "reminder",
+                      "mail",
+                      "battery",
+                      "device",
+                      "app"
+                    ]
+                  },
+                  "mark": {
+                    "type": "string",
+                    "enum": [
+                      "check",
+                      "cross",
+                      "warning",
+                      "info"
+                    ]
+                  },
+                  "since": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 8
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "$elapsed": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "format": {
+                            "type": "string",
+                            "enum": [
+                              "clock",
+                              "short"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "$elapsed"
+                        ],
+                        "additionalProperties": false
+                      }
                     ]
                   }
                 },
@@ -103,13 +154,37 @@
                         "additionalProperties": false
                       }
                     ]
-                  },
-                  "short": {
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "props"
+            ],
+            "additionalProperties": false,
+            "description": "Whose or what it is: a name such as a project (no branch), a room, a timer or an app. The OS draws it in the byline beside the kind icon at every size, and cuts it last."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "Headline"
+              },
+              "props": {
+                "type": "object",
+                "properties": {
+                  "text": {
                     "anyOf": [
                       {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 12
+                        "maxLength": 40
                       },
                       {
                         "type": "object",
@@ -139,7 +214,7 @@
               "props"
             ],
             "additionalProperties": false,
-            "description": "What this is: a name such as a project, room or timer. `short` replaces it in the smallest panes."
+            "description": "The hero of a widget without a Value: what is happening, a short phrase in plain words (e.g. 'Fixing the login redirect', 'Tests pass'), never a state word like 'Working' or 'Done' (the surface and the badge say that). An ask's question is its Headline. Never drops: it steps down its sizes and is cut last."
           },
           {
             "type": "object",
@@ -158,7 +233,7 @@
                           {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 40
+                            "maxLength": 12
                           },
                           {
                             "type": "number"
@@ -226,29 +301,6 @@
                         ]
                       }
                     ]
-                  },
-                  "short": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 10
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "$state": {
-                            "type": "string",
-                            "format": "starts_with",
-                            "pattern": "^\\/.*"
-                          }
-                        },
-                        "required": [
-                          "$state"
-                        ],
-                        "additionalProperties": false
-                      }
-                    ]
                   }
                 },
                 "required": [
@@ -262,7 +314,7 @@
               "props"
             ],
             "additionalProperties": false,
-            "description": "The hero: a number, a time or one word. Never drops, only scales. A question for an ask may be longer (it wraps); give it a one-word `short` for small panes."
+            "description": "The hero of a widget that measures something: a number, a time or a one-word measurement ('12:40', 3, 'open'). Never a question or a state word (use a Headline). Never drops, only scales."
           },
           {
             "type": "object",
@@ -485,7 +537,7 @@
               "props"
             ],
             "additionalProperties": false,
-            "description": "One dim line of context. A list of parts is joined with ' · ' (e.g. last tool and elapsed time)."
+            "description": "One dim line of context at full screen only. A list of parts is joined with ' · ' (e.g. the last tool and a count)."
           },
           {
             "type": "object",
@@ -931,58 +983,7 @@
               "props"
             ],
             "additionalProperties": false,
-            "description": "Two buttons, e.g. No / Yes; `primary` (default 1) is the filled one. Reports `choose` with the option's value."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "const": "Shrimp"
-              },
-              "props": {
-                "type": "object",
-                "properties": {
-                  "state": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "enum": [
-                          "idle",
-                          "working",
-                          "asleep",
-                          "asks"
-                        ]
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "$state": {
-                            "type": "string",
-                            "format": "starts_with",
-                            "pattern": "^\\/.*"
-                          }
-                        },
-                        "required": [
-                          "$state"
-                        ],
-                        "additionalProperties": false
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "state"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "required": [
-              "type",
-              "props"
-            ],
-            "additionalProperties": false,
-            "description": "The mascot standing in for an agent: idle, working, asleep or asks."
+            "description": "Two buttons, e.g. No / Yes; `primary` (default 1) is the filled one. Shows down to a third of the screen; the device's left and right buttons answer it with a long press. Reports `choose` with the option's value."
           },
           {
             "type": "object",
@@ -1056,55 +1057,6 @@
             ],
             "additionalProperties": false,
             "description": "Up to twelve bars, oldest first; the last is drawn bright, `highlight` (an index) in the accent."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "const": "Result"
-              },
-              "props": {
-                "type": "object",
-                "properties": {
-                  "mark": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "enum": [
-                          "check",
-                          "cross"
-                        ]
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "$state": {
-                            "type": "string",
-                            "format": "starts_with",
-                            "pattern": "^\\/.*"
-                          }
-                        },
-                        "required": [
-                          "$state"
-                        ],
-                        "additionalProperties": false
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "mark"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "required": [
-              "type",
-              "props"
-            ],
-            "additionalProperties": false,
-            "description": "What happened: a check or a cross. The surface (status) says how urgent it is, never the colour of the mark."
           },
           {
             "type": "object",

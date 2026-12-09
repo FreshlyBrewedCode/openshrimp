@@ -176,12 +176,16 @@ describe("the simulator's device client against a real hub", () => {
     await agent("a", { label: "alpha", state: "working" });
     await until("alpha", (x) => x.scene.panes.length === 1);
     await agent("b", { label: "beta", state: "needs-you", detail: "Edit" });
+    // Wait for the scene that shows it: b's define can arrive a moment before that scene.
+    const onScreen = (x: { scene: { panes: { widget: string }[]; peek?: { widget: string } } }) => [
+      ...x.scene.panes.map((p) => p.widget),
+      x.scene.peek?.widget,
+    ];
     const s = await until(
-      "two agents",
-      (x) => Object.keys(x.widgets).length === 2 && !!x.scene.panes.length,
+      "two agents, the second on screen",
+      (x) => Object.keys(x.widgets).length === 2 && onScreen(x).includes("agent-b"),
     );
-    const onScreen = [...s.scene.panes.map((p) => p.widget), s.scene.peek?.widget];
-    expect(onScreen).toContain("agent-b");
+    expect(onScreen(s)).toContain("agent-a");
   });
 
   test("a button press reaches the OS: a long top press dismisses a notice", async () => {

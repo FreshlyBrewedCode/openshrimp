@@ -270,12 +270,13 @@ impl Control {
 // The OS's own question
 
 /// "Power off?": the OS's own ask on orange, Cancel and Turn off (the second filled), answered
-/// like every ask: hold left for Cancel, hold right for Turn off.
+/// like every ask: hold left for Cancel, hold right for Turn off. Catalog version 2: the device's
+/// icon with the question badge and "ShrimpOS" in the byline, the question as the headline.
 pub fn confirm_widget() -> Widget {
     let define = format!(
-        r#"{{"t":"define","id":"{CONFIRM}","rev":1,"status":"needs-you","surface":"orange","elements":[
-            {{"key":"label","type":"Label","props":{{"text":"ShrimpOS"}}}},
-            {{"key":"value","type":"Value","props":{{"text":"Power off?"}}}},
+        r#"{{"t":"define","id":"{CONFIRM}","rev":1,"status":"needs-you","kind":"device","surface":"orange","elements":[
+            {{"key":"name","type":"Label","props":{{"text":"ShrimpOS"}}}},
+            {{"key":"state","type":"Headline","props":{{"text":"Power off?"}}}},
             {{"key":"pick","type":"Choice","props":{{"options":[{{"label":"Cancel","value":"cancel"}},{{"label":"Turn off","value":"off"}}]}}}}]}}"#
     );
     match HubMessage::parse(&define) {

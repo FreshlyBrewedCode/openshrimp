@@ -1,8 +1,14 @@
 //! `control <out.png>`: the control centre (#69) as the device draws it, every screen on one
 //! board (four across): the tiles with the ring on each, the states of the battery and the hub
 //! tile, the details, the confirm with right held, the hold's screens, the hold mark over the
-//! tiles, an ask's option filling while left is held, and a peek over the tiles. For looking
-//! at the design on the host; the device draws the same display lists.
+//! tiles, an ask's option filling while left is held, and a peek over the tiles; then the
+//! firmware's own screens (`screens.rs`: boot, "No hub" and the sign-in's refusals, the strip
+//! over the hub's last scene). For looking at the design on the host; the device draws the same
+//! display lists.
+
+#[allow(dead_code)]
+#[path = "../../../shrimp-firmware/src/screens.rs"]
+mod screens;
 
 use shrimp_core::buttons::Button;
 use shrimp_core::control::{self, Control, Link, Page, Status};
@@ -31,9 +37,9 @@ fn status() -> Status {
 }
 
 fn ask() -> Widget {
-    let define = r#"{"t":"define","id":"docs","rev":1,"status":"needs-you","elements":[
-        {"key":"label","type":"Label","props":{"text":"docs"}},
-        {"key":"value","type":"Value","props":{"text":"Delete the dist folder?"}},
+    let define = r#"{"t":"define","id":"docs","rev":1,"status":"needs-you","kind":"agent","elements":[
+        {"key":"name","type":"Label","props":{"text":"docs"}},
+        {"key":"state","type":"Headline","props":{"text":"Delete the dist folder?"}},
         {"key":"pick","type":"Choice","props":{"options":[{"label":"Keep","value":"keep"},{"label":"Delete","value":"delete"}]}}]}"#;
     match HubMessage::parse(define) {
         Ok(HubMessage::Define(w)) => w,
@@ -115,6 +121,45 @@ fn main() {
         0,
         &m,
         &mut cache,
+    ));
+    // The firmware's own screens.
+    let local = |l: screens::Local| {
+        compose(
+            &l.frame,
+            &|id| (id == l.widget.id).then_some(&l.widget),
+            0,
+            &m,
+        )
+    };
+    screens.push(local(screens::boot("0.1.0", "abc1234")));
+    use screens::Why;
+    for why in [
+        Why::Wifi,
+        Why::Hub,
+        Why::Refused("protocol".into()),
+        Why::NotPaired("21fe".into()),
+        Why::SignInFailed("21fe".into()),
+        Why::OtherHub,
+        Why::NotSetUp,
+    ] {
+        screens.push(local(screens::no_hub(&why)));
+    }
+    // The strip over the hub's last scene (the ask above it).
+    let strip = screens::link(&Why::Hub);
+    let scene = Scene::parse(
+        r#"{"profile":"square-240","layout":"stack","panes":[{"widget":"docs","size":"full","length":200,"surface":"orange"},{"widget":"~link","size":"strip","length":40,"surface":"black"}]}"#,
+    )
+    .unwrap();
+    let fs = frame_of(&scene);
+    screens.push(compose(
+        &fs,
+        &|id| match id {
+            "docs" => Some(&a),
+            "~link" => Some(&strip),
+            _ => None,
+        },
+        0,
+        &m,
     ));
 
     let s = Area::screen();

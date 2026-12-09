@@ -6,42 +6,65 @@
 > **assistant's toast**, now as an **overlay**. Three directions each, to pick from. Nothing is
 > implemented: the design README, the catalog, the tokens and the code are untouched.
 >
-> **The picks are made:** G2 and O3. See [Decided](#decided-the-users-review-2026-12-08), next.
+> **The picks are made:** G2 and O3. See [Decided](#decided), next.
 
-# Decided (the user's review, 2026-12-08)
+# Decided
 
-> The user picked **G2 · Hero and roster** for the grid and **O3 · The stage** for the overlay,
-> neither of them the recommended one. This section is what holds now. Everything from
-> "[The boards](#the-boards)" on is the round as it was put to the user, kept as history: where it
-> disagrees with this section (the recommendations, "an ask beats a toast"), this section wins.
-> Still nothing is implemented: the design README, the catalog, the tokens and the code are
-> untouched.
+> The user's review, 2026-12-08 and 2026-12-09. The user picked **G2 · Hero and roster** for the grid and **O3 · The stage** for the overlay,
+> neither of them the recommended one, and then answered the seven questions the follow-up boards
+> left. This section is what holds now. Everything from "[The boards](#the-boards)" on is the
+> round as it was put to the user, kept as history: where it disagrees with this section (the
+> recommendations, "an ask beats a toast", the toast itself), this section wins. Still nothing is
+> implemented: the catalog, the tokens and the code are untouched.
 
 ## The picks
 
 **The grid: G2 · Hero and roster.** "It has the most usability." Fine with everything on the
 board: roster icons of 22, the devices, the muted ink, the orange ask against the failed cross,
-the pointer bar. The sizes are hard to judge from a board and get checked on the device. One
-thing was missing and is drawn below: more entities than the roster holds.
+the pointer bar. The sizes are hard to judge from a board and get checked on the device.
 
-**The overlay: O3 · The stage,** with changes:
+- **More entities than fit: "+N" in the last place** (way A; the other two "felt confusing").
+- **The roster is sorted by attention:** agents that ask first, then failed, then done, then at
+  work, then quiet, so stepping through starts with the interesting ones. (The user did not
+  place failed; it sits next to the asks.)
 
-- **The shrimp sits further down,** so less of it shows above the bottom edge.
-- **A tail only when the shrimp speaks.** While it listens the bubble has no tail: the shrimp is
-  not the one talking.
+**The overlay: O3 · The stage,** as the **shrimp overlay:**
+
+- **The shrimp sits 12 units lower** than drawn in the round.
+- **A tail only when the shrimp speaks.** Listening and thinking have none.
+- **Thinking:** no small thought bubbles on the shrimp; the three dots in the bubble move,
+  subtly.
 - Fine as drawn: the dim at half, the dim as a cut, the screen mostly hidden for 4 to 7 s.
-- **It is its own element, and it ranks above an ask.** The "shrimp popup" is a separate part of
-  the design system. An ask that arrives while it shows **waits**; it does not clear the popup.
-  This reverses "an ask beats a toast" below. The popup is for specific cases only. It may be
-  offered to the assistant as a tool (`say`), to be used sparingly.
-- **It does not replace or restyle the toast,** for now. The toast stays as it is; the popup is
-  a separate, rarer thing.
+- **It is its own category in the design system.** Mainly for talking with the shrimp directly;
+  in some cases for a very important event, whenever the shrimp addresses you. **It always has
+  priority over anything in the widget UI.** This reverses "an ask beats a toast" below.
+- **No badge for a waiting ask.** The two layers stay separate; the overlay carries no marks
+  for the layer below. **Preferred:** everything underneath keeps playing as before, arrivals
+  included (the peek and the split, under the dim). If that costs too much on the device, the
+  scene may be held and what happened meanwhile comes in after the shrimp has left. To be tried
+  on the device.
+- **The exploratory toast of the refined round is dropped;** the overlay replaces it. What stays
+  as it is: the way asks and widgets arrive today, the peek and then the split. (The first
+  record of the review read "the existing toast stays" as the drawn toast. That was a
+  misunderstanding.)
 
-**The open points:**
+**Talking** (a later voice feature, to be tried when voice is built):
 
-- **Talking:** no button has a long press to spare. The user's idea is a **double press of the
-  middle button**. Not settled: a toggle against press-and-hold, and the delay a double press
-  puts on a single middle press (a proposal is drawn below).
+- **A double press of the middle button** opens the overlay and it listens: a toggle, with a
+  window of 250 ms. No transcript is shown for now.
+- **One middle press sends. Left dismisses.**
+- **A thinking bubble** while the agent works.
+- **The assistant gets a reply tool** whenever the user has opened the overlay: it answers in
+  the bubble, limited in characters. A reply either **ends** the interaction (the overlay closes
+  after a short time) or **awaits** the user's reply (listening starts again).
+- **A basic approval** is a bubble with Yes and No on the side buttons.
+- **Left open by the user:** what the right button does, and whether a pause sends by itself.
+- **Open, for the next iteration:** whether the assistant gets a dedicated tool (`say`) to open
+  the overlay by itself. How the assistant uses the overlay gets designed and tried then,
+  probably with more design rounds.
+
+**The other open points of the round:**
+
 - **The order of widgets** should depend on the app: a setting per app, not one rule. The user
   wants to **try ordering by attention** on the device: an agent with an ask moves to the top, a
   done one moves up, a working one moves down. That breaks the rule "widgets keep their position;
@@ -54,161 +77,171 @@ thing was missing and is drawn below: more entities than the roster holds.
 
 Generated by `r5d-boards.cjs` (`render.sh` runs it), from the pieces of `r5c-boards.cjs`.
 
-| Board                                            | Shows                                                                   |
-| ------------------------------------------------ | ----------------------------------------------------------------------- |
-| [`R5dGridOverflow.png`](png/R5dGridOverflow.png) | G2 with 19, 25 and 40 agents, three ways, at full screen and in a half  |
-| [`R5dStageHeights.png`](png/R5dStageHeights.png) | the shrimp as drawn and 12, 22 and 30 units lower                       |
-| [`R5dStage.png`](png/R5dStage.png)               | the revised popup: speaking with a tail, listening and thinking without |
-| [`R5dStageAsk.png`](png/R5dStageAsk.png)         | an ask arrives during the popup: it waits, then peeks as always         |
-| [`R5dToastPopup.png`](png/R5dToastPopup.png)     | the toast and the popup side by side, and when which is used            |
-| [`R5dTalk.png`](png/R5dTalk.png)                 | a double press of the middle button against the clock (a later feature) |
+| Board                                            | Shows                                                                       |
+| ------------------------------------------------ | --------------------------------------------------------------------------- |
+| [`R5dGridOverflow.png`](png/R5dGridOverflow.png) | G2 with 19, 25 and 40 agents: A sorted by attention; B and C as history     |
+| [`R5dStageHeights.png`](png/R5dStageHeights.png) | the shrimp as drawn and 12 (chosen), 22 and 30 units lower                  |
+| [`R5dStage.png`](png/R5dStage.png)               | the overlay: a tail only when it speaks; the thinking dots, step by step    |
+| [`R5dStageAsk.png`](png/R5dStageAsk.png)         | an ask arrives under the overlay: it keeps playing, or the scene is held    |
+| [`R5dArrivals.png`](png/R5dArrivals.png)         | arrivals (peek, split) against the overlay                                  |
+| [`R5dTalk.png`](png/R5dTalk.png)                 | a double press of the middle button against the clock                       |
+| [`R5dTalkFlow.png`](png/R5dTalkFlow.png)         | talking: listening, thinking, a reply that ends or awaits, an approval      |
 
 ## G2: more entities than fit
 
 The roster holds eighteen icons at full screen (three rows of six) and twelve in a half (two
-rows, the headline gone). Three ways to show that more are running (`R5dGridOverflow`):
+rows, the headline gone). `R5dGridOverflow`:
 
-| Way                          | What shows                                                                                       | Price                                                                              |
-| ---------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| **A · +N in the last place** | the eighteenth place (the twelfth in a half) holds "+N", in the 14 of the time, dim              | "+23" says how many, not what they do                                              |
-| B · Counts by state          | only asks, failures and done keep an icon; one icon with a number for all at work, one for quiet | an agent at work can no longer be pointed at; the roster changes shape at nineteen |
-| C · A line that counts       | two roster rows and a line of 14: "25 agents", "13 not shown"                                    | a third of the icons go as soon as the nineteenth agent arrives                    |
-
-**Recommended: A.** It keeps "one icon per agent" for as long as there is room, adds no row and
-has one breakpoint. Rules that hold in all three:
-
-- **Who gives up its place:** whoever needs you least. Quiet first, then at work, then done;
-  among equals the newest. An entity that asks or failed always has an icon.
-- **When a folded entity changes** (it asks, fails, is done) it takes a place and the quietest
-  shown one folds instead. The hero is whoever changed last, as always, also when it has no icon.
-- **Buttons (A):** right steps on past the last icon through the folded entities: the pointer
-  bar sits under "+N" and the hero shows each of them in turn. Past the last one the press goes
-  on to the next widget.
+- **"+N" in the last place.** The eighteenth place (the twelfth in a half) holds "+N", in the 14
+  of the time, in the dim colour. One breakpoint, no new row.
+- **The order:** asks, failed, done, at work, quiet; among equals the older one first. "+N"
+  stands for the end of that order, so what has no icon is what needs you least.
+- **The roster re-sorts when a state changes:** an agent that starts to ask moves to the front
+  and the others close up. This gives up "an icon keeps its place" (the round's rule, by
+  arrival), in the same spirit as the widget order by attention above.
+- **The pointer** starts on whoever changed last, as before. Left and right step along the
+  sorted order; right steps on past the last icon through the entities without one (the bar
+  sits under "+N", the hero shows each in turn), then on to the next widget.
 - **Below a half** there is nothing to solve: the grid is the one-line form (the count and a
   badge with a number per state that matters).
 
-Type and icons are the Headline base's: icons of 22 with the 12 badge, text of 14 and 15.
+Not taken, on the board as history (drawn in order of arrival): B, counts by state (only asks,
+failures and done keep an icon; one icon with a number for all at work, one for the quiet), and
+C, two roster rows and a line of text that counts.
 
-## The shrimp popup
+## The shrimp overlay
 
 O3, revised (`R5dStage`). What changed against `R5cOver3Stage`:
 
-- **The shrimp is lower.** `R5dStageHeights` shows the original (59 units above the edge) beside
-  12, 22 and 30 lower. **Recommended: 22 lower:** a third of the shrimp (37 of 112 units) is
-  above the edge, the head, the eye and the curve of the back. The lower limit is the eye: at 30
-  its rim touches the edge, and without the eye the shape is an arc, not a character. The bubble
-  keeps its distance to the shrimp and moves down with it, so a three-line message leaves 93
-  units of the scene instead of 71, and the moving box shrinks from 112 × 96 to 112 × 74 units
-  (19 % of the screen to 14 %).
+- **The shrimp is 12 units lower** (`R5dStageHeights` shows it beside the original and 22 and 30
+  lower; 22 was recommended, the user chose 12). 47 of its 112 units are above the edge, the
+  ring cut just below its middle. The bubble keeps its distance to the shrimp and moves down
+  with it: a three-line message leaves 83 units of the scene instead of 71, and the box that
+  moves while the shrimp rises shrinks from 112 × 96 to 112 × 84 units (19 % of the screen to
+  16 %).
 - **The tail says whose words are in the bubble.** Speaking and answering: a tail to the shrimp.
   Listening (the level is the user's voice) and thinking (nobody speaks): none. The bubble does
-  not move between the four, so a voice moment is one bubble whose content changes.
-- Unchanged: the dim (every colour at half, a second palette, a cut), the timing (4 s for one
-  line, 1.5 s more for each further line), the rise and sink in 640 ms, at most three lines of
-  17, any press sends it away and is used up.
+  not move between the four, so a conversation is one bubble whose content changes.
+- **Thinking is the dots alone.** Four steps of 300 ms: one dot at a time lifts by 2 units and
+  turns black, the others are pale, then a beat with none. Only the dots' box is redrawn (46 ×
+  14 units, about three times a second). The shrimp no longer blows small bubbles while it
+  thinks.
+- Unchanged: the dim (every colour at half, a second palette, a cut), the timing of a message
+  (4 s for one line, 1.5 s more for each further line), the rise and sink in 640 ms, at most
+  three lines of 17.
 
-### Against an ask
+### An ask arrives under the overlay
 
-The popup ranks above an ask (`R5dStageAsk`):
+`R5dStageAsk`. The overlay does not react to the layer below, and shows no badge.
 
-- **An ask that arrives during a popup waits.** It does not clear the popup and it does not peek
-  underneath it. The scene under a popup keeps running (a timer counts), but **arrivals wait**:
-  a peek behind the bubble would spend its two seconds unseen.
-- **A hint that an ask is waiting. Recommended: the system's question badge** (orange disc, 20
-  units, ringed in black) **on the bubble's corner,** also on the listening bubble. The
-  alternative is no hint at all; that hides for up to 7 s the one thing the device exists for.
-  Only an ask gets the badge: a notice or a calm newcomer waits without a sign.
-- **When the popup leaves** (its time is up, or any press): the bubble cuts and takes the badge
-  along, the shrimp sinks, the scene returns to full colour, and then the ask arrives the way an
-  ask always does: the strip rises, and after 2 s it settles into the split. Its time counts
-  from when it was asked.
-- **An ask that already shows** when a popup comes dims and cannot be answered until the popup
-  is gone: one press sends the popup away, the next one answers. No badge: its orange pane is in
-  view.
+- **Preferred: it keeps playing.** The ask peeks under the dim (the strip rises in the dimmed
+  orange, behind the shrimp), settles into the split after its 2 s, and when the shrimp leaves
+  the scene is already where it would have been.
+- **The fallback: the scene is held.** Nothing arrives while the overlay shows; when the shrimp
+  has left, what happened meanwhile comes in, in the order it came. The ask's time counts from
+  when it was asked.
+- **Which one** is decided on the device. A move under the dim redraws the whole scene in the
+  dimmed palette on every frame (about 24 ms on the C6) with the shrimp and the bubble on top,
+  for the 960 ms of a move; a held scene costs nothing.
+- **Presses go to the overlay** while it shows. An ask underneath, new or already there, cannot
+  be answered until the shrimp has left.
 
-### Against the toast
+### Arrivals against the overlay
 
-Two separate things (`R5dToastPopup`):
+Two different things (`R5dArrivals`). Nothing changes for arrivals.
 
-|                | Toast                                              | Shrimp popup                                      |
-| -------------- | -------------------------------------------------- | ------------------------------------------------- |
-| Used when      | a remark in passing                                | a voice moment; a `say` that should not be missed |
-| The layout     | makes room: a pane of 96 rises like a peek         | does not move: a layer over it                    |
-| The rest       | stays lit and live                                 | dimmed to half                                    |
-| Against an ask | the ask wins: the toast leaves                     | the popup wins: the ask waits                     |
-| Buttons        | go to the layout                                   | go to the popup: any press sends it away          |
-| How often      | whenever the assistant has a remark                | rarely: every one hides the screen for 4 to 7 s   |
-| State          | the first idea of the refined round (`R5bMoments`) | chosen (O3), revised here                         |
+|                | An arrival (peek, then split)                | The shrimp overlay                                                             |
+| -------------- | -------------------------------------------- | ------------------------------------------------------------------------------ |
+| What it is     | a widget entering the layout                 | a layer above the layout; a category of its own                                |
+| Used for       | every widget: an ask, a notice, a timer      | talking with the shrimp; in some cases a very important event                  |
+| The layout     | changes: panes make room                     | does not move; it is dimmed to half                                            |
+| Who goes first | by status: needs you, notice, working, calm  | the overlay, always, over anything in the widget UI                            |
+| Buttons        | navigate and answer                          | go to the overlay while it shows                                               |
+| How long       | until answered, dismissed or removed         | seconds: a message 4 to 7 s, a conversation as long as it lasts                |
+| Who draws it   | the widget's spec, laid out by the OS        | the OS alone: the shrimp, a bubble, at most three lines                        |
 
-"The toast" here is the only one drawn so far: the exploratory form on `R5bMoments` (the
-shrimp leaning in from the lower left of a pane that rises like a peek). This round leaves it
-untouched, and what was open about it stays open: how long it stays, whether a button dismisses
-it, whether it may carry one action. If both are due, the popup shows and the toast waits.
+The toast on `R5bMoments` (the shrimp leaning in from the lower left of a pane that rises like a
+peek) is dropped. There is no third thing between a widget and the overlay.
 
-### What the popup needs, against the table for O3 below
+### What the overlay needs, against the table for O3 below
 
 - **Scene policy:** an overlay slot outside the scene, at most one. While it is taken, presses
-  go to the popup and **arrivals are held** (not "an ask arriving clears a toast"); the device is
-  told whether an ask is among them, for the badge.
-- **Protocol:** as below (`overlay` with `say`, `listen`, `think`), plus one flag: an ask is
-  waiting.
-- **Tokens:** `metrics.Overlay` with the shrimp 112 and its place (37 above the edge), the
-  bubble's gap, the waiting badge at 20.
-- **MCP:** `say` shows a popup. It needs words in the tool's guide on when not to use it (never
-  for status, never to repeat what a widget says, never for a question) and probably a limit in
-  the hub. Neither is designed here.
+  go to the overlay. The scene underneath goes on as if the overlay were not there (preferred),
+  or is held and catches up (the fallback). Not: "an ask arriving clears a toast".
+- **Protocol:** as below (`overlay` with `say`, `listen`, `think`), plus what a conversation
+  needs: whether a reply ends or awaits, an approval with its two answers, and the events back
+  (sent, dismissed, yes, no). Not designed here.
+- **Tokens:** `metrics.Overlay` with the shrimp 112 and its place (47 above the edge), the
+  bubble's gap, the thinking dots and their step (300 ms).
+- **Glyphs:** the assistant's shrimp with two eyes (speaking, listening). The thinking shrimp
+  with bubbles is not needed.
+- **MCP:** a **reply** tool, offered while the user has the overlay open: `text` up to what the
+  bubble holds (about 60 characters) and whether it ends or awaits. A tool for the assistant to
+  open the overlay by itself is open.
 
-## Talking: a double press of the middle button
+## Talking
 
-**A proposal for a later voice feature, not part of what is built now** (`R5dTalk`). Since the
-control centre round a hold on left or right answers or marks as seen, and a hold on the middle
-button belongs to the OS (the mark at 0.3 s, the tiles at 1 s, "Keep holding to power off" at
-2 s). So talking gets a double press.
+**For a later voice feature, not part of what is built now.** Since the control centre round a
+hold on left or right answers or marks as seen, and a hold on the middle button belongs to the
+OS (the mark at 0.3 s, the tiles at 1 s, "Keep holding to power off" at 2 s). So talking gets a
+double press of the middle button.
 
-- **What it costs:** the device cannot know a press is single until the window for a second one
-  has passed, so every single middle press (focus, back, a tile) acts that much later. Today it
-  acts on release, about 0.12 s after it went down.
+### The double press (`R5dTalk`)
 
-  | Window | A single middle press acts         | A double press is caught when the second press starts |
-  | ------ | ---------------------------------- | ----------------------------------------------------- |
-  | 250 ms | 250 ms after release, about 0.37 s | within 250 ms of the first release                    |
-  | 350 ms | 350 ms after release, about 0.47 s | within 350 ms                                         |
-
-  The move a press starts takes 960 ms, so the window adds a quarter or a third to the wait.
-  Left and right are not touched.
-
-- **Recommended: a toggle, with a window of 250 ms.** Double press to start, one press to finish
-  (or about 1.5 s of silence); left or right cancels. Listening starts when the second press
-  goes down. The first press of a double press does nothing else.
+- **A toggle, with a window of 250 ms,** chosen by the user, to be tried when voice is built.
+  Listening starts when the second press goes down. The first press of a double press does
+  nothing else.
+- **What it costs:** the device cannot know a press is single until the window has passed, so
+  every single middle press (focus, back, a tile) acts 250 ms later: about 0.37 s after it went
+  down instead of 0.12 s. The move a press starts takes 960 ms, so that is a quarter more to
+  wait. Left and right are not touched. (A window of 350 ms was the other candidate.)
 - **Why not press-and-hold:** the middle button is the power button. A press that stays down
   runs the hold's clock, and even if the OS ignores that after a double press, the power chip
-  does not: it cuts the power after its own 4 to 6 s. So a held talk button allows a short
-  sentence at most.
-- **No window where a double press means nothing:** while the popup listens, in the tiles and on
-  a dark screen a single press acts on release, as today.
+  does not: it cuts the power after its own 4 to 6 s.
+- **No window where a double press means nothing:** while the overlay listens, in the tiles and
+  on a dark screen a single press acts on release.
 - The window runs from the release of the first press to the start of the second. A first press
-  held past 0.3 s is the hold and never the start of a double press. Both numbers are guesses
-  until tried on the device.
+  held past 0.3 s is the hold and never the start of a double press. The number is a guess until
+  tried on the device.
+
+### The flow (`R5dTalkFlow`)
+
+1. **Double press of middle:** the shrimp rises and the bubble shows the level of your voice. No
+   transcript for now.
+2. **One middle press sends** what you said. **Left dismisses:** the shrimp sinks and nothing is
+   sent.
+3. **Thinking:** the dots move for as long as the assistant works.
+4. **The reply,** in the bubble, with a tail. It either **ends** the interaction (the overlay
+   closes by itself after the time a message of its length stays, or on any press) or **awaits**
+   yours (the words stay for that time, then the bubble turns back to the level: listening
+   again, without a press).
+5. **A basic approval:** the shrimp's question in the bubble, **No** under the left button and
+   **Yes** under the right one, as pills at the top edge. One short press answers.
+
+| While the overlay       | Left                 | Middle             | Right |
+| ----------------------- | -------------------- | ------------------ | ----- |
+| listens                 | dismisses            | sends              | open  |
+| thinks                  | dismisses (proposed) | nothing            | open  |
+| shows a reply that ends | sends it away | sends it away | sends it away |
+| asks for approval       | No                   | nothing (proposed) | Yes   |
+
+The user's: the double press, middle sends, left dismisses, the thinking bubble, the reply that
+ends or awaits, Yes and No on the side buttons. Proposed by the board: where the two pills sit,
+Yes on the right (where the second, affirming option of every ask is), left dismissing while it
+thinks, and how long a reply that awaits shows before listening returns.
 
 ## Still open
 
-For the user:
-
-1. **Overflow:** A ("+N" in the last place), as recommended?
-2. **The shrimp's height:** 22 lower, or one of the other two on `R5dStageHeights`?
-3. **A waiting ask:** the badge on the bubble, or no hint?
-4. **Thinking:** drawn without a tail (nobody speaks). Right, or does the shrimp own the dots?
-5. **"The toast":** this document takes it to be the form on `R5bMoments`. Is that the one
-   meant to stay?
-6. **`say`:** is guidance in the tool's description enough, or should the hub refuse it when it
-   comes too often (and how often is that)?
-7. **Talking:** a toggle at 250 ms as proposed, to be tried when voice is built?
-
-For the device: the roster's sizes (icons of 22, "+N" at 14 in the dim colour); the dim at half
-on the AMOLED; the shrimp's rise at 30 frames a second; the double-press window.
-
-Carried over, unchanged: whether the user's words show while listening; where the grid's
-"changed last" comes from (the device from two specs, or the hub names the item).
+- **The right button** while the overlay listens or thinks, and **sending after a pause**: the
+  user named neither.
+- **A dedicated tool for the assistant** to open the overlay by itself (`say`), and the guidance
+  or limits it would need: designed and tried in the next iteration.
+- **On the device:** the roster's sizes (icons of 22, "+N" at 14 in the dim colour); how the
+  roster's re-sorting feels; the dim at half on the AMOLED; whether the scene can keep playing
+  under the overlay or has to be held; the shrimp's rise at 30 frames a second; the double-press
+  window.
+- Carried over, unchanged: where the grid's "changed last" comes from (the device from two
+  specs, or the hub names the item).
 
 ---
 
@@ -352,7 +385,7 @@ G1's icons under its kind line, which makes it two widgets in one.
 
 ## Recommendation: G1
 
-> Not taken: the user picked **G2** (see [Decided](#decided-the-users-review-2026-12-08)).
+> Not taken: the user picked **G2** (see [Decided](#decided)).
 
 G1 is the direction the user described ("one icon per entity", "a primary icon with a secondary
 badge"), it is built only from parts the base already draws, and it is the one that gets better
@@ -377,8 +410,8 @@ and does not generalise.
 - **Voice is the same overlay** with three contents: a level while the talk button is held
   (**listening**), three dots after release (**thinking**), a short text (**answering**), which
   stays as long as a toast. The real answer is the widget that arrives underneath.
-- **An ask beats a toast.** _(Reversed for the popup by the user's review: an ask waits. See
-  [Decided](#decided-the-users-review-2026-12-08).)_ When an ask arrives, a toast leaves at once and the ask peeks as
+- **An ask beats a toast.** _(Reversed by the user's review: the overlay always ranks above the widget UI. See
+  [Decided](#decided).)_ When an ask arrives, a toast leaves at once and the ask peeks as
   always. A **voice** moment is not cut off: the scene changes underneath and the ask is waiting
   when the overlay leaves.
 
@@ -450,7 +483,7 @@ tail straight down.
 ## Recommendation: O1
 
 > Not taken: the user picked **O3**, as its own element (see
-> [Decided](#decided-the-users-review-2026-12-08)).
+> [Decided](#decided)).
 
 O1 is what the user described and it holds up: the dim costs two redraws, the moving part is a
 tenth of the screen, and the same three parts carry the voice moment without a second design. It
@@ -464,7 +497,7 @@ toast without any dim, separated only by its black ring, still works.
 # Open questions for the panel
 
 > As put to the user. What the review answered is under
-> [Decided](#decided-the-users-review-2026-12-08); the questions about sizes and the dim stay for
+> [Decided](#decided); the questions about sizes and the dim stay for
 > the device.
 
 **The grid**
@@ -496,7 +529,7 @@ toast without any dim, separated only by its black ring, still works.
 **Not for the panel, but still open**
 
 - **Which button is the talk button?** _(Answered: a double press of the middle button, see
-  [Decided](#decided-the-users-review-2026-12-08).)_ Long left and long right now answer an ask, long middle
+  [Decided](#decided).)_ Long left and long right now answer an ask, long middle
   dismisses a notice. Either long presses answer only while an ask shows its buttons (and talk
   otherwise), or talk gets a touch gesture.
 - Whether a toast that was cut off by an ask is said again afterwards.

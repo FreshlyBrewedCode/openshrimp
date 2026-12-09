@@ -54,12 +54,13 @@
     "R5cOver1Described.dc.html": {"h": 3092, "title": "O1 As described", "w": 720, "x": 4400, "y": 11400, "page": "r5"},
     "R5cOver2Sheet.dc.html": {"h": 2946, "title": "O2 The sheet", "w": 720, "x": 5200, "y": 11400, "page": "r5"},
     "R5cOver3Stage.dc.html": {"h": 3016, "title": "O3 The stage", "w": 720, "x": 6000, "y": 11400, "page": "r5"},
-    "R5dGridOverflow.dc.html": {"h": 2582, "title": "G2: more entities than fit", "w": 920, "x": 0, "y": 15000, "page": "r5"},
-    "R5dStageHeights.dc.html": {"h": 1460, "title": "The popup: how far the shrimp comes up", "w": 1232, "x": 1000, "y": 15000, "page": "r5"},
-    "R5dStage.dc.html": {"h": 2132, "title": "The shrimp popup", "w": 720, "x": 2312, "y": 15000, "page": "r5"},
-    "R5dStageAsk.dc.html": {"h": 1738, "title": "An ask arrives during the popup", "w": 920, "x": 3112, "y": 15000, "page": "r5"},
-    "R5dToastPopup.dc.html": {"h": 1621, "title": "The toast and the popup", "w": 720, "x": 4112, "y": 15000, "page": "r5"},
-    "R5dTalk.dc.html": {"h": 2334, "title": "Talking: a double press of the middle button", "w": 720, "x": 4912, "y": 15000, "page": "r5"}
+    "R5dGridOverflow.dc.html": {"h": 2638, "title": "G2: more entities than fit", "w": 920, "x": 0, "y": 15000, "page": "r5"},
+    "R5dStageHeights.dc.html": {"h": 1460, "title": "The overlay: how far the shrimp comes up", "w": 1232, "x": 1000, "y": 15000, "page": "r5"},
+    "R5dStage.dc.html": {"h": 2454, "title": "The shrimp overlay", "w": 720, "x": 2312, "y": 15000, "page": "r5"},
+    "R5dStageAsk.dc.html": {"h": 1296, "title": "An ask arrives under the overlay", "w": 920, "x": 3112, "y": 15000, "page": "r5"},
+    "R5dArrivals.dc.html": {"h": 1696, "title": "Arrivals against the overlay", "w": 720, "x": 4112, "y": 15000, "page": "r5"},
+    "R5dTalk.dc.html": {"h": 2402, "title": "Talking: a double press of the middle button", "w": 720, "x": 4912, "y": 15000, "page": "r5"},
+    "R5dTalkFlow.dc.html": {"h": 1579, "title": "Talking: the flow", "w": 920, "x": 5712, "y": 15000, "page": "r5"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
@@ -130,8 +131,9 @@
     "R5dStageHeights.dc.html",
     "R5dStage.dc.html",
     "R5dStageAsk.dc.html",
-    "R5dToastPopup.dc.html",
-    "R5dTalk.dc.html"
+    "R5dArrivals.dc.html",
+    "R5dTalk.dc.html",
+    "R5dTalkFlow.dc.html"
   ],
   "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}],
   "title": "OpenShrimp UI Atlases"

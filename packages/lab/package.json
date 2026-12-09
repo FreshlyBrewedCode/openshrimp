@@ -11,6 +11,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@openshrimp/link": "workspace:*",
     "@openshrimp/os": "workspace:*",
     "@openshrimp/protocol": "workspace:*",
     "@openshrimp/schema": "workspace:*",

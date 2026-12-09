@@ -51,7 +51,7 @@ export function describeLink(s: DeviceState, url: string): { ok: boolean; text: 
     case "connected":
       return {
         ok: true,
-        text: `Connected to the hub${s.hub ? ` ${s.hub}` : ""} · ${widgets} widget${widgets === 1 ? "" : "s"}`,
+        text: `Connected to the hub${s.hub ? ` ${s.hub}` : ""} · ${s.encrypted ? "encrypted" : "not encrypted"} · ${widgets} widget${widgets === 1 ? "" : "s"}`,
       };
     case "connecting":
       return { ok: false, text: `Connecting to ${url} …` };

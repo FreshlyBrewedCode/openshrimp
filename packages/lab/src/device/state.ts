@@ -53,6 +53,8 @@ export interface DeviceState {
   attempts: number;
   /** The hub's version, from `welcome`. */
   hub: string | null;
+  /** The link is encrypted (protocol version 3); false: the clear-text version 2. */
+  encrypted: boolean;
   /** Hub clock minus device clock (ms): add it to the device clock for the hub's time. */
   clockOffset: number;
   widgets: Record<string, Held>;
@@ -78,6 +80,7 @@ export function initial(first: number): DeviceState {
     link: "connecting",
     attempts: 0,
     hub: null,
+    encrypted: false,
     clockOffset: 0,
     widgets: {},
     scene: EMPTY_SCENE,
@@ -96,8 +99,8 @@ const hold = (define: Define): Held => ({ define, spec: renderable(define) });
 /** Apply one message from the hub; `deviceNow` is the device clock when it arrived (ms). */
 export function receive(s: DeviceState, m: HubMessage, deviceNow: number): DeviceState {
   switch (m.t) {
-    // The simulator doesn't sign in yet (it pairs with step 2, ADR 0009): an unsigned hello
-    // gets in on loopback, so the challenge needs no answer.
+    // Version 2 only: the simulator's clear-text fallback sends an unsigned hello, which gets in
+    // on loopback, so the challenge needs no answer. (Version 3 signs the handshake hash.)
     case "challenge":
       return s;
     case "welcome":

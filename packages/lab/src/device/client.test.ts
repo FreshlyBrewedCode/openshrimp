@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   encode,
   parseDeviceMessage,
-  PROTOCOL_VERSION,
+  PLAIN_PROTOCOL_VERSION,
   type HubMessage,
 } from "@openshrimp/protocol";
 import { DeviceClient, type Socket } from "./client.ts";
@@ -62,7 +62,7 @@ function setup() {
 
 const welcome = (now = 2_000_000): HubMessage => ({
   t: "welcome",
-  v: PROTOCOL_VERSION,
+  v: PLAIN_PROTOCOL_VERSION,
   hub: "9.9.9",
   now,
 });
@@ -75,7 +75,7 @@ describe("DeviceClient", () => {
     expect(sockets[0]!.messages).toEqual([
       {
         t: "hello",
-        v: PROTOCOL_VERSION,
+        v: PLAIN_PROTOCOL_VERSION,
         device: "lab-test",
         profile: "square-240",
         catalog: 2,

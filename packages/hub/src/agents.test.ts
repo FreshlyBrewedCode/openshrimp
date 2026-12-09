@@ -178,6 +178,30 @@ describe("the report (version 2: project, headline)", () => {
     expect(view(hub, "q")).toMatchObject({ root: { status: "needs-you" }, headline: "Tag it?" });
   });
 
+  test("the agent repeating its ask inside the got-it second does not cut it short (#94 review)", () => {
+    const { hub, agents, clock, d } = setup();
+    ok(agents.report("w", { project: "api", state: "working" }));
+    const ask = {
+      project: "openshrimp",
+      state: "needs-you",
+      question: "Push it?",
+      choices: ["Wait", "Push"],
+    } as const;
+    ok(agents.report("q", ask));
+    clock.advance(2000);
+    d.take();
+    d.send({ t: "event", kind: "choose", widget: "agent-q", element: "choice", value: "1" });
+    clock.advance(300);
+    ok(agents.report("q", ask));
+    expect(d.of("define")).toEqual([]);
+    expect(view(hub, "q")!.root.status).toBe("needs-you");
+    clock.advance(699);
+    expect(d.of("define")).toEqual([]);
+    clock.advance(1);
+    expect(d.of("define").at(-1)).toMatchObject({ id: "agent-q", status: "notice" });
+    expect(agents.status("q")!.answer).toEqual({ value: "Push", label: "Push", choice: 1 });
+  });
+
   test("an answered ask leaves by itself like a finished agent", () => {
     const { hub, agents, clock, d } = setup({ doneAfterMs: 60_000 });
     ok(agents.report("w", { project: "api", state: "working" }));

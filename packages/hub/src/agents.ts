@@ -464,8 +464,12 @@ export class Agents {
     if (settled(next)) {
       if (!sameState || !this.leaving.has(id)) this.leaveLater(id);
     } else this.stayOn(id);
-    this.cancelSettle(id);
+    // The same answered ask inside the got-it second: the beat runs to its end, the settled
+    // look comes with it (`settleLater`), not with this report.
+    const inBeat = this.answering.has(id) && isAnswered(next);
+    if (!inBeat) this.cancelSettle(id);
     this.save(id);
+    if (inBeat) return { ok: true, widget };
 
     const current = this.hub.get(widget);
     if (current && JSON.stringify(current.spec) === JSON.stringify(spec))

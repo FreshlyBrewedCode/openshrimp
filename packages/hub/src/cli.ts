@@ -9,6 +9,7 @@ import {
   DEFAULT_LAB_DIR,
   DEFAULT_PORT,
   lanListen,
+  agentsDoneAfter,
   resolvePort,
   mcpFullSchema,
 } from "./config.ts";
@@ -63,7 +64,12 @@ Options:
                       (default ~/.local/share/openshrimp, env OPENSHRIMP_DATA_DIR)
   --mcp-full-schema   serve: put the whole widget schema in the show tool (~7,400 tokens in every
                       assistant session; env OPENSHRIMP_MCP_FULL_SCHEMA=1). Off: a brief and guide
+  --agents-done-after <min>  serve: a finished agent (done or failed) leaves the screen this many
+                      minutes after it finished (default 10, env OPENSHRIMP_AGENTS_DONE_AFTER; 0 keeps it)
   --role <role>       assistant (composes the screen) or watched (reports status only)
+  --headline on|off   connect: whether the hooks send a headline (the session's title or the
+                      prompt's first line, 40 characters) and Claude's questions to the screen
+                      (default on; running connect again keeps the choice)
   --no-mcp            connect: skip the MCP server (status hooks only)
   --no-plugin         connect: skip the plugin (MCP server only)
   -h, --help          This help
@@ -77,6 +83,8 @@ const STRING_OPTIONS = new Set([
   "role",
   "allow-host",
   "lan",
+  "agents-done-after",
+  "headline",
 ]);
 const BOOLEAN_OPTIONS = new Set([
   "no-mcp",
@@ -122,6 +130,12 @@ function protectDashPositionals(argv: string[]): {
   };
 }
 
+const onOff = (flag: string, v: string | undefined): boolean | undefined => {
+  if (v === undefined) return undefined;
+  if (v === "on" || v === "off") return v === "on";
+  throw new Error(`${flag}: "${v}" is not on or off`);
+};
+
 async function main(argv: string[]): Promise<number> {
   const guarded = protectDashPositionals(argv);
   const { values, positionals: parsed } = parseArgs({
@@ -138,6 +152,8 @@ async function main(argv: string[]): Promise<number> {
       "allow-host": { type: "string", multiple: true },
       "mcp-full-schema": { type: "boolean", default: false },
       lan: { type: "string" },
+      "agents-done-after": { type: "string" },
+      headline: { type: "string" },
       "lan-allow-unsigned": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -242,6 +258,7 @@ async function main(argv: string[]): Promise<number> {
         : MARKETPLACE_REMOTE,
       mcp: !values["no-mcp"],
       plugin: !values["no-plugin"],
+      headline: onOff("--headline", values.headline),
       running: await probeHub(port),
       say,
     });
@@ -273,6 +290,7 @@ async function main(argv: string[]): Promise<number> {
       devices,
       lan,
       lanAllowUnsigned: values["lan-allow-unsigned"],
+      agentsDoneAfterMs: agentsDoneAfter(values["agents-done-after"]),
     });
     // Handlers first: a SIGTERM right after the banner (a test, a supervisor) stops it cleanly.
     const stopped = new Promise<number>((resolve) => {

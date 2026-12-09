@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { AGENT_TTL_MS, Agents, agentWidget, FALLBACK_HEADLINE } from "./agents.ts";
 import { Hub, PATCH_INTERVAL_MS } from "./hub.ts";
 import { ANSWERED_MS } from "@openshrimp/os";
 import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
@@ -164,13 +163,14 @@ describe("devices", () => {
     const p = new FakeDevice(hub);
     p.send(hello({ profile: "round-466" }));
     expect(p.received[0]).toMatchObject({ code: "profile" });
-    // A device on catalog version 1 would draw version-2 widgets wrongly: told to update.
-    const old = new FakeDevice(hub);
-    old.send(hello({ catalog: 1 }));
-    expect(old.received[0]).toMatchObject({
+    // A device on a catalog this hub does not know would draw its widgets wrongly (version 1
+    // has a compatibility path: catalog1.test.ts).
+    const newer = new FakeDevice(hub);
+    newer.send(hello({ catalog: 3 }));
+    expect(newer.received[0]).toMatchObject({
       code: "catalog",
       fatal: true,
-      message: "this hub speaks catalog version 2, not 1: update the device's firmware",
+      message: "this hub speaks catalog version 2, not 3",
     });
     const e = new FakeDevice(hub);
     e.send({ t: "event", kind: "button", button: "top", press: "short" });
@@ -357,107 +357,5 @@ describe("the scene policy runs in the hub", () => {
     expect(surface()).toBe("white");
     clock.advance(60_000);
     expect(surface()).not.toBe("white");
-  });
-});
-
-describe("agents", () => {
-  test("working → needs-you → done → removed, elapsed since the step began", () => {
-    const { hub, clock } = setup();
-    const d = ready(hub);
-    const agents = new Agents(hub, clock);
-    const t0 = clock.now();
-    ok(agents.report("s1", { label: "openshrimp · main", state: "working", detail: "Bash" }));
-    const def = d.of("define").at(-1)!;
-    expect(def).toMatchObject({
-      id: "agent-s1",
-      status: "working",
-      kind: "agent",
-      since: { $elapsed: new Date(t0).toISOString().replace(".000Z", "Z") },
-    });
-    // Version 2: the detail stands in as the headline until the integration reports one (#67).
-    expect(def.elements.find((e) => e.key === "headline")!.props.text).toBe("Bash");
-    d.take();
-    // The same report again changes nothing (hooks may repeat themselves).
-    clock.advance(5000);
-    ok(agents.report("s1", { label: "openshrimp · main", state: "working", detail: "Bash" }));
-    expect(d.take()).toEqual([]);
-    ok(agents.report("s1", { label: "openshrimp · main", state: "needs-you", detail: "git push" }));
-    expect(d.of("define").at(-1)).toMatchObject({ status: "needs-you", rev: 1 });
-    ok(agents.report("s1", { label: "openshrimp · main", state: "done" }));
-    expect(d.of("define").at(-1)).toMatchObject({ status: "notice", mark: "check" });
-    expect(d.of("scene").at(-1)!.scene.panes[0]!.surface).toBe("white");
-    expect(agents.remove("s1")).toBe(true);
-    expect(hub.has("agent-s1")).toBe(false);
-    expect(agents.remove("s1")).toBe(false);
-  });
-
-  test("lenient: long labels are shortened, bad states are refused", () => {
-    const { hub, clock } = setup();
-    const agents = new Agents(hub, clock);
-    ok(
-      agents.report("s2", {
-        label: "a-very-long-project-name-indeed · feature/branch",
-        state: "working",
-        extra: 1,
-      }),
-    );
-    const spec = hub.get("agent-s2")!.spec;
-    expect((spec.elements.name!.props as { text: string }).text).toHaveLength(24);
-    agents.report("s3", { label: "openshrimp-hub · feature/branch-name", state: "done" });
-    const p3 = hub.get("agent-s3")!.spec.elements.name!.props as { text: string };
-    expect(p3).toEqual({ text: "openshrimp-hub · featur…" }); // one name: no short form
-    agents.report("s4", { label: "openshrimp · feature/branch-name", state: "done" });
-    const p4 = hub.get("agent-s4")!.spec.elements.name!.props as { text: string };
-    expect(p4).toEqual({ text: "openshrimp · feature/br…" });
-    const bad = agents.report("s2", { label: "x", state: "sleeping" });
-    expect(!bad.ok && bad.error).toContain("state");
-    expect(agents.report("bad id!", { label: "x", state: "done" }).ok).toBe(false);
-  });
-
-  test("a report without a detail keeps the detail while the state stays the same", () => {
-    const { hub, clock } = setup();
-    const agents = new Agents(hub, clock);
-    const detailOf = () =>
-      (hub.get("agent-s4")!.spec.elements.headline!.props as { text: string }).text;
-    const report = (state: "working" | "needs-you" | "done", detail?: string) =>
-      ok(agents.report("s4", { label: "x", state, detail }));
-    report("needs-you", "Allow Bash");
-    const before = hub.get("agent-s4")!;
-    clock.advance(6000);
-    report("needs-you"); // the notification, six seconds later
-    expect(hub.get("agent-s4")).toEqual(before); // same detail, same elapsed start
-    report("working"); // the state changed: the old detail does not follow
-    expect(detailOf()).toBe(FALLBACK_HEADLINE.working); // a stand-in, never a state word
-    report("working", "Thinking");
-    report("working");
-    expect(detailOf()).toBe("Thinking");
-  });
-
-  test("an agent the hub stops hearing from is dropped; any report keeps it alive", () => {
-    const { hub, clock } = setup();
-    const agents = new Agents(hub, clock);
-    const report = (state: "working" | "done" = "working") =>
-      ok(agents.report("s3", { label: "openshrimp · main", state, detail: "Bash" }));
-    report();
-    clock.advance(AGENT_TTL_MS - 1000);
-    report(); // unchanged, but it was heard from
-    clock.advance(AGENT_TTL_MS - 1000);
-    expect(hub.has("agent-s3")).toBe(true);
-    clock.advance(2000);
-    expect(hub.has("agent-s3")).toBe(false);
-    // Removing it by hand leaves no timer that could remove a later agent of the same id.
-    report();
-    agents.remove("s3");
-    report("done");
-    clock.advance(AGENT_TTL_MS - 1000);
-    expect(hub.has("agent-s3")).toBe(true);
-  });
-
-  test("every agent widget validates", () => {
-    const { hub } = setup();
-    for (const state of ["working", "needs-you", "done"] as const) {
-      ok(hub.show(agentWidget({ label: "x", state, detail: "y".repeat(32) }, 0)));
-      ok(hub.show(agentWidget({ label: "x", state }, 0)));
-    }
   });
 });

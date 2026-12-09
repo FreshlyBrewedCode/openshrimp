@@ -1,0 +1,155 @@
+{
+  "manifestVersion": 1,
+  "id": "reminders",
+  "title": "Reminders",
+  "description": "Reminds the user at a time: an orange card on the screen, answered Later (again in 30 minutes) or Done (a check for ten minutes). One app for every reminder.",
+  "state": {
+    "items": [],
+    "next": 1
+  },
+  "widgets": {
+    "due": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "needs-you"
+          },
+          "children": ["text", "choice", "label"]
+        },
+        "text": {
+          "type": "Value",
+          "props": {
+            "text": {
+              "$state": "/text"
+            },
+            "short": "due"
+          }
+        },
+        "choice": {
+          "type": "Choice",
+          "props": {
+            "options": [
+              {
+                "label": "Later",
+                "value": "later"
+              },
+              {
+                "label": "Done",
+                "value": "done"
+              }
+            ]
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Reminder"
+          }
+        }
+      }
+    },
+    "done": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "notice"
+          },
+          "children": ["text", "result", "label"]
+        },
+        "text": {
+          "type": "Value",
+          "props": {
+            "text": {
+              "$state": "/text"
+            },
+            "short": "done"
+          }
+        },
+        "result": {
+          "type": "Result",
+          "props": {
+            "mark": "check"
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Reminder"
+          }
+        }
+      }
+    }
+  },
+  "functions": {
+    "fire": {
+      "code": "const items = await tools.store.get(\"/items\");\nconst i = items.findIndex((x) => x.id === params.id);\nif (i < 0) return \"gone\";\nawait tools.store.patch(\"/items/\" + i, { due: true });\nawait tools.screen.dismiss(params.id, \"done\");\nawait tools.screen.show(\"due\", { key: params.id, state: { text: items[i].text } });\nreturn \"shown\";",
+      "description": "A reminder is due: show its card.",
+      "sample": {
+        "id": "r1"
+      }
+    },
+    "answer": {
+      "code": "await tools.screen.dismiss(params.key, \"due\");\nconst items = await tools.store.get(\"/items\");\nconst i = items.findIndex((x) => x.id === params.key);\nif (i < 0) return \"gone\";\nconst item = items[i];\nif (params.answer === \"later\") {\n  await tools.store.patch(\"/items/\" + i, { due: null });\n  await tools.schedule.once(\"+30m\", \"fire\", { id: item.id }, { id: item.id + \".later\" });\n  return \"later\";\n}\nif (item.repeat) await tools.store.patch(\"/items/\" + i, { due: null });\nelse await tools.store.set(\"/items\", items.filter((x) => x.id !== item.id));\nawait tools.schedule.cancel(item.id + \".later\");\nawait tools.screen.show(\"done\", { key: item.id, state: { text: item.text } });\nawait tools.schedule.once(\"+10m\", \"clear\", { key: item.id }, { id: item.id + \".clear\" });\nreturn \"done\";",
+      "description": "Later: again in 30 minutes. Done: a check for ten minutes; a one-off reminder is removed."
+    },
+    "clear": {
+      "code": "await tools.screen.dismiss(params.key, \"done\");",
+      "description": "The check goes."
+    }
+  },
+  "actions": {
+    "add": {
+      "description": "Remind the user of something at a time. Answers when it fires, in words to confirm. One call per reminder; do not build an app for reminders.",
+      "params": {
+        "text": {
+          "type": "string",
+          "description": "What to remind of, as it shows on the screen: a few words.",
+          "maxLength": 40
+        },
+        "at": {
+          "type": "string",
+          "description": "When, in the hub's local time: \"19:00\" (today, or tomorrow if past), \"+30m\" / \"+2h\", or ISO 8601 (\"2026-12-24T09:00\")."
+        },
+        "repeat": {
+          "type": "string",
+          "description": "Repeat at that time of day; \"at\" must then be \"hh:mm\".",
+          "optional": true,
+          "enum": ["daily", "weekdays"]
+        }
+      },
+      "code": "const DAYS = [\"Sunday\", \"Monday\", \"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\"];\nconst MONTHS = [\"Jan\", \"Feb\", \"Mar\", \"Apr\", \"May\", \"Jun\", \"Jul\", \"Aug\", \"Sep\", \"Oct\", \"Nov\", \"Dec\"];\nconst two = (n) => String(n).padStart(2, \"0\");\nconst day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();\n// A time in plain words, in the hub's zone: \"today at 19:00\", \"tomorrow at 07:30\", \"Friday at 17:00\".\nconst when = (ms) => {\n  const d = new Date(ms);\n  const now = new Date(ctx.now);\n  const hm = two(d.getHours()) + \":\" + two(d.getMinutes());\n  const days = Math.round((day(d) - day(now)) / 86400000);\n  const mins = Math.round((ms - ctx.now) / 60000);\n  const soon = mins < 1 ? \" (in under a minute)\" : mins < 120 ? \" (in \" + (mins === 1 ? \"1 minute\" : mins + \" minutes\") + \")\" : \"\";\n  if (days === 0) return \"today at \" + hm + soon;\n  if (days === 1) return \"tomorrow at \" + hm + soon;\n  if (days > 1 && days < 7) return DAYS[d.getDay()] + \" at \" + hm;\n  return DAYS[d.getDay()] + \" \" + d.getDate() + \" \" + MONTHS[d.getMonth()] + \" at \" + hm;\n};\nconst repeats = (item) =>\n  item.repeat === \"daily\" ? \"every day at \" + item.at : item.repeat === \"weekdays\" ? \"Monday to Friday at \" + item.at : undefined;\nconst text = params.text.trim();\nif (!text) throw new Error(\"text is empty: say what to remind of\");\nlet at = params.at.trim();\nconst hm = /^(\\d{1,2}):(\\d{2})$/.exec(at);\nif (hm) at = two(Number(hm[1])) + \":\" + hm[2];\nif (params.repeat && !hm)\n  throw new Error('repeat needs \"at\" as a time of day like \"19:00\", not ' + JSON.stringify(params.at));\nconst items = await tools.store.get(\"/items\");\nif (items.length >= 100) throw new Error(\"there are 100 reminders already; remove some first\");\nconst n = await tools.store.get(\"/next\");\nconst id = \"r\" + n;\nawait tools.store.set(\"/next\", n + 1);\nawait tools.schedule.at(at, \"fire\", { id }, { id, repeat: params.repeat });\nconst next = (await tools.schedule.get(id)).next;\nif (next <= ctx.now) throw new Error(JSON.stringify(params.at) + \" has passed; give a time in the future\");\nconst item = params.repeat ? { id, text, at, repeat: params.repeat } : { id, text };\nawait tools.store.set(\"/items/-\", item);\nconst r = { id, text, fires: when(next) };\nif (item.repeat) r.repeats = repeats(item);\nreturn r;",
+      "sample": {
+        "text": "Take out the trash",
+        "at": "19:00",
+        "repeat": "daily"
+      }
+    },
+    "remove": {
+      "description": "Remove a reminder by its id (from list or add); it stops firing and leaves the screen.",
+      "params": {
+        "id": {
+          "type": "string",
+          "maxLength": 16
+        }
+      },
+      "code": "const items = await tools.store.get(\"/items\");\nconst item = items.find((i) => i.id === params.id);\nif (!item) throw new Error(\"there is no reminder \" + JSON.stringify(params.id) + \"; list shows the ids\");\nawait tools.store.set(\"/items\", items.filter((i) => i.id !== item.id));\nfor (const s of [item.id, item.id + \".later\", item.id + \".clear\"]) await tools.schedule.cancel(s);\nawait tools.screen.dismiss(item.id);\nreturn { removed: item.id, text: item.text };",
+      "sample": {
+        "id": "r1"
+      }
+    },
+    "list": {
+      "description": "Every reminder: id, text, when it fires next (local time), repeat; and the hub's time now.",
+      "code": "const DAYS = [\"Sunday\", \"Monday\", \"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\"];\nconst MONTHS = [\"Jan\", \"Feb\", \"Mar\", \"Apr\", \"May\", \"Jun\", \"Jul\", \"Aug\", \"Sep\", \"Oct\", \"Nov\", \"Dec\"];\nconst two = (n) => String(n).padStart(2, \"0\");\nconst day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();\n// A time in plain words, in the hub's zone: \"today at 19:00\", \"tomorrow at 07:30\", \"Friday at 17:00\".\nconst when = (ms) => {\n  const d = new Date(ms);\n  const now = new Date(ctx.now);\n  const hm = two(d.getHours()) + \":\" + two(d.getMinutes());\n  const days = Math.round((day(d) - day(now)) / 86400000);\n  const mins = Math.round((ms - ctx.now) / 60000);\n  const soon = mins < 1 ? \" (in under a minute)\" : mins < 120 ? \" (in \" + (mins === 1 ? \"1 minute\" : mins + \" minutes\") + \")\" : \"\";\n  if (days === 0) return \"today at \" + hm + soon;\n  if (days === 1) return \"tomorrow at \" + hm + soon;\n  if (days > 1 && days < 7) return DAYS[d.getDay()] + \" at \" + hm;\n  return DAYS[d.getDay()] + \" \" + d.getDate() + \" \" + MONTHS[d.getMonth()] + \" at \" + hm;\n};\nconst repeats = (item) =>\n  item.repeat === \"daily\" ? \"every day at \" + item.at : item.repeat === \"weekdays\" ? \"Monday to Friday at \" + item.at : undefined;\nconst items = await tools.store.get(\"/items\");\nconst schedules = await tools.schedule.list();\nconst d = new Date(ctx.now);\nconst out = items.map((item) => {\n  const s = schedules.find((x) => x.id === item.id + \".later\") ?? schedules.find((x) => x.id === item.id);\n  const r = { id: item.id, text: item.text };\n  if (item.due) r.status = \"on the screen now, waiting for Later or Done\";\n  if (s && s.parked) r.status = \"missed: it could not be shown when it was due (\" + s.missed.error + \")\";\n  else if (s) r.next = when(s.next);\n  if (item.repeat) r.repeats = repeats(item);\n  return r;\n});\nreturn { now: DAYS[d.getDay()] + \" \" + two(d.getHours()) + \":\" + two(d.getMinutes()), reminders: out };"
+    }
+  },
+  "on": {
+    "due.choose": "answer"
+  },
+  "grants": ["screen", "store", "schedule"]
+}

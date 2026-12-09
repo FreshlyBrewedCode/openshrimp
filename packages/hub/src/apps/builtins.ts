@@ -42,10 +42,13 @@ export async function installBuiltins(
   for (const b of builtins) {
     const have = apps.builtinRelease(b.id);
     if (have !== undefined && have >= b.release) continue;
+    // A broken older release (one this hub's rules no longer read) is upgraded, not a bug.
+    const old = apps.brokenBuiltinRelease(b.id);
+    const over = have ?? (old !== undefined && old < b.release ? old : undefined);
     const r = await apps.keep(b.manifest, { builtin: b.release });
     if (r.ok)
       log(
-        `app ${b.id}: built-in release ${b.release} ${have === undefined ? "installed" : `installed over release ${have}`}`,
+        `app ${b.id}: built-in release ${b.release} ${over === undefined ? "installed" : `installed over release ${over}`}`,
       );
     else {
       // One line to say what happened and what stays, then each error whole on its own line: a

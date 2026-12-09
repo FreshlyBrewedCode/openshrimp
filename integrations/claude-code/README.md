@@ -1,6 +1,7 @@
 # OpenShrimp for Claude Code
 
-A Claude Code plugin: hooks that report each session (working, needs you, done) to your local
+A Claude Code plugin: hooks that report each session (its project, a headline from its title or
+your prompt, and working, needs you, done or failed) to your local
 OpenShrimp hub, so it shows up on the screen. Talks only to the hub on 127.0.0.1. FSL-1.1-ALv2.
 
 - `hooks/report.sh`: the one script every hook runs (POSIX sh, curl, awk).

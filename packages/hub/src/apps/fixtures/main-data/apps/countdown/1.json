@@ -1,0 +1,72 @@
+{
+  "manifestVersion": 1,
+  "id": "countdown",
+  "title": "Countdown",
+  "description": "Counts down to a moment the user names; one card, gone when it is over.",
+  "state": {
+    "to": null,
+    "label": ""
+  },
+  "widgets": {
+    "card": {
+      "schemaVersion": 1,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "calm"
+          },
+          "children": ["value", "label"]
+        },
+        "value": {
+          "type": "Value",
+          "props": {
+            "text": {
+              "$state": "/when"
+            }
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": {
+              "$state": "/label"
+            }
+          }
+        }
+      }
+    }
+  },
+  "functions": {
+    "over": {
+      "code": "await tools.store.patch(\"\", { to: null, label: \"\" });\nawait tools.screen.dismiss(\"main\");\nawait tools.schedule.cancel(\"over\");"
+    }
+  },
+  "actions": {
+    "set": {
+      "description": "Count down to a moment: shows a card until then.",
+      "params": {
+        "to": {
+          "type": "string",
+          "description": "When: \"17:00\", \"+2h\" or ISO 8601."
+        },
+        "label": {
+          "type": "string",
+          "description": "What it counts down to.",
+          "maxLength": 24
+        }
+      },
+      "code": "await tools.store.patch(\"\", { to: params.to, label: params.label });\nawait tools.screen.show(\"card\", { state: { when: params.to, label: params.label } });\nawait tools.schedule.once(params.to, \"over\", {}, { id: \"over\" });\nreturn { counting: params.label };",
+      "sample": {
+        "to": "+2h",
+        "label": "Weekend"
+      }
+    },
+    "clear": {
+      "description": "Stop the countdown and take its card off the screen.",
+      "code": "await tools.call(\"over\");\nreturn \"cleared\";"
+    }
+  },
+  "grants": ["screen", "store", "schedule"]
+}

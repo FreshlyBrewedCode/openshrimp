@@ -34,7 +34,8 @@
   `update`, `ask`, `dismiss`, apps, reading the screen) through a token with the compose grant;
   the hub reaches it through ACP for voice.
 - **Watched agents:** agents doing their own work (coding agents first) **report** their status
-  (working, needs you, done) through a thin integration per harness to the hub's agents API
+  (working, needs you, done, failed), their project and a headline (what they are doing, in plain
+  words) through a thin integration per harness to the hub's agents API
   (`PUT /api/agents/:id`); the hub builds the agent widget, so every harness looks the same. They
   don't compose the screen. The first is the Claude Code plugin (`integrations/claude-code/`:
   hooks, one POSIX shell script, no runtime to install; `openshrimp connect claude-code` sets it
@@ -77,7 +78,8 @@ A widget is **content**, not layout ([ADR 0002](adr/0002-widget-format.md)):
   new profile, and existing widgets keep working.
 - **Fallbacks:** each element declares a simpler fallback (e.g. steps → bar) for profiles or
   devices that lack it. The device announces its profile and catalog version in `hello`; the
-  hub refuses a device on another catalog version (a version-1 device is told to update), and a
+  hub refuses a device on another catalog version, except version 1 until the firmware follows
+  (#68): it gets each widget compiled down to version 1 (`packages/hub/src/catalog1.ts`), and a
   `define` carries the root's `kind`, `mark` and `since` next to `status` and `surface`.
 - **Source of truth:** `packages/schema` (Apache-2.0) holds the catalog, `validateWidget()`
   (errors written for the model to fix), the time-value evaluator, `tokens.json`, the scenario

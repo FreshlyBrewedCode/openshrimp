@@ -1,4 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { ROLE_GRANTS, ROLES, type Role, type TokenStore } from "./tokens.ts";
 
@@ -56,7 +64,12 @@ export function findClaude(bin: string | null = Bun.which("claude")): ClaudeCli 
 export const clientFilePath = (configDir: string) => join(configDir, CLIENT_FILE);
 
 /** The client file: plain `key=value` lines, which the hook script reads without any parser. */
-export function writeClientFile(configDir: string, url: string, token: string): string {
+export function writeClientFile(
+  configDir: string,
+  url: string,
+  token: string,
+  opts: { headline?: boolean } = {},
+): string {
   const file = clientFilePath(configDir);
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
   const tmp = `${file}.tmp`;
@@ -64,12 +77,24 @@ export function writeClientFile(configDir: string, url: string, token: string): 
     tmp,
     `# Written by \`openshrimp connect claude-code\`; \`openshrimp disconnect claude-code\` removes it.\n` +
       `# The Claude Code hooks and the MCP entry read the hub's URL and token from here.\n` +
-      `url=${url}\ntoken=${token}\n`,
+      `url=${url}\ntoken=${token}\n` +
+      (opts.headline === false
+        ? "# No headline: the session's title or prompt never leaves the session.\nheadline=off\n"
+        : ""),
     { mode: 0o600 },
   );
   chmodSync(tmp, 0o600);
   renameSync(tmp, file);
   return file;
+}
+
+/** Does the existing client file turn the headline off? */
+export function headlineOff(configDir: string): boolean {
+  try {
+    return /^headline=off$/m.test(readFileSync(clientFilePath(configDir), "utf8"));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -107,6 +132,11 @@ export interface ConnectOptions {
   marketplaceSource: string;
   mcp: boolean;
   plugin: boolean;
+  /**
+   * Whether the hooks send a headline (the session's title or the prompt's first line) and
+   * Claude's questions. Undefined: as the existing client file says (default on).
+   */
+  headline?: boolean;
   /** What `probeHub` found on that port: a running hub, or null (start it). */
   running?: RunningHub | null;
   say: (line: string) => void;
@@ -151,7 +181,8 @@ export function connect(o: ConnectOptions): number {
   let failed = false;
   o.tokens.revoke(INTEGRATION);
   const { token } = o.tokens.create(INTEGRATION, { grants: ROLE_GRANTS[o.role] });
-  const file = writeClientFile(o.configDir, url, token);
+  const headline = o.headline ?? !headlineOff(o.configDir);
+  const file = writeClientFile(o.configDir, url, token, { headline });
   o.say(
     `Connecting Claude Code to the hub at ${url} as ${assistant ? "the shrimp assistant" : "a watched agent"}`,
   );
@@ -159,6 +190,11 @@ export function connect(o: ConnectOptions): number {
     `${ok}token "${INTEGRATION}" created, ${assistant ? "with the compose grant" : "watched (no grants)"} (stored hashed in ${o.tokens.file})`,
   );
   o.say(`${ok}client file ${file} (mode 600): the URL and the token, for the hooks`);
+  o.say(
+    headline
+      ? `${ok}headline on: each prompt sends the session's title or the prompt's first line (40 characters) to the hub's screen (--headline off keeps them in the session)`
+      : `${ok}headline off: no title, prompt or question leaves the session; the screen shows plain stand-ins`,
+  );
 
   const step = (what: string, args: string[], tolerate?: RegExp) => {
     const r = o.claude!.run(args);

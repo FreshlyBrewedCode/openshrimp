@@ -237,17 +237,51 @@ describe("hub end to end", () => {
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-    const r = await put({ label: "openshrimp · main", state: "working", detail: "Bash" });
+    const get = () =>
+      fetch(`${url}/api/agents/session-1`, { headers: { Authorization: `Bearer ${token}` } });
+    expect((await get()).status).toBe(404);
+    const r = await put({
+      project: "openshrimp",
+      state: "working",
+      headline: "Fix the login redirect",
+      detail: "Bash",
+    });
     expect(await r.json()).toEqual({ widget: "agent-session-1" });
     expect(await device.next("define")).toMatchObject({ id: "agent-session-1", status: "working" });
     expect((await device.next("scene")).scene.panes[0]!.surface).toBe("grey");
 
-    await put({ label: "openshrimp · main", state: "needs-you", detail: "git push" });
+    await put({
+      project: "openshrimp",
+      state: "needs-you",
+      question: "Push to main?",
+      choices: ["No", "Push"],
+    });
     expect((await device.next("scene")).scene.panes[0]!.surface).toBe("orange");
-    await put({ label: "openshrimp · main", state: "done" });
+    device.send({
+      t: "event",
+      kind: "choose",
+      widget: "agent-session-1",
+      element: "choice",
+      value: "1",
+    });
+    let status: unknown;
+    for (let i = 0; i < 100; i++) {
+      status = await (await get()).json();
+      if ((status as { answer?: unknown }).answer) break;
+      await Bun.sleep(10);
+    }
+    expect(status).toEqual({
+      widget: "agent-session-1",
+      state: "needs-you",
+      shown: true,
+      answer: { value: "Push", label: "Push", choice: 1 },
+    });
+    await put({ project: "openshrimp", state: "done" });
     expect((await device.next("scene")).scene.panes[0]!.surface).toBe("white");
+    // The shape from before #67 still works.
+    expect((await put({ label: "openshrimp · main", state: "done" })).status).toBe(200);
 
-    const bad = await put({ label: "x", state: "sleeping" });
+    const bad = await put({ project: "x", state: "sleeping" });
     expect(bad.status).toBe(400);
 
     const del = await fetch(`${url}/api/agents/session-1`, {

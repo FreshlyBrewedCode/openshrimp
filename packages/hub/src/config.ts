@@ -45,6 +45,22 @@ export function lanListen(
 }
 
 /** `0.0.0.0` and `::` (every address): such a listener can't share the loopback listener's port. */
+
+/** `--agents-done-after <minutes>` (or the env) in ms; undefined: the hub's default. */
+export function agentsDoneAfter(
+  flag?: string,
+  env: Record<string, string | undefined> = process.env,
+): number | undefined {
+  const raw = (flag ?? env.OPENSHRIMP_AGENTS_DONE_AFTER ?? "").trim();
+  if (raw === "") return undefined;
+  const n = Number(raw);
+  if (!/^\d+(\.\d+)?$/.test(raw) || !Number.isFinite(n))
+    throw new Error(
+      `--agents-done-after: "${raw}" is not a number of minutes (0 keeps finished agents)`,
+    );
+  return Math.round(n * 60_000);
+}
+
 export const isWildcard = (hostname: string) => hostname === "0.0.0.0" || hostname === "::";
 
 /**

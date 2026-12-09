@@ -124,9 +124,14 @@ impl Progress {
     }
 }
 
-/// `12:40`, `0:05`, `1:02:03` (clock) or `45s`, `3m 12s`, `1h 5m`, `2d 3h` (short).
 /// The wall-clock time `HH:MM` (24 hours) at epoch ms `t` in a zone `utc_offset` minutes east
 /// of UTC: the control centre's clock (#94; the hub sends its zone in `welcome`).
+///
+/// ```
+/// use shrimp_core::time::clock_text;
+/// assert_eq!(clock_text(0, 90), "01:30");
+/// assert_eq!(clock_text(0, -30), "23:30");
+/// ```
 pub fn clock_text(t: Ms, utc_offset: i32) -> String {
     let minutes = (t.div_euclid(60_000) + utc_offset as Ms).rem_euclid(24 * 60);
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
@@ -137,6 +142,13 @@ pub fn next_minute(t: Ms) -> Ms {
     (t.div_euclid(60_000) + 1) * 60_000
 }
 
+/// `12:40`, `0:05`, `1:02:03` (clock) or `45s`, `3m 12s`, `1h 5m`, `2d 3h` (short).
+///
+/// ```
+/// use shrimp_core::time::{format_seconds, TimeFormat};
+/// assert_eq!(format_seconds(5, TimeFormat::Clock), "0:05");
+/// assert_eq!(format_seconds(192, TimeFormat::Short), "3m 12s");
+/// ```
 pub fn format_seconds(seconds: i64, format: TimeFormat) -> String {
     let s = seconds.max(0);
     match format {

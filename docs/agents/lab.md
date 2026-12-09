@@ -153,7 +153,18 @@ overrides it. `?bare` shows just the screen.
   `say` as before. The overlay is `sim/overlay.ts` (pure: the state machine, the double press,
   the timers, the text fit, `overlayDraws`) and `sim/Overlay.tsx` (draws it; the dim is a black
   layer at half), the same numbers as the core's `overlay`.
-- **Status line** (right side): _Connected to the hub · n widgets_, _Connecting …_, _Lost the hub,
+- **The encrypted link (protocol version 3, #121):** the simulator speaks version 3 like a board
+  will: `?v=3`, a Noise `NK` handshake through `@openshrimp/link` (the board's Rust as
+  WebAssembly, [link.md](link.md)), a `hello` signed over the handshake hash with its own Ed25519
+  key, every message sealed. **Its key** is a seed in this browser's `localStorage`
+  (`openshrimp.simulator.seed`: one identity per browser profile; a private window gets a new one
+  per load). **The hub's key** comes from the hub itself before every connection (`GET /link-key`
+  next to the device URL, `secure.ts`): a **development path until pairing**, which the pairing
+  task removes. It encrypts the link but authenticates the hub no better than the page's own
+  origin. The hub lets the unpaired key in on loopback (and behind `--allow-host`), as it let the
+  unsigned simulator in. An older hub without `/link-key` gets the clear-text version 2.
+- **Status line** (right side): _Connected to the hub · encrypted · n widgets_ (or _not
+  encrypted_ on version 2), _Connecting …_, _Lost the hub,
   reconnecting …_ (the last screen stays, time values keep ticking, retries every 0.5–4 s) or _Hub
   not running at … Start it with: openshrimp serve_. A hub that refuses the device (version,
   catalog) ends the retries and says why.
@@ -165,13 +176,15 @@ overrides it. `?bare` shows just the screen.
 
 How it is built (`src/device/`): `state.ts` is the whole device in pure functions (apply
 `welcome` / `define` / `patch` / `scene` / `forget` / `ack` / `error`; number, keep and re-send
-events), `client.ts` is the thin WebSocket shell (hello, backoff, subscriptions; the socket is
-injected), `renderable.ts` turns a compiled widget (what `define` carries: flat, bindings
+events), `client.ts` is the thin WebSocket shell (the version 3 handshake or version 2's hello,
+backoff, subscriptions; the socket is injected), `secure.ts` the simulator's key and the hub's
+(development path), `renderable.ts` turns a compiled widget (what `define` carries: flat, bindings
 resolved, time bindings left) into the spec the renderer draws (a `Widget` root over the
 elements in keep-order; no re-validation), `hub-url.ts` the URL and the status text. Tests:
 `state.test.ts`, `client.test.ts` (fake socket and timers), `renderable.test.ts`,
 `hub-url.test.ts`, and `live.test.ts`: the real client over a real WebSocket against a real hub
-on a free port (MCP `show`, `ask` answered from the device, the agents API, a button, reconnect).
+on a free port (MCP `show`, `ask` answered from the device, the agents API, a button, reconnect;
+and over version 3: a scene and a talk exchange with no clear text on the wire).
 The client is the reference for the Rust firmware.
 
 ## Screenshots

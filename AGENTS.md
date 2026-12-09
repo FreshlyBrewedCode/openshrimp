@@ -24,6 +24,7 @@ main checkout. Never copy anything from it into the repo.
 
 - `packages/schema`: tokens, device catalog, widget rules, scenarios (Apache-2.0)
 - `packages/protocol`: device ⇄ controller messages (Apache-2.0)
+- `packages/link`: the device link (`crates/shrimp-link`, Noise) as WebAssembly (Apache-2.0)
 - `packages/hub`: the controller as a Bun process: device link, MCP server, scene policy
 - `packages/lab`: the React design lab and OS simulator
 - `integrations/`: harness integrations (`claude-code`: the plugin whose hooks report sessions to the hub)

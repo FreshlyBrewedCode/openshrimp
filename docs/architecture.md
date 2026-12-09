@@ -107,12 +107,22 @@ Transport-independent: the same messages over WebSocket (Wi-Fi) now and Bluetoot
 Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; the details are in
 [its README](../packages/protocol/README.md).
 
-- `challenge` (hub → device): the first message on every connection: the hub's id and a fresh
-  nonce, for the sign-in.
+- **The link** ([ADR 0010](adr/0010-device-pairing-flow-and-link-encryption.md), #121): protocol
+  version 3 runs every message inside a Noise channel. The device opens `/device?v=3` and speaks
+  first: `NK` to connect (it knows the hub's link key), `NX` to pair (it learns it; refused until
+  the pairing task opens a window). The hub's handshake message carries the `hub` message (its
+  id and name); then each frame is one Noise transport message with a kind byte (a JSON message,
+  or binary bytes such as voice's audio) inside. One implementation, `crates/shrimp-link` (Rust,
+  `snow`), runs on the board natively and in the hub and the browser as WebAssembly
+  (`@openshrimp/link`). Version 2, the clear-text link with a `challenge`, is still served byte
+  for byte to firmware released before version 3, and counted as not encrypted.
+- `challenge` (hub → device, version 2 only): the first message on a clear-text connection: the
+  hub's id and a fresh nonce, for the sign-in. Version 3 signs the handshake hash `h` instead.
 - `hello` (device → hub): protocol version, device id, form-factor profile, catalog version, the
   elements it draws (if not all), capabilities (touch, audio, buttons), firmware version; a board
   signs in here: its Ed25519 public key and a signature over the challenge (domain separator,
-  version, hub id, nonce, its key). The hub checks the signature, then whether the key is paired.
+  version, hub id, nonce, its key; version 3: `h` in the nonce's place, and the signature is
+  required). The hub checks the signature, then whether the key is paired.
 - `welcome` (hub → device): the hub's version and clock, and its time zone (`utcOffset`, #94: the
   control centre's clock; optional both ways). The device drops what it held; the full
   state follows (every `define`, then the `scene`), so a reconnect needs no resume logic.
@@ -136,19 +146,20 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   reads an unknown `t` as `Unknown`, which the firmware drops).
 - `error` (hub → device): with `fatal`, the hub closes the connection (wrong version, unknown
   profile, no `hello` first, a failed sign-in, a key that isn't paired).
-- Next: version 3 ([ADR 0010](adr/0010-device-pairing-flow-and-link-encryption.md)): the
-  device speaks first and every message travels inside a Noise channel (`NK` to connect, `NX` to
-  pair); `h` replaces the `challenge`'s nonce, and pairing adds the `pake-*`, `pair` and `paired`
-  messages.
 - Voice (#119, epic #102): `listen-start` (`event`, with `format` and `rate` when audio
   follows), the audio as **binary frames** (a kind byte, a sequence number, 16 kHz mono raw PCM or
   IMA ADPCM), `listen-end` (send), and the hub's `stop` (stop streaming: the cap, refused, not set
-  up, busy). Additive inside version 2: a device that does not listen never sends a binary frame
-  and never gets `stop`. Byte-exact in [the protocol README](../packages/protocol/README.md#voice).
+  up, busy). Additive: a device that does not listen never sends a binary frame and never gets
+  `stop`. On version 3 an audio frame travels inside the link as its binary kind (`0x02`), on
+  version 2 as a binary WebSocket frame. Byte-exact in
+  [the protocol README](../packages/protocol/README.md#voice).
+- Next: pairing (#103, task 3) adds the `pake-*`, `pair` and `paired` messages inside `NX`
+  (their byte layout and the PAKE are in `shrimp-link` and the README already).
 
 JSON on the wire for now; a compact binary encoding (e.g. CBOR) is a later optimisation behind
 the same schema. In the hub, devices connect at `ws://127.0.0.1:7970/device`, and boards on the
-LAN at the `--lan` listener ([docs/agents/hub.md](agents/hub.md)).
+LAN at the `--lan` listener ([docs/agents/hub.md](agents/hub.md)); `?v=3` on either is the
+encrypted link.
 
 ## Scene policy (the "OS")
 
@@ -374,7 +385,8 @@ comes back as the **talk state**, one per hub, which every device gets as the `t
   sent last; it says `dismiss`), closing an error bubble after 5 s (it says nothing) and turning
   the pages of a long text. The hub owns the exchange: how long a reply stays, when a reply that
   awaits turns to listening, the approval's time-out. A device that may not talk (`mayTalk`:
-  a LAN or proxied link without `--remote-talk`, docs/agents/hub.md) gets the `error` and, to it alone, a calm error bubble ("I can't talk over this link
+  a clear-text LAN link, or an unpaired device behind a proxy, without `--remote-talk`;
+  docs/agents/hub.md) gets the `error` and, to it alone, a calm error bubble ("I can't talk over this link
   yet."), so its overlay never hangs.
 - **One exchange at a time:** a sentence while the user's turn runs is refused ("busy"); no
   queue for sentences. The next sentence continues the session from any other state.
@@ -470,11 +482,22 @@ agents domain is the first built-in one.
 - **LAN opt-in:** `--lan <address>[:port]` (env `OPENSHRIMP_LAN`) adds a second listener that
   serves `/device` alone, to paired devices with a valid signature; everything else there,
   browsers included, gets an empty 404. Off by default and logged at start.
-- **Known limits until ADR 0010 is built:** on loopback an unsigned device (the simulator) still
-  gets in, so any local process can act as a device; the LAN link is not encrypted, and the
-  device cannot yet authenticate the hub. `--lan-allow-unsigned` is a temporary, loudly logged
-  development switch for the firmware's first link check that lets unsigned devices in on the
-  LAN; it goes away with the pairing epic (#103).
+- **The encrypted link** (protocol version 3, #121): Noise `NK` to the hub's link key (an
+  X25519 key in `hub-link.key`, 0600, created at the first start, never logged; its fingerprint
+  is printed), the device's signature over the handshake hash, every message sealed. A replayed,
+  reordered, changed or truncated frame closes the link. A device that knows another key, or
+  asks to pair while no window is open, gets no answer at all. **Who may talk to the brain** (a
+  Yes can run a command): devices on this machine, and **paired devices on an encrypted link**
+  wherever they are; a clear-text (version 2) LAN device or an unpaired one behind a proxy only
+  with `--remote-talk`.
+- **Known limits until ADR 0010 is built out:** today's firmware still speaks version 2, so the
+  board's LAN link stays clear text (and unable to authenticate the hub) until the firmware task;
+  the hub serves both. On loopback an unsigned version 2 device or an unpaired version 3 one (the
+  simulator) still gets in, so any local process can act as a device. The simulator learns the
+  hub's key from the hub that served its page (`GET /link-key`, a development path the pairing
+  task replaces): encrypted, but the hub is only as authentic as the page. `--lan-allow-unsigned`
+  is a temporary, loudly logged development switch for version 2's first link check; it goes
+  away with the pairing epic (#103).
 - **Reverse-proxy opt-in (playtest / expert escape hatch):** `--allow-host <name>` (repeatable,
   env `OPENSHRIMP_ALLOW_HOSTS`) adds an exact host name to the Host and Origin checks, for a
   proxy on the same machine such as `tailscale serve`. Off by default, the hub still binds
@@ -493,9 +516,9 @@ agents domain is the first built-in one.
 - The brain (when configured) is fenced and checked on every session and turn (see
   [The brain](#the-brain)); its MCP token lives in the hub's memory only, never in `tokens.json`.
 - **Pairing and link encryption** ([ADR 0010](adr/0010-device-pairing-flow-and-link-encryption.md),
-  accepted, being built in #103): the device link runs inside Noise (`NK` to connect, with the
-  hub's link key pinned at pairing; `NX` to pair), and the device signs in over the handshake
-  hash. A new shrimp pairs only during a window opened on the hub (5 minutes, one at a time;
+  accepted, being built in #103; the link is built, #121): the device link runs inside Noise
+  (`NK` to connect, with the hub's link key pinned at pairing; `NX` to pair), and the device
+  signs in over the handshake hash. A new shrimp pairs only during a window opened on the hub (5 minutes, one at a time;
   unknown devices are refused silently otherwise): it shows a QR code (scanned by the PWA, later)
   and a six-digit code the user types into the CLI or the PWA. The code authenticates the
   handshake through a PAKE bound to the handshake hash (SPAKE2, proposed until a spike measures

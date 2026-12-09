@@ -28,6 +28,9 @@ How to run it, the HTTP and MCP surface and the security model: [docs/agents/hub
   written by the CLI only; the hub's last-seen times go in `devices-seen.json`) and the hub id
   (`hub.json`). `refusal-log.ts`: the throttled log line for refused connections. `device-cli.ts`: `openshrimp device add|list|remove`.
 - `lan.ts`: the opt-in LAN listener (`--lan`): `/device` only, no browsers.
+- `secure-link.ts`: protocol version 3 on a socket that asked for `/device?v=3`: the Noise
+  handshake through `@openshrimp/link` (WebAssembly), silent refusals, then the hub core over the
+  sealed link. `link-key.ts`: the hub's link key (`hub-link.key`, 0600, never logged).
 - `connect.ts`: `openshrimp connect|disconnect claude-code` (token, client file, MCP entry, plugin
   via the `claude` CLI).
 - `data.ts`, `store.ts`, `schedule.ts`, `wallclock.ts`: the data dir (what survives a restart):

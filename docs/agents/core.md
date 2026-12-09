@@ -5,6 +5,8 @@
 becomes pane rectangles, and two scenes a frame in between; the rasterizer draws any rectangle
 of it into an RGB565 buffer. `no_std + alloc`: it runs on the ESP32-C6 and, later, as
 WebAssembly in the lab. `crates/shrimp-render` (std) renders the shared scenarios on the host.
+The device link (Noise, the sign-in over the handshake hash, the pairing PAKE) is a crate of its
+own, `crates/shrimp-link`: [link.md](link.md).
 
 ## How it is organised
 

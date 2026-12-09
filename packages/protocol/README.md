@@ -5,6 +5,8 @@ controller, the hub. Apache-2.0 ([LICENSE](LICENSE)), so other firmware and cont
 implement it freely. Transport-independent: one JSON object per WebSocket text frame now, one
 per Bluetooth GATT write later; voice adds one kind of binary frame, the audio chunk
 ([Voice](#voice)). Decisions: [ADR 0003](../../docs/adr/0003-device-protocol-and-controller.md).
+Version 3 carries the same messages, and the audio chunks, inside an encrypted link
+([Link](#link-version-3)).
 
 ## Messages (version 2)
 
@@ -129,7 +131,8 @@ device                                          hub
   what to show.
 - `talk` `dismiss` throws the audio away (also a transcription still under way).
 
-**Audio is binary.** A WebSocket text frame is always JSON; a binary frame is always this:
+**Audio is binary.** A WebSocket text frame is always JSON; a binary frame is always this (on
+version 3 the same bytes travel inside the link as its binary kind `0x02`, [Link](#link-version-3)):
 
 | Offset | Bytes | Content                                                                                                        |
 | ------ | ----- | -------------------------------------------------------------------------------------------------------------- |
@@ -165,10 +168,10 @@ utterance open is dropped.
 or failed; `busy` the shrimp is still on the last sentence or waits for an answer to a question.
 What the person sees comes with the `talk` state.
 
-**Who may send audio:** devices on the hub's machine (the loopback listener), the same rule as for
-talking. A device on the LAN listener or behind a reverse proxy only when the hub runs with
-`--remote-talk`: audio is worse than screen content to leak, and the LAN link is not encrypted
-until the pairing epic (#103). Otherwise its `listen-start` gets `stop` `refused` and an `error`,
+**Who may send audio:** the same rule as for talking: devices on the hub's machine (the loopback
+listener), **paired devices on the encrypted link** (version 3) wherever they are, and anyone
+else only when the hub runs with `--remote-talk`. A version 2 (clear-text) LAN device, or an
+unpaired one behind a reverse proxy, gets `stop` `refused` and an `error` for its `listen-start`,
 and its audio is dropped.
 
 **Compatibility:** additive inside version 2. A device that never sends `listen-start` with a
@@ -279,9 +282,193 @@ signature  086be9a3cd5db12e24098d9ee3605eb96ec51753d791e67472c7bb08236f5e7e
 fingerprint 21fe-31df-a154
 ```
 
-**Not yet:** the link is not encrypted, so on the LAN anyone on the path can read the traffic,
-and a sign-in does not authenticate the hub to the device. Encryption (TLS pinned at pairing, or
-Noise) comes with the pairing flow (ADR 0009, step 2), as a version bump.
+**Version 2 is not encrypted:** on the LAN anyone on the path can read the traffic, and a
+sign-in does not authenticate the hub to the device. Version 3 ([Link](#link-version-3)) fixes
+both; the hub serves version 2 until the firmware speaks version 3.
+
+## Link (version 3)
+
+Every message of the protocol travels inside a Noise channel ([ADR 0010](../../docs/adr/0010-device-pairing-flow-and-link-encryption.md)).
+One implementation: [`crates/shrimp-link`](../../crates/shrimp-link) (Rust, `snow`), natively
+on the board and as WebAssembly ([`@openshrimp/link`](../link)) in the hub and the browser. The
+messages themselves are those of version 2; what changes is how they travel and what `hello`
+signs.
+
+**Opening.** The device opens the WebSocket at `/device?v=3` (the query keeps version 2 on plain
+`/device` untouched) and **speaks first**. Every frame is binary.
+
+| Frame       | Direction    | Bytes                                                                                                                                              |
+| ----------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1           | device → hub | `0x03` (version) · mode (`0x01` connect: NK, `0x02` pair: NX) · Noise message 1 (NK: `e` and the empty payload's tag, 48 bytes; NX: `e`, 32 bytes) |
+| 2           | hub → device | Noise message 2, whose payload is the JSON `hub` message                                                                                           |
+| 3 and after | both         | one Noise transport message each; its plaintext is a **kind** byte and the body                                                                    |
+
+- **Protocol names:** `Noise_NK_25519_ChaChaPoly_SHA256` (connect: the device knows the hub's
+  link key), `Noise_NX_25519_ChaChaPoly_SHA256` (pair: the hub sends its key, encrypted).
+- **Prologue** (mixed into the handshake, so the two clear bytes cannot be changed unnoticed):
+  ASCII `openshrimp/link` · `0x00` · the version as 4 bytes, unsigned big-endian · the mode
+  byte. 21 bytes.
+- **`h`:** the handshake hash after message 2 (32 bytes), the same on both sides.
+- **The `hub` message** (frame 2's payload, never a transport message): `{"t":"hub","v":3,
+"hubId":…,"name":…}`. `hubId` is the 16-byte hub id (base64url) the device signs for; in
+  connect mode it must be the id the device pinned.
+- **Kinds** (the first byte inside each transport message): `0x01` a JSON message (UTF-8): what
+  a version 2 text frame carried; `0x02` binary bytes: what a version 2 binary frame carries
+  (voice's audio, #119, with their own layout). A receiver ignores a kind it does not know. A body
+  is at most 65,518 bytes (a Noise message is at most 65,535: the tag takes 16, the kind 1).
+- **Order and replay:** Noise's nonces count the frames in each direction. A frame that is
+  replayed, reordered, dropped before a later one, truncated or changed does not verify, and
+  either side then closes the link: the transport is ordered and reliable, so a failure is
+  never noise on the line.
+- **`hello`** is the first transport message, as before, with `v: 3`, and `key` and `sig` are
+  **required**: `sig` signs the payload below. `challenge` is not sent: `h` replaces its nonce.
+- **WebSocket ping and pong** stay outside the channel (they carry nothing).
+- **Over GATT later:** the same bytes; a fragmentation layer under them comes with Bluetooth.
+
+**The signed payload, version 3.** 110 bytes, version 2's layout with `h` in the nonce's place:
+
+| Offset | Bytes | Content                                                                                          |
+| ------ | ----- | ------------------------------------------------------------------------------------------------ |
+| 0      | 25    | ASCII `openshrimp/device-sign-in` (connect) or `openshrimp/device-pairing` (pair), both 25 bytes |
+| 25     | 1     | `0x00`                                                                                           |
+| 26     | 4     | `3`, unsigned big-endian                                                                         |
+| 30     | 16    | the hub id, from the `hub` message                                                               |
+| 46     | 32    | `h`                                                                                              |
+| 78     | 32    | the device's public key                                                                          |
+
+Binding the signature to `h` ties it to this one Noise session: a signature made in a
+connection to the wrong peer is worth nothing at the right hub (the relay version 2 could not
+stop).
+
+**The hub's side.**
+
+- Refusals before the channel stands are **silent** (no Noise reply, the socket closes): no
+  frame 1 within 5 s, another version or mode byte, a text frame, a frame 1 that does not verify
+  (NK made for another hub key, or a changed byte), and **pair mode while no pairing window is
+  open** (the pairing task opens windows; until then pair mode is always refused).
+- Inside the channel the checks on `hello` are version 2's (signature, then paired, one attempt
+  per connection, a delay before a refusal, `error` messages inside the channel), plus: the
+  signature is required (`sign-in` without it), and `v` must be 3.
+- **Who gets in:** on the LAN listener, paired keys only (`not-paired` otherwise). On loopback, a
+  signed but unpaired key gets in where version 2 lets an unsigned device in (the simulator,
+  until it pairs), named by its fingerprint.
+- **What an encrypted link unlocks:** a **paired** device on an encrypted link may talk to the
+  brain and answer its approvals from anywhere, without `--remote-talk` (docs/agents/hub.md,
+  "Who may talk"). A version 2 device on the LAN still may not.
+- **Version 2 next to it:** plain `/device` is version 2 byte for byte (the `challenge` first),
+  for firmware released before version 3; the hub counts it as not encrypted (`/health`:
+  `link: {encrypted, plain}`) and in what it may do. A version 3 device that gets a text frame on
+  `?v=3` (an older hub's `challenge`) shows "Hub too old".
+- **The hub's link key** is an X25519 key pair; how a device learns it is pairing (next
+  section). Until pairing exists the lab's simulator asks the hub for it (`GET /link-key`, a
+  development path; docs/agents/lab.md).
+
+**Test vectors** (`crates/shrimp-link/tests/vectors.json`, where every value is, the frames in
+full; checked by the crate's tests natively, by the hub's tests through the WebAssembly build,
+and once against Python `noiseprotocol` 0.3.1 and `python-spake2` 0.9, independent
+implementations: `crates/shrimp-link/tests/interop.py`). Fixed keys and fixed "randomness":
+nothing here is real.
+
+```
+hub static private  000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+hub static public   8f40c5adb68f25624ae5b214ea767a6ec94d829d3d7b5e1ad1ba6f3e2138285f
+device ephemeral    202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f
+hub ephemeral       404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f
+hub id              a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+device seed         9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60   (RFC 8032 test 1)
+device public key   d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
+hub payload         {"t":"hub","v":3,"hubId":"oKGio6SlpqeoqaqrrK2urw","name":"OpenShrimp hub"}
+
+NK (connect)
+prologue            6f70656e736872696d702f6c696e6b000000000301
+frame 1             0301358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd16
+                    625448f3574dd310f26f937d0f2df9585149
+frame 2             79a631eede1bf9c98f12032cdeadd0e7a079398fc786b88cc846ec89af85a51a
+                    7e315662981b515dbaa5e8641337a5d14a00c0bc8478f814bee1f5d891848ed7
+                    677047a99d864684aad7836eda39c1c3384817370b6d2347dd8bac09568771c2
+                    859cd5b91c18186280e50529ca8eae63c019fbebac9418edb53a
+h                   c2bb45a5d6a7adfcca1f4697a5d4caa97df7275d8207e10c6e84f4e2718d57cf
+signed payload      6f70656e736872696d702f6465766963652d7369676e2d696e0000000003a0a1
+                    a2a3a4a5a6a7a8a9aaabacadaeafc2bb45a5d6a7adfcca1f4697a5d4caa97df7
+                    275d8207e10c6e84f4e2718d57cfd75a980182b10ab7d54bfed3c964073a0ee1
+                    72f3daa62325af021a68f707511a
+signature           6de08d07270a851434c24885c18c6f4084c60d1a0439146e28201b08d6ae7c3f
+                    684cea4fd64a39a878ede4b8a9da7c87878713d0f76d1ba862ea93e0affefa04
+frame 3 (the hello, kind 01, in the crate's vectors.json)
+                    b1837830d68dd5914b8c40399119207a4ea0fd06a4909fb2cf6416158eeac89a
+                    e53f1a96034278383969636cb208f728e4ca2d1569dc905d3221f30633f61d52
+                    c45982bc099eb887bfe571740be7fe5554cc782b000fe9137199b060acff03c2
+                    c9090c290e51619378eb1094bc2c8ef100f9f990e3065f5215f43fc0b4b8fd99
+                    803b8ee32c96bf0ff60d89c560983e3dfcb5519be3b55d2ea223fb9d58b71083
+                    993182b4d2e06ffb3a498a73fb3f3f069aa487ab903b3883d678ab8464adf2d9
+                    2469143fd5ff960e7330c2735636143b3a86dc7720e3915aec1461d49fecb176
+                    ae698d7af74292e33386491d94855653283bbac8e2401ef3976fcbc841b5711f
+                    9063a7b451af15e4b9b72e2f45841e7031c9d9adcb832f1d48ac8c02fdac1603
+                    7afbb81eab17e39d
+frame 4 (hub → device, kind 02, body 010203)
+                    138b0ed4fc1f04ff86ef3f79c795e57f1e4053c8
+
+NX (pair)
+prologue            6f70656e736872696d702f6c696e6b000000000302
+frame 1             0302358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd16
+                    6254
+frame 2             79a631eede1bf9c98f12032cdeadd0e7a079398fc786b88cc846ec89af85a51a
+                    324bcfb6bc139159fadd48367474f263d17be5f4597c4f49f07ccec5b12db294
+                    b44aa5a5d67af959f7161fcc7fd5a30c113b28a3326293a0ebfd0ded316bab01
+                    a4d58635a38c260fb19c94e0753283710cecaa0552df61b91a98090b87de57d2
+                    0c859576e4dcdba3660b33f83f601a961ff94d7aa6a2a477f6da828ba2b440d1
+                    54fdee2c1ff172000a92
+h                   2469303f9a17ad40daf30f363776ebed955621a800ad2a93fbd0ae5a7a8a338d
+```
+
+## Pairing (version 3)
+
+How a new device and the hub authenticate each other by a code the shrimp shows and the user
+types (ADR 0010, section 3). The byte layouts and the cryptography are in `shrimp-link` (module
+`pake`) with test vectors; the messages that carry them (`pake-start`, `pake-reply`,
+`pake-confirm`, `pair`, `paired`) and the pairing window come with the pairing task (#103, task 3).
+
+**The construction** (the PAKE seam: today SPAKE2 through RustCrypto's `spake2 =0.4.0` on its
+`Ed25519Group`, **waiting for spike #110's verdict** on the board; CPace would take its place
+behind the same seam):
+
+- After `NX`, the hub is SPAKE2 side A, the device side B.
+- **Password:** ASCII `code:` · six ASCII digits, or ASCII `qr:` · the QR code's 16 bytes.
+- **Identities:** ASCII `openshrimp/pair/hub` · `h` (A), ASCII `openshrimp/pair/device` · `h` (B).
+- Each side sends one 33-byte message (a side byte, `A` or `B`, and a point) and gets `K` (32
+  bytes).
+- **Confirmation:** `Kh ‖ Kd` = HKDF-SHA256(salt `h`, IKM `K`, info ASCII
+  `openshrimp/pair-confirm`, 64 bytes). The device's mac is HMAC-SHA256(`Kd`, ASCII `device` ·
+  `h`), sent with its SPAKE2 message; the hub checks it in constant time, then answers with
+  HMAC-SHA256(`Kh`, ASCII `hub` · `h`), which the device checks. Only then does the device send
+  its identity: `pair`, signed over the payload above with the separator
+  `openshrimp/device-pairing`.
+- **The code** is drawn by the device, uniform over 000000 to 999999 (rejection sampling on
+  32-bit draws), new for every pair-mode connection, shown as `ddd ddd`.
+
+**Test vectors** (the `NX` session above; the scalars are drawn from fixed bytes):
+
+```
+h (NX, above)       2469303f9a17ad40daf30f363776ebed955621a800ad2a93fbd0ae5a7a8a338d
+code                481516   (password: "code:481516")
+hub's scalar bytes  60 61 62 … 9f    (64 bytes, read little-endian, reduced mod ℓ)
+device's scalar     a0 a1 a2 … df
+pake-start m        4131e067625ec15b05dd9b44616d1e1a3a5cb0fc0a901afd89db2cb3b2f2d2b7
+                    71
+pake-reply m        425b40480e2bfc96309eadb50a9c9d68f67746183549d4a9a7de9bfd3e8e2383
+                    c8
+K                   b688d26ea5bb59b011c3452c1af87e913d16724faac933dcc1fb014134b143f5
+Kh                  5ef13a6b107f0a01af4594316eea956ab5506e115f608d2bd13f33ea21740ead
+Kd                  eb9273e8120df02bb5ac381104e28817d865c68b555f0efbc5a2893a4a2a3781
+pake-reply mac      bcdd9713c91b38c2f67f5a9a26d573f0b1f270910fdefb4dad3ce036afc024b6
+pake-confirm mac    b789f90d7946057ec5e33de40616dd6e3d1ff7f8730f146b80d57c485b911d53
+pair payload        6f70656e736872696d702f6465766963652d70616972696e670000000003a0a1
+                    a2a3a4a5a6a7a8a9aaabacadaeaf2469303f9a17ad40daf30f363776ebed9556
+                    21a800ad2a93fbd0ae5a7a8a338dd75a980182b10ab7d54bfed3c964073a0ee1
+                    72f3daa62325af021a68f707511a
+pair signature      f01ec3a10e210a3cc07c9cb0193e50ad3d2f11bc9ab3813e5a382d6820e14fa8
+                    8357deb70a6026e7a5f4ea5455615beec4c2b5214c4705060a9f68b859c5db02
+```
 
 ## The scene
 
@@ -302,7 +489,10 @@ when they are stale).
 ## TypeScript API
 
 `DeviceMessage`, `HubMessage` and each message's Zod schema; `parseDeviceMessage`,
-`parseHubMessage`, `encode`; `PROTOCOL_VERSION`; `Scene` and its parts; `jsonSchemas`. The
-sign-in (`src/sign-in.ts`, no crypto library): `signInPayload`, `toBase64url`/`fromBase64url`,
-`formatFingerprint` (of a SHA-256 digest) and the byte lengths. The hub's verifier and a reference
+`parseHubMessage`, `encode`; `PROTOCOL_VERSION` (3) and `PLAIN_PROTOCOL_VERSION` (2); `HubIntro`
+and `parseHubIntro` (frame 2's `hub` message); `Scene` and its parts; `jsonSchemas`. The
+sign-in (`src/sign-in.ts`, no crypto library): `signInPayload` (with `context` for the pairing
+separator; `nonce` is `h` in version 3), `toBase64url`/`fromBase64url`, `formatFingerprint` (of a
+SHA-256 digest) and the byte lengths. The link itself (handshakes, sealing, the PAKE) is
+`@openshrimp/link`. The hub's verifier and a reference
 signing client are in `packages/hub` (`device-auth.ts`, `test-kit.ts`).

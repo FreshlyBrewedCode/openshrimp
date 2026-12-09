@@ -1,7 +1,8 @@
 # Dev shell and the gate
 
 Nothing is installed globally: the Nix flake provides Bun (pinned), Rust stable with the
-`wasm32-unknown-unknown` target (from `rust-toolchain.toml`), `wasm-bindgen-cli` and `cargo-watch`.
+`wasm32-unknown-unknown` target (from `rust-toolchain.toml`), `wasm-bindgen-cli`, `binaryen`
+(`wasm-opt`, for `bun run link:build`: [link.md](link.md)) and `cargo-watch`.
 ESP toolchains are not in it yet. It also sets `OPENSHRIMP_VOICE_LIBRARY_PATH` (gcc's
 `libstdc++`, which the hub hands to its speech worker only: [hub.md](hub.md#voice-speech-to-text)).
 

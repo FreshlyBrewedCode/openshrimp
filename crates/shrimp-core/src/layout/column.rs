@@ -346,14 +346,14 @@ fn blocks(ctx: &Ctx, set: &[El], options: &[(f32, usize)], h: usize) -> Vec<Bloc
     blocks
 }
 
-/// The list's `n` rows from the first one not done (fewer before it when they run out), as a
-/// block of a column.
+/// The list's `n` rows from the first one not done (fewer before it when they run out; all
+/// done: the last ones, as a third and a quarter show the last row), as a block of a column.
 fn list_block(ctx: &Ctx, el: u8, rows: &[ListRow], n: usize, x: f32, w: f32) -> Block {
     let step = ctx.step;
     let cur = rows
         .iter()
         .position(|r| r.state != RowState::Done)
-        .unwrap_or(0);
+        .unwrap_or(rows.len());
     let start = cur.min(rows.len().saturating_sub(n));
     let size = type_scale::LIST_ROW.first(step, 20.0);
     let lh = type_scale::LIST_ROW.line_box(size);

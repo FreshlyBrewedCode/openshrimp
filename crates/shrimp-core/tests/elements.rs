@@ -478,6 +478,35 @@ fn a_list_is_the_content() {
     snapshot("elements/list", &out);
 }
 
+/// #95 review: every row done, every size shows the same reading: the last rows (the caption
+/// says all done), as a third and a quarter show the last row.
+#[test]
+fn a_list_all_done_shows_its_last_rows_at_every_size() {
+    let w = widget(
+        r#"{"t":"define","id":"t","rev":0,"status":"calm","elements":[
+        {"key":"count","type":"Headline","props":{"text":"All done"}},
+        {"key":"list","type":"List","props":{"rows":[{"text":"Dentist","state":"done"},{"text":"Rent","state":"done"},{"text":"Plants","state":"done"},{"text":"Insurance","state":"done"},{"text":"Taxes","state":"done"}]}},
+        {"key":"name","type":"Label","props":{"text":"Todo"}}]}"#,
+    );
+    let rows = |l: &PaneLayout| -> Vec<String> {
+        l.draws
+            .iter()
+            .filter_map(|d| match (&d.key.part, &d.draw) {
+                (Part::RowText(_), Draw::Text(t)) => Some(t.text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    for (size, p) in panes() {
+        let r = rows(&lay(&w, &p));
+        match size {
+            "full" => assert_eq!(r, ["Plants", "Insurance", "Taxes"], "{size}"),
+            "half" | "third" | "quarter" => assert_eq!(r, ["Taxes"], "{size}"),
+            _ => {}
+        }
+    }
+}
+
 /// #95 review: at half a List without a caption shows two rows (it gives up its own gap above
 /// for the byline's), beside a caption one. The real half, 119 high, rounded at the top and at
 /// the bottom.

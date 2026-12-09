@@ -997,10 +997,9 @@ function columnBlocks(
   if (list) {
     const rows = listRows(list);
     // From the first row not done, as many as the step allows; fewer when the room is short.
-    const cur = Math.max(
-      0,
-      rows.findIndex((r) => r.state !== "done"),
-    );
+    // All done: the last ones (as a third and a quarter show the last row).
+    const open = rows.findIndex((r) => r.state !== "done");
+    const cur = open >= 0 ? open : rows.length;
     const size = typeSizes("listRow", step)[0] ?? 20;
     const lh = lineHeight("listRow", size);
     const gap = metric("List", "rowGap", step);

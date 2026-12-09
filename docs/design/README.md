@@ -451,7 +451,8 @@ Widths are the 180 units between the paddings; "usable" is the height between th
   the room there is, from the first row not done (four at full, two at half, fewer when other
   elements need room: beside a caption one at half). Right under the byline (no caption) a list
   that is short of room first gives up its own gap above (`List.gapAbove`) for the byline's,
-  then rows: so two rows fit in a half. A Headline or Value beside it does not take the hero sizes: it is one
+  then rows: so two rows fit in a half. Every row done: the last rows at every size (the
+  caption says so), as a third and a quarter show the last row. A Headline or Value beside it does not take the hero sizes: it is one
   line in the small headline style (17, else 15, cut), between the byline and the rows. At a
   third and a quarter the byline stands over the next row, the headline or value at its right
   end while the row's text shows whole beside it. In a strip the list drops and the row is the

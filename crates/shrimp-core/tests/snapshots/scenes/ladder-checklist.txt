@@ -40,11 +40,11 @@ clip 0,0 480x480 r92
     text 122,85 lh38 w114+10/16 30@600 #000000 "Packing"
     text 60,146 lh36 w55+7/16 34@700 #000000 "4/4"
     fill 60,213 32x32 r16 #5A5652
-    text 112,204 lh50 w172+10/16 40@600 #5A5652 "Passport"
+    text 112,204 lh50 w152+12/16 40@600 #5A5652 "Charger"
     fill 60,285 32x32 r16 #5A5652
-    text 112,276 lh50 w152+12/16 40@600 #5A5652 "Charger"
+    text 112,276 lh50 w93+1/16 40@600 #5A5652 "Keys"
     fill 60,357 32x32 r16 #5A5652
-    text 112,348 lh50 w93+1/16 40@600 #5A5652 "Keys"
+    text 112,348 lh50 w140+1/16 40@600 #5A5652 "Tickets"
   unclip
 unclip
 == scene 3 at 30000 ms
@@ -57,11 +57,11 @@ clip 0,0 480x480 r92
     text 122,85 lh38 w114+10/16 30@600 #000000 "Packing"
     text 60,146 lh36 w55+7/16 34@700 #000000 "4/4"
     fill 60,213 32x32 r16 #5A5652
-    text 112,204 lh50 w172+10/16 40@600 #5A5652 "Passport"
+    text 112,204 lh50 w152+12/16 40@600 #5A5652 "Charger"
     fill 60,285 32x32 r16 #5A5652
-    text 112,276 lh50 w152+12/16 40@600 #5A5652 "Charger"
+    text 112,276 lh50 w93+1/16 40@600 #5A5652 "Keys"
     fill 60,357 32x32 r16 #5A5652
-    text 112,348 lh50 w93+1/16 40@600 #5A5652 "Keys"
+    text 112,348 lh50 w140+1/16 40@600 #5A5652 "Tickets"
   unclip
 unclip
 == scene 4 at 40000 ms

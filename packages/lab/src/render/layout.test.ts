@@ -743,6 +743,21 @@ describe("a List is the content (#95)", () => {
     expect(rows(at(todo(["h", "l", "n"]), 34))).toBe(0);
   });
 
+  test("all done: the last rows at every size, as a third and a quarter show the last (#95 review)", () => {
+    const done = todo(["h", "l", "n"]);
+    const l = done.elements.l as unknown as { props: { rows: { text: string; state: string }[] } };
+    l.props.rows = ["Dentist", "Rent", "Plants", "Insurance", "Taxes"].map((text) => ({
+      text,
+      state: "done",
+    }));
+    const texts = (h: number) =>
+      at(done, h)
+        .draws.filter((d) => d.kind === "text" && d.key?.startsWith("l/row"))
+        .map((d) => d.key);
+    expect(texts(240)).toEqual(["l/row2/text", "l/row3/text", "l/row4/text"]);
+    for (const h of [119, 80, 60]) expect(texts(h)).toEqual(["l/row4/text"]);
+  });
+
   test("the keep-order does not matter: the list keeps its place either way", () => {
     expect(rows(at(todo(["l", "h", "n"]), 120))).toBe(rows(at(todo(["h", "l", "n"]), 120)));
   });

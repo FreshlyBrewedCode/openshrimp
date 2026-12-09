@@ -243,8 +243,11 @@ OPENSHRIMP_LAN=192.0.2.10 nix develop -c bun run hub serve
   LAN devices, signed or not, until the link is encrypted: `--remote-talk` opens it ([who may talk](#talking-to-the-brain-the-talk-flow)).
 
 Agents: tests use `lan: { hostname: "127.0.0.1", port: 0 }` (or the CLI's `--lan 127.0.0.1:0`)
-and a temp `--config-dir`; never listen on a real LAN address from a test, never touch the
-firewall.
+and a temp `--config-dir` and `--data-dir`; never listen on a real LAN address from a test, never
+touch the firewall. Every `bun test` run preloads `scripts/test-preload.ts` (`bunfig.toml`),
+which points `OPENSHRIMP_CONFIG_DIR`, `OPENSHRIMP_DATA_DIR` and the XDG dirs at temp dirs, so a
+test (or a CLI it spawns) that forgets the flags never reaches the real ones; a manual `serve`
+for a check needs both flags too.
 
 ## Connect Claude Code
 

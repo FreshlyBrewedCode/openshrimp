@@ -530,6 +530,21 @@ describe("the talk flow", () => {
     ).toBe(1);
     expect(err[0]).toContain("no running hub with this data dir");
   });
+
+  test("a hub leaves no trace of its local key: not another hub's key, not an empty brain folder", async () => {
+    // No brain configured: the brain folder holds only the key, and goes with it.
+    const env = await start([], { roles: undefined });
+    const keyFile = join(env.data, "brain", "say.key");
+    expect(existsSync(keyFile)).toBe(true);
+    await env.serving.stop();
+    expect(existsSync(join(env.data, "brain"))).toBe(false);
+    // Another hub on the same data dir since: its key stays when the first one stops.
+    const first = await start([], { roles: undefined });
+    const firstKey = join(first.data, "brain", "say.key");
+    writeFileSync(firstKey, "osh_say_another_hub\n");
+    await first.serving.stop();
+    expect(readFileSync(firstKey, "utf8")).toBe("osh_say_another_hub\n");
+  });
 });
 
 describe("the overlay's events (#118)", () => {

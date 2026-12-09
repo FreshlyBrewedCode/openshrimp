@@ -1,0 +1,3 @@
+[test]
+# No test may touch the real config or data dir: see the script.
+preload = ["./scripts/test-preload.ts"]

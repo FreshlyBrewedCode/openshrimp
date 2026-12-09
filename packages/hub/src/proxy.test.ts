@@ -183,15 +183,29 @@ describe("the CLI", () => {
   const cli = join(import.meta.dir, "cli.ts");
 
   async function serveWith(args: string[], env: Record<string, string> = {}) {
-    const p = Bun.spawn(["bun", cli, "serve", "--port", "0", "--config-dir", tempDir(), ...args], {
-      stdout: "pipe",
-      env: {
-        ...process.env,
-        OPENSHRIMP_ALLOW_HOSTS: "",
-        OPENSHRIMP_LAB_DIR: join(tempDir(), "none"),
-        ...env,
+    const p = Bun.spawn(
+      [
+        "bun",
+        cli,
+        "serve",
+        "--port",
+        "0",
+        "--config-dir",
+        tempDir(),
+        "--data-dir",
+        tempDir(),
+        ...args,
+      ],
+      {
+        stdout: "pipe",
+        env: {
+          ...process.env,
+          OPENSHRIMP_ALLOW_HOSTS: "",
+          OPENSHRIMP_LAB_DIR: join(tempDir(), "none"),
+          ...env,
+        },
       },
-    });
+    );
     cleanups.push(() => p.kill("SIGTERM"));
     const reader = p.stdout.getReader();
     let out = "";
@@ -224,6 +238,8 @@ describe("the CLI", () => {
       "--port",
       "0",
       "--config-dir",
+      tempDir(),
+      "--data-dir",
       tempDir(),
       "--allow-host",
       "https://x.example",

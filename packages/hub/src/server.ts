@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual, createHash } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { Agents, AGENTS_OWNER } from "./agents.ts";
@@ -275,13 +275,34 @@ export function serve(opts: ServeOptions): Serving {
   const sayKey = `osh_say_${randomBytes(32).toString("base64url")}`;
   const sayKeyHash = createHash("sha256").update(sayKey).digest();
   const sayKeyFile = opts.dataDir ? join(opts.dataDir, "brain", SAY_KEY_FILE) : null;
+  const sayKeyDir = opts.dataDir ? join(opts.dataDir, "brain") : null;
+  /** The brain folder did not exist before this hub: it goes again at the stop when empty. */
+  const sayKeyDirMade = sayKeyDir !== null && !existsSync(sayKeyDir);
   if (sayKeyFile)
     try {
-      mkdirSync(join(opts.dataDir!, "brain"), { recursive: true, mode: 0o700 });
+      mkdirSync(sayKeyDir!, { recursive: true, mode: 0o700 });
       writeFileSync(sayKeyFile, `${sayKey}\n`, { mode: 0o600 });
     } catch (e) {
       log(`talk: the local key for openshrimp say was not written (${(e as Error).message})`);
     }
+  /**
+   * At the stop: remove the local key, only if it is still ours (another hub started on the
+   * same data dir since owns it now), and the brain folder if this hub made it and left it empty.
+   */
+  const removeSayKey = () => {
+    if (!sayKeyFile) return;
+    try {
+      if (readFileSync(sayKeyFile, "utf8").trim() === sayKey) rmSync(sayKeyFile, { force: true });
+    } catch {
+      // Gone already.
+    }
+    if (sayKeyDirMade)
+      try {
+        rmdirSync(sayKeyDir!);
+      } catch {
+        // Not empty (the brain's log, its session): it stays.
+      }
+  };
   const isSayKey = (t: string) =>
     timingSafeEqual(createHash("sha256").update(t).digest(), sayKeyHash);
 
@@ -500,7 +521,7 @@ export function serve(opts: ServeOptions): Serving {
       stopRequests();
       talk.close();
       void voice.close();
-      if (sayKeyFile) rmSync(sayKeyFile, { force: true });
+      removeSayKey();
       void brains.stop();
       void data?.schedules.stop();
       void apps?.stop();
@@ -536,7 +557,7 @@ export function serve(opts: ServeOptions): Serving {
       stopWatching();
       talk.close();
       await voice.close();
-      if (sayKeyFile) rmSync(sayKeyFile, { force: true });
+      removeSayKey();
       await brains.stop();
       await ready.catch(() => {});
       stopRequests();

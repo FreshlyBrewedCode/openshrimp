@@ -9,11 +9,12 @@
 //! | 0.8 s                    |                                                   | it acts ([`Act::Long`]), the button still down |
 //! | `hold_tiles` (0.8 s)     | the tiles open or close ([`Act::Tiles`])          |                                               |
 //! | twice that (1.6 s)       | "Keep holding to power off" ([`Act::KeepHolding`]) |                                              |
-//! | T − 1 s                  | "Off", decided ([`Act::Off`])                     |                                               |
+//! | 0.75·T, at most T − 1.5 s | "Off", decided ([`Act::Off`])                    |                                               |
 //! | T − 0.3 s                | the power goes ([`Act::PowerOff`])                |                                               |
 //!
-//! On the board's 6 s chip: tiles at 0.8 s (#94: 1 s was "a bit long"), "Keep holding" 1.6 s
-//! to 5 s, "Off" from 5 s, the power-off at 5.7 s, the chip's own cut at 6 s.
+//! On the board's 6 s chip: tiles at 0.8 s, "Keep holding" 1.6 s to 4.5 s, "Off" from 4.5 s
+//! for 1.2 s, the power-off at 5.7 s, the chip's own cut at 6 s (#94: "Off" showed 0.7 s
+//! before, too short to read; the tiles opened at 1 s, "a bit long").
 //!
 //! T is the power chip's own power-key hold time (read at boot). Where a hold on left or right
 //! means nothing, nothing shows and the release is a short press however long it took. A press
@@ -33,8 +34,10 @@ pub const TILES_MS: Ms = 800;
 /// The range `hold_tiles` is clamped to.
 pub const TILES_MIN_MS: Ms = 500;
 pub const TILES_MAX_MS: Ms = 1500;
-/// "Off" shows this long before T, decided.
-pub const OFF_BEFORE_MS: Ms = 1000;
+/// "Off" shows from this part of T (the rest of the hold reads "Off")...
+pub const OFF_AT_PERMILLE: Ms = 750;
+/// ...and for at least this long before the power-off, so it reads.
+pub const OFF_SHOWS_MS: Ms = 1200;
 /// The firmware switches the power off this long before T.
 pub const CUT_BEFORE_MS: Ms = 300;
 /// "Keep holding" shows at least this long before "Off".
@@ -56,7 +59,8 @@ pub enum Act {
     KeepHolding,
     /// Let go during "Keep holding": back to the tiles, nothing is switched off.
     StayOn,
-    /// T − 1 s: "Off" shows; letting go no longer stops it.
+    /// 0.75·T (at least 1.2 s before the power-off): "Off" shows; letting go no longer stops
+    /// it.
     Off,
     /// T − 0.3 s: switch the power off.
     PowerOff,
@@ -142,9 +146,9 @@ impl Presses {
         (2 * self.tiles_ms).min(self.off_at() - KEEP_SHOWS_MIN_MS)
     }
 
-    /// When "Off" shows.
+    /// When "Off" shows: at 0.75·T, but at least [`OFF_SHOWS_MS`] before the power-off.
     pub fn off_at(&self) -> Ms {
-        self.power_key_ms - OFF_BEFORE_MS
+        (self.power_key_ms * OFF_AT_PERMILLE / 1000).min(self.cut_at() - OFF_SHOWS_MS)
     }
 
     /// When the power goes.
@@ -339,14 +343,14 @@ mod tests {
         let mut p = Presses::new(6000, TILES_MS);
         p.down(Button::Middle, 1000, false, false);
         let acts = run(&mut p, 1000, 8000);
-        // Tiles at 0.8 s, "Keep holding" at 1.6 s, "Off" at T − 1 s, the power-off at
-        // T − 0.3 s, before the chip's own cut at T.
+        // Tiles at 0.8 s, "Keep holding" at 1.6 s, "Off" at 0.75 T (4.5 s) for 1.2 s, the
+        // power-off at T − 0.3 s, before the chip's own cut at T.
         assert_eq!(
             acts,
             [
                 (1800, Act::Tiles),
                 (2600, Act::KeepHolding),
-                (6000, Act::Off),
+                (5500, Act::Off),
                 (6700, Act::PowerOff)
             ]
         );
@@ -362,7 +366,7 @@ mod tests {
                 (tiles, keep),
                 "hold_tiles={tiles}"
             );
-            assert_eq!((p.off_at(), p.cut_at()), (5000, 5700));
+            assert_eq!((p.off_at(), p.cut_at()), (4500, 5700));
         }
         // Clamped to its range; a new value counts from the next press on.
         let mut p = Presses::new(6000, 100);
@@ -378,16 +382,17 @@ mod tests {
     }
 
     #[test]
-    fn a_4_s_chip_fits_every_step() {
+    fn off_reads_for_at_least_1_2_s_on_every_chip() {
         let mut p = Presses::new(4000, TILES_MS);
         p.down(Button::Middle, 0, false, false);
         let acts = run(&mut p, 0, 5000);
+        // A 4 s chip: 0.75 T would leave "Off" 0.7 s, so it comes at T − 1.5 s.
         assert_eq!(
             acts,
             [
                 (800, Act::Tiles),
                 (1600, Act::KeepHolding),
-                (3000, Act::Off),
+                (2500, Act::Off),
                 (3700, Act::PowerOff)
             ]
         );
@@ -396,11 +401,12 @@ mod tests {
             Presses::new(2000, TILES_MS).power_key_ms(),
             POWER_KEY_MIN_MS
         );
-        for t in [8000, 10_000] {
+        for (t, off) in [(6000, 4500), (8000, 6000), (10_000, 7500)] {
             let p = Presses::new(t, TILES_MS);
-            assert_eq!((p.off_at(), p.cut_at()), (t - 1000, t - 300));
+            assert_eq!((p.off_at(), p.cut_at()), (off, t - 300), "T={t}");
         }
-        // Every T and hold_tiles: the steps in order, "Keep holding" long enough.
+        // Every T and hold_tiles: the steps in order, "Keep holding" and "Off" long enough,
+        // the power-off before the chip's cut.
         for t in [4000, 6000, 8000, 10_000] {
             for tiles in [TILES_MIN_MS, TILES_MS, TILES_MAX_MS] {
                 let p = Presses::new(t, tiles);
@@ -412,7 +418,8 @@ mod tests {
                     p.off_at() - p.keep_at() >= KEEP_SHOWS_MIN_MS,
                     "T={t} {tiles}"
                 );
-                assert!(p.off_at() < p.cut_at() && p.cut_at() < t);
+                assert!(p.cut_at() - p.off_at() >= OFF_SHOWS_MS, "T={t} {tiles}");
+                assert!(p.cut_at() < t);
             }
         }
     }
@@ -451,12 +458,12 @@ mod tests {
         assert_eq!(p.view(550).unwrap().mark, Some(0.5));
         run(&mut p, 550, 1200);
         assert_eq!(p.view(1200).unwrap().mark, Some(1.0));
-        // "Keep holding" runs from 1.6 s to 5 s.
-        run(&mut p, 1200, 3300);
-        let v = p.view(3300).unwrap();
+        // "Keep holding" runs from 1.6 s to 4.5 s.
+        run(&mut p, 1200, 3050);
+        let v = p.view(3050).unwrap();
         assert_eq!((v.mark, v.keep), (None, Some(0.5)));
-        run(&mut p, 3300, 5100);
-        assert!(p.view(5100).unwrap().off);
+        run(&mut p, 3050, 4600);
+        assert!(p.view(4600).unwrap().off);
     }
 
     #[test]

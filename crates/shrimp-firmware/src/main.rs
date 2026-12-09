@@ -16,8 +16,8 @@
 //! [`shrimp_core::input`]); left or right held 0.8 s on the ask you look at picks its first or
 //! second option (`choose`, drawn "got it" at once), on a notice left marks it seen (a long `top`
 //! to the hub); the middle hold opens the control centre at 0.8 s (`tune hold_tiles`), says
-//! "Keep holding to power off" at twice that, "Off" at T − 1 s and switches the power off at
-//! T − 0.3 s (T: the PMIC's own power-key time).
+//! "Keep holding to power off" at twice that, "Off" at 0.75·T (at least 1.2 s before the
+//! power-off) and switches the power off at T − 0.3 s (T: the PMIC's own power-key time).
 //!
 //! The control centre (`shrimp_core::control`, #69): six tiles the device draws itself (sleep,
 //! battery, brightness, speed, hub, power off), with no hub and while not paired. No press goes

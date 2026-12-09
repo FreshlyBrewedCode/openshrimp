@@ -316,7 +316,8 @@ means up** (the pane above, the previous widget, the first one or option), **rig
 on release; from 0.3 s a hold shows a mark under the held button and a release does nothing; left
 and right act at **0.8 s** while still down, where a hold means something; the middle button opens
 the control centre at 0.8 s (`tune hold_tiles`, #94: 1 s was "a bit long"), says "Keep holding to
-power off" at twice that (1.6 s) and powers off just before the
+power off" at twice that (1.6 s), shows "Off" from three quarters of the power chip's hold time
+(4.5 s of 6, at least 1.2 s before the power-off, so it reads: #94) and powers off just before the
 power chip would. Where a hold means nothing (left or right on a calm or working widget, in the
 tiles, right on a notice) nothing shows and the release is a short press however long it took. The middle hold's mark shows the app icon when it opens the control centre and a back
 arrow (`holdBack`) when it began in the control centre and so closes it (#94: "maybe there we

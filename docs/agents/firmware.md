@@ -213,11 +213,12 @@ as `NUM|press|<act>|uptime_ms=…`.
 | from 0.3 s  | the hold mark under the button (the app icon; the back arrow when the hold began in the control centre); a release does nothing | the mark with the check; the option fills   |
 | 0.8 s       | the control centre opens (or closes if open): `tune hold_tiles`                                                                 | it acts, the button still down (below)      |
 | 1.6 s       | "Keep holding to power off" with its bar (twice `hold_tiles`); letting go: the tiles                                            |                                             |
-| T − 1 s     | "Off": decided, letting go no longer stops it                                                                                   |                                             |
+| 0.75·T      | "Off": decided, letting go no longer stops it (at least 1.2 s before the power-off)                                             |                                             |
 | T − 0.3 s   | the power-off (`tune poweroff=real`), or its dry run                                                                            |                                             |
 
 T is the PMIC's power-key time, read at boot ([Power off](#the-hold-and-power-off)): 6 s on the
-board, so "Off" at 5 s and the power-off at 5.7 s. While one button is down the others are
+board, so "Off" at 4.5 s and the power-off at 5.7 s: "Off" shows 1.2 s (#94; T − 1 s before,
+0.7 s of "Off", too short to read). While one button is down the others are
 ignored.
 
 **A long press acts on the widget you look at** (decided when the button goes down, so the hold
@@ -301,7 +302,9 @@ control -- out.png` draws every screen on one board (the same lists the board dr
   off, bit 0 picks restart instead. **On the board (#69): REG 27H = 0x14** (OFFLEVEL 6 s, IRQLEVEL
   1.5 s, ONLEVEL 128 ms), **REG 22H = 0x06** (long-press power-off on, power-off not restart). The
   firmware reads them at boot (`NUM|pmic|power_key|…`) and writes neither: 6 s is the design's
-  recommended T. The steps take any T from 4 to 10 s ("Keep holding" lasts T − 3 s).
+  recommended T. The steps take any T from 4 to 10 s: "Off" at 0.75·T but at least 1.2 s before
+  the power-off at T − 0.3 s (on a 4 s chip at 2.5 s), "Keep holding" at twice `hold_tiles` but
+  at least 0.5 s before "Off" (`shrimp_core::press`, every T and `hold_tiles` host-tested).
 - **The power-off:** REG 10H bit 0, "Soft PWROFF" (datasheet V1.4, 6.13.2.7: write 1, self
   clearing), set read-modify-write. On the board REG 10H reads 0x34 (bits 5, 4, 2: internal
   discharge, PWROK restart, PWRON 16 s shutdown), so the write is 0x35. If it ever hangs, the
@@ -310,8 +313,9 @@ control -- out.png` draws every screen on one board (the same lists the board dr
   "Off", logs `NUM|power_off|dry|reg10_read=0x34|would_write=0x35`, keeps "Off" for 1 s and
   returns to the scene. Test holds over 5.7 s and the power tile only with `dry`: nobody can press
   the button to turn a board on again remotely.
-- **Measured** (dry, `press middle hold=7000`, from the down edge): the tiles at +1003 ms,
-  "Keep holding" at +2001 ms, "Off" at +5000 ms, the power-off at +5701 ms. The mark's frames
+- **Measured** (#69, before #94's timings; dry, `press middle hold=7000`, from the down edge):
+  the tiles at +1003 ms, "Keep holding" at +2001 ms, "Off" at +5000 ms, the power-off at
+  +5701 ms. Expected since #94: +800, +1600, +4500, +5700. The mark's frames
   over the hub's scene: 12 to 15 ms each (2 strips, 120 rows) at 30 fps.
 - **Not known yet** (only a person at the board can try): whether the board turns on again
   while the button is still held after the power-off (ONLEVEL is 128 ms), and how the real

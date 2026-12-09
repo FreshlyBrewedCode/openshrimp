@@ -24,7 +24,7 @@ import {
   ROLE_QUESTION,
 } from "./connect.ts";
 import { appCommand } from "./cli-apps.ts";
-import { brainCommand, sayCommand, TALK_HELP } from "./cli-talk.ts";
+import { brainCommand, cheapCommand, sayCommand, TALK_HELP } from "./cli-talk.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { DeviceStore } from "./devices.ts";
 import { serve } from "./server.ts";
@@ -75,6 +75,8 @@ Options:
   --role <role>       assistant (composes the screen) or watched (reports status only)
   --no-wait           say: post the sentence and return (do not wait for the answer)
   -n, --lines <N>     brain log: how many entries (default 20)
+  --limit <N>         brain cheap: shorten to at most N characters (default 60)
+  --job "<text>"      brain cheap: what to do with the text instead of shortening it
   --headline on|off   connect: whether the hooks send a headline (the session's title or the
                       prompt's first line, 40 characters) and Claude's questions to the screen
                       (default on; running connect again keeps the choice)
@@ -95,6 +97,8 @@ const STRING_OPTIONS = new Set([
   "agents-order",
   "headline",
   "lines",
+  "limit",
+  "job",
 ]);
 const BOOLEAN_OPTIONS = new Set([
   "no-mcp",
@@ -175,6 +179,8 @@ async function main(argv: string[]): Promise<number> {
       dismiss: { type: "boolean", default: false },
       "no-wait": { type: "boolean", default: false },
       lines: { type: "string", short: "n" },
+      limit: { type: "string" },
+      job: { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -307,6 +313,24 @@ async function main(argv: string[]): Promise<number> {
       ...(values.yes ? { answer: "yes" as const } : values.no ? { answer: "no" as const } : {}),
       dismiss: values.dismiss,
       noWait: values["no-wait"],
+    });
+  }
+
+  if (command === "brain" && action === "cheap") {
+    const text = positionals.slice(2).join(" ").trim();
+    const limit = values.limit === undefined ? undefined : Number(values.limit);
+    if (!text || (limit !== undefined && !(Number.isInteger(limit) && limit >= 10))) {
+      console.error(
+        'usage: openshrimp brain cheap "<text>" [--limit <N ≥ 10>] [--job "<instructions>"]',
+      );
+      return 1;
+    }
+    return cheapCommand({
+      configDir: configDir(values["config-dir"]),
+      dataDir: dataDir(values["data-dir"]),
+      text,
+      ...(limit !== undefined ? { limit } : {}),
+      ...(values.job ? { job: values.job } : {}),
     });
   }
 

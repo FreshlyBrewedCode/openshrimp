@@ -1,7 +1,15 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Talk } from "@openshrimp/protocol";
-import { BRAIN_ROLES, formatEntry, readBrainLog } from "./brain/index.ts";
+import {
+  BRAIN_ROLES,
+  complete,
+  compress,
+  formatEntry,
+  makeAcpBrain,
+  readBrainLog,
+  readHandover,
+} from "./brain/index.ts";
 import { describeProvider, loadRoles } from "./brain/roles.ts";
 import { SAY_KEY_FILE } from "./server.ts";
 
@@ -14,6 +22,7 @@ import { SAY_KEY_FILE } from "./server.ts";
  *   say --dismiss       cancel the running turn, close the bubble
  *   brain log [-n N]    the last N entries of the brain log (default 20)
  *   brain status        the roles, the kept session, the running hub's brain and talk state
+ *   brain cheap "…"     one job for the cheap role, run here (not in the hub): shorten a text
  *
  * `say` reaches the running hub with its local key (`<data dir>/brain/say.key`, written at
  * every start), so it needs the same `--data-dir` and `--port` as `serve`.
@@ -24,6 +33,9 @@ export const TALK_HELP = `  say "<sentence>"               Say a sentence to the
   say --dismiss                  Cancel what the brain is doing, close the bubble
   brain log [-n <N>]             What was sent to the brain and what came back (last N, default 20)
   brain status                   The brain's roles, its session and the running hub's state
+  brain cheap "<text>" [--limit N] [--job "…"]
+                                 One job for the cheap role (brain.json): shorten the text to
+                                 N characters (default 60), or do --job with it; prints the time
 `;
 
 type Out = (line: string) => void;
@@ -162,7 +174,7 @@ export async function brainCommand(
     else
       for (const role of BRAIN_ROLES) {
         const c = roles.roles[role];
-        out(`  ${role.padEnd(9)} ${c ? describeProvider(c) : "off"}`);
+        out(`  ${role.padEnd(9)} ${c ? describeProvider(c, role) : "off"}`);
       }
     const session = readJson(join(dir, "assistant.json")) as {
       sessionId?: string;
@@ -171,6 +183,11 @@ export async function brainCommand(
     out(
       `session ${session?.sessionId ? `${session.sessionId} (since ${session.created ?? "?"})` : "none kept"}`,
     );
+    const handover = readHandover(dir);
+    if (handover)
+      out(
+        `rotated ${handover.at}${handover.summary ? `, handed over: ${JSON.stringify(handover.summary)}` : `, no summary${handover.error ? ` (${handover.error})` : ""}`}`,
+      );
     const log = join(dir, "log.jsonl");
     out(`log     ${log}${existsSync(log) ? "" : "  (empty)"}`);
     try {
@@ -189,6 +206,59 @@ export async function brainCommand(
     return 0;
   }
   return null;
+}
+
+/** The default length `brain cheap` shortens to: about what the board's bubble holds. */
+export const CHEAP_DEFAULT_LIMIT = 60;
+
+/**
+ * `openshrimp brain cheap "…"`: one job for the cheap role, run in this process (the CLI check
+ * of #115; no caller in the hub yet). Starts the role's agent, runs the job, stops it.
+ */
+export async function cheapCommand(o: {
+  configDir: string;
+  dataDir: string;
+  text: string;
+  limit?: number;
+  job?: string;
+  out?: Out;
+  err?: Out;
+}): Promise<number> {
+  const out = o.out ?? console.log;
+  const err = o.err ?? console.error;
+  const roles = loadRoles(o.configDir);
+  if (!roles.ok) {
+    err(roles.error);
+    return 1;
+  }
+  const c = roles.roles.cheap;
+  if (!c) {
+    err(
+      `no cheap role in ${roles.file}: add "cheap": {"acp": {"agent": "claude-code"}} (a small model, no tools)`,
+    );
+    return 1;
+  }
+  if ("api" in c) {
+    err("the cheap role over a direct API is not built yet");
+    return 1;
+  }
+  const brain = makeAcpBrain("cheap", c.acp, { dataDir: o.dataDir });
+  try {
+    const r = o.job
+      ? await complete(brain, o.job, o.text)
+      : await compress(brain, o.text, o.limit ?? CHEAP_DEFAULT_LIMIT);
+    if (!r.ok) {
+      err(`the cheap role failed: ${r.error} (${(r.ms / 1000).toFixed(1)} s)`);
+      return 1;
+    }
+    out(r.text);
+    out(
+      `  (${describeProvider(c, "cheap")}, ${(r.ms / 1000).toFixed(1)} s, ${r.text.length} characters)`,
+    );
+    return 0;
+  } finally {
+    await brain.stop();
+  }
 }
 
 function readJson(file: string): unknown {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AcpBrain } from "./acp.ts";
+import { AcpBrain, type AcpBrainOptions } from "./acp.ts";
 import type { BrainEvent } from "./brain.ts";
 
 // The real ACP client (acp.ts) against a fake ACP agent over stdio (test-acp-agent.ts).
@@ -21,7 +21,7 @@ afterEach(async () => {
 
 function setup(
   scenario: Record<string, unknown> = {},
-  opts: { dir?: string; timeout?: number } = {},
+  opts: { dir?: string; timeout?: number; brain?: Partial<AcpBrainOptions> } = {},
 ) {
   const dir = opts.dir ?? mkdtempSync(join(tmpdir(), "osh-acp-"));
   if (!opts.dir) dirs.push(dir);
@@ -47,6 +47,7 @@ function setup(
     log: (l) => lines.push(l),
     approvalTimeoutMs: opts.timeout,
     startTimeoutMs: 15_000,
+    ...opts.brain,
   });
   brains.push(brain);
   const agentLog = () =>
@@ -129,11 +130,18 @@ describe("AcpBrain", () => {
         disableClaudeAiConnectors: true,
         syncClaudeAiPlugins: false,
         syncClaudeAiSkills: false,
+        disableAutoMode: "disable",
+        permissions: { disableBypassPermissionsMode: "disable" },
       },
+      allowDangerouslySkipPermissions: false,
       skills: [],
       tools: [],
       allowedTools: ["mcp__openshrimp__list"],
     });
+    expect(created._meta.claudeCode.emitRawSDKMessages).toEqual([
+      { type: "system", subtype: "init" },
+      { type: "system", subtype: "session_state_changed" },
+    ]);
     const set = log.find((l) => l.method === "session/set_config_option")!.params;
     expect(set).toMatchObject({ configId: "mode", value: "default" });
     expect(brain.lastInit?.tools).toEqual(["mcp__openshrimp__list", "mcp__openshrimp__show"]);
@@ -325,6 +333,140 @@ describe("AcpBrain", () => {
     expect(alive(pid)).toBe(false);
     expect(alive(child)).toBe(false);
     expect(brain.status().state).toBe("stopped");
+  });
+
+  test('tools "default": the harness\'s tools on, the reading ones allowed; the fence passes them', async () => {
+    const harness = ["Bash", "Read", "Write", "WebSearch", "WebFetch", "TodoWrite"];
+    const { brain, agentLog } = setup(
+      { init: { tools: [...harness, "mcp__openshrimp__list"] } },
+      { brain: { tools: "default", harnessAllowed: ["WebSearch", "WebFetch", "Read"] } },
+    );
+    expect(end(await collect(brain.send("hello"))).reason).toBe("end_turn");
+    const options = agentLog().find((l) => l.method === "session/new")!.params._meta.claudeCode
+      .options;
+    expect(options.tools).toEqual({ type: "preset", preset: "claude_code" });
+    expect(options.allowedTools).toEqual([
+      "mcp__openshrimp__list",
+      "WebSearch",
+      "WebFetch",
+      "Read",
+    ]);
+    expect(brain.lastInit?.tools).toContain("Bash");
+  });
+
+  test("tools \"default\" still fails on a connector's or a plugin's MCP tool", async () => {
+    const { brain } = setup(
+      { init: { tools: ["Bash", "mcp__openshrimp__list", "mcp__claude_ai_Gmail__send"] } },
+      { brain: { tools: "default" } },
+    );
+    const events = await collect(brain.send("hello"));
+    expect(end(events).message).toContain(
+      "tools that are not the hub's or configured: mcp__claude_ai_Gmail__send",
+    );
+  });
+
+  test("a list of tools: only those pass the fence; only listed ones are allowed", async () => {
+    const { brain, agentLog } = setup(
+      { init: { tools: ["WebSearch", "Bash", "mcp__openshrimp__list"] } },
+      { brain: { tools: ["WebSearch"], harnessAllowed: ["WebSearch", "Read"] } },
+    );
+    const events = await collect(brain.send("hello"));
+    expect(end(events).message).toContain("tools that are not the hub's or configured: Bash");
+    const options = agentLog().find((l) => l.method === "session/new")!.params._meta.claudeCode
+      .options;
+    expect(options.tools).toEqual(["WebSearch"]);
+    expect(options.allowedTools).toEqual(["mcp__openshrimp__list", "WebSearch"]);
+  });
+
+  test("the cheap role: no MCP server, no tools, a fresh session per turn, none kept", async () => {
+    const { brain, agentLog } = setup(
+      { init: { tools: [], mcp_servers: [] } },
+      {
+        brain: {
+          role: "cheap",
+          mcp: null,
+          tools: "none",
+          keepSession: false,
+          sessionPerTurn: true,
+        },
+      },
+    );
+    const one = await collect(brain.send("shorten this"));
+    expect(one).toContainEqual({ type: "text", text: "you said: shorten this" });
+    expect(end(one).reason).toBe("end_turn");
+    expect(end(await collect(brain.send("and this"))).reason).toBe("end_turn");
+    const log = agentLog();
+    const news = log.filter((l) => l.method === "session/new");
+    expect(news).toHaveLength(2);
+    expect(news[0]!.params.mcpServers).toEqual([]);
+    expect(news[0]!.params._meta.claudeCode.options.tools).toEqual([]);
+    expect(news[0]!.params._meta.claudeCode.options.allowedTools).toEqual([]);
+    expect(news[0]!.params._meta.claudeCode.options.persistSession).toBe(false);
+    expect(log.filter((l) => l.method === "session/close")).toHaveLength(1);
+    expect(log.filter((l) => l.started)).toHaveLength(1); // one warm process
+    expect(brain.storedSession()).toBeUndefined();
+  });
+
+  test("the cheap role's fence: the hub's tools or server would fail it", async () => {
+    const { brain } = setup({}, { brain: { role: "cheap", mcp: null, tools: "none" } });
+    const events = await collect(brain.send("hello"));
+    expect(end(events).message).toContain("tools that are not allowed: mcp__openshrimp__list");
+    expect(end(events).message).toContain("MCP servers that are not the hub's: openshrimp");
+  });
+
+  test("rotate: the session is closed and forgotten; the next turn opens a new one", async () => {
+    const { brain, agentLog } = setup();
+    await collect(brain.send("hello"));
+    const old = brain.session()!;
+    expect(old.id).toStartWith("fake-");
+    expect(Math.abs(old.created - Date.now())).toBeLessThan(10_000);
+    await brain.rotate();
+    expect(brain.session()).toBeNull();
+    expect(agentLog().filter((l) => l.method === "session/close")).toHaveLength(1);
+    expect(end(await collect(brain.send("hello"))).reason).toBe("end_turn");
+    const now = brain.session()!;
+    expect(now.id).not.toBe(old.id);
+    expect(brain.storedSession()).toBe(now.id);
+    expect(agentLog().filter((l) => l.method === "session/new")).toHaveLength(2);
+    expect(agentLog().filter((l) => l.started)).toHaveLength(1);
+  });
+
+  test("a turn Claude Code starts by itself: a stream of its own, its approval answered", async () => {
+    const { brain, agentLog } = setup();
+    const turns: BrainEvent[][] = [];
+    let done!: () => void;
+    const finished = new Promise<void>((r) => (done = r));
+    brain.onUnprompted((t) => {
+      void collect(t, (e) => {
+        if (e.type === "approval") brain.answerApproval(e.id, true);
+      }).then((events) => {
+        turns.push(events);
+        done();
+      });
+    });
+    const first = await collect(brain.send("wake"));
+    expect(first).toContainEqual({ type: "text", text: "I'll be back" });
+    await finished;
+    const own = turns[0]!;
+    expect(own).toContainEqual({
+      type: "approval",
+      id: expect.any(String),
+      tool: "Bash",
+      title: "Bash",
+      input: { command: "echo tea" },
+    });
+    expect(own).toContainEqual({ type: "text", text: "tea is ready" });
+    expect(end(own).reason).toBe("end_turn");
+    expect(agentLog().find((l) => l.wakePermission)!.wakePermission).toBe("allow");
+  });
+
+  test("without a handler, a turn Claude Code starts by itself has its approvals refused", async () => {
+    const { brain, agentLog, lines } = setup({}, { timeout: 5000 });
+    await collect(brain.send("wake"));
+    const until = Date.now() + 3000;
+    while (!agentLog().some((l) => l.wakePermission) && Date.now() < until) await Bun.sleep(10);
+    expect(agentLog().find((l) => l.wakePermission)!.wakePermission).toBe("reject");
+    expect(lines.some((l) => l.includes("nothing takes unprompted turns"))).toBe(true);
   });
 
   test("a command that does not start fails the turn with the reason", async () => {

@@ -130,29 +130,41 @@ export interface ToolListOptions {
    * for clients that want it; off by default (`serve --mcp-full-schema`).
    */
   fullSchema?: boolean;
-  /** The caller is the hub's own brain: `reply` (the speech bubble) comes first. */
+  /** The caller is the hub's own brain: `reply` and `say` (the speech bubble) come first. */
   talk?: boolean;
 }
+
+const BUBBLE_SCHEMA = {
+  type: "object" as const,
+  properties: {
+    text: { type: "string", maxLength: REPLY_LIMIT },
+    done: { type: "boolean" },
+  },
+  required: ["text", "done"],
+};
 
 /** `reply`: the hub's own brain answers in the speech bubble (talk.ts). Only its token sees it. */
 export const REPLY_TOOL = {
   name: "reply",
-  description: `Answer the user in the speech bubble on their desk screen: at most ${REPLY_LIMIT} characters (longer is refused; say it shorter). done true ends the conversation (the bubble closes by itself); false waits for the user's next sentence.`,
-  inputSchema: {
-    type: "object" as const,
-    properties: {
-      text: { type: "string", maxLength: REPLY_LIMIT },
-      done: { type: "boolean" },
-    },
-    required: ["text", "done"],
-  },
+  description: `Answer the user in the speech bubble on their desk screen: at most ${REPLY_LIMIT} characters (longer is refused; say it shorter). done true ends the conversation (the bubble closes by itself; you may keep working); false waits for the user's next sentence.`,
+  inputSchema: BUBBLE_SCHEMA,
+};
+
+/**
+ * `say`: the hub's own brain speaks up by itself, later (talk.ts): it opens the bubble from
+ * idle. Only its token sees it.
+ */
+export const SAY_TOOL = {
+  name: "say",
+  description: `Open the speech bubble by yourself, when no conversation is open (e.g. to report back on something you promised): at most ${REPLY_LIMIT} characters. Use it only when the user needs a direct word from you; otherwise a widget may suffice. done as for reply. In a conversation it is the same as reply; while the user talks with you about something else, it waits its turn.`,
+  inputSchema: BUBBLE_SCHEMA,
 };
 
 /** The tools as `tools/list` returns them for a caller with or without the compose grant. */
 export function toolList(compose = true, apps?: AppTools | null, opts: ToolListOptions = {}) {
   if (!compose) return [];
   return [
-    ...(opts.talk ? [REPLY_TOOL] : []),
+    ...(opts.talk ? [REPLY_TOOL, SAY_TOOL] : []),
     ...composeTools(Boolean(apps), opts),
     ...(apps?.tools(COMPOSE_TOOLS) ?? []),
   ];
@@ -325,6 +337,7 @@ export interface McpContext extends Actor {
    */
   talk?: {
     reply(text: unknown, done: unknown): CallToolResult;
+    say(text: unknown, done: unknown): CallToolResult;
     observe(tool: string, args: unknown, result: CallToolResult): void;
   } | null;
 }
@@ -351,9 +364,9 @@ export async function callTool(
     );
   }
   ctx.log?.(`mcp ${name} by ${ctx.owner}`);
-  if (name === "reply" && ctx.talk) {
+  if ((name === "reply" || name === "say") && ctx.talk) {
     const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
-    return ctx.talk.reply(a.text, a.done);
+    return name === "reply" ? ctx.talk.reply(a.text, a.done) : ctx.talk.say(a.text, a.done);
   }
   switch (name) {
     case "show": {

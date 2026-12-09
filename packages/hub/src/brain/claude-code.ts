@@ -2,18 +2,23 @@ import { createRequire } from "node:module";
 import type { NewSessionRequest } from "@agentclientprotocol/sdk";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
+import type { ToolsConfig } from "./roles.ts";
 
 /**
  * Claude Code as an ACP brain: the adapter `@agentclientprotocol/claude-agent-acp` (pinned
  * exactly in package.json; it bundles the Claude Code CLI through the Claude Agent SDK), the
  * lean and fenced session options, and the check that the session really is fenced.
  *
- * Each default below was found wrong in spike #93 or in this task's smoke test: the adapter's
+ * Each default below was found wrong in spike #93 or in #107's smoke test: the adapter's
  * permission mode is `auto` (a classifier approves tool calls), the account's claude.ai
  * connectors join every session, the user's settings, plugins and hooks load (the user's
- * OpenShrimp plugin would report the brain to the hub as a watched agent), the plugins and
- * skills the account syncs from claude.ai load even without the user's settings, and every
- * built-in tool (a shell, files) is on.
+ * OpenShrimp plugin would report the brain to the hub as a watched agent), and the plugins and
+ * skills the account syncs from claude.ai load even without the user's settings.
+ *
+ * **The harness's own tools are the user's choice** (`tools` in `brain.json`, ADR 0012): on by
+ * default for the assistant, as Claude Code ships them ("if you bring Claude Code we assume you
+ * know what you are doing"); off for the cheap role. Claude Code's own permission logic in mode
+ * `default` decides what asks; what it asks for reaches the hub as an approval (policy.ts).
  */
 
 export const PROVIDER = "claude-code";
@@ -57,12 +62,32 @@ export interface SessionOptions {
   cwd: string;
   /** Our instructions; they replace Claude Code's own system prompt. */
   instructions: string;
-  /** The hub's MCP endpoint and the brain's bearer token. */
-  mcp: { url: string; token: string };
+  /** The hub's MCP endpoint and the brain's bearer token; null: no MCP server at all (cheap). */
+  mcp: { url: string; token: string } | null;
   /** The model alias or id; default: the account's. */
   model?: string;
+  /** The harness's own tools (`brain.json`); default `"none"`. */
+  tools?: ToolsConfig;
   /** Hub tools (plain names, `list`) that run without asking; every other tool asks the hub. */
   allowedTools?: readonly string[];
+  /** The harness's own tools (its names, `WebSearch`) that run without asking. */
+  harnessAllowed?: readonly string[];
+  /** false: Claude Code writes no transcript for the session (the cheap role's one-off jobs). */
+  persist?: boolean;
+}
+
+/** The `tools` option Claude Code gets for a tools config. */
+export function sdkTools(
+  tools: ToolsConfig = "none",
+): string[] | { type: "preset"; preset: "claude_code" } {
+  if (tools === "default") return { type: "preset", preset: "claude_code" };
+  if (tools === "none") return [];
+  return [...tools];
+}
+
+/** Whether a tools config gives the session a harness tool by this name. */
+export function hasHarnessTool(tools: ToolsConfig = "none", name: string): boolean {
+  return tools === "default" || (tools !== "none" && tools.includes(name));
 }
 
 /**
@@ -70,16 +95,19 @@ export interface SessionOptions {
  * `default` separately (`session/set_config_option`), and both are checked afterwards.
  */
 export function sessionParams(o: SessionOptions): NewSessionRequest {
+  const tools = o.tools ?? "none";
   return {
     cwd: o.cwd,
-    mcpServers: [
-      {
-        type: "http" as const,
-        name: MCP_SERVER,
-        url: o.mcp.url,
-        headers: [{ name: "Authorization", value: `Bearer ${o.mcp.token}` }],
-      },
-    ],
+    mcpServers: o.mcp
+      ? [
+          {
+            type: "http" as const,
+            name: MCP_SERVER,
+            url: o.mcp.url,
+            headers: [{ name: "Authorization", value: `Bearer ${o.mcp.token}` }],
+          },
+        ]
+      : [],
     systemPrompt: {
       mode: "override" as const,
       content: [{ type: "text" as const, text: o.instructions }],
@@ -87,27 +115,40 @@ export function sessionParams(o: SessionOptions): NewSessionRequest {
     _meta: {
       claudeCode: {
         options: {
-          // None of the user's settings: no plugins, hooks, CLAUDE.md, permission rules.
+          // None of the user's settings: no plugins, hooks, CLAUDE.md, permission rules, MCP
+          // servers.
           settingSources: [],
           plugins: [],
-          // Only our MCP server: no claude.ai connectors (the account's mail, docs, …), no
-          // .mcp.json. And none of the plugins and skills the account syncs from claude.ai: they
-          // load even without the user's settings (found by the first smoke test). These
-          // settings apply to this session only (`--settings`); the user's files stay as they are.
+          // Only our MCP server (or none): no claude.ai connectors (the account's mail, docs, …),
+          // no .mcp.json. And none of the plugins and skills the account syncs from claude.ai:
+          // they load even without the user's settings (found by the first smoke test). No
+          // automatic approval mode can be switched on (bypass, auto). These settings apply to
+          // this session only (`--settings`); the user's files stay as they are.
           strictMcpConfig: true,
           settings: {
             disableClaudeAiConnectors: true,
             syncClaudeAiPlugins: false,
             syncClaudeAiSkills: false,
+            disableAutoMode: "disable",
+            permissions: { disableBypassPermissionsMode: "disable" },
           },
+          allowDangerouslySkipPermissions: false,
           skills: [],
-          // No built-in tools at all: no shell, no files, no web.
-          tools: [],
-          allowedTools: (o.allowedTools ?? []).map(toolName),
+          // The harness's own tools as configured: all, none, or a list.
+          tools: sdkTools(tools),
+          allowedTools: [
+            ...(o.mcp ? (o.allowedTools ?? []).map(toolName) : []),
+            ...(o.harnessAllowed ?? []).filter((t) => hasHarnessTool(tools, t)),
+          ],
           ...(o.model ? { model: o.model } : {}),
+          ...(o.persist === false ? { persistSession: false } : {}),
         },
-        // The SDK's init message names the tools, MCP servers, plugins and mode: the fence check.
-        emitRawSDKMessages: [{ type: "system", subtype: "init" }],
+        // The SDK's init message names the tools, MCP servers, plugins and mode: the fence
+        // check. The session's state (running, idle) marks the turns Claude Code starts itself.
+        emitRawSDKMessages: [
+          { type: "system", subtype: "init" },
+          { type: "system", subtype: "session_state_changed" },
+        ],
       },
     },
   };
@@ -143,23 +184,50 @@ export interface InitMessage {
   model?: unknown;
 }
 
+/** What a session was configured with: the fence asserts exactly that. */
+export interface FenceConfig {
+  /** The harness's own tools (`brain.json`); default `"none"`. */
+  tools?: ToolsConfig;
+  /** The hub's MCP server is in the session (false: the cheap role, no MCP at all). */
+  hubServer?: boolean;
+}
+
 /**
- * The fence check on Claude Code's init message, which it sends at the start of a turn: the
- * tools are only ours, the only MCP server is ours, no plugins but Claude Code's own built-in
- * ones (`sortPlugins`), the mode is `default`. Returns the problems (empty: fenced).
+ * The fence check on Claude Code's init message, which it sends at the start of a turn:
+ *
+ * - **tools:** the hub's (when it has the hub's server) plus the harness's own as configured:
+ *   with `"none"` nothing else; with a list only those; with `"default"` any built-in tool, but
+ *   never an MCP tool of another server (a connector, a user's or a plugin's server);
+ * - **MCP servers:** the hub's only (or none);
+ * - **plugins:** none but Claude Code's own built-in ones (`sortPlugins`);
+ * - **the mode:** `default`.
+ *
+ * Returns the problems (empty: fenced).
  */
-export function checkInit(init: InitMessage, where: PluginPlaces = {}): string[] {
+export function checkInit(
+  init: InitMessage,
+  where: PluginPlaces = {},
+  config: FenceConfig = {},
+): string[] {
   const problems: string[] = [];
+  const toolsConfig = config.tools ?? "none";
+  const hub = config.hubServer ?? true;
   const tools = Array.isArray(init.tools) ? init.tools.map(String) : null;
   if (!tools) problems.push("Claude Code did not list its tools");
   else {
-    const foreign = tools.filter((t) => !t.startsWith(`mcp__${MCP_SERVER}__`));
-    if (foreign.length) problems.push(`tools that are not the hub's: ${foreign.join(", ")}`);
+    const foreign = tools.filter((t) => {
+      if (t.startsWith("mcp__")) return !(hub && t.startsWith(`mcp__${MCP_SERVER}__`));
+      return !hasHarnessTool(toolsConfig, t);
+    });
+    if (foreign.length)
+      problems.push(
+        `tools that are not ${hub ? "the hub's" : "allowed"}${toolsConfig === "none" ? "" : " or configured"}: ${foreign.join(", ")}`,
+      );
   }
   const servers = Array.isArray(init.mcp_servers)
     ? init.mcp_servers.map((s) => String((s as { name?: unknown })?.name))
     : [];
-  const otherServers = servers.filter((s) => s !== MCP_SERVER);
+  const otherServers = servers.filter((s) => !(hub && s === MCP_SERVER));
   if (otherServers.length)
     problems.push(`MCP servers that are not the hub's: ${otherServers.join(", ")}`);
   const { foreign } = sortPlugins(init.plugins, where);

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describeProvider, loadRoles, parseRoles } from "./roles.ts";
+import { describeProvider, loadRoles, modelFor, parseRoles, toolsFor } from "./roles.ts";
 
 let dirs: string[] = [];
 afterEach(() => {
@@ -75,5 +75,38 @@ describe("the roles config", () => {
     const r = loadRoles(d);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toContain("not JSON");
+  });
+
+  test("tools and models: the roles' defaults, a list, and the cheap role has none", () => {
+    const r = parseRoles({
+      assistant: { acp: { agent: "claude-code", tools: ["WebSearch", "WebFetch"] } },
+      cheap: { acp: { agent: "claude-code" } },
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const a = (r.roles.assistant as { acp: { agent: "claude-code" } }).acp;
+    const c = (r.roles.cheap as { acp: { agent: "claude-code" } }).acp;
+    expect(toolsFor("assistant", a)).toEqual(["WebSearch", "WebFetch"]);
+    expect(toolsFor("assistant", { agent: "claude-code" })).toBe("default");
+    expect(toolsFor("cheap", c)).toBe("none");
+    expect(modelFor("cheap", c)).toBe("haiku");
+    expect(modelFor("assistant", { agent: "claude-code" })).toBeUndefined();
+    expect(describeProvider(r.roles.assistant!, "assistant")).toBe(
+      "claude-code (tools WebSearch WebFetch)",
+    );
+    expect(describeProvider(r.roles.cheap!, "cheap")).toBe("claude-code (haiku, tools none)");
+    expect(describeProvider({ acp: { agent: "claude-code" } }, "assistant")).toBe("claude-code");
+    const bad = (raw: unknown, part: string) => {
+      const x = parseRoles(raw);
+      expect(x.ok).toBe(false);
+      if (!x.ok) expect(x.error).toContain(part);
+    };
+    bad(
+      { cheap: { acp: { agent: "claude-code", tools: "default" } } },
+      "the cheap role has no tools",
+    );
+    bad({ assistant: { acp: { agent: "claude-code", tools: "all" } } }, "assistant.acp.tools");
+    bad({ assistant: { acp: { agent: "claude-code", tools: ["rm -rf"] } } }, "assistant.acp.tools");
+    expect(parseRoles({ cheap: { acp: { agent: "claude-code", tools: "none" } } }).ok).toBe(true);
   });
 });

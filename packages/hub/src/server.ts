@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { Agents, AGENTS_OWNER } from "./agents.ts";
 import { watchRequests } from "./apps/admin.ts";
-import { BRAIN_OWNER, BrainLog, Brains, type BrainsOptions } from "./brain/index.ts";
+import { BRAIN_OWNER, BrainLog, brainFolder, Brains, type BrainsOptions } from "./brain/index.ts";
 import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
 import { AppRuntime } from "./apps/runtime.ts";
 import { HOST, type LanListen } from "./config.ts";
@@ -202,6 +202,8 @@ export function serve(opts: ServeOptions): Serving {
     log,
     brainLog: opts.dataDir ? new BrainLog(join(opts.dataDir, "brain"), clock.now, log) : null,
     isAppAction: (tool) => appTools?.isActionTool(tool) ?? false,
+    ...(opts.dataDir ? { brainFolder: brainFolder(opts.dataDir, "assistant") } : {}),
+    ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
   });
   hub.onTalkInput((input) => {
     const by = `device ${input.device}`;
@@ -215,7 +217,13 @@ export function serve(opts: ServeOptions): Serving {
       if (!r.ok) log(`talk: an answer from ${by} was refused: ${r.error}`);
     }
   });
-  const talkMcp = { reply: talk.reply.bind(talk), observe: talk.observe.bind(talk) };
+  const talkMcp = {
+    reply: talk.reply.bind(talk),
+    say: talk.speakUp.bind(talk),
+    observe: talk.observe.bind(talk),
+  };
+  // Turns the assistant starts by itself (the harness's own scheduling) join the talk flow.
+  brains.get("assistant")?.onUnprompted((turn) => talk.unprompted(turn));
   // The local key for `openshrimp say` (with a data dir: without one there is no brain).
   const sayKey = `osh_say_${randomBytes(32).toString("base64url")}`;
   const sayKeyHash = createHash("sha256").update(sayKey).digest();

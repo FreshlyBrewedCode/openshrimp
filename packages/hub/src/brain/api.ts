@@ -27,4 +27,12 @@ export class ApiBrain implements Brain {
   }
 
   async stop() {}
+
+  session() {
+    return null;
+  }
+
+  async rotate() {}
+
+  onUnprompted() {}
 }

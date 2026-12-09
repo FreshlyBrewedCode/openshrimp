@@ -29,6 +29,7 @@ import {
   sessionParams,
   type InitMessage,
 } from "./claude-code.ts";
+import type { ToolsConfig } from "./roles.ts";
 import { killTree, processTree } from "./process-tree.ts";
 
 /**
@@ -46,11 +47,21 @@ import { killTree, processTree } from "./process-tree.ts";
  *   of it reaches the caller), closes the session and stops the process; the status says why.
  * - **Approvals** (`session/request_permission`) become `approval` events of the turn; the
  *   caller answers with `answerApproval`. Unanswered ones are refused after a timeout, and so is
- *   every request outside a turn or before the fence check passed. "Always allow" is never chosen.
- * - **Credentials:** none. The process gets the hub's environment (minus a parent Claude Code's
- *   markers): with `ANTHROPIC_API_KEY` set Claude Code uses it, otherwise its own login on this
- *   computer. The hub never reads, copies or stores either.
+ *   every request before the fence check passed. "Always allow" is never chosen.
+ * - **Turns Claude Code starts by itself** (a background task that finished, its own
+ *   scheduling): activity with no prompt of ours open opens an **unprompted** turn, handed to
+ *   `onUnprompted` as a stream like `send`'s, with its approvals answered the same way. It ends
+ *   when Claude Code reports its session idle (or after `UNPROMPTED_QUIET_MS` without a word), or
+ *   when the user's next sentence takes over.
+ * - **Sessions:** opened when a turn needs one. `rotate()` closes the session and forgets it;
+ *   with `sessionPerTurn` (the cheap role) every turn gets a fresh one.
+ * - **Credentials:** none. The login belongs to the harness: the process gets the hub's
+ *   environment (minus a parent Claude Code's markers) and Claude Code uses whatever it is signed
+ *   in with. The hub never reads, copies or stores a login or a key.
  */
+
+/** An unprompted turn with no word from Claude Code for this long is over. */
+export const UNPROMPTED_QUIET_MS = 60_000;
 
 export interface AcpBrainOptions {
   /** The brain's own folder under the hub's data dir: the session record and the session's cwd. */
@@ -59,11 +70,22 @@ export interface AcpBrainOptions {
   role: string;
   /** Our instructions (they replace Claude Code's system prompt). */
   instructions: string;
-  /** The hub's MCP endpoint and the brain's bearer token, read when a session opens. */
-  mcp: () => { url: string; token: string };
+  /**
+   * The hub's MCP endpoint and the brain's bearer token, read when a session opens; null: the
+   * session gets no MCP server at all (the cheap role).
+   */
+  mcp: (() => { url: string; token: string }) | null;
   model?: string;
+  /** The harness's own tools (`brain.json`); default `"none"`. */
+  tools?: ToolsConfig;
   /** Hub tools that run without asking (plain names); all others ask the hub. */
   allowedTools?: readonly string[];
+  /** The harness's own tools that run without asking (when the session has them). */
+  harnessAllowed?: readonly string[];
+  /** Keep the session id and resume it after a restart (default true; the cheap role: false). */
+  keepSession?: boolean;
+  /** A fresh session for every turn (the cheap role's one-off jobs). */
+  sessionPerTurn?: boolean;
   /** The agent's command; default: the pinned adapter run by this Bun. Tests use a fake agent. */
   command?: string[];
   /** The environment to start it in (filtered by `adapterEnv`); default `process.env`. */
@@ -73,8 +95,8 @@ export interface AcpBrainOptions {
   approvalTimeoutMs?: number;
   /** Starting the process and opening the session must take less than this. */
   startTimeoutMs?: number;
-  /** Turn events that arrive outside a turn (the harness started one by itself). */
-  unprompted?: (e: BrainEvent) => void;
+  /** An unprompted turn ends after this long without a word (default `UNPROMPTED_QUIET_MS`). */
+  unpromptedQuietMs?: number;
 }
 
 interface SessionRecord {
@@ -86,7 +108,10 @@ interface SessionRecord {
 interface Running {
   proc: Subprocess<"pipe", "pipe", "pipe">;
   conn: acp.ClientConnection;
-  sessionId: string;
+  /** The open session; null between sessions (after a rotation, or per turn). */
+  sessionId: string | null;
+  /** When the open session was opened (ms). */
+  created: number;
   /** The init message of this session passed the check (it is checked on every turn anyway). */
   fenced: boolean;
   stderrTail: string[];
@@ -96,6 +121,10 @@ interface Running {
 
 interface Turn {
   stream: TurnStream;
+  /** Claude Code started this turn by itself. */
+  unprompted?: boolean;
+  /** Ends a quiet unprompted turn. */
+  quiet?: ReturnType<typeof setTimeout>;
   /** Events held back until the fence check passes (the first turn of a session). */
   held: BrainEvent[] | null;
   approvals: Approvals;
@@ -120,6 +149,9 @@ export class AcpBrain implements Brain {
   private run: Running | null = null;
   private starting: Promise<Running> | null = null;
   private turn: Turn | null = null;
+  /** A turn Claude Code started by itself, while it runs. */
+  private loose: Turn | null = null;
+  private unpromptedHandler: ((turn: AsyncIterable<BrainEvent>) => void) | null = null;
   private stopping = false;
   /** What the last passed fence check saw (tools, model, where the login came from). */
   lastInit: { tools: string[]; plugins: string[]; model: string; apiKeySource: string } | null =
@@ -136,9 +168,42 @@ export class AcpBrain implements Brain {
     return {
       state: this.state,
       provider: this.provider,
-      ...(this.run ? { sessionId: this.run.sessionId } : {}),
+      ...(this.run?.sessionId ? { sessionId: this.run.sessionId } : {}),
       ...(this.detail ? { detail: this.detail } : {}),
     };
+  }
+
+  private get keep(): boolean {
+    return this.opts.keepSession !== false;
+  }
+
+  private get cwd(): string {
+    return join(this.opts.dir, this.opts.role);
+  }
+
+  session(): { id: string; created: number } | null {
+    if (this.keep) {
+      const r = this.sessions.get(this.opts.role) as SessionRecord | undefined;
+      if (r?.sessionId) {
+        const created = Date.parse(r.created);
+        return { id: r.sessionId, created: Number.isFinite(created) ? created : 0 };
+      }
+      return null;
+    }
+    return this.run?.sessionId ? { id: this.run.sessionId, created: this.run.created } : null;
+  }
+
+  async rotate(): Promise<void> {
+    if (this.turn) throw new Error("a turn is running");
+    if (this.loose) this.endLoose("end_turn");
+    if (this.keep) this.sessions.delete(this.opts.role);
+    const run = this.run;
+    if (run?.sessionId) await this.closeSession(run);
+    this.log("brain: the session was rotated; the next turn opens a new one");
+  }
+
+  onUnprompted(handler: (turn: AsyncIterable<BrainEvent>) => void): void {
+    this.unpromptedHandler = handler;
   }
 
   /** The running process and its descendants (Claude Code itself among them), by PID. */
@@ -148,12 +213,16 @@ export class AcpBrain implements Brain {
 
   /** The session id kept for a resume, if any. */
   storedSession(): string | undefined {
+    if (!this.keep) return undefined;
     return (this.sessions.get(this.opts.role) as SessionRecord | undefined)?.sessionId;
   }
 
   send(text: string): AsyncIterable<BrainEvent> {
     if (this.turn || this.state === "busy")
       return endedTurn("error", "busy: a turn is running; cancel it or wait");
+    // The user's sentence takes over from a turn Claude Code started by itself: what comes
+    // after belongs to this turn (Claude Code queues the prompt behind its own work).
+    if (this.loose) this.endLoose("end_turn");
     const turn: Turn = {
       stream: new TurnStream(),
       held: null,
@@ -176,10 +245,22 @@ export class AcpBrain implements Brain {
     }
     if (this.turn !== turn) return; // stopped meanwhile
     this.state = "busy";
+    let sessionId = run.sessionId;
+    if (!sessionId)
+      try {
+        sessionId = await this.openSession(run);
+      } catch (e) {
+        await this.kill(run);
+        this.state = "failed";
+        this.detail = (e as Error).message;
+        this.finishTurn(turn, "error", (e as Error).message);
+        return;
+      }
+    if (this.turn !== turn) return;
     turn.held = run.fenced ? null : [];
     try {
       const res = await run.conn.agent.request("session/prompt", {
-        sessionId: run.sessionId,
+        sessionId,
         prompt: [{ type: "text", text }],
       });
       if (turn.failed) {
@@ -208,25 +289,80 @@ export class AcpBrain implements Brain {
     if (this.turn !== turn) return;
     this.turn = null;
     if (this.state === "busy") this.state = this.run ? "ready" : "stopped";
+    // The cheap role: the next job starts from a fresh session.
+    const run = this.run;
+    if (this.opts.sessionPerTurn && run?.sessionId) void this.closeSession(run);
+  }
+
+  /** Close the open session (the process stays); the next turn opens a new one. */
+  private async closeSession(run: Running) {
+    const sessionId = run.sessionId;
+    if (!sessionId) return;
+    run.sessionId = null;
+    run.fenced = false;
+    await run.conn.agent.request("session/close", { sessionId }).catch(() => {});
   }
 
   async cancel(): Promise<void> {
-    const turn = this.turn;
+    const turn = this.turn ?? this.loose;
     if (!turn) return;
     turn.approvals.refuseAll();
     const run = this.run;
-    if (run && !turn.stream.done)
+    if (turn === this.loose) {
+      if (run?.sessionId)
+        await run.conn.agent.notify("session/cancel", { sessionId: run.sessionId }).catch(() => {});
+      this.endLoose("cancelled");
+      return;
+    }
+    if (run?.sessionId && !turn.stream.done)
       await run.conn.agent.notify("session/cancel", { sessionId: run.sessionId }).catch(() => {});
     else if (!run) this.finishTurn(turn, "cancelled");
   }
 
   answerApproval(id: string, allow: boolean): boolean {
-    return this.turn?.approvals.answer(id, allow) ?? false;
+    return (
+      (this.turn?.approvals.answer(id, allow) ?? false) ||
+      (this.loose?.approvals.answer(id, allow) ?? false)
+    );
+  }
+
+  /** The turn Claude Code started by itself, opened on its first sign. */
+  private looseTurn(): Turn {
+    if (!this.loose) {
+      const turn: Turn = {
+        stream: new TurnStream(),
+        unprompted: true,
+        held: null,
+        approvals: new Approvals(this.opts.approvalTimeoutMs),
+        tools: new Map(),
+      };
+      this.loose = turn;
+      this.log("brain: Claude Code started a turn by itself");
+      if (this.unpromptedHandler) this.unpromptedHandler(turn.stream);
+      else this.log("brain: nothing takes unprompted turns; its approvals are refused");
+    }
+    const turn = this.loose;
+    clearTimeout(turn.quiet);
+    turn.quiet = setTimeout(
+      () => this.loose === turn && this.endLoose("end_turn"),
+      this.opts.unpromptedQuietMs ?? UNPROMPTED_QUIET_MS,
+    );
+    return turn;
+  }
+
+  private endLoose(reason: StopReason, message?: string) {
+    const turn = this.loose;
+    if (!turn) return;
+    this.loose = null;
+    clearTimeout(turn.quiet);
+    turn.approvals.refuseAll();
+    turn.stream.end(reason, message);
   }
 
   async stop(): Promise<void> {
     this.stopping = true;
     try {
+      if (this.loose) this.endLoose("cancelled", "the brain stopped");
       if (this.turn) this.finishTurn(this.turn, "cancelled", "the brain stopped");
       const run = this.run ?? (await this.starting?.catch(() => null)) ?? null;
       if (run) await this.kill(run);
@@ -265,7 +401,7 @@ export class AcpBrain implements Brain {
   }
 
   private async start(): Promise<Running> {
-    const cwd = join(this.opts.dir, this.opts.role);
+    const cwd = this.cwd;
     mkdirSync(cwd, { recursive: true, mode: 0o700 });
     const command = this.opts.command ?? [process.execPath, adapterEntry()];
     const proc = Bun.spawn(command, {
@@ -294,7 +430,7 @@ export class AcpBrain implements Brain {
       },
     });
     const conn = this.client().connect(acp.ndJsonStream(output, proc.stdout));
-    const partial = { proc, conn, stderrTail } as Running;
+    const partial = { proc, conn, stderrTail, sessionId: null, fenced: false } as Running;
     void proc.exited.then((code) => this.exited(partial, code));
     const timeoutMs = this.opts.startTimeoutMs ?? 60_000;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -305,8 +441,14 @@ export class AcpBrain implements Brain {
       );
     });
     try {
-      const opened = await Promise.race([this.open(conn, cwd), timeout]);
-      return Object.assign(partial, opened, { fenced: false });
+      await Promise.race([
+        (async () => {
+          await this.initialize(conn);
+          await this.openSession(partial);
+        })(),
+        timeout,
+      ]);
+      return partial;
     } catch (e) {
       const tail = stderrTail.at(-1);
       await this.kill(partial);
@@ -316,26 +458,36 @@ export class AcpBrain implements Brain {
     }
   }
 
-  /** `initialize`, then resume the kept session or open a new one, set the mode and check it. */
-  private async open(conn: acp.ClientConnection, cwd: string): Promise<{ sessionId: string }> {
+  private async initialize(conn: acp.ClientConnection) {
     await conn.agent.request("initialize", {
       protocolVersion: acp.PROTOCOL_VERSION,
       clientCapabilities: {},
       clientInfo: { name: "openshrimp-hub", version: "0.0.0" },
     });
+  }
+
+  /** Resume the kept session or open a new one, set the mode and check it. */
+  private async openSession(run: Running): Promise<string> {
+    const conn = run.conn;
     const params = sessionParams({
-      cwd,
+      cwd: this.cwd,
       instructions: this.opts.instructions,
-      mcp: this.opts.mcp(),
+      mcp: this.opts.mcp ? this.opts.mcp() : null,
       model: this.opts.model,
+      tools: this.opts.tools,
       allowedTools: this.opts.allowedTools,
+      harnessAllowed: this.opts.harnessAllowed,
+      // A session that is never resumed needs no transcript on disk.
+      ...(this.keep ? {} : { persist: false }),
     });
     const kept = this.storedSession();
     let sessionId: string | undefined;
+    let created = Date.now();
     if (kept) {
       try {
         await conn.agent.request("session/resume", { sessionId: kept, ...params });
         sessionId = kept;
+        created = this.session()?.created ?? created;
         this.log(`brain: resumed session ${kept}`);
       } catch (e) {
         this.log(
@@ -345,11 +497,12 @@ export class AcpBrain implements Brain {
     }
     if (!sessionId) {
       sessionId = (await conn.agent.request("session/new", params)).sessionId;
-      this.sessions.set(this.opts.role, {
-        sessionId,
-        provider: this.provider,
-        created: new Date().toISOString(),
-      } satisfies SessionRecord);
+      if (this.keep)
+        this.sessions.set(this.opts.role, {
+          sessionId,
+          provider: this.provider,
+          created: new Date(created).toISOString(),
+        } satisfies SessionRecord);
       this.log(`brain: new session ${sessionId} (${this.provider}, adapter ${safeVersion()})`);
     }
     const set = await conn.agent.request("session/set_config_option", {
@@ -362,7 +515,10 @@ export class AcpBrain implements Brain {
       await conn.agent.request("session/close", { sessionId }).catch(() => {});
       throw new Error(`fence: ${problems.join("; ")}`);
     }
-    return { sessionId };
+    run.sessionId = sessionId;
+    run.created = created;
+    run.fenced = false;
+    return sessionId;
   }
 
   private client() {
@@ -373,16 +529,18 @@ export class AcpBrain implements Brain {
         const refuse = reject
           ? { outcome: { outcome: "selected" as const, optionId: reject.optionId } }
           : { outcome: { outcome: "cancelled" as const } };
-        const turn = this.turn;
         const allowOnce = params.options.find((o) => o.kind === "allow_once");
-        if (!turn || turn.failed || !this.run || params.sessionId !== this.run.sessionId) {
-          this.log("brain: refused an approval request outside a turn");
+        if (!this.run || params.sessionId !== this.run.sessionId) {
+          this.log("brain: refused an approval request for another session");
           return refuse;
         }
-        if (turn.held && !this.run.fenced) {
+        if (!this.run.fenced) {
           this.log("brain: refused an approval request before the fence check");
           return refuse;
         }
+        // Outside a prompt of ours: Claude Code works by itself; the same policy applies.
+        const turn = this.turn ?? this.looseTurn();
+        if (turn.failed || (turn.unprompted && !this.unpromptedHandler)) return refuse;
         const { id, answer } = turn.approvals.ask();
         const meta = (params.toolCall._meta as { claudeCode?: { toolName?: unknown } } | undefined)
           ?.claudeCode;
@@ -399,27 +557,46 @@ export class AcpBrain implements Brain {
           : refuse;
       })
       .onNotification("session/update", ({ params }) => {
-        if (params.sessionId !== this.run?.sessionId) return;
-        const e = toEvent(params.update, this.turn?.tools);
+        if (!this.run?.sessionId || params.sessionId !== this.run.sessionId) return;
+        const e = toEvent(params.update, (this.turn ?? this.loose)?.tools);
         if (e) this.emit(e);
       })
       .onNotification("*", ({ method, params }) => {
         if (method !== "_claude/sdkMessage") return;
-        const p = params as { sessionId?: string; message?: InitMessage };
-        if (p.message?.type === "system" && p.message.subtype === "init") this.onInit(p.message);
+        const p = params as { sessionId?: string; message?: InitMessage & { state?: unknown } };
+        if (p.message?.type !== "system") return;
+        if (p.message.subtype === "init") this.onInit(p.message);
+        else if (
+          p.message.subtype === "session_state_changed" &&
+          this.run?.sessionId &&
+          p.sessionId === this.run.sessionId
+        )
+          this.onSessionState(String(p.message.state));
       });
+  }
+
+  /**
+   * Claude Code's session state: `running` with no prompt of ours open is a turn it started by
+   * itself; `idle` ends that turn.
+   */
+  private onSessionState(state: string) {
+    if (state === "running" && !this.turn && this.run?.fenced) this.looseTurn();
+    else if (state === "idle" && this.loose) this.endLoose("end_turn");
   }
 
   /** Claude Code's init message, at the start of a turn: the fence check. */
   private onInit(init: InitMessage) {
     const run = this.run;
-    const turn = this.turn;
+    const turn = this.turn ?? this.loose;
     if (!run) return;
     const where = {
       claudeDir: claudeDir(this.opts.env ?? process.env),
-      cwd: join(this.opts.dir, this.opts.role),
+      cwd: this.cwd,
     };
-    const problems = checkInit(init, where);
+    const problems = checkInit(init, where, {
+      tools: this.opts.tools,
+      hubServer: this.opts.mcp !== null,
+    });
     if (problems.length) {
       const why = `fence: ${problems.join("; ")}`;
       this.log(`brain: ${why}; the session is closed`);
@@ -433,7 +610,7 @@ export class AcpBrain implements Brain {
       return;
     }
     const mcp = hubServerStatus(init);
-    if (mcp && mcp !== "connected")
+    if (this.opts.mcp && mcp && mcp !== "connected")
       this.log(`brain: the hub's MCP server is ${mcp} in the brain's session`);
     this.lastInit = {
       tools: (init.tools as unknown[]).map(String),
@@ -443,8 +620,9 @@ export class AcpBrain implements Brain {
     };
     if (!run.fenced) {
       run.fenced = true;
+      const hubTools = this.lastInit.tools.filter((t) => t.startsWith("mcp__")).length;
       this.log(
-        `brain: fence checked (tools: ${this.lastInit.tools.length} of the hub's, Claude Code's own plugins: ${this.lastInit.plugins.join(", ") || "none"}, model ${this.lastInit.model}, mode ${MODE})`,
+        `brain: fence checked (tools: ${hubTools} of the hub's, ${this.lastInit.tools.length - hubTools} of the harness's, Claude Code's own plugins: ${this.lastInit.plugins.join(", ") || "none"}, model ${this.lastInit.model}, mode ${MODE})`,
       );
     }
     if (turn?.held) {
@@ -455,9 +633,9 @@ export class AcpBrain implements Brain {
   }
 
   private emit(e: BrainEvent) {
-    const turn = this.turn;
-    if (!turn) return this.opts.unprompted?.(e);
-    if (turn.failed) return;
+    // No prompt of ours open: Claude Code works by itself (only once the session is fenced).
+    const turn = this.turn ?? (this.run?.fenced ? this.looseTurn() : null);
+    if (!turn || turn.failed) return;
     if (turn.held) turn.held.push(e);
     else turn.stream.push(e);
   }
@@ -467,7 +645,9 @@ export class AcpBrain implements Brain {
     if (this.run === run) this.run = null;
     this.state = "failed";
     this.detail = why;
-    await run.conn.agent.request("session/close", { sessionId: run.sessionId }).catch(() => {});
+    if (this.loose) this.endLoose("error", why);
+    if (run.sessionId)
+      await run.conn.agent.request("session/close", { sessionId: run.sessionId }).catch(() => {});
     await this.kill(run);
   }
 
@@ -485,6 +665,7 @@ export class AcpBrain implements Brain {
     run.conn.close();
     if (!wasCurrent || this.stopping) return;
     this.log(`brain: ${why}; the next sentence starts it again`);
+    if (this.loose) this.endLoose("error", why);
     if (this.turn) this.finishTurn(this.turn, "error", why);
     this.state = "stopped";
     this.detail = why;

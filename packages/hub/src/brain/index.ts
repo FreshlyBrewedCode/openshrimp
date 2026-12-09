@@ -5,35 +5,98 @@ import type { Log } from "../hub.ts";
 import { AcpBrain } from "./acp.ts";
 import { ApiBrain } from "./api.ts";
 import { BRAIN_ROLES, type Brain, type BrainRole, type BrainStatus } from "./brain.ts";
-import { RUNS_WITHOUT_ASKING } from "./policy.ts";
-import { describeProvider, loadRoles, type LoadedRoles, type ProviderConfig } from "./roles.ts";
+import { CHEAP_INSTRUCTIONS } from "./cheap.ts";
+import { HARNESS_RUNS, RUNS_WITHOUT_ASKING } from "./policy.ts";
+import {
+  describeProvider,
+  loadRoles,
+  modelFor,
+  toolsFor,
+  type AcpProviderConfig,
+  type LoadedRoles,
+  type ProviderConfig,
+  type ToolsConfig,
+} from "./roles.ts";
 
 export * from "./brain.ts";
+export { HANDOVER_FILE, readHandover } from "./log.ts";
 export { AcpBrain } from "./acp.ts";
 export { ApiBrain } from "./api.ts";
 export { FakeBrain, type FakeStep, type FakeTurn } from "./fake.ts";
 export { loadRoles, parseRoles, ROLES_FILE, type ProviderConfig, type Roles } from "./roles.ts";
-export { approvalQuestion, policyFor, RUNS_WITHOUT_ASKING, TOOL_POLICY } from "./policy.ts";
+export {
+  approvalQuestion,
+  HARNESS_POLICY,
+  policyFor,
+  RUNS_WITHOUT_ASKING,
+  TOOL_POLICY,
+} from "./policy.ts";
+export { CHEAP_INSTRUCTIONS, complete, compress, type CheapResult } from "./cheap.ts";
 export { BrainLog, formatEntry, readBrainLog } from "./log.ts";
 
 /** The owner of the widgets the brain makes over MCP (not `token:<name>`: no user token can take it). */
 export const BRAIN_OWNER = "brain";
 
+const INSTRUCTIONS = readFileSync(new URL("./instructions.md", import.meta.url), "utf8").trim();
+
 /**
  * The instructions every assistant session starts with (they replace the harness's own): the
- * shrimp's persona for the overlay, in one file (`instructions.md`). Small: every token of it
- * is in every session.
+ * shrimp's persona for the overlay, in one file (`instructions.md`), with one line that says
+ * which tools of its own the brain has. Small: every token of it is in every session.
  */
-export const ASSISTANT_INSTRUCTIONS = readFileSync(
-  new URL("./instructions.md", import.meta.url),
-  "utf8",
-).trim();
+export function assistantInstructions(tools: ToolsConfig = "default"): string {
+  const line =
+    tools === "none"
+      ? "You have no shell, files or web."
+      : "Your own tools are yours to use (look things up on the web when asked); a command or a file outside your folder asks the user first.";
+  return INSTRUCTIONS.replace("{{tools}}", line);
+}
+
+/** The assistant's instructions with the harness's tools on (the default). */
+export const ASSISTANT_INSTRUCTIONS = assistantInstructions("default");
 
 /**
  * Hub tools the assistant calls without asking (the table in policy.ts). Running apps' own
  * actions run too, but their names change, so the talk flow answers those approvals itself.
  */
 export const ASSISTANT_AUTO_ALLOW = RUNS_WITHOUT_ASKING;
+
+/** The brain's folder for a role (its working directory): `<data dir>/brain/<role>/`. */
+export const brainFolder = (dataDir: string, role: BrainRole) => join(dataDir, "brain", role);
+
+/**
+ * The ACP brain for a role, as `brain.json` configures it:
+ * - **assistant:** our instructions, the hub's MCP server, the harness's tools as configured
+ *   (default: all), one persistent session kept and resumed;
+ * - **cheap:** a short instruction, no MCP server, no tools, a small model (`haiku`), a fresh
+ *   session for every job (not kept).
+ */
+export function makeAcpBrain(
+  role: BrainRole,
+  acp: AcpProviderConfig,
+  o: { dataDir: string; mcp?: () => { url: string; token: string }; log?: Log },
+): AcpBrain {
+  const tools = toolsFor(role, acp);
+  const common = { dir: join(o.dataDir, "brain"), role, model: modelFor(role, acp), log: o.log };
+  if (role === "cheap")
+    return new AcpBrain({
+      ...common,
+      instructions: CHEAP_INSTRUCTIONS,
+      mcp: null,
+      tools: "none",
+      keepSession: false,
+      sessionPerTurn: true,
+    });
+  if (!o.mcp) throw new Error("the assistant needs the hub's MCP server");
+  return new AcpBrain({
+    ...common,
+    instructions: assistantInstructions(tools),
+    mcp: o.mcp,
+    tools,
+    allowedTools: ASSISTANT_AUTO_ALLOW,
+    harnessAllowed: HARNESS_RUNS,
+  });
+}
 
 export interface BrainsOptions {
   configDir: string;
@@ -81,21 +144,18 @@ export class Brains {
         this.reasons.set(role, "needs a data dir");
         continue;
       }
+      const dataDir = opts.dataDir;
       const brain = opts.make
         ? opts.make(role, config, this.token)
         : "api" in config
           ? new ApiBrain(config.api)
-          : new AcpBrain({
-              dir: join(opts.dataDir, "brain"),
-              role,
-              instructions: ASSISTANT_INSTRUCTIONS,
+          : makeAcpBrain(role, config.acp, {
+              dataDir,
               mcp: () => ({ url: opts.mcpUrl(), token: this.token }),
-              model: config.acp.model,
-              allowedTools: role === "assistant" ? ASSISTANT_AUTO_ALLOW : [],
               log,
             });
       this.brains.set(role, brain);
-      log(`brain: ${role} is ${describeProvider(config)}; it starts on first use`);
+      log(`brain: ${role} is ${describeProvider(config, role)}; it starts on first use`);
     }
   }
 
@@ -125,7 +185,7 @@ export class Brains {
       const b = this.brains.get(role);
       if (!c || !b) return `${role} off`;
       const st = b.status();
-      return `${role} ${describeProvider(c)}${st.state === "failed" ? ` (${st.detail})` : ""}`;
+      return `${role} ${describeProvider(c, role)}${st.state === "failed" ? ` (${st.detail})` : ""}`;
     }).join(", ");
   }
 

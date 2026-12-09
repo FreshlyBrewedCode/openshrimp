@@ -4,7 +4,8 @@
 //
 // A prompt's text picks the turn: "hello" (text and a read-only tool call), "approve" (asks
 // for a tool and says what it was told), "slow" (streams until cancelled), "silent" (no init
-// message), "crash" (exits).
+// message), "crash" (exits), "wake" (ends at once, then starts a turn by itself 100 ms later:
+// running, a tool call, a Bash approval, a word, idle; as Claude Code after a background task).
 import { appendFileSync } from "node:fs";
 import * as acp from "@agentclientprotocol/sdk";
 
@@ -153,6 +154,51 @@ const app = acp
       });
       await say(`answer: ${chosen}`);
       return { stopReason: cancelled.has(sessionId) ? "cancelled" : "end_turn" };
+    }
+    /** A turn Claude Code starts by itself: no prompt open, its state goes running, then idle. */
+    const wake = async () => {
+      const state = (s: string) =>
+        client.notify("_claude/sdkMessage", {
+          sessionId,
+          message: { type: "system", subtype: "session_state_changed", state: s },
+        });
+      await state("running");
+      const toolCall = {
+        toolCallId: "w1",
+        title: "Bash",
+        status: "pending" as const,
+        rawInput: { command: "echo tea" },
+        _meta: { claudeCode: { toolName: "Bash" } },
+      };
+      await update({ sessionUpdate: "tool_call", ...toolCall });
+      const res: acp.RequestPermissionResponse = await client.request(
+        "session/request_permission",
+        {
+          sessionId,
+          toolCall,
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "reject", name: "Reject", kind: "reject_once" },
+          ],
+        },
+      );
+      const chosen = res.outcome.outcome === "selected" ? res.outcome.optionId : "cancelled";
+      log({ wakePermission: chosen });
+      await update({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "w1",
+        status: chosen === "allow" ? "completed" : "failed",
+      });
+      await update({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "tea is ready" },
+      });
+      await state("idle");
+    };
+    if (text === "wake") {
+      setTimeout(() => void wake(), 100);
+      await say("I'll be back");
+      return { stopReason: "end_turn" };
     }
     if (text === "slow") {
       for (let i = 0; i < 400 && !cancelled.has(sessionId); i++) {

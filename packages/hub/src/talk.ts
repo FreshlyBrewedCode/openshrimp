@@ -2,33 +2,75 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { SAY_MAX, TALK_TEXT_MAX, type Talk } from "@openshrimp/protocol";
 import { APPROVAL_TIMEOUT_MS, type Brain, type BrainEvent } from "./brain/brain.ts";
 import { toolName } from "./brain/claude-code.ts";
-import { cut, LOG_CUT, type BrainLog } from "./brain/log.ts";
-import { approvalQuestion, policyFor } from "./brain/policy.ts";
+import { cut, LOG_CUT, writeHandover, type BrainLog } from "./brain/log.ts";
+import { approvalQuestion, policyFor, TOOL_POLICY } from "./brain/policy.ts";
 import type { Clock, Hub, Log } from "./hub.ts";
+import { localTimeZone, wallTime } from "./wallclock.ts";
 
 /**
- * The talk flow (#108, epic #100): a sentence in, a bubble out.
+ * The talk flow (#108, #115, epic #100): a sentence in, a bubble out.
  *
- *   idle ─say→ thinking ─reply(done)→ reply ─4 s→ idle
- *                 │     ─reply(awaits)→ reply (awaits) ─30 s→ idle, or the next sentence
+ *   idle ─say→ thinking ─reply(done)→ reply ─4 s after the turn→ idle
+ *                 │     ─reply(awaits)→ reply (awaits) ─a message's time→ listening ─30 s→ idle
  *                 ├─ approval (No / Yes) ─answer or 120 s (No)→ thinking
  *                 └─ error (no brain, resting, failed) ─5 s→ idle
  *   dismiss: cancels the running turn, idle at once.
+ *   The next sentence continues the session from any state but a running turn.
  *
- * One exchange at a time, one talk state per hub: a sentence while a turn runs is refused
- * ("busy"); there is no queue. The state reaches every device as the protocol's `talk` message
- * (`Hub.setTalk`). The bubble's text comes from the `reply` tool the hub offers only to its own
- * brain (mcp.ts); plain text the model writes without it is a fallback, cut at the limit.
+ * One exchange at a time, one talk state per hub: a sentence while the user's turn runs is
+ * refused ("busy"); there is no queue for sentences. The state reaches every device as the
+ * protocol's `talk` message (`Hub.setTalk`). The bubble's text comes from the `reply` and `say`
+ * tools the hub offers only to its own brain (mcp.ts); plain text the model writes without them
+ * is a fallback, cut at the limit.
+ *
+ * **Turns the brain starts by itself** (#115: the harness's own scheduling or background work
+ * brings it back after `reply(done)`): the same policy for its tool calls; the overlay opens
+ * only when it speaks (`say`, or `reply`) or needs an approval. While the user is in an exchange
+ * (anything on the overlay), its bubble waits its turn and shows once the overlay is idle; its
+ * approvals are refused then. The user's next sentence takes over from it.
+ *
+ * **The daily rotation** (#115): the first sentence after the hub's local day changed (never
+ * mid-exchange) first asks the old session for a short summary, then opens a new session and
+ * hands the summary over with that sentence. A failed summary still rotates.
  */
 
-/** The bubble's limit, in characters: the `reply` tool's description says it, the tool enforces it. */
+/** The bubble's limit, in characters: `reply`'s and `say`'s descriptions say it, the tools enforce it. */
 export const REPLY_LIMIT = TALK_TEXT_MAX;
 /** A reply that ends stays this long after the turn ends, then the overlay closes. */
 export const REPLY_ENDS_MS = 4000;
-/** A reply that awaits keeps the exchange open this long for the user's next sentence. */
-export const AWAIT_MS = 30_000;
+/** A message's time on screen: this for the first line … */
+export const MESSAGE_MS = 4000;
+/** … and this for every further line (the overlay's pacing, #101). */
+export const MESSAGE_LINE_MS = 1500;
+/** About this many characters fit one line of the bubble (an estimate for the timing only). */
+export const CHARS_PER_LINE = 17;
+/** After a reply that awaits, the shrimp listens this long for the next sentence, then closes. */
+export const LISTEN_MS = 30_000;
+/** @deprecated the listening time-out; use `LISTEN_MS`. */
+export const AWAIT_MS = LISTEN_MS;
 /** An error bubble stays this long. */
 export const ERROR_MS = 5000;
+/** Bubbles the brain says by itself while the user is in an exchange wait; at most this many. */
+export const SAY_QUEUE_MAX = 3;
+/** The daily rotation's summary must come within this long; else the session rotates without. */
+export const SUMMARY_TIMEOUT_MS = 60_000;
+/** The handed-over summary is cut to this many characters. */
+export const SUMMARY_MAX = 1000;
+
+/** How long a message stays on screen: 4 s, plus 1.5 s for each line after the first. */
+export function messageMs(text: string): number {
+  const lines = Math.max(1, Math.ceil(text.length / CHARS_PER_LINE));
+  return MESSAGE_MS + MESSAGE_LINE_MS * (lines - 1);
+}
+
+/** What the old session is asked at the daily rotation. */
+export const SUMMARY_PROMPT =
+  '[hub] A new day has begun: this conversation ends now and a fresh one starts. Write what you will want to know in it: open promises, the user\'s preferences, things still running or scheduled. At most 600 characters, plain text. Do not call reply, say or any other tool. If there is nothing, write "nothing".';
+
+/** The first sentence of a new session, with the summary handed over. */
+export function handoverPrompt(summary: string, sentence: string): string {
+  return `[hub] Carried over from your previous session (the day before):\n${summary}\n\n[the user]\n${sentence}`;
+}
 
 /** The short bubbles the hub writes itself (the brain writes every other one). */
 export const BUBBLES = {
@@ -52,17 +94,35 @@ export interface TalkFlowOptions {
   brainLog?: BrainLog | null;
   /** Whether a tool name is a running app's action right now (those run without asking). */
   isAppAction?: (tool: string) => boolean;
+  /** The brain's own folder: the harness's file writes inside it run without asking. */
+  brainFolder?: string;
   approvalTimeoutMs?: number;
+  /** The zone the daily rotation counts days in (default: the hub's, `TZ`). */
+  timeZone?: string;
+}
+
+interface Bubble {
+  text: string;
+  done: boolean;
 }
 
 interface Exchange {
   brain: Brain;
+  /** The brain started this turn by itself. */
+  unprompted: boolean;
+  /** An unprompted turn that has the overlay (it spoke, or asked). */
+  shown: boolean;
+  /** `summary`: the daily rotation asks the old session for its summary first. */
+  phase: "summary" | "turn";
   /** The last reply the brain gave in this turn. */
-  reply: { text: string; done: boolean } | null;
+  reply: Bubble | null;
   /** Plain model text, the fallback. */
   text: string;
   approval: { id: string; tool: string; cancelTimer: () => void } | null;
+  /** Closed by the user (or taken over by the user's sentence): its events are ignored. */
   dismissed: boolean;
+  /** The harness's own tool calls seen, for the log (their input comes with the first event). */
+  harness: Map<string, { name: string; input: unknown }>;
   /** Resolves when the brain's turn has ended. */
   ended: Promise<void>;
 }
@@ -72,6 +132,8 @@ const HUB_PREFIX = toolName("");
 export class TalkFlow {
   private turn: Exchange | null = null;
   private cancelTimer: (() => void) | null = null;
+  /** Bubbles the brain said by itself while the overlay was taken, in order. */
+  private readonly waiting: Bubble[] = [];
   private readonly log: Log;
   private closed = false;
 
@@ -84,9 +146,14 @@ export class TalkFlow {
     return this.opts.hub.talkState();
   }
 
-  /** A turn is running (a sentence is with the brain, or still finishing after a reply). */
+  /** The user's turn is running (a sentence is with the brain, or finishing after a reply). */
   get busy(): boolean {
-    return this.turn !== null && !this.turn.dismissed;
+    return this.turn !== null && !this.turn.dismissed && !this.turn.unprompted;
+  }
+
+  /** Bubbles that wait for the overlay (said by the brain while the user was in an exchange). */
+  get queued(): number {
+    return this.waiting.length;
   }
 
   /** A sentence from the user (`POST /api/say`, `openshrimp say`, a device's `say` event). */
@@ -113,30 +180,163 @@ export class TalkFlow {
         error: `no brain: ${why} (see docs/agents/hub.md, the brain)`,
       };
     }
+    // The user's sentence takes over from a turn the brain started by itself (the brain ends
+    // it on send); its open question is refused.
+    if (this.turn?.unprompted && !this.turn.dismissed) this.supersede(this.turn);
     // A dismissed turn may still be finishing its cancel: let it end first (briefly).
     const previous = this.turn;
-    if (previous)
+    if (previous?.dismissed && !previous.unprompted)
       await Promise.race([
         previous.ended,
         new Promise((r) => this.opts.clock.later(5000, () => r(null))),
       ]);
     if (this.busy || this.closed)
       return { ok: false, status: 409, error: "busy: another sentence came first" };
-    let ended!: () => void;
-    const x: Exchange = {
-      brain,
-      reply: null,
-      text: "",
-      approval: null,
-      dismissed: false,
-      ended: new Promise<void>((r) => (ended = r)),
-    };
+    // The daily rotation: never in the middle of an exchange (the shrimp waits for an answer).
+    const now = this.view();
+    const midExchange = now.state === "listening" || (now.state === "reply" && now.awaits);
+    const rotate = !midExchange && this.dayChanged(brain);
+    const x = this.exchange(brain, false);
     this.turn = x;
     this.opts.brainLog?.append({ kind: "say", text, from });
     this.log(`talk: a sentence from ${from} (${text.length} characters) goes to the brain`);
     this.show({ t: "talk", state: "thinking" });
-    void this.run(x, brain.send(text)).finally(ended);
+    void (async () => {
+      const prompt = rotate ? await this.rotate(x, text) : text;
+      if (x.dismissed || this.closed) return this.endExchange(x);
+      await this.run(x, brain.send(prompt));
+    })().finally(() => x.resolveEnded());
     return { ok: true, talk: this.view() };
+  }
+
+  /**
+   * A turn the brain started by itself (the harness's own scheduling or background work): its
+   * tool calls run under the same policy; it reaches the user through `say`, `reply`, an
+   * approval or a widget.
+   */
+  unprompted(events: AsyncIterable<BrainEvent>) {
+    const brain = this.opts.brain();
+    // An earlier turn of its own still finishing here is over: the brain started the next.
+    if (this.turn?.unprompted && !this.turn.dismissed) this.endExchange(this.turn);
+    if (!brain || this.closed || (this.turn && !this.turn.dismissed)) {
+      // Nothing to take it (no brain, or the user's turn runs): its approvals are refused.
+      void (async () => {
+        for await (const e of events) if (e.type === "approval") brain?.answerApproval(e.id, false);
+      })();
+      return;
+    }
+    const x = this.exchange(brain, true);
+    this.turn = x;
+    this.opts.brainLog?.append({ kind: "unprompted" });
+    this.log("talk: the brain started a turn by itself");
+    void this.run(x, events).finally(() => x.resolveEnded());
+  }
+
+  private exchange(brain: Brain, unprompted: boolean): Exchange & { resolveEnded: () => void } {
+    let resolveEnded!: () => void;
+    return {
+      brain,
+      unprompted,
+      shown: false,
+      phase: "turn",
+      reply: null,
+      text: "",
+      approval: null,
+      dismissed: false,
+      harness: new Map(),
+      ended: new Promise<void>((r) => (resolveEnded = r)),
+      resolveEnded: () => resolveEnded(),
+    };
+  }
+
+  /** The user's sentence takes over: the brain's own turn is left to end, unseen. */
+  private supersede(x: Exchange) {
+    x.dismissed = true;
+    const a = x.approval;
+    if (a) {
+      a.cancelTimer();
+      x.approval = null;
+      x.brain.answerApproval(a.id, false);
+      this.opts.brainLog?.append({
+        kind: "answer",
+        tool: a.tool,
+        answer: "no",
+        by: "the user's sentence",
+      });
+    }
+  }
+
+  // ---------- the daily rotation ----------
+
+  /** The kept session was opened on another local day than today. */
+  private dayChanged(brain: Brain): boolean {
+    const s = brain.session();
+    if (!s) return false;
+    return this.day(s.created) !== this.day(this.opts.clock.now());
+  }
+
+  private day(ms: number): string {
+    const w = wallTime(ms, this.opts.timeZone ?? localTimeZone());
+    return `${w.year}-${w.month}-${w.day}`;
+  }
+
+  /**
+   * Ask the old session for its summary, rotate, and return the sentence with the summary handed
+   * over (or alone, when there is none). A failed summary still rotates.
+   */
+  private async rotate(x: Exchange, sentence: string): Promise<string> {
+    const old = x.brain.session();
+    x.phase = "summary";
+    this.log(`talk: a new day: session ${old?.id ?? "?"} hands over and rotates`);
+    let text = "";
+    let error: string | undefined;
+    let timedOut = false;
+    const cancel = this.opts.clock.later(SUMMARY_TIMEOUT_MS, () => {
+      timedOut = true;
+      void x.brain.cancel();
+    });
+    try {
+      for await (const e of x.brain.send(SUMMARY_PROMPT)) {
+        if (e.type === "text") text += e.text;
+        else if (e.type === "approval") x.brain.answerApproval(e.id, false);
+        else if (e.type === "end" && e.reason !== "end_turn")
+          error = timedOut
+            ? `no summary within ${SUMMARY_TIMEOUT_MS / 1000} s`
+            : `${e.reason}${e.message ? `: ${e.message}` : ""}`;
+      }
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      cancel();
+    }
+    const clean = text.replace(/\s+/g, " ").trim();
+    const summary =
+      error || !clean || /^nothing[.!]?$/i.test(clean) ? null : cut(clean, SUMMARY_MAX);
+    if (!error && !clean) error = "no summary came back";
+    try {
+      await x.brain.rotate();
+    } catch (e) {
+      this.log(`talk: the rotation failed: ${(e as Error).message}`);
+      error ??= `rotation: ${(e as Error).message}`;
+    }
+    x.phase = "turn";
+    this.opts.brainLog?.append({
+      kind: "rotate",
+      ...(old ? { from: old.id } : {}),
+      ...(summary ? { summary } : {}),
+      ...(error ? { error: cut(error, 300) } : {}),
+    });
+    if (this.opts.brainLog)
+      writeHandover(this.opts.brainLog.dir, {
+        at: new Date(this.opts.clock.now()).toISOString(),
+        ...(old ? { from: old.id } : {}),
+        summary,
+        ...(error ? { error } : {}),
+      });
+    this.log(
+      `talk: rotated${summary ? ` with a summary (${summary.length} characters)` : ` without a summary${error ? ` (${error})` : ""}`}`,
+    );
+    return summary ? handoverPrompt(summary, sentence) : sentence;
   }
 
   /** Yes or No to the approval on show (`approval`: the id the device saw, if it says). */
@@ -150,11 +350,14 @@ export class TalkFlow {
     return { ok: true, talk: this.view() };
   }
 
-  /** Close the overlay; a running turn is cancelled. */
+  /**
+   * Close the overlay; the user's running turn is cancelled, and so is a turn the brain started
+   * by itself once it is on the overlay (one that works unseen goes on).
+   */
   dismiss(by: string): TalkResult {
     this.clearTimer();
     const x = this.turn;
-    if (x && !x.dismissed) {
+    if (x && !x.dismissed && (!x.unprompted || x.shown)) {
       x.dismissed = true;
       x.approval?.cancelTimer();
       x.approval = null;
@@ -162,38 +365,88 @@ export class TalkFlow {
       this.opts.brainLog?.append({ kind: "dismiss", by });
       this.log(`talk: dismissed by ${by}; the turn is cancelled`);
     }
-    this.show({ t: "talk", state: "idle" });
+    this.toIdle();
     return { ok: true, talk: this.view() };
   }
 
   /** The `reply` tool, called by the hub's own brain over MCP. */
   reply(rawText: unknown, done: unknown): CallToolResult {
+    return this.speak(rawText, done, "reply");
+  }
+
+  /**
+   * The `say` tool: the brain speaks up by itself. Inside the user's turn it is `reply`; from
+   * idle it opens the overlay; while the user is in an exchange it waits its turn.
+   */
+  speakUp(rawText: unknown, done: unknown): CallToolResult {
+    return this.speak(rawText, done, "say");
+  }
+
+  private speak(rawText: unknown, done: unknown, via: "reply" | "say"): CallToolResult {
     if (typeof rawText !== "string" || typeof done !== "boolean")
-      return result("reply needs text (a string) and done (true or false).", true);
+      return result(`${via} needs text (a string) and done (true or false).`, true);
     const text = rawText.trim();
     if (!text) return result("The text is empty: say something.", true);
     if (text.length > REPLY_LIMIT)
       return result(
-        `Too long: ${text.length} characters. The bubble holds ${REPLY_LIMIT}; say it shorter and call reply again.`,
+        `Too long: ${text.length} characters. The bubble holds ${REPLY_LIMIT}; say it shorter and call ${via} again.`,
         true,
       );
-    const x = this.turn;
-    if (!x || x.dismissed)
-      return result("Nobody is listening: the user closed the conversation.", true);
-    x.reply = { text, done };
-    this.opts.brainLog?.append({ kind: "reply", text, done });
+    const bubble: Bubble = { text, done };
+    const x = this.turn && !this.turn.dismissed ? this.turn : null;
+    if (x?.phase === "summary")
+      return result("Not now: write the summary as plain text, with no tools.", true);
+    if (!x) {
+      if (via === "reply")
+        return result(
+          "Nobody is listening: the user closed the conversation. To speak up by yourself, use say.",
+          true,
+        );
+      return this.sayByItself(bubble);
+    }
+    if (x.unprompted && !x.shown && this.view().state !== "idle") return this.enqueue(bubble, via);
+    x.shown = true;
+    x.reply = bubble;
+    this.opts.brainLog?.append({ kind: "reply", text, done, ...(via === "say" ? { via } : {}) });
     if (!x.approval)
       this.show({ t: "talk", state: "reply", text, ...(done ? {} : { awaits: true }) });
     return result(
       done
-        ? "Shown. The bubble closes by itself; end your turn."
+        ? "Shown. The bubble closes by itself; end your turn (or keep working and come back later)."
         : "Shown. The user's answer comes as the next message; end your turn.",
+    );
+  }
+
+  /** `say` with no turn running at all: open the overlay now, or wait for it. */
+  private sayByItself(b: Bubble): CallToolResult {
+    if (this.view().state !== "idle") return this.enqueue(b, "say");
+    this.opts.brainLog?.append({ kind: "reply", text: b.text, done: b.done, via: "say" });
+    this.log("talk: the brain speaks up by itself");
+    this.showSettled(b);
+    return result(
+      b.done
+        ? "Shown. The bubble closes by itself."
+        : "Shown. The user's answer comes as the next message.",
+    );
+  }
+
+  private enqueue(b: Bubble, via: "reply" | "say"): CallToolResult {
+    if (this.waiting.length >= SAY_QUEUE_MAX)
+      return result(
+        `The user is in a conversation and ${this.waiting.length} of your messages already wait. Try later, or show a widget.`,
+        true,
+      );
+    this.waiting.push(b);
+    this.opts.brainLog?.append({ kind: "reply", text: b.text, done: b.done, via, queued: true });
+    this.log(`talk: the brain's bubble waits for the overlay (${this.waiting.length} waiting)`);
+    return result(
+      "The user is in another conversation: your message waits its turn and shows when it ends. End your turn.",
     );
   }
 
   /** A tool call the brain made over MCP, with its result: into the brain log. */
   observe(tool: string, args: unknown, r: CallToolResult) {
-    if (tool === "reply") return;
+    if (tool === "reply" || tool === "say") return;
     const out = r.content.map((c) => (c.type === "text" ? c.text : `[${c.type}]`)).join("\n");
     this.opts.brainLog?.append({
       kind: "tool",
@@ -221,7 +474,11 @@ export class TalkFlow {
           end = e;
           break;
         }
-        if (x.dismissed) continue;
+        if (e.type === "tool") this.onTool(x, e);
+        if (x.dismissed) {
+          if (e.type === "approval") x.brain.answerApproval(e.id, false);
+          continue;
+        }
         if (e.type === "text") x.text += e.text;
         else if (e.type === "approval") this.onApproval(x, e);
       }
@@ -230,25 +487,24 @@ export class TalkFlow {
     }
     x.approval?.cancelTimer();
     x.approval = null;
-    if (this.turn === x) this.turn = null;
     this.opts.brainLog?.append({
       kind: "end",
       reason: end.reason,
       ...(end.message ? { message: cut(end.message, 300) } : {}),
     });
     if (end.message) this.log(`talk: the turn ended (${end.reason}): ${end.message}`);
+    this.endExchange(x);
     if (x.dismissed || this.closed) return;
-    if (x.reply) {
-      const { text, done } = x.reply;
-      this.show(
-        { t: "talk", state: "reply", text, ...(done ? {} : { awaits: true }) },
-        done ? REPLY_ENDS_MS : AWAIT_MS,
-      );
+    if (x.unprompted) {
+      // Its plain text is not for the user (it speaks with say or reply); only what it showed.
+      if (x.reply) this.showSettled(x.reply);
+      else if (x.shown) this.toIdle();
       return;
     }
+    if (x.reply) return this.showSettled(x.reply);
     if (end.reason === "limit")
       return this.show({ t: "talk", state: "error", text: BUBBLES.resting }, ERROR_MS);
-    if (end.reason === "cancelled") return this.show({ t: "talk", state: "idle" });
+    if (end.reason === "cancelled") return this.toIdle();
     const fallback = x.text.replace(/\s+/g, " ").trim();
     if (fallback) {
       const text = cut(fallback, REPLY_LIMIT);
@@ -265,17 +521,51 @@ export class TalkFlow {
     );
   }
 
+  private endExchange(x: Exchange) {
+    if (this.turn === x) this.turn = null;
+  }
+
+  /** The harness's own tool calls (web search, a command) go into the brain log as they end. */
+  private onTool(x: Exchange, e: Extract<BrainEvent, { type: "tool" }>) {
+    if (e.name.startsWith(HUB_PREFIX) || e.name in TOOL_POLICY || this.opts.isAppAction?.(e.name))
+      return; // the hub's own: logged with its result by observe()
+    const seen = x.harness.get(e.id) ?? { name: e.name, input: undefined };
+    if (e.input !== undefined) seen.input = e.input;
+    x.harness.set(e.id, seen);
+    if (e.status !== "done" && e.status !== "failed") return;
+    x.harness.delete(e.id);
+    this.opts.brainLog?.append({
+      kind: "tool",
+      tool: seen.name,
+      args: cut(JSON.stringify(seen.input ?? {}), LOG_CUT),
+      result: e.status,
+      ...(e.status === "failed" ? { error: true as const } : {}),
+    });
+  }
+
   private onApproval(x: Exchange, e: Extract<BrainEvent, { type: "approval" }>) {
     const tool = e.tool.startsWith(HUB_PREFIX) ? e.tool.slice(HUB_PREFIX.length) : e.tool;
-    if (policyFor(tool, this.opts.isAppAction ?? (() => false)) === "runs") {
+    const policy = policyFor(tool, e.input, {
+      isAppAction: this.opts.isAppAction,
+      folder: this.opts.brainFolder,
+    });
+    if (policy === "runs") {
       x.brain.answerApproval(e.id, true);
       return;
     }
     // One question at a time: a second while one is open is refused (the brain hears No).
-    if (x.approval) {
+    // A turn the brain started by itself does not interrupt the user's exchange to ask.
+    if (
+      x.approval ||
+      x.phase === "summary" ||
+      (x.unprompted && !x.shown && this.view().state !== "idle")
+    ) {
+      if (x.unprompted && !x.approval)
+        this.log(`talk: ${tool} refused: the user is in an exchange`);
       x.brain.answerApproval(e.id, false);
       return;
     }
+    x.shown = true;
     const question = cut(approvalQuestion(tool, e.input), REPLY_LIMIT);
     const cancelTimer = this.opts.clock.later(
       this.opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS,
@@ -318,15 +608,45 @@ export class TalkFlow {
 
   // ---------- the state ----------
 
-  /** Show a state; with `closeAfter`, back to idle after that long (unless something else came). */
-  private show(talk: Talk, closeAfter?: number) {
+  /**
+   * A bubble whose turn is over: one that ends closes 4 s later; one that awaits shows for a
+   * message's time, then the shrimp listens (30 s) for the next sentence.
+   */
+  private showSettled(b: Bubble) {
+    if (b.done) {
+      this.show({ t: "talk", state: "reply", text: b.text }, REPLY_ENDS_MS);
+      return;
+    }
+    this.show({ t: "talk", state: "reply", text: b.text, awaits: true }, messageMs(b.text), () =>
+      this.show({ t: "talk", state: "listening" }, LISTEN_MS),
+    );
+  }
+
+  /**
+   * Show a state; with `closeAfter`, `next` after that long (default: idle), unless the user's
+   * turn runs by then.
+   */
+  private show(talk: Talk, closeAfter?: number, next?: () => void) {
     this.clearTimer();
     this.opts.hub.setTalk(talk);
     if (closeAfter !== undefined && !this.closed)
       this.cancelTimer = this.opts.clock.later(closeAfter, () => {
         this.cancelTimer = null;
-        if (!this.busy) this.opts.hub.setTalk({ t: "talk", state: "idle" });
+        if (this.busy) return;
+        if (next) next();
+        else this.toIdle();
       });
+  }
+
+  /** The overlay closes; a bubble the brain said meanwhile shows now. */
+  private toIdle() {
+    this.clearTimer();
+    this.opts.hub.setTalk({ t: "talk", state: "idle" });
+    const next = this.closed || this.busy ? undefined : this.waiting.shift();
+    if (next) {
+      this.log("talk: a bubble that waited shows now");
+      this.showSettled(next);
+    }
   }
 
   private clearTimer() {

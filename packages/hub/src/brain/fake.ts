@@ -44,7 +44,13 @@ export interface FakeBrainOptions {
    * it the tool calls are only events.
    */
   call?: (tool: string, input: unknown) => Promise<{ isError?: boolean }>;
+  /** When the kept session was opened (default: now); `rotate()` opens the next one now. */
+  sessionCreated?: number;
+  /** The clock for `session()` (default `Date.now`). */
+  now?: () => number;
 }
+
+type FakeTurnState = { stream: TurnStream; approvals: Approvals; cancelled: boolean };
 
 export class FakeBrain implements Brain {
   readonly provider = "fake";
@@ -52,16 +58,63 @@ export class FakeBrain implements Brain {
   readonly sent: string[] = [];
   /** Every approval answered (or refused), in order. */
   readonly approvals: { tool: string; input: unknown; allowed: boolean }[] = [];
+  /** How often the session was rotated. */
+  rotations = 0;
   private state: BrainState = "stopped";
   private detail: string | undefined;
-  private turn: { stream: TurnStream; approvals: Approvals; cancelled: boolean } | null = null;
+  private turn: FakeTurnState | null = null;
+  /** A turn the fake started by itself (`startUnprompted`). */
+  private loose: FakeTurnState | null = null;
+  private unpromptedHandler: ((turn: AsyncIterable<BrainEvent>) => void) | null = null;
   private wake: (() => void) | null = null;
   private turns = 0;
+  private sessionNo = 1;
+  /** When the kept session was opened; null: none yet (opened by the first `send`). */
+  created: number | null;
 
   constructor(
     private readonly script: FakeTurn[] | ((text: string, n: number) => FakeTurn),
     private readonly opts: FakeBrainOptions = {},
-  ) {}
+  ) {
+    this.created = opts.sessionCreated ?? null;
+  }
+
+  private now(): number {
+    return (this.opts.now ?? Date.now)();
+  }
+
+  session(): { id: string; created: number } | null {
+    return this.created === null
+      ? null
+      : { id: `fake-session-${this.sessionNo}`, created: this.created };
+  }
+
+  async rotate(): Promise<void> {
+    if (this.turn) throw new Error("a turn is running");
+    this.rotations++;
+    this.sessionNo++;
+    this.created = null;
+  }
+
+  onUnprompted(handler: (turn: AsyncIterable<BrainEvent>) => void): void {
+    this.unpromptedHandler = handler;
+  }
+
+  /**
+   * Play a turn the fake starts by itself (as Claude Code does after a background task or its
+   * own scheduling): handed to `onUnprompted`; resolves when it has ended.
+   */
+  async startUnprompted(steps: FakeTurn): Promise<void> {
+    if (this.turn || this.loose) throw new Error("a turn is running");
+    const turn: FakeTurnState = {
+      stream: new TurnStream(),
+      approvals: new Approvals(this.opts.approvalTimeoutMs),
+      cancelled: false,
+    };
+    this.loose = turn;
+    this.unpromptedHandler?.(turn.stream);
+    await this.play(turn, steps);
+  }
 
   status(): BrainStatus {
     return {
@@ -74,12 +127,22 @@ export class FakeBrain implements Brain {
 
   send(text: string): AsyncIterable<BrainEvent> {
     if (this.turn) return endedTurn("error", "busy: a turn is running; cancel it or wait");
+    if (this.loose) {
+      // The user's sentence takes over from the fake's own turn.
+      const loose = this.loose;
+      this.loose = null;
+      loose.cancelled = true;
+      loose.approvals.refuseAll();
+      loose.stream.end("end_turn");
+      this.wake?.();
+    }
     if (this.opts.failStart) {
       this.state = "failed";
       this.detail = this.opts.failStart;
       return endedTurn("error", this.opts.failStart);
     }
     this.sent.push(text);
+    this.created ??= this.now();
     const n = this.turns++;
     const steps = typeof this.script === "function" ? this.script(text, n) : (this.script[n] ?? []);
     const turn = {
@@ -93,11 +156,12 @@ export class FakeBrain implements Brain {
     return turn.stream;
   }
 
-  private async play(turn: NonNullable<FakeBrain["turn"]>, steps: FakeTurn) {
+  private async play(turn: FakeTurnState, steps: FakeTurn) {
     let ids = 0;
     const end = (reason: StopReason, message?: string) => {
       turn.approvals.refuseAll();
       turn.stream.end(reason, message);
+      if (this.loose === turn) this.loose = null;
       if (this.turn === turn) {
         this.turn = null;
         if (this.state === "busy") this.state = "ready";
@@ -176,7 +240,7 @@ export class FakeBrain implements Brain {
   }
 
   async cancel(): Promise<void> {
-    const turn = this.turn;
+    const turn = this.turn ?? this.loose;
     if (!turn) return;
     turn.cancelled = true;
     turn.approvals.refuseAll();
@@ -184,7 +248,10 @@ export class FakeBrain implements Brain {
   }
 
   answerApproval(id: string, allow: boolean): boolean {
-    return this.turn?.approvals.answer(id, allow) ?? false;
+    return (
+      (this.turn?.approvals.answer(id, allow) ?? false) ||
+      (this.loose?.approvals.answer(id, allow) ?? false)
+    );
   }
 
   async stop(): Promise<void> {

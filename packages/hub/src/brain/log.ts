@@ -6,6 +6,7 @@ import {
   readFileSync,
   renameSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 
@@ -13,8 +14,9 @@ import { join } from "node:path";
  * What was sent to the brain and what came back (#108): an append-only file of JSON lines,
  * `<data dir>/brain/log.jsonl` (mode 0600), read with `openshrimp brain log`. It holds the
  * user's sentences, every tool call the brain made with its result, approvals and their answers,
- * the replies and how each turn ended. Never a token (the brain's token is in no tool's
- * arguments or results) and no usage counts.
+ * the replies (and bubbles the brain said by itself), turns the brain started by itself, the
+ * daily rotation with its summary, and how each turn ended. Never a token (the brain's token is
+ * in no tool's arguments or results) and no usage counts.
  *
  * At `MAX_BYTES` the file is moved to `log.1.jsonl` (the one before is dropped) and a new one
  * starts, so it never grows without bound.
@@ -30,11 +32,44 @@ export type BrainLogEntry = { at: string } & (
   | { kind: "tool"; tool: string; args: string; result: string; error?: true }
   | { kind: "approval"; tool: string; question: string }
   | { kind: "answer"; tool: string; answer: "yes" | "no"; by: string }
-  | { kind: "reply"; text: string; done: boolean }
+  | { kind: "reply"; text: string; done: boolean; via?: "reply" | "say"; queued?: true }
   | { kind: "fallback"; text: string }
   | { kind: "end"; reason: string; message?: string }
   | { kind: "dismiss"; by: string }
+  | { kind: "unprompted" }
+  | { kind: "rotate"; from?: string; summary?: string; error?: string }
 );
+
+/** The last daily rotation's handover: `<data dir>/brain/handover.json` (mode 0600). */
+export const HANDOVER_FILE = "handover.json";
+export interface Handover {
+  at: string;
+  /** The session that was rotated away. */
+  from?: string;
+  /** What it handed over; null when there was none (or it failed). */
+  summary: string | null;
+  error?: string;
+}
+
+/** Keep the last rotation's handover in the data dir (best effort). */
+export function writeHandover(dir: string, h: Handover) {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = join(dir, HANDOVER_FILE);
+    writeFileSync(file, `${JSON.stringify(h, null, 2)}\n`, { mode: 0o600 });
+    chmodSync(file, 0o600);
+  } catch {
+    // The brain log has it too.
+  }
+}
+
+export function readHandover(dir: string): Handover | null {
+  try {
+    return JSON.parse(readFileSync(join(dir, HANDOVER_FILE), "utf8")) as Handover;
+  } catch {
+    return null;
+  }
+}
 
 type Entry = BrainLogEntry extends infer E ? (E extends unknown ? Omit<E, "at"> : never) : never;
 
@@ -102,12 +137,16 @@ export function formatEntry(e: BrainLogEntry): string {
     case "answer":
       return `${time}  answer    ${e.answer} (${e.by})`;
     case "reply":
-      return `${time}  reply     ${q(e.text)}${e.done ? "" : "  (awaits)"}`;
+      return `${time}  ${(e.via === "say" ? "say tool" : "reply").padEnd(8)}  ${q(e.text)}${e.done ? "" : "  (awaits)"}${e.queued ? "  (waits for the overlay)" : ""}`;
     case "fallback":
       return `${time}  fallback  ${q(e.text)}`;
     case "end":
       return `${time}  end       ${e.reason}${e.message ? `: ${e.message}` : ""}`;
     case "dismiss":
       return `${time}  dismiss   (${e.by})`;
+    case "unprompted":
+      return `${time}  by itself (the brain started a turn)`;
+    case "rotate":
+      return `${time}  rotate    ${e.from ?? "?"}: ${e.summary ? q(e.summary) : `no summary${e.error ? ` (${e.error})` : ""}`}`;
   }
 }

@@ -10,14 +10,21 @@ import type { BrainRole } from "./brain.ts";
  * runs as before and says so in its status.
  *
  *   {
- *     "assistant": { "acp": { "agent": "claude-code", "model": "sonnet" } },
- *     "cheap": { "api": { "baseUrl": "http://127.0.0.1:11434/v1", "model": "qwen3:4b" } }
+ *     "assistant": { "acp": { "agent": "claude-code", "model": "sonnet", "tools": "default" } },
+ *     "cheap": { "acp": { "agent": "claude-code", "model": "haiku" } }
  *   }
  *
+ * Per ACP role, `tools` says which of the harness's own tools the session gets: `"default"`
+ * (all of them, as the harness ships them; the assistant's default), `"none"` (only the hub's
+ * tools; the cheap role's only choice) or a list of the harness's tool names (`["WebSearch",
+ * "WebFetch"]`). Always off, whatever this says: the account's connectors, the user's settings,
+ * plugins, hooks and MCP servers, and the automatic approval modes (claude-code.ts).
+ *
  * **No keys in it** (ADR 0013): a field that looks like a key, a token or an environment is
- * refused, and so is any unknown field. A Claude Code brain uses `ANTHROPIC_API_KEY` from the
- * hub's environment when it is set, and otherwise the login Claude Code already has on this
- * computer; the hub never reads, copies or stores either.
+ * refused, and so is any unknown field. **The login belongs to the harness** (ADR 0012): a Claude
+ * Code brain runs on whatever Claude Code on this computer is signed in with (or an
+ * `ANTHROPIC_API_KEY` in the hub's environment, which Claude Code reads itself); the hub never
+ * reads, copies, stores or asks for either.
  */
 
 export const ROLES_FILE = "brain.json";
@@ -27,12 +34,44 @@ export const ACP_AGENTS = ["claude-code"] as const;
 
 const Model = z.string().trim().min(1).max(100);
 
+/** A harness's own tool, by the name it gives it (Claude Code: `WebSearch`, `Bash`, …). */
+const HarnessTool = z
+  .string()
+  .regex(/^[A-Z][A-Za-z0-9]{1,40}$/, "a tool name of the harness, e.g. WebSearch");
+
+/** Which of the harness's own tools a session gets (the hub's tools come on top, by role). */
+export const ToolsConfig = z.union([
+  z.literal("default"),
+  z.literal("none"),
+  z.array(HarnessTool).max(40),
+]);
+export type ToolsConfig = z.infer<typeof ToolsConfig>;
+
 const AcpProvider = z.strictObject({
   /** Which agent: only Claude Code for now (others need their own fence). */
   agent: z.enum(ACP_AGENTS),
-  /** The model alias or id the agent understands (`sonnet`, `haiku`, …); default: the agent's. */
+  /**
+   * The model alias or id the agent understands (`sonnet`, `haiku`, …); default: the agent's
+   * for the assistant, `haiku` for the cheap role (`DEFAULT_CHEAP_MODEL`).
+   */
   model: Model.optional(),
+  /** The harness's own tools (above); default: `"default"` for the assistant, `"none"` for cheap. */
+  tools: ToolsConfig.optional(),
 });
+export type AcpProviderConfig = z.infer<typeof AcpProvider>;
+
+/** The cheap role's model when `brain.json` names none: small and quick. */
+export const DEFAULT_CHEAP_MODEL = "haiku";
+
+/** A role's tools: what `brain.json` says, else the role's default. */
+export function toolsFor(role: BrainRole, acp: AcpProviderConfig): ToolsConfig {
+  return acp.tools ?? (role === "assistant" ? "default" : "none");
+}
+
+/** A role's model: what `brain.json` says, else the role's default (none: the agent's own). */
+export function modelFor(role: BrainRole, acp: AcpProviderConfig): string | undefined {
+  return acp.model ?? (role === "cheap" ? DEFAULT_CHEAP_MODEL : undefined);
+}
 
 const ApiProvider = z.strictObject({
   /** Any OpenAI-compatible address, a local model server included. */
@@ -49,10 +88,21 @@ export type ProviderConfig =
   | { acp: z.infer<typeof AcpProvider> }
   | { api: z.infer<typeof ApiProvider> };
 
-const RolesFile = z.strictObject({
-  assistant: Provider.optional(),
-  cheap: Provider.optional(),
-});
+const RolesFile = z
+  .strictObject({
+    assistant: Provider.optional(),
+    cheap: Provider.optional(),
+  })
+  .superRefine((r, ctx) => {
+    // The cheap role does one-off text jobs: no tools at all, not even the hub's.
+    const tools = r.cheap && "acp" in r.cheap ? r.cheap.acp.tools : undefined;
+    if (tools !== undefined && tools !== "none")
+      ctx.addIssue({
+        code: "custom",
+        path: ["cheap", "acp", "tools"],
+        message: 'the cheap role has no tools: leave it out or say "none"',
+      });
+  });
 export type Roles = Partial<Record<BrainRole, ProviderConfig>>;
 
 export type LoadedRoles =
@@ -89,7 +139,7 @@ export function parseRoles(raw: unknown, file = ROLES_FILE): LoadedRoles {
     return {
       ok: false,
       file,
-      error: `${ROLES_FILE}: keys never go in this file (${secrets.join(", ")}); a Claude Code brain takes ANTHROPIC_API_KEY from the hub's environment`,
+      error: `${ROLES_FILE}: keys never go in this file (${secrets.join(", ")}); the login belongs to the harness (sign in to Claude Code on this computer)`,
     };
   const r = RolesFile.safeParse(raw);
   if (!r.success)
@@ -103,8 +153,21 @@ export function parseRoles(raw: unknown, file = ROLES_FILE): LoadedRoles {
   return { ok: true, file, exists: true, roles: r.data };
 }
 
-/** One line for the log and the status: `claude-code (sonnet)`, `api qwen3:4b at http://…`. */
-export function describeProvider(p: ProviderConfig): string {
-  if ("acp" in p) return `${p.acp.agent}${p.acp.model ? ` (${p.acp.model})` : ""}`;
+/**
+ * One line for the log and the status: `claude-code (sonnet)`, `claude-code (haiku, tools
+ * none)`, `api qwen3:4b at http://…`. With a role, its defaults are filled in.
+ */
+export function describeProvider(p: ProviderConfig, role?: BrainRole): string {
+  if ("acp" in p) {
+    const model = role ? modelFor(role, p.acp) : p.acp.model;
+    const tools = role ? toolsFor(role, p.acp) : p.acp.tools;
+    const parts = [
+      ...(model ? [model] : []),
+      ...(tools === undefined || tools === "default"
+        ? []
+        : [`tools ${tools === "none" ? "none" : tools.join(" ") || "none"}`]),
+    ];
+    return `${p.acp.agent}${parts.length ? ` (${parts.join(", ")})` : ""}`;
+  }
   return `api ${p.api.model} at ${p.api.baseUrl}`;
 }

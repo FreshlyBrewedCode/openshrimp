@@ -1,17 +1,34 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Talk } from "@openshrimp/protocol";
 import { APPROVAL_TIMEOUT_MS } from "./brain/brain.ts";
-import { FakeBrain, type FakeTurn } from "./brain/fake.ts";
-import { formatEntry, readBrainLog, type BrainLogEntry } from "./brain/log.ts";
-import { policyFor, RUNS_WITHOUT_ASKING, TOOL_POLICY } from "./brain/policy.ts";
+import { FakeBrain, type FakeBrainOptions, type FakeTurn } from "./brain/fake.ts";
+import { formatEntry, readBrainLog, readHandover, type BrainLogEntry } from "./brain/log.ts";
+import {
+  approvalQuestion,
+  HARNESS_RUNS,
+  isInside,
+  policyFor,
+  RUNS_WITHOUT_ASKING,
+  TOOL_POLICY,
+} from "./brain/policy.ts";
 import { brainCommand, sayCommand } from "./cli-talk.ts";
 import { serve, type ServeOptions } from "./server.ts";
-import { AWAIT_MS, BUBBLES, ERROR_MS, REPLY_ENDS_MS, REPLY_LIMIT } from "./talk.ts";
+import {
+  BUBBLES,
+  ERROR_MS,
+  handoverPrompt,
+  LISTEN_MS,
+  messageMs,
+  REPLY_ENDS_MS,
+  REPLY_LIMIT,
+  SAY_QUEUE_MAX,
+  SUMMARY_PROMPT,
+} from "./talk.ts";
 import { FakeDevice, hello, ManualClock } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 
@@ -42,7 +59,7 @@ interface Env {
 
 async function start(
   script: FakeTurn[] | ((text: string, n: number) => FakeTurn),
-  opts: Partial<ServeOptions> & { roles?: unknown } = {},
+  opts: Partial<ServeOptions> & { roles?: unknown; fake?: Partial<FakeBrainOptions> } = {},
 ): Promise<Env> {
   const config = mkdtempSync(join(tmpdir(), "osh-talk-config-"));
   const data = mkdtempSync(join(tmpdir(), "osh-talk-data-"));
@@ -65,6 +82,8 @@ async function start(
     builtins: true,
     makeBrain: (_role, _config, token) => {
       brain = new FakeBrain(script, {
+        now: clock.now,
+        ...opts.fake,
         call: async (tool, input) => {
           client ??= mcp(url, token);
           return (await (
@@ -161,24 +180,33 @@ describe("the talk flow", () => {
     expect(entries.map(formatEntry).join("\n")).toContain('say       "what is on my screen?"');
   });
 
-  test("a reply that awaits keeps the exchange open; the next sentence continues it, else 30 s", async () => {
+  test("a reply that awaits shows for a message's time, then listens 30 s; the next sentence continues it", async () => {
+    const question = "For how long should the pasta timer run?"; // 40 characters: 3 lines
     const env = await start([
-      [reply("For how long?", false)],
+      [reply(question, false)],
       [reply("Pasta timer set: 12 minutes.")],
       [reply("Anything else?", false)],
     ]);
     await env.api("", { text: "set a pasta timer" });
     await until(() => !env.serving.talk.busy);
-    expect(env.last()).toEqual({ t: "talk", state: "reply", text: "For how long?", awaits: true });
-    env.clock.advance(AWAIT_MS - 1);
+    expect(env.last()).toEqual({ t: "talk", state: "reply", text: question, awaits: true });
+    expect(messageMs(question)).toBe(4000 + 2 * 1500);
+    env.clock.advance(messageMs(question) - 1);
     expect(env.last().state).toBe("reply");
+    env.clock.advance(1);
+    expect(env.last()).toEqual({ t: "talk", state: "listening" });
+    env.clock.advance(LISTEN_MS - 1);
+    expect(env.last().state).toBe("listening");
     expect((await env.api("", { text: "twelve minutes" })).status).toBe(200);
     await until(() => !env.serving.talk.busy);
     expect(env.last()).toEqual({ t: "talk", state: "reply", text: "Pasta timer set: 12 minutes." });
     await env.api("", { text: "thanks" });
     await until(() => !env.serving.talk.busy);
-    env.clock.advance(AWAIT_MS);
+    env.clock.advance(messageMs("Anything else?"));
+    expect(env.last().state).toBe("listening");
+    env.clock.advance(LISTEN_MS);
     expect(env.last().state).toBe("idle");
+    expect(states(env).slice(-3)).toEqual(["reply", "listening", "idle"]);
   });
 
   test("a sentence while a turn runs is refused (busy); dismiss cancels it, then a new one runs", async () => {
@@ -479,6 +507,7 @@ describe("the tool table", () => {
   test("runs: reply, reading, the brain's own widgets, app_call; asks: making or changing apps", () => {
     expect(RUNS_WITHOUT_ASKING).toEqual([
       "reply",
+      "say",
       "list",
       "guide",
       "app_list",
@@ -490,9 +519,47 @@ describe("the tool table", () => {
     ]);
     for (const t of ["app_define", "app_test", "app_keep", "app_edit", "app_pause", "app_remove"])
       expect(TOOL_POLICY[t]).toBe("asks");
-    expect(policyFor("reminders_add", (t) => t === "reminders_add")).toBe("runs");
-    expect(policyFor("reminders_add", () => false)).toBe("asks");
-    expect(policyFor("mcp__other__thing", () => false)).toBe("asks");
+    const app = { isAppAction: (t: string) => t === "reminders_add" };
+    expect(policyFor("reminders_add", {}, app)).toBe("runs");
+    expect(policyFor("reminders_add", {}, {})).toBe("asks");
+    expect(policyFor("mcp__other__thing", {}, app)).toBe("asks");
+  });
+
+  test("the harness's own tools: looking up and reading run, writing runs in its folder, the rest asks", () => {
+    expect(HARNESS_RUNS).toEqual([
+      "WebSearch",
+      "WebFetch",
+      "Read",
+      "Glob",
+      "Grep",
+      "LS",
+      "NotebookRead",
+    ]);
+    const ctx = { folder: "/data/brain/assistant" };
+    for (const t of ["WebSearch", "WebFetch", "Read", "Glob", "Grep"])
+      expect(policyFor(t, {}, ctx)).toBe("runs");
+    expect(policyFor("Write", { file_path: "/data/brain/assistant/notes.md" }, ctx)).toBe("runs");
+    expect(policyFor("Edit", { file_path: "notes/today.md" }, ctx)).toBe("runs");
+    expect(policyFor("Write", { file_path: "/data/brain/assistant/../x" }, ctx)).toBe("asks");
+    expect(policyFor("Write", { file_path: "/home/u/.bashrc" }, ctx)).toBe("asks");
+    expect(policyFor("Write", {}, ctx)).toBe("asks");
+    expect(policyFor("Write", { file_path: "/data/brain/assistant/x" }, {})).toBe("asks");
+    expect(policyFor("Bash", { command: "ls" }, ctx)).toBe("asks");
+    expect(policyFor("CronCreate", {}, ctx)).toBe("asks");
+    expect(isInside("/a/b", "/a/b")).toBe(true);
+    expect(isInside("/a/bc", "/a/b")).toBe(false);
+    // The hub writes the question from the tool and its input, short enough for the bubble.
+    expect(approvalQuestion("Bash", { command: "git push --force origin main" })).toBe(
+      'May I run "git push --force origin main"?',
+    );
+    expect(approvalQuestion("Bash", { command: "x".repeat(300) }).length).toBeLessThanOrEqual(
+      REPLY_LIMIT,
+    );
+    expect(approvalQuestion("Write", { file_path: "/etc/hosts" })).toBe("May I write /etc/hosts?");
+    expect(
+      approvalQuestion("Edit", { file_path: `/srv/${"d/".repeat(60)}f.txt` }).length,
+    ).toBeLessThanOrEqual(REPLY_LIMIT);
+    expect(approvalQuestion("TodoWrite", {})).toBe('May I use "TodoWrite"?');
   });
 });
 
@@ -500,3 +567,302 @@ describe("the tool table", () => {
 function tokenOf(env: Env): string {
   return (env.serving.brains as unknown as { token: string }).token;
 }
+
+const say = (text: string, done = true) => ({ tool: "say", input: { text, done } });
+type ToolResult = { isError?: boolean; content: { text: string }[] };
+
+describe("the timing of a message", () => {
+  test("4 s, plus 1.5 s for every further line of about 17 characters", () => {
+    expect(messageMs("Yes.")).toBe(4000);
+    expect(messageMs("x".repeat(17))).toBe(4000);
+    expect(messageMs("x".repeat(18))).toBe(5500);
+    expect(messageMs("x".repeat(REPLY_LIMIT))).toBe(4000 + 8 * 1500);
+  });
+});
+
+describe("say: the brain speaks up by itself", () => {
+  test("from idle it opens the bubble; one that ends closes 4 s later, one that awaits listens", async () => {
+    const env = await start([]);
+    const client = await mcp(env.url, tokenOf(env));
+    const tools = (await client.listTools()).tools.map((t) => t.name);
+    expect(tools.slice(0, 2)).toEqual(["reply", "say"]);
+    const r = (await client.callTool({
+      name: "say",
+      arguments: { text: "Your tea is ready.", done: true },
+    })) as ToolResult;
+    expect(r.isError).toBeUndefined();
+    expect(env.last()).toEqual({ t: "talk", state: "reply", text: "Your tea is ready." });
+    env.clock.advance(REPLY_ENDS_MS);
+    expect(env.last().state).toBe("idle");
+
+    await client.callTool({ name: "say", arguments: { text: "Shall I start it?", done: false } });
+    expect(env.last()).toEqual({
+      t: "talk",
+      state: "reply",
+      text: "Shall I start it?",
+      awaits: true,
+    });
+    env.clock.advance(messageMs("Shall I start it?"));
+    expect(env.last().state).toBe("listening");
+    env.clock.advance(LISTEN_MS);
+    expect(env.last().state).toBe("idle");
+    // reply outside a turn is refused, and points at say.
+    const lost = (await client.callTool({
+      name: "reply",
+      arguments: { text: "Hello?", done: true },
+    })) as ToolResult;
+    expect(lost.isError).toBe(true);
+    expect(lost.content[0]!.text).toContain("use say");
+    expect(log(env).filter((e) => e.kind === "reply")).toEqual([
+      expect.objectContaining({ text: "Your tea is ready.", via: "say" }),
+      expect.objectContaining({ text: "Shall I start it?", via: "say", done: false }),
+    ]);
+  });
+
+  test("inside the user's turn say is reply", async () => {
+    const env = await start([[say("Ten legs.")]]);
+    await env.api("", { text: "how many legs" });
+    await until(() => !env.serving.talk.busy);
+    expect(env.last()).toEqual({ t: "talk", state: "reply", text: "Ten legs." });
+    env.clock.advance(REPLY_ENDS_MS);
+    expect(env.last().state).toBe("idle");
+  });
+
+  test("while the user is in an exchange it waits its turn, and shows when the overlay is idle", async () => {
+    const env = await start([[reply("Which one?", false)]]);
+    await env.api("", { text: "start my timer" });
+    await until(() => !env.serving.talk.busy);
+    const client = await mcp(env.url, tokenOf(env));
+    const r = (await client.callTool({
+      name: "say",
+      arguments: { text: "The tea is ready.", done: true },
+    })) as ToolResult;
+    expect(r.isError).toBeUndefined();
+    expect(r.content[0]!.text).toContain("waits its turn");
+    expect(env.serving.talk.queued).toBe(1);
+    expect(env.last()).toMatchObject({ state: "reply", text: "Which one?" });
+    env.clock.advance(messageMs("Which one?"));
+    expect(env.last().state).toBe("listening");
+    env.clock.advance(LISTEN_MS);
+    expect(env.last()).toEqual({ t: "talk", state: "reply", text: "The tea is ready." });
+    expect(env.serving.talk.queued).toBe(0);
+    env.clock.advance(REPLY_ENDS_MS);
+    expect(env.last().state).toBe("idle");
+    // A full queue is refused.
+    await env.api("", { text: "again" }); // the script has no more turns: an error bubble
+    await until(() => !env.serving.talk.busy);
+    for (let i = 0; i < SAY_QUEUE_MAX; i++)
+      await client.callTool({ name: "say", arguments: { text: `n${i}`, done: true } });
+    const full = (await client.callTool({
+      name: "say",
+      arguments: { text: "one more", done: true },
+    })) as ToolResult;
+    expect(full.isError).toBe(true);
+    expect(full.content[0]!.text).toContain("widget");
+  });
+});
+
+describe("turns the brain starts by itself", () => {
+  test("silent work leaves the overlay idle; a say opens it and it closes 4 s after the turn", async () => {
+    const env = await start([[reply("I'll tell you.")]]);
+    await env.api("", { text: "tell me when the tea is ready" });
+    await until(() => !env.serving.talk.busy);
+    env.clock.advance(REPLY_ENDS_MS);
+    const brain = env.brain();
+    await brain.startUnprompted([{ tool: "list" }]);
+    await until(() => log(env).at(-1)?.kind === "end");
+    expect(env.last().state).toBe("idle");
+    await brain.startUnprompted([say("Your tea is ready."), { wait: 30 }]);
+    await until(
+      () => env.serving.talk.view().state === "reply" && env.brain().status().state === "ready",
+    );
+    expect(env.last()).toEqual({ t: "talk", state: "reply", text: "Your tea is ready." });
+    env.clock.advance(REPLY_ENDS_MS);
+    expect(env.last().state).toBe("idle");
+    expect(log(env).map((e) => e.kind)).toEqual([
+      "say",
+      "reply",
+      "end",
+      "unprompted",
+      "tool",
+      "end",
+      "unprompted",
+      "reply",
+      "end",
+    ]);
+    expect(states(env).filter((s) => s === "thinking")).toHaveLength(1);
+  });
+
+  test("its plain text is not shown; reply works in it like say", async () => {
+    const env = await start([]);
+    await env.brain().startUnprompted([{ text: "thinking out loud" }]);
+    await until(() => log(env).at(-1)?.kind === "end");
+    expect(env.last().state).toBe("idle");
+    await env.brain().startUnprompted([reply("Done with the search.")]);
+    await until(() => env.last().state === "reply");
+    expect(env.last().text).toBe("Done with the search.");
+  });
+
+  test("its tool calls run under the same policy: a command asks from idle, a search runs", async () => {
+    const env = await start([]);
+    const brain = env.brain();
+    const played = brain.startUnprompted([
+      { approval: "WebSearch", input: { query: "weather" } },
+      { approval: "Bash", input: { command: "touch /tmp/x" } },
+      say("Done."),
+    ]);
+    await until(() => env.last().state === "approval");
+    expect(env.last().text).toBe('May I run "touch /tmp/x"?');
+    await env.api("/answer", { yes: true });
+    await played;
+    expect(brain.approvals.map((a) => [a.tool, a.allowed])).toEqual([
+      ["WebSearch", true],
+      ["Bash", true],
+    ]);
+    await until(() => env.last().state === "reply");
+    expect(env.last().text).toBe("Done.");
+  });
+
+  test("while the user is in an exchange its approval is refused, its say waits", async () => {
+    const env = await start([[reply("Which one?", false)]]);
+    await env.api("", { text: "start my timer" });
+    await until(() => !env.serving.talk.busy);
+    await env
+      .brain()
+      .startUnprompted([{ approval: "Bash", input: { command: "rm x" } }, say("Later.")]);
+    expect(env.brain().approvals.at(-1)).toMatchObject({ tool: "Bash", allowed: false });
+    expect(env.last()).toMatchObject({ state: "reply", text: "Which one?" });
+    expect(env.serving.talk.queued).toBe(1);
+  });
+
+  test("the user's sentence takes over from it; no busy", async () => {
+    const env = await start([[reply("Hi.")]]);
+    const played = env.brain().startUnprompted([{ wait: 60_000 }, say("too late")]);
+    await until(() => env.brain().status().state !== "busy");
+    const r = await env.api("", { text: "hello" });
+    expect(r.status).toBe(200);
+    await until(() => !env.serving.talk.busy);
+    expect(env.last()).toEqual({ t: "talk", state: "reply", text: "Hi." });
+    await env.brain().cancel();
+    await played;
+  });
+});
+
+describe("the harness's own tools in the user's turn", () => {
+  test("a search runs, a write in its folder runs; a write outside and a command ask", async () => {
+    const env = await start([
+      [
+        { approval: "WebSearch", input: { query: "weather Berlin tomorrow" } },
+        { tool: "WebSearch", input: { query: "weather Berlin tomorrow" } },
+        { approval: "Write", input: { file_path: "notes.md" } },
+        { approval: "Write", input: { file_path: "/etc/motd" } },
+        { approval: "Bash", input: { command: "git push" } },
+        reply("Sunny."),
+      ],
+    ]);
+    await env.api("", { text: "weather tomorrow?" });
+    await until(() => env.last().state === "approval");
+    expect(env.last().text).toBe("May I write /etc/motd?");
+    await env.api("/answer", { yes: false });
+    await until(
+      () => env.last().state === "approval" && env.last().text !== "May I write /etc/motd?",
+    );
+    expect(env.last().text).toBe('May I run "git push"?');
+    await env.api("/answer", { yes: false });
+    await until(() => !env.serving.talk.busy);
+    expect(env.brain().approvals.map((a) => [a.tool, a.allowed])).toEqual([
+      ["WebSearch", true],
+      ["Write", true],
+      ["Write", false],
+      ["Bash", false],
+    ]);
+    expect(env.last().text).toBe("Sunny.");
+    // The harness's tool calls are in the brain log with their input.
+    const tools = log(env).filter((e) => e.kind === "tool") as Extract<
+      BrainLogEntry,
+      { kind: "tool" }
+    >[];
+    expect(tools.find((t) => t.tool === "WebSearch")).toMatchObject({
+      args: '{"query":"weather Berlin tomorrow"}',
+    });
+  });
+});
+
+describe("the daily rotation", () => {
+  const DAY = 24 * 3600_000;
+
+  test("the first sentence on a new day: the old session's summary, a new session, the summary handed over", async () => {
+    const env = await start(
+      (text) =>
+        text === SUMMARY_PROMPT
+          ? [{ text: "The user likes " }, { text: "short answers. Tea timer promised." }]
+          : [reply("Morning!")],
+      { timeZone: "UTC", fake: { sessionCreated: Date.now() - 2 * DAY } },
+    );
+    expect((await env.api("", { text: "good morning" })).status).toBe(200);
+    await until(() => !env.serving.talk.busy);
+    const brain = env.brain();
+    expect(brain.rotations).toBe(1);
+    const summary = "The user likes short answers. Tea timer promised.";
+    expect(brain.sent).toEqual([SUMMARY_PROMPT, handoverPrompt(summary, "good morning")]);
+    expect(env.last()).toEqual({ t: "talk", state: "reply", text: "Morning!" });
+    expect(states(env)).toEqual(["thinking", "reply"]);
+    const rotated = log(env).find((e) => e.kind === "rotate");
+    expect(rotated).toMatchObject({ from: "fake-session-1", summary });
+    expect(readHandover(join(env.data, "brain"))).toMatchObject({
+      from: "fake-session-1",
+      summary,
+    });
+    expect(statSync(join(env.data, "brain", "handover.json")).mode & 0o777).toBe(0o600);
+    // The same day again: no rotation.
+    await env.api("", { text: "and now?" });
+    await until(() => !env.serving.talk.busy);
+    expect(brain.rotations).toBe(1);
+    expect(brain.sent.at(-1)).toBe("and now?");
+  });
+
+  test("a failed summary still rotates; the sentence goes alone", async () => {
+    const env = await start(
+      (text) => (text === SUMMARY_PROMPT ? [{ end: "error", message: "boom" }] : [reply("Hi.")]),
+      { timeZone: "UTC", fake: { sessionCreated: Date.now() - DAY - 1 } },
+    );
+    await env.api("", { text: "hi" });
+    await until(() => !env.serving.talk.busy);
+    expect(env.brain().rotations).toBe(1);
+    expect(env.brain().sent.at(-1)).toBe("hi");
+    expect(log(env).find((e) => e.kind === "rotate")).toMatchObject({ error: "error: boom" });
+    expect(readHandover(join(env.data, "brain"))?.summary).toBeNull();
+  });
+
+  test("the summary turn may not reply; nothing to carry over is no summary", async () => {
+    const env = await start(
+      (text) => (text === SUMMARY_PROMPT ? [reply("Bye!"), { text: "Nothing." }] : [reply("Hi.")]),
+      { timeZone: "UTC", fake: { sessionCreated: Date.now() - 3 * DAY } },
+    );
+    await env.api("", { text: "hi" });
+    await until(() => !env.serving.talk.busy);
+    expect(env.brain().sent.at(-1)).toBe("hi");
+    expect(states(env)).toEqual(["thinking", "reply"]);
+    expect(env.last().text).toBe("Hi.");
+    expect(log(env).find((e) => e.kind === "rotate")).not.toHaveProperty("summary");
+  });
+
+  test("never mid-exchange: an answer to a question goes to the same session", async () => {
+    let n = 0;
+    const env = await start(
+      () => (n++ === 0 ? [reply("Which one?", false)] : [reply("Started.")]),
+      {
+        timeZone: "UTC",
+      },
+    );
+    await env.api("", { text: "start my timer" });
+    await until(() => !env.serving.talk.busy);
+    // The day changes while the shrimp waits for the answer.
+    env.brain().created = Date.now() - 2 * DAY;
+    await env.api("", { text: "the pasta one" });
+    await until(() => !env.serving.talk.busy);
+    expect(env.brain().rotations).toBe(0);
+    expect(env.brain().sent).toEqual(["start my timer", "the pasta one"]);
+    expect(existsSync(join(env.data, "brain", "handover.json"))).toBe(false);
+  });
+});

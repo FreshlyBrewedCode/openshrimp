@@ -2,7 +2,7 @@
  * The brain behind the shrimp assistant (ADR 0012): one interface for every provider, two roles.
  *
  * - **assistant:** the persistent session the user talks to (Claude Code over ACP first).
- * - **cheap:** one-off jobs (compress, rephrase, headlines); not built yet.
+ * - **cheap:** one-off text jobs (compress, rephrase, headlines): `cheap.ts`.
  *
  * A provider is an ACP agent (`acp.ts`) or a model through an OpenAI-compatible API (`api.ts`, a
  * stub for now). Tests use the scripted `FakeBrain` (`fake.ts`). The hub's talk flow (#108)
@@ -67,6 +67,19 @@ export interface Brain {
   answerApproval(id: string, allow: boolean): boolean;
   /** Stop the provider (the process and its children). A later `send` starts it again. */
   stop(): Promise<void>;
+  /** The kept session: its id and when it was opened (ms since the epoch); null when none. */
+  session(): { id: string; created: number } | null;
+  /**
+   * End the session and forget it: the next `send` opens a new one (the daily rotation, #115).
+   * Not while a turn runs (the talk flow rotates only between exchanges).
+   */
+  rotate(): Promise<void>;
+  /**
+   * Turns the brain starts by itself (the harness's own background work or scheduling): each
+   * one arrives as a stream of the same events as `send`'s, ending with `end`; its approvals
+   * are answered with `answerApproval` like any other. Without a handler they are refused.
+   */
+  onUnprompted(handler: (turn: AsyncIterable<BrainEvent>) => void): void;
 }
 
 /** An approval nobody answers is refused after this long (as an MCP `ask`'s default). */

@@ -55,6 +55,25 @@ describe("Claude Code's fence", () => {
     expect(checkMode(undefined)).toEqual(["the permission mode is unknown, not default"]);
   });
 
+  test("the fence follows the config: the harness's tools as configured, never another MCP server", () => {
+    const withTools = { ...fenced, tools: ["Bash", "WebSearch", "mcp__openshrimp__list"] };
+    expect(checkInit(withTools, {}, { tools: "default" })).toEqual([]);
+    expect(checkInit(withTools, {}, { tools: ["WebSearch"] })).toEqual([
+      "tools that are not the hub's or configured: Bash",
+    ]);
+    expect(
+      checkInit({ ...withTools, tools: ["Bash", "mcp__plugin_x__y"] }, {}, { tools: "default" }),
+    ).toEqual(["tools that are not the hub's or configured: mcp__plugin_x__y"]);
+    // No MCP server at all (the cheap role): not even the hub's.
+    expect(checkInit({ ...fenced, tools: [], mcp_servers: [] }, {}, { hubServer: false })).toEqual(
+      [],
+    );
+    expect(checkInit(fenced, {}, { hubServer: false })).toEqual([
+      "tools that are not allowed: mcp__openshrimp__list",
+      "MCP servers that are not the hub's: openshrimp",
+    ]);
+  });
+
   test("Claude Code's own built-in plugins pass; the user's and the account's do not", () => {
     const where = { claudeDir: "/home/u/.claude", cwd: "/data/brain/assistant" };
     const plugins = [

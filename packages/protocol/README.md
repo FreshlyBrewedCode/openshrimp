@@ -63,15 +63,16 @@ always ranks above the widget UI and is drawn by the OS alone.
 | `state`     | Shows                                                                                    |
 | ----------- | ---------------------------------------------------------------------------------------- |
 | `idle`      | no overlay                                                                               |
-| `listening` | the user speaks (voice, later; the hub does not send it yet)                             |
+| `listening` | the shrimp waits for the user's next sentence (after a reply that awaits; voice later)   |
 | `thinking`  | the sentence is with the brain: the dots                                                 |
 | `reply`     | `text`: the shrimp's answer. `awaits: true`: it waits for the user's next sentence       |
 | `approval`  | `text`: the shrimp's question before it acts; `no` / `yes` the labels; `approval` its id |
 | `error`     | `text`: a short bubble (no brain set up, the brain is resting, the turn failed)          |
 
 `text` is at most 140 characters. The overlay closes when the hub sends `idle` (a reply that
-ends, after a moment; one that awaits, after 30 s without an answer; an error, after 5 s), so a
-device keeps no timers of its own for it. The device answers with events: `say` (a sentence; the
+ends, after a moment; one that awaits becomes `listening` after its message's time, then `idle`
+after 30 s without an answer; an error, after 5 s), so a device keeps no timers of its own for
+it (voice will add the device's own ~8 s "no speech" close while listening). The device answers with events: `say` (a sentence; the
 simulator's text field now), `talk` with `yes` / `no` (naming the `approval` it showed, so a late
 press can't answer a newer question) or `dismiss` (closes the overlay and cancels the turn). A
 sentence while one is being answered is ignored by the hub (one exchange at a time).

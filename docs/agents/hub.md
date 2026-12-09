@@ -263,21 +263,25 @@ or the simulator's text field.
 
 ### Roles: `brain.json`
 
-Two roles: the **assistant** (the persistent session) and the **cheap** model (short rewrites).
-Each is configured in `brain.json` in the config dir (next to `tokens.json`), written by hand
-until the phone app has settings; the hub reads it at start:
+Two roles: the **assistant** (the persistent session) and the **cheap** model (one-off text
+jobs). Each is configured in `brain.json` in the config dir (next to `tokens.json`), written by
+hand until the phone app has settings; the hub reads it at start:
 
 ```json
 {
-  "assistant": { "acp": { "agent": "claude-code", "model": "sonnet" } },
-  "cheap": { "api": { "baseUrl": "http://127.0.0.1:11434/v1", "model": "qwen3:4b" } }
+  "assistant": { "acp": { "agent": "claude-code", "model": "sonnet", "tools": "default" } },
+  "cheap": { "acp": { "agent": "claude-code", "model": "haiku" } }
 }
 ```
 
 - **No file, or no role in it: no brain.** The hub runs as before; the banner says
   `brain   off (no …/brain.json)` and `GET /health` has `"brain": {"assistant": "off", "cheap": "off"}`.
 - `acp.agent`: only `claude-code` (every agent needs its own fence). `model`: an alias or id the
-  agent knows; default: the account's.
+  agent knows; default: the account's for the assistant, `haiku` for the cheap role.
+- `acp.tools`: the harness's own tools. `"default"` (all of them, as the harness ships them; the
+  assistant's default), `"none"` (only the hub's tools) or a list of the harness's tool names
+  (`["WebSearch", "WebFetch"]`). The cheap role has no tools at all: leave it out or say
+  `"none"`.
 - `api`: any OpenAI-compatible address. **Not built yet**: shown as `failed` ("the API provider
   is not built yet"), every turn ends at once.
 - **No keys in it.** A field that looks like a key, token, secret, password, env or auth is
@@ -287,7 +291,7 @@ until the phone app has settings; the hub reads it at start:
   `busy` (a turn runs), `failed` (the reason in the log; the next sentence tries again).
   `/health` shows the states, the banner the providers.
 
-### Claude Code, lean and fenced
+### Claude Code, fenced
 
 - **The adapter is pinned exactly:** `@agentclientprotocol/claude-agent-acp` and
   `@agentclientprotocol/sdk` in `packages/hub/package.json` (no ranges, like json-render). The
@@ -297,33 +301,47 @@ until the phone app has settings; the hub reads it at start:
   (~390 MB, idle costs nearly nothing); `serve`'s shutdown stops it by PID, with its children
   (SIGTERM, then SIGKILL after 3 s). If it dies, the next sentence starts it again. The session
   id is kept in `<data dir>/brain/assistant.json` and resumed (`session/resume`) after a restart;
-  when the resume fails, a new session replaces it. Its working directory is
+  when the resume fails, a new session replaces it, and **every day** the session rotates (see
+  [the daily rotation](#the-daily-rotation)). Its working directory is
   `<data dir>/brain/assistant/`, so Claude Code files its transcripts under
-  `~/.claude/projects/<that folder>/`, away from the user's projects.
-- **The fence** (each default was found wrong, in spike #93 or this part's smoke test). Every
-  session is opened with: none of the user's settings (`settingSources: []`: no hooks, no
-  plugins, no CLAUDE.md, no permission rules), only our MCP server (`strictMcpConfig`), the
-  account's claude.ai connectors off, the plugins and skills the account syncs from claude.ai off
-  (`syncClaudeAiPlugins: false`, `syncClaudeAiSkills: false`; these are passed for this session
-  only and change no file of the user's), no skills, **no built-in tools** (`tools: []`: no
-  shell, no files, no web), our instructions instead of Claude Code's system prompt, and the
-  permission mode `default` (the adapter's own default is `auto`, a classifier that approves
-  tool calls).
+  `~/.claude/projects/<that folder>/`, away from the user's projects; its file tools work in that
+  folder without asking.
+- **The harness's own tools** follow `tools` in `brain.json` (default: all of them). Claude Code
+  runs in its own permission mode `default` and decides itself what it asks for; the hub does not
+  second-guess it. What it asks for reaches the talk flow as an approval (the table below). Seen
+  on 2026-12-09 with the pinned adapter: 31 tools, among them `WebSearch`, `WebFetch` (through
+  `ToolSearch`), `Bash`, `Read`, `Write`, `Edit`, `Task`, `CronCreate`, `ScheduleWakeup`,
+  `Monitor`. Claude Code runs read-only commands without asking (a background `sleep 30` ran
+  without a question).
+- **The fence** (each default was found wrong, in spike #93 or #107's smoke test), the same for
+  every role whatever `tools` says. Every session is opened with: none of the user's settings
+  (`settingSources: []`: no hooks, no plugins, no CLAUDE.md, no permission rules, no MCP
+  servers), only our MCP server (`strictMcpConfig`; the cheap role: none at all), the account's
+  claude.ai connectors off, the plugins and skills the account syncs from claude.ai off
+  (`syncClaudeAiPlugins: false`, `syncClaudeAiSkills: false`), no automatic approval mode
+  (`disableAutoMode`, `disableBypassPermissionsMode`, `allowDangerouslySkipPermissions: false`;
+  all of these are passed for this session only and change no file of the user's), no skills,
+  the harness's tools as configured (`tools`: Claude Code's preset, `[]` or the list), our
+  instructions instead of Claude Code's system prompt, and the permission mode `default` (the
+  adapter's own default is `auto`, a classifier that approves tool calls).
 - **The check.** After every `session/new` and `session/resume` the hub sets the mode and reads
   it back. Claude Code names its tools, MCP servers and plugins only at the start of a turn (its
   init message), so the **first turn of every session is held back** until that message passes:
-  every tool is the hub's (`mcp__openshrimp__…`), the only MCP server is the hub's, the mode is
-  `default`, and no plugin is loaded but Claude Code's **own built-in ones** (`cc-plugin-*`,
+  every MCP tool is the hub's (`mcp__openshrimp__…`), every other tool is one the config gives
+  (`default`: any built-in tool; a list: only those; `none`: no other tool), the only MCP server
+  is the hub's, the mode is `default`, and no plugin is loaded but Claude Code's **own built-in
+  ones** (`cc-plugin-*`,
   shipped inside the pinned binary and loaded whatever the settings say; any plugin whose files
   are in the Claude Code config dir or the session's folder fails, whatever its name). A failed
   check refuses the turn (none of its events reach the caller, every approval it asks for is
   refused), closes the session, stops the process and keeps the reason in the status. The check
   runs again on every turn.
-- **Credentials:** none. The adapter gets the hub's environment, minus a parent Claude Code
-  session's markers (`CLAUDECODE`, `CLAUDE_CODE_*`), `MCP_*` and the hub's own `OPENSHRIMP_*`.
-  With `ANTHROPIC_API_KEY` in the hub's environment Claude Code uses it; otherwise it uses the
-  login it already has on this computer. The hub never reads, copies or stores either, and never
-  signs in. Which of the two is the documented default is still open (epic #100).
+- **The login belongs to the harness** (ADR 0012): to use Claude Code as the brain, sign in to
+  Claude Code on the hub's computer; the brain runs on whatever it is signed in with. The hub
+  never reads, copies, stores or asks for a login or a key, and never signs in. The adapter gets
+  the hub's environment, minus a parent Claude Code session's markers (`CLAUDECODE`,
+  `CLAUDE_CODE_*`), `MCP_*` and the hub's own `OPENSHRIMP_*` (Claude Code reads what is left,
+  `ANTHROPIC_*` included, itself).
 - **NixOS:** the bundled Claude Code is a dynamically linked glibc binary; it runs where nix-ld
   is on (`programs.nix-ld.enable`, as on the development machine). CI never starts it.
 - **Install size:** the Claude Code binary is ~410 MB, and Bun installs the glibc and the musl
@@ -356,17 +374,32 @@ The interface the talk flow uses (`Brain` in `brain/brain.ts`):
 - Which tools run without asking is one table, `brain/policy.ts` (per-tool settings come later,
   epic #104):
 
-  | Runs without asking                                                                                                                      | Asks (the approval: No / Yes)                                                                              |
-  | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-  | `reply`, `list`, `guide`, `app_list`, `show`, `update`, `dismiss`, `ask`, `app_call`, the running apps' own actions (`reminders_add`, …) | `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause`, `app_remove`, and any tool not in the table |
+  |                     | Runs without asking                                                                                                                             | Asks (the approval: No / Yes)                                                                              |
+  | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+  | The hub's tools     | `reply`, `say`, `list`, `guide`, `app_list`, `show`, `update`, `dismiss`, `ask`, `app_call`, the running apps' own actions (`reminders_add`, …) | `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause`, `app_remove`, and any tool not in the table |
+  | The harness's tools | `WebSearch`, `WebFetch`, `Read`, `Glob`, `Grep`, `LS`, `NotebookRead`; `Write`, `Edit`, `MultiEdit`, `NotebookEdit` inside the brain's folder   | a file write outside it, `Bash`, and any other tool Claude Code asks for                                   |
 
-  The fixed names go to Claude Code as allowed tools; the apps' actions change with the apps, so
-  Claude Code asks for them and the talk flow says Yes at once.
+  The fixed names go to Claude Code as allowed tools (the harness's only when the session has
+  them); the apps' actions change with the apps, so Claude Code asks for them and the talk flow
+  says Yes at once. The harness's other tools only reach the table when Claude Code asks: what it
+  runs without asking in its mode `default` (read-only commands, its task list, its own
+  scheduling) runs. The hub writes the question from the tool and its input
+  (`May I run "git push"?`, `May I write ~/notes.md?`), cut to the bubble.
+
+- `onUnprompted(handler)`: **turns the brain starts by itself.** When Claude Code works with no
+  prompt of ours open (a background task finished, its own scheduling fired), its session state
+  goes `running`: the client opens an **unprompted** turn and hands it to the handler as a
+  stream like `send`'s; it ends when the state goes `idle` (or after 60 s without a word), or
+  when the user's next sentence takes over. Its approvals are answered the same way; without a
+  handler they are refused.
+- `session()` (the kept session's id and when it opened) and `rotate()` (close it and forget it;
+  the next turn opens a new one), for the daily rotation.
 
 - `cancel()`, `status()`, `stop()`.
 - `FakeBrain` (`brain/fake.ts`) plays scripted turns behind the same interface (a reply, a tool
-  call, an approval, a slow turn to cancel); the ACP client itself is tested against a fake ACP
-  agent over stdio (`brain/test-acp-agent.ts`).
+  call, an approval, a slow turn to cancel, a turn it starts by itself with `startUnprompted`,
+  a rotation); the ACP client itself is tested against a fake ACP agent over stdio
+  (`brain/test-acp-agent.ts`; its `wake` prompt starts a turn by itself).
 
 ### Talking to the brain (the talk flow)
 
@@ -375,25 +408,41 @@ what the user sees is the **talk state**, one per hub, sent to every device as t
 `talk` message ([packages/protocol/README.md](../../packages/protocol/README.md#talk)) and drawn
 by the shrimp overlay (epic #101; the simulator shows a plain bubble until then).
 
-| State      | When                                                                           | Then                                                                                                               |
-| ---------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `idle`     | nothing going on                                                               |                                                                                                                    |
-| `thinking` | the sentence is with the brain                                                 | a reply, an approval or an error                                                                                   |
-| `reply`    | the brain called `reply(text, done)`                                           | `done`: idle 4 s after the turn ends; else (`awaits`) the next sentence continues the exchange, or idle after 30 s |
-| `approval` | the brain wants a tool that asks (the table above): the question, No / Yes     | thinking again; no answer within 120 s is a No                                                                     |
-| `error`    | no brain configured, a turn that ended at a usage limit ("resting"), a failure | idle after 5 s                                                                                                     |
+| State       | When                                                                           | Then                                                                                                          |
+| ----------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `idle`      | nothing going on                                                               |                                                                                                               |
+| `thinking`  | the sentence is with the brain                                                 | a reply, an approval or an error                                                                              |
+| `reply`     | the brain called `reply(text, done)` or `say`                                  | `done`: idle 4 s after the turn ends; else (`awaits`) `listening` after a message's time (4 s + 1.5 s a line) |
+| `listening` | after a reply that awaits                                                      | the next sentence continues the exchange; idle after 30 s (voice: the device closes after ~8 s of no speech)  |
+| `approval`  | the brain wants a tool that asks (the table above): the question, No / Yes     | thinking again; no answer within 120 s is a No                                                                |
+| `error`     | no brain configured, a turn that ended at a usage limit ("resting"), a failure | idle after 5 s                                                                                                |
 
-- **One exchange at a time.** A sentence while a turn runs is refused with `409` ("busy"); there
-  is no queue. **Dismiss** cancels the running turn and returns to idle at once.
+- **One exchange at a time.** A sentence while the user's turn runs is refused with `409`
+  ("busy"); there is no queue for sentences. **Dismiss** cancels the running turn and returns to
+  idle at once.
 - **`reply`** is offered only to the hub's own brain (its in-memory token), first in its tool
   list: `text` up to **140** characters (`REPLY_LIMIT`, said in the description; a longer text is
   refused with the limit, so the model shortens it) and `done`. Without a `reply`, the model's
-  plain text is the bubble (cut at 140, ends); with neither, a short error bubble.
+  plain text is the bubble (cut at 140, ends); with neither, a short error bubble. A message's
+  time on screen is `messageMs` (4 s, plus 1.5 s for every further line of ~17 characters).
+- **`say(text, done)`**, next in the list, with the same limit: the brain speaks up by itself.
+  - From idle it opens the overlay (`reply`, then as above).
+  - Inside the user's turn it is `reply`.
+  - While the user is in an exchange (anything on the overlay) it **waits its turn**: up to 3
+    bubbles queue and show, one after another, once the overlay is idle (a fourth is refused
+    and the brain is told to try later or show a widget).
+  - `reply` outside any turn is refused and points at `say`.
+- **Turns the brain starts by itself** (`onUnprompted`) are a turn like any other: the same
+  policy, its calls in the brain log (`by itself`). The overlay opens only when it speaks
+  (`say` or `reply`) or needs an approval, and then not while the user is in an exchange (its
+  approval is refused, its bubble waits). Its plain text is not shown. Dismiss cancels it once
+  it is on the overlay. The user's next sentence takes over from it (no `409`).
 - **The instructions** are one file, `brain/instructions.md` (the shrimp on the desk, speech to
   text, answer through `reply`, short and spoken, do rather than describe, a widget for what
-  should stay). The brain's MCP instructions carry only the apps part. Sizes (legacy tokenizer):
-  the instructions 788 bytes (191 tokens), `reply` 397 bytes (88), the MCP instructions 338
-  bytes (82).
+  should stay; after `reply(done)` keep working and come back with a widget, or with `say` when
+  a direct word is needed), with one line for the tools (`tools: "none"`: "no shell, files or
+  web"; otherwise: use your own tools, a command or a file outside your folder asks). The
+  brain's MCP instructions carry only the apps part.
 - **The intake:**
   - `POST /api/say` `{"text": "…"}` (≤ 500 characters): `200 {talk, busy}`, `409` busy, `503` no
     brain (the error bubble shows too), `400` no text.
@@ -406,7 +455,9 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
   - Devices: the `say` and `talk` events (the simulator's text field and its No / Yes pills).
 - **The brain log** (`brain/log.ts`): `<data dir>/brain/log.jsonl`, append-only JSON lines, mode
   0600: each sentence (and who sent it), every tool call the brain made with its arguments and
-  result (cut at 1,000 characters), approvals and their answers (`time-out` for none), replies,
+  result (cut at 1,000 characters; the harness's own tools with their input and `done` or
+  `failed`), approvals and their answers (`time-out` for none), replies and `say` bubbles (and
+  whether they waited), turns the brain started by itself, the daily rotation with its summary,
   fallbacks and how each turn ended. No tokens, no usage counts. At 1 MiB it moves to
   `log.1.jsonl` and a new file starts.
 - `GET /health` has `talk`: the state's name (no text).
@@ -426,6 +477,47 @@ write `brain.json` (`{"assistant": {"acp": {"agent": "claude-code"}}}`) in a tem
 (Hub mode: the text field and the bubble are in the panel and on the screen), and `say`. Each
 sentence is a real turn on the login Claude Code uses.
 
+### The daily rotation
+
+One session lives one day of the hub's local time (`TZ`, or `serve`'s time zone). At the
+**first sentence after the day changed**, unless the shrimp waits for an answer (a reply that
+awaits, or listening), the talk flow:
+
+1. asks the old session for a short summary (`SUMMARY_PROMPT`: open promises, the user's
+   preferences, things still running or scheduled; at most ~600 characters, plain text, no
+   tools; `reply` and `say` are refused meanwhile, approvals are No; 60 s at most);
+2. rotates (`session/close`, the record forgotten; the process stays warm);
+3. sends that sentence to the new session with the summary in front (`[hub] Carried over from
+your previous session …`). A failed or empty summary ("nothing") still rotates; the sentence
+   then goes alone.
+
+The summary is kept in `<data dir>/brain/handover.json` (mode 0600, the last one) and in the
+brain log (`rotate`); `openshrimp brain status` shows it. To force a rotation (testing): set
+`created` in `<data dir>/brain/assistant.json` to a day before; the next sentence rotates.
+
+### The cheap role
+
+`cheap` in `brain.json` (`{"acp": {"agent": "claude-code"}}`): Claude Code with `haiku` (or the
+`model` given), **no tools and no MCP server** (the fence asserts both), a short instruction of
+its own (`CHEAP_INSTRUCTIONS`), a **fresh session per job** on a warm process, and no transcript
+on disk (`persistSession: false`). Two functions in `brain/cheap.ts`: `complete(brain,
+instructions, text)` and `compress(brain, text, limit)` (a text that fits needs no job; the job
+asks for 75 % of the limit, because the model overshoots; a result still too long is cut at a
+word). No caller in the hub uses it yet.
+
+```sh
+nix develop -c bun run hub brain cheap "<a long text>" --limit 60     # shorten; prints the time
+nix develop -c bun run hub brain cheap "<text>" --job "Write a 5-word headline."
+```
+
+It runs in the CLI's own process (start, one job, stop), with the same `--config-dir` and
+`--data-dir` as `serve`. Measured on 2026-12-09 (Haiku 5.5 on this machine's login, two
+`compress` jobs of ~180 characters to 60): a cold job 1.8 s (0.47 s for the process and the
+session, 1.24 s for the model); a warm one with a fresh session 1.5 s, of which opening the
+session took 0.26 s (`session/new` alone on the warm process: 0.27 s). One reused session would
+save those ~0.27 s per job, but the context would grow with every job and each job would see the
+ones before; so a fresh session per job.
+
 ### The smoke test, and bumping the adapter
 
 The gate never starts the real brain. One opt-in test does: it serves a hub with temp config
@@ -437,9 +529,9 @@ login came from, the tool calls, the answer):
 OPENSHRIMP_BRAIN_SMOKE=1 nix develop -c bun test packages/hub/src/brain/smoke.test.ts
 ```
 
-It uses `ANTHROPIC_API_KEY` when set, otherwise the machine's Claude Code login (one short turn
-counts against its limits), changes no Claude Code setting, and removes the transcript folder
-Claude Code writes for its temp session. Run it rarely.
+It runs on whatever Claude Code on the machine is signed in with (one short turn counts
+against its limits), changes no Claude Code setting, and removes the transcript folder Claude
+Code writes for its temp session. Run it rarely.
 
 To bump the adapter (on purpose, never by a range): set both exact versions in
 `packages/hub/package.json` (the SDK to the one the adapter depends on), `nix develop -c bun

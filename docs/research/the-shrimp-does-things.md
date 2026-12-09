@@ -42,13 +42,28 @@ not confirmed yet; everything else is the user's decision.
   headlines, any incoming text that must fit the small screen). Each role is either an **ACP
   agent** or **a model directly through an API** (any OpenAI-compatible address, local ones
   included). Later the user picks provider and model per role in the phone app.
-- **The login** (recommended, not yet confirmed): a Claude Code brain that the hub starts runs
-  on an **API key by default**; the Claude Code login already on the machine is an **explicit,
-  documented opt-in** (spike #93: it works, but whether the terms allow a third-party hub to
-  drive it on a subscription is unclear). The hub never offers, stores or touches a login.
-- **The brain's session is lean** (spike #93): the hub switches off the account's connectors,
-  the user's settings, plugins and hooks, and the automatic approval mode, and gives it **no
-  shell** (no built-in tools). Its tools are the hub's.
+- **The login belongs to the harness** (decided 2026-12-09, replacing the recommended "API key
+  by default"): you need a signed-in harness (Claude Code) to use it with OpenShrimp; the hub
+  uses whatever the harness is signed in with and never handles a login or a key for it. No
+  claim either way; nothing depends on Claude specifically.
+- **The harness's own tools are configurable, and on by default** (decided 2026-12-09,
+  replacing "no shell, no built-in tools"): "Most harnesses' default tools are very useful … If
+  you bring Claude Code we assume you know what you are doing." Security is not micro-managed
+  for a brought harness: it runs in its own default permission mode, and what it asks for
+  becomes the overlay's approval through the hub's policy table (looking up and reading run;
+  the rest asks). Stricter defaults are for the built-in (direct API) agent only. Weather and
+  look-it-up questions may use the harness's own web search.
+- **The brain's session is still fenced** (spike #93): the account's connectors, the user's
+  settings, plugins, hooks and MCP servers, and the automatic approval modes stay off for
+  every role; the hub asserts exactly that plus the configured tools.
+- **"I'll report back later" needs no turn scheduled by the hub** (decided 2026-12-09):
+  `reply(done: true)` closes the overlay, also when the brain plans longer work first; the
+  harness's own background and scheduling tools bring it back; a general **`say`** tool lets
+  the brain open the overlay later, on demand (only when a direct word is needed, otherwise a
+  widget); the hub accepts turns the agent starts by itself.
+- **The cheap role starts over ACP** (decided 2026-12-09): Claude Code with a small model, all
+  tools and MCP off, behind the generic provider interface so a direct API can replace it.
+- **The persistent session rotates daily, with a summary handed over** (decided 2026-12-09).
 - **What leaves the machine:** text goes to the brain the user chose; that is said once at
   setup and visible in a log. **Audio never leaves the hub.** Local models are welcome (the
   direct provider takes any OpenAI-compatible address); a local model being a good assistant
@@ -73,7 +88,11 @@ not confirmed yet; everything else is the user's decision.
   yet). A **single middle press sends**; **left dismisses**. The 250–300 ms that a double-press
   check adds to a single middle press is accepted.
 - While the sentence is on its way, a **thinking bubble**.
-- The agent session is **persistent**: started or resumed, not one per sentence.
+- The agent session is **persistent**: started or resumed, not one per sentence; rotated daily
+  with a summary handed over.
+- A reply that awaits shows for a message's time (4 s + 1.5 s per further line), then the
+  shrimp listens again without a press; listening with no speech closes after about 8 s (on
+  the device; typed, the hub keeps the exchange open 30 s).
 - The brain gets a dedicated MCP **reply** tool: it shows a **character-limited bubble** (the
   tool's description and the tool itself hold the limit) and either **ends the interaction**
   (the overlay closes after a short time, e.g. "I'm on it and will report back") or **awaits
@@ -130,18 +149,12 @@ not confirmed yet; everything else is the user's decision.
 
 ### Still open
 
-- **How a later "report back" reaches you** once the overlay has closed. Recommended: as a
-  widget, scheduled by the hub (spike #93's `later(…)` turn on the apps scheduler), not by
-  reopening the overlay.
 - **The right button** in the overlay, and **auto-send after a pause** (the ~1.5 s silence the
   voice spike suggested).
-- **A `say` tool** for the assistant to open the overlay by itself; fine to try, to be used
-  sparingly, designed in the overlay round.
+- **How `say` looks and paces on the board** (built in #115 as a plain bubble from idle;
+  designed in the overlay round), and a cap on the turns the brain starts by itself per hour.
 - **ADR 0010's six answers** (recommended, not confirmed).
-- **The login default** (API key, with the existing login as an opt-in: recommended).
-- Spike #93's other questions: which `claude` runs (the adapter's bundled one, recommended);
-  web search as an opt-in tool; how long one session lives (rotated, or forever with
-  compaction).
+- Spike #93's last question: which `claude` runs (the adapter's bundled one, recommended).
 - **Which Gmail and calendar integrations**, and how they sign in from a hub on a server.
 - **The provider interface itself** (spike #93 sketched one) and the phone settings for it.
 
@@ -353,9 +366,8 @@ should still be useful.
 > per sentence. A warm turn shows the first bubble in **0.6–1 s**, a cold start in ~1.3 s; an
 > idle session costs nearly nothing (~390 MB RSS). Our MCP server attaches over HTTP with a
 > bearer token, approvals arrive as `session/request_permission`, and model, instructions and
-> tools are set per session. No channel and no development flag are needed. The login question
-> is half answered: it runs on the existing login, and whether the terms allow that for a
-> third-party hub is still unclear (see "Decided").
+> tools are set per session. No channel and no development flag are needed. It runs on the
+> existing login; the user decided that the login belongs to the harness (see "Decided").
 
 ### Option B: a small built-in agent in the hub
 
@@ -662,8 +674,8 @@ Each answered on 2026-12-09; the answers are added under the recommendations.
    **Recommendation:** (a) to start, then measure the same 30 recorded desk sentences on each
    model and let you pick the default from the results; not (c) until the terms are clear.
    **Answer:** our own provider abstraction with two roles (assistant, cheap model), each an
-   ACP agent or a model through an OpenAI-compatible API. For Claude Code: an API key by
-   default and the existing login as an explicit opt-in (recommended, not yet confirmed).
+   ACP agent or a model through an OpenAI-compatible API. For Claude Code: the login belongs to
+   the harness; the hub uses whatever it is signed in with (decided 2026-12-09).
 
 3. **What may the shrimp do without asking?**
    (a) reads from granted services and the hub's own apps without asking; every write to an

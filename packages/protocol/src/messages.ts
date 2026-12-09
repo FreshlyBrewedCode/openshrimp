@@ -300,7 +300,8 @@ export type Ack = z.infer<typeof Ack>;
  * widget: the overlay always ranks above the widget UI. One per hub; the hub sends it on every
  * change and after `welcome` when it is not `idle`. A device that does not know it ignores it.
  *
- * - `idle`: no overlay. `listening`: the person speaks (voice, later).
+ * - `idle`: no overlay. `listening`: the shrimp waits for the person's next sentence (after a
+ *   reply that awaits, once its message has been on screen; voice listens then).
  * - `thinking`: the sentence is with the brain (the dots).
  * - `reply`: the shrimp answers, `text`; `awaits` true: it waits for the person's next sentence
  *   (listening again), else the overlay closes by itself a moment later (the hub sends `idle`).

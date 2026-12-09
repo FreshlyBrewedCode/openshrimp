@@ -296,10 +296,11 @@ through request files, so the hub's memory and its files never disagree.
 [ADR 0012](adr/0012-the-brain-over-acp.md); how to configure, run and test it:
 [agents/hub.md](agents/hub.md#the-brain-the-assistant-over-acp). The hub's `brain/` module puts
 every provider behind one interface (`Brain`: `send(text)` → a stream of events: text, tool
-calls, approval requests, the end with its reason; `cancel`, `answerApproval`, `status`, `stop`),
-in two **roles**: the **assistant** (one persistent session) and the **cheap** model (short
-rewrites). Each role is an ACP agent or a model through an OpenAI-compatible API, configured in
-`brain.json` in the config dir (no keys in it); no file means no brain.
+calls, approval requests, the end with its reason; `cancel`, `answerApproval`, `status`, `stop`,
+`session`, `rotate`, and `onUnprompted` for turns the brain starts by itself), in two **roles**:
+the **assistant** (one persistent session) and the **cheap** model (one-off text jobs:
+`compress`, `complete`). Each role is an ACP agent or a model through an OpenAI-compatible API,
+configured in `brain.json` in the config dir (no keys in it); no file means no brain.
 
 ```
  hub ── stdio, ACP ──▶ claude-agent-acp (pinned) ──▶ Claude Code (bundled, unmodified)
@@ -309,19 +310,32 @@ rewrites). Each role is an ACP agent or a model through an OpenAI-compatible API
 
 - **The ACP assistant (Claude Code first):** a child process the hub starts on first use and
   stops on shutdown (by PID, with its children); one session, its id in the data dir, resumed
-  after a restart (a new one when that fails); its own working directory under the data dir.
-- **Lean and fenced:** none of the user's settings, plugins or hooks, none of the account's
-  connectors or synced plugins and skills, no built-in tools, our instructions instead of the
-  harness's, permission mode `default`. The hub checks it after every new and resumed session and
-  on every turn (Claude Code names its tools only then: the first turn is held back until the
-  check passes) and refuses the turn, closes the session and says why otherwise.
+  after a restart (a new one when that fails), **rotated daily** with a summary handed over; its
+  own working directory under the data dir.
+- **The harness's own tools** are the user's choice (`tools`: `default`, the assistant's
+  default; `none`; or a list): Claude Code runs in its own permission mode `default`, and what it
+  asks for comes to the hub as an approval.
+- **Fenced, always:** none of the user's settings, plugins, hooks or MCP servers, none of the
+  account's connectors or synced plugins and skills, no automatic approval mode, our instructions
+  instead of the harness's. The hub checks exactly that plus the configured tools after every new
+  and resumed session and on every turn (Claude Code names its tools only then: the first turn is
+  held back until the check passes) and refuses the turn, closes the session and says why
+  otherwise.
 - **Tools and approvals belong to the hub:** the brain reaches the hub's MCP server with a token
   the hub mints for itself in memory. One table in `brain/policy.ts` says which tools run without
-  asking (reading, `reply`, the screen tools for its own widgets, `app_call` and the running apps'
-  own actions) and which ask (creating, testing, keeping, editing, pausing or removing an app, and
-  anything unknown); those become the talk flow's approval, Yes / No on the device.
-- **Credentials:** the hub never reads, copies or stores a login or a key; the harness uses its
-  own (or an API key from the hub's environment).
+  asking (reading, `reply`, `say`, the screen tools for its own widgets, `app_call` and the
+  running apps' own actions; of the harness's: web search, fetching a page, reading files, and
+  writing files inside its own folder) and which ask (creating, testing, keeping, editing, pausing
+  or removing an app, a shell command or a file write that Claude Code asks for, and anything
+  unknown); those become the talk flow's approval, Yes / No on the device.
+- **Turns the brain starts by itself** (its own background tasks and scheduling bring it back
+  after `reply(done)`): Claude Code's session state marks them; they reach the talk flow as a
+  turn like any other, under the same policy.
+- **The cheap role:** Claude Code with `haiku`, no tools and no MCP server at all, a fresh
+  session for every job on a warm process, no transcript kept. No caller in the hub yet;
+  `openshrimp brain cheap` runs one job.
+- **Credentials:** the login belongs to the harness; the hub never reads, copies, stores or asks
+  for a login or a key.
 - A scripted `FakeBrain` stands in for tests; one opt-in smoke test runs the real one.
 
 ### The talk flow
@@ -331,19 +345,31 @@ later delivers its transcript to the same place), goes to the assistant's brain 
 comes back as the **talk state**, one per hub, which every device gets as the `talk` message:
 
 ```
- idle ─say─▶ thinking ─reply(done)──▶ reply ──4 s──▶ idle
-               │       ─reply(awaits)▶ reply (awaits) ──30 s──▶ idle, or the next sentence
+ idle ─say─▶ thinking ─reply(done)──▶ reply ──4 s after the turn──▶ idle
+               │       ─reply(awaits)▶ reply (awaits) ─a message's time─▶ listening ─30 s─▶ idle
                ├─ approval (No / Yes) ─answer, or 120 s = No─▶ thinking
                └─ error (no brain, resting, failed) ──5 s──▶ idle
  dismiss: cancels the running turn, idle at once
+ the brain by itself: say ─▶ reply (from idle; else it waits for idle)
 ```
 
-- **One exchange at a time:** a sentence while a turn runs is refused ("busy"); no queue.
+- **One exchange at a time:** a sentence while the user's turn runs is refused ("busy"); no
+  queue for sentences. The next sentence continues the session from any other state.
 - **The bubble comes from `reply(text, done)`,** a tool the hub's MCP server offers only to its
   own brain: at most 140 characters (the description says so; a longer text is refused with the
-  limit, so the model shortens it). Plain text the model writes without it is a fallback, cut at
-  the limit; neither is a short error bubble. A turn that ends at a usage limit shows a calm
-  "resting" bubble.
+  limit, so the model shortens it). A reply that awaits shows for a message's time (4 s + 1.5 s
+  per further line of ~17 characters), then the state is `listening` (voice acts on it later;
+  typed, the exchange stays open 30 s). Plain text the model writes without it is a fallback,
+  cut at the limit; neither is a short error bubble. A turn that ends at a usage limit shows a
+  calm "resting" bubble.
+- **`say(text, done)`** lets the brain speak up by itself later (after it said it would report
+  back): from idle it opens the overlay; inside the user's turn it is `reply`; while the user is
+  in an exchange it waits (up to 3) and shows once the overlay is idle. A turn the brain starts
+  by itself opens the overlay only when it speaks or needs an approval; its plain text is not
+  shown; the user's next sentence takes over from it.
+- **The daily rotation:** the first sentence after the hub's local day changed (never while the
+  shrimp waits for an answer) first asks the old session for a short summary, then the session
+  rotates and the summary goes to the new one with that sentence.
 - **The persona** for the overlay is one small file (`brain/instructions.md`): the shrimp on the
   desk, speech to text, answer through `reply`, short and spoken, do rather than describe, a
   widget for what should stay.

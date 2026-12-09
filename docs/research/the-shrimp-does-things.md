@@ -1,8 +1,154 @@
 # The shrimp does something for you: MCP, the assistant and a first slice
 
-> **Status: proposal, nothing decided** (2026-12-08). Research for Iteration 3, written for a short
-> review session with the user. Where it conflicts with `docs/architecture.md` or `docs/adr/`,
-> those win. The decisions at the end, once answered, go into an ADR (0011), not into this note.
+> **Status: the direction for Iteration 3, decided by the user on 2026-12-09.** The section
+> "Decided" below is the record; the sections after it are the proposal of 2026-12-08, kept as
+> the reasoning, with corrections where spikes #83, #88 and #93 disproved something. Where a
+> decision differs from the proposal's recommendation, the decision wins. Lasting decisions
+> also live in ADRs: [0012](../adr/0012-the-brain-over-acp.md) (the brain you bring over ACP)
+> and [0013](../adr/0013-the-secret-store.md) (the secret store); ADR 0010 (pairing and link
+> encryption, draft PR #80) is still proposed. Where this note conflicts with
+> `docs/architecture.md` or `docs/adr/`, those win.
+
+## Decided (2026-12-09)
+
+Planned by the user with the driver. "Recommended" marks a driver's recommendation the user has
+not confirmed yet; everything else is the user's decision.
+
+### The theme
+
+- **"The shrimp does something for you"**, with **voice as the main way in.**
+- **Direct talk between you and the shrimp is its own category:** the **shrimp overlay** with
+  speech bubbles (limited text). The **widget screen** becomes the surface for apps, scheduled
+  content and content from integrations, "like a notification centre"; it is no longer the
+  direct channel between you and the shrimp.
+- **The gate sentences** (the user's, replacing the two test sentences below):
+  1. "Remind me about X later today."
+  2. "Start my Pomodoro app."
+  3. "How will the weather be tomorrow?" → a weather widget.
+  4. Simple questions (general knowledge, "did I receive that important email yet?") →
+     answered, compressed, in the bubble.
+- **Building apps with the shrimp already works** (the user built a Pomodoro app). The UX of
+  that whole lifecycle (where it starts, what the screen shows while the agent works, feedback
+  rounds) gets its own design round **after a first voice version exists**, not now.
+
+### The brain ([ADR 0012](../adr/0012-the-brain-over-acp.md))
+
+- **Bring your own brain, no lock-in.** The assistant is **the user's own harness, driven by
+  the hub over ACP**, Claude Code first. _Differs from the proposal_, which recommended a
+  built-in agent on an API key first: most people have a subscription to an assistant, not an
+  API key. A built-in API-key agent is **not the default**.
+- **Our own provider abstraction with two roles:** the **assistant** (the persistent session
+  you talk to) and a **cheap model** for one-off compress, rephrase and headline jobs (session
+  headlines, any incoming text that must fit the small screen). Each role is either an **ACP
+  agent** or **a model directly through an API** (any OpenAI-compatible address, local ones
+  included). Later the user picks provider and model per role in the phone app.
+- **The login** (recommended, not yet confirmed): a Claude Code brain that the hub starts runs
+  on an **API key by default**; the Claude Code login already on the machine is an **explicit,
+  documented opt-in** (spike #93: it works, but whether the terms allow a third-party hub to
+  drive it on a subscription is unclear). The hub never offers, stores or touches a login.
+- **The brain's session is lean** (spike #93): the hub switches off the account's connectors,
+  the user's settings, plugins and hooks, and the automatic approval mode, and gives it **no
+  shell** (no built-in tools). Its tools are the hub's.
+- **What leaves the machine:** text goes to the brain the user chose; that is said once at
+  setup and visible in a log. **Audio never leaves the hub.** Local models are welcome (the
+  direct provider takes any OpenAI-compatible address); a local model being a good assistant
+  is not a gate.
+
+### Voice
+
+- **Everything spoken goes to the agent** for now. _Differs from the proposal and the voice
+  spike:_ no phrase grammar or intent matcher; one comes later only if latency hurts.
+- **No hosted speech to text.** Speech to text runs on the hub, Parakeet through sherpa-onnx
+  (spike #88: ~0.25 s per 5 s clip). The 1.1 GB model is fine: loaded on the first double
+  press, unloaded after some idle minutes (recommended, not objected).
+- **From the voice spike:** this board listens (two microphones; ~3 % CPU, ~16 KB heap, +36 KB
+  flash, ~21 ms to the hub, no audio lost); the gain at its maximum (37.5 dB) fits; English
+  was exact at 50 cm, German weaker (wrong and added words); a **voice detector** is needed
+  before transcription; the device protocol needs **binary frames**. It cannot speak without a
+  soldered speaker: **talking back stays in bubbles.**
+
+### The overlay and the talk flow (basic now, a design round after a few days of use)
+
+- **Double press of the middle button** opens the overlay, **listening** (no transcript shown
+  yet). A **single middle press sends**; **left dismisses**. The 250–300 ms that a double-press
+  check adds to a single middle press is accepted.
+- While the sentence is on its way, a **thinking bubble**.
+- The agent session is **persistent**: started or resumed, not one per sentence.
+- The brain gets a dedicated MCP **reply** tool: it shows a **character-limited bubble** (the
+  tool's description and the tool itself hold the limit) and either **ends the interaction**
+  (the overlay closes after a short time, e.g. "I'm on it and will report back") or **awaits
+  your reply** (listening again).
+- A **basic approval** is a bubble with **Yes / No on the side buttons**.
+- The overlay is its own element in the design system and **ranks above a regular ask**
+  (design review of round 5).
+
+### Approvals
+
+- **Per tool, configurable.** Most tools run without approval (what the user does today);
+  specific ones (sending email) need a Yes. _Differs from the proposal_, which asked on every
+  write to an outside service.
+- The approval settings are also exposed through the hub's MCP server, so you can ask the
+  shrimp "what may you do?" and ask it to change that; **the change itself needs your
+  approval.**
+
+### The MCP proxy starts now
+
+- **The hub as MCP proxy starts this iteration** ("rather sooner than later": it is central to
+  approvals, apps and how the shrimp shows information). _Differs from the proposal_, which
+  put the gateway in the next iteration.
+- First servers through it: **Gmail and a calendar**; which concrete integrations is decided
+  later.
+- The slice: one or two real servers through the proxy, approvals enforced at the hub, one app
+  using one of them.
+
+### Credentials ([ADR 0013](../adr/0013-the-secret-store.md))
+
+- **One secret-store interface on the hub, a backend per platform;** the hub picks the
+  strongest available and says which at setup: macOS Keychain; Linux desktop Secret Service;
+  a server with systemd `systemd-creds` (bound to a TPM where there is one); Docker and the
+  rest an encrypted file with its key from outside.
+- **This iteration:** the interface, the encrypted file, and `systemd-creds` in host-key mode
+  (the hub runs on a Linux VM, likely without a TPM).
+
+### Link encryption first
+
+- **Link encryption ([ADR 0010](https://github.com/FreshlyBrewedCode/openshrimp/pull/80)) comes
+  before a device Yes may approve a write to an outside service, and before audio crosses the
+  link.** ADR 0010's six answers are the driver's recommendations (Noise, measured in spike
+  #83); the user has not confirmed them yet, so it stays proposed.
+
+### In and out of Iteration 3
+
+- **In:** pairing and encryption; touch basics, in parallel (a foundation: designing without
+  touch means revisiting every decision once it arrives); a basic PWA shell (pairing, MCP
+  server setup, sign-in flows; polish later).
+- **Out:** plugins, the S3 port, a speaker.
+- **Design rounds:** touch basics early, together with the splash and boot screen ("ShrimpOS"
+  as the main text, a prominent shrimp, a connecting state instead of the brief "No hub", the
+  way into first-time setup and pairing); the overlay and speech bubbles (pacing, answer
+  length, the approval in the overlay) after a few days of real use. The PWA shell stays plain.
+
+### Still open
+
+- **How a later "report back" reaches you** once the overlay has closed. Recommended: as a
+  widget, scheduled by the hub (spike #93's `later(…)` turn on the apps scheduler), not by
+  reopening the overlay.
+- **The right button** in the overlay, and **auto-send after a pause** (the ~1.5 s silence the
+  voice spike suggested).
+- **A `say` tool** for the assistant to open the overlay by itself; fine to try, to be used
+  sparingly, designed in the overlay round.
+- **ADR 0010's six answers** (recommended, not confirmed).
+- **The login default** (API key, with the existing login as an opt-in: recommended).
+- Spike #93's other questions: which `claude` runs (the adapter's bundled one, recommended);
+  web search as an opt-in tool; how long one session lives (rotated, or forever with
+  compaction).
+- **Which Gmail and calendar integrations**, and how they sign in from a hub on a server.
+- **The provider interface itself** (spike #93 sketched one) and the phone settings for it.
+
+---
+
+_The rest of this note is the proposal of 2026-12-08, kept as the reasoning behind the
+decisions above. Notes marked **Corrected** or **Decided** were added on 2026-12-09._
 
 ## Why this note
 
@@ -29,6 +175,10 @@ the sentence?**
 - So the recommended first slice is: **a small built-in agent in the hub, a minimal MCP client
   with one calendar, and a text intake that voice plugs into**. The gateway for an external
   assistant and the `mcp` tool for apps come right after, on the same MCP client.
+
+> **Decided otherwise (2026-12-09):** the brain is the user's own harness over ACP (spike #93
+> showed it is there when you speak, through a persistent session the hub holds), not a
+> built-in agent; and the proxy (gateway) starts in this iteration, with Gmail and a calendar.
 
 ## What exists today (the baseline)
 
@@ -197,6 +347,16 @@ our plugin). Not a foundation: it is a research preview, needs a development fla
 channel, and is absent whenever no session is open, which is exactly when the shrimp on the desk
 should still be useful.
 
+> **Corrected by spike #93 (2026-12-09):** ACP is the way, and it is better than this table
+> says. The Claude Code adapter (`@agentclientprotocol/claude-agent-acp`) runs as a long-lived
+> process the hub starts: one **persistent session**, resumed after a restart, not a new process
+> per sentence. A warm turn shows the first bubble in **0.6–1 s**, a cold start in ~1.3 s; an
+> idle session costs nearly nothing (~390 MB RSS). Our MCP server attaches over HTTP with a
+> bearer token, approvals arrive as `session/request_permission`, and model, instructions and
+> tools are set per session. No channel and no development flag are needed. The login question
+> is half answered: it runs on the existing login, and whether the terms allow that for a
+> third-party hub is still unclear (see "Decided").
+
 ### Option B: a small built-in agent in the hub
 
 A short tool loop in the hub over a model API, with the hub's own tools in-process: the screen
@@ -261,6 +421,8 @@ right answer.
 **Verdict on C:** a later optimisation in front of B, built from real sentences (with consent),
 not the first thing.
 
+> **Decided (2026-12-09):** no phrase grammar for now; everything spoken goes to the agent.
+
 ### What the principles say
 
 - **Principle 6 (bring your own brain):** the built-in agent is promised and must not become a
@@ -294,6 +456,12 @@ key file only the owner can read, kept apart from the data. Applied to what the 
   useless. The OS keychain (Secret Service on Linux, Keychain on macOS) is a second step: a hub
   that runs as a background service (a user service, a home server) often has no unlocked
   keyring.
+
+> **Decided otherwise (2026-12-09), [ADR 0013](../adr/0013-the-secret-store.md):** one
+> interface with a backend per platform, the strongest available picked at setup. This
+> iteration builds the encrypted file and `systemd-creds` (host-key mode); the keychains come
+> when a hub runs where they are.
+
 - **The sandbox never sees a credential.** `tools.mcp` calls go out of the sandbox to the hub's
   client, which adds the credential.
 - **CLI first, PWA later:** `openshrimp integration add <name> --url … | --command …`,
@@ -441,6 +609,10 @@ there, at no cost per refresh), and makes Claude Code a better assistant. But bo
 sentences then work **only while a Claude Code session started with the channel flag is open**,
 and not at all for someone without Claude Code.
 
+> **Decided (2026-12-09):** neither shape as drawn. Iteration 3 has six tracks: pairing and
+> encryption; the brain over ACP and the talk flow; voice capture and speech to text; the MCP
+> proxy, secret store and approvals; touch basics; the PWA shell (tracker #1).
+
 ### Which, and why
 
 **Shape 1.** The user's verdict is about the shrimp not doing anything when spoken to, and the
@@ -463,15 +635,24 @@ parallel in either shape if someone has room.
   moment a device answer can approve a write to an outside service or audio crosses the LAN. The
   pairing task (D4 in epic #30) should be in Iteration 3, in parallel, finished before task 6
   allows any write through a device ask, or task 6 ships with reads and the hub's own apps only.
+
+> **Corrected by spike #88 (2026-12-09):** voice does not wait for the S3. The C6 captures,
+> compresses and streams audio for ~3 % CPU, ~16 KB heap and +36 KB flash, with nothing lost.
+> The S3 port is out of Iteration 3.
+
 - **The S3 board** (arriving mid-December) has PSRAM, which audio buffers may need; the voice
   spike decides whether voice waits for it.
 
 ## 6. Decisions for the user
 
+Each answered on 2026-12-09; the answers are added under the recommendations.
+
 1. **Who hears the sentence first?**
    (a) the built-in agent in the hub, (b) your Claude Code through a channel (research preview,
    only while a session is open), (c) both, behind a setting.
    **Recommendation:** (a) now; (b) as a small spike, and (c) once both exist.
+   **Answer:** none of these: the user's own harness over **ACP** (Claude Code first), not
+   through a channel; a built-in API-key agent is not the default.
 
 2. **How is the built-in agent paid for, and with which model?**
    (a) your Anthropic API key, per use, default model Claude Opus 5.5 at low effort (~~$0.05 a
@@ -480,12 +661,18 @@ parallel in either shape if someone has room.
    third-party program launching it), (d) a local model (expert option, later).
    **Recommendation:** (a) to start, then measure the same 30 recorded desk sentences on each
    model and let you pick the default from the results; not (c) until the terms are clear.
+   **Answer:** our own provider abstraction with two roles (assistant, cheap model), each an
+   ACP agent or a model through an OpenAI-compatible API. For Claude Code: an API key by
+   default and the existing login as an explicit opt-in (recommended, not yet confirmed).
 
 3. **What may the shrimp do without asking?**
    (a) reads from granted services and the hub's own apps without asking; every write to an
    outside service asks on the device, (b) ask the first time per tool, then remember, (c) read
    only in Iteration 3: no writes to outside services at all.
    **Recommendation:** (a), with (c) as the fallback if pairing (decision 8) slips.
+   **Answer:** per tool and configurable; most tools run without asking, specific ones (sending
+   email) need a Yes. The settings are readable and changeable through the hub's MCP server;
+   a change needs approval.
 
 4. **Which calendar for the first slice?**
    (a) an ICS or CalDAV address through a small built-in MCP server (read only, no OAuth, works on
@@ -493,28 +680,42 @@ parallel in either shape if someone has room.
    server you already use in Claude Code, added to the hub as well.
    **Recommendation:** (a) for the slice (sentence 2 is read only), then (b) when writing events
    ("add the dentist to my calendar") is wanted. Needs your account either way.
+   **Answer:** superseded: outside data comes through the MCP proxy, first Gmail and a
+   calendar; the concrete integrations are decided later.
 
 5. **Iteration 3's shape?**
    (a) built-in agent first, (b) gateway and apps first.
    **Recommendation:** (a); the gateway and `tools.mcp` for apps in the next iteration.
+   **Answer:** neither: the proxy starts now (one or two servers, approvals at the hub, one
+   app using one), next to the brain over ACP.
 
 6. **Where do credentials live in the first slice?**
    (a) an encrypted file with its key file in another directory, keychain later, (b) the OS
    keychain from the start, (c) a plain 0600 file during development.
    **Recommendation:** (a); a hub running as a background service often finds no unlocked
    keychain.
+   **Answer:** one interface, a backend per platform ([ADR 0013](../adr/0013-the-secret-store.md)).
 
 7. **May the hub send your sentences and the data they need to a cloud model?**
    (a) yes, text only, said once at setup and visible in the audit log; audio stays on the hub,
    (b) yes, including audio (cloud speech to text), (c) no: local models only.
    **Recommendation:** (a).
+   **Answer:** (a), extended: the brain may be any model, local ones included.
 
 8. **Must ADR 0010's link encryption be built before device asks approve outside writes?**
    (a) yes: the pairing task joins Iteration 3, and writes wait for it, (b) no: allow writes on
    the current link during development, with a warning.
    **Recommendation:** (a).
+   **Answer:** (a): encryption comes before a device Yes approves an outside write and before
+   audio crosses the link.
 
 ## 7. What I could not verify
+
+> **Since then (2026-12-09):** the voice spike's findings are in (#88: the C6 listens, Parakeet
+> transcribes locally); spike #93 settled that a third-party hub can drive Claude Code over ACP
+> on the existing login, but not whether the terms allow it; ADR 0010's Noise was measured on the
+> C6 (#83). Still unverified: the cost and latency of an API brain, the calendar and mail
+> providers' MCP servers and their sign-in, local models' tool calling.
 
 - **The voice spike's findings** (#88), including its question 4, "where the words go": the
   spike was filed but had posted no findings when this was written. Its three options there (the

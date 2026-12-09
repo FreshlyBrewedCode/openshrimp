@@ -22,10 +22,11 @@
    anything that acts on your behalf) is an explicit grant you can see and revoke. Powerful
    things are possible, but never by accident and never silently.
 
-6. **Bring your own brain.** The shrimp is an assistant; its brain is the agent you already use
-   or our built-in one, and switching needs no setup again. It speaks open protocols (MCP, ACP),
-   and an agent you run yourself gets the same tools and integrations as ours. The built-in
-   agent is a default, not a dependency ([ADR 0006](adr/0006-assistant-and-agent-roles.md)).
+6. **Bring your own brain.** The shrimp is an assistant; its brain is the agent you already use,
+   driven by the hub over ACP, or any model you point it at (a local one included), and
+   switching needs no setup again. Every brain gets the same tools and integrations, held by
+   the hub. No brain is a dependency ([ADR 0006](adr/0006-assistant-and-agent-roles.md),
+   [ADR 0012](adr/0012-the-brain-over-acp.md)).
 
 7. **Any controller, one protocol.** The device talks to exactly one controller through one
    protocol that works over Wi-Fi and Bluetooth alike. That controller can be a process on your

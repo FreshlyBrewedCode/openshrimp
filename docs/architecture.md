@@ -29,10 +29,11 @@
   to your harness; the same code on a home server; later the phone app ("pocket mode"). A
   friend's shrimp may use your controller ("the reef"). See [ADR 0003](adr/0003-device-protocol-and-controller.md).
 - **The shrimp assistant** ([ADR 0006](adr/0006-assistant-and-agent-roles.md)): the persona the
-  user talks to, shaped by our MCP server. Its brain is the agent the user already runs (any
-  harness that speaks MCP) or, later, the built-in agent. It **composes the screen** (`show`,
-  `update`, `ask`, `dismiss`, apps, reading the screen) through a token with the compose grant;
-  the hub reaches it through ACP for voice.
+  user talks to, shaped by our MCP server. Its brain is the agent the user already runs, driven
+  by the hub over ACP, or a model through an API, in one of two roles: the assistant, or a
+  cheap model for short rewrites ([ADR 0012](adr/0012-the-brain-over-acp.md)). It **composes
+  the screen** (`show`, `update`, `ask`, `dismiss`, apps, reading the screen) through a token
+  with the compose grant.
 - **Watched agents:** agents doing their own work (coding agents first) **report** their status
   (working, needs you, done, failed), their project and a headline (what they are doing, in plain
   words) through a thin integration per harness to the hub's agents API
@@ -277,11 +278,11 @@ through request files, so the hub's memory and its files never disagree.
 ## Integrations and plugins
 
 [ADR 0008](adr/0008-integrations-plugins-and-secrets.md). The hub is an **MCP client** of the
-servers the user connects (in the companion app), used by apps and, later, the built-in agent;
-our MCP server is a **gateway** to them for an external assistant, with two tools (`search`,
-`call`) limited to the caller's grant. Credentials live in the hub, encrypted at rest with the
-key in the OS keychain (or a key file kept apart). **Plugins** are hub modules behind one
-interface (intake APIs, entity kinds, widget templates, MCP tools, OS behaviour), in three trust
+servers the user connects (in the companion app), used by apps and the brain; our MCP server is
+a **gateway** to them for an external assistant, with two tools (`search`, `call`) limited to
+the caller's grant. Credentials live in the hub's secret store: one interface, the strongest
+backend the platform offers ([ADR 0013](adr/0013-the-secret-store.md)). **Plugins** are hub
+modules behind one interface (intake APIs, entity kinds, widget templates, MCP tools, OS behaviour), in three trust
 tiers: built-in, official from a curated marketplace, anything a technical user installs. The
 agents domain is the first built-in one.
 
@@ -381,9 +382,10 @@ can't do it reliably). Speech-to-text runs on the hub.
 
 ## Not decided yet
 
-- Push-to-talk audio format and speech-to-text engine.
-- The built-in agent for people without a harness.
-- Encrypting the device link on the LAN (TLS pinned at pairing, or Noise).
+- Push-to-talk audio format (speech to text is decided: Parakeet through sherpa-onnx on the hub,
+  spike #88).
+- Encrypting the device link on the LAN (Noise recommended and measured on the C6, ADR 0010
+  proposed on PR #80).
 - How third-party plugins are isolated.
 - How a watched agent's MCP call names its session (for a note on its own widget).
 - Reef connectivity across the internet (relay, tailnet, …).

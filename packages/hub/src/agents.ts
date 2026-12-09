@@ -382,6 +382,9 @@ export class Agents {
         }
         const choice = e.value === "1" ? 1 : 0;
         a.answer = { value: a.choices[choice], label: e.label, choice };
+        // Its leave time starts with the answer and is saved with it: a restart inside the
+        // got-it second still brings it back with a time to leave.
+        this.leaveLater(id);
         this.settleLater(id);
       }
       this.save(id);
@@ -700,7 +703,9 @@ export class Agents {
       this.known.set(id, a);
       this.saved.set(id, { body, heard: a.heard });
       this.expireLater(id);
-      if (settled(a) && !a.left && a.leaveAt !== undefined) {
+      // An answered ask saved without a leave time (answered under an older hub) gets one now.
+      if (isAnswered(a) && !a.left && a.leaveAt === undefined) this.leaveLater(id);
+      else if (settled(a) && !a.left && a.leaveAt !== undefined) {
         if (a.leaveAt <= now) {
           a.left = true;
           a.hidden = true;

@@ -343,6 +343,40 @@ describe("agents across a restart (store level)", () => {
     b.stop();
   });
 
+  test("an ask answered just before a restart still leaves by itself; one saved without a leave time gets one (#94 review)", () => {
+    const d = dir();
+    const clock = new ManualClock();
+    const a = run(d, clock);
+    const ask = {
+      project: "p",
+      state: "needs-you",
+      question: "Ship it?",
+      choices: ["Ship", "Wait"],
+    };
+    // A working agent stays on: a lone widget is full screen and waits while it is read.
+    a.agents.report("work", { project: "w", state: "working" });
+    a.agents.report("q", ask);
+    a.agents.report("old", { ...ask, question: "Tag it?" });
+    for (const w of ["agent-q", "agent-old"])
+      a.device.send({ t: "event", kind: "choose", widget: w, element: "choice", value: "0" });
+    // Stopped inside the got-it second.
+    clock.advance(400);
+    a.stop();
+    // "old" as an older hub saved it: answered, no leave time.
+    const file = join(d, "agents", "agent-old.json");
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    delete doc.leaveAt;
+    writeFileSync(file, JSON.stringify(doc));
+
+    const b = run(d, clock);
+    expect(b.hub.has("agent-q")).toBe(true);
+    expect(b.hub.has("agent-old")).toBe(true);
+    clock.advance(DONE_AFTER_MS + MIN);
+    expect(b.hub.has("agent-q")).toBe(false);
+    expect(b.hub.has("agent-old")).toBe(false);
+    b.stop();
+  });
+
   test("a finished agent's news keeps its age across a restart (no fresh five minutes)", () => {
     const d = dir();
     const clock = new ManualClock();

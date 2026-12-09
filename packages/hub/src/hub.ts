@@ -14,6 +14,7 @@ import {
   MAX_DEVICE_MESSAGE,
   parseBinaryFrame,
   parseDeviceMessage,
+  PLAIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   type ERROR_CODES,
   type Event,
@@ -103,6 +104,12 @@ export interface DeviceLink {
    * such as `tailscale serve`), not a loopback name: someone on that network, not this machine.
    */
   proxied?: boolean;
+  /**
+   * Protocol version 3: the link is encrypted (`secure-link.ts` did the Noise handshake), and
+   * `hash` is its handshake hash, which the `hello` signs instead of a challenge's nonce. Absent:
+   * the clear-text version 2 link (today's released firmware), which starts with a challenge.
+   */
+  secure?: { hash: Uint8Array };
 }
 
 /** What the transport calls on the hub for a connection. */
@@ -146,14 +153,23 @@ export const tokenOwner = (name: string): Owner => `token:${name}`;
 /** `update` and `dismiss` work for the widget's owner and for any actor with the compose grant. */
 /**
  * Whether a device may say sentences to the brain and answer its approvals (a Yes can run a
- * command as the hub's user). Devices on this machine may: the loopback listener under a loopback
- * name (the simulator in a local browser, a board on USB later). Devices on the LAN listener (the
- * link is not encrypted yet: anyone who can get between the board and the hub could inject a
- * "yes") and devices behind an `--allow-host` proxy (the simulator has no sign-in: anyone who can
- * reach that name) may only with `remoteTalk` (`serve --remote-talk`).
+ * command as the hub's user):
+ *
+ * - devices **on this machine** may: the loopback listener under a loopback name (the simulator
+ *   in a local browser, a board on USB later);
+ * - a device on an **encrypted link that is paired** may, wherever it is (protocol version 3: the
+ *   hub's key authenticated the channel, the device's signature over its handshake hash names a
+ *   key in `devices.json`, and nobody in between can read or inject a "yes");
+ * - everyone else only with `remoteTalk` (`serve --remote-talk`): a device on the clear-text LAN
+ *   link (version 2: whoever gets between the board and the hub could inject a "yes"), and an
+ *   unpaired device behind an `--allow-host` proxy (anyone who can reach that name).
  */
-export function mayTalk(link: Pick<DeviceLink, "lan" | "proxied">, remoteTalk: boolean): boolean {
-  return remoteTalk || (!link.lan && !link.proxied);
+export function mayTalk(
+  link: Pick<DeviceLink, "lan" | "proxied" | "secure">,
+  remoteTalk: boolean,
+  paired: boolean,
+): boolean {
+  return remoteTalk || (!link.lan && !link.proxied) || (link.secure !== undefined && paired);
 }
 
 export function mayChange(owner: Owner, by: Actor): boolean {
@@ -219,8 +235,10 @@ interface Session {
   sent: Map<string, { rev: number; compiled: CompiledWidget }>;
   lastScene: string;
   cancelHello: (() => void) | null;
-  /** This connection's challenge nonce (the sign-in). */
+  /** What the sign-in binds to: the challenge's nonce (version 2) or the handshake hash (3). */
   nonce: Uint8Array;
+  /** The protocol version this link speaks: 2 (clear text) or 3 (encrypted). */
+  version: number;
   /** Who signed in (set with `hello`). */
   who: DeviceIdentity | null;
   /** A failed sign-in is being answered: ignore everything until the link closes. */
@@ -279,9 +297,8 @@ export class Hub {
       /** How long a failed sign-in waits before it is answered (default 1 s). */
       signInFailDelayMs?: number;
       /**
-       * Devices on the LAN listener and behind an `--allow-host` proxy may say sentences to the
-       * brain and answer its approvals (default false: only devices on this machine may; the LAN
-       * link is not encrypted yet and the simulator has no sign-in). See `mayTalk`.
+       * Every device may say sentences to the brain and answer its approvals (default false:
+       * devices on this machine and paired devices on an encrypted link may; see `mayTalk`).
        */
       remoteTalk?: boolean;
       /** How each owner's widgets are ordered (order.ts); merged over `DEFAULT_ORDER` (the agents by attention, the rest by arrival). */
@@ -735,9 +752,12 @@ export class Hub {
 
   // ---------- devices ----------
 
-  /** A new device connection: the hub sends the challenge; the device must say `hello` first. */
+  /**
+   * A new device connection: on the clear-text link (version 2) the hub sends the challenge; on
+   * the encrypted one (3) the handshake did that job. The device must say `hello` first.
+   */
   connect(link: DeviceLink): DeviceHandle {
-    const c = challenge(this.signIn.directory.hubId);
+    const c = link.secure ? null : challenge(this.signIn.directory.hubId);
     const d: Session = {
       id: this.nextConnection++,
       link,
@@ -747,13 +767,14 @@ export class Hub {
       sent: new Map(),
       lastScene: "",
       cancelHello: null,
-      nonce: c.nonce,
+      nonce: c ? c.nonce : link.secure!.hash,
+      version: c ? PLAIN_PROTOCOL_VERSION : PROTOCOL_VERSION,
       who: null,
       refusing: false,
       audio: false,
     };
     this.devices.add(d);
-    this.send(d, c.message);
+    if (c) this.send(d, c.message);
     d.cancelHello = this.clock.later(HELLO_TIMEOUT_MS, () => {
       if (!d.hello) this.fatal(d, "hello-first", `no hello within ${HELLO_TIMEOUT_MS / 1000} s`);
     });
@@ -772,7 +793,12 @@ export class Hub {
     };
   }
 
-  /** Connected devices that said hello, and who they are. */
+  /** This hub's id (16 bytes): what every device signature binds to. */
+  get hubId(): Uint8Array {
+    return this.signIn.directory.hubId;
+  }
+
+  /** Connected devices that said hello, and who they are (`encrypted`: on protocol version 3). */
   connectedDevices(): (DeviceIdentity & { profile: string; firmware: string })[] {
     return [...this.devices]
       .filter((d) => d.hello && d.who)
@@ -841,16 +867,18 @@ export class Hub {
 
   /**
    * A binary frame: an audio chunk (epic #102, packages/protocol `audio.ts`). Only after `hello`,
-   * only from a device that may talk (`mayTalk`: audio crosses an unencrypted link only with
-   * `--remote-talk`); voice drops chunks with no utterance open.
+   * only from a device that may talk (`mayTalk`, the one rule for audio and talk: on this machine,
+   * or paired on an encrypted link, or `--remote-talk`); voice drops chunks with no utterance open.
+   * On version 3 the frame arrived as the link's binary kind (`0x02`), on version 2 as a binary
+   * WebSocket frame: the same bytes.
    */
   private receiveBinary(d: Session, bytes: Uint8Array) {
     if (!this.devices.has(d) || d.refusing) return;
     if (!d.hello) return this.fatal(d, "hello-first", "say hello first (a binary frame came)");
     const device = describeDevice(d.who!);
-    if (!mayTalk(d.link, this.remoteTalk)) {
+    if (!mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) {
       this.refusals.line(
-        `voice: dropped audio from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}): audio crosses this link only with serve --remote-talk until it is encrypted`,
+        `voice: dropped audio from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}, ${d.link.secure ? "encrypted, not paired" : "not encrypted"}): audio crosses this link only paired and encrypted, or with serve --remote-talk`,
       );
       return;
     }
@@ -866,17 +894,20 @@ export class Hub {
   }
 
   private hello(d: Session, m: Hello) {
-    if (m.v !== PROTOCOL_VERSION)
+    if (m.v !== d.version)
       return this.fatal(
         d,
         "version",
-        `this hub speaks protocol version ${PROTOCOL_VERSION}, not ${m.v}`,
+        d.link.secure
+          ? `this link speaks protocol version ${d.version}, not ${m.v}`
+          : `this hub speaks protocol version ${d.version}, not ${m.v}`,
       );
     const verdict = checkSignIn(m, {
       directory: this.signIn.directory,
       nonce: d.nonce,
       via: d.link.lan ? "lan" : "loopback",
       lanAllowUnsigned: this.signIn.lanAllowUnsigned,
+      secure: d.link.secure !== undefined,
     });
     if (!verdict.ok) return this.refuse(d, verdict.code, verdict.message, verdict.log);
     // A connection keeps the identity it signed in with (a later hello may repeat it).
@@ -925,7 +956,7 @@ export class Hub {
     d.lastScene = "";
     if (!again) {
       this.log(
-        `device ${describeDevice(d.who)} connected (connection #${d.id}, ${m.profile}, firmware ${m.firmware}${d.link.remote ? `, from ${d.link.remote}` : ""}${d.link.lan ? ", LAN" : ""})`,
+        `device ${describeDevice(d.who)} connected (connection #${d.id}, ${m.profile}, firmware ${m.firmware}${d.link.remote ? `, from ${d.link.remote}` : ""}${d.link.lan ? ", LAN" : ""}, ${d.link.secure ? "encrypted" : "not encrypted"})`,
       );
       if (d.catalog1)
         this.log(
@@ -939,7 +970,7 @@ export class Hub {
     const now = this.clock.now();
     this.send(d, {
       t: "welcome",
-      v: PROTOCOL_VERSION,
+      v: d.version,
       hub: this.version,
       now,
       utcOffset: this.utcOffset(now),
@@ -974,13 +1005,13 @@ export class Hub {
     ) {
       const device = describeDevice(d.who!);
       if (!this.talkListener) return this.error(d, "invalid", "this hub has no talk flow");
-      if (!mayTalk(d.link, this.remoteTalk)) {
+      if (!mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) {
         const what = { say: "sentence", talk: "talk answer" }[e.kind as string] ?? e.kind;
         this.refusals.line(
-          `talk: refused a ${what} from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}): only devices on this machine may talk to the brain (serve --remote-talk opens it)`,
+          `talk: refused a ${what} from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}, ${d.link.secure ? "encrypted, not paired" : "not encrypted"}): only devices on this machine or paired devices on an encrypted link may talk to the brain (serve --remote-talk opens it)`,
         );
-        // Audio is worse than screen content to leak: it crosses a link that is not encrypted
-        // yet (the LAN listener, a proxy) only with --remote-talk (epic #103 encrypts it).
+        // Audio follows the same rule as talk: off this machine only paired on an encrypted
+        // link (version 3), or with --remote-talk.
         if (e.kind === "listen-start" && e.format) this.send(d, { t: "stop", reason: "refused" });
         // The overlay on that device must not hang listening or thinking: a calm bubble, to
         // it alone, which it closes by itself (the device's error time, shrimp_core::overlay).
@@ -990,7 +1021,7 @@ export class Hub {
         return this.error(
           d,
           "invalid",
-          "talking to the shrimp is only open to devices on the hub's machine (serve --remote-talk)",
+          "talking to the shrimp is only open to devices on the hub's machine or paired devices on an encrypted link (serve --remote-talk)",
         );
       }
       if (e.kind === "talk" && e.answer === "dismiss") {

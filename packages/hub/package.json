@@ -15,6 +15,7 @@
     "@agentclientprotocol/claude-agent-acp": "0.116.0",
     "@agentclientprotocol/sdk": "2.13.2",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@openshrimp/link": "workspace:*",
     "@openshrimp/os": "workspace:*",
     "@openshrimp/protocol": "workspace:*",
     "@openshrimp/schema": "workspace:*",

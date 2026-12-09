@@ -5,7 +5,7 @@ import {
   HUB_ID_BYTES,
   KEY_BYTES,
   NONCE_BYTES,
-  PROTOCOL_VERSION,
+  PLAIN_PROTOCOL_VERSION,
   SIGNATURE_BYTES,
   signInPayload,
   toBase64url,
@@ -23,6 +23,11 @@ import {
  *   answer gives nothing away (and a device can show "not paired" with its fingerprint).
  * - An unsigned `hello` gets in on loopback (the simulator, until it pairs in step 2), and on
  *   the LAN listener only with the temporary `--lan-allow-unsigned` (goes away with the pairing task (D4, to be filed)).
+ * - Version 3 (the encrypted link, `secure-link.ts`): `hello` must be signed, over the handshake
+ *   hash instead of a nonce. A signed but **unpaired** key gets in where an unsigned device would
+ *   in version 2 (loopback, the simulator's development path until it pairs, #103 task 3),
+ *   identified by its fingerprint but not as a paired device; on the LAN listener it is
+ *   `not-paired`.
  * - Refusals are logged with the key's fingerprint, never the whole key.
  */
 
@@ -64,11 +69,17 @@ export interface DeviceIdentity {
   fingerprint: string | null;
   key: string | null;
   via: Via;
+  /** It came over the encrypted link (protocol version 3); absent: the clear-text version 2. */
+  encrypted?: true;
 }
 
 /** For logs: `desk (21fe-31df-a154)` or `lab-sim-1 (unsigned)`. */
 export const describeDevice = (who: DeviceIdentity): string =>
-  who.name ? `${who.name} (${who.fingerprint})` : `${who.device} (unsigned)`;
+  who.name
+    ? `${who.name} (${who.fingerprint})`
+    : who.fingerprint
+      ? `${who.device} (unpaired ${who.fingerprint})`
+      : `${who.device} (unsigned)`;
 
 /** The fingerprint of a public key (raw bytes or base64url). */
 export function fingerprint(key: Uint8Array | string): string {
@@ -120,14 +131,14 @@ export function verifyEd25519(payload: Uint8Array, key: Uint8Array, sig: Uint8Ar
   }
 }
 
-/** A fresh challenge for a new connection; the hub keeps `nonce` for that connection only. */
+/** A fresh challenge for a new version 2 connection; the hub keeps `nonce` for that connection only. */
 export function challenge(hubId: Uint8Array): { nonce: Uint8Array; message: Challenge } {
   const nonce = new Uint8Array(randomBytes(NONCE_BYTES));
   return {
     nonce,
     message: {
       t: "challenge",
-      v: PROTOCOL_VERSION,
+      v: PLAIN_PROTOCOL_VERSION,
       hubId: toBase64url(hubId),
       nonce: toBase64url(nonce),
     },
@@ -147,9 +158,22 @@ export function checkSignIn(
     via: Via;
     /** `--lan-allow-unsigned`: temporary, for the firmware's first link check (#34, until the pairing task (D4, to be filed)). */
     lanAllowUnsigned?: boolean;
+    /** Version 3: the encrypted link; `nonce` is then the handshake hash. */
+    secure?: boolean;
   },
 ): SignInVerdict {
-  const base = { device: hello.device, via: ctx.via };
+  const base = {
+    device: hello.device,
+    via: ctx.via,
+    ...(ctx.secure ? { encrypted: true as const } : {}),
+  };
+  if (ctx.secure && (hello.key === undefined || hello.sig === undefined))
+    return {
+      ok: false,
+      code: "sign-in",
+      message: "a version 3 hello carries key and sig (over the handshake hash)",
+      log: "unsigned hello on the encrypted link",
+    };
   if (hello.key === undefined && hello.sig === undefined) {
     if (ctx.via === "lan" && !ctx.lanAllowUnsigned)
       return {
@@ -183,6 +207,15 @@ export function checkSignIn(
       log: `bad signature for key ${fp}`,
     };
   const paired = ctx.directory.lookup(hello.key!);
+  // Version 3, not paired, on loopback: in as the simulator is in version 2 (development path,
+  // until pairing exists). No `key`: it is not a paired device's connection (no "one key, one
+  // connection", no `device remove` check), only a fingerprint for the log.
+  if (!paired && ctx.secure && ctx.via === "loopback")
+    return {
+      ok: true,
+      who: { ...base, name: null, fingerprint: fp, key: null },
+      unsignedOnLan: false,
+    };
   if (!paired)
     return {
       ok: false,

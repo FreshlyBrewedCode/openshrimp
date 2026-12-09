@@ -132,7 +132,7 @@ test("device add/remove accept a key or name that starts with a dash (and -- sti
   expect(run("device", "remove", "-odd", "--config-dir", dir).err).toContain('"-odd"');
 });
 
-test("serve --lan: says where, that only paired devices get in, and that it isn't encrypted", async () => {
+test("serve --lan: says where, that only paired devices get in, and what is encrypted", async () => {
   const dir = tempDir();
   expect(run("serve", "--lan-allow-unsigned", "--config-dir", dir).err).toContain("needs --lan");
   expect(run("serve", "--lan", "lan.example", "--config-dir", dir).err).toContain("not <address>");
@@ -162,13 +162,22 @@ test("serve --lan: says where, that only paired devices get in, and that it isn'
   }
   const exited = stop();
   expect(out).toMatch(/LAN listener on 127\.0\.0\.1:\d+: \/device only, paired devices only/);
-  expect(out).toContain("not encrypted");
-  expect(out).toContain("UNSIGNED devices allowed");
+  expect(out).toContain("version 2 (today's firmware) is NOT encrypted");
+  expect(out).toContain("UNSIGNED version 2 devices allowed");
+  // The link key: created in the config dir (0600), its fingerprint in the banner, never the key.
+  const keyFile = join(dir, "hub-link.key");
+  expect(statSync(keyFile).mode & 0o777).toBe(0o600);
+  const key = readFileSync(keyFile, "utf8").trim();
+  expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(out).not.toContain(key);
+  expect(out).toMatch(
+    / {2}link {4}key [0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4} {2}\(protocol version 3/,
+  );
   expect(out).toContain("--allow-host hub.test");
   expect(out).toContain("  data    ");
   expect(out).toMatch(/ {2}apps {4}reminders/);
   expect(out).toMatch(
-    / {2}LAN {5}ws:\/\/127\.0\.0\.1:\d+\/device {2}\(paired devices only, NOT ENCRYPTED yet; UNSIGNED devices allowed\)/,
+    / {2}LAN {5}ws:\/\/127\.0\.0\.1:\d+\/device {2}\(paired devices only; encrypted on protocol version 3, NOT ENCRYPTED on version 2; UNSIGNED version 2 devices allowed\)/,
   );
   expect(await exited).toBe(0);
 });

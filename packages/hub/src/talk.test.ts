@@ -32,8 +32,9 @@ import {
   SELF_STARTS_PER_HOUR,
   SUMMARY_PROMPT,
 } from "./talk.ts";
-import { TALK_REFUSED } from "./hub.ts";
-import { FakeDevice, hello, ManualClock } from "./test-kit.ts";
+import { memoryDirectory } from "./device-auth.ts";
+import { mayTalk, TALK_REFUSED } from "./hub.ts";
+import { deviceKey, FakeDevice, hello, ManualClock, signedHelloV3 } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 
 // The talk flow end to end against the fake brain: a sentence in (the API, the CLI, a device),
@@ -676,6 +677,112 @@ describe("who may talk to the brain", () => {
     await until(() => got.some((m) => m.t === "error"));
     expect(got.find((m) => m.t === "error")!.message).toContain("--remote-talk");
     expect(env.brain().sent).toEqual([]);
+  });
+});
+
+describe("who may talk: the encrypted link (protocol version 3, #121)", () => {
+  const desk = deviceKey();
+  const randomHash = () => crypto.getRandomValues(new Uint8Array(32));
+
+  /** A device on an encrypted link (as secure-link.ts hands it over), signed in with `key`. */
+  function secureDevice(
+    env: Env,
+    key: ReturnType<typeof deviceKey>,
+    link: { lan?: true; proxied?: true },
+  ) {
+    const hash = randomHash();
+    const d = new FakeDevice(env.serving.hub, { ...link, secure: { hash } });
+    d.send(signedHelloV3(key, env.serving.hub.hubId, hash, { device: "board" }));
+    expect(d.of("welcome")).toHaveLength(1);
+    return d;
+  }
+
+  test("the rule", () => {
+    // [lan, proxied, secure, paired, remoteTalk] → may talk
+    const cases: [boolean, boolean, boolean, boolean, boolean, boolean][] = [
+      [false, false, false, false, false, true], // this machine, as before
+      [false, false, true, false, false, true], // this machine, encrypted
+      [true, false, true, true, false, true], // LAN, encrypted and paired: yes
+      [true, false, false, true, false, false], // LAN, clear text (version 2), paired: no
+      [true, false, false, true, true, true], // … unless --remote-talk
+      [false, true, true, false, false, false], // proxied, encrypted, not paired: no
+      [false, true, true, true, false, true], // proxied, encrypted and paired: yes
+      [false, true, false, false, false, false], // proxied, clear text: no
+    ];
+    for (const [lan, proxied, secure, paired, remote, may] of cases)
+      expect([
+        lan,
+        proxied,
+        secure,
+        paired,
+        remote,
+        mayTalk(
+          { lan, proxied, ...(secure ? { secure: { hash: new Uint8Array(32) } } : {}) },
+          remote,
+          paired,
+        ),
+      ]).toEqual([lan, proxied, secure, paired, remote, may]);
+  });
+
+  test("a paired device on an encrypted LAN link talks and answers approvals without --remote-talk", async () => {
+    const env = await start([[{ approval: "Bash", input: { command: "ls" } }, reply("Listed.")]], {
+      devices: memoryDirectory([{ name: "desk", key: desk.key }]),
+    });
+    const board = secureDevice(env, desk, { lan: true });
+    board.send({ t: "event", n: 1, kind: "say", text: "list my files" });
+    await until(() => env.last().state === "approval");
+    expect(env.brain().sent).toEqual(["list my files"]);
+    const asked = env.last().approval!;
+    board.send({ t: "event", n: 2, kind: "talk", answer: "yes", approval: asked });
+    await until(() => !env.serving.talk.busy);
+    expect(env.brain().approvals).toEqual([
+      { tool: "Bash", input: { command: "ls" }, allowed: true },
+    ]);
+    expect(board.of("error")).toEqual([]);
+    expect(board.of("talk").some((t) => t.text === TALK_REFUSED)).toBe(false);
+  });
+
+  test("the same board on the clear-text link (version 2) still may not", async () => {
+    const env = await start([[reply("Hi.")]], {
+      devices: memoryDirectory([{ name: "desk", key: desk.key }]),
+    });
+    const board = new FakeDevice(env.serving.hub, { lan: true });
+    board.signIn(desk);
+    expect(board.of("welcome")).toHaveLength(1);
+    board.send({ t: "event", n: 1, kind: "say", text: "hello" });
+    expect(env.brain().sent).toEqual([]);
+    expect(board.of("talk").at(-1)).toEqual({ t: "talk", state: "error", text: TALK_REFUSED });
+    expect(board.of("error").at(-1)!.message).toContain("encrypted link");
+    expect(env.lines.some((l) => l.includes("not encrypted") && l.includes("talk: refused"))).toBe(
+      true,
+    );
+  });
+
+  test("an encrypted but unpaired device behind --allow-host may not; on this machine it may", async () => {
+    const env = await start([[reply("Hi.")]]);
+    const stranger = deviceKey();
+    const proxied = secureDevice(env, stranger, { proxied: true });
+    proxied.send({ t: "event", n: 1, kind: "say", text: "hello" });
+    expect(env.brain().sent).toEqual([]);
+    expect(proxied.of("talk").at(-1)).toEqual({ t: "talk", state: "error", text: TALK_REFUSED });
+    expect(
+      env.lines.some((l) => l.includes("encrypted, not paired") && l.includes("talk: refused")),
+    ).toBe(true);
+    const local = secureDevice(env, stranger, {});
+    // (n: 2: the hub de-duplicates event numbers per device id, and both say "board")
+    local.send({ t: "event", n: 2, kind: "say", text: "hello" });
+    await until(() => env.last().state === "reply");
+    expect(env.brain().sent).toEqual(["hello"]);
+  });
+
+  test("a paired device on an encrypted link behind --allow-host may", async () => {
+    const env = await start([[reply("Hi.")]], {
+      devices: memoryDirectory([{ name: "desk", key: desk.key }]),
+    });
+    const proxied = secureDevice(env, desk, { proxied: true });
+    proxied.send({ t: "event", n: 1, kind: "say", text: "hello" });
+    await until(() => env.last().state === "reply");
+    expect(env.brain().sent).toEqual(["hello"]);
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Hub, localUtcOffset, PATCH_INTERVAL_MS } from "./hub.ts";
-import { PROTOCOL_VERSION } from "@openshrimp/protocol";
+import { PLAIN_PROTOCOL_VERSION } from "@openshrimp/protocol";
 import { ANSWERED_MS } from "@openshrimp/os";
 import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
 
@@ -29,7 +29,7 @@ describe("welcome", () => {
     const d = ready(hub);
     expect(d.take()[0]).toEqual({
       t: "welcome",
-      v: PROTOCOL_VERSION,
+      v: PLAIN_PROTOCOL_VERSION,
       hub: hub.version,
       now: clock.now(),
       utcOffset: 60,

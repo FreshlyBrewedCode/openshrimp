@@ -29,6 +29,7 @@ import { brainCommand, cheapCommand, sayCommand, TALK_HELP } from "./cli-talk.ts
 import { VOICE_HELP, voiceCommand } from "./cli-voice.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { DeviceStore } from "./devices.ts";
+import { loadLinkKey } from "./link-key.ts";
 import { serve } from "./server.ts";
 import { ROLE_GRANTS, roleOf, TokenStore, type Role } from "./tokens.ts";
 import pkg from "../package.json" with { type: "json" };
@@ -393,6 +394,7 @@ async function main(argv: string[]): Promise<number> {
       console.error(`openshrimp: ${line}`),
     );
     const devices = new DeviceStore(configDir(values["config-dir"]));
+    const linkKey = loadLinkKey(configDir(values["config-dir"]));
     const serving = serve({
       port,
       tokens,
@@ -402,6 +404,7 @@ async function main(argv: string[]): Promise<number> {
       dataDir: data,
       mcpFullSchema: mcpFullSchema(values["mcp-full-schema"]),
       devices,
+      linkKey,
       lan,
       lanAllowUnsigned: values["lan-allow-unsigned"],
       remoteTalk: values["remote-talk"],
@@ -422,10 +425,13 @@ async function main(argv: string[]): Promise<number> {
         : "  lab     not built: run `bun run lab:build` to serve the simulator here (or `bun run demo`)",
     );
     console.log(`  device  ws://127.0.0.1:${serving.port}/device`);
+    console.log(
+      `  link    key ${linkKey.fingerprint}  (protocol version 3: /device?v=3, encrypted)`,
+    );
     if (order === "fixed") console.log("  order   agents by arrival (--agents-order fixed)");
     if (serving.lanUrl)
       console.log(
-        `  LAN     ${serving.lanUrl}  (paired devices only, NOT ENCRYPTED yet${values["lan-allow-unsigned"] ? "; UNSIGNED devices allowed" : ""})`,
+        `  LAN     ${serving.lanUrl}  (paired devices only; encrypted on protocol version 3, NOT ENCRYPTED on version 2${values["lan-allow-unsigned"] ? "; UNSIGNED version 2 devices allowed" : ""})`,
       );
     console.log(`  MCP     ${serving.url}/mcp  (bearer token)`);
     console.log(`  agents  ${serving.url}/api/agents/<id>  (bearer token)`);

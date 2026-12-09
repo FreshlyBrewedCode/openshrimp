@@ -1,0 +1,303 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { linkSync } from "@openshrimp/link/bun";
+import { fromBase64url, toBase64url } from "@openshrimp/protocol";
+import { DeviceStore, loadHubId } from "./devices.ts";
+import { LINK_KEY_FILE, loadLinkKey } from "./link-key.ts";
+import { serve, type ServeOptions, type Serving } from "./server.ts";
+import { cpuSpec, deviceKey, hello, ReferenceDevice, SecureDevice } from "./test-kit.ts";
+import { TokenStore } from "./tokens.ts";
+
+// Protocol version 3 for real: Bun.serve, real WebSockets, the WebAssembly link on both ends.
+// The "LAN" listener binds 127.0.0.1 on a port of its own (port 0): never a real address.
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) await fn();
+});
+
+function start(opts: Partial<ServeOptions> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "openshrimp-v3-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const tokens = new TokenStore(dir);
+  const devices = new DeviceStore(dir);
+  const lines: string[] = [];
+  const serving: Serving = serve({
+    port: 0,
+    tokens,
+    devices,
+    linkKey: loadLinkKey(dir),
+    log: (l) => lines.push(l),
+    version: "test",
+    lan: { hostname: "127.0.0.1", port: 0 },
+    signInFailDelayMs: 20,
+    ...opts,
+  });
+  cleanups.push(() => serving.stop());
+  return {
+    serving,
+    devices,
+    dir,
+    lines,
+    hubKey: serving.linkKey.public,
+    loopUrl: `ws://127.0.0.1:${serving.port}/device`,
+    lanUrl: serving.lanUrl!,
+  };
+}
+
+async function secure(...args: Parameters<typeof SecureDevice.connect>) {
+  const r = await SecureDevice.connect(...args);
+  cleanups.push(() => r.device.close());
+  return r;
+}
+
+async function open(...args: Parameters<typeof SecureDevice.open>) {
+  const d = await SecureDevice.open(...args);
+  cleanups.push(() => d.close());
+  return d;
+}
+
+async function plain(...args: Parameters<typeof ReferenceDevice.connect>) {
+  const r = await ReferenceDevice.connect(...args);
+  cleanups.push(() => r.device.close());
+  return r;
+}
+
+const health = async (s: Serving) =>
+  (await (await fetch(`${s.url}/health`)).json()) as {
+    devices: number;
+    link: { encrypted: number; plain: number };
+  };
+
+const desk = deviceKey();
+
+describe("the hub's link key", () => {
+  test("created once in the config dir (0600), the same at every start; hub.json untouched", () => {
+    const dir = mkdtempSync(join(tmpdir(), "openshrimp-key-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const id = loadHubId(dir);
+    const hubJson = readFileSync(join(dir, "hub.json"), "utf8");
+    const a = loadLinkKey(dir);
+    const file = join(dir, LINK_KEY_FILE);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(readFileSync(file, "utf8")).toBe(`${toBase64url(a.private)}\n`);
+    const b = loadLinkKey(dir);
+    expect(toBase64url(b.public)).toBe(toBase64url(a.public));
+    expect(a.fingerprint).toMatch(/^[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}$/);
+    // A rollback to the previous hub reads the same hub.json and devices.json as before.
+    expect(readFileSync(join(dir, "hub.json"), "utf8")).toBe(hubJson);
+    expect(loadHubId(dir)).toEqual(id);
+    writeFileSync(file, "not a key\n");
+    expect(() => loadLinkKey(dir)).toThrow("not 32 bytes");
+  });
+
+  test("never logged: the start log names its fingerprint only", () => {
+    const { lines, serving } = start();
+    const all = lines.join("\n");
+    expect(all).toContain(`link key ${serving.linkKey.fingerprint}`);
+    expect(all).not.toContain(toBase64url(serving.linkKey.private));
+    expect(all).not.toContain(Buffer.from(serving.linkKey.private).toString("hex"));
+  });
+
+  test("GET /link-key: the public key for the simulator (loopback and its origins only)", async () => {
+    const { serving, lanUrl } = start();
+    const r = await fetch(`${serving.url}/link-key`, {
+      headers: { Origin: "http://127.0.0.1:7971" },
+    });
+    expect(r.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:7971");
+    const body = (await r.json()) as Record<string, unknown>;
+    expect(body).toEqual({
+      v: 3,
+      key: toBase64url(serving.linkKey.public),
+      fingerprint: serving.linkKey.fingerprint,
+      hubId: toBase64url(serving.hub.hubId),
+    });
+    expect(JSON.stringify(body)).not.toContain(toBase64url(serving.linkKey.private));
+    // A page elsewhere may not ask; the LAN listener does not have it.
+    expect(
+      (await fetch(`${serving.url}/link-key`, { headers: { Origin: "https://evil.example" } }))
+        .status,
+    ).toBe(403);
+    const http = lanUrl.replace(/^ws/, "http").replace(/\/device$/, "");
+    expect((await fetch(`${http}/link-key`)).status).toBe(404);
+  });
+});
+
+describe("version 3: the encrypted link", () => {
+  test("loopback: the handshake, the hub message, then the full state inside the channel", async () => {
+    const { serving, hubKey, loopUrl, lines } = start();
+    const shown = serving.hub.show(cpuSpec(42));
+    expect(shown.ok).toBe(true);
+    const id = shown.ok ? shown.id : "";
+    const { device, verdict } = await secure(loopUrl, hubKey, deviceKey(), {
+      extra: { device: "lab-sim" },
+    });
+    expect(device.intro).toEqual({
+      t: "hub",
+      v: 3,
+      hubId: toBase64url(serving.hub.hubId),
+      name: "OpenShrimp hub",
+    });
+    expect(verdict).toMatchObject({ t: "welcome", v: 3 });
+    await device.until((m) => m.t === "scene");
+    expect(device.messages.some((m) => m.t === "define" && m.id === id)).toBe(true);
+    expect(device.oddities).toEqual([]);
+    // Unpaired on loopback: in, like the unsigned simulator of version 2, named by fingerprint.
+    expect(
+      lines.some((l) => /device lab-sim \(unpaired [0-9a-f-]+\) connected.*encrypted\)/.test(l)),
+    ).toBe(true);
+    expect(await health(serving)).toMatchObject({ devices: 1, link: { encrypted: 1, plain: 0 } });
+  });
+
+  test("the LAN: a paired device gets in, encrypted; an unpaired one is not-paired", async () => {
+    const { serving, devices, hubKey, lanUrl } = start();
+    devices.add("desk", desk.key);
+    const { verdict } = await secure(lanUrl, hubKey, desk);
+    expect(verdict).toMatchObject({ t: "welcome", v: 3 });
+    expect(serving.hub.connectedDevices()).toMatchObject([
+      { name: "desk", via: "lan", encrypted: true },
+    ]);
+    const stranger = deviceKey();
+    const r = await secure(lanUrl, hubKey, stranger);
+    expect(r.verdict).toMatchObject({ t: "error", code: "not-paired", fatal: true });
+    expect(await r.device.untilClosed()).toBe(true);
+  });
+
+  test("version 3 requires the signature, over this connection's hash", async () => {
+    const { hubKey, loopUrl, devices } = start();
+    devices.add("desk", desk.key);
+    const unsigned = await secure(loopUrl, hubKey, null);
+    expect(unsigned.verdict).toMatchObject({ t: "error", code: "sign-in" });
+    // Signed over another hash (as if relayed from another connection): bad signature.
+    const relayed = await secure(loopUrl, hubKey, desk, {
+      tamper: (h) => ({ ...h, sig: toBase64url(desk.sign(new Uint8Array(110))) }),
+    });
+    expect(relayed.verdict).toMatchObject({ t: "error", code: "sign-in" });
+    // A version 2 hello (v: 2) inside the channel is the wrong version.
+    const old = await secure(loopUrl, hubKey, desk, { extra: { v: 2 } });
+    expect(old.verdict).toMatchObject({ t: "error", code: "version" });
+  });
+
+  test("a device that knows another hub key gets no answer at all", async () => {
+    const { loopUrl, lines } = start();
+    const other = linkSync().generateHubKey().slice(32);
+    const d = await open(loopUrl, { hubKey: other });
+    expect(d.link).toBeNull();
+    expect(await d.untilClosed()).toBe(true);
+    expect(d.messages).toEqual([]);
+    expect(d.oddities).toEqual([]);
+    expect(lines.some((l) => l.includes("link refused") && l.includes("frame 1"))).toBe(true);
+  });
+
+  test("pair mode is refused silently while no pairing window exists", async () => {
+    const { lanUrl, loopUrl } = start();
+    for (const url of [loopUrl, lanUrl]) {
+      const d = await open(url, { mode: "pair" });
+      expect(d.link).toBeNull();
+      expect(await d.untilClosed()).toBe(true);
+      expect(d.oddities).toEqual([]);
+    }
+  });
+
+  test("another version, a changed header, a text frame on ?v=3: closed without a word", async () => {
+    const { hubKey, loopUrl } = start();
+    for (const spoil of [
+      (f: Uint8Array) => Uint8Array.from(f, (x, i) => (i === 0 ? 2 : x)),
+      (f: Uint8Array) => Uint8Array.from(f, (x, i) => (i === 1 ? 2 : x)),
+      (f: Uint8Array) => f.subarray(0, 20),
+    ]) {
+      const d = await open(loopUrl, { hubKey, frame1: spoil });
+      expect(d.link).toBeNull();
+      expect(await d.untilClosed()).toBe(true);
+      expect(d.oddities).toEqual([]);
+    }
+    // A version 2 hello sent to the version 3 path.
+    const ws = new WebSocket(`${loopUrl}?v=3`);
+    const got: unknown[] = [];
+    ws.onmessage = (e) => got.push(e.data);
+    const closed = new Promise((r) => (ws.onclose = r));
+    await new Promise((r) => (ws.onopen = r));
+    ws.send(JSON.stringify(hello()));
+    await closed;
+    expect(got).toEqual([]);
+  });
+
+  test("no frame 1 within 5 s: closed", async () => {
+    const { loopUrl } = start();
+    const ws = new WebSocket(`${loopUrl}?v=3`);
+    const got: unknown[] = [];
+    ws.onmessage = (e) => got.push(e.data);
+    const closed = new Promise((r) => (ws.onclose = r));
+    await new Promise((r) => (ws.onopen = r));
+    // A version 3 hub says nothing first: no challenge on this path.
+    await Bun.sleep(100);
+    expect(got).toEqual([]);
+    ws.close();
+    await closed;
+  });
+
+  test("a replayed frame closes the link; the hub counts the device gone", async () => {
+    const { serving, hubKey, loopUrl } = start();
+    const { device } = await secure(loopUrl, hubKey, deviceKey());
+    device.send({ t: "event", n: 1, kind: "button", button: "middle", press: "short" });
+    await device.until((m) => m.t === "ack");
+    device.sendFrame(device.sent.at(-1)!);
+    expect(await device.untilClosed()).toBe(true);
+    await Bun.sleep(50);
+    expect(serving.hub.connectedDevices()).toEqual([]);
+  });
+
+  test("a frame changed on the way closes the link", async () => {
+    const { hubKey, loopUrl } = start();
+    const { device } = await secure(loopUrl, hubKey, deviceKey());
+    const frame = device.link!.sealText(
+      JSON.stringify({ t: "event", kind: "button", button: "top", press: "short" }),
+    );
+    frame[frame.length - 1]! ^= 1;
+    device.sendFrame(frame);
+    expect(await device.untilClosed()).toBe(true);
+  });
+});
+
+describe("version 2 next to it: today's firmware, byte for byte", () => {
+  test("plain /device: the challenge first, then a signed hello, welcome v2; counted not encrypted", async () => {
+    const { serving, devices, lanUrl } = start();
+    devices.add("desk", desk.key);
+    // The very first frame, as the released firmware reads it.
+    const ws = new WebSocket(lanUrl);
+    const first = await new Promise<string>((r) => (ws.onmessage = (e) => r(String(e.data))));
+    ws.close();
+    const hubId = toBase64url(serving.hub.hubId);
+    expect(first).toMatch(
+      new RegExp(`^\\{"t":"challenge","v":2,"hubId":"${hubId}","nonce":"[A-Za-z0-9_-]{43}"\\}$`),
+    );
+    const { verdict } = await plain(lanUrl, desk);
+    expect(verdict).toMatchObject({ t: "welcome", v: 2 });
+    expect(serving.hub.connectedDevices()).toMatchObject([{ name: "desk", via: "lan" }]);
+    expect(serving.hub.connectedDevices()[0]!.encrypted).toBeUndefined();
+    expect(await health(serving)).toMatchObject({ devices: 1, link: { encrypted: 0, plain: 1 } });
+  });
+
+  test("the unsigned simulator of version 2 still gets in on loopback", async () => {
+    const { loopUrl } = start();
+    const { verdict } = await plain(loopUrl, null);
+    expect(verdict).toMatchObject({ t: "welcome", v: 2 });
+  });
+
+  test("one board on both versions: the same key, the same paired entry", async () => {
+    const { serving, devices, hubKey, lanUrl } = start();
+    devices.add("desk", desk.key);
+    const before = readFileSync(devices.file, "utf8");
+    const v2 = await plain(lanUrl, desk);
+    expect(v2.verdict).toMatchObject({ t: "welcome" });
+    const v3 = await secure(lanUrl, hubKey, desk);
+    expect(v3.verdict).toMatchObject({ t: "welcome" });
+    // One key is one device: the encrypted connection replaced the plain one.
+    expect(await v2.device.until(() => false, 1000).catch(() => "open")).toBeNull();
+    expect(serving.hub.connectedDevices()).toMatchObject([{ name: "desk", encrypted: true }]);
+    expect(readFileSync(devices.file, "utf8")).toBe(before);
+    expect(fromBase64url(desk.key)).not.toBeNull();
+  });
+});

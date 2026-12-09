@@ -14,18 +14,26 @@ import type { DeviceDirectory } from "./device-auth.ts";
 import { Hub, systemClock, tokenOwner, type Clock, type Log } from "./hub.ts";
 import { handleMcp } from "./mcp.ts";
 import { AppTools } from "./mcp-apps.ts";
-import { listenLan, type DeviceSocketData } from "./lan.ts";
+import { listenLan, wantsV3, type DeviceSocketData } from "./lan.ts";
+import { type LinkKey, memoryLinkKey } from "./link-key.ts";
+import { HubLinkSession } from "./secure-link.ts";
 import { hasLab, serveStatic } from "./static.ts";
 import { TalkFlow, type TalkResult } from "./talk.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
 import { modelStatus } from "./voice/model.ts";
 import { WorkerSpeech, type SpeechToText } from "./voice/speech.ts";
 import { Voice } from "./voice/voice.ts";
+import { toBase64url } from "@openshrimp/protocol";
 
 export const DEVICE_PATH = "/device";
 export const MCP_PATH = "/mcp";
 export const AGENTS_PATH = "/api/agents/";
 export const SAY_PATH = "/api/say";
+/**
+ * The hub's link key for the simulator (development path, ADR 0010 task 2; **removed by the
+ * pairing task**, which pins the key at pairing instead). Public information.
+ */
+export const LINK_KEY_PATH = "/link-key";
 /**
  * The local key for `openshrimp say` (#108): `<data dir>/brain/say.key`, mode 0600, new at
  * every start and removed at stop. It is good for `/api/say*` only. Whoever can read the data
@@ -38,7 +46,10 @@ export const SAY_KEY_FILE = "say.key";
  *
  *   GET  /health            liveness and counts, no auth (nothing secret in it)
  *   GET  /, /assets/...     the built design lab (the simulator), when `labDir` holds a build
- *   WS   /device            the device protocol (the simulator; a board signs in)
+ *   WS   /device            the device protocol, version 2 (clear text: today's firmware, the
+ *                           simulator's fallback); `/device?v=3`: version 3, encrypted (Noise)
+ *   GET  /link-key          the hub's public link key, for the simulator's development path
+ *                           (until pairing pins it; secure-link.ts)
  *   POST /mcp               MCP, streamable HTTP, stateless; bearer token (the compose tools
  *                           need the token's compose grant; a watched token sees none)
  *                           (the hub's own brain gets a token of its own, brain/index.ts)
@@ -109,6 +120,10 @@ export interface ServeOptions {
   devices?: DeviceDirectory & { watch?(onChange: () => void): () => void };
   /** Also listen here for devices (`--lan`): `/device` only, paired devices only. */
   lan?: LanListen | null;
+  /** The hub's link key (`hub-link.key`, link-key.ts); default: a new one in memory. */
+  linkKey?: LinkKey;
+  /** The hub's name in the handshake's `hub` message (default "OpenShrimp hub"). */
+  name?: string;
   /** Temporary (#34, until the pairing task (D4, to be filed)): unsigned devices get in on the LAN listener too. */
   lanAllowUnsigned?: boolean;
   /** How long a failed sign-in waits before its answer (default 1 s; tests shorten it). */
@@ -143,6 +158,8 @@ export interface Serving {
   ready: Promise<void>;
   /** The LAN listener's device URL, when `lan` was given. */
   lanUrl: string | null;
+  /** The hub's link key (its public half and fingerprint are public). */
+  linkKey: LinkKey;
   /** The brains (`brain.json`): each role's brain, its status, the brain's MCP token. */
   brains: Brains;
   /** The talk flow: `POST /api/say`, the talk state, the `reply` tool. */
@@ -203,8 +220,10 @@ export function serve(opts: ServeOptions): Serving {
     );
   if (opts.remoteTalk)
     log(
-      "WARNING: --remote-talk: devices on the LAN listener (not encrypted yet) and behind --allow-host may talk to the brain and answer its approvals; a Yes can run a command as this user",
+      "WARNING: --remote-talk: every device may talk to the brain and answer its approvals, also on the clear-text LAN link (protocol version 2) and unpaired behind --allow-host; a Yes can run a command as this user",
     );
+  const linkKey = opts.linkKey ?? memoryLinkKey();
+  const hubName = opts.name ?? "OpenShrimp hub";
   const labDir = opts.labDir && hasLab(opts.labDir) ? opts.labDir : null;
   // The brains start on first use; they reach the hub's MCP server on the port we listen on.
   let mcpUrl = "";
@@ -329,6 +348,26 @@ export function serve(opts: ServeOptions): Serving {
   const websocket: WebSocketHandler<SocketData> = {
     maxPayloadLength: 4096,
     open(ws: ServerWebSocket<SocketData>) {
+      // Version 3: the handshake first (secure-link.ts), which then connects to the hub.
+      if (ws.data.v3) {
+        ws.data.secure = new HubLinkSession({
+          hub,
+          key: linkKey,
+          hubId: hub.hubId,
+          name: hubName,
+          clock,
+          refusal: (line) => hub.logRefusal(line),
+          socket: {
+            sendBinary: (bytes) => void ws.sendBinary(bytes),
+            close: (code, reason) => ws.close(code, reason),
+            remote: ws.data.remote,
+            lan: ws.data.lan,
+            ...(ws.data.proxied ? { proxied: true } : {}),
+          },
+        });
+        return;
+      }
+      // Version 2, byte for byte as before: the clear-text link of today's firmware.
       ws.data.handle = hub.connect({
         send: (text) => void ws.send(text),
         close: (code, reason) => ws.close(code, reason),
@@ -338,14 +377,18 @@ export function serve(opts: ServeOptions): Serving {
       });
     },
     message(ws, message) {
-      // Text frames are JSON; binary frames are audio (packages/protocol, audio.ts).
-      ws.data.handle?.receive(
+      // Text frames are JSON; binary frames are audio (packages/protocol, audio.ts). On version 3
+      // every frame is a Noise transport message, opened by the link session (kind 0x01 JSON,
+      // 0x02 binary: the same two kinds).
+      const bytes =
         typeof message === "string"
           ? message
-          : new Uint8Array(message.buffer, message.byteOffset, message.byteLength),
-      );
+          : new Uint8Array(message.buffer, message.byteOffset, message.byteLength);
+      if (ws.data.secure) return ws.data.secure.receive(bytes);
+      ws.data.handle?.receive(bytes);
     },
     close(ws) {
+      ws.data.secure?.closed();
       ws.data.handle?.closed();
     },
   };
@@ -364,12 +407,15 @@ export function serve(opts: ServeOptions): Serving {
       }
       const path = url.pathname;
 
-      if (path === "/health" && req.method === "GET")
+      if (path === "/health" && req.method === "GET") {
+        const connected = hub.connectedDevices();
+        const encrypted = connected.filter((d) => d.encrypted).length;
         return json({
           ok: true,
           service: "openshrimp-hub",
           version: hub.version,
-          devices: hub.connectedDevices().length,
+          devices: connected.length,
+          link: { encrypted, plain: connected.length - encrypted },
           widgets: hub.ids().length,
           brain: Object.fromEntries(
             Object.entries(brains.status()).map(([role, st]) => [role, st.state]),
@@ -378,12 +424,30 @@ export function serve(opts: ServeOptions): Serving {
           selfStarted: talk.selfStarted,
           voice: voice.state(),
         });
+      }
+
+      // Development path (removed by the pairing task): the simulator learns the hub's link key
+      // from the hub that served it, over the same loopback (or --allow-host) origin as the page
+      // itself. A public key: nothing secret. A page from another loopback port (the lab's dev
+      // server) reads it across origins, so the answer names that origin (already checked above).
+      if (path === LINK_KEY_PATH && req.method === "GET")
+        return json(
+          {
+            v: 3,
+            key: toBase64url(linkKey.public),
+            fingerprint: linkKey.fingerprint,
+            hubId: toBase64url(hub.hubId),
+          },
+          200,
+          origin ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {},
+        );
 
       if (path === DEVICE_PATH) {
         const remote = srv.requestIP(req)?.address ?? "?";
         // Under an --allow-host name it came through a proxy: someone on that network.
         const proxied = !isLoopbackHost(req.headers.get("host"));
-        if (srv.upgrade(req, { data: { remote, lan: false, proxied } })) return undefined;
+        const v3 = wantsV3(url) ? { v3: true } : {};
+        if (srv.upgrade(req, { data: { remote, lan: false, proxied, ...v3 } })) return undefined;
         return json({ error: "a WebSocket upgrade is expected here" }, 426);
       }
 
@@ -531,13 +595,14 @@ export function serve(opts: ServeOptions): Serving {
       throw e;
     }
     log(
-      `LAN listener on ${opts.lan.hostname}:${lan.port}: ${DEVICE_PATH} only, paired devices only. WARNING: the link is not encrypted yet; use it on a network you trust`,
+      `LAN listener on ${opts.lan.hostname}:${lan.port}: ${DEVICE_PATH} only, paired devices only. Protocol version 3 is encrypted; version 2 (today's firmware) is NOT encrypted: use it on a network you trust`,
     );
     if (opts.lanAllowUnsigned)
       log(
         "WARNING: --lan-allow-unsigned: ANY device on the network can connect unsigned, see the screen and answer asks. A development switch for the firmware's first link check; it goes away with the pairing task (D4, to be filed)",
       );
   }
+  log(`link key ${linkKey.fingerprint} (protocol version 3, encrypted; version 2 still served)`);
   const stopWatching = opts.devices?.watch?.(() => hub.recheckDevices()) ?? (() => {});
   const lanHost = opts.lan?.hostname.includes(":") ? `[${opts.lan.hostname}]` : opts.lan?.hostname;
   return {
@@ -549,6 +614,7 @@ export function serve(opts: ServeOptions): Serving {
     apps,
     ready,
     lanUrl: lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null,
+    linkKey,
     brains,
     talk,
     voice,

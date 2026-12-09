@@ -25,7 +25,16 @@ export {
 } from "./device-auth.ts";
 export { DeviceStore, loadHubId, parseDeviceKey, type DeviceRecord } from "./devices.ts";
 export {
+  LINK_KEY_FILE,
+  linkKeyFrom,
+  loadLinkKey,
+  memoryLinkKey,
+  type LinkKey,
+} from "./link-key.ts";
+export { FRAME1_TIMEOUT_MS, HubLinkSession } from "./secure-link.ts";
+export {
   Hub,
+  mayTalk,
   PATCH_INTERVAL_MS,
   systemClock,
   type Clock,
@@ -52,5 +61,14 @@ export {
 export { DocStore, TooLargeError, VersionedStore } from "./store.ts";
 export { callTool, handleMcp, MCP_SERVER_NAME, toolList } from "./mcp.ts";
 export { hasLab, serveStatic } from "./static.ts";
-export { AGENTS_PATH, DEVICE_PATH, MCP_PATH, serve, type Serving } from "./server.ts";
+export {
+  AGENTS_PATH,
+  DEVICE_PATH,
+  LINK_KEY_PATH,
+  MCP_PATH,
+  serve,
+  type Serving,
+} from "./server.ts";
 export { TokenStore } from "./tokens.ts";
+/** For tests of other packages (the lab's end-to-end runs): a scripted brain, no model. */
+export { FakeBrain, type FakeTurn } from "./brain/index.ts";

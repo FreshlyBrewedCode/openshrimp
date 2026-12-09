@@ -73,6 +73,8 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   runtime/<id>.json       the apps runtime's record per app: paused, approved grants, the widgets it shows
   agents/agent-<id>.json  each reported agent: its last report filled in, its answer, its timers (≤ 8 KiB)
   requests/               changes the CLI asked for (openshrimp app pause …), until a hub applies them
+  brain/assistant.json    the assistant's session id (resumed after a restart; see the brain below)
+  brain/assistant/        the brain's working directory (empty: it has no file tools)
 ```
 
 - **Writes are atomic** (temp file, fsync, rename): a crash leaves the old document or the new
@@ -249,6 +251,133 @@ the assistant the MCP server. Everything about it, including what is reported an
 hand, for any other MCP client, create a token with `--role assistant` and add the server with
 `--header "Authorization: Bearer <token>"`.
 
+## The brain (the assistant over ACP)
+
+ADR [0012](../adr/0012-the-brain-over-acp.md); code: `packages/hub/src/brain/`. The hub can drive
+the assistant's **brain** itself: an agent it starts and talks to over ACP (Claude Code first),
+with one persistent session. This part builds the brain and its fence; sending it what the user
+says (`POST /api/say`, the `reply` tool, the talk state) comes with #108. Until then nothing in
+the hub sends a sentence: the brain only starts from code and from the smoke test.
+
+### Roles: `brain.json`
+
+Two roles: the **assistant** (the persistent session) and the **cheap** model (short rewrites).
+Each is configured in `brain.json` in the config dir (next to `tokens.json`), written by hand
+until the phone app has settings; the hub reads it at start:
+
+```json
+{
+  "assistant": { "acp": { "agent": "claude-code", "model": "sonnet" } },
+  "cheap": { "api": { "baseUrl": "http://127.0.0.1:11434/v1", "model": "qwen3:4b" } }
+}
+```
+
+- **No file, or no role in it: no brain.** The hub runs as before; the banner says
+  `brain   off (no …/brain.json)` and `GET /health` has `"brain": {"assistant": "off", "cheap": "off"}`.
+- `acp.agent`: only `claude-code` (every agent needs its own fence). `model`: an alias or id the
+  agent knows; default: the account's.
+- `api`: any OpenAI-compatible address. **Not built yet**: shown as `failed` ("the API provider
+  is not built yet"), every turn ends at once.
+- **No keys in it.** A field that looks like a key, token, secret, password, env or auth is
+  refused, and so is any unknown field; a refused file turns the brain off with the reason in the
+  log and the status (the hub still starts). A brain needs a data dir.
+- Status per role: `off`, `stopped` (configured; starts on first use), `starting`, `ready`,
+  `busy` (a turn runs), `failed` (the reason in the log; the next sentence tries again).
+  `/health` shows the states, the banner the providers.
+
+### Claude Code, lean and fenced
+
+- **The adapter is pinned exactly:** `@agentclientprotocol/claude-agent-acp` and
+  `@agentclientprotocol/sdk` in `packages/hub/package.json` (no ranges, like json-render). The
+  adapter bundles the Claude Code CLI it runs (through `@anthropic-ai/claude-agent-sdk`); the
+  user's own `claude` is not used (`CLAUDE_CODE_EXECUTABLE` is removed from its environment).
+- **One process, one session.** The hub starts `bun <adapter>` on the first sentence and keeps it
+  (~390 MB, idle costs nearly nothing); `serve`'s shutdown stops it by PID, with its children
+  (SIGTERM, then SIGKILL after 3 s). If it dies, the next sentence starts it again. The session
+  id is kept in `<data dir>/brain/assistant.json` and resumed (`session/resume`) after a restart;
+  when the resume fails, a new session replaces it. Its working directory is
+  `<data dir>/brain/assistant/`, so Claude Code files its transcripts under
+  `~/.claude/projects/<that folder>/`, away from the user's projects.
+- **The fence** (each default was found wrong, in spike #93 or this part's smoke test). Every
+  session is opened with: none of the user's settings (`settingSources: []`: no hooks, no
+  plugins, no CLAUDE.md, no permission rules), only our MCP server (`strictMcpConfig`), the
+  account's claude.ai connectors off, the plugins and skills the account syncs from claude.ai off
+  (`syncClaudeAiPlugins: false`, `syncClaudeAiSkills: false`; these are passed for this session
+  only and change no file of the user's), no skills, **no built-in tools** (`tools: []`: no
+  shell, no files, no web), our instructions instead of Claude Code's system prompt, and the
+  permission mode `default` (the adapter's own default is `auto`, a classifier that approves
+  tool calls).
+- **The check.** After every `session/new` and `session/resume` the hub sets the mode and reads
+  it back. Claude Code names its tools, MCP servers and plugins only at the start of a turn (its
+  init message), so the **first turn of every session is held back** until that message passes:
+  every tool is the hub's (`mcp__openshrimp__…`), the only MCP server is the hub's, the mode is
+  `default`, and no plugin is loaded but Claude Code's **own built-in ones** (`cc-plugin-*`,
+  shipped inside the pinned binary and loaded whatever the settings say; any plugin whose files
+  are in the Claude Code config dir or the session's folder fails, whatever its name). A failed
+  check refuses the turn (none of its events reach the caller, every approval it asks for is
+  refused), closes the session, stops the process and keeps the reason in the status. The check
+  runs again on every turn.
+- **Credentials:** none. The adapter gets the hub's environment, minus a parent Claude Code
+  session's markers (`CLAUDECODE`, `CLAUDE_CODE_*`), `MCP_*` and the hub's own `OPENSHRIMP_*`.
+  With `ANTHROPIC_API_KEY` in the hub's environment Claude Code uses it; otherwise it uses the
+  login it already has on this computer. The hub never reads, copies or stores either, and never
+  signs in. Which of the two is the documented default is still open (epic #100).
+- **NixOS:** the bundled Claude Code is a dynamically linked glibc binary; it runs where nix-ld
+  is on (`programs.nix-ld.enable`, as on the development machine). CI never starts it.
+- **Install size:** the Claude Code binary is ~410 MB, and Bun installs the glibc and the musl
+  build for the platform (~800 MB in `node_modules` on Linux x64, linked from Bun's cache). No
+  install scripts run.
+
+### The brain's MCP token
+
+The brain reaches the hub's tools through the hub's own `/mcp` (streamable HTTP) with a bearer
+token the hub **mints for itself at start and keeps in memory only**: never in `tokens.json`
+(`token list` shows only the user's tokens, `token revoke` cannot reach it), new at every start
+(a resumed session gets the new one). It has the compose grant, its widgets belong to `brain`
+(see [Owners](#owners)), and it is good for `/mcp` only (the agents API refuses it). It reaches
+Claude Code inside the ACP session request, not on a command line (the smoke test checks the
+processes' command lines).
+
+### Turns and approvals
+
+The interface the talk flow uses (`Brain` in `brain/brain.ts`):
+
+- `send(text)`: one turn, as a stream of events: `text` (plain model text, a fallback only),
+  `tool` (a call seen: name, status, input), `approval` (the brain asks to run a tool),
+  `usage` (context tokens), and last `end` with the reason (`end_turn`, `cancelled`, `refusal`,
+  `limit`, `error` with a message). Starts the brain when needed; a second `send` while a turn
+  runs ends at once with `error` ("busy"). Never throws.
+- `answerApproval(id, yes)`: Yes allows **this one call** (the adapter's "always allow" is never
+  chosen). An approval nobody answers is refused after 120 s; so is every request outside a turn,
+  before the fence check passed, after a cancel, and when the turn ends. Until #108 shows them on
+  the device, nothing answers them, so they are refused.
+- Tools that run without asking: `list`, `guide`, `app_list` (they only read). Every other hub
+  tool asks.
+- `cancel()`, `status()`, `stop()`.
+- `FakeBrain` (`brain/fake.ts`) plays scripted turns behind the same interface (a reply, a tool
+  call, an approval, a slow turn to cancel); the ACP client itself is tested against a fake ACP
+  agent over stdio (`brain/test-acp-agent.ts`).
+
+### The smoke test, and bumping the adapter
+
+The gate never starts the real brain. One opt-in test does: it serves a hub with temp config
+and data dirs, sends **one** sentence through the pinned adapter and the Claude Code it bundles,
+and prints a report (end reason, time to the first event, the tool list, the model, where the
+login came from, the tool calls, the answer):
+
+```sh
+OPENSHRIMP_BRAIN_SMOKE=1 nix develop -c bun test packages/hub/src/brain/smoke.test.ts
+```
+
+It uses `ANTHROPIC_API_KEY` when set, otherwise the machine's Claude Code login (one short turn
+counts against its limits), changes no Claude Code setting, and removes the transcript folder
+Claude Code writes for its temp session. Run it rarely.
+
+To bump the adapter (on purpose, never by a range): set both exact versions in
+`packages/hub/package.json` (the SDK to the one the adapter depends on), `nix develop -c bun
+install`, run the gate, then the smoke test, and put its report (versions, tool list, timings) in
+the PR. A new default that breaks the fence shows up there as a `fence:` error.
+
 ## MCP tools
 
 Streamable HTTP, stateless (each POST is one JSON-RPC message with one JSON answer; no session,
@@ -328,6 +457,7 @@ Every widget records who made it, as a plain string (hub state, never sent to de
 | `token:<name>` | an MCP client, by its token's name (`token:claude-code`)           |
 | `agents`       | the agents API: every agent widget, whichever token reported it    |
 | `app:<id>`     | an app on the hub ([apps.md](apps.md)): widgets from its templates |
+| `brain`        | the hub's own brain, through its in-memory token (see the brain)   |
 | `hub`          | the hub itself                                                     |
 
 `update` and `dismiss` (and a `show` over a live id, as the agents API does) work for the owner
@@ -488,8 +618,8 @@ board runs #68's firmware.
 
 ## Other endpoints
 
-- `GET /health`: `{ok, service: "openshrimp-hub", version, devices, widgets}`, no token needed
-  (nothing secret in it). The lab uses it to know a hub served the page; `connect` to say the
+- `GET /health`: `{ok, service: "openshrimp-hub", version, devices, widgets, brain}`, no token
+  needed (nothing secret in it; `brain` is each role's state, e.g. `{"assistant": "off", "cheap": "off"}`). The lab uses it to know a hub served the page; `connect` to say the
   hub is already running (and on which port) instead of "start the hub".
 - `GET /` and `/assets/…`: the built design lab (read-only files, nothing outside its directory).
 - `WS /device`: the device protocol. The hub sends a `challenge` first; the device's first
@@ -525,7 +655,11 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   must come from a loopback origin (`Origin` header), which stops drive-by web pages. The
   opt-ins: `--allow-host <name>` adds exact names for a reverse proxy (see above); `--lan` adds a
   second listener with `/device` alone, for paired devices (see above).
-- MCP and the agents API need a bearer token; refusals are logged.
+- MCP and the agents API need a bearer token; refusals are logged. The hub's own brain has a
+  token of its own, in memory only, for `/mcp` only ([the brain](#the-brains-mcp-token)).
+- The brain (when configured) is fenced: no built-in tools, none of the user's settings, plugins
+  or connectors, mode `default`, checked on every session and turn; every tool call outside
+  `list`, `guide` and `app_list` needs an approval ([the brain](#claude-code-lean-and-fenced)).
 - Composing the screen is a grant on the token (`compose`, the assistant role); a watched token
   sees no MCP tools. Widgets have owners: `update` and `dismiss` work for the owner and for a
   token with the compose grant (see [Owners](#owners)).

@@ -45,5 +45,14 @@ Third-party notices (the sandbox's engine): [NOTICE.md](NOTICE.md).
   into a store), `builtins.ts` + `builtin/reminders.json` (the built-in apps, installed and
   upgraded at start), `admin.ts` (the CLI's reading of the data dir and its requests to a running
   hub), `guide.ts` (what `guide {"topic": "app"}` teaches). `test-apps.ts`: the apps the tests use.
+- `brain/`: the brain (ADR 0012, guide: [docs/agents/hub.md](../../docs/agents/hub.md#the-brain-the-assistant-over-acp)).
+  `brain.ts` (the `Brain` interface, its events, the turn stream, approvals), `roles.ts`
+  (`brain.json`: provider and model per role), `acp.ts` (`AcpBrain`: the adapter as a child
+  process, one persistent session, resume, the fence check, approvals, cancel), `claude-code.ts`
+  (the pinned adapter, its environment, the lean session options and the checks),
+  `process-tree.ts` (stop a process with its children), `api.ts` (the direct-API provider, not
+  built yet), `fake.ts` (`FakeBrain`, scripted turns for tests), `index.ts` (`Brains`: the roles
+  at start, the status, the brain's in-memory MCP token). `test-acp-agent.ts`: a fake ACP agent
+  for the tests; `smoke.test.ts`: the opt-in test of the real one.
 - `tokens.ts`, `config.ts`, `cli.ts`, `cli-apps.ts`: tokens (hashed, in the config dir, with
   their grants and roles), paths, the CLI (`openshrimp app …` in `cli-apps.ts`).

@@ -324,6 +324,7 @@ async function main(argv: string[]): Promise<number> {
     console.log(`  MCP     ${serving.url}/mcp  (bearer token)`);
     console.log(`  agents  ${serving.url}/api/agents/<id>  (bearer token)`);
     console.log(`  data    ${data}`);
+    console.log(`  brain   ${serving.brains.summary()}`);
     await serving.ready;
     console.log(
       `  apps    ${

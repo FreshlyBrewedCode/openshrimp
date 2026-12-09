@@ -13,6 +13,7 @@ import { DocStore, VersionedStore } from "./store.ts";
  *     stores/<id>.json        each app's store: one JSON document, ≤ 64 KiB
  *     runtime/<id>.json       what the runtime keeps per app: paused, the widgets it shows
  *     agents/agent-<id>.json  each reported agent: its last report, filled in, and its timers
+ *     brain/<role>.json       the brain's session id per role (brain/acp.ts); brain/<role>/ its cwd
  *
  * Opening reads nothing but the schedule files and creates nothing (but for moving an old
  * `schedules.json` into `schedules/`); directories appear on the

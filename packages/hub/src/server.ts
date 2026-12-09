@@ -1,6 +1,7 @@
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { Agents, AGENTS_OWNER } from "./agents.ts";
 import { watchRequests } from "./apps/admin.ts";
+import { BRAIN_OWNER, Brains, type BrainsOptions } from "./brain/index.ts";
 import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
 import { AppRuntime } from "./apps/runtime.ts";
 import { HOST, type LanListen } from "./config.ts";
@@ -26,6 +27,7 @@ export const AGENTS_PATH = "/api/agents/";
  *   WS   /device            the device protocol (the simulator; a board signs in)
  *   POST /mcp               MCP, streamable HTTP, stateless; bearer token (the compose tools
  *                           need the token's compose grant; a watched token sees none)
+ *                           (the hub's own brain gets a token of its own, brain/index.ts)
  *   PUT  /api/agents/:id    agent status from harness hooks; bearer token
  *   GET  /api/agents/:id    its state and an ask's answer
  *   DELETE /api/agents/:id
@@ -93,6 +95,8 @@ export interface ServeOptions {
   lanAllowUnsigned?: boolean;
   /** How long a failed sign-in waits before its answer (default 1 s; tests shorten it). */
   signInFailDelayMs?: number;
+  /** Tests: the brain for a role (`brain.json` in the config dir still decides which roles). */
+  makeBrain?: BrainsOptions["make"];
 }
 
 export interface Serving {
@@ -109,6 +113,8 @@ export interface Serving {
   ready: Promise<void>;
   /** The LAN listener's device URL, when `lan` was given. */
   lanUrl: string | null;
+  /** The brains (`brain.json`): each role's brain, its status, the brain's MCP token. */
+  brains: Brains;
   stop(): Promise<void>;
 }
 
@@ -161,12 +167,30 @@ export function serve(opts: ServeOptions): Serving {
       `WARNING: --allow-host ${h}: unsigned devices (the simulator) get in on loopback: anyone who can reach ${h} can see the screen and answer asks`,
     );
   const labDir = opts.labDir && hasLab(opts.labDir) ? opts.labDir : null;
+  // The brains start on first use; they reach the hub's MCP server on the port we listen on.
+  let mcpUrl = "";
+  const brains = new Brains({
+    configDir: opts.tokens.dir,
+    dataDir: opts.dataDir ?? null,
+    mcpUrl: () => mcpUrl,
+    log,
+    make: opts.makeBrain,
+  });
 
   const authenticate = (req: Request, what: string) => {
     const token = bearerToken(req.headers);
     const record = token ? opts.tokens.verify(token) : null;
     if (!record) log(`refused ${what}: ${token ? "unknown token" : "no token"}`);
     return record;
+  };
+  /** MCP callers: a user's token, or the hub's own brain (its token lives in memory only). */
+  const mcpCaller = (req: Request) => {
+    const token = bearerToken(req.headers);
+    if (token && brains.isBrainToken(token)) return { owner: BRAIN_OWNER, compose: true };
+    const record = authenticate(req, "mcp");
+    return record
+      ? { owner: tokenOwner(record.name), compose: record.grants.includes("compose") }
+      : null;
   };
   const unauthorized = () =>
     json({ error: "missing or invalid bearer token" }, 401, {
@@ -212,6 +236,9 @@ export function serve(opts: ServeOptions): Serving {
           version: hub.version,
           devices: hub.connectedDevices().length,
           widgets: hub.ids().length,
+          brain: Object.fromEntries(
+            Object.entries(brains.status()).map(([role, st]) => [role, st.state]),
+          ),
         });
 
       if (path === DEVICE_PATH) {
@@ -221,12 +248,11 @@ export function serve(opts: ServeOptions): Serving {
       }
 
       if (path === MCP_PATH) {
-        const record = authenticate(req, "mcp");
-        if (!record) return unauthorized();
+        const caller = mcpCaller(req);
+        if (!caller) return unauthorized();
         srv.timeout(req, 0); // an `ask` waits for the user
         return handleMcp(hub, req, {
-          owner: tokenOwner(record.name),
-          compose: record.grants.includes("compose"),
+          ...caller,
           log,
           apps: appTools,
           fullSchema: opts.mcpFullSchema,
@@ -268,6 +294,7 @@ export function serve(opts: ServeOptions): Serving {
   });
 
   const port = server.port!;
+  mcpUrl = `http://${HOST}:${port}${MCP_PATH}`;
   let lan: Server<SocketData> | null = null;
   if (opts.lan) {
     try {
@@ -282,6 +309,7 @@ export function serve(opts: ServeOptions): Serving {
     } catch (e) {
       stopping = true;
       stopRequests();
+      void brains.stop();
       void data?.schedules.stop();
       void apps?.stop();
       agents.close();
@@ -308,9 +336,11 @@ export function serve(opts: ServeOptions): Serving {
     apps,
     ready,
     lanUrl: lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null,
+    brains,
     async stop() {
       stopping = true;
       stopWatching();
+      await brains.stop();
       await ready.catch(() => {});
       stopRequests();
       await data?.schedules.stop();

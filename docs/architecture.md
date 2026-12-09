@@ -3,7 +3,7 @@
 > Status: agreed at the kickoff brainstorm (2026-12-04), extended after the first playtest
 > (2026-12-07: ADRs 0006–0009, the assistant, apps, integrations, pairing); the schema, the OS,
 > the protocol and the hub are built, and the Rust core lays out, composes and draws scenes (#31, #32), and the C6 board connects to the hub
-> and draws its scenes (#34). Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
+> and draws its scenes (#34), and the hub drives the assistant's brain over ACP (#107). Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
 > shape changes.
 
 ## The parts
@@ -284,6 +284,37 @@ items, and can be paused but not removed or overwritten. The CLI (`openshrimp ap
 pause / resume / remove / approve`) reads the data dir and hands changes to the running hub
 through request files, so the hub's memory and its files never disagree.
 
+## The brain
+
+[ADR 0012](adr/0012-the-brain-over-acp.md); how to configure, run and test it:
+[agents/hub.md](agents/hub.md#the-brain-the-assistant-over-acp). The hub's `brain/` module puts
+every provider behind one interface (`Brain`: `send(text)` → a stream of events: text, tool
+calls, approval requests, the end with its reason; `cancel`, `answerApproval`, `status`, `stop`),
+in two **roles**: the **assistant** (one persistent session) and the **cheap** model (short
+rewrites). Each role is an ACP agent or a model through an OpenAI-compatible API, configured in
+`brain.json` in the config dir (no keys in it); no file means no brain.
+
+```
+ hub ── stdio, ACP ──▶ claude-agent-acp (pinned) ──▶ Claude Code (bundled, unmodified)
+  ▲                                                        │
+  └──────────── /mcp over HTTP, the brain's own token ◀────┘   the hub's tools, nothing else
+```
+
+- **The ACP assistant (Claude Code first):** a child process the hub starts on first use and
+  stops on shutdown (by PID, with its children); one session, its id in the data dir, resumed
+  after a restart (a new one when that fails); its own working directory under the data dir.
+- **Lean and fenced:** none of the user's settings, plugins or hooks, none of the account's
+  connectors or synced plugins and skills, no built-in tools, our instructions instead of the
+  harness's, permission mode `default`. The hub checks it after every new and resumed session and
+  on every turn (Claude Code names its tools only then: the first turn is held back until the
+  check passes) and refuses the turn, closes the session and says why otherwise.
+- **Tools and approvals belong to the hub:** the brain reaches the hub's MCP server with a token
+  the hub mints for itself in memory; every tool call that is not read-only asks the hub, which
+  answers Yes or No (the device, with the talk flow, #108; refused until then).
+- **Credentials:** the hub never reads, copies or stores a login or a key; the harness uses its
+  own (or an API key from the hub's environment).
+- A scripted `FakeBrain` stands in for tests; one opt-in smoke test runs the real one.
+
 ## Integrations and plugins
 
 [ADR 0008](adr/0008-integrations-plugins-and-secrets.md). The hub is an **MCP client** of the
@@ -339,6 +370,8 @@ agents domain is the first built-in one.
   device): `update` and `dismiss` work for the owner and for the compose grant. The assistant
   reads the screen with the `list` tool; a watched agent cannot.
 - Agent approvals surface as orange "asks" on the device; the harness keeps its own permissions.
+- The brain (when configured) is fenced and checked on every session and turn (see
+  [The brain](#the-brain)); its MCP token lives in the hub's memory only, never in `tokens.json`.
 - **Pairing and link encryption** ([ADR 0010](adr/0010-device-pairing-flow-and-link-encryption.md),
   accepted, being built in #103): the device link runs inside Noise (`NK` to connect, with the
   hub's link key pinned at pairing; `NX` to pair), and the device signs in over the handshake

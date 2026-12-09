@@ -105,6 +105,7 @@ export type Outcome =
  *   token:<name>  an MCP client, by its token's name (`token:claude-code`)
  *   agents        the agents API (every agent widget, whichever token reported it)
  *   app:<id>      an app on the hub (ADR 0007; the apps runtime, apps/runtime.ts)
+ *   brain         the hub's own brain over MCP (ADR 0012, brain/index.ts)
  *   hub           the hub itself (the default for code that names no owner)
  *
  * Owners are hub state: they are never sent to devices.

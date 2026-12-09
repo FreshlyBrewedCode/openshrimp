@@ -1,0 +1,176 @@
+import {
+  Approvals,
+  endedTurn,
+  TurnStream,
+  type Brain,
+  type BrainEvent,
+  type BrainState,
+  type BrainStatus,
+  type StopReason,
+} from "./brain.ts";
+
+/**
+ * A scripted brain for tests, behind the same interface as the real ones: each `send` plays
+ * the next turn of the script (or what a function returns for the sentence). No process, no
+ * model, no login.
+ *
+ *   new FakeBrain([
+ *     [{ tool: "reply", input: { text: "Hi!" } }],                // a reply
+ *     [{ approval: "reminders_add", input: { text: "Dentist" } }], // asks; Yes runs it, No fails it
+ *     [{ text: "one" }, { wait: 10_000 }, { text: "two" }],       // a slow turn to cancel
+ *   ])
+ */
+export type FakeStep =
+  /** Plain text from the model. */
+  | { text: string }
+  /** A tool call (the hub's tool name, plain): pending, then done (or `failed`). */
+  | { tool: string; input?: unknown; fails?: boolean }
+  /** A tool that needs approval: an `approval` event; Yes runs it (done), No or a timeout fails it. */
+  | { approval: string; input?: unknown }
+  /** Takes this long; a cancel ends the turn here with `cancelled`. */
+  | { wait: number }
+  | { usage: number }
+  /** End the turn this way (default: `end_turn` after the last step). */
+  | { end: StopReason; message?: string };
+export type FakeTurn = FakeStep[];
+
+export interface FakeBrainOptions {
+  approvalTimeoutMs?: number;
+  /** Every start fails with this (the status is `failed`). */
+  failStart?: string;
+}
+
+export class FakeBrain implements Brain {
+  readonly provider = "fake";
+  /** Every sentence sent, in order. */
+  readonly sent: string[] = [];
+  /** Every approval answered (or refused), in order. */
+  readonly approvals: { tool: string; input: unknown; allowed: boolean }[] = [];
+  private state: BrainState = "stopped";
+  private detail: string | undefined;
+  private turn: { stream: TurnStream; approvals: Approvals; cancelled: boolean } | null = null;
+  private wake: (() => void) | null = null;
+  private turns = 0;
+
+  constructor(
+    private readonly script: FakeTurn[] | ((text: string, n: number) => FakeTurn),
+    private readonly opts: FakeBrainOptions = {},
+  ) {}
+
+  status(): BrainStatus {
+    return {
+      state: this.state,
+      provider: this.provider,
+      ...(this.state === "ready" || this.state === "busy" ? { sessionId: "fake-session" } : {}),
+      ...(this.detail ? { detail: this.detail } : {}),
+    };
+  }
+
+  send(text: string): AsyncIterable<BrainEvent> {
+    if (this.turn) return endedTurn("error", "busy: a turn is running; cancel it or wait");
+    if (this.opts.failStart) {
+      this.state = "failed";
+      this.detail = this.opts.failStart;
+      return endedTurn("error", this.opts.failStart);
+    }
+    this.sent.push(text);
+    const n = this.turns++;
+    const steps = typeof this.script === "function" ? this.script(text, n) : (this.script[n] ?? []);
+    const turn = {
+      stream: new TurnStream(),
+      approvals: new Approvals(this.opts.approvalTimeoutMs),
+      cancelled: false,
+    };
+    this.turn = turn;
+    this.state = "busy";
+    void this.play(turn, steps);
+    return turn.stream;
+  }
+
+  private async play(turn: NonNullable<FakeBrain["turn"]>, steps: FakeTurn) {
+    let ids = 0;
+    const end = (reason: StopReason, message?: string) => {
+      turn.approvals.refuseAll();
+      turn.stream.end(reason, message);
+      if (this.turn === turn) {
+        this.turn = null;
+        if (this.state === "busy") this.state = "ready";
+      }
+    };
+    for (const step of steps) {
+      if (turn.cancelled) return end("cancelled");
+      if ("text" in step) turn.stream.push({ type: "text", text: step.text });
+      else if ("usage" in step) turn.stream.push({ type: "usage", contextTokens: step.usage });
+      else if ("end" in step) return end(step.end, step.message);
+      else if ("wait" in step) {
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, step.wait);
+          this.wake = () => {
+            clearTimeout(t);
+            resolve();
+          };
+        });
+        this.wake = null;
+      } else if ("tool" in step) {
+        const id = `fake-${++ids}`;
+        turn.stream.push({
+          type: "tool",
+          id,
+          name: step.tool,
+          status: "pending",
+          input: step.input,
+        });
+        turn.stream.push({
+          type: "tool",
+          id,
+          name: step.tool,
+          status: step.fails ? "failed" : "done",
+        });
+      } else {
+        const id = `fake-${++ids}`;
+        turn.stream.push({
+          type: "tool",
+          id,
+          name: step.approval,
+          status: "pending",
+          input: step.input,
+        });
+        const ask = turn.approvals.ask();
+        turn.stream.push({
+          type: "approval",
+          id: ask.id,
+          tool: step.approval,
+          title: step.approval,
+          input: step.input,
+        });
+        const allowed = await ask.answer;
+        this.approvals.push({ tool: step.approval, input: step.input, allowed });
+        if (turn.cancelled) return end("cancelled");
+        turn.stream.push({
+          type: "tool",
+          id,
+          name: step.approval,
+          status: allowed ? "done" : "failed",
+        });
+      }
+    }
+    end(turn.cancelled ? "cancelled" : "end_turn");
+  }
+
+  async cancel(): Promise<void> {
+    const turn = this.turn;
+    if (!turn) return;
+    turn.cancelled = true;
+    turn.approvals.refuseAll();
+    this.wake?.();
+  }
+
+  answerApproval(id: string, allow: boolean): boolean {
+    return this.turn?.approvals.answer(id, allow) ?? false;
+  }
+
+  async stop(): Promise<void> {
+    await this.cancel();
+    this.state = "stopped";
+  }
+}

@@ -125,6 +125,14 @@ show, decided while building `packages/os` and **proposed, not yet confirmed by 
 - A notice goes quiet (calm surface, calm priority) after five minutes on screen. New content
   is news again: an `update` that replaces the widget with a different one (not just new state
   values) restarts the five minutes, also from notice to notice, and wakes a quiet notice.
+- **Order by attention (an experiment, the user's, off by default):** widgets keep their place,
+  except the agents when the hub is set to order them by attention: an agent that asks moves to
+  the top (below an older ask), a finished one above the working ones, an answered one back
+  down. Never while the user is on a widget (full screen, a pane they opened, the got-it beat);
+  a minute after their last press they count as gone, and the order lands.
+  The rule, the exception and what would make it stay: [ADR 0011](../adr/0011-widget-order-per-owner.md).
+  The morph today slides a pane that moves up _under_ the others (a black gap where it is going
+  for about a third of the move); keeping the experiment means drawing it over them.
 - **Got it:** answering a choice on the device shows the answer at once: the chosen button
   filled with a check, the other one dimmed, no more touches. The OS keeps an answered widget
   on screen for 1 s after the answer (`ANSWERED_MS`) before a dismissal takes it away, so the

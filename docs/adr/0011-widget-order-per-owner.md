@@ -1,0 +1,72 @@
+# 0011: Widget order per owner, and ordering the agents by attention (an experiment)
+
+- Status: experiment (2026-12-08, the user's; #86). Off by default.
+
+## Context
+
+Since the first scene policy, widgets keep their place: the stack order is the order they
+arrived in, and nothing reorders on a status change ([architecture.md](../architecture.md#scene-policy-the-os),
+"Stability"; round 5: "a tile keeps its place when its state changes"). That keeps the screen
+calm and lets the hands learn where things are.
+
+With several coding agents on the desk the user found the opposite wish: the agent that needs
+them should be first, not wherever it happened to start. In the design review of 2026-12-08 they
+decided that **widget order should depend on the app** (a per-app setting) and asked to **try
+ordering by attention** for the agents, knowingly breaking the rule, to feel it on the device.
+With several asks today's behaviour stays: the oldest ask keeps the focus and the top; new asks
+queue below it.
+
+## Decision
+
+- **Order is a setting per owner** (`agents`, later `app:<id>`; owners as in
+  [ADR 0006](0006-assistant-and-agent-roles.md)), held by the hub: `fixed` (by arrival, the
+  default and the rule everywhere else) or `attention`. Only the agents can be set for now:
+  `openshrimp serve --agents-order fixed|attention` (env `OPENSHRIMP_AGENTS_ORDER`), default
+  `fixed`. An app's setting would be the same entry under its owner.
+- **The attention order** (`packages/hub/src/order.ts`): asks first, the oldest ask first; then
+  news that went wrong (a notice with a cross: a failed agent); then other news (done), the newest
+  first; then working; then calm. Within working and calm nothing moves: only a widget whose
+  tier changed moves, so agents reporting progress never swap places. Ties keep their order. A
+  notice that went quiet keeps its tier (nothing moves without news). An owner's widgets move
+  only among the places they already hold; every other widget keeps its own.
+- **The OS still does the moving and decides when** (principle 2): the hub sends the order as
+  an `arrange` input after every input, in the same scene as the change that caused it (one
+  transition, not two). The OS holds it while the user is on a widget: a widget full screen
+  among others (also while a peek rises over it), a pane the user opened in the stack, and the
+  1 s after a choice on the device (the got-it beat). Focus, the open pane and a peek name
+  widgets by id, so they follow their widget; the position dots and left / right use the stack
+  order, so they follow too.
+- **Every hold ends by itself: the calm period** (#87's review). "The user is on a widget" (full
+  screen, a pane they opened) holds the order only until **60 s after their last press**
+  (`ORDER_CALM_MS`); a rising peek until it settles; the got-it beat for its second. The OS
+  keeps when the user last pressed a button or chose (`touched`; a press that changes nothing
+  does not count) and `orderHold` says when the hold ends; the hub ticks then and the order
+  lands, without a touch on the board. So an ask answered in the terminal while the user had
+  another agent full screen leaves the top within a minute of their last press, not hours later.
+  Why a minute after the last press and not "when the screen dims": dimming is the device's
+  (its own idle timer, tunable, 2 min by default) and the pure reducer can't see it; the last
+  press is an input it already gets. A minute is long enough to read a widget full screen and
+  shorter than the default dimming, so the order has landed before the screen dims. A focus
+  nobody pressed for (a hint) holds nothing.
+- **Asks are ordered by when they began asking**: the widget's own `since` (the agents keep it
+  across a restart, #85), with when the hub saw it as the tie-break; news by the same time,
+  newest first.
+- **The motion is unchanged**: a reorder arrives as a new scene and the renderer morphs to it.
+
+## Consequences
+
+- Off by default, so nothing changes for anyone who does not ask for it. The user's hub runs
+  with `attention` for the playtest.
+- The morph was built for panes that keep their order: a pane that moves against the others
+  slides **under** them, and for a third of the move the place it is heading for is black
+  (frames in #86's PR). If the experiment stays, the morph needs to draw the pane moving up over
+  the others (and probably let the others make room first); the core and the lab both.
+- A user who reads a widget full screen for more than a minute without pressing may see the
+  order land under them: the full-screen widget stays, the dots and left / right follow the new
+  order. The dots and the buttons always agree with what is on screen.
+- **What makes it permanent:** the user keeps it on after the playtest and finds the agent that
+  needs them faster without losing their place. Then: the morph above, `attention` as the agents'
+  default, an owner setting on the phone, and the architecture's "Stability" rule rewritten as
+  "a widget keeps its place unless its owner orders by attention".
+- **What removes it:** the moves feel jumpy or the hands lose their place. Then `--agents-order`,
+  `order.ts` and the OS's `arrange` go, and this ADR is marked rejected with the reason.

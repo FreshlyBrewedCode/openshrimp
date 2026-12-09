@@ -1,5 +1,5 @@
 export { playScenario, toInput, type PlayedScene } from "./play.ts";
-export { nextDeadline, reduce, type OsInput } from "./reduce.ts";
+export { nextDeadline, orderHold, reduce, type OsInput } from "./reduce.ts";
 export {
   Direction,
   Edge,
@@ -15,6 +15,7 @@ export {
   ANSWERED_MS,
   createState,
   NOTICE_CALM_MS,
+  ORDER_CALM_MS,
   PEEK_MS,
   PRIORITY,
   type FocusBy,

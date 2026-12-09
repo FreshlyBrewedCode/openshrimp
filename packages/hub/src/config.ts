@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { WIDGET_ORDERS, type WidgetOrder } from "./order.ts";
 
 /** The hub listens here unless `--port` or `OPENSHRIMP_PORT` says otherwise. */
 export const DEFAULT_PORT = 7970;
@@ -59,6 +60,32 @@ export function agentsDoneAfter(
       `--agents-done-after: "${raw}" is not a number of minutes (0 keeps finished agents)`,
     );
   return Math.round(n * 60_000);
+}
+
+/**
+ * `--agents-order fixed|attention` (or `OPENSHRIMP_AGENTS_ORDER`): how the agents are ordered on
+ * the screen (order.ts; #86, an experiment). Default `fixed`: by arrival, as every other widget.
+ * A bad flag refuses to start, as every flag does. A bad environment value falls back to `fixed`
+ * with a warning instead (unlike the hub's other variables, which refuse): a typo in a service's
+ * environment must not turn into a restart loop that takes the whole hub down for an experiment.
+ */
+export function agentsOrder(
+  flag?: string,
+  env: Record<string, string | undefined> = process.env,
+  warn: (line: string) => void = () => {},
+): WidgetOrder {
+  const known = (v: string): v is WidgetOrder => (WIDGET_ORDERS as readonly string[]).includes(v);
+  const choices = WIDGET_ORDERS.join(" or ");
+  if (flag !== undefined) {
+    const raw = flag.trim();
+    if (!known(raw)) throw new Error(`--agents-order: "${raw}" is not ${choices}`);
+    return raw;
+  }
+  const raw = (env.OPENSHRIMP_AGENTS_ORDER ?? "").trim();
+  if (raw === "") return "fixed";
+  if (known(raw)) return raw;
+  warn(`OPENSHRIMP_AGENTS_ORDER: "${raw}" is not ${choices}; the agents are ordered fixed`);
+  return "fixed";
 }
 
 export const isWildcard = (hostname: string) => hostname === "0.0.0.0" || hostname === "::";

@@ -1,10 +1,11 @@
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
-import { Agents } from "./agents.ts";
+import { Agents, AGENTS_OWNER } from "./agents.ts";
 import { watchRequests } from "./apps/admin.ts";
 import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
 import { AppRuntime } from "./apps/runtime.ts";
 import { HOST, type LanListen } from "./config.ts";
 import { openData, type Data } from "./data.ts";
+import type { WidgetOrder } from "./order.ts";
 import type { DeviceDirectory } from "./device-auth.ts";
 import { Hub, systemClock, tokenOwner, type Clock, type Log } from "./hub.ts";
 import { handleMcp } from "./mcp.ts";
@@ -78,6 +79,8 @@ export interface ServeOptions {
   timeZone?: string;
   /** A done or failed agent leaves this long after it finished (default ten minutes; 0 keeps it). */
   agentsDoneAfterMs?: number;
+  /** How the agents are ordered (order.ts; default `fixed`, by arrival). */
+  agentsOrder?: WidgetOrder;
   /** Install the built-in apps (Reminders); true by default. */
   builtins?: boolean;
   /** `show` with the whole widget schema in the tool list (config.ts `mcpFullSchema`). */
@@ -124,6 +127,7 @@ export function serve(opts: ServeOptions): Serving {
     devices: opts.devices,
     lanAllowUnsigned: opts.lanAllowUnsigned,
     signInFailDelayMs: opts.signInFailDelayMs,
+    order: { [AGENTS_OWNER]: opts.agentsOrder ?? "fixed" },
   });
   const data = opts.dataDir
     ? openData(opts.dataDir, { clock, log, timeZone: opts.timeZone })

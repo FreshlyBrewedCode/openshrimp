@@ -487,14 +487,21 @@ describe("AcpBrain", () => {
     expect(one).toContainEqual({ type: "text", text: "you said: shorten this" });
     expect(end(one).reason).toBe("end_turn");
     expect(end(await collect(brain.send("and this"))).reason).toBe("end_turn");
+    // Each turn's session is closed after its end reaches the caller (not awaited by it), so
+    // the second close may still be on its way: wait for it rather than race it.
+    const closes = () => agentLog().filter((l) => l.method === "session/close");
+    await until(() => closes().length === 2);
+    await Bun.sleep(50);
+    expect(closes()).toHaveLength(2); // and no more
     const log = agentLog();
     const news = log.filter((l) => l.method === "session/new");
     expect(news).toHaveLength(2);
+    const closed = closes().map((l) => l.params.sessionId as string);
+    expect(new Set(closed).size).toBe(2); // each turn's own session
     expect(news[0]!.params.mcpServers).toEqual([]);
     expect(news[0]!.params._meta.claudeCode.options.tools).toEqual([]);
     expect(news[0]!.params._meta.claudeCode.options.allowedTools).toEqual([]);
     expect(news[0]!.params._meta.claudeCode.options.persistSession).toBe(false);
-    expect(log.filter((l) => l.method === "session/close")).toHaveLength(1);
     expect(log.filter((l) => l.started)).toHaveLength(1); // one warm process
     expect(brain.storedSession()).toBeUndefined();
   });

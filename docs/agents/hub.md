@@ -445,14 +445,14 @@ what the user sees is the **talk state**, one per hub, sent to every device as t
 `talk` message ([packages/protocol/README.md](../../packages/protocol/README.md#talk)) and drawn
 by the shrimp overlay (epic #101; the simulator shows a plain bubble until then).
 
-| State       | When                                                                           | Then                                                                                                          |
-| ----------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `idle`      | nothing going on                                                               |                                                                                                               |
-| `thinking`  | the sentence is with the brain                                                 | a reply, an approval or an error                                                                              |
-| `reply`     | the brain called `reply(text, done)` or `say`                                  | `done`: idle 4 s after the turn ends; else (`awaits`) `listening` after a message's time (4 s + 1.5 s a line) |
-| `listening` | after a reply that awaits                                                      | the next sentence continues the exchange; idle after 30 s (voice: the device closes after ~8 s of no speech)  |
-| `approval`  | the brain wants a tool that asks (the table above): the question, No / Yes     | thinking again; no answer within 120 s is a No                                                                |
-| `error`     | no brain configured, a turn that ended at a usage limit ("resting"), a failure | idle after 5 s                                                                                                |
+| State       | When                                                                           | Then                                                                                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `idle`      | nothing going on                                                               |                                                                                                                                                                                        |
+| `thinking`  | the sentence is with the brain                                                 | a reply, an approval or an error                                                                                                                                                       |
+| `reply`     | the brain called `reply(text, done)` or `say`                                  | `done`: idle 4 s after the turn ends (over 60 characters: a message's time); else (`awaits`) `listening` after a message's time (4 s + 1.5 s a line)                                   |
+| `listening` | after a reply that awaits; a device's `listen-start` (the double press, #118)  | the next sentence (`listen-end` with text, or `say`) continues the exchange; `listen-end` without one: idle; idle after 30 s (the device that opened it closes after 8 s of no speech) |
+| `approval`  | the brain wants a tool that asks (the table above): the question, No / Yes     | thinking again; no answer within 120 s is a No                                                                                                                                         |
+| `error`     | no brain configured, a turn that ended at a usage limit ("resting"), a failure | idle after 5 s                                                                                                                                                                         |
 
 - **Who may talk** (a sentence, or a Yes that can run a command as the hub's user):
   - devices **on this machine**: the loopback listener under a loopback name (the simulator in a
@@ -460,8 +460,11 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
   - devices on the **LAN listener** (the link is not encrypted yet: whoever gets between the
     board and the hub could inject a Yes) and devices **behind an `--allow-host` proxy** (the
     simulator has no sign-in: anyone who reaches that name) only with `serve --remote-talk`;
-    otherwise their `say` and `talk` events are refused with an `error` and a (throttled) log
-    line. The board does not talk yet, so this costs nothing today;
+    otherwise their `say`, `talk`, `listen-start` and `listen-end` events are refused with an
+    `error` and a (throttled) log line, and the device gets a calm `talk` error bubble of its
+    own ("I can't talk over this link yet.", `TALK_REFUSED`; not for a `dismiss`), which it
+    closes after 5 s, so its overlay never hangs. **The board's overlay (#118) therefore talks
+    to the user's hub only with `--remote-talk` or once the link is encrypted (epic #103)**;
   - the API with a compose token (sentences, No, dismiss) or the local key (`openshrimp say`,
     everything). **A Yes comes from the person**: from a device, or the local key; a token
     belongs to an agent and gets `403` for a Yes. **A Yes names the question**

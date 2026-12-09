@@ -169,6 +169,52 @@ draw and time them alike.
 - **A setting, later:** `always` (all of them all the time) and `off` exist on the device as
   `tune dots=brief|always|off` (kept); nothing on the device or the phone offers it yet.
 
+### The shrimp overlay (talking)
+
+Round 5's "Stage" (O3, [round 5, grid and overlay](rounds/round-5-grid-overlay.md#decided),
+boards `R5dStage`, `R5dTalkFlow`, `R5dTalk`), **built basic in #118**; a design round follows
+after a few days of use. Its own category: not a widget and not a way for one to arrive, but a
+layer the OS draws over everything in the widget UI (asks included) from the hub's `talk` state.
+The core (`shrimp_core::overlay`) and the simulator (`sim/overlay.ts`, `Overlay.tsx`) draw it
+from the same numbers (`metrics.Overlay`, the glyphs `assistant` and `talkTail`).
+
+- **The stage:** the scene underneath keeps playing, **dimmed to half** (every colour at 0.5: a
+  second palette, opaque, no blending; arrivals still peek, then split, under the dim). The
+  assistant's orange shrimp (112) rises from the bottom edge in 640 ms and sits 36 below it (47
+  of it above the edge: 12 lower than first drawn); its eye is wider while it listens.
+- **The bubble:** warm white with a 3-unit black ring, centred, its bottom edge 72 above the
+  screen's, so a conversation is one bubble whose content changes; it shows once the shrimp is
+  up. Listening: the level of the voice (flat dots in silence); thinking: three dots, one lifting
+  2 and turning black every 300 ms, then a beat with none; a reply, an approval's question or an
+  error: the text, with a **tail** down to the shrimp (only when the shrimp speaks).
+- **Text:** 17 / 600 (line 21), up to three lines in 176 units; longer, **15 (the floor, line
+  19), up to four lines**; longer still, **pages of four lines at 15** that turn by themselves
+  at reading pace (each page a message's time: 4 s + 1.5 s per further line) and start again; a
+  page that goes on ends in " …". The bubble keeps the width of its widest page.
+- **An approval:** **No** (outlined) under the left button and **Yes** (filled) under the right,
+  pills of 56 × 28 at the top edge (centred at 60 and 180, 6 from the top).
+- **Buttons while it is open** (they never reach the scene; a hold means nothing there):
+
+  | The overlay               | Left          | Middle               | Right         |
+  | ------------------------- | ------------- | -------------------- | ------------- |
+  | listens                   | dismisses     | sends (`listen-end`) | —             |
+  | thinks                    | dismisses     | —                    | —             |
+  | shows a reply that ends   | sends it away | sends it away        | sends it away |
+  | shows a reply that awaits | dismisses     | listens now          | —             |
+  | asks for approval         | No            | —                    | Yes           |
+  | shows an error            | closes        | closes               | closes        |
+
+- **Opening:** a double press of the middle button (the second press within 250 ms of the first
+  one's release) opens it listening as the second press goes down; every single middle press
+  acts 250 ms later where a double press means something (the hub's scene on screen, the link
+  up). In the tiles, on a dark screen and while the overlay is open a press acts at once.
+- **Timing:** a listening overlay closes after 8 s without speech (on the device that opened it);
+  an error bubble after 5 s; a reply that ends after 4 s (a longer one: a message's time); a reply
+  that awaits turns to listening after a message's time.
+- **Open, for the design round:** the right button while it listens or thinks; sending after a
+  pause; the level without a microphone; the dim at half on the AMOLED; whether the scene can
+  keep playing under the overlay on the C6 (the fallback holds it).
+
 ### Motion
 
 Lifted from the motion boards (`R2Motion`, `R3Motion`, `R4Motion`), machine-readable as
@@ -311,7 +357,7 @@ means up** (the pane above, the previous widget, the first one or option), **rig
 | long left        | on the widget you look at: an unanswered ask's first option; a notice or an answered ask: "seen" (dismiss it)                                      | the same                    | the same, on the peek    |
 | long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                    | the same                    | the same, on the peek    |
 | long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                              | the same                    | the same                 |
-| double middle    | reserved for talking, a later voice feature (`R5dTalk`, [round 5, grid and overlay](rounds/round-5-grid-overlay.md#talking)); not built            | the same                    | the same                 |
+| double middle    | opens the shrimp overlay, listening ([below](#the-shrimp-overlay-talking), `R5dTalk`); a single middle press waits 250 ms for it                   | the same                    | the same                 |
 
 **One clock for every press** (#69, `control-centre.md`): under 0.3 s a press is short and fires
 on release; from 0.3 s a hold shows a mark under the held button and a release does nothing; left
@@ -572,9 +618,10 @@ Gone in version 2: **shrimp** (the agent is `kind: "agent"`; state shrimps wait 
 ## The shrimp
 
 The hero icon (`kind: "agent"`) and a component of the kit, not the theme (`R2Shrimp.png`): the
-celebrating shrimp with confetti ends a flow; the assistant's orange shrimp is kept for elevated
-moments (the celebration, the toast of round 5, not designed yet); playful state shrimps are for
-the multi-entity grid of a later round.
+celebrating shrimp with confetti ends a flow; the assistant's orange shrimp (`assistant`) is kept
+for elevated moments: the celebration and the [shrimp overlay](#the-shrimp-overlay-talking) (the
+toast of round 5 is dropped); playful state shrimps are for the multi-entity grid of a later
+round.
 
 ## Pairing and handoff
 

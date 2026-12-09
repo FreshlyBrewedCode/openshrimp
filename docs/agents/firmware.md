@@ -377,6 +377,47 @@ in [design/README.md](../design/README.md#position-dots)) and keeps their clock 
   says `NUM|dots_frame|compose_us=…|render_us=…|draw_us=…|strips=…|rows=…` for a redraw only the
   dots asked for.
 
+## The shrimp overlay (talking, #118)
+
+The hub's `talk` message drives `shrimp_core::overlay` (the design in
+[design/README.md](../design/README.md#the-shrimp-overlay-talking)); the firmware wires it to the
+buttons, the link and the frame loop. **Built and compiled, not flashed or measured yet** (the
+next subtask of #101).
+
+- **Opening:** a single middle press on the hub's scene (link up, no "No hub" strip) waits 250 ms
+  (`overlay::DOUBLE_MS`) before it goes to the hub; a middle press going down inside that window
+  opens the overlay, listening, sends `listen-start` and is swallowed (its hold clock does not
+  run). Where a double press means nothing (the tiles, a dark screen, the overlay open, no hub)
+  a press acts as before.
+- **While it is open** every short press goes to `Overlay::press` (its events: `listen-end`,
+  `talk` `dismiss` / `no` / `yes`), never to the hub's OS; left and right holds answer nothing
+  (no option fills under it). The middle hold still opens the control centre and powers off.
+  The screen stays lit (`idle.hold`); a `talk` that opens the overlay wakes a dimmed or dark
+  screen. The link going down closes it (the hub resends its state after `welcome`).
+- **Drawing:** after the scene's compose (and the dots) the list is dimmed (`overlay::dim`) and
+  the overlay pushed, at rest and in every frame of a move under it (the scene keeps playing).
+  `Overlay::next_at` schedules its own frames: 30 fps while the shrimp rises or sinks, then a
+  dot step every 300 ms, a page turn, or nothing.
+- **The log:** `NUM|talk|open|double_press|…`, `NUM|talk|hub|state=…|pages=…|size=…` for each
+  `talk`, `talk: <button> on <state> -> <state>`, `talk: <Event> to the hub`, and
+  `NUM|talk_frame|<state>|up=<0…100>|compose_us=…|render_us=…|draw_us=…|strips=…|rows=…` for a
+  redraw only the overlay asked for (a frame of the rise, a dot step, a page). `NUM|steady` has
+  `talk=<state>`.
+- **On the user's hub** the board's events are refused (it connects over the LAN listener)
+  unless the hub runs with `--remote-talk` or the link is encrypted (epic #103): the board then
+  shows the hub's calm bubble "I can't talk over this link yet." for 5 s.
+
+**What the flashing subtask must measure** (with `NUM|talk_frame` and `NUM|move`, against #79):
+the first frame with the dim (the whole scene redrawn in new colours: one full render, expected
+like a scene change, 25 to 35 ms) and the last (back to full colour); a frame of the rise (the
+shrimp's 224 × 168 px box in about five strips over the dimmed scene; the shrimp is a crisp blit
+of a 224 px glyph); a dot step (expected small: two 20 px dots in one or two strips); a page turn
+and the level; a move under the overlay (peek, split) against the same move without it
+(`NUM|move`: it must not get slower, the dim only changes colours); the double press's 250 ms on
+a single middle press (does it feel late?); the free heap with the overlay open (the overlay
+holds a few hundred bytes plus its text; watch `min_free`); flash (+25 KB for the shrimp, +2 KB
+for the tail).
+
 ## Settings kept over a reboot
 
 `tune` takes these (`shrimp_core::settings`, host-tested), saves them in NVS (`store.rs`, one

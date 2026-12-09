@@ -15,6 +15,9 @@ Pages (hash routes): `#/simulator` (the landing page, below; with the hub: [Hub 
 round 5's refined boards drawn by the lab's layout (`#/r5-sizes`, `#/r5-lengths?status=working`
 (or `ask`, `done`, `failed`, `warning`, `info`), `#/r5-compare`, `#/r5-outcomes`, `#/r5-mixed`,
 `#/r5-moments`, `#/r5-icons`; under each specimen what gave way, as the boards note it),
+`#/talk` (the shrimp overlay in every state over the boards' Pasta timer, as the simulator draws
+it; `?bare#/talk?state=<name>` one screen at 480 × 480, the names of `shrimp-render --bin
+overlay`),
 `#/r3-elements`, `#/r4-elements`, `#/r3-ladder`,
 `#/r4-handoff` (the older boards' screens, in the version-2 design), `#/sizes` (every element at the five sizes) and `#/scenarios` (the
 scenario viewer; `#/scenarios?id=<scenario>` opens one). Query flags: `?bare` hides the
@@ -141,6 +144,15 @@ overrides it. `?bare` shows just the screen.
 - **What you can do:** the three buttons and Choice / Toggle touches go to the hub as `event`s,
   numbered and re-sent after a reconnect until acknowledged; the hub decides what follows. There
   are no playback controls: nothing is played locally.
+- **Talking (the shrimp overlay, #118):** press the middle button twice (Enter twice, within
+  250 ms) and the shrimp rises, listening (`listen-start`); type in the text field (it stands in
+  for your voice: the level moves while there is text), then the middle button (or Enter in the
+  field) sends it (`listen-end` with the text); left dismisses; on a question left is No and
+  right is Yes. A single middle press goes to the hub 250 ms later, as on the board. Listening
+  with an empty field closes after 8 s. Typing and **Say** without opening the overlay sends a
+  `say` as before. The overlay is `sim/overlay.ts` (pure: the state machine, the double press,
+  the timers, the text fit, `overlayDraws`) and `sim/Overlay.tsx` (draws it; the dim is a black
+  layer at half), the same numbers as the core's `overlay`.
 - **Status line** (right side): _Connected to the hub · n widgets_, _Connecting …_, _Lost the hub,
   reconnecting …_ (the last screen stays, time values keep ticking, retries every 0.5–4 s) or _Hub
   not running at … Start it with: openshrimp serve_. A hub that refuses the device (version,

@@ -123,9 +123,12 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
 - `scene` (hub → device): which widgets are shown and how (the `Scene` below).
 - `forget` (hub → device): a widget is gone for good.
 - `event` (device → hub): `button`, `choose`, `toggle`, `dismiss`, and for the talk flow `say`
-  (a sentence) and `talk` (`yes` / `no` to an approval, `dismiss`); optionally numbered, so a
+  (a sentence), `talk` (`yes` / `no` to an approval, `dismiss`), `listen-start` (the overlay
+  opened listening: the double press, #118) and `listen-end` (the middle button sent what was
+  said; `text?` is the typed stand-in for speech, #119 adds audio); optionally numbered, so a
   device can re-send unacknowledged events (`ack`) after a reconnect.
-- `talk` (hub → device): what the shrimp overlay shows (#108, drawn by epic #101): `state`
+- `talk` (hub → device): what the shrimp overlay shows (#108, drawn by the overlay of #118: the
+  core's `overlay`, the lab's `sim/overlay.ts`): `state`
   (`idle`, `listening`, `thinking`, `reply`, `approval`, `error`), `text` (≤ 140), `awaits` for a
   reply that waits for the user, and for an approval its id and the `no` / `yes` labels. Its own
   message, not a widget: the overlay ranks above the widget UI. Sent on every change and after
@@ -350,7 +353,8 @@ later delivers its transcript to the same place), goes to the assistant's brain 
 comes back as the **talk state**, one per hub, which every device gets as the `talk` message:
 
 ```
- idle ─say─▶ thinking ─reply(done)──▶ reply ──4 s after the turn──▶ idle
+ idle ─listen-start─▶ listening ─listen-end (a sentence)─▶ thinking; (nothing said)─▶ idle
+ idle ─say─▶ thinking ─reply(done)──▶ reply ──4 s after the turn (longer text: its time)──▶ idle
                │       ─reply(awaits)▶ reply (awaits) ─a message's time─▶ listening ─30 s─▶ idle
                ├─ approval (No / Yes) ─answer, or 120 s = No─▶ thinking
                └─ error (no brain, resting, failed) ──5 s──▶ idle
@@ -358,6 +362,16 @@ comes back as the **talk state**, one per hub, which every device gets as the `t
  the brain by itself: say ─▶ reply (from idle; else it waits for idle)
 ```
 
+- **The overlay on the device** (#118): a double press of the middle button opens it listening
+  at once (`listen-start`; the hub shows `listening` everywhere, 30 s at most); one middle press
+  sends (`listen-end`, with the typed sentence in the simulator); left dismisses (`talk`
+  `dismiss`). **Timers:** the device owns the short ones: the double press's window (250 ms),
+  closing a listening overlay after 8 s without speech (only on the device that opened it or
+  sent last; it says `dismiss`), closing an error bubble after 5 s (it says nothing) and turning
+  the pages of a long text. The hub owns the exchange: how long a reply stays, when a reply that
+  awaits turns to listening, the approval's time-out. A device that may not talk (`mayTalk`:
+  a LAN or proxied link without `--remote-talk`, docs/agents/hub.md) gets the `error` and, to it alone, a calm error bubble ("I can't talk over this link
+  yet."), so its overlay never hangs.
 - **One exchange at a time:** a sentence while the user's turn runs is refused ("busy"); no
   queue for sentences. The next sentence continues the session from any other state.
 - **The bubble comes from `reply(text, done)`,** a tool the hub's MCP server offers only to its

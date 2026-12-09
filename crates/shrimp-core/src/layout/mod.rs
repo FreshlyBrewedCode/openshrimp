@@ -137,6 +137,9 @@ pub enum Part {
     Button(u8),
     ButtonText(u8),
     ButtonCheck(u8),
+    /// A list row's dot and its text, by the row's index in the List.
+    RowDot(u8),
+    RowText(u8),
 }
 
 /// The element (index in the widget's keep-order, or [`BYLINE`]) and the part.

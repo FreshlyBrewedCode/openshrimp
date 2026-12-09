@@ -240,3 +240,45 @@ describe("action params", () => {
     });
   });
 });
+
+describe("the pomodoro's tries (#96)", () => {
+  const focus = {
+    schemaVersion: 2,
+    root: "widget",
+    elements: {
+      widget: {
+        type: "Widget",
+        props: { status: "working", kind: "timer" },
+        children: ["left", "name", "bar"],
+      },
+      left: { type: "Value", props: { text: { $countdown: { $state: "/end" } } } },
+      name: { type: "Label", props: { text: "Focus" } },
+      bar: {
+        type: "Bar",
+        props: {
+          value: { $progress: { $state: "/start" }, to: { $state: "/end" }, remaining: true },
+        },
+      },
+    },
+  };
+  const pomodoro = (widgets: Record<string, unknown>) => ({
+    manifestVersion: 1,
+    id: "pomodoro",
+    title: "Pomodoro",
+    description: "Focus, then a break.",
+    widgets,
+    functions: { noop: { code: "return 1;" } },
+  });
+
+  test("a countdown to a run-time end in a template is fine", () => {
+    const r = checkManifest(pomodoro({ focus }));
+    expect(r.issues.filter((i) => i.severity === "error")).toEqual([]);
+    expect(r.ok).toBe(true);
+  });
+
+  test("a camelCase template name says the name to write", () => {
+    const r = checkManifest(pomodoro({ breakAsk: focus }));
+    expect(r.ok).toBe(false);
+    expect(r.issues[0]!.message).toContain('write "break-ask"');
+  });
+});

@@ -567,7 +567,9 @@ mod tests {
         let h = Hello::new("desk", "0.0.0").to_json();
         assert!(h.starts_with(r#"{"t":"hello","v":2,"device":"desk","profile":"square-240""#));
         assert!(h.contains(r#""catalog":2"#));
-        assert!(h.contains(r#""elements":["Label","Headline","Value","Detail","Bar","Choice"]"#));
+        assert!(
+            h.contains(r#""elements":["Label","Headline","Value","Detail","Bar","List","Choice"]"#)
+        );
         assert!(
             !h.contains("key") && !h.contains("sig"),
             "unsigned: no key, no sig"

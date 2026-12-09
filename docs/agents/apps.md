@@ -190,6 +190,20 @@ keeps its 10 s floor. Device events and action calls are not counted.
   widget in place (a value change goes out as a patch).
 - The widget's state is the template's own `state` with the show's `state` over it (top-level
   keys). It must hold every `$state` path the template binds.
+- **A countdown known only at run time** (#96): a time value's times may be bound,
+  `{"$countdown": {"$state": "/end"}}`, `{"$progress": {"$state": "/start"}, "to": {"$state":
+"/end"}}`. At define time the binding is checked by shape (and by value where the template's
+  own state seeds it); at each show the state must hold an ISO 8601 time there, or the show
+  fails with the path and what to put there. The hub reads the times before the widget reaches
+  a device, so the device gets timestamps and ticks by itself: no `every("1m")` re-show. The
+  guide's second example is a pomodoro built this way (`POMODORO_EXAMPLE` in `guide.ts`).
+- **What a template cannot bind** (#96): the root's props. The hub reads the root (status,
+  surface, mark) to place the widget and wake the screen before it reads the state, and `on
+"<t>.dismiss"` is checked against the status at define time, so a bound status is refused with
+  the fix: one template per status. Template names and element keys stay `ELEMENT_KEY` (they are
+  part of the widget id and of `on` keys); a camelCase name is refused with the name to write
+  (`breakAsk` → `break-ask`) rather than renamed, so the code's `show("…")` and `on` keys never
+  silently disagree with the template.
 - The widgets belong to `app:<id>`. The assistant (compose grant) can still `update` and
   `dismiss` them and sees them in `list`; a widget dismissed by anyone is forgotten by the app.
 - An app shows at most **8** widgets at once.

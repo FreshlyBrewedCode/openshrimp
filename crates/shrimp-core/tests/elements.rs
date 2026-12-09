@@ -426,3 +426,131 @@ fn a_strip_shows_the_headline_beside_a_short_name_and_the_time_beside_a_long_one
         );
     }
 }
+
+/// A List is the content (#95): its rows take the room at full and half, a Headline beside it
+/// is a small caption, the next row (the first not done) shows at a third and a quarter, and
+/// a strip has the headline. With the baked fonts; a snapshot of every size.
+#[test]
+fn a_list_is_the_content() {
+    let w = widget(
+        r#"{"t":"define","id":"t","rev":0,"status":"calm","elements":[
+        {"key":"count","type":"Headline","props":{"text":"1 of 3 done"}},
+        {"key":"list","type":"List","props":{"rows":[{"text":"Dentist","state":"done"},{"text":"Pay the rent","state":"todo"},{"text":"Plants","state":"todo"}]}},
+        {"key":"name","type":"Label","props":{"text":"Todo"}}]}"#,
+    );
+    let rows = |l: &PaneLayout| -> Vec<String> {
+        l.draws
+            .iter()
+            .filter_map(|d| match (&d.key.part, &d.draw) {
+                (Part::RowText(_), Draw::Text(t)) => Some(t.text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let caption = |l: &PaneLayout| {
+        l.draws.iter().find_map(|d| match (&d.key, &d.draw) {
+            (k, Draw::Text(t)) if k.element == 0 => Some(t.size),
+            _ => None,
+        })
+    };
+    let mut out = String::new();
+    for (size, p) in panes() {
+        let l = lay(&w, &p);
+        out += &format!("== {size}: ");
+        out += &describe(&w, &l);
+        match size {
+            "full" => {
+                assert_eq!(rows(&l), ["Dentist", "Pay the rent", "Plants"]);
+                assert_eq!(caption(&l), Some(17.0));
+            }
+            "half" => {
+                assert_eq!(rows(&l), ["Pay the rent"]);
+                assert_eq!(caption(&l), Some(17.0));
+            }
+            "third" | "quarter" => assert_eq!(rows(&l), ["Pay the rent"], "{size}"),
+            "strip" => {
+                assert!(rows(&l).is_empty());
+                assert!(caption(&l).is_some());
+            }
+            _ => {}
+        }
+    }
+    snapshot("elements/list", &out);
+}
+
+/// #95 review: every row done, every size shows the same reading: the last rows (the caption
+/// says all done), as a third and a quarter show the last row.
+#[test]
+fn a_list_all_done_shows_its_last_rows_at_every_size() {
+    let w = widget(
+        r#"{"t":"define","id":"t","rev":0,"status":"calm","elements":[
+        {"key":"count","type":"Headline","props":{"text":"All done"}},
+        {"key":"list","type":"List","props":{"rows":[{"text":"Dentist","state":"done"},{"text":"Rent","state":"done"},{"text":"Plants","state":"done"},{"text":"Insurance","state":"done"},{"text":"Taxes","state":"done"}]}},
+        {"key":"name","type":"Label","props":{"text":"Todo"}}]}"#,
+    );
+    let rows = |l: &PaneLayout| -> Vec<String> {
+        l.draws
+            .iter()
+            .filter_map(|d| match (&d.key.part, &d.draw) {
+                (Part::RowText(_), Draw::Text(t)) => Some(t.text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    for (size, p) in panes() {
+        let r = rows(&lay(&w, &p));
+        match size {
+            "full" => assert_eq!(r, ["Plants", "Insurance", "Taxes"], "{size}"),
+            "half" | "third" | "quarter" => assert_eq!(r, ["Taxes"], "{size}"),
+            _ => {}
+        }
+    }
+}
+
+/// #95 review: at half a List without a caption shows two rows (it gives up its own gap above
+/// for the byline's), beside a caption one. The real half, 119 high, rounded at the top and at
+/// the bottom.
+#[test]
+fn a_list_at_half_shows_two_rows_without_a_caption_and_one_beside_it() {
+    let todo = |caption: bool| {
+        widget(&format!(
+            r#"{{"t":"define","id":"t","rev":0,"status":"calm","elements":[
+            {}{{"key":"list","type":"List","props":{{"rows":[{{"text":"One","state":"todo"}},{{"text":"Two","state":"todo"}},{{"text":"Three","state":"todo"}},{{"text":"Four","state":"todo"}},{{"text":"Five","state":"todo"}}]}}}},
+            {{"key":"name","type":"Label","props":{{"text":"Todo"}}}}]}}"#,
+            if caption {
+                r#"{"key":"count","type":"Headline","props":{"text":"0 of 5 done"}},"#
+            } else {
+                ""
+            }
+        ))
+    };
+    let rows = |l: &PaneLayout| {
+        l.draws
+            .iter()
+            .filter(|d| matches!((&d.key.part, &d.draw), (Part::RowText(_), Draw::Text(_))))
+            .count()
+    };
+    let r = 46.0;
+    for corners in [
+        Corners {
+            tl: r,
+            tr: r,
+            ..Corners::default()
+        },
+        Corners {
+            bl: r,
+            br: r,
+            ..Corners::default()
+        },
+    ] {
+        let half = Pane {
+            size: Size { w: 240.0, h: 119.0 },
+            corners,
+            surface: None,
+            step: None,
+            answer: None,
+        };
+        assert_eq!(rows(&lay(&todo(false), &half)), 2);
+        assert_eq!(rows(&lay(&todo(true), &half)), 1);
+    }
+}

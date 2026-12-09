@@ -1,6 +1,8 @@
 //! Row: third, quarter and strip (`layoutRow` in the lab). With a headline (not in a strip): the
-//! byline over the headline. Else one line: icon, name … and at the right a value, or in a strip
-//! the headline while enough of it shows, else the time; the badge alone says the state when
+//! byline over the headline. With a List (third, quarter): the byline over its next row, the
+//! Headline or Value at the row's right end while the row's text shows whole beside it (#95).
+//! Else one line: icon, name … and at the right a value, or in a strip the headline while
+//! enough of it shows, else the time; the badge alone says the state when
 //! nothing else fits. A thin bar below at a third, the bar as the bottom edge below that. And
 //! the narrow column of a horizontal stack: value over label, centred (`layoutNarrow`).
 
@@ -12,7 +14,7 @@ use super::{
     byline, key, parts, shown_in_order, Arranged, Arrangement, Ctx, El, Keyed, Part, BYLINE,
 };
 use crate::tokens::{metrics, profile, type_scale, ColorRole, Form, Step, TypeStyle};
-use crate::widget::Kind;
+use crate::widget::{Kind, RowState};
 
 pub(crate) fn row(ctx: &Ctx, all: &[El]) -> Arranged {
     let step = ctx.step;
@@ -23,6 +25,7 @@ pub(crate) fn row(ctx: &Ctx, all: &[El]) -> Arranged {
     let headline = find("Headline");
     let value = find("Value");
     let bar = find("Bar");
+    let list = find("List");
     let icon = metrics::ICON.size;
     let icon_gap = metrics::ICON.gap;
     let text = ctx.color(ColorRole::Text);
@@ -49,10 +52,76 @@ pub(crate) fn row(ctx: &Ctx, all: &[El]) -> Arranged {
         _ => Str::default(),
     };
 
+    // The next row of a list: the first not done, else the last.
+    let next = list.and_then(|l| match l.kind {
+        Kind::List { rows } => {
+            let i = rows
+                .iter()
+                .position(|r| r.state != RowState::Done)
+                .unwrap_or(rows.len().saturating_sub(1));
+            rows.get(i).map(|r| (l, r, i))
+        }
+        _ => None,
+    });
+
     // A value rides at the row's right end, beside icon and name.
     let two_lines = step != Step::Strip && value.is_none() && headline.is_some();
 
-    if let (true, Some(hl)) = (two_lines, headline) {
+    if let (true, Some((l, row, i))) = (step != Step::Strip, next) {
+        // The byline over the list's next row, its caption at the right while the row's text
+        // shows whole beside it.
+        let gap = metrics::BYLINE.gap_below.get(step);
+        let size = type_scale::LIST_ROW.first(step, 17.0);
+        let lh = type_scale::LIST_ROW.line_box(size);
+        let hero = value.or(headline);
+        let cs = type_scale::HEADLINE_SMALL.first(step, 15.0);
+        let cap = hero.map(|h| Run::new(type_scale::HEADLINE_SMALL, cs, text, str_of(&h)));
+        let row_w = metrics::LIST.dot
+            + metrics::LIST.dot_gap
+            + ctx.width(&Run::new(
+                type_scale::LIST_ROW,
+                size,
+                text,
+                Str::plain(&row.text),
+            ));
+        let cap = cap.filter(|c| row_w + metrics::PANE.row_gap + ctx.width(c) <= w);
+        let bh = metrics::BYLINE.height;
+        let group_h = bh
+            + gap
+            + lh
+            + if below.is_some() {
+                below_gap + below_h
+            } else {
+                0.0
+            };
+        let mut y = (ctx.size.h - group_h) / 2.0 + ctx.shift;
+        draws.extend(byline::draws(ctx, label.as_ref(), x, y, w));
+        if let Some(lb) = label {
+            show(&mut shown, lb);
+        }
+        y += bh + gap;
+        draws.extend(parts::list_row(ctx, l.index, row, i, x, y, w, size));
+        show(&mut shown, l);
+        if let (Some(c), Some(h)) = (&cap, hero) {
+            let clh = c.line_box();
+            draws.extend(ctx.lines(
+                h.index,
+                core::slice::from_ref(c),
+                x,
+                y + (lh - clh) / 2.0,
+                w,
+                clh,
+                1.0,
+            ));
+            show(&mut shown, h);
+        }
+        y += lh;
+        if let Some(b) = below {
+            y += below_gap;
+            draws.extend(parts::bar(ctx, b.index, frac(&b), x, y, w, below_h));
+            show(&mut shown, b);
+        }
+    } else if let (true, Some(hl)) = (two_lines, headline) {
         // The byline over the headline.
         let gap = metrics::BYLINE.gap_below.get(step);
         let usable = ctx.size.h - 2.0 * ctx.pad_y;

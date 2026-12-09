@@ -743,6 +743,8 @@ interface Block {
   above: number;
   below: number;
   render: (y: number) => Draw[];
+  /** The list's block: how many rows it shows. */
+  rows?: number;
 }
 
 /**
@@ -752,6 +754,15 @@ interface Block {
 const COLUMN_ORDER = P.columnOrder as ElementType[];
 
 const isHero = (e: El) => e.type === "Headline" || e.type === "Value" || e.type === "Label";
+
+/**
+ * A List is the content wherever it shows (#95): it keeps its place like the hero, its rows take
+ * the room there is, and a Headline or Value beside it is a one-line caption in the small
+ * headline style (`captionSizes`) instead of the hero.
+ */
+const keeps = (e: El) => isHero(e) || e.type === "List";
+const captionSizes = (step: PaneName) => sized("headlineSmall", step, 1);
+const rowsOf = (blocks: Block[]) => blocks.find((b) => b.rows !== undefined)?.rows ?? 0;
 
 function total(blocks: Block[]): number {
   let t = 0;
@@ -784,24 +795,24 @@ function layoutColumn(ctx: Ctx, all: El[]) {
   const details = all.filter((e) => e.type === "Detail");
   let set = all.filter((e) => e.type !== "Detail");
   while (set.length > cap) {
-    const i = set.findLastIndex((e) => !isHero(e));
+    const i = set.findLastIndex((e) => !keeps(e));
     if (i < 0) break;
     set.splice(i, 1);
   }
-  const heroOptions = heroSizes(ctx);
+  const heroOptions = set.some((e) => e.type === "List") ? captionSizes(ctx.step) : heroSizes(ctx);
   for (;;) {
     for (let h = 0; h < heroOptions.length; h++) {
       const blocks = columnBlocks(ctx, set, heroOptions, h);
       if (
         total(blocks) <= budget ||
-        (h === heroOptions.length - 1 && !set.some((e) => !isHero(e)))
+        (h === heroOptions.length - 1 && !set.some((e) => !keeps(e)))
       ) {
-        // Details while the room lasts (and the cap allows).
+        // Details while the room lasts (and the cap allows), never at the cost of a list row.
         const shown = set.slice();
         for (const d of details) {
           if (shown.length >= cap) break;
           const next = columnBlocks(ctx, [...shown, d], heroOptions, h);
-          if (total(next) > budget) break;
+          if (total(next) > budget || rowsOf(next) < rowsOf(blocks)) break;
           shown.push(d);
         }
         const final = columnBlocks(ctx, shown, heroOptions, h);
@@ -812,7 +823,7 @@ function layoutColumn(ctx: Ctx, all: El[]) {
         };
       }
     }
-    const i = set.findLastIndex((e) => !isHero(e));
+    const i = set.findLastIndex((e) => !keeps(e));
     if (i < 0) break;
     set.splice(i, 1);
   }
@@ -854,7 +865,7 @@ function columnBlocks(
   blocks.push({
     h: metric("Byline", "height"),
     above: 0,
-    below: value ? metric("Value", "gapAbove", step) : metric("Byline", "gapBelow", step),
+    below: value && !list ? metric("Value", "gapAbove", step) : metric("Byline", "gapBelow", step),
     render: (y) => bylineDraws(ctx, label, x, y, contentW),
   });
 
@@ -919,6 +930,26 @@ function columnBlocks(
       below: 0,
       render: (y) => own(headline.key, [textDraw(x, y, contentW, f.lh, f.lines)]),
     });
+  } else if (value && list) {
+    // The value as the list's caption: one line in the small headline style, its unit along.
+    const runsAt = (s: number) => {
+      const runs = [run("headlineSmall", s, c.text, str(value.props.text))];
+      if (unit) runs.push(unitRun(ctx, unit, s, true));
+      return runs;
+    };
+    const sizes = options.slice(h).map((o) => o.size);
+    const s =
+      sizes.find((s) => runsAt(s).reduce((t, r) => t + width(ctx, r), 0) <= contentW) ??
+      sizes.at(-1) ??
+      15;
+    const runs = runsAt(s);
+    const lh = lineHeight("headlineSmall", s);
+    blocks.push({
+      h: lh,
+      above: 0,
+      below: 0,
+      render: (y) => own(value.key, [textDraw(x, y, contentW, lh, [runs])]),
+    });
   } else if (value) {
     const sizes = typeSizes("value", step);
     // The value steps down like the headline: option h picks how far.
@@ -962,30 +993,37 @@ function columnBlocks(
     });
   }
 
+  let listBlock: { block: Block; at: (n: number) => Block } | undefined;
   if (list) {
-    const rows = (list.props.rows ?? []) as { text: string; state: string }[];
-    const n = metric("List", "rows", step);
-    const cur = Math.max(
-      0,
-      rows.findIndex((r) => r.state !== "done"),
-    );
-    const start = Math.max(0, Math.min(cur, rows.length - n));
-    const shownRows = rows.slice(start, start + n);
+    const rows = listRows(list);
+    // From the first row not done, as many as the step allows; fewer when the room is short.
+    // All done: the last ones (as a third and a quarter show the last row).
+    const open = rows.findIndex((r) => r.state !== "done");
+    const cur = open >= 0 ? open : rows.length;
     const size = typeSizes("listRow", step)[0] ?? 20;
     const lh = lineHeight("listRow", size);
     const gap = metric("List", "rowGap", step);
-    blocks.push({
-      h: shownRows.length * lh + (shownRows.length - 1) * gap,
-      above: metric("List", "gapAbove", step),
-      below: 0,
-      render: (y) =>
-        own(
-          list.key,
-          shownRows.flatMap((row, i) =>
-            listRowDraw(ctx, row, x, y + i * (lh + gap), contentW, size),
+    const at = (n: number): Block => {
+      const start = Math.max(0, Math.min(cur, rows.length - n));
+      return {
+        h: n * lh + (n - 1) * gap,
+        above: metric("List", "gapAbove", step),
+        below: 0,
+        rows: n,
+        render: (y) =>
+          own(
+            list.key,
+            rows
+              .slice(start, start + n)
+              .flatMap((row, i) =>
+                listRowDraw(ctx, row, start + i, x, y + i * (lh + gap), contentW, size),
+              ),
           ),
-        ),
-    });
+      };
+    };
+    const block = at(Math.max(1, Math.min(metric("List", "rows", step), rows.length)));
+    blocks.push(block);
+    listBlock = { block, at };
   }
 
   if (trend) {
@@ -1023,8 +1061,21 @@ function columnBlocks(
     });
   }
 
+  // The list gives up rows until the column fits (one stays; the rest give way around it).
+  if (listBlock) {
+    const budget = ctx.size.h - 2 * ctx.padY;
+    const i = blocks.indexOf(listBlock.block);
+    // Right under the byline (no caption), the list first gives up its own gap above: the
+    // byline's gap stays (two rows fit at half so).
+    const above = i === 1 && total(blocks) > budget ? 0 : listBlock.block.above;
+    blocks[i] = { ...blocks[i]!, above };
+    for (let n = listBlock.block.rows! - 1; n >= 1 && total(blocks) > budget; n--)
+      blocks[i] = { ...listBlock.at(n), above };
+  }
   return blocks;
 }
+
+const listRows = (list: El) => (list.props.rows ?? []) as { text: string; state: string }[];
 
 // ---------------------------------------------------------------------------------------------
 // Outcome: a check, cross, warning or info at full screen takes the big icon (round 5, B's form)
@@ -1335,14 +1386,15 @@ function layoutRow(ctx: Ctx, all: El[]) {
       : metric("Steps", "height", step)
     : 0;
   const belowGap = below ? metric("Bar", "gapAbove", step) : 0;
-  const nextRow = list
-    ? (((list.props.rows ?? []) as { text: string; state: string }[]).find(
-        (r) => r.state !== "done",
-      ) ?? ((list.props.rows ?? []) as { text: string; state: string }[]).at(-1))
-    : undefined;
+  // The next row: the first not done, else the last.
+  const rows = list ? listRows(list) : [];
+  const open = rows.findIndex((r) => r.state !== "done");
+  const nextIndex = open >= 0 ? open : rows.length - 1;
+  const nextRow = rows[nextIndex];
 
-  // A value (or the toggle's words) rides at the row's right end, beside icon and name.
-  const rightValue = value ?? (toggle && !headline ? toggle : undefined);
+  // A value (or the toggle's words) rides at the row's right end, beside icon and name; beside
+  // a list the next row takes the second line and the value or headline is its caption (#95).
+  const rightValue = nextRow ? undefined : (value ?? (toggle && !headline ? toggle : undefined));
   const twoLines = step !== "strip" && !rightValue && (!!headline || !!nextRow);
 
   if (twoLines) {
@@ -1351,7 +1403,7 @@ function layoutRow(ctx: Ctx, all: El[]) {
     const usable = ctx.size.h - 2 * ctx.padY;
     let second: { h: number; render: (y: number) => Draw[] };
     let fitted: Fitted | undefined;
-    if (headline) {
+    if (headline && !nextRow) {
       const style: TypeName = step === "third" ? "headline" : "headlineSmall";
       const room = usable - metric("Byline", "height") - gap - (below ? belowGap + belowH : 0);
       const sizes = sized(style, step, 1).filter(
@@ -1367,8 +1419,33 @@ function layoutRow(ctx: Ctx, all: El[]) {
     } else {
       const size = typeSizes("listRow", step)[0] ?? 17;
       const lh = lineHeight("listRow", size);
-      second = { h: lh, render: (y) => own(list!.key, listRowDraw(ctx, nextRow!, x, y, W, size)) };
+      // The caption at the row's right end, while the row's text shows whole beside it.
+      const hero = value ?? headline;
+      const cs = typeSizes("headlineSmall", step)[0] ?? 15;
+      const cap = hero ? [run("headlineSmall", cs, c.text, str(hero.props.text))] : [];
+      if (hero === value && unit) cap.push(unitRun(ctx, unit, cs, true));
+      const capW = cap.reduce((s, r) => s + width(ctx, r), 0);
+      const rowW =
+        metric("List", "dot") +
+        metric("List", "dotGap") +
+        width(ctx, run("listRow", size, c.text, nextRow!.text));
+      const withCap = !!hero && rowW + metric("Pane", "rowGap") + capW <= W;
+      second = {
+        h: lh,
+        render: (y) => {
+          const out = own(list!.key, listRowDraw(ctx, nextRow!, nextIndex, x, y, W, size));
+          if (withCap) {
+            const clh = lineHeight("headlineSmall", cs);
+            out.push(...own(hero.key, [textDraw(x, y + (lh - clh) / 2, W, clh, [cap], "right")]));
+          }
+          return out;
+        },
+      };
       show(list);
+      if (withCap) {
+        show(hero);
+        if (hero === value && unit) show(unit);
+      }
     }
     const bh = metric("Byline", "height");
     const groupH = bh + gap + second.h + (below ? belowGap + belowH : 0);
@@ -1498,6 +1575,7 @@ const phoneSize = (step: PaneName) => metricAt("Handoff", "phoneMark", step) ?? 
 function listRowDraw(
   ctx: Ctx,
   row: { text: string; state: string },
+  index: number,
   x: number,
   y: number,
   w: number,
@@ -1509,7 +1587,7 @@ function listRowDraw(
   const lh = lineHeight("listRow", size);
   const dy = y + (lh - dot) / 2;
   const done = row.state === "done";
-  const part = `row:${row.text}`;
+  const part = `row${index}`;
   const out: Draw[] = [
     done
       ? { kind: "rect", key: `${part}/dot`, x, y: dy, w: dot, h: dot, r: dot / 2, fill: c.dim }

@@ -1,0 +1,266 @@
+{
+  "schemaVersion": 2,
+  "id": "todo-list",
+  "title": "A todo list at every size",
+  "description": "An assistant's todo list (#95): a Headline, a List and a Label, the headline first as the guide says. The List is the content: its rows take the room at full and half, the headline is their caption; below a half the next row shows; in a strip the headline. Widgets join until it is a quarter, then the stack opens one, a row is ticked and the list is alone again.",
+  "profile": "square-240",
+  "start": "2026-12-04T18:00:00Z",
+  "sceneHint": {
+    "layout": "stack",
+    "direction": "vertical"
+  },
+  "widgets": {
+    "todo": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "calm",
+            "kind": "app"
+          },
+          "children": ["count", "list", "label"]
+        },
+        "count": {
+          "type": "Headline",
+          "props": {
+            "text": "1 of 3 done"
+          }
+        },
+        "list": {
+          "type": "List",
+          "props": {
+            "rows": [
+              {
+                "text": "Book the dentist",
+                "state": "done"
+              },
+              {
+                "text": "Pay the rent",
+                "state": "todo"
+              },
+              {
+                "text": "Water the plants",
+                "state": "todo"
+              }
+            ]
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Todo"
+          }
+        }
+      }
+    },
+    "todo-ticked": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "calm",
+            "kind": "app"
+          },
+          "children": ["count", "list", "label"]
+        },
+        "count": {
+          "type": "Headline",
+          "props": {
+            "text": "2 of 3 done"
+          }
+        },
+        "list": {
+          "type": "List",
+          "props": {
+            "rows": [
+              {
+                "text": "Book the dentist",
+                "state": "done"
+              },
+              {
+                "text": "Pay the rent",
+                "state": "done"
+              },
+              {
+                "text": "Water the plants",
+                "state": "todo"
+              }
+            ]
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Todo"
+          }
+        }
+      }
+    },
+    "pasta": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "calm",
+            "kind": "timer"
+          },
+          "children": ["value", "label", "bar"]
+        },
+        "value": {
+          "type": "Value",
+          "props": {
+            "text": {
+              "$countdown": "2026-12-04T18:12:40Z"
+            }
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Pasta"
+          }
+        },
+        "bar": {
+          "type": "Bar",
+          "props": {
+            "value": {
+              "$progress": "2026-12-04T17:52:40Z",
+              "to": "2026-12-04T18:12:40Z",
+              "remaining": true
+            }
+          }
+        }
+      }
+    },
+    "api": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "notice",
+            "kind": "agent",
+            "mark": "check",
+            "since": "now"
+          },
+          "children": ["headline", "name", "detail"]
+        },
+        "headline": {
+          "type": "Headline",
+          "props": {
+            "text": "Tests pass"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "api"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": ["12 files changed", "tests pass"]
+          }
+        }
+      }
+    },
+    "web": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent",
+            "since": {
+              "$elapsed": "2026-12-04T17:59:40Z"
+            }
+          },
+          "children": ["headline", "name", "detail"]
+        },
+        "headline": {
+          "type": "Headline",
+          "props": {
+            "text": "Moving the header to the grid"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "web"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "Read"
+          }
+        }
+      }
+    }
+  },
+  "timeline": [
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "todo",
+      "note": "full screen: the caption and three rows"
+    },
+    {
+      "at": 3000,
+      "type": "add",
+      "widget": "pasta",
+      "note": "half: the caption and the next row"
+    },
+    {
+      "at": 6000,
+      "type": "add",
+      "widget": "api",
+      "note": "third: the next row"
+    },
+    {
+      "at": 9000,
+      "type": "add",
+      "widget": "web",
+      "note": "quarter: the next row"
+    },
+    {
+      "at": 12000,
+      "type": "button",
+      "button": "bottom",
+      "note": "bottom: the last one opens; the list is a strip"
+    },
+    {
+      "at": 15000,
+      "type": "update",
+      "widget": "todo",
+      "spec": "todo-ticked",
+      "note": "a row is ticked"
+    },
+    {
+      "at": 18000,
+      "type": "dismiss",
+      "widget": "pasta"
+    },
+    {
+      "at": 18000,
+      "type": "dismiss",
+      "widget": "api"
+    },
+    {
+      "at": 18000,
+      "type": "dismiss",
+      "widget": "web",
+      "note": "the others go: the list is full screen again, from the next row"
+    }
+  ]
+}

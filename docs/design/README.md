@@ -446,6 +446,17 @@ Widths are the 180 units between the paddings; "usable" is the height between th
 - **Other elements** (steps, the handoff glyph, a short code, a bar, lists, a trend, a toggle,
   buttons) follow the hero in the column at full and half (`columnOrder`); below a half a list
   shows its next row where a headline would be, a toggle its words where a value would be.
+- **A list is the content** wherever it shows (#95; not on a round-5 board, read from
+  `R3Ladder.png` with the byline of round 5): it keeps its place like the hero, and its rows take
+  the room there is, from the first row not done (four at full, two at half, fewer when other
+  elements need room: beside a caption one at half). Right under the byline (no caption) a list
+  that is short of room first gives up its own gap above (`List.gapAbove`) for the byline's,
+  then rows: so two rows fit in a half. Every row done: the last rows at every size (the
+  caption says so), as a third and a quarter show the last row. A Headline or Value beside it does not take the hero sizes: it is one
+  line in the small headline style (17, else 15, cut), between the byline and the rows. At a
+  third and a quarter the byline stands over the next row, the headline or value at its right
+  end while the row's text shows whole beside it. In a strip the list drops and the row is the
+  ordinary one (icon, name … headline or value).
 - **Narrow panes** (columns of a horizontal stack, ≤ 100 wide): the hero over the name, centred
   (`profiles.square-240.narrow`).
 - **Away from a rounded edge:** the first or last pane (rounded on one side only) moves its
@@ -509,7 +520,7 @@ size; the OS takes the largest that fits.
 | Style          | Weight, tracking | full           | half           | third    | quarter | strip    |
 | -------------- | ---------------- | -------------- | -------------- | -------- | ------- | -------- |
 | headline       | 700, −0.03 em    | 44 36 28       | 32 28 22       | 28 22    | –       | –        |
-| headline small | 700, −0.01 em    | –              | 17 15 (an ask) | 15       | 17      | 15       |
+| headline small | 700, −0.01 em    | 17 15 (a list) | 17 15 (an ask) | 15       | 17      | 15       |
 | value          | 700, −0.03 em    | 72 60 44 36 28 | 48 40 32 22    | 28 24 22 | 24 22   | 15 14    |
 | unit           | 700              | 36 22          | 22             | 14       | 14      | as value |
 | name (label)   | 600              | 15             | 15             | 15       | 15      | 15       |
@@ -542,7 +553,7 @@ plus the root.
 | bar          | thins at a third; becomes the pane's bottom edge below that                                  |
 | edge gauge   | the screen border as a gauge; full screen only, an occasional touch                          |
 | steps        | up to seven segments; ends in a check; drops below a third                                   |
-| list row     | four at full, two at half, the next one below that                                           |
+| list row     | the content: four at full, two at half (fewer beside a caption), the next one below that     |
 | toggle       | becomes the words on / off below a half                                                      |
 | choice       | two buttons, down to a third; long left / right answer it                                    |
 | trend        | up to twelve bars; full and half only                                                        |

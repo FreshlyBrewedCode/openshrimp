@@ -294,15 +294,21 @@ Every assistant session pays for the tool list and the instructions, whether it 
 not, so they stay small (#54). Measured with Reminders installed (bytes: JSON of the definitions;
 tokens: `@anthropic-ai/tokenizer`, the legacy Claude tokenizer, relative rather than exact):
 
-| What                                                                    | Bytes | Tokens |
-| ----------------------------------------------------------------------- | ----: | -----: |
-| `show` (the brief)                                                      | 1,679 |    513 |
-| `update`, `ask`, `dismiss`, `list`, `guide`                             | 2,833 |    694 |
-| the app tools and Reminders' actions ([apps.md](apps.md#the-mcp-tools)) | 4,427 |  1,095 |
-| instructions                                                            |   823 |    195 |
-| **an assistant session**                                                | 9,762 |  2,497 |
-| a watched session (no tools, its instructions)                          |   333 |     79 |
-| `guide` widget's answer (only when called)                              | 7,599 |  2,227 |
+| What                                                                    |  Bytes | Tokens |
+| ----------------------------------------------------------------------- | -----: | -----: |
+| `show` (the brief)                                                      |  1,679 |    513 |
+| `update`, `ask`, `dismiss`, `list`, `guide`                             |  2,833 |    694 |
+| the app tools and Reminders' actions ([apps.md](apps.md#the-mcp-tools)) |  4,427 |  1,095 |
+| instructions                                                            |    823 |    195 |
+| **an assistant session**                                                |  9,762 |  2,497 |
+| a watched session (no tools, its instructions)                          |    333 |     79 |
+| `guide` widget's answer (only when called)                              | 10,114 |  2,889 |
+| `guide` app's answer (only when called)                                 |  9,703 |  2,725 |
+
+The guide rows were measured for #96: the run-time countdown and the pomodoro example added
+1,142 and 3,045 bytes (324 and 890 tokens) to the two answers, and nothing to a session (`show`'s
+brief is unchanged). #96's review added the pomodoro's `stop` action and #95's the List's
+"one beside a caption" (the app answer +132 bytes, 37 tokens; the widget answer +22, 5).
 
 Before #54 `show` alone was 24,754 bytes (7,367 tokens): its input schema spelled out the whole
 catalog and its description was the design prompt, and an assistant session came to about 9,550

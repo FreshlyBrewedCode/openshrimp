@@ -9,6 +9,7 @@ import { FakeDevice, hello, ManualClock } from "../test-kit.ts";
 import { createQuickJsRunner } from "./quickjs.ts";
 import { AppRuntime } from "./runtime.ts";
 import type { Runner } from "./sandbox.ts";
+import { POMODORO_EXAMPLE } from "./guide.ts";
 import { lampApp, remindersApp } from "./test-apps.ts";
 
 // 2026-12-07 18:00 in Berlin (CET, UTC+1).
@@ -1059,6 +1060,47 @@ describe("validation is independent of the app's live data", () => {
     expect(w.apps.list()[0]).toMatchObject({ state: "running", version: 2 });
     expect(w.apps.get("chores")!.store).toEqual(before.store);
     expect(w.data.schedules.list("app:chores")).toEqual(before.schedules);
+    await w.stop();
+  });
+});
+
+describe("a countdown known only at run time (#96)", () => {
+  test("the pomodoro: the device gets the times and ticks; one schedule for the end, none per minute", async () => {
+    const w = world();
+    expect((await w.apps.keep(POMODORO_EXAMPLE)).ok).toBe(true);
+    await w.apps.call("pomodoro", "start", {});
+    await w.settle();
+    const end = new Date(START + 25 * MIN).toISOString();
+    expect(drawn(w.device, "pomodoro.timer.main")).toEqual({
+      left: { text: { $countdown: end } },
+      name: { text: "Focus" },
+      bar: { value: { $progress: new Date(START).toISOString(), to: end, remaining: true } },
+    });
+    expect(w.data.schedules.list("app:pomodoro").map((s) => s.id)).toEqual(["timer"]);
+    const defines = () => w.device.received.filter((m) => m.t === "define" || m.t === "patch");
+    const before = defines().length;
+    await w.advance(24 * MIN);
+    expect(defines().length).toBe(before);
+
+    // At the end it asks; Go starts a five-minute break the same way.
+    await w.advance(MIN);
+    expect(w.hub.ids()).toEqual(["pomodoro.ask.main"]);
+    choose(w.device, "pomodoro.ask.main", "go");
+    await w.settle();
+    const breakEnd = new Date(START + 25 * MIN + 5 * MIN).toISOString();
+    expect(drawn(w.device, "pomodoro.timer.main")?.name).toEqual({ text: "Break" });
+    expect(drawn(w.device, "pomodoro.timer.main")?.left).toEqual({
+      text: { $countdown: breakEnd },
+    });
+
+    // Stop (#96 review): the timer goes, its schedule with it, nothing asks later.
+    await w.advance(ANSWERED_MS); // the answered ask's got-it
+    await w.apps.call("pomodoro", "stop", {});
+    await w.settle();
+    expect(w.hub.ids()).toEqual([]);
+    expect(w.data.schedules.list("app:pomodoro")).toEqual([]);
+    await w.advance(10 * MIN);
+    expect(w.hub.ids()).toEqual([]);
     await w.stop();
   });
 });

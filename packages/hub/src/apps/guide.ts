@@ -66,6 +66,100 @@ export const GUIDE_EXAMPLE = {
   on: { "drink.choose": "answer" },
 };
 
+/**
+ * The guide's second example (#96): a pomodoro whose countdown ticks on the device though its end
+ * is known only when it starts. Tests keep it valid and run it (mcp-apps.test.ts, runtime.test.ts).
+ */
+export const POMODORO_EXAMPLE = {
+  manifestVersion: 1,
+  id: "pomodoro",
+  title: "Pomodoro",
+  description: "25 minutes of focus, then asks for a 5-minute break, then asks to focus again.",
+  state: { next: "" },
+  widgets: {
+    timer: {
+      schemaVersion: 2,
+      root: "w",
+      elements: {
+        w: {
+          type: "Widget",
+          props: { status: "working", kind: "timer" },
+          children: ["left", "name", "bar"],
+        },
+        left: { type: "Value", props: { text: { $countdown: { $state: "/end" } } } },
+        name: { type: "Label", props: { text: { $state: "/what" } } },
+        bar: {
+          type: "Bar",
+          props: {
+            value: { $progress: { $state: "/start" }, to: { $state: "/end" }, remaining: true },
+          },
+        },
+      },
+    },
+    ask: {
+      schemaVersion: 2,
+      root: "w",
+      elements: {
+        w: {
+          type: "Widget",
+          props: { status: "needs-you", kind: "timer" },
+          children: ["q", "choice", "name"],
+        },
+        q: { type: "Headline", props: { text: { $state: "/q" } } },
+        choice: {
+          type: "Choice",
+          props: {
+            options: [
+              { label: "Stop", value: "stop" },
+              { label: "Go", value: "go" },
+            ],
+          },
+        },
+        name: { type: "Label", props: { text: "Pomodoro" } },
+      },
+    },
+  },
+  actions: {
+    start: {
+      description: "Start 25 minutes of focus.",
+      code: 'return await tools.call("run", { what: "Focus", min: 25 });',
+    },
+    stop: {
+      description: "Stop the pomodoro.",
+      code: 'await tools.schedule.cancel("timer");\nawait tools.screen.dismiss("main");',
+    },
+  },
+  functions: {
+    run: {
+      sample: { what: "Focus", min: 25 },
+      code: [
+        "const start = new Date(ctx.now).toISOString();",
+        "const end = new Date(ctx.now + params.min * 60000).toISOString();",
+        'await tools.screen.show("timer", { state: { start, end, what: params.what } });',
+        'await tools.schedule.at(end, "done", { what: params.what }, { id: "timer" });',
+        "return { end };",
+      ].join("\n"),
+    },
+    done: {
+      sample: { what: "Focus" },
+      code: [
+        'await tools.screen.dismiss("main", "timer");',
+        'const focus = params.what === "Focus";',
+        'await tools.store.set("/next", focus ? "Break" : "Focus");',
+        'await tools.screen.show("ask", { state: { q: focus ? "Time for a break?" : "Back to work?" } });',
+      ].join("\n"),
+    },
+    answer: {
+      code: [
+        'await tools.screen.dismiss(params.key, "ask");',
+        'const what = await tools.store.get("/next");',
+        'if (params.answer === "go") await tools.call("run", { what, min: what === "Break" ? 5 : 25 });',
+      ].join("\n"),
+    },
+  },
+  on: { "ask.choose": "answer" },
+};
+
 export const APP_GUIDE = `# Building an app
 
 An app is something the shrimp keeps doing without you: a manifest (JSON) the hub validates,
@@ -95,7 +189,8 @@ keep going and that no app does yet, and keep it only when the user wants it kep
 - state: the store's initial document, one JSON object (≤ 64 KiB). Kept across versions; keys a
   new version adds are added.
 - widgets: templates. Each is a widget spec exactly like the show tool's (same elements and
-  rules), whose { "$state": "/x" } props read the state each show passes. ≤ 12.
+  rules), whose { "$state": "/x" } props read the state each show passes. ≤ 12. Names and
+  element keys are lower case with dashes ("break-ask", not "breakAsk").
 - functions: { name: { code, description?, sample? } }. sample: params for the test run.
 - actions: functions agents call: { name: { description, params, code, sample } }. params per
   name: { type: string|number|integer|boolean|array|object, description?, optional?, enum?,
@@ -141,6 +236,21 @@ Few words: a widget is read from arm's length. needs-you (orange) only for what 
 user, with a Choice to answer it; notice (white) for news; calm or working otherwise. Dismiss
 what no longer matters (a schedule can do it: once("+10m", "clear", ...)).
 
+## Countdowns: the device ticks them
+A time value ($countdown, $elapsed, $progress) ticks on the device by itself. When its time is
+known only when the app runs (a timer started now), bind the time in the template and pass ISO
+times in the show's state; schedule what happens at the end. Never tick a countdown with every().
+  left: { "type": "Value", "props": { "text": { "$countdown": { "$state": "/end" } } } }
+  bar: { "type": "Bar", "props": { "value": { "$progress": { "$state": "/start" }, "to": { "$state": "/end" } } } }
+  const end = new Date(ctx.now + 25 * 60000).toISOString();
+  await tools.screen.show("timer", { state: { start: new Date(ctx.now).toISOString(), end } });
+  await tools.schedule.at(end, "done", {}, { id: "timer" });
+The root's props (status, kind, mark, since) are never bound: write one template per status
+("timer" working, "ask" needs-you) and show the one that fits.
+
 ## Example: a glass of water every two hours on weekdays
 ${JSON.stringify(GUIDE_EXAMPLE)}
+
+## Example: a pomodoro (a countdown that starts now)
+${JSON.stringify(POMODORO_EXAMPLE)}
 `;

@@ -1,6 +1,9 @@
 # 0009: Device identity and pairing
 
-- Status: accepted (2026-12-07)
+- Status: accepted (2026-12-07). Step 2's flow and the link encryption are decided in
+  [ADR 0010](0010-device-pairing-flow-and-link-encryption.md) (2026-12-09): the user types the
+  shrimp's code (or scans its QR code) instead of comparing two codes, and the link runs inside
+  Noise.
 
 ## Context
 

@@ -578,8 +578,11 @@ the multi-entity grid of a later round.
 
 ## Pairing and handoff
 
-QR code as the entry point for pairing, then a short code to compare, ending in the celebration
-(`R4Handoff.png`; the device's own widgets take `kind: "device"`). A step that moves to the phone
+QR code as the entry point for pairing, ending in the celebration (`R4Handoff.png`; the device's
+own widgets take `kind: "device"`). Pair 2's code to compare is superseded by
+[ADR 0010](../adr/0010-device-pairing-flow-and-link-encryption.md): the shrimp shows a QR code
+and six digits that the user types on the hub's side, with no Yes on the shrimp. That screen
+belongs to the splash screen and gets its own design round. A step that moves to the phone
 shows the handoff glyph and stays calm while you are away; the answer comes back as a notice
 with a check.
 

@@ -174,6 +174,19 @@ describe("agents ordered by attention in the hub", () => {
     expect(order()).toEqual(["b", "c", "a"]);
   });
 
+  test("by default an answered ask settles to the bottom, below working, before the agent reports (#94, #99)", () => {
+    const { report, order, d, clock } = setup();
+    report("a", "working");
+    report("b", "done");
+    report("c", "needs-you", { question: "Run it?", choices: ["Yes", "No"] });
+    clock.advance(PEEK_MS);
+    expect(order()).toEqual(["c", "b", "a"]);
+    d.send({ t: "event", kind: "choose", widget: "agent-c", element: "choice", value: "0" });
+    // The got-it beat, then the settled notice ranks with the calm ones: under the working agent.
+    clock.advance(ANSWERED_MS + ORDER_CALM_MS);
+    expect(order()).toEqual(["b", "a", "c"]);
+  });
+
   test("other owners' widgets keep their places; the agents move among theirs", () => {
     const { hub, report, order } = setup("attention");
     report("a", "working");

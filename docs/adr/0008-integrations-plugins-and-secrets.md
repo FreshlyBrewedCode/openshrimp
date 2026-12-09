@@ -76,3 +76,12 @@ agents API keeps working as it is. The MCP client, gateway and secrets come afte
   sign-in and hands the result to the hub.
 - Tool overload through the gateway is measured once it exists (how many tool names fit in the
   `call` description before `search` has to carry them alone).
+
+> **Amended 2026-12-09 (planning Iteration 3):** the proxy (client and gateway) starts in
+> Iteration 3, first with Gmail and a calendar: one or two servers through it, approvals enforced
+> at the hub, one app using one of them. **Approvals are per tool and configurable:** most tools
+> run without asking, specific ones (sending email) need a Yes; the settings are also readable
+> and changeable through the hub's MCP server, and a change needs the user's approval. A device
+> Yes approves an outside write only once the link is encrypted (ADR 0010). Secrets: see
+> [ADR 0013](0013-the-secret-store.md), which replaces "the OS keychain or a key file" with one
+> interface and the strongest backend per platform.

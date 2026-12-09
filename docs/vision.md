@@ -12,10 +12,11 @@ for you and asks you when it needs you. You talk to it; it answers with **widget
 glanceable cards that it composes from one shared design language. Anything that needs real
 input or a bigger UI moves to your phone, the way a watch defers to the phone.
 
-You choose the brain: the simple built-in agent, or the agent you already use. Either one gets
-the same tools and the same integrations, so switching needs no setup again. What the shrimp
-can do grows through **apps** (things it keeps doing for you, written by the assistant once and
-run without it) and, where that is not enough, **plugins**.
+You choose the brain: the agent you already use (your Claude Code, Codex, …), or a model you
+point it at, a local one included. Any of them gets the same tools and the same integrations,
+so switching needs no setup again. What the shrimp can do grows through **apps** (things it
+keeps doing for you, written by the assistant once and run without it) and, where that is not
+enough, **plugins**.
 
 The first device is a Waveshare ESP32 2.16" AMOLED board (480×480, touch, mics, speaker, three
 buttons, battery). It runs **ShrimpOS**, our own firmware, which anyone can build and flash.
@@ -23,8 +24,9 @@ buttons, battery). It runs **ShrimpOS**, our own firmware, which anyone can buil
 ## What it is not
 
 - **Not another harness.** The shrimp is an assistant, but you bring its brain: the agent you
-  already use (Claude Code, Codex, ChatGPT, … via MCP and ACP), or the simple built-in one for
-  people who have none. Your other agents are one thing it watches for you, not the only thing.
+  already use (Claude Code, Codex, Gemini, … over ACP), or a model you point it at
+  ([ADR 0012](adr/0012-the-brain-over-acp.md)). Your other agents are one thing it watches for
+  you, not the only thing.
 - **Not a cloud service.** Your hub runs on your laptop, your home server or your phone. No
   managed backend is needed to use it.
 - **Not a tiny phone.** One thing at a time, readable from across the desk. No home screen to
@@ -52,7 +54,8 @@ The defaults serve the first group; the escape hatches serve the second.
 
 1. **An assistant on your desk.** Reminders and timers, and the status of the agents you run,
    with the brain you choose. _(Starting here.)_
-2. **Voice.** Push-to-talk to your agent, with answers as widgets.
+2. **Voice.** Double-press and talk to your shrimp; it answers in a speech bubble, and with
+   widgets where an answer stays. _(Iteration 3.)_
 3. **Apps that grow with you.** Say "keep this" and a one-off answer becomes an app your shrimp
    keeps running, with live data from the services you connected, no code from you. Over time
    you build up your own collection.

@@ -68,3 +68,8 @@ status from the HTTP API and from real Claude Code sessions, widgets from the fo
 > manual) only when called. An assistant session went from about 9,550 to 2,500 tokens; a test
 > holds the tool list to a byte budget. `--mcp-full-schema` puts the whole schema back for
 > clients that want it. Details: [agents/hub.md](../agents/hub.md#what-a-session-carries).
+
+> **Amended 2026-12-09 ([ADR 0012](0012-the-brain-over-acp.md)):** the brain is the harness the
+> user already uses, driven by the hub over ACP (Claude Code first), or a model through an API;
+> a built-in agent on an API key is no longer the default for people without a harness. Two
+> roles for models on the hub: the assistant and a cheap model for short rewrites.

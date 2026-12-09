@@ -87,5 +87,12 @@ R6aEmber 720 5192
 R6bGlass 720 5194
 R6cMaterial 720 5214
 R6dHybrid 720 5214
+R6rDark 720 3594
+R6rHome 720 5358
+R6rLight 720 3734
+R6rOnboarding 720 6171
+R6rOpen 720 4589
+R6rTrueDark 390 844
+R6rTrueLight 390 844
 Signal 992 1240
 Terminal 992 1240

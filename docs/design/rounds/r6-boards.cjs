@@ -137,4 +137,4 @@ if (require.main === module) {
   console.log(written.length, 'boards written:', written.join(' '));
 }
 
-module.exports = { DIRS, FRAMES, SCREENS };
+module.exports = { DIRS, FRAMES, SCREENS, CSS, FONTS, board, linesOf };

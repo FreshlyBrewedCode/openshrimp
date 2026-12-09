@@ -642,4 +642,5 @@ round 3 (`R3Stack`, `R3Ladder`, `R3Elements`, `R3Motion-frame1..5`), round 2 (`R
 
 **Not part of this language yet:** round 6, the phone app (`R6*`,
 [round-6-mobile.md](rounds/round-6-mobile.md)): four directions for the design language on
-mobile, put to the user, undecided.
+mobile. The user picked **A · Ember** on 2026-12-09, with changes; the second pass (`R6r*`)
+draws it refined. It moves into this document once the user has judged the second pass.

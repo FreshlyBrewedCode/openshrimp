@@ -81,7 +81,14 @@
     "R6Screen2Connect.dc.html": {"h": 5032, "title": "Screen 2: connecting a server", "w": 720, "x": 800, "y": 5600, "page": "r6"},
     "R6Screen3Approvals.dc.html": {"h": 3452, "title": "Screen 3: approvals per tool", "w": 720, "x": 1600, "y": 5600, "page": "r6"},
     "R6Screen4Lists.dc.html": {"h": 5032, "title": "Screen 4: shrimps and apps", "w": 720, "x": 2400, "y": 5600, "page": "r6"},
-    "R6Screen5Settings.dc.html": {"h": 3450, "title": "Screen 5: settings", "w": 720, "x": 3200, "y": 5600, "page": "r6"}
+    "R6Screen5Settings.dc.html": {"h": 3450, "title": "Screen 5: settings", "w": 720, "x": 3200, "y": 5600, "page": "r6"},
+    "R6rLight.dc.html": {"h": 3734, "title": "A refined: light", "w": 720, "x": 0, "y": 11000, "page": "r6"},
+    "R6rDark.dc.html": {"h": 3594, "title": "A refined: dark", "w": 720, "x": 800, "y": 11000, "page": "r6"},
+    "R6rOnboarding.dc.html": {"h": 6171, "title": "A refined: the first run", "w": 720, "x": 1600, "y": 11000, "page": "r6"},
+    "R6rHome.dc.html": {"h": 5358, "title": "A refined: home and an ask", "w": 720, "x": 2400, "y": 11000, "page": "r6"},
+    "R6rOpen.dc.html": {"h": 4589, "title": "A refined: three open points", "w": 720, "x": 3200, "y": 11000, "page": "r6"},
+    "R6rTrueLight.dc.html": {"h": 844, "title": "Approvals at 390 wide, light", "w": 390, "x": 4000, "y": 11000, "page": "r6"},
+    "R6rTrueDark.dc.html": {"h": 844, "title": "Approvals at 390 wide, dark", "w": 390, "x": 4470, "y": 11000, "page": "r6"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
@@ -170,7 +177,14 @@
     "R6Screen2Connect.dc.html",
     "R6Screen3Approvals.dc.html",
     "R6Screen4Lists.dc.html",
-    "R6Screen5Settings.dc.html"
+    "R6Screen5Settings.dc.html",
+    "R6rLight.dc.html",
+    "R6rDark.dc.html",
+    "R6rOnboarding.dc.html",
+    "R6rHome.dc.html",
+    "R6rOpen.dc.html",
+    "R6rTrueLight.dc.html",
+    "R6rTrueDark.dc.html"
   ],
   "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r6", "name": "Round 6: mobile"}],
   "title": "OpenShrimp UI Atlases"

@@ -15,9 +15,9 @@
 //! as `button` events, numbered and re-sent after a reconnect until the hub's `ack`,
 //! [`shrimp_core::input`]); left or right held 0.8 s on the ask you look at picks its first or
 //! second option (`choose`, drawn "got it" at once), on a notice left marks it seen (a long `top`
-//! to the hub); the middle hold opens the control centre at 1 s, says "Keep holding to power
-//! off" at 2 s, "Off" at T − 1 s and switches the power off at T − 0.3 s (T: the PMIC's own
-//! power-key time).
+//! to the hub); the middle hold opens the control centre at 0.8 s (`tune hold_tiles`), says
+//! "Keep holding to power off" at twice that, "Off" at 0.75·T (at least 1.2 s before the
+//! power-off) and switches the power off at T − 0.3 s (T: the PMIC's own power-key time).
 //!
 //! The control centre (`shrimp_core::control`, #69): six tiles the device draws itself (sleep,
 //! battery, brightness, speed, hub, power off), with no hub and while not paired. No press goes
@@ -571,13 +571,17 @@ fn main() -> anyhow::Result<()> {
     let mut preview: Option<Preview> = None;
     // The press under way (`shrimp_core::press`), what a held left or right acts on, what it
     // showed last, the acts due, and a button whose press only ended a preview.
-    let mut presses = Presses::new(power_key_ms);
+    let mut presses = Presses::new(power_key_ms, settings.hold_tiles);
     log::info!(
-        "press: T={} ms: tiles at 1 s, keep holding at 2 s, Off at {} ms, power off at {} ms",
+        "press: T={} ms: tiles at {} ms, keep holding at {} ms, Off at {} ms, power off at {} ms",
         power_key_ms,
+        presses.tiles_at(),
+        presses.keep_at(),
         presses.off_at(),
         presses.cut_at()
     );
+    // The middle hold under way began in the control centre: its mark shows the back arrow.
+    let mut hold_in_tiles = false;
     let mut side: Option<Side> = None;
     let mut last_view: Option<View> = None;
     let mut acts: Vec<Act> = Vec::new();
@@ -634,6 +638,10 @@ fn main() -> anyhow::Result<()> {
 
     let mut hub = Hub::default();
     let mut clock = clock::Clock::new();
+    // The hub's time zone (minutes east of UTC, from `welcome`; None from an older hub): the
+    // tiles' clock, and the time they show now.
+    let mut utc_offset: Option<i32> = None;
+    let mut tiles_clock: Option<String> = None;
     // Event numbers start at a random point per boot, so a restart cannot repeat them.
     let mut outbox = Outbox::new(unsafe { sys::esp_random() } >> 1);
     let mut link = Link::Down;
@@ -795,6 +803,11 @@ fn main() -> anyhow::Result<()> {
                 bars: bars(net.as_ref().and_then(|n| n.rssi())),
                 key: fingerprint.clone(),
                 version: format!("{VERSION}+{BUILD}"),
+                time: utc_offset.and_then(|z| {
+                    clock
+                        .now()
+                        .map(|t| shrimp_core::time::clock_text(t, z))
+                }),
             }
         }};
     }
@@ -871,6 +884,13 @@ fn main() -> anyhow::Result<()> {
         }
         if cc.open {
             wake = wake.min((cc.since + control::CLOSE_AFTER_MS) * 1000);
+            // The tiles' clock turns to the next minute.
+            if let Some(t) = utc_offset
+                .and(clock.now())
+                .and_then(|t| clock.local_us(shrimp_core::time::next_minute(t)))
+            {
+                wake = wake.min(t);
+            }
         }
         if let Some(t) = net.as_mut().and_then(|n| n.poll()) {
             wake = wake.min(t);
@@ -1000,6 +1020,7 @@ fn main() -> anyhow::Result<()> {
                 Event::Tune(args) => {
                     if tune.set(&mut screen, &mut settings, &args) {
                         idle.set(settings.idle, ms_now());
+                        presses.set_tiles_ms(settings.hold_tiles);
                         // `dots=` shows at once.
                         dots_at = Some(ms_now());
                         let saved = if settings == Settings::default() {
@@ -1104,6 +1125,7 @@ fn main() -> anyhow::Result<()> {
                             };
                         }
                         if presses.down(b, ms, side.is_some(), woke) {
+                            hold_in_tiles = cc.open;
                             log::info!(
                                 "input: {} down{}",
                                 b.name(),
@@ -1281,8 +1303,9 @@ fn main() -> anyhow::Result<()> {
                             };
                             dirty = true;
                         }
-                        Effect::Welcome(hub_now) => {
+                        Effect::Welcome(hub_now, zone) => {
                             clock.hub_says(hub_now, t / 1000);
+                            utc_offset = zone;
                             if keys.hub.is_none() {
                                 if let Some(h) = signed_for {
                                     match keys.bind(&h) {
@@ -1739,6 +1762,17 @@ fn main() -> anyhow::Result<()> {
                 );
             }
         }
+        if os_now && cc.open {
+            let time = utc_offset.and_then(|z| {
+                clock
+                    .now()
+                    .map(|t| shrimp_core::time::clock_text(t, z))
+            });
+            if time != tiles_clock {
+                tiles_clock = time;
+                dirty = true;
+            }
+        }
         if os_now && panel_awake && preview.is_none() && dirty {
             let t0 = now_us();
             let hub_now = clock.now().unwrap_or(0);
@@ -1800,7 +1834,7 @@ fn main() -> anyhow::Result<()> {
             };
             if let Some(v) = view.filter(|_| kind == "tiles" || kind == "confirm") {
                 if let Some(m) = v.mark {
-                    control::push_mark(&mut list, v.button, m);
+                    control::push_mark(&mut list, v.button, m, hold_in_tiles);
                 }
             }
             let t1 = now_us();
@@ -1918,7 +1952,7 @@ fn main() -> anyhow::Result<()> {
                             }
                         }
                         if let Some(m) = v.mark {
-                            control::push_mark(&mut l, v.button, m);
+                            control::push_mark(&mut l, v.button, m, false);
                         }
                     }
                     l

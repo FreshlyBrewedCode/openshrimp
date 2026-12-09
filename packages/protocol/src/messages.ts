@@ -169,6 +169,13 @@ export const Welcome = z.strictObject({
   hub: z.string().min(1).max(32),
   /** The hub's clock (epoch ms): a device without a real-time clock sets its own from it. */
   now: z.number().int().nonnegative(),
+  /**
+   * The hub's local time zone at `now`: minutes east of UTC (60 in Berlin in winter, −300 in
+   * New York), so a device can show the local time (#94: the control centre's clock). Sent again
+   * on every connection; a device counts on from its own clock. Optional: an older hub sends
+   * none (the device then shows no time), an older device ignores it.
+   */
+  utcOffset: z.number().int().min(-720).max(840).optional(),
 });
 export type Welcome = z.infer<typeof Welcome>;
 

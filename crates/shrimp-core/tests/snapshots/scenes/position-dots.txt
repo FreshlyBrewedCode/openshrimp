@@ -98,9 +98,9 @@ clip 0,0 480x480 r92
   fill 0,284 480x4 #000000
   clip 0,0 480x68 r92/92/0/0
     fill 0,0 480x68 r92/92/0/0 #2A2826
-    glyph kindAgent 60,24 44x44 #F4EFE8/#2A2826
-    text 122,27 lh38 w44+5/16 30@600 #F4EFE8 "api"
-    text 195+5/16,30 lh32 w224+11/16 30@700 #F4EFE8 "Fixing the logi…"
+    glyph kindAgent 60,15 44x44 #F4EFE8/#2A2826
+    text 122,18 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 195+5/16,21 lh32 w224+11/16 30@700 #F4EFE8 "Fixing the logi…"
   unclip
   clip 0,72 480x68
     fill 0,72 480x68 #000000

@@ -72,7 +72,7 @@ The validator refuses the rest (`MARK_STATUSES` in `packages/schema/src/catalog.
 | Mark     | calm       | working | notice | needs you | For an agent                          |
 | -------- | ---------- | ------- | ------ | --------- | ------------------------------------- |
 | none     | yes        | yes     | yes    | yes       | working, idle                         |
-| check    | once quiet | no      | yes    | no        | done                                  |
+| check    | once quiet | no      | yes    | no        | done; an answered ask (settled)       |
 | cross    | once quiet | no      | yes    | yes       | failed                                |
 | warning  | once quiet | no      | yes    | yes       | a warning                             |
 | info     | yes        | no      | yes    | no        | an info                               |
@@ -137,6 +137,13 @@ show, decided while building `packages/os` and **proposed, not yet confirmed by 
   filled with a check, the other one dimmed, no more touches. The OS keeps an answered widget
   on screen for 1 s after the answer (`ANSWERED_MS`) before a dismissal takes it away, so the
   confirmation is seen; the device knows what it chose, so the scene needs nothing new.
+- **An answered agent ask settles** (#94, the user's walkthrough: "an answered ask should turn
+  calm and it should be dismissible then also"): after the got-it second the hub turns it into
+  a notice with the check that is **quiet from the start** (calm surface and rank, no peek, no
+  orange dot, back down in the attention order), its headline the chosen option and its detail
+  the question, no buttons: `[shrimp ✓] api … Push` in a strip, the outcome form full screen.
+  It does not wait for the agent's next report; a long left marks it seen like a finished
+  agent, and it leaves by itself like one. No "Answered:" label: the badge says it.
 
 ### Position dots
 
@@ -303,14 +310,18 @@ means up** (the pane above, the previous widget, the first one or option), **rig
 | middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                                | back to the stack, it open  | look at it (focus)       |
 | long left        | on the widget you look at: an unanswered ask's first option; a notice: "seen" (dismiss it)                                                         | the same                    | the same, on the peek    |
 | long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                    | the same                    | the same, on the peek    |
-| long middle      | the device's own: the control centre at 1 s, then power off (never sent to the hub)                                                                | the same                    | the same                 |
+| long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                              | the same                    | the same                 |
 
 **One clock for every press** (#69, `control-centre.md`): under 0.3 s a press is short and fires
 on release; from 0.3 s a hold shows a mark under the held button and a release does nothing; left
 and right act at **0.8 s** while still down, where a hold means something; the middle button opens
-the control centre at 1 s, says "Keep holding to power off" at 2 s and powers off just before the
+the control centre at 0.8 s (`tune hold_tiles`, #94: 1 s was "a bit long"), says "Keep holding to
+power off" at twice that (1.6 s), shows "Off" from three quarters of the power chip's hold time
+(4.5 s of 6, at least 1.2 s before the power-off, so it reads: #94) and powers off just before the
 power chip would. Where a hold means nothing (left or right on a calm or working widget, in the
-tiles, right on a notice) nothing shows and the release is a short press however long it took.
+tiles, right on a notice) nothing shows and the release is a short press however long it took. The middle hold's mark shows the app icon when it opens the control centre and a back
+arrow (`holdBack`) when it began in the control centre and so closes it (#94: "maybe there we
+could have a different icon then. Like a back icon").
 
 **Short presses always navigate. Answering is a long press** on the widget you look at: the
 focused widget, the open pane of a stack, or the peek; in an even split (nothing open) the only
@@ -332,7 +343,7 @@ KEY.
 **A dimmed or dark screen** (the device dims after a while without a press or news, then turns
 off): the first press only wakes it and does nothing else; a widget that wants more attention
 than before wakes it too: it becomes a notice or starts asking (also a done agent that asks), or
-it asks something new; the same state again does not. The middle button's hold counts on from a dark screen (the control centre at 1 s). _From the C6 firmware (#58, #69)._
+it asks something new; the same state again does not. The middle button's hold counts on from a dark screen (the control centre at 0.8 s). _From the C6 firmware (#58, #69)._
 
 **A pane you opened stays yours.** The OS folds back only what it opened itself: a pane opened
 or focused with the buttons stays when the ask that came along is answered or goes, until you
@@ -419,7 +430,9 @@ Widths are the 180 units between the paddings; "usable" is the height between th
 - **In a strip the headline goes before the name is touched:** it shows whole or cut while at
   least ten of its characters fit beside the whole name (`Headline.stripMinChars`); otherwise
   the time takes its place if it fits; otherwise the right side is empty and the badge alone
-  says the state. The name is cut only when it does not fit alone.
+  says the state. The name is cut only when it does not fit alone. So strips next to each other
+  differ by their names, not their states: "billing Migrate inv…" beside "shrimp-site … 1m"
+  is the rule (`R5bMixed`'s "api Fixing the logi…"), checked in #94.
 - **An outcome or a notice at full screen** (a widget's check, cross, warning or info, and only
   a Label, a Headline or Value with its Unit, a Detail) takes the big-icon form: the icon at 56
   with a 25 badge, 11 below it the name with the time at the right, then the headline (44 or 36
@@ -435,6 +448,11 @@ Widths are the 180 units between the paddings; "usable" is the height between th
   shows its next row where a headline would be, a toggle its words where a value would be.
 - **Narrow panes** (columns of a horizontal stack, ≤ 100 wide): the hero over the name, centred
   (`profiles.square-240.narrow`).
+- **Away from a rounded edge:** the first or last pane (rounded on one side only) moves its
+  content 6 away from the rounded edge (`metrics.Pane.cornerShift` / 2). A strip moves it only
+  1.5 (`stripCornerShift` / 2, #94: "it looks like the icon is almost bleeding into the segment
+  above"): centred between its divider and the corner's safe line, which the 46 corner draws
+  2.9 inside the edge where the content starts (30 in).
 
 ## Asks: the buttons never drop
 
@@ -452,7 +470,9 @@ Widths are the 180 units between the paddings; "usable" is the height between th
   they are both 15 (always 15 in a third). The catalog's 10 characters fit at 15.
 - **Answered:** the chosen button is filled and wears a check before its label (the check alone
   when both do not fit), the other one takes its surface's opaque `off` colour; neither takes
-  touches; the OS holds the widget for a second (`ANSWERED_MS`) before it goes.
+  touches; the OS holds the widget for a second (`ANSWERED_MS`) before it goes. An agent's ask
+  then settles into a calm notice with the check and the chosen option (see the presentation
+  modes).
 - The OS never leaves an unanswered ask below a third on its own (see the presentation modes).
 
 ## Collapse: one layout per widget

@@ -183,7 +183,11 @@ export function layoutWidget(
   if (since && times.includes(since)) times.push(...timeForms(since).slice(1));
   const top = corners.tl > 0 || corners.tr > 0;
   const bottom = corners.bl > 0 || corners.br > 0;
-  const cornerShift = metric("Pane", "cornerShift") / 2;
+  // A pane rounded on one side only moves its content away from that edge. A strip moves less
+  // (#94): centred between its divider and the corner's safe line at the content's edge (the
+  // 46 corner is 2.9 deep 30 in), never pressed against the divider.
+  const cornerShift =
+    metric("Pane", stepFor(size) === "strip" ? "stripCornerShift" : "cornerShift") / 2;
   const ctx: Ctx = {
     step,
     size,

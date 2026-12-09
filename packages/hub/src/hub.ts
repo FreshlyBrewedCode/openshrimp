@@ -165,6 +165,8 @@ interface Live {
   owner: Owner;
   lastFlush: number;
   timer: (() => void) | null;
+  /** Shown as a settled notice (`show`'s `quiet`): calm at once, at the bottom of the order. */
+  settled: boolean;
 }
 
 interface Session {
@@ -215,6 +217,7 @@ export class Hub {
   /** The order per owner (order.ts); owners not named keep theirs by arrival. */
   private readonly order: OrderSettings;
   private readonly attention = new AttentionOrder();
+  private readonly utcOffset: (ms: number) => number;
   private cancelTick: (() => void) | null = null;
   private readonly signIn: {
     directory: DeviceDirectory;
@@ -235,6 +238,11 @@ export class Hub {
       signInFailDelayMs?: number;
       /** How each owner's widgets are ordered (order.ts); merged over `DEFAULT_ORDER` (the agents by attention, the rest by arrival). */
       order?: OrderSettings;
+      /**
+       * The local time zone's offset from UTC at a time (minutes east), sent in `welcome` for the
+       * device's clock. Default: the process's zone (`TZ`).
+       */
+      utcOffset?: (ms: number) => number;
     } = {},
   ) {
     this.clock = opts.clock ?? systemClock;
@@ -242,6 +250,7 @@ export class Hub {
     this.refusals = new RefusalLog(this.log, this.clock);
     this.version = opts.version ?? "0.0.0";
     this.order = { ...DEFAULT_ORDER, ...opts.order };
+    this.utcOffset = opts.utcOffset ?? localUtcOffset;
     this.signIn = {
       directory: opts.devices ?? memoryDirectory(),
       lanAllowUnsigned: opts.lanAllowUnsigned ?? false,
@@ -317,11 +326,13 @@ export class Hub {
    * With an `id` that is live, it replaces that widget instead (the same as `update`, with the
    * same owner rule); the widget keeps its owner. One that was dismissed but is still held a
    * moment after its answer stays. `since` (a new widget only): when its status began, if before
-   * now (a widget put back after a restart: a notice keeps its age).
+   * now (a widget put back after a restart: a notice keeps its age). `quiet`: a notice that is
+   * settled from the start (an answered ask): drawn and ranked calm at once, never news, still
+   * dismissible on the device; the hub's own widgets only (the agents), not a tool's.
    */
   show(
     input: unknown,
-    opts: { id?: string; owner?: Owner; compose?: boolean; since?: number } = {},
+    opts: { id?: string; owner?: Owner; compose?: boolean; since?: number; quiet?: boolean } = {},
   ): Result<{ id: string; warnings: string }> {
     const owner = opts.owner ?? "hub";
     const live = opts.id !== undefined ? this.widgets.get(opts.id) : undefined;
@@ -333,12 +344,19 @@ export class Hub {
     if (!checked.ok) return checked;
     const id = opts.id ?? this.newId();
     if (this.widgets.has(id)) {
-      const r = this.replace(this.widgets.get(id)!, checked.spec, checked.state);
+      const quiet = opts.quiet === true;
+      const r = this.replace(this.widgets.get(id)!, checked.spec, checked.state, quiet);
       // Dismissed but still held for its got-it beat: shown again, it stays (an `add` calls the
       // dismissal off; an `update` alone would let it go at the end of the beat).
       if (r.ok && this.os.widgets.some((x) => x.id === id && x.leaving !== undefined)) {
         const root = rootProps(checked.spec);
-        this.input({ type: "add", widget: id, status: root.status, surface: root.surface });
+        this.input({
+          type: "add",
+          widget: id,
+          status: root.status,
+          surface: root.surface,
+          ...(quiet ? { quiet } : {}),
+        });
       }
       return r.ok ? { ok: true, id, warnings: checked.warnings } : r;
     }
@@ -352,6 +370,7 @@ export class Hub {
       owner,
       lastFlush: -Infinity,
       timer: null,
+      settled: opts.quiet === true,
     };
     this.widgets.set(id, w);
     this.flush(w);
@@ -362,6 +381,7 @@ export class Hub {
       status: root.status,
       surface: root.surface,
       ...(opts.since !== undefined ? { since: opts.since } : {}),
+      ...(opts.quiet ? { quiet: true } : {}),
     });
     return { ok: true, id, warnings: checked.warnings };
   }
@@ -467,7 +487,12 @@ export class Hub {
     return { ok: true, spec: spec as WidgetSpec, state: merged, warnings };
   }
 
-  private replace(w: Live, spec: WidgetSpec, state: Record<string, unknown>): Result<object> {
+  private replace(
+    w: Live,
+    spec: WidgetSpec,
+    state: Record<string, unknown>,
+    quiet = false,
+  ): Result<object> {
     const shape = shapeOf(spec);
     const structural = shape !== w.shape;
     // A different widget (not just new state values) is news: a notice starts its five minutes again.
@@ -479,7 +504,15 @@ export class Hub {
     if (structural) this.flush(w);
     else this.schedule(w);
     const root = rootProps(spec);
-    this.input({ type: "update", widget: w.id, status: root.status, surface: root.surface, news });
+    w.settled = quiet && root.status === "notice";
+    this.input({
+      type: "update",
+      widget: w.id,
+      status: root.status,
+      surface: root.surface,
+      news,
+      ...(quiet ? { quiet } : {}),
+    });
     return { ok: true };
   }
 
@@ -574,6 +607,7 @@ export class Hub {
             status: w.status,
             ...(mark ? { mark } : {}),
             ...(began !== undefined ? { since: began } : {}),
+            ...(live.settled ? { settled: true } : {}),
           },
         ];
       });
@@ -788,7 +822,14 @@ export class Hub {
       if (d.who.key) this.signIn.directory.seen?.(d.who.key, this.clock.now());
     }
     // Full state: the device drops what it holds on welcome; every widget, then the scene.
-    this.send(d, { t: "welcome", v: PROTOCOL_VERSION, hub: this.version, now: this.clock.now() });
+    const now = this.clock.now();
+    this.send(d, {
+      t: "welcome",
+      v: PROTOCOL_VERSION,
+      hub: this.version,
+      now,
+      utcOffset: this.utcOffset(now),
+    });
     for (const id of this.ids()) {
       const w = this.widgets.get(id);
       if (w) this.sendWidget(d, w);
@@ -890,6 +931,12 @@ export class Hub {
     }
     this.devices.clear();
   }
+}
+
+/** The process's time zone (`TZ`, else the system's) at `ms`: minutes east of UTC. */
+export function localUtcOffset(ms: number): number {
+  const m = -new Date(ms).getTimezoneOffset();
+  return Number.isFinite(m) ? Math.max(-720, Math.min(840, Math.round(m))) : 0;
 }
 
 /** A root `since` of `{ $elapsed: <ISO time> }` in ms (when the widget's state began), if it is one. */

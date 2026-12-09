@@ -88,14 +88,15 @@ describe("agents across a restart (store level)", () => {
     clock.advance(5 * MIN); // the hub is down for five minutes
     const b = run(d, clock);
     expect(b.hub.ids()).toEqual(before);
-    // The same widgets, but the answered ask: it stays answered (no buttons, the answer instead).
+    // The same widgets, but the answered ask: it comes back settled (#94: the choice as the
+    // headline, the question under it, no buttons).
     const unanswered = before.filter((id) => id !== "agent-asked");
     expect(unanswered.map((id) => b.hub.get(id)!.spec)).toEqual(
       unanswered.map((id) => specs[before.indexOf(id)]!),
     );
     expect(els(b.hub, "asked").choice).toBeUndefined();
-    expect(els(b.hub, "asked").detail!.props.text).toBe("Answered: Run");
-    expect(els(b.hub, "asked").headline!.props.text).toBe("Run the migration?");
+    expect(els(b.hub, "asked").detail!.props.text).toBe("Run the migration?");
+    expect(els(b.hub, "asked").headline!.props.text).toBe("Run");
     const since = (els(b.hub, "work").widget!.props.since as { $elapsed: string }).$elapsed;
     expect(Date.parse(since)).toBe(t0);
     expect(b.agents.status("work")).toMatchObject({ state: "working", shown: true });
@@ -312,16 +313,22 @@ describe("agents across a restart (store level)", () => {
     choose(a.device, "1"); // a second device, or a tap the first one let through
     expect(a.agents.status("q")!.answer).toEqual({ value: "Ship", label: "Ship", choice: 0 });
     expect(a.lines).toContain("agents: q was answered already; a second answer is ignored");
-    // The device's own got-it look holds until the next report draws the answer.
+    // The device's own got-it look holds for a second, then the ask settles (#94).
     expect(els(a.hub, "q").choice).toBeDefined();
-    a.agents.report("q", { project: "p", state: "needs-you" });
+    clock.advance(1000);
     expect(els(a.hub, "q").choice).toBeUndefined();
-    expect(els(a.hub, "q").detail!.props.text).toBe("Answered: Ship");
+    expect(els(a.hub, "q").headline!.props.text).toBe("Ship");
+    expect(els(a.hub, "q").detail!.props.text).toBe("Ship it?");
+    a.agents.report("q", { project: "p", state: "needs-you" });
+    expect(els(a.hub, "q").headline!.props.text).toBe("Ship");
     a.stop();
 
     const b = run(d, clock);
     expect(els(b.hub, "q").choice).toBeUndefined();
-    expect(els(b.hub, "q").detail!.props.text).toBe("Answered: Ship");
+    expect(els(b.hub, "q").headline!.props.text).toBe("Ship");
+    expect(els(b.hub, "q").widget!.props).toMatchObject({ status: "notice", mark: "check" });
+    // Settled after the restart too: calm in the scene.
+    expect(b.hub.snapshot().widgets.find((w) => w.id === "agent-q")!.quiet).toBe(true);
     choose(b.device, "1"); // no buttons: refused by the hub
     expect(b.agents.status("q")!.answer).toEqual({ value: "Ship", label: "Ship", choice: 0 });
     // A new question is a new ask, with buttons again.
@@ -333,6 +340,40 @@ describe("agents across a restart (store level)", () => {
     });
     expect(els(b.hub, "q").choice).toBeDefined();
     expect(b.agents.status("q")!.answer).toBeUndefined();
+    b.stop();
+  });
+
+  test("an ask answered just before a restart still leaves by itself; one saved without a leave time gets one (#94 review)", () => {
+    const d = dir();
+    const clock = new ManualClock();
+    const a = run(d, clock);
+    const ask = {
+      project: "p",
+      state: "needs-you",
+      question: "Ship it?",
+      choices: ["Ship", "Wait"],
+    };
+    // A working agent stays on: a lone widget is full screen and waits while it is read.
+    a.agents.report("work", { project: "w", state: "working" });
+    a.agents.report("q", ask);
+    a.agents.report("old", { ...ask, question: "Tag it?" });
+    for (const w of ["agent-q", "agent-old"])
+      a.device.send({ t: "event", kind: "choose", widget: w, element: "choice", value: "0" });
+    // Stopped inside the got-it second.
+    clock.advance(400);
+    a.stop();
+    // "old" as an older hub saved it: answered, no leave time.
+    const file = join(d, "agents", "agent-old.json");
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    delete doc.leaveAt;
+    writeFileSync(file, JSON.stringify(doc));
+
+    const b = run(d, clock);
+    expect(b.hub.has("agent-q")).toBe(true);
+    expect(b.hub.has("agent-old")).toBe(true);
+    clock.advance(DONE_AFTER_MS + MIN);
+    expect(b.hub.has("agent-q")).toBe(false);
+    expect(b.hub.has("agent-old")).toBe(false);
     b.stop();
   });
 

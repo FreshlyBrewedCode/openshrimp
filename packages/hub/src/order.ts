@@ -31,11 +31,14 @@ export interface Ranked {
   status: Status;
   mark?: string;
   since?: number;
+  /** A notice settled from the start (an answered ask): it ranks with the calm ones. */
+  settled?: boolean;
 }
 
 /**
  * The tiers, most urgent first: an ask, news that went wrong (a notice with a cross: a failed
- * agent), other news (done), working, calm. A notice that went quiet keeps its tier: nothing
+ * agent), other news (done), working, calm (with an answered ask: a notice settled from the
+ * start, which goes back down as soon as it is answered). A notice that went quiet keeps its tier: nothing
  * moves without news, and a finished agent leaves the screen soon anyway.
  */
 export function attentionTier(w: Ranked): number {
@@ -43,6 +46,7 @@ export function attentionTier(w: Ranked): number {
     case "needs-you":
       return 0;
     case "notice":
+      if (w.settled) return 4;
       return w.mark === "cross" ? 1 : 2;
     case "working":
       return 3;

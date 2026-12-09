@@ -112,7 +112,8 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   elements it draws (if not all), capabilities (touch, audio, buttons), firmware version; a board
   signs in here: its Ed25519 public key and a signature over the challenge (domain separator,
   version, hub id, nonce, its key). The hub checks the signature, then whether the key is paired.
-- `welcome` (hub → device): the hub's version and clock. The device drops what it held; the full
+- `welcome` (hub → device): the hub's version and clock, and its time zone (`utcOffset`, #94: the
+  control centre's clock; optional both ways). The device drops what it held; the full
   state follows (every `define`, then the `scene`), so a reconnect needs no resume logic.
 - `define` (hub → device): a compiled widget: elements in keep-order, `$state` resolved,
   fallbacks applied for this device, only time bindings left. `id` + `rev`; idempotent.
@@ -189,6 +190,10 @@ matching panes by widget id. No panes is the empty screen.
   with a different widget is news and restarts the five minutes (input `update` with `news`).
 - **Got it:** an answered widget (a Choice `input`) that is dismissed within 1 s of the answer
   stays until then (`ANSWERED_MS`), so the device can show the choice confirmed before it goes.
+- **Settled notices** (#94): `add` and `update` may say `quiet`: a notice that is quiet from the
+  start (calm surface and rank, no peek, never opens; a long top still marks it seen). The hub
+  shows an answered agent ask this way, a second after the answer: the chosen option with the
+  check, not waiting for the agent's next report.
 - **Position dots** (#81): in focus with two or more widgets on screen, the scene's `dots` lists
   their statuses in the order left and right page through (a quiet notice counts as calm) and
   `at`, the one in view. The renderer draws the column on the right edge and runs its timing

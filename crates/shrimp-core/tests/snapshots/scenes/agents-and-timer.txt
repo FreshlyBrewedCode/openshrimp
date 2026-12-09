@@ -139,9 +139,9 @@ clip 0,0 480x480 r92
   fill 0,212 480x4 #000000
   clip 0,0 480x68 r92/92/0/0
     fill 0,0 480x68 r92/92/0/0 #000000
-    glyph kindTimer 60,24 44x44 #F4EFE8/#000000
-    text 122,27 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
-    text 348+6/16,30 lh32 w71+10/16 30@700 #F4EFE8 "12:25"
+    glyph kindTimer 60,15 44x44 #F4EFE8/#000000
+    text 122,18 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 348+6/16,21 lh32 w71+10/16 30@700 #F4EFE8 "12:25"
     fill 0,64 298x4 #F4EFE8
   unclip
   clip 0,72 480x68
@@ -178,9 +178,9 @@ clip 0,0 480x480 r92
   fill 0,212 480x4 #000000
   clip 0,0 480x68 r92/92/0/0
     fill 0,0 480x68 r92/92/0/0 #000000
-    glyph kindTimer 60,24 44x44 #F4EFE8/#000000
-    text 122,27 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
-    text 352+1/16,30 lh32 w67+15/16 30@700 #F4EFE8 "12:16"
+    glyph kindTimer 60,15 44x44 #F4EFE8/#000000
+    text 122,18 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 352+1/16,21 lh32 w67+15/16 30@700 #F4EFE8 "12:16"
     fill 0,64 294+6/16x4 #F4EFE8
   unclip
   clip 0,72 480x68

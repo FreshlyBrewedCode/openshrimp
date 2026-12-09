@@ -146,7 +146,7 @@ they are harmless, and agents and the playtest use them.
 | `press <button> [long\|hold=<ms>]` | a press of `top`, `middle`, `bottom`: the button's down edge now and its up edge after the hold (timed by the main loop: a thread per press leaked about 200 bytes each on ESP-IDF, 70 KB in the first soak) (60 ms; `long` 1200 ms; `hold=` 1 to 15000 ms), the same two edges a real button sends, so a hold of any length runs exactly as a finger would; also by place (`left`, `right`), by what it does (`up`, `select`, `down`) or by pin (`boot`, `pwr`, `key`). `top` = `left`. The first press on a dimmed or dark screen only wakes it, as a real one |
 | `wifi-drop <seconds>`              | disconnect the station for 1 to 600 s, then let it rejoin: link loss without touching the network                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `status`                           | one `NUM\|status\|…` line: link, screen, clock source, events waiting, answers, ticks, heap, idle state and brightness, battery                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `tune key=value …`                 | the kept settings (below: `speed`, `ease`, `dim_after`, `off_after`, `bright`, `dim`, `fade`, `morph`, `poweroff`, `budget`, `dots`; `tune reset` for the defaults) and the drawing switches for measuring moves (`nearest`, `fill`, `paced` 0/1, `floor` on/off, `fps`, `slow_fps`, `strip`; not kept). `tune` alone logs them all                                                                                                                                                                                                                              |
+| `tune key=value …`                 | the kept settings (below: `speed`, `ease`, `dim_after`, `off_after`, `bright`, `dim`, `fade`, `morph`, `poweroff`, `budget`, `dots`, `hold_tiles`; `tune reset` for the defaults) and the drawing switches for measuring moves (`nearest`, `fill`, `paced` 0/1, `floor` on/off, `fps`, `slow_fps`, `strip`; not kept). `tune` alone logs them all                                                                                                                                                                                                                |
 | `bench`                            | render what is on screen again (not to the panel), timed by kind of command, plus synthetic fills                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `preview 480 480 <crc>`            | an image for the panel follows as binary chunks: sent by `preview.sh` ([Panel preview](#panel-preview-a-design-on-the-panel)), not by hand. `preview off` ends a preview                                                                                                                                                                                                                                                                                                                                                                                         |
 
@@ -156,7 +156,7 @@ redacted, like the monitor:
 
 ```sh
 ./with-env.sh ./flash.sh --send "press bottom" $PORT 5
-./with-env.sh ./flash.sh --send "press middle hold=2500" $PORT 5   # the tiles at 1 s, "Keep holding" at 2 s
+./with-env.sh ./flash.sh --send "press middle hold=2500" $PORT 5   # the tiles at 0.8 s, "Keep holding" at 1.6 s
 ./with-env.sh ./flash.sh --send "wifi-drop 20" $PORT 40     # the strip after 3 s, back in ~25 s
 ```
 
@@ -207,18 +207,18 @@ debounced edge (`Event::Edge`), the main loop feeds it to `shrimp_core::press::P
 time and draws what its `view` says. Every edge is logged (`button: key (right) down`), every act
 as `NUM|press|<act>|uptime_ms=…`.
 
-| Held for    | Middle (PWR)                                                      | Left or right, where a hold means something |
-| ----------- | ----------------------------------------------------------------- | ------------------------------------------- |
-| under 0.3 s | the release is a short press (navigation, to the hub)             | the same                                    |
-| from 0.3 s  | the hold mark under the button (app icon); a release does nothing | the mark with the check; the option fills   |
-| 0.8 s       |                                                                   | it acts, the button still down (below)      |
-| 1 s         | the control centre opens (or closes if open)                      |                                             |
-| 2 s         | "Keep holding to power off" with its bar; letting go: the tiles   |                                             |
-| T − 1 s     | "Off": decided, letting go no longer stops it                     |                                             |
-| T − 0.3 s   | the power-off (`tune poweroff=real`), or its dry run              |                                             |
+| Held for    | Middle (PWR)                                                                                                                    | Left or right, where a hold means something |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| under 0.3 s | the release is a short press (navigation, to the hub)                                                                           | the same                                    |
+| from 0.3 s  | the hold mark under the button (the app icon; the back arrow when the hold began in the control centre); a release does nothing | the mark with the check; the option fills   |
+| 0.8 s       | the control centre opens (or closes if open): `tune hold_tiles`                                                                 | it acts, the button still down (below)      |
+| 1.6 s       | "Keep holding to power off" with its bar (twice `hold_tiles`); letting go: the tiles                                            |                                             |
+| 0.75·T      | "Off": decided, letting go no longer stops it (at least 1.2 s before the power-off)                                             |                                             |
+| T − 0.3 s   | the power-off (`tune poweroff=real`), or its dry run                                                                            |                                             |
 
 T is the PMIC's power-key time, read at boot ([Power off](#the-hold-and-power-off)): 6 s on the
-board, so "Off" at 5 s and the power-off at 5.7 s. While one button is down the others are
+board, so "Off" at 4.5 s and the power-off at 5.7 s: "Off" shows 1.2 s (#94; T − 1 s before,
+0.7 s of "Off", too short to read). While one button is down the others are
 ignored.
 
 **A long press acts on the widget you look at** (decided when the button goes down, so the hold
@@ -235,7 +235,7 @@ What a press does, in this order:
 
 0. **A preview shows:** the press ends it and does nothing else.
 1. **A dimmed or dark screen:** the down edge wakes it; released early the press does nothing
-   else; the middle hold counts on (the tiles at 1 s from a dark screen).
+   else; the middle hold counts on (the tiles at 0.8 s from a dark screen).
 2. **The control centre is open:** short presses are its own (below); nothing goes to the hub.
 3. **The hub's scene:** short presses go to the hub as
    `{"t":"event","kind":"button","button":…,"press":"short","n":…}`; long presses as above.
@@ -302,7 +302,9 @@ control -- out.png` draws every screen on one board (the same lists the board dr
   off, bit 0 picks restart instead. **On the board (#69): REG 27H = 0x14** (OFFLEVEL 6 s, IRQLEVEL
   1.5 s, ONLEVEL 128 ms), **REG 22H = 0x06** (long-press power-off on, power-off not restart). The
   firmware reads them at boot (`NUM|pmic|power_key|…`) and writes neither: 6 s is the design's
-  recommended T. The steps take any T from 4 to 10 s ("Keep holding" lasts T − 3 s).
+  recommended T. The steps take any T from 4 to 10 s: "Off" at 0.75·T but at least 1.2 s before
+  the power-off at T − 0.3 s (on a 4 s chip at 2.5 s), "Keep holding" at twice `hold_tiles` but
+  at least 0.5 s before "Off" (`shrimp_core::press`, every T and `hold_tiles` host-tested).
 - **The power-off:** REG 10H bit 0, "Soft PWROFF" (datasheet V1.4, 6.13.2.7: write 1, self
   clearing), set read-modify-write. On the board REG 10H reads 0x34 (bits 5, 4, 2: internal
   discharge, PWROK restart, PWRON 16 s shutdown), so the write is 0x35. If it ever hangs, the
@@ -311,8 +313,9 @@ control -- out.png` draws every screen on one board (the same lists the board dr
   "Off", logs `NUM|power_off|dry|reg10_read=0x34|would_write=0x35`, keeps "Off" for 1 s and
   returns to the scene. Test holds over 5.7 s and the power tile only with `dry`: nobody can press
   the button to turn a board on again remotely.
-- **Measured** (dry, `press middle hold=7000`, from the down edge): the tiles at +1003 ms,
-  "Keep holding" at +2001 ms, "Off" at +5000 ms, the power-off at +5701 ms. The mark's frames
+- **Measured** (#69, before #94's timings; dry, `press middle hold=7000`, from the down edge):
+  the tiles at +1003 ms, "Keep holding" at +2001 ms, "Off" at +5000 ms, the power-off at
+  +5701 ms. Expected since #94: +800, +1600, +4500, +5700. The mark's frames
   over the hub's scene: 12 to 15 ms each (2 strips, 120 rows) at 30 fps.
 - **Not known yet** (only a person at the board can try): whether the board turns on again
   while the button is still held after the power-off (ONLEVEL is 128 ms), and how the real
@@ -355,6 +358,14 @@ in [design/README.md](../design/README.md#position-dots)) and keeps their clock 
   focus, after a wake (from dimmed or dark) and when the tiles or the hold's screens close; then
   they shrink to nothing in 0.2 s (a frame every 33 ms) and only the asks stay. A scene that only
   changes a status (an ask elsewhere) redraws the dots without a new brief.
+- **`tune hold_tiles=<ms>`** (kept, default 800, 500 to 1500, #94): how long the middle button
+  is held to open (or close) the control centre; "Keep holding to power off" comes at twice
+  that, the power-off steps stay tied to T. Applied from the next press.
+- **The tiles' clock** (#94): the hub sends its time zone in `welcome` (`utcOffset`, minutes east
+  of UTC, the hub process's zone: set `TZ` for the hub when its machine runs on UTC); the device
+  adds it to its own clock (SNTP, else the hub's) and shows `HH:MM` above the tiles, redrawn at
+  each minute while they are open. A hub without `utcOffset` (older): no time shows. The offset
+  is the one at connecting: a summer-time change shows after the next reconnect.
 - **`tune dots=brief|always|off`** (kept, default `brief`): `always` keeps all of them, `off`
   draws none. It applies at once.
 - **Not over** the "No hub" strip (the hub's last scene with the strip is a stack) or the

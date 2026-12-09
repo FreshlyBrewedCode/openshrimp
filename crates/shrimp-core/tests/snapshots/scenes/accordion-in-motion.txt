@@ -159,9 +159,9 @@ clip 0,0 480x480 r92
   unclip
   clip 0,412 480x68 r0/0/92/92
     fill 0,412 480x68 r0/0/92/92 #2A2826
-    glyph kindAgent 60,412 44x44 #F4EFE8/#2A2826
-    text 122,415 lh38 w71 30@600 #F4EFE8 "docs"
-    text 213+12/16,418 lh32 w206+4/16 30@700 #F4EFE8 "Writing the s…"
+    glyph kindAgent 60,421 44x44 #F4EFE8/#2A2826
+    text 122,424 lh38 w71 30@600 #F4EFE8 "docs"
+    text 213+12/16,427 lh32 w206+4/16 30@700 #F4EFE8 "Writing the s…"
   unclip
 unclip
 == scene 6 at 5500 ms
@@ -172,9 +172,9 @@ clip 0,0 480x480 r92
   fill 0,408 480x4 #000000
   clip 0,0 480x68 r92/92/0/0
     fill 0,0 480x68 r92/92/0/0 #000000
-    glyph kindTimer 60,24 44x44 #F4EFE8/#000000
-    text 122,27 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
-    text 347+15/16,30 lh32 w72+1/16 30@700 #F4EFE8 "12:35"
+    glyph kindTimer 60,15 44x44 #F4EFE8/#000000
+    text 122,18 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 347+15/16,21 lh32 w72+1/16 30@700 #F4EFE8 "12:35"
     fill 0,64 301+13/16x4 #F4EFE8
   unclip
   clip 0,72 480x264
@@ -193,9 +193,9 @@ clip 0,0 480x480 r92
   unclip
   clip 0,412 480x68 r0/0/92/92
     fill 0,412 480x68 r0/0/92/92 #2A2826
-    glyph kindAgent 60,412 44x44 #F4EFE8/#2A2826
-    text 122,415 lh38 w71 30@600 #F4EFE8 "docs"
-    text 213+12/16,418 lh32 w206+4/16 30@700 #F4EFE8 "Writing the s…"
+    glyph kindAgent 60,421 44x44 #F4EFE8/#2A2826
+    text 122,424 lh38 w71 30@600 #F4EFE8 "docs"
+    text 213+12/16,427 lh32 w206+4/16 30@700 #F4EFE8 "Writing the s…"
   unclip
 unclip
 == scene 7 at 8000 ms
@@ -219,9 +219,9 @@ clip 0,0 480x480 r92
   fill 0,408 480x4 #000000
   clip 0,0 480x68 r92/92/0/0
     fill 0,0 480x68 r92/92/0/0 #000000
-    glyph kindTimer 60,24 44x44 #F4EFE8/#000000
-    text 122,27 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
-    text 346+8/16,30 lh32 w73+8/16 30@700 #F4EFE8 "12:30"
+    glyph kindTimer 60,15 44x44 #F4EFE8/#000000
+    text 122,18 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 346+8/16,21 lh32 w73+8/16 30@700 #F4EFE8 "12:30"
     fill 0,64 299+13/16x4 #F4EFE8
   unclip
   clip 0,72 480x264
@@ -240,9 +240,9 @@ clip 0,0 480x480 r92
   unclip
   clip 0,412 480x68 r0/0/92/92
     fill 0,412 480x68 r0/0/92/92 #2A2826
-    glyph kindAgent 60,412 44x44 #F4EFE8/#2A2826
-    text 122,415 lh38 w71 30@600 #F4EFE8 "docs"
-    text 213+12/16,418 lh32 w206+4/16 30@700 #F4EFE8 "Writing the s…"
+    glyph kindAgent 60,421 44x44 #F4EFE8/#2A2826
+    text 122,424 lh38 w71 30@600 #F4EFE8 "docs"
+    text 213+12/16,427 lh32 w206+4/16 30@700 #F4EFE8 "Writing the s…"
   unclip
 unclip
 == scene 9 at 13000 ms
@@ -253,9 +253,9 @@ clip 0,0 480x480 r92
   fill 0,212 480x4 #000000
   clip 0,0 480x68 r92/92/0/0
     fill 0,0 480x68 r92/92/0/0 #000000
-    glyph kindTimer 60,24 44x44 #F4EFE8/#000000
-    text 122,27 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
-    text 350+1/16,30 lh32 w69+15/16 30@700 #F4EFE8 "12:27"
+    glyph kindTimer 60,15 44x44 #F4EFE8/#000000
+    text 122,18 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 350+1/16,21 lh32 w69+15/16 30@700 #F4EFE8 "12:27"
     fill 0,64 298+13/16x4 #F4EFE8
   unclip
   clip 0,72 480x68
@@ -292,9 +292,9 @@ clip 0,0 480x480 r92
   fill 0,212 480x4 #000000
   clip 0,0 480x68 r92/92/0/0
     fill 0,0 480x68 r92/92/0/0 #000000
-    glyph kindTimer 60,24 44x44 #F4EFE8/#000000
-    text 122,27 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
-    text 348+2/16,30 lh32 w71+14/16 30@700 #F4EFE8 "12:23"
+    glyph kindTimer 60,15 44x44 #F4EFE8/#000000
+    text 122,18 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 348+2/16,21 lh32 w71+14/16 30@700 #F4EFE8 "12:23"
     fill 0,64 297+3/16x4 #F4EFE8
   unclip
   clip 0,72 480x68

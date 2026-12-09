@@ -307,7 +307,13 @@ pub fn layout(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> P
     let c = pane.corners;
     let top = c.tl > 0.0 || c.tr > 0.0;
     let bottom = c.bl > 0.0 || c.br > 0.0;
-    let corner_shift = metrics::PANE.corner_shift / 2.0;
+    // A pane rounded on one side only moves its content away from that edge; a strip less
+    // (#94): centred between its divider and the corner's safe line at the content's edge.
+    let corner_shift = if real_step == Step::Strip {
+        metrics::PANE.strip_corner_shift
+    } else {
+        metrics::PANE.corner_shift
+    } / 2.0;
     let ctx = Ctx {
         step,
         size,

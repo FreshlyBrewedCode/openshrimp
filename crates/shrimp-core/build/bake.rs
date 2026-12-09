@@ -54,6 +54,7 @@ const DEVICE_GLYPHS: &[&str] = &[
     "battery",
     "batteryCharging",
     "holdApp",
+    "holdBack",
 ];
 const DEVICE_LADDER_MAX: f64 = 192.0;
 const DEVICE_LADDER_MIN: f64 = 16.0;

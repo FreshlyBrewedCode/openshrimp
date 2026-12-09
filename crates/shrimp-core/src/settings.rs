@@ -15,6 +15,7 @@
 //! | `poweroff`  | the hold's and the power tile's power-off: `real`, or `dry` (shows "Off", writes nothing) | real |
 //! | `budget`    | ms a frame of a move may take at the slower rate before it counts as over budget for the steps down (40…80) | 55 |
 //! | `dots`      | the position dots in full screen: `brief` (all for 2 s after a move or a wake, then only the asks), `always`, `off` | brief |
+//! | `hold_tiles` | ms the middle button is held to open the tiles (500…1500); "Keep holding to power off" at twice that | 800 |
 //!
 //! Measuring switches (`fps`, `nearest`, `strip`, …) are the firmware's own and are not kept.
 
@@ -25,6 +26,7 @@ use crate::dots::DotsMode;
 use crate::idle::IdleSettings;
 use crate::morph::Scope;
 use crate::pace::{Ease, SPEED_DEFAULT, SPEED_MAX, SPEED_MIN};
+use crate::press::{TILES_MAX_MS, TILES_MIN_MS, TILES_MS};
 use crate::time::Ms;
 
 /// The frame budget for a move's steps down, ms (`budget`): a frame over it at the slower rate
@@ -91,6 +93,8 @@ pub struct Settings {
     pub budget: u32,
     /// When the position dots show (#81).
     pub dots: DotsMode,
+    /// ms the middle button is held to open the tiles (`crate::press`, #94).
+    pub hold_tiles: Ms,
 }
 
 impl Default for Settings {
@@ -103,6 +107,7 @@ impl Default for Settings {
             power_off_dry: false,
             budget: BUDGET_DEFAULT,
             dots: DotsMode::default(),
+            hold_tiles: TILES_MS,
         }
     }
 }
@@ -180,6 +185,10 @@ impl Settings {
                 let n: u32 = value.parse().map_err(|_| bad)?;
                 self.budget = n.clamp(BUDGET_MIN, BUDGET_MAX);
             }
+            "hold_tiles" => {
+                let n: Ms = value.parse().map_err(|_| bad)?;
+                self.hold_tiles = n.clamp(TILES_MIN_MS, TILES_MAX_MS);
+            }
             _ => return Err(SetError::UnknownKey),
         }
         Ok(())
@@ -189,7 +198,7 @@ impl Settings {
     pub fn line(&self) -> String {
         let i = &self.idle;
         format!(
-            "speed={} ease={} dim_after={} off_after={} bright={} dim={} fade={} morph={} poweroff={} budget={} dots={}",
+            "speed={} ease={} dim_after={} off_after={} bright={} dim={} fade={} morph={} poweroff={} budget={} dots={} hold_tiles={}",
             self.speed,
             self.ease.name(),
             duration_text(i.dim_after),
@@ -200,7 +209,8 @@ impl Settings {
             self.morph.name(),
             if self.power_off_dry { "dry" } else { "real" },
             self.budget,
-            self.dots.name()
+            self.dots.name(),
+            self.hold_tiles
         )
     }
 
@@ -226,7 +236,7 @@ mod tests {
         let s = Settings::default();
         assert_eq!(
             s.line(),
-            "speed=2 ease=token dim_after=2m off_after=3m bright=255 dim=48 fade=300 morph=all poweroff=real budget=55 dots=brief"
+            "speed=2 ease=token dim_after=2m off_after=3m bright=255 dim=48 fade=300 morph=all poweroff=real budget=55 dots=brief hold_tiles=800"
         );
         assert_eq!(s.idle.dim_after, 120_000);
         assert_eq!(s.idle.off_after, 180_000);
@@ -246,10 +256,11 @@ mod tests {
         s.set("poweroff", "dry").unwrap();
         s.set("budget", "50").unwrap();
         s.set("dots", "always").unwrap();
+        s.set("hold_tiles", "1000").unwrap();
         let line = s.line();
         assert_eq!(
             line,
-            "speed=2.5 ease=out dim_after=90 off_after=15m bright=200 dim=20 fade=500 morph=crisp poweroff=dry budget=50 dots=always"
+            "speed=2.5 ease=out dim_after=90 off_after=15m bright=200 dim=20 fade=500 morph=crisp poweroff=dry budget=50 dots=always hold_tiles=1000"
         );
         assert_eq!(Settings::from_line(&line), s);
     }
@@ -295,6 +306,11 @@ mod tests {
         s.set("budget", "500").unwrap();
         assert_eq!(s.budget, BUDGET_MAX);
         assert_eq!(s.set("budget", "fast"), Err(SetError::BadValue));
+        s.set("hold_tiles", "100").unwrap();
+        assert_eq!(s.hold_tiles, TILES_MIN_MS);
+        s.set("hold_tiles", "4000").unwrap();
+        assert_eq!(s.hold_tiles, TILES_MAX_MS);
+        assert_eq!(s.set("hold_tiles", "0.8s"), Err(SetError::BadValue));
         assert_eq!(s.set("fps", "30"), Err(SetError::UnknownKey));
     }
 
@@ -318,5 +334,6 @@ mod tests {
             "a line from before the dots: brief"
         );
         assert_eq!(old.idle.off_after, 600_000, "a kept time stays kept");
+        assert_eq!(old.hold_tiles, 800, "a line from before hold_tiles: 0.8 s");
     }
 }

@@ -384,3 +384,45 @@ fn an_answered_choice_shows_the_answer_and_takes_no_touches() {
     };
     assert_eq!(lay(ask, &other).hits.len(), 2);
 }
+
+/// #94, item 5 (a photo of the board: "billing  Migrate inv…" among strips that show "1m"): in
+/// a strip the headline shows while at least ten of its characters fit beside the whole name
+/// (`Headline.stripMinChars`, the boards' `R5bMixed`: "api  Fixing the logi…"); otherwise the
+/// time takes its place. A short name leaves room for the headline, a long one does not; the
+/// state (failed or working) plays no part.
+#[test]
+fn a_strip_shows_the_headline_beside_a_short_name_and_the_time_beside_a_long_one() {
+    let agent = |name: &str, status: &str, extra: &str| {
+        widget(&format!(
+            r#"{{"t":"define","id":"a","rev":1,"status":"{status}","kind":"agent"{extra},"since":{{"$elapsed":"2026-12-04T17:59:00Z"}},"elements":[
+                {{"key":"headline","type":"Headline","props":{{"text":"Migrate invoices to the new ledger"}}}},
+                {{"key":"name","type":"Label","props":{{"text":"{name}"}}}}]}}"#
+        ))
+    };
+    let strip = Pane {
+        size: Size { w: 240.0, h: 34.0 },
+        corners: Corners::default(),
+        surface: None,
+        step: None,
+        answer: None,
+    };
+    let right = |w: &Widget| {
+        let l = lay(w, &strip);
+        let headline = form_of(w, &l, "Headline").is_some();
+        let time = l.draws.iter().any(|k| k.key.part == Part::Time);
+        (headline, time)
+    };
+    let failed = r#","surface":"black","mark":"cross""#;
+    for (status, extra) in [("notice", failed), ("working", "")] {
+        assert_eq!(
+            right(&agent("billing", status, extra)),
+            (true, false),
+            "{status}: a short name, the headline"
+        );
+        assert_eq!(
+            right(&agent("shrimp-site", status, extra)),
+            (false, true),
+            "{status}: a longer name, the time"
+        );
+    }
+}

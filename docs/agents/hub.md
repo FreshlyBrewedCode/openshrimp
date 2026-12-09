@@ -93,8 +93,8 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   minute, for its "last heard" time). At start the hub puts them back as they were, before a
   device connects: state, headline, `since`, the ask and its answer, **in the stack order they
   had** (each document keeps its place: a counter taken when the widget was added to the screen,
-  not the last report). An answered ask comes back answered: no buttons, the answer as its
-  detail ("Answered: Run"), and `GET` returns the first answer (a second tap is ignored). A
+  not the last report). An answered ask comes back settled: no buttons, the answer as its
+  headline, with its leave time (one saved without it gets one at load), and `GET` returns the first answer (a second tap is ignored). A
   finished agent's news keeps its age: it goes quiet five minutes after it finished, not five
   minutes after the start. A document is rewritten at start only when restoring changed it (an
   agent that left meanwhile). The agents rules run as if
@@ -141,7 +141,8 @@ owner's (the same id again replaces the entry).
 | `at: "19:00", repeat: "daily"` | every day at 19:00 (`"weekdays"`: Monday to Friday)            |
 | `every: 300` or `"5m"`         | every 5 minutes from now (at least 10 s)                       |
 
-- **Time zone:** wall-clock times are in the hub's local zone (`TZ`); tests pin one. A daily
+- **Time zone:** wall-clock times are in the hub's local zone (`TZ`); tests pin one. The same
+  zone goes to every device in `welcome` (`utcOffset`) for the control centre's clock (#94). A daily
   entry keeps "19:00", so it follows DST. Over a DST change it still fires once that day: a time
   in the skipped hour moves forward by the gap (02:30 → 03:30), a time in the repeated hour
   fires at the first of the two. `every` is plain elapsed time.
@@ -414,9 +415,18 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   - `question` (needs you): Claude's question; it is the headline while the state stays.
     `choices` (two strings, with a question): the widget is an **ask** with two buttons; the
     answer can be read with `GET` (an integration that can act on it polls; the Claude Code
-    plugin sends no choices, as its hooks cannot answer the session). Once answered, the next
-    report (or a restart) shows the ask without buttons and the answer as its detail; the first
-    answer stays.
+    plugin sends no choices, as its hooks cannot answer the session). Once answered, a second
+    later (after the device's "got it") the ask **settles** without waiting for a report (#94):
+    a notice with the check that is quiet from the start (calm, no peek, no dot, back down in
+    the attention order), the chosen option as its headline and the question as its detail, no
+    buttons; a long left marks it seen and it leaves by itself like a finished agent (its leave
+    time starts with the answer, so a restart inside the got-it second keeps it). **The same ask
+    repeated vs asked again:** while the answered ask is on the screen, any report of the same
+    question keeps it answered (inside the got-it second too: the settled look still comes one
+    second after the answer). Once it left (timed out or dismissed), a report that only repeats
+    the state (no `choices`) keeps it away and answered; a report that **carries the `choices`
+    again** asks again: a new ask, shown with its buttons, and `GET` has no answer until the
+    user gives a new one. A new question is always a new ask. Until then the first answer stays.
   - Texts: control characters become spaces; then each is trimmed and cut as said.
   - `startedAt`: ISO 8601 or epoch ms, when the current state began, from 1970 to a day after the
     hub's clock (else `400`). Default: when the hub saw the state change (so the byline's time

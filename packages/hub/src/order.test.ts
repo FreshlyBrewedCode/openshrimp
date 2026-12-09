@@ -11,8 +11,9 @@ import { AttentionOrder, attentionTier, type WidgetOrder } from "./order.ts";
 import { DocStore } from "./store.ts";
 import { cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
 
-// The attention order (#86, the user's experiment): the agents domain orders its widgets by
-// what needs the user, at the hub's scene policy; everything else keeps its place.
+// The attention order (#86, ADR 0011; the agents' default since the user's playtest): the agents
+// domain orders its widgets by what needs the user, at the hub's scene policy; everything else
+// keeps its place.
 
 function setup(mode?: WidgetOrder) {
   const clock = new ManualClock();
@@ -73,23 +74,23 @@ describe("the attention order", () => {
     ).toEqual(["f", "e", "b"]);
   });
 
-  test("the setting: fixed by default, attention when asked for", () => {
-    expect(agentsOrder(undefined, {})).toBe("fixed");
-    expect(agentsOrder("attention", {})).toBe("attention");
-    expect(agentsOrder(undefined, { OPENSHRIMP_AGENTS_ORDER: "attention" })).toBe("attention");
-    expect(agentsOrder("fixed", { OPENSHRIMP_AGENTS_ORDER: "attention" })).toBe("fixed");
+  test("the setting: attention by default, fixed when asked for", () => {
+    expect(agentsOrder(undefined, {})).toBe("attention");
+    expect(agentsOrder("fixed", {})).toBe("fixed");
+    expect(agentsOrder(undefined, { OPENSHRIMP_AGENTS_ORDER: "fixed" })).toBe("fixed");
+    expect(agentsOrder("attention", { OPENSHRIMP_AGENTS_ORDER: "fixed" })).toBe("attention");
   });
 
-  test("a bad flag refuses to start; a bad environment value falls back to fixed with a warning", () => {
+  test("a bad flag refuses to start; a bad environment value falls back to attention with a warning", () => {
     expect(() => agentsOrder("urgent", {})).toThrow(
       '--agents-order: "urgent" is not fixed or attention',
     );
     const warned: string[] = [];
-    expect(
-      agentsOrder(undefined, { OPENSHRIMP_AGENTS_ORDER: "atention" }, (l) => warned.push(l)),
-    ).toBe("fixed");
+    expect(agentsOrder(undefined, { OPENSHRIMP_AGENTS_ORDER: "fixd" }, (l) => warned.push(l))).toBe(
+      "attention",
+    );
     expect(warned).toEqual([
-      'OPENSHRIMP_AGENTS_ORDER: "atention" is not fixed or attention; the agents are ordered fixed',
+      'OPENSHRIMP_AGENTS_ORDER: "fixd" is not fixed or attention; the agents are ordered by attention',
     ]);
   });
 
@@ -112,12 +113,21 @@ describe("the attention order", () => {
 });
 
 describe("agents ordered by attention in the hub", () => {
-  test("fixed (the default): nothing moves when an agent asks", () => {
-    const { report, order } = setup();
+  test("fixed: nothing moves when an agent asks", () => {
+    const { report, order } = setup("fixed");
     report("a", "working");
     report("b", "working");
     report("b", "needs-you", { question: "Run it?", choices: ["Yes", "No"] });
     expect(order()).toEqual(["a", "b"]);
+  });
+
+  test("attention is the hub's default for the agents", () => {
+    const { hub, report, order } = setup();
+    report("a", "working");
+    expect(hub.show(cpuSpec(), { id: "cpu", owner: "token:x" }).ok).toBe(true);
+    report("b", "working");
+    report("b", "needs-you", { question: "Run it?", choices: ["Yes", "No"] });
+    expect(order()).toEqual(["b", "cpu", "a"]);
   });
 
   test("working → ask jumps to the top; done arrives above the working; the oldest ask stays first", () => {
@@ -288,8 +298,8 @@ describe("the calm period and restarts (#87's review)", () => {
     expect(scene().panes[0]!.widget).toBe("agent-b");
   });
 
-  test("with the order fixed (the default) the calm period changes nothing", () => {
-    const { report, order, press, clock } = setup();
+  test("with the order fixed the calm period changes nothing", () => {
+    const { report, order, press, clock } = setup("fixed");
     report("a", "working");
     report("b", "working");
     report("b", "needs-you", { question: "Run it?", choices: ["Yes", "No"] });

@@ -1,6 +1,8 @@
-# 0011: Widget order per owner, and ordering the agents by attention (an experiment)
+# 0011: Widget order per owner, and ordering the agents by attention
 
-- Status: experiment (2026-12-08, the user's; #86). Off by default.
+- Status: accepted for the agents (2026-12-09, after the user's playtest on the desk: "the
+  ordering looks right"; the default since then). Started as an experiment (2026-12-08, #86).
+  Every other owner stays `fixed`.
 
 ## Context
 
@@ -21,8 +23,9 @@ queue below it.
 - **Order is a setting per owner** (`agents`, later `app:<id>`; owners as in
   [ADR 0006](0006-assistant-and-agent-roles.md)), held by the hub: `fixed` (by arrival, the
   default and the rule everywhere else) or `attention`. Only the agents can be set for now:
-  `openshrimp serve --agents-order fixed|attention` (env `OPENSHRIMP_AGENTS_ORDER`), default
-  `fixed`. An app's setting would be the same entry under its owner.
+  `openshrimp serve --agents-order attention|fixed` (env `OPENSHRIMP_AGENTS_ORDER`), default
+  `attention` since the playtest (`fixed` was the default while it was an experiment). An app's
+  setting would be the same entry under its owner, `fixed` unless it asks.
 - **The attention order** (`packages/hub/src/order.ts`): asks first, the oldest ask first; then
   news that went wrong (a notice with a cross: a failed agent); then other news (done), the newest
   first; then working; then calm. Within working and calm nothing moves: only a widget whose
@@ -55,18 +58,20 @@ queue below it.
 
 ## Consequences
 
-- Off by default, so nothing changes for anyone who does not ask for it. The user's hub runs
-  with `attention` for the playtest.
-- The morph was built for panes that keep their order: a pane that moves against the others
-  slides **under** them, and for a third of the move the place it is heading for is black
-  (frames in #86's PR). If the experiment stays, the morph needs to draw the pane moving up over
-  the others (and probably let the others make room first); the core and the lab both.
+- The agents are ordered by attention unless the hub is started with `--agents-order fixed`;
+  every other owner keeps its widgets by arrival.
+- **Still open: the rising widget passes under the others.** The morph was built for panes that
+  keep their order: a pane that moves against the others slides **under** them, and for a third
+  of the move the place it is heading for is black (frames in #86's PR). The morph needs to draw
+  the pane moving up over the others (and probably let the others make room first); the core
+  and the lab both.
 - A user who reads a widget full screen for more than a minute without pressing may see the
   order land under them: the full-screen widget stays, the dots and left / right follow the new
   order. The dots and the buttons always agree with what is on screen.
-- **What makes it permanent:** the user keeps it on after the playtest and finds the agent that
-  needs them faster without losing their place. Then: the morph above, `attention` as the agents'
-  default, an owner setting on the phone, and the architecture's "Stability" rule rewritten as
-  "a widget keeps its place unless its owner orders by attention".
-- **What removes it:** the moves feel jumpy or the hands lose their place. Then `--agents-order`,
-  `order.ts` and the OS's `arrange` go, and this ADR is marked rejected with the reason.
+- **The verdict (2026-12-09):** the user playtested it on the desk and kept it: "the ordering
+  looks right". Done with it: `attention` as the agents' default and the architecture's
+  "Stability" rule rewritten as "a widget keeps its place unless its owner orders by attention".
+  Still to do: the morph above and an owner setting on the phone.
+- **What would remove it:** the moves feel jumpy or the hands lose their place after all. Then
+  `--agents-order`, `order.ts` and the OS's `arrange` go, and this ADR is marked superseded with
+  the reason.

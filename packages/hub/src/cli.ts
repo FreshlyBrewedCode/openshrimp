@@ -67,10 +67,10 @@ Options:
                       assistant session; env OPENSHRIMP_MCP_FULL_SCHEMA=1). Off: a brief and guide
   --agents-done-after <min>  serve: a finished agent (done or failed) leaves the screen this many
                       minutes after it finished (default 10, env OPENSHRIMP_AGENTS_DONE_AFTER; 0 keeps it)
-  --agents-order fixed|attention  serve: how the agents are ordered on the screen. fixed (the
-                      default): by arrival. attention (an experiment): asks first (the oldest on
-                      top), then failed, done, working (env OPENSHRIMP_AGENTS_ORDER). Another
-                      value refuses to start; in the env it falls back to fixed with a warning
+  --agents-order attention|fixed  serve: how the agents are ordered on the screen. attention
+                      (the default): asks first (the oldest on top), then failed, done, working.
+                      fixed: by arrival (env OPENSHRIMP_AGENTS_ORDER). Another value refuses to
+                      start; in the env it falls back to attention with a warning
   --role <role>       assistant (composes the screen) or watched (reports status only)
   --headline on|off   connect: whether the hooks send a headline (the session's title or the
                       prompt's first line, 40 characters) and Claude's questions to the screen
@@ -316,8 +316,7 @@ async function main(argv: string[]): Promise<number> {
         : "  lab     not built: run `bun run lab:build` to serve the simulator here (or `bun run demo`)",
     );
     console.log(`  device  ws://127.0.0.1:${serving.port}/device`);
-    if (order === "attention")
-      console.log("  order   agents by attention (an experiment, ADR 0011; --agents-order fixed)");
+    if (order === "fixed") console.log("  order   agents by arrival (--agents-order fixed)");
     if (serving.lanUrl)
       console.log(
         `  LAN     ${serving.lanUrl}  (paired devices only, NOT ENCRYPTED yet${values["lan-allow-unsigned"] ? "; UNSIGNED devices allowed" : ""})`,

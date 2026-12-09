@@ -1,12 +1,13 @@
 import type { Status } from "@openshrimp/schema";
 
 /**
- * How an owner's widgets are ordered on the screen (#86, the user's experiment):
+ * How an owner's widgets are ordered on the screen (#86; ADR 0011):
  *
- *   fixed      by arrival: a widget keeps its place whatever its status (the default, and the
- *              rule everywhere else: docs/architecture.md, "Stability")
+ *   fixed      by arrival: a widget keeps its place whatever its status (the rule for every
+ *              owner but the agents: docs/architecture.md, "Stability")
  *   attention  what needs the user comes first (`attentionTier`); the owner's widgets move
- *              among the places they hold, every other widget keeps its own
+ *              among the places they hold, every other widget keeps its own. The agents'
+ *              default since the user's playtest (`DEFAULT_ORDER`)
  *
  * A setting per owner (`agents` now; `app:<id>` is the same shape when apps get it), held by the
  * hub. The OS does the moving (its `arrange` input) and decides when: never while the user is on
@@ -17,6 +18,9 @@ export type WidgetOrder = (typeof WIDGET_ORDERS)[number];
 
 /** The order per owner; an owner not named is `fixed`. */
 export type OrderSettings = Readonly<Record<string, WidgetOrder>>;
+
+/** The agents (owner `agents`, agents.ts) by attention, every other owner by arrival. */
+export const DEFAULT_ORDER: OrderSettings = { agents: "attention" };
 
 /**
  * What the attention order reads of a widget: its OS status, its root's mark and, when the root

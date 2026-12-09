@@ -8,6 +8,7 @@ import {
   ERROR_MS,
   fit,
   fromHub,
+  IDLE,
   hear,
   isOpen,
   messageMs,
@@ -18,6 +19,9 @@ import {
   pageAt,
   poll,
   press,
+  STOP_REFUSED,
+  STOP_UNAVAILABLE,
+  stopTalk,
   RISE_MS,
   secondPress,
   shows,
@@ -228,5 +232,32 @@ describe("what it draws", () => {
     expect(overlayDraws(o, 1200)).toEqual(overlayDraws(o, 1400));
     expect(overlayDraws(o, 1200)).not.toEqual(overlayDraws(o, 1500));
     expect(nextAt(o, 1000)).toBe(1200);
+  });
+});
+
+describe("the hub's stop", () => {
+  const listening: Talk = { t: "talk", state: "listening" };
+  const thinking: Talk = { t: "talk", state: "thinking" };
+  test("refused or unavailable while listening or thinking: the calm error bubble", () => {
+    expect(stopTalk(listening, "refused")).toEqual({
+      t: "talk",
+      state: "error",
+      text: STOP_REFUSED,
+    });
+    expect(stopTalk(thinking, "unavailable")).toEqual({
+      t: "talk",
+      state: "error",
+      text: STOP_UNAVAILABLE,
+    });
+    // The bubble closes by itself after ERROR_MS and says nothing.
+    const o = fromHub(createOverlay(), stopTalk(listening, "refused"), 0, M);
+    expect(poll(o, ERROR_MS)).toEqual([expect.objectContaining({ talk: IDLE }), null]);
+  });
+  test("cap and busy change nothing; nothing opens a closed overlay", () => {
+    expect(stopTalk(listening, "cap")).toBe(listening);
+    expect(stopTalk(listening, "busy")).toBe(listening);
+    expect(stopTalk(IDLE, "refused")).toBe(IDLE);
+    const reply: Talk = { t: "talk", state: "reply", text: "Done." };
+    expect(stopTalk(reply, "unavailable")).toBe(reply);
   });
 });

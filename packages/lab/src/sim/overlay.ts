@@ -1,4 +1,4 @@
-import type { Talk } from "@openshrimp/protocol";
+import type { StopMessage, Talk } from "@openshrimp/protocol";
 import { color } from "@openshrimp/schema";
 import type { Measure } from "../render/measure.ts";
 import { P } from "../render/tokens.ts";
@@ -272,6 +272,24 @@ export function begin(o: OverlayState, now: number): [OverlayState, OverlayEvent
     { ...set(o, { t: "talk", state: "listening" }, now), mine: true },
     { kind: "listen-start" },
   ];
+}
+
+/** The bubble for a `stop` `refused` (the hub's `TALK_REFUSED`, `shrimp_core::overlay`). */
+export const STOP_REFUSED = "I can't talk over this link yet.";
+/** The bubble for a `stop` `unavailable` (the hub's `voiceOff`, `shrimp_core::overlay`). */
+export const STOP_UNAVAILABLE = "Voice isn't set up on my hub yet.";
+
+/**
+ * The hub's `stop` (voice, epic #102): what the overlay shows after it. A listen the hub refuses
+ * (`refused`: this link may not talk; `unavailable`: voice is not set up) shows the calm error
+ * bubble, which closes after `ERROR_MS` by itself; `cap` and `busy` change nothing on screen.
+ * Capturing stops too (the simulator has no microphone yet; the core forgets its speech).
+ */
+export function stopTalk(talk: Talk, reason: StopMessage["reason"]): Talk {
+  const text =
+    reason === "refused" ? STOP_REFUSED : reason === "unavailable" ? STOP_UNAVAILABLE : null;
+  if (!text || (talk.state !== "listening" && talk.state !== "thinking")) return talk;
+  return { t: "talk", state: "error", text };
 }
 
 /** Speech heard or not (the typed sentence); when it stops, the silence counts again. */

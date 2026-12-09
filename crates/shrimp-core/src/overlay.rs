@@ -48,7 +48,7 @@ use crate::font::{Measure, TextStyle};
 use crate::frame::ease;
 use crate::layout::TextLine;
 use crate::num::{round, to_fx};
-use crate::protocol::{Event, Talk, TalkState};
+use crate::protocol::{Event, StopReason, Talk, TalkState};
 use crate::time::Ms;
 use crate::tokens::{color, metrics::OVERLAY as O, profile, Color, GlyphId};
 
@@ -58,6 +58,10 @@ pub const DOUBLE_MS: Ms = O.double_ms as Ms;
 pub const SILENCE_MS: Ms = O.silence_ms as Ms;
 /// An error bubble closes after this long.
 pub const ERROR_MS: Ms = O.error_ms as Ms;
+/// The bubble for a `stop` `refused` (the hub's `TALK_REFUSED`, `packages/hub/src/hub.ts`).
+pub const STOP_REFUSED: &str = "I can't talk over this link yet.";
+/// The bubble for a `stop` `unavailable` (the hub's `voiceOff`, `packages/hub/src/talk.ts`).
+pub const STOP_UNAVAILABLE: &str = "Voice isn't set up on my hub yet.";
 /// The shrimp rises (and sinks) in this long.
 pub const RISE_MS: Ms = O.rise_ms as Ms;
 /// The thinking dots step this often (four steps: each dot, then a beat with none).
@@ -435,6 +439,23 @@ impl Overlay {
             self.since = now;
         }
         self.speech = speech;
+    }
+
+    /// The hub's `stop` (voice, epic #102): capturing stops (no speech is heard any more). A
+    /// listen the hub refuses (`refused`: this link may not talk; `unavailable`: voice is not
+    /// set up) shows the calm error bubble, which closes after [`ERROR_MS`] and says nothing;
+    /// `cap` and `busy` change nothing on screen (the press still sends; the hub's talk state
+    /// says what to show).
+    pub fn stop(&mut self, reason: StopReason, now: Ms, m: &dyn Measure) {
+        self.speech = false;
+        let text = match reason {
+            StopReason::Refused => STOP_REFUSED,
+            StopReason::Unavailable => STOP_UNAVAILABLE,
+            StopReason::Cap | StopReason::Busy => return,
+        };
+        if matches!(self.talk.state, TalkState::Listening | TalkState::Thinking) {
+            self.set(Talk::with_text(TalkState::Error, text), now, Some(m));
+        }
     }
 
     fn close(&mut self, now: Ms) {

@@ -14,6 +14,7 @@ import { FakeBrain } from "../brain/fake.ts";
 import { readBrainLog } from "../brain/log.ts";
 import { voiceCommand } from "../cli-voice.ts";
 import { serve, type ServeOptions } from "../server.ts";
+import { TALK_REFUSED } from "../hub.ts";
 import { BUBBLES } from "../talk.ts";
 import { FakeDevice, hello, ManualClock } from "../test-kit.ts";
 import { TokenStore } from "../tokens.ts";
@@ -162,10 +163,32 @@ describe("voice: a sentence from a device's audio", () => {
   test("a device without a microphone (listen-start without a format) is left to the typed sentence", async () => {
     const env = await start();
     env.device.send({ t: "event", kind: "listen-start" });
+    // The overlay's typed stand-in (#118): the talk state listens, no model is warmed.
+    expect(env.talk().state).toBe("listening");
     expect(env.speech.warms).toBe(0);
     env.device.send({ t: "event", kind: "listen-end" });
     expect(env.speech.calls).toHaveLength(0);
     expect(env.device.of("error")).toEqual([]);
+    expect(env.device.of("stop")).toEqual([]);
+    // Nothing typed: the overlay closes.
+    expect(env.talk().state).toBe("idle");
+    // With typed text, that text is the sentence.
+    env.device.send({ t: "event", kind: "listen-start" });
+    env.device.send({ t: "event", kind: "listen-end", text: "set a pasta timer" });
+    await until(() => env.talk().state === "reply");
+    expect(env.brain()!.sent).toEqual(["set a pasta timer"]);
+    expect(env.speech.warms).toBe(0);
+  });
+
+  test("typed text on a listen-end after audio is the sentence; the audio counts for nothing", async () => {
+    const env = await start();
+    env.device.send({ t: "event", kind: "listen-start", format: "pcm16", rate: 16000 });
+    for (const f of frames(tone(1000))) env.device.sendBinary(f);
+    env.device.send({ t: "event", kind: "listen-end", text: "what time is it" });
+    await until(() => env.talk().state === "reply");
+    expect(env.brain()!.sent).toEqual(["what time is it"]);
+    expect(env.speech.calls).toHaveLength(0);
+    expect(env.lines.some((l) => l.includes("audio thrown away (dismissed)"))).toBe(true);
   });
 
   test("frames are put back in order; a gap is counted, not fatal; a repeat is dropped", async () => {
@@ -281,11 +304,13 @@ describe("voice: set up or not, and who may send audio", () => {
       env.speak(tone(1000), "pcm16", d);
       expect(d.of("stop")).toEqual([{ t: "stop", reason: "refused" }]);
       expect(d.of("error").at(-1)!.message).toContain("--remote-talk");
+      // The overlay on that device gets its calm bubble, as for a typed sentence.
+      expect(d.of("talk").at(-1)).toEqual({ t: "talk", state: "error", text: TALK_REFUSED });
     }
     expect(env.speech.warms).toBe(0);
     expect(env.speech.calls).toHaveLength(0);
     expect(env.talk().state).toBe("idle");
-    expect(env.lines.some((l) => l.includes("voice: refused listen-start from device far"))).toBe(
+    expect(env.lines.some((l) => l.includes("talk: refused a listen-start from device far"))).toBe(
       true,
     );
   });

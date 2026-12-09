@@ -488,3 +488,45 @@ fn the_dim_keeps_half_of_every_colour() {
         }
     ));
 }
+
+#[test]
+fn a_stop_refused_or_unavailable_shows_the_calm_error_and_closes_by_itself() {
+    for (reason, text) in [
+        (StopReason::Refused, STOP_REFUSED),
+        (StopReason::Unavailable, STOP_UNAVAILABLE),
+    ] {
+        let mut o = Overlay::default();
+        assert_eq!(o.begin(0), Event::ListenStart);
+        o.hear(true, 100);
+        o.stop(reason, 200, &M);
+        assert_eq!(o.talk(), &Talk::with_text(TalkState::Error, text));
+        assert!(o.fit().is_some());
+        // Capturing stopped: no speech is heard any more.
+        assert!(!o.speech);
+        assert_eq!(o.next_at(1000), Some(200 + ERROR_MS));
+        assert_eq!(o.poll(200 + ERROR_MS), None);
+        assert!(!o.open());
+    }
+}
+
+#[test]
+fn a_stop_cap_or_busy_changes_nothing_on_screen() {
+    for reason in [StopReason::Cap, StopReason::Busy] {
+        let mut o = Overlay::default();
+        o.begin(0);
+        o.hear(true, 100);
+        o.stop(reason, 200, &M);
+        assert_eq!(o.talk(), &Talk::of(TalkState::Listening));
+        assert!(!o.speech);
+    }
+}
+
+#[test]
+fn a_stop_after_the_overlay_closed_opens_nothing() {
+    let mut o = Overlay::default();
+    o.stop(StopReason::Refused, 0, &M);
+    assert!(!o.open());
+    let mut o = showing(reply("Done.", false));
+    o.stop(StopReason::Unavailable, 10, &M);
+    assert_eq!(o.talk().state, TalkState::Reply);
+}

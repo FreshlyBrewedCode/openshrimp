@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use shrimp_core::frame::{frame_of, Frame};
 use shrimp_core::layout::Answer;
-use shrimp_core::protocol::{HubMessage, Scene, Talk};
+use shrimp_core::protocol::{HubMessage, Scene, StopReason, Talk};
 use shrimp_core::time::Ms;
 use shrimp_core::widget::Widget;
 
@@ -45,6 +45,8 @@ pub enum Effect {
     Refused(String),
     /// What the shrimp overlay shows now (`talk`): the main loop hands it to the overlay.
     Talk(Talk),
+    /// Stop capturing audio (`stop`, voice): the main loop hands it to the overlay.
+    Stop(StopReason),
 }
 
 /// A Choice answered on this device.
@@ -216,6 +218,7 @@ impl Hub {
             }
             HubMessage::Ack { n } => Effect::Ack(n),
             HubMessage::Talk(t) => Effect::Talk(t),
+            HubMessage::Stop(r) => Effect::Stop(r),
             HubMessage::Unknown => Effect::None,
             HubMessage::Error {
                 code,

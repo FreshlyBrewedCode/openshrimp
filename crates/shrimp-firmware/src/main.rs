@@ -1310,6 +1310,15 @@ fn main() -> anyhow::Result<()> {
                             dirty = true;
                             pending_rx.get_or_insert(t);
                         }
+                        Effect::Stop(reason) => {
+                            // No microphone yet (voice capture is its own subtask): only the
+                            // overlay's calm bubble for a refused or unavailable listen.
+                            let ms = t / 1000;
+                            log::info!("NUM|talk|stop|reason={reason:?}");
+                            talk.stop(reason, ms, &FontMeasure);
+                            dirty = true;
+                            pending_rx.get_or_insert(t);
+                        }
                         Effect::Challenge { v, hub_id, nonce } => {
                             let since_open = t_open.map_or(-1, |o| (t - o) / 1000);
                             if !matches!(link, Link::Challenge(_)) {

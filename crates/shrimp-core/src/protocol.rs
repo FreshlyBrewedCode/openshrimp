@@ -201,8 +201,36 @@ enum Raw {
         #[serde(default)]
         yes: Option<String>,
     },
+    Stop {
+        reason: String,
+    },
     #[serde(other)]
     Unknown,
+}
+
+/// Why the hub tells the device to stop capturing audio (`stop`, voice, epic #102).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    /// 30 s reached: the audio so far is kept, the press still sends it.
+    Cap,
+    /// This link may not talk (`--remote-talk`, until the link is encrypted).
+    Refused,
+    /// Voice is not set up on the hub.
+    Unavailable,
+    /// The shrimp is still on the last sentence (the hub's talk state says what to show).
+    Busy,
+}
+
+impl StopReason {
+    pub fn from_name(s: &str) -> Option<StopReason> {
+        Some(match s {
+            "cap" => StopReason::Cap,
+            "refused" => StopReason::Refused,
+            "unavailable" => StopReason::Unavailable,
+            "busy" => StopReason::Busy,
+            _ => return None,
+        })
+    }
 }
 
 /// What the shrimp overlay shows, as the hub's `talk` message says (the talk flow, #108;
@@ -323,6 +351,9 @@ pub enum HubMessage {
     /// What the shrimp overlay shows (a `talk` in a state this core does not know is
     /// [`HubMessage::Unknown`]).
     Talk(Talk),
+    /// Stop capturing audio (voice, epic #102; a reason this core does not know is
+    /// [`HubMessage::Unknown`]).
+    Stop(StopReason),
     /// A message type this core does not know (a newer hub): ignore it.
     Unknown,
 }
@@ -405,6 +436,9 @@ impl HubMessage {
                 }),
                 None => HubMessage::Unknown,
             },
+            Raw::Stop { reason } => StopReason::from_name(&reason)
+                .map(HubMessage::Stop)
+                .unwrap_or(HubMessage::Unknown),
             Raw::Unknown => HubMessage::Unknown,
         })
     }
@@ -587,6 +621,24 @@ mod tests {
         // A state a newer hub knows: ignored, like any message this core does not know.
         assert_eq!(
             HubMessage::parse(r#"{"t":"talk","state":"singing"}"#).unwrap(),
+            HubMessage::Unknown
+        );
+    }
+
+    #[test]
+    fn parses_the_hubs_stop() {
+        for (name, reason) in [
+            ("cap", StopReason::Cap),
+            ("refused", StopReason::Refused),
+            ("unavailable", StopReason::Unavailable),
+            ("busy", StopReason::Busy),
+        ] {
+            let json = alloc::format!(r#"{{"t":"stop","reason":"{name}"}}"#);
+            assert_eq!(HubMessage::parse(&json).unwrap(), HubMessage::Stop(reason));
+        }
+        // A reason a newer hub knows: ignored.
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"stop","reason":"tired"}"#).unwrap(),
             HubMessage::Unknown
         );
     }

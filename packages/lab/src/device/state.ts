@@ -1,5 +1,6 @@
 import type { Define, Event, HubMessage, Patch, Scene, Talk } from "@openshrimp/protocol";
 import type { WidgetSpec } from "@openshrimp/schema";
+import { stopTalk } from "../sim/overlay.ts";
 import { renderable } from "./renderable.ts";
 
 /**
@@ -113,9 +114,12 @@ export function receive(s: DeviceState, m: HubMessage, deviceNow: number): Devic
       };
     case "talk":
       return { ...s, talk: m };
-    // Stop streaming audio: the simulator sends none (it has no microphone yet).
-    case "stop":
-      return s;
+    // Stop streaming audio: the simulator sends none (it has no microphone yet), but a refused
+    // or unavailable listen shows the overlay's calm error bubble (as the core does).
+    case "stop": {
+      const talk = stopTalk(s.talk, m.reason);
+      return talk === s.talk ? s : { ...s, talk };
+    }
     case "define": {
       const held = s.widgets[m.id];
       if (held && held.define.rev === m.rev) return s;

@@ -78,6 +78,23 @@ describe("receiving", () => {
     expect(s.talk).toEqual({ t: "talk", state: "idle" });
   });
 
+  test("a stop refused or unavailable while listening shows the calm error bubble", () => {
+    const listening: HubMessage = { t: "talk", state: "listening" };
+    let s = run(connected(), listening, { t: "stop", reason: "refused" });
+    expect(s.talk).toEqual({ t: "talk", state: "error", text: "I can't talk over this link yet." });
+    s = run(connected(), listening, { t: "stop", reason: "unavailable" });
+    expect(s.talk).toEqual({
+      t: "talk",
+      state: "error",
+      text: "Voice isn't set up on my hub yet.",
+    });
+    const before = run(connected(), listening);
+    expect(receive(before, { t: "stop", reason: "cap" }, 5_000)).toBe(before);
+    expect(receive(before, { t: "stop", reason: "busy" }, 5_000)).toBe(before);
+    const idle = connected();
+    expect(receive(idle, { t: "stop", reason: "refused" }, 5_000)).toBe(idle);
+  });
+
   test("a sentence and a talk answer go out as numbered events", () => {
     const said = act(connected(), { kind: "say", text: "hello" }, 5_000);
     expect(said.event).toEqual({ t: "event", n: 100, kind: "say", text: "hello" });

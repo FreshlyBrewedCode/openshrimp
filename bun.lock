@@ -21,6 +21,7 @@
         "@agentclientprotocol/claude-agent-acp": "0.116.0",
         "@agentclientprotocol/sdk": "2.13.2",
         "@modelcontextprotocol/sdk": "1.32.2",
+        "@openshrimp/link": "workspace:*",
         "@openshrimp/os": "workspace:*",
         "@openshrimp/protocol": "workspace:*",
         "@openshrimp/schema": "workspace:*",
@@ -33,6 +34,7 @@
       "name": "@openshrimp/lab",
       "version": "0.0.0",
       "dependencies": {
+        "@openshrimp/link": "workspace:*",
         "@openshrimp/os": "workspace:*",
         "@openshrimp/protocol": "workspace:*",
         "@openshrimp/schema": "workspace:*",
@@ -47,6 +49,10 @@
         "@vitejs/plugin-react": "6.3.1",
         "vite": "8.4.1",
       },
+    },
+    "packages/link": {
+      "name": "@openshrimp/link",
+      "version": "0.0.0",
     },
     "packages/os": {
       "name": "@openshrimp/os",
@@ -110,6 +116,8 @@
     "@openshrimp/hub": ["@openshrimp/hub@workspace:packages/hub"],
 
     "@openshrimp/lab": ["@openshrimp/lab@workspace:packages/lab"],
+
+    "@openshrimp/link": ["@openshrimp/link@workspace:packages/link"],
 
     "@openshrimp/os": ["@openshrimp/os@workspace:packages/os"],
 

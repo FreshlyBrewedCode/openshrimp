@@ -77,6 +77,8 @@
             # the shell and anything else reading that file stay in step.
             (pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml)
             pkgs.wasm-bindgen-cli
+            # wasm-opt, for the WebAssembly build of shrimp-link (`bun run link:build`).
+            pkgs.binaryen
             pkgs.cargo-watch
           ];
 

@@ -1,0 +1,15 @@
+{
+  "name": "@openshrimp/link",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The device link (protocol version 3: Noise NK/NX, the signed payload, the pairing PAKE) as WebAssembly: crates/shrimp-link for the hub (Bun) and the lab's simulator (the browser)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./bun": "./src/bun.ts"
+  },
+  "scripts": {
+    "build": "bun scripts/build.ts"
+  }
+}

@@ -704,6 +704,8 @@ fn main() -> anyhow::Result<()> {
     // its `ack`), the hub's `stop` holding the capture until the next listen, and a level the
     // overlay draws next.
     let mut listen_n: Option<u32> = None;
+    // The hub's scene holds under the overlay (see `hold` in the loop).
+    let mut scene_held = false;
     let mut capture_held = false;
     let mut level_due = false;
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
@@ -940,6 +942,10 @@ fn main() -> anyhow::Result<()> {
         // The overlay's next picture or timer, and the end of the double press's window.
         for t in [talk_at, double.next_at()].into_iter().flatten() {
             wake = wake.min(t * 1000);
+        }
+        // A held scene moves in as soon as the shrimp has sunk.
+        if scene_held {
+            wake = wake.min(now + 50_000);
         }
         // The press clock's next step or frame, the OS's "Off", the tiles closing by themselves.
         // An option filling (a full row of the ask redrawn, 30 to 50 ms) runs at 20 fps, the
@@ -1898,8 +1904,15 @@ fn main() -> anyhow::Result<()> {
             dirty = true;
         }
 
+        let hub_shown = !target.panes.iter().any(|p| p.widget.starts_with('~'));
+        // While the shrimp overlay shows, the hub's scene underneath holds (#123: a move under
+        // the overlay ran about 10 ms a frame slower on the board and fell back to crisp): a
+        // newer scene moves in once the shrimp has sunk; a widget that changes meanwhile is
+        // redrawn as it is (under the dim), not morphed.
+        let hold = talk.shows(now_ms) && showing == Showing::Hub(None) && hub_shown;
         // The frame at rest for what should be on screen.
         let next = match &showing {
+            Showing::Hub(None) if hold => target.clone(),
             Showing::Boot => locals.boot.frame.clone(),
             Showing::NoHub(w) => locals.no_hub(w).frame.clone(),
             Showing::Hub(None) => hub.frame.clone().unwrap_or_else(empty_frame),
@@ -1921,6 +1934,13 @@ fn main() -> anyhow::Result<()> {
             budget_us: settings.budget as i64 * 1000,
             clock: clock.now().unwrap_or(0),
         };
+        if hold != scene_held {
+            scene_held = hold;
+            log::info!(
+                "talk: the scene {} under the overlay",
+                if hold { "holds" } else { "moves again" }
+            );
+        }
         if next != target {
             // Between two pictures of the hub (the strip included) the panes move; to and from
             // the device's own screens it cuts.
@@ -1965,6 +1985,7 @@ fn main() -> anyhow::Result<()> {
             dirty = true;
         } else if hub.changed()
             && can_move
+            && !hold
             && !os_now
             && !os_shown
             && settings.morph.scope().is_some()

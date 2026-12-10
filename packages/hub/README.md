@@ -64,7 +64,7 @@ Third-party notices (the sandbox's engine): [NOTICE.md](NOTICE.md).
   `openshrimp say` and `openshrimp brain log | status`.
 - `voice/`: voice (epic #102, guide: [docs/agents/hub.md](../../docs/agents/hub.md#voice-speech-to-text)).
   `voice.ts` (`Voice`: listen-start, audio chunks, listen-end per device connection into the talk
-  flow), `intake.ts` (an utterance's chunks in order: gaps, repeats, the start-up click, the
+  flow), `intake.ts` (an utterance's chunks in order: gaps, repeats, the
   30 s cap), `speech.ts` (the `SpeechToText` interface and `WorkerSpeech`: the warm worker
   process, its load on the first listen and its idle stop), `worker.ts` (the worker itself:
   Silero VAD and Parakeet through sherpa-onnx), `model.ts` (the model files, their checksums,

@@ -157,10 +157,15 @@ Test vectors (`src/audio.test.ts` checks them): the chunk `seq 0x01020304`, audi
 is `01 04 03 02 01 aa bb cc dd`. The samples `0, 100, 50, −50` from the state `{0, 0}` encode to
 the block `00 00 00 00 70 f7` (codes 0, 7, 7, 15) and decode to `0, 11, 41, −22`.
 
+**The start:** the hub answers a `listen-start` (`ack`, or `stop` when it refuses) at once,
+also on the first listen while its speech to text still loads (the frames wait in memory until
+`listen-end`). A device may stream from its `ack` on.
+
 **What the hub does with it:** per device connection, chunks between `listen-start` and
 `listen-end` are put back in order (a few may come early and wait; a missing one is counted and
-skipped, never fatal; a repeat is dropped), the first 100 ms are dropped (the codec clicks when
-the capture starts), at most 30 s are kept (past that: `stop` `cap`, and `listen-end` still sends
+skipped, never fatal; a repeat is dropped), nothing is cut from the start (a codec's start-up
+click is the device's to drop before its first frame: the board drops its codec's settling
+blocks), at most 30 s are kept (past that: `stop` `cap`, and `listen-end` still sends
 the 30 s), and an utterance with no `listen-end` within 60 s is thrown away. A chunk with no
 utterance open is dropped.
 

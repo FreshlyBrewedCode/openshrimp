@@ -19,7 +19,9 @@ import { BUBBLES } from "../talk.ts";
 import { FakeDevice, hello, ManualClock } from "../test-kit.ts";
 import { TokenStore } from "../tokens.ts";
 import { FakeSpeech } from "./fake.ts";
-import { DROP_START_MS, MAX_UTTERANCE_MS } from "./intake.ts";
+import { MAX_UTTERANCE_MS } from "./intake.ts";
+import { WorkerSpeech, type SpeechToText } from "./speech.ts";
+import { voiceModel } from "./model.ts";
 import { UTTERANCE_TIMEOUT_MS } from "./voice.ts";
 import { writeWav } from "./wav.ts";
 
@@ -60,7 +62,9 @@ function frames(samples: Int16Array, format: AudioFormat = "pcm16"): Uint8Array[
   return out;
 }
 
-async function start(opts: Partial<ServeOptions> & { speech?: FakeSpeech | null } = {}) {
+async function start<S extends SpeechToText = FakeSpeech>(
+  opts: Partial<ServeOptions> & { speech?: S | null } = {},
+) {
   const config = mkdtempSync(join(tmpdir(), "osh-voice-config-"));
   const data = mkdtempSync(join(tmpdir(), "osh-voice-data-"));
   cleanups.push(() => rmSync(config, { recursive: true, force: true }));
@@ -72,7 +76,7 @@ async function start(opts: Partial<ServeOptions> & { speech?: FakeSpeech | null 
   const clock = new ManualClock(Date.now());
   const lines: string[] = [];
   let brain: FakeBrain | null = null;
-  const speech = opts.speech === undefined ? new FakeSpeech() : opts.speech;
+  const speech = (opts.speech === undefined ? new FakeSpeech() : opts.speech) as S | null;
   const serving = serve({
     dev: true,
     port: 0,
@@ -126,12 +130,12 @@ describe("voice: a sentence from a device's audio", () => {
     await until(() => env.talk().state === "reply");
     expect(env.brain()!.sent).toEqual(["remind me to call the dentist at three"]);
     expect(env.talk().text).toBe("You said: remind me to call the dentist at three");
-    // The start-up click is dropped: 2 s in, 1.9 s heard.
-    expect(env.speech.calls[0]!.length).toBe(((2000 - DROP_START_MS) / 1000) * AUDIO_RATE);
+    // Nothing is cut from the start (the board drops its codec's settling itself): 2 s in, 2 s heard.
+    expect(env.speech.calls[0]!.length).toBe(2 * AUDIO_RATE);
     // The brain log has the transcript like a typed sentence, marked as voice; never the audio.
     const said = readBrainLog(join(env.data, "brain")).find((e) => e.kind === "say");
     expect(said).toMatchObject({ kind: "say", from: "device desk (unsigned)", source: "voice" });
-    expect(env.lines.some((l) => l.includes("sent 1.9 s of audio (100 chunks, pcm16)"))).toBe(true);
+    expect(env.lines.some((l) => l.includes("sent 2.0 s of audio (100 chunks, pcm16)"))).toBe(true);
     expect(env.device.of("ack").map((a) => a.n)).toEqual([1, 2]);
   });
 
@@ -140,7 +144,7 @@ describe("voice: a sentence from a device's audio", () => {
     env.speak(tone(1500), "ima-adpcm");
     await until(() => env.talk().state === "reply");
     expect(env.brain()!.sent).toHaveLength(1);
-    expect(env.speech.calls[0]!.length).toBe(((1500 - DROP_START_MS) / 1000) * AUDIO_RATE);
+    expect(env.speech.calls[0]!.length).toBe(1.5 * AUDIO_RATE);
   });
 
   test("silence or noise sends no sentence: the overlay closes quietly", async () => {
@@ -200,8 +204,8 @@ describe("voice: a sentence from a device's audio", () => {
     for (const i of order) env.device.sendBinary(f[i]!);
     env.device.send({ t: "event", kind: "listen-end" });
     await until(() => env.talk().state === "reply");
-    // 49 of 50 chunks (frame 4 lost), minus the 100 ms click.
-    expect(env.brain()!.sent).toEqual([`${(49 * 320 - 1600).toString()}`]);
+    // 49 of 50 chunks (frame 4 lost).
+    expect(env.brain()!.sent).toEqual([`${(49 * 320).toString()}`]);
     expect(env.lines.some((l) => l.includes("1 missing, 1 repeated or late"))).toBe(true);
   });
 
@@ -361,7 +365,7 @@ describe("openshrimp voice say: a WAV file over a real WebSocket, as a device se
     });
     expect(out.join("\n")).toContain("> You said: remind me to call the dentist at three");
     expect(code).toBe(0);
-    expect(env.lines.some((l) => l.includes("sent 0.5 s of audio (30 chunks, ima-adpcm)"))).toBe(
+    expect(env.lines.some((l) => l.includes("sent 0.6 s of audio (30 chunks, ima-adpcm)"))).toBe(
       true,
     );
     expect(readFileSync(wav).length).toBeGreaterThan(0);
@@ -381,5 +385,60 @@ describe("openshrimp voice say: a WAV file over a real WebSocket, as a device se
     });
     expect(code).toBe(0);
     expect(out.join("\n")).toContain("nothing heard");
+  });
+});
+
+// The first listen after a hub start (or after the worker's idle stop) loads the model, which
+// takes seconds. The board streams only once the hub has taken the listen (its `ack`) and keeps
+// just 100 ms before that, so the answer must never wait on the model: the audio waits in memory
+// until `listen-end`, and a model that fails to load is said then, not by holding the start.
+describe("voice: the first listen does not wait for the model", () => {
+  const FAKE_WORKER = join(import.meta.dir, "fake-worker.ts");
+  const slowWorker = (env: Record<string, string>) =>
+    new WorkerSpeech({
+      model: voiceModel("/nowhere"),
+      clock: new ManualClock(Date.now()),
+      script: FAKE_WORKER,
+      env: { ...process.env, FAKE_WORKER_LOAD_MS: "800", ...env },
+    });
+
+  test("the ack comes before the (slow) worker is ready; the audio sent meanwhile is heard in full, from its first sample", async () => {
+    const speech = slowWorker({});
+    const env = await start({ speech });
+    cleanups.push(() => speech.stop());
+    env.device.send({ t: "event", n: 1, kind: "listen-start", format: "pcm16", rate: 16000 });
+    // Answered at once: the ack and `listening`, no stop, while the model still loads.
+    expect(env.device.of("ack").map((a) => a.n)).toEqual([1]);
+    expect(env.device.of("stop")).toEqual([]);
+    expect(env.talk().state).toBe("listening");
+    expect(speech.state()).toBe("loading");
+    // A sentence spoken at once: "speech" from the very first sample, 1 s, sent while it loads.
+    const clip = tone(1000);
+    for (const f of frames(clip)) env.device.sendBinary(f);
+    await Bun.sleep(100);
+    expect(speech.state()).toBe("loading");
+    env.device.send({ t: "event", n: 2, kind: "listen-end" });
+    await until(() => env.talk().state === "reply", 5000);
+    // The fake worker says how many samples it got: every one, nothing cut from the start.
+    expect(env.brain()!.sent).toEqual([`${clip.length} samples`]);
+    expect(speech.state()).toBe("ready");
+  });
+
+  test("a model that fails to load is said at listen-end (the calm bubble), never by holding the start", async () => {
+    const speech = slowWorker({ FAKE_WORKER_LOAD_FAIL: "1" });
+    const env = await start({ speech });
+    cleanups.push(() => speech.stop());
+    env.device.send({ t: "event", n: 1, kind: "listen-start", format: "pcm16", rate: 16000 });
+    expect(env.device.of("ack").map((a) => a.n)).toEqual([1]);
+    expect(env.talk().state).toBe("listening");
+    for (const f of frames(tone(1000))) env.device.sendBinary(f);
+    // The failed warm-up is not news to the device: it keeps listening, nothing is stopped.
+    await until(() => speech.state() === "failed", 5000);
+    expect(env.device.of("stop")).toEqual([]);
+    expect(env.talk().state).toBe("listening");
+    env.device.send({ t: "event", n: 2, kind: "listen-end" });
+    await until(() => env.talk().state === "error", 5000);
+    expect(env.talk().text).toBe(BUBBLES.voiceFailed);
+    expect(env.brain()?.sent ?? []).toEqual([]);
   });
 });

@@ -2,6 +2,8 @@
  * A stand-in for the speech worker in tests (no model, no native code): the same NDJSON on
  * stdin and stdout as `worker.ts`. "Speech" is any sample above 1000; the text says how many
  * samples came. `FAKE_WORKER_CRASH=1`: it exits at the first transcription.
+ * `FAKE_WORKER_LOAD_MS=<ms>`: the load takes that long (a cold model). `FAKE_WORKER_LOAD_FAIL=1`:
+ * the load fails (a broken model).
  */
 let buffer = "";
 const decoder = new TextDecoder();
@@ -12,6 +14,11 @@ for await (const chunk of Bun.stdin.stream()) {
     const r = JSON.parse(buffer.slice(0, nl)) as { id: number; op: string; pcm?: string };
     buffer = buffer.slice(nl + 1);
     if (r.op === "load") {
+      await Bun.sleep(Number(process.env.FAKE_WORKER_LOAD_MS ?? 0));
+      if (process.env.FAKE_WORKER_LOAD_FAIL === "1") {
+        reply({ id: r.id, ok: false, error: "the fake model is broken" });
+        continue;
+      }
       process.stderr.write("fake worker: loaded\n");
       reply({ id: r.id, ok: true, loadMs: 5, rss: 42 });
       continue;

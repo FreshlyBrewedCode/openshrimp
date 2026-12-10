@@ -21,9 +21,25 @@
 import { createRequire } from "node:module";
 
 export const SAMPLE_RATE = 16_000;
-/** Margin kept before the first speech and after the last (s): soft starts and endings. */
-const PAD_BEFORE_S = 0.5;
-const PAD_AFTER_S = 0.35;
+/**
+ * Margin kept before the first speech and after the last (s): soft starts and endings. The
+ * detector marks speech late (it needs a few 32 ms windows to be sure, and a soft "wh" or "t" is
+ * below its threshold), so the margin before is the wider one.
+ */
+export const PAD_BEFORE_S = 0.5;
+export const PAD_AFTER_S = 0.35;
+
+/**
+ * The span to recognize: from the detector's first speech to its last, with the margins, inside
+ * the audio (speech at the very first sample keeps the very first sample); null for none.
+ */
+export function paddedSpan(first: number, last: number, length: number): [number, number] | null {
+  if (first < 0 || last <= first) return null;
+  return [
+    Math.max(0, first - Math.round(PAD_BEFORE_S * SAMPLE_RATE)),
+    Math.min(length, last + Math.round(PAD_AFTER_S * SAMPLE_RATE)),
+  ];
+}
 
 interface Segment {
   start: number;
@@ -127,11 +143,7 @@ function speechSpan(samples: Float32Array): [number, number] | null {
   }
   vad!.flush();
   take();
-  if (first < 0) return null;
-  return [
-    Math.max(0, first - Math.round(PAD_BEFORE_S * SAMPLE_RATE)),
-    Math.min(samples.length, last + Math.round(PAD_AFTER_S * SAMPLE_RATE)),
-  ];
+  return paddedSpan(first, last, samples.length);
 }
 
 function transcribe(r: Extract<Request, { op: "transcribe" }>) {

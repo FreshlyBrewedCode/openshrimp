@@ -9,9 +9,11 @@ import { AUDIO_RATE, chunkError, decodeChunk, type AudioFormat } from "@openshri
  *   what was already taken (a repeat) is dropped. Gaps are counted and logged, never fatal: the
  *   rest of the sentence still counts. (Over TCP nothing comes out of order; a GATT link later
  *   might.)
- * - **The start-up click:** the first `DROP_START_MS` of every utterance are dropped (the codec
- *   clicks when the capture starts: spike #88 saw −6 dBFS in the first 100 ms). The user is
- *   still finishing the double press then.
+ * - **Nothing is cut from the start.** A codec's start-up click is the device's to drop: the
+ *   board drops its codec's settling blocks itself before the first frame (`SETTLE_BLOCKS` in
+ *   the firmware's `audio.rs`, #123), and a file (`openshrimp voice say`) has no click. The hub
+ *   used to drop another 100 ms here (spike #88's click, from before the firmware settled), which
+ *   took the first word of a sentence spoken at once ("Two plus two" became "plus two").
  * - **The cap:** at most `MAX_UTTERANCE_MS` of audio are kept; past it the chunks are dropped
  *   and the caller tells the device to stop (`stop` `cap`). The audio so far still goes out on
  *   `listen-end`: a sentence is sent only when the person presses (the user's decision).
@@ -19,17 +21,14 @@ import { AUDIO_RATE, chunkError, decodeChunk, type AudioFormat } from "@openshri
 
 /** Audio kept per utterance at most (30 s: a spoken request, not a dictation). */
 export const MAX_UTTERANCE_MS = 30_000;
-/** Dropped from the start of every utterance: the codec's start-up click. */
-export const DROP_START_MS = 100;
 /** Chunks that may arrive ahead of a missing one before it is given up as a gap. */
 export const REORDER_WINDOW = 8;
 
 const MAX_SAMPLES = (MAX_UTTERANCE_MS / 1000) * AUDIO_RATE;
-const DROP_SAMPLES = (DROP_START_MS / 1000) * AUDIO_RATE;
 
 export interface Utterance {
   format: AudioFormat;
-  /** 16-bit mono samples at `AUDIO_RATE`, the start-up click dropped. */
+  /** 16-bit mono samples at `AUDIO_RATE`, from the first chunk on. */
   samples: Int16Array;
   /** Chunks taken in, in order. */
   chunks: number;
@@ -51,7 +50,6 @@ export class Assembly {
   private readonly early = new Map<number, Uint8Array>();
   private readonly parts: Int16Array[] = [];
   private kept = 0;
-  private toDrop = DROP_SAMPLES;
   private readonly stats = { chunks: 0, missing: 0, late: 0, overCap: 0, bad: 0 };
 
   constructor(readonly format: AudioFormat) {}
@@ -113,11 +111,6 @@ export class Assembly {
   private take(audio: Uint8Array) {
     this.stats.chunks++;
     let s = decodeChunk(this.format, audio);
-    if (this.toDrop > 0) {
-      const n = Math.min(this.toDrop, s.length);
-      this.toDrop -= n;
-      s = s.subarray(n);
-    }
     const room = MAX_SAMPLES - this.kept;
     if (room <= 0) {
       this.stats.overCap++;

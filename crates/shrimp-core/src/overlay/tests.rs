@@ -214,7 +214,8 @@ fn speech_holds_the_silence_and_it_counts_again_when_speech_stops() {
     o.begin(0);
     o.hear(true, 2000);
     assert_eq!(o.poll(20_000), None);
-    assert_eq!(o.next_at(20_000), None);
+    // Speech holds the silence, not the cap.
+    assert_eq!(o.next_at(20_000), Some(LISTEN_CAP_MS));
     o.hear(false, 20_000);
     assert_eq!(o.poll(20_000 + SILENCE_MS - 1), None);
     assert_eq!(o.poll(20_000 + SILENCE_MS), dismiss());
@@ -811,4 +812,84 @@ fn the_bars_follow_the_microphone_in_steps() {
     // Thinking: the level is gone, and a reading changes nothing.
     o.press(Button::Middle, up);
     assert!(!o.level(3));
+}
+
+// ---------- the microphone never streams unseen or for ever (the device review) ----------
+
+#[test]
+fn a_listen_ends_at_the_cap_even_while_speech_goes_on() {
+    // The hub caps a listen at 30 s of audio; should its `stop` never come, the device ends the
+    // listen itself 5 s later, as the middle press does: `listen-end`, the dots.
+    let mut o = Overlay::default();
+    o.begin(1000);
+    o.hear(true, 1500);
+    assert_eq!(o.next_at(2000), Some(1000 + LISTEN_CAP_MS));
+    assert_eq!(o.poll(1000 + LISTEN_CAP_MS - 1), None);
+    assert_eq!(
+        o.poll(1000 + LISTEN_CAP_MS),
+        Some(Event::ListenEnd { text: None })
+    );
+    assert_eq!(o.talk().state, TalkState::Thinking);
+    assert_eq!(LISTEN_CAP_MS, 35_000);
+}
+
+#[test]
+fn the_cap_counts_from_the_listen_start_not_from_the_last_speech() {
+    let mut o = Overlay::default();
+    o.begin(0);
+    // Speech on and off: the silence's count starts again each time, the cap's does not.
+    for t in (1000..LISTEN_CAP_MS - 4000).step_by(4000) {
+        o.hear(true, t);
+        o.hear(false, t + 2000);
+        assert_eq!(o.poll(t + 2000), None);
+    }
+    assert_eq!(o.poll(LISTEN_CAP_MS), Some(Event::ListenEnd { text: None }));
+}
+
+#[test]
+fn a_listen_the_hub_opened_here_is_capped_from_its_own_start() {
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 1000);
+    o.hub(reply("For how long?", true), 2000, &M);
+    assert!(o.hub(Talk::of(TalkState::Listening), 9000, &M).is_some());
+    o.hear(true, 9500);
+    assert_eq!(o.poll(9000 + LISTEN_CAP_MS - 1), None);
+    assert_eq!(
+        o.poll(9000 + LISTEN_CAP_MS),
+        Some(Event::ListenEnd { text: None })
+    );
+}
+
+#[test]
+fn another_devices_listen_has_no_cap_here() {
+    // Nothing is captured here: the hub's state decides.
+    let mut o = showing(Talk::of(TalkState::Listening));
+    assert_eq!(o.poll(LISTEN_CAP_MS * 3), None);
+    assert!(o.open());
+}
+
+#[test]
+fn hidden_ends_this_devices_listen_and_nothing_else() {
+    // The control centre (or a dark panel) over a listen: it ends, `dismiss` (nothing said
+    // is sent).
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.hear(true, 100);
+    assert_eq!(o.hidden(200), dismiss());
+    assert!(!o.open());
+    // Another device's listen shown here, a reply, thinking, an approval: unchanged.
+    let mut o = showing(Talk::of(TalkState::Listening));
+    assert_eq!(o.hidden(100), None);
+    assert!(o.open());
+    for t in [
+        Talk::of(TalkState::Thinking),
+        reply("Ten.", false),
+        reply("For how long?", true),
+        approval(),
+    ] {
+        let mut o = showing(t.clone());
+        assert_eq!(o.hidden(100), None);
+        assert_eq!(o.talk(), &t);
+    }
 }

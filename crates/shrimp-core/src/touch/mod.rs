@@ -48,6 +48,17 @@ pub const PALM_QUIET_MS: Ms = T.palm_quiet_ms as Ms;
 pub const EDGE_BAND: f32 = T.edge_band;
 /// An option answers only once its pane has been at rest this long.
 pub const LIVE_MS: Ms = T.live_ms as Ms;
+/// Whether an option under a finger may answer (the device review): nothing on screen moves,
+/// and both the scene and the option's widget have stood still for [`LIVE_MS`] **before the
+/// finger landed** at `down`. An ask that arrived, moved or changed under a finger already
+/// resting on the glass answers nothing: a tap is up to [`TAP_MS`] long, longer than
+/// [`LIVE_MS`], so counting from the release would let a tap answer a question that came after
+/// the finger aimed. `still`: when the scene last moved or changed; `changed`: when the
+/// option's widget last changed in place (a `define` or `patch`), if it did.
+pub fn live(down: Ms, moving: bool, still: Ms, changed: Option<Ms>) -> bool {
+    !moving && down - still >= LIVE_MS && !matches!(changed, Some(c) if down - c < LIVE_MS)
+}
+
 /// A target that acts has a hit area of at least this (7 mm) in both directions.
 pub const TARGET: f32 = T.target;
 /// A target that only navigates may be this low at the full width.

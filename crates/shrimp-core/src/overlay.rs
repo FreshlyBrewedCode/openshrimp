@@ -63,6 +63,12 @@ pub const DOUBLE_MS: Ms = O.double_ms as Ms;
 pub const SILENCE_MS: Ms = O.silence_ms as Ms;
 /// An error bubble closes after this long.
 pub const ERROR_MS: Ms = O.error_ms as Ms;
+/// A listen this device holds ends here by itself, speech or not (the device review): the hub
+/// caps a listen at 30 s of audio (`stop` `cap`, protocol README, "The cap"); should that
+/// `stop` never come (a hub that hangs, a hub without the cap), the device ends the listen
+/// 5 s later as the middle press does (`listen-end`, the dots). The microphone never streams
+/// longer than this, whatever the room sounds like.
+pub const LISTEN_CAP_MS: Ms = 35_000;
 /// The bubble for a `stop` `refused` (the hub's `TALK_REFUSED`, `packages/hub/src/hub.ts`).
 pub const STOP_REFUSED: &str = "I can't talk over this link yet.";
 /// The bubble for a `stop` `unavailable` (the hub's `voiceOff`, `packages/hub/src/talk.ts`).
@@ -367,6 +373,9 @@ pub struct Overlay {
     /// Speech has been heard since this listen began: the bubble shows the level (the waves)
     /// from then on; until then the microphone.
     heard: bool,
+    /// When this device's listen began (its `listen-start`): [`LISTEN_CAP_MS`] counts from
+    /// here, not from the last speech.
+    listen_at: Ms,
 }
 
 impl Overlay {
@@ -471,7 +480,11 @@ impl Overlay {
         } else if !was_open && self.open() {
             self.mine = self.last;
         }
-        (self.mine && follows).then_some(Event::ListenStart { audio: None })
+        let starts = self.mine && follows;
+        if starts {
+            self.listen_at = now;
+        }
+        starts.then_some(Event::ListenStart { audio: None })
     }
 
     /// The double press: the overlay opens listening (or, open, starts listening again).
@@ -479,7 +492,20 @@ impl Overlay {
         self.set(Talk::of(TalkState::Listening), now, None);
         self.mine = true;
         self.last = true;
+        self.listen_at = now;
         Event::ListenStart { audio: None }
+    }
+
+    /// The overlay cannot be seen (the control centre, the hold's screens, a dark panel, a
+    /// preview): a listen of this device ends at once and says `dismiss` (the device review:
+    /// the microphone never streams while nobody can see that it listens; what was said is
+    /// thrown away, not sent). Anything else stays as it is.
+    pub fn hidden(&mut self, now: Ms) -> Option<Event> {
+        if self.talk.state == TalkState::Listening && self.mine {
+            self.dismiss(now)
+        } else {
+            None
+        }
     }
 
     /// Whether speech is heard now (the simulator: a sentence is typed). Speech holds the
@@ -607,9 +633,13 @@ impl Overlay {
     }
 
     /// The device's own timers at `now`: listening without speech closes (and says `dismiss`),
-    /// an error bubble closes (and says nothing).
+    /// a listen at [`LISTEN_CAP_MS`] ends as the middle press ends it (`listen-end`), an error
+    /// bubble closes (and says nothing).
     pub fn poll(&mut self, now: Ms) -> Option<Event> {
         match self.talk.state {
+            TalkState::Listening if self.mine && now - self.listen_at >= LISTEN_CAP_MS => {
+                self.press(Button::Middle, now)
+            }
             TalkState::Listening if self.mine && !self.speech && now - self.since >= SILENCE_MS => {
                 self.dismiss(now)
             }
@@ -630,7 +660,10 @@ impl Overlay {
         match self.talk.state {
             TalkState::Idle => None,
             TalkState::Thinking => Some(self.since + (t / DOT_STEP_MS + 1) * DOT_STEP_MS),
-            TalkState::Listening if self.mine && !self.speech => Some(self.since + SILENCE_MS),
+            TalkState::Listening if self.mine && !self.speech => {
+                Some((self.since + SILENCE_MS).min(self.listen_at + LISTEN_CAP_MS))
+            }
+            TalkState::Listening if self.mine => Some(self.listen_at + LISTEN_CAP_MS),
             TalkState::Listening => None,
             TalkState::Error => Some(self.since + ERROR_MS),
             TalkState::Reply | TalkState::Approval => self

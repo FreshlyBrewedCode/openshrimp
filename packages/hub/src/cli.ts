@@ -6,6 +6,7 @@ import {
   allowedHosts,
   configDir,
   dataDir,
+  DEFAULT_APP_DIR,
   DEFAULT_LAB_DIR,
   DEFAULT_PORT,
   lanListen,
@@ -493,6 +494,7 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "serve" && !action) {
     const labDir = process.env.OPENSHRIMP_LAB_DIR || DEFAULT_LAB_DIR;
+    const appDir = process.env.OPENSHRIMP_APP_DIR || DEFAULT_APP_DIR;
     const allowHosts = allowedHosts(values["allow-host"]);
     const data = dataDir(values["data-dir"]);
     const lan = lanListen(values.lan);
@@ -525,6 +527,7 @@ async function main(argv: string[]): Promise<number> {
       version: pkg.version,
       allowHosts,
       labDir,
+      appDir,
       dataDir: data,
       mcpFullSchema: mcpFullSchema(values["mcp-full-schema"]),
       devices,
@@ -549,6 +552,11 @@ async function main(argv: string[]): Promise<number> {
       serving.labServed
         ? `  lab     ${serving.url}/  (the simulator, in Hub mode)`
         : "  lab     not built: run `bun run lab:build` to serve the simulator here (or `bun run demo`)",
+    );
+    console.log(
+      serving.appServed
+        ? `  app     ${serving.url}/app/  (the phone app, on its mock for now)`
+        : "  app     not built: run `bun run app:build` to serve the phone app at /app/",
     );
     console.log(`  device  ws://127.0.0.1:${serving.port}/device`);
     console.log(

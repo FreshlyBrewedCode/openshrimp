@@ -36,7 +36,7 @@ import { memoryDirectory } from "./device-auth.ts";
 import { handlePair, PAIR_PATH, type LoopbackFlow } from "./pair-api.ts";
 import { Pairing } from "./pairing.ts";
 import { RefusalLog } from "./refusal-log.ts";
-import { hasLab, serveStatic } from "./static.ts";
+import { hasApp, hasLab, serveApp, serveStatic } from "./static.ts";
 import { TalkFlow, type TalkResult } from "./talk.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
 import { modelStatus } from "./voice/model.ts";
@@ -65,6 +65,8 @@ export const SAY_KEY_FILE = "say.key";
  *
  *   GET  /health            liveness and counts, no auth (nothing secret in it)
  *   GET  /, /assets/...     the built design lab (the simulator), when `labDir` holds a build
+ *   GET  /app/...           the built phone app (`packages/app`), when `appDir` holds a build, under
+ *                           a strict content security policy (static.ts `APP_CSP`)
  *   WS   /device            the device protocol, version 2 (clear text: today's firmware, the
  *                           simulator's fallback); `/device?v=3`: version 3, encrypted (Noise)
  *   GET  /link-key          the hub's public link key, for the simulator's development path
@@ -146,6 +148,8 @@ export interface ServeOptions {
   allowHosts?: string[];
   /** The built design lab to serve at `/`; nothing is served when it has no `index.html`. */
   labDir?: string;
+  /** The built phone app to serve at `/app/`; a 404 that says how to build it otherwise. */
+  appDir?: string;
   /** The data dir (data.ts): apps, stores, schedules. Without one nothing is kept. */
   dataDir?: string;
   /** The zone for wall-clock schedules; the hub's local zone by default. */
@@ -204,6 +208,8 @@ export interface Serving {
   url: string;
   /** The design lab is served at `/`. */
   labServed: boolean;
+  /** The phone app is served at `/app/`. */
+  appServed: boolean;
   /** What survives a restart; null without a data dir. */
   data: Data | null;
   /** The apps runtime; null without a data dir (apps need somewhere to live). */
@@ -311,6 +317,7 @@ export function serve(opts: ServeOptions): Serving {
   const pairRefusals = new RefusalLog((line) => log(`pairing: ${line}`), clock, 1);
   const hubName = opts.name ?? "OpenShrimp hub";
   const labDir = opts.labDir && hasLab(opts.labDir) ? opts.labDir : null;
+  const appDir = opts.appDir && hasApp(opts.appDir) ? opts.appDir : null;
   // The brains start on first use; they reach the hub's MCP server on the port we listen on.
   let mcpUrl = "";
   const brains = new Brains({
@@ -760,6 +767,9 @@ export function serve(opts: ServeOptions): Serving {
         return json({ error: "use PUT, GET or DELETE" }, 405, { Allow: "PUT, POST, GET, DELETE" });
       }
 
+      // The phone app owns /app and everything under it, built or not.
+      const app = serveApp(appDir, req, path);
+      if (app) return app;
       if (labDir) {
         const file = serveStatic(labDir, req, path);
         if (file) return file;
@@ -813,6 +823,7 @@ export function serve(opts: ServeOptions): Serving {
     port,
     url: `http://${HOST}:${port}`,
     labServed: labDir !== null,
+    appServed: appDir !== null,
     data,
     apps,
     ready,

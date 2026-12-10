@@ -98,6 +98,8 @@ Options:
   --voice-idle <min>  serve: speech to text stops this many minutes after its last use (default
                       10, env OPENSHRIMP_VOICE_IDLE); it loads again when a device listens
   --format <f>        voice transcribe, voice say: pcm16 (default) or ima-adpcm
+  --language <l>      voice transcribe: this language setting instead of voice.json's (auto, de,
+                      en, de,en)
   --lan-allow-unsigned  serve: TEMPORARY development switch: unsigned devices get in on the LAN
                       listener too (the firmware's first link check). Goes away with the pairing task (D4, to be filed)
   --config-dir <dir>  Where tokens, paired devices and the hub id live (default ~/.config/openshrimp, env OPENSHRIMP_CONFIG_DIR)
@@ -148,6 +150,7 @@ const STRING_OPTIONS = new Set([
   "job",
   "voice-idle",
   "format",
+  "language",
   "secrets",
   "url",
   "command",
@@ -259,6 +262,7 @@ async function main(argv: string[]): Promise<number> {
       job: { type: "string" },
       "voice-idle": { type: "string" },
       format: { type: "string" },
+      language: { type: "string" },
       secrets: { type: "string" },
       url: { type: "string" },
       command: { type: "string" },
@@ -481,12 +485,14 @@ async function main(argv: string[]): Promise<number> {
     }
     const code = await voiceCommand(action, arg, {
       dataDir: dataDir(values["data-dir"]),
+      configDir: configDir(values["config-dir"]),
       port: port === 0 ? DEFAULT_PORT : port,
       ...(values.format ? { format: values.format } : {}),
+      ...(values.language ? { language: values.language } : {}),
     });
     if (code !== null) return code;
     console.error(
-      "usage: openshrimp voice setup | status | transcribe <file.wav> | say <file.wav> [--format ima-adpcm]",
+      "usage: openshrimp voice setup | status | language [auto|de|en|de,en] | transcribe <file.wav> | say <file.wav> [--format ima-adpcm]",
     );
     return 1;
   }

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ManualClock, waitFor } from "../test-kit.ts";
 import { MODEL_FILES, modelStatus, setupVoice, voiceModel, type ModelFile } from "./model.ts";
+import { parseLanguage } from "./language.ts";
 import { WorkerSpeech, workerEnv } from "./speech.ts";
 import { PAD_AFTER_S, PAD_BEFORE_S, paddedSpan, SAMPLE_RATE } from "./worker.ts";
 import { readWav, writeWav } from "./wav.ts";
@@ -192,11 +193,13 @@ describe("WAV files", () => {
 });
 
 // The real model, opt in: OPENSHRIMP_VOICE_TEST_DATA=<a data dir after `voice setup`> (CI never
-// downloads it). With OPENSHRIMP_VOICE_TEST_WAV and _TEXT it also checks a spoken clip.
+// downloads it). With OPENSHRIMP_VOICE_TEST_WAV and _TEXT it also checks a spoken clip;
+// OPENSHRIMP_VOICE_TEST_LANGUAGE (auto, de, en, de,en; default auto) picks the language setting.
 const realData = process.env.OPENSHRIMP_VOICE_TEST_DATA;
+const realLanguage = parseLanguage(process.env.OPENSHRIMP_VOICE_TEST_LANGUAGE ?? "auto") ?? "auto";
 describe.skipIf(!realData)("the real model (opt in)", () => {
   test("loads; silence and noise are no speech; a clip comes out as its words", async () => {
-    const s = modelStatus(realData!);
+    const s = modelStatus(realData!, realLanguage);
     expect(s.ready).toBe(true);
     if (!s.ready) return;
     const clock = new ManualClock(Date.now());

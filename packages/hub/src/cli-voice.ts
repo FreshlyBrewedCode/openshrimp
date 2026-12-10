@@ -16,23 +16,51 @@ import {
 import { SCHEMA_VERSION } from "@openshrimp/schema";
 import { systemClock } from "./hub.ts";
 import { SAY_KEY_FILE } from "./server.ts";
-import { MODEL_FILES, modelStatus, setupVoice, totalBytes, voiceDir } from "./voice/model.ts";
+import {
+  describeLanguage,
+  formatLanguage,
+  loadVoiceConfig,
+  parseLanguage,
+  saveVoiceConfig,
+  type VoiceLanguage,
+} from "./voice/language.ts";
+import {
+  describePart,
+  filesFor,
+  missingFiles,
+  modelStatus,
+  PART_FILES,
+  partsFor,
+  partsOnDisk,
+  setupVoice,
+  totalBytes,
+  voiceDir,
+} from "./voice/model.ts";
 import { WorkerSpeech } from "./voice/speech.ts";
 import { readWav } from "./voice/wav.ts";
 
 /**
  * `openshrimp voice` (epic #102): set up speech to text and try it without a board.
  *
- *   voice setup                 fetch the model into <data dir>/voice/ (~670 MB, checksummed)
- *   voice status                is it set up; the running hub's speech state
+ *   voice setup                 fetch the language setting's models into <data dir>/voice/
+ *                               (checksummed; ~670 MB for auto)
+ *   voice status                the language setting, is it set up; the running hub's state
+ *   voice language [<l>]        show or set the language: auto, de, en, de,en (voice.json in
+ *                               the config dir; a running hub uses it after its next start)
  *   voice transcribe <a.wav>    the file through the detector and Parakeet, here (no hub)
  *   voice say <a.wav>           the file as a device would send it: listen-start, audio frames
  *                               at the speed of speech, listen-end, into the running hub's talk
  *                               flow; prints what the shrimp answers
  */
 
-export const VOICE_HELP = `  voice setup                    Fetch speech to text (~670 MB, checksummed) into the data dir
-  voice status                   Whether voice is set up, and the running hub's speech state
+export const VOICE_HELP = `  voice setup                    Fetch speech to text for the language setting (checksummed) into
+                                 the data dir: auto or en ~670 MB, de ~137 MB, de,en ~910 MB
+  voice status                   The language setting, whether it is set up, the running hub's state
+  voice language [auto|de|en|de,en]
+                                 Show or set which language you speak to the device: auto
+                                 (Parakeet finds it), de (a German model), en, or de,en (a
+                                 detector chooses per sentence). Then voice setup, and restart
+                                 the hub
   voice transcribe <file.wav> [--format ima-adpcm]
                                  Speech to text on a file, here (no hub): the text and the times
   voice say <file.wav> [--format ima-adpcm]
@@ -44,7 +72,11 @@ type Out = (line: string) => void;
 
 export interface VoiceCommandOptions {
   dataDir: string;
+  /** Where voice.json (the language setting) lives. */
+  configDir: string;
   port: number;
+  /** voice transcribe: this language setting instead of voice.json's. */
+  language?: string;
   format?: string;
   out?: Out;
   err?: Out;
@@ -83,17 +115,24 @@ export async function voiceCommand(
 ): Promise<number | null> {
   const out = o.out ?? console.log;
   const err = o.err ?? console.error;
+  const config = loadVoiceConfig(o.configDir);
+  if (!config.ok) err(`${config.error}; using "auto"`);
+  const mb = (n: number) => `${Math.round(n / 1e6)} MB`;
   if (action === "setup" && !file) {
+    const language = config.language;
     out(
-      `Speech to text: Parakeet TDT 0.6B v3 (NVIDIA, CC-BY-4.0) and Silero VAD (MIT), ${Math.round(totalBytes() / 1e6)} MB, into ${voiceDir(o.dataDir)}. About 1 GB of memory while loaded; it loads when a device listens and stops when unused.`,
+      `Speech to text for ${describeLanguage(language)}: ${partsFor(language)
+        .map(describePart)
+        .join(
+          ", ",
+        )}; ${mb(totalBytes(filesFor(language)))} in ${voiceDir(o.dataDir)}. ${memoryNote(language)} It loads when a device listens and stops when unused. Licences: CC-BY-4.0 (NVIDIA's models), MIT (Whisper, Silero VAD); NOTICE in that folder.`,
     );
     try {
       await setupVoice(o.dataDir, {
+        language,
         say: out,
         progress: (path, done, total) =>
-          out(
-            `    ${path}: ${Math.round((done / total) * 100)} % of ${Math.round(total / 1e6)} MB`,
-          ),
+          out(`    ${path}: ${Math.round((done / total) * 100)} % of ${mb(total)}`),
       });
     } catch (e) {
       err(`voice setup failed: ${(e as Error).message}`);
@@ -103,16 +142,48 @@ export async function voiceCommand(
     return 0;
   }
   if (action === "status" && !file) {
-    const s = modelStatus(o.dataDir);
+    out(
+      `language: ${formatLanguage(config.language)}, ${describeLanguage(config.language)} (${config.ok && config.exists ? config.file : "the default"})`,
+    );
+    const s = modelStatus(o.dataDir, config.language);
     out(s.ready ? `set up in ${s.model.dir}` : `not set up: ${s.why}`);
-    if (s.ready) for (const f of MODEL_FILES) out(`  ${f.path}  ${Math.round(f.bytes / 1e6)} MB`);
+    for (const p of partsOnDisk(o.dataDir))
+      out(
+        `  ${describePart(p)}: ${mb(totalBytes(PART_FILES[p]))}${partsFor(config.language).includes(p) ? "" : " (not used by this setting)"}`,
+      );
     try {
       const res = await fetch(`http://127.0.0.1:${o.port}/health`);
-      const h = (await res.json()) as { voice?: string };
-      out(`the hub on port ${o.port}: voice ${h.voice ?? "unknown (an older hub)"}`);
+      const h = (await res.json()) as { voice?: string; voiceLanguage?: string };
+      out(
+        `the hub on port ${o.port}: voice ${h.voice ?? "unknown (an older hub)"}${h.voiceLanguage ? `, language ${h.voiceLanguage}` : ""}`,
+      );
+      if (h.voiceLanguage && h.voiceLanguage !== formatLanguage(config.language))
+        out("  it started with another language: restart it to use this one");
     } catch {
       out(`no hub on port ${o.port}`);
     }
+    return 0;
+  }
+  if (action === "language") {
+    if (!file) {
+      out(`${formatLanguage(config.language)}: ${describeLanguage(config.language)}`);
+      return 0;
+    }
+    const language = parseLanguage(file);
+    if (!language) {
+      err(`the language is auto, de, en or de,en, not "${file}"`);
+      return 1;
+    }
+    saveVoiceConfig(o.configDir, language);
+    out(
+      `language: ${formatLanguage(language)}, ${describeLanguage(language)}. ${memoryNote(language)}`,
+    );
+    const missing = missingFiles(o.dataDir, language);
+    if (missing.length)
+      out(
+        `  next: openshrimp voice setup (fetches ${mb(totalBytes(missing))}), then restart the hub`,
+      );
+    else out("  set up already: restart the hub to use it");
     return 0;
   }
   if ((action === "transcribe" || action === "say") && file) {
@@ -126,7 +197,16 @@ export async function voiceCommand(
       return 1;
     }
     if (action === "say") return sayFile(samples, format, o.port, o.dataDir, out, err);
-    const s = modelStatus(o.dataDir);
+    let language: VoiceLanguage = config.language;
+    if (o.language) {
+      const l = parseLanguage(o.language);
+      if (!l) {
+        err(`--language is auto, de, en or de,en, not "${o.language}"`);
+        return 1;
+      }
+      language = l;
+    }
+    const s = modelStatus(o.dataDir, language);
     if (!s.ready) {
       err(`${s.why} (data dir ${o.dataDir})`);
       return 1;
@@ -138,8 +218,11 @@ export async function voiceCommand(
       const first = await speech.transcribe(roundTrip(samples, format));
       const total = Math.round(performance.now() - t0);
       out(first.text || "(no speech)");
+      const heard = first.recognizer
+        ? ` (${first.recognizer}${first.detected ? `, heard ${first.detected}` : ""})`
+        : "";
       out(
-        `  ${(samples.length / AUDIO_RATE).toFixed(1)} s of audio (${format}); speech ${(first.speechMs / 1000).toFixed(1)} s; load ${speech.lastLoadMs} ms; to text ${first.decodeMs} ms; ${total} ms in all; worker ${speech.lastRssMb} MB`,
+        `  ${(samples.length / AUDIO_RATE).toFixed(1)} s of audio (${format}); speech ${(first.speechMs / 1000).toFixed(1)} s; load ${speech.lastLoadMs} ms; to text ${first.decodeMs} ms; ${total} ms in all; worker ${speech.lastRssMb} MB${heard}`,
       );
       return 0;
     } catch (e) {
@@ -276,4 +359,13 @@ async function sayFile(
   } finally {
     ws.close();
   }
+}
+
+/** Memory while loaded, by setting (measured: packages/hub/eval/voice/README.md). */
+function memoryNote(l: VoiceLanguage): string {
+  const parts = partsFor(l);
+  if (parts.includes("parakeet") && parts.includes("german"))
+    return "About 1.3 GB of memory while loaded.";
+  if (parts.includes("german")) return "About 0.3 GB of memory while loaded.";
+  return "About 1 GB of memory while loaded.";
 }

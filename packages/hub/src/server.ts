@@ -42,6 +42,7 @@ import { OwnerService } from "./owner/service.ts";
 import { handlePhone, PHONE_PATH, type JoinFlow } from "./phone-api.ts";
 import { TalkFlow, type TalkResult } from "./talk.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
+import { formatLanguage, loadVoiceConfig } from "./voice/language.ts";
 import { modelStatus } from "./voice/model.ts";
 import { WorkerSpeech, type SpeechToText } from "./voice/speech.ts";
 import { Voice } from "./voice/voice.ts";
@@ -195,8 +196,9 @@ export interface ServeOptions {
   /** Tests: the brain for a role (`brain.json` in the config dir still decides which roles). */
   makeBrain?: BrainsOptions["make"];
   /**
-   * Speech to text (epic #102). Default: the Parakeet worker when `openshrimp voice setup` has
-   * fetched the model into the data dir, else none ("voice is not set up"). Tests: a FakeSpeech.
+   * Speech to text (epic #102). Default: the speech worker for the language setting
+   * (`voice.json` in the config dir) when `openshrimp voice setup` has fetched its models into
+   * the data dir, else none ("voice is not set up"). Tests: a FakeSpeech.
    */
   speech?: SpeechToText | null;
   /** The speech worker stops after this long unused (default 10 minutes, `--voice-idle`). */
@@ -461,8 +463,11 @@ export function serve(opts: ServeOptions): Serving {
       }
     }
   });
-  // Voice: a device's audio becomes a sentence for the talk flow. The model is the data dir's.
-  const model = opts.dataDir ? modelStatus(opts.dataDir) : null;
+  // Voice: a device's audio becomes a sentence for the talk flow. The models are the data
+  // dir's; which ones, the language setting's (the config dir's voice.json, read at start).
+  const voiceConfig = loadVoiceConfig(opts.tokens.dir);
+  if (!voiceConfig.ok) log(`voice: ${voiceConfig.error}; using the language "auto"`);
+  const model = opts.dataDir ? modelStatus(opts.dataDir, voiceConfig.language) : null;
   const speech: SpeechToText | null =
     opts.speech !== undefined
       ? opts.speech
@@ -635,6 +640,7 @@ export function serve(opts: ServeOptions): Serving {
           talk: hub.talkState().state,
           selfStarted: talk.selfStarted,
           voice: voice.state(),
+          voiceLanguage: formatLanguage(voiceConfig.language),
           secrets: opts.secrets
             ? { backend: opts.secrets.info.id, key: opts.secrets.info.key }
             : null,

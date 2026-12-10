@@ -27,9 +27,9 @@ and the lab's simulator (the browser), both as WebAssembly. Apache-2.0, like the
 - `pake`: **the PAKE seam.** `HubPake::start` → `finish(device_message, device_mac)` → the hub's
   mac; `DevicePake::reply` → `confirm(hub_mac)`; `draw_code`. Three passwords: `code:` · six
   digits, `qr:` · the QR secret, `join:` · a phone's enrolment secret (ADR 0014, #156; the
-  WebAssembly takes the kind `"join"`). Today SPAKE2 (`spake2 =0.4.0`) with
-  an HKDF/HMAC confirmation bound to `h`, as ADR 0010 proposes, **waiting for spike #110's
-  verdict** on the board; CPace would replace the inside of this module only.
+  WebAssembly takes the kind `"join"`). Today SPAKE2 (`spake2 =0.4.0`) with an HKDF/HMAC
+  confirmation bound to `h`, as ADR 0010 decided (spike #110 measured it on the board: kept);
+  CPace would replace the inside of this module only.
 - `address` (#147): the pairing address the QR code carries, `openshrimp:pair?v=1&k=…&s=…`
   (the device key and a 16-byte QR secret, 90 characters), `parse`, `draw_secret`; a vector in
   its tests, in the WebAssembly build's (`pairingAddress`, `drawQrSecret`) and in the protocol

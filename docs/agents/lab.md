@@ -114,8 +114,8 @@ How it is built (`src/sim/`):
   counterpart here; `dotsAt` takes the mode. Tests: `dots.test.ts`.
 - `playback.ts`: the local scene source: a scenario played through the reducer as the clock
   runs (`advance`, `seek`), plus inputs and hand-made widgets (`send`, `put`, `remove`,
-  `setStatus`). Tests: `playback.test.ts`. The hub will be another source: it sends `scene`
-  and the widget specs; button presses and touches go to it as `event`s instead of `send`.
+  `setStatus`). Tests: `playback.test.ts`. The hub is the other source ([Hub mode](#hub-mode-the-simulator-as-a-device)): it
+  sends `scene` and the widget specs; button presses and touches go to it as `event`s instead of `send`.
 - `Device.tsx`: the case and the three top-edge buttons (touch targets of at least 44 px); `sandbox.ts`: hand-made agent widgets;
   `parts.tsx`: what both sources share (the source switch, the two screens); `useButtonKeys.ts`.
 

@@ -415,8 +415,9 @@ crate `crates/shrimp-link` as WebAssembly (`@openshrimp/link`; [link.md](link.md
 
 - A device that opens **`/device?v=3`** (on loopback or the LAN listener) speaks first: a Noise
   `NK` handshake to the hub's link key, then every message sealed. Plain **`/device`** is
-  version 2, byte for byte as before (a `challenge` first, clear text): today's released
-  firmware keeps working unchanged until the firmware task. The log says `encrypted` or
+  version 2, byte for byte as before (a `challenge` first, clear text): firmware from before
+  #132 keeps working unchanged (the firmware of #132 speaks version 3 once it is paired by code,
+  and keeps to version 2 until then). The log says `encrypted` or
   `not encrypted` per connection; `GET /health` counts them (`link: {encrypted, plain}`).
 - **The link key** (X25519) is created at the first start in the config dir as
   `hub-link.key` (32 bytes of base64url, mode 0600, written atomically) and never logged; the
@@ -464,9 +465,10 @@ OPENSHRIMP_LAN=192.0.2.10 nix develop -c bun run hub serve
   header, i.e. a browser) gets an empty 404. MCP, the API and the lab stay loopback-only.
 - An IP address, not a name. A wildcard (`0.0.0.0`, `::`) works only with a port of its own
   (`--lan 0.0.0.0:7976`): it can't share the loopback listener's port.
-- The start log says so, with a warning: **version 2 is not encrypted** (today's firmware;
-  version 3, `/device?v=3`, is: [above](#the-encrypted-link-protocol-version-3)). Use it on a
-  network you trust until the firmware speaks version 3.
+- The start log says so, with a warning: **version 2 is not encrypted** (a board
+  flashed before #132, or not yet paired by code; version 3, `/device?v=3`, is:
+  [above](#the-encrypted-link-protocol-version-3)). Use it on a network you trust until the
+  board is paired by code.
 - A failed sign-in is answered after a second, then closed; the log names the remote address
   and the key's fingerprint. Refusals are throttled in the log: after 20 lines within a minute
   the hub prints one line saying further ones are being counted, then one summary line a minute
@@ -475,7 +477,7 @@ OPENSHRIMP_LAN=192.0.2.10 nix develop -c bun run hub serve
   listener.
 - **`--lan-allow-unsigned`** (temporary, off by default, loudly logged): unsigned version 2
   devices get in on the LAN listener too (never an unpaired version 3 one). Only for the firmware's first link check (#34), before the board can
-  sign; it goes away with the pairing task (D4, to be filed). Never leave it on.
+  sign (the pairing by code of #125 and #132 replaces it). Never leave it on.
 - On loopback an unsigned `hello` gets in only under `--dev`, or from a tool on this machine that
   shows the local key (`openshrimp voice say`). A device that signs in on loopback is checked
   like on the LAN.
@@ -786,7 +788,7 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
     key authenticated the channel, the signature over its handshake hash names a key in
     `devices.json`, and nobody in between can read or inject a Yes (#121);
   - everyone else only with `serve --remote-talk`: devices on the **clear-text LAN link**
-    (version 2, today's firmware: whoever gets between the board and the hub could inject a
+    (version 2, firmware from before #132: whoever gets between the board and the hub could inject a
     Yes), and **unpaired** devices **behind an `--allow-host` proxy** (only under `--dev`; a
     paired simulator there is a paired device on an encrypted link, above);
     otherwise their `say`, `talk`, `listen-start` and `listen-end` events are refused with an
@@ -1354,11 +1356,11 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
 - The headline and the question are the user's words: the hub shows them on the screen (and so
   to `list` and every paired device) but never logs them.
 
-## A device on catalog version 1 (until #68)
+## A device on catalog version 1 (firmware from before #68)
 
 The hub speaks catalog version 2 and refuses a device on any other, **except version 1**: the
-board on the desk runs firmware from before the Headline epic until the firmware of #68 is
-flashed. For such a device the hub compiles each widget down to what version 1 draws
+board on the desk ran firmware from before the Headline epic until the firmware of #68 was
+flashed (a board still on it keeps working). For such a device the hub compiles each widget down to what version 1 draws
 ([`catalog1.ts`](../../packages/hub/src/catalog1.ts)): the Headline as its `Value` (or its
 `Detail` when the widget has a Value), the Label as its `Label`, `kind: "agent"` as a `Shrimp`,
 a check or cross mark as a `Result`, `since` as the last part of its `Detail`; `kind`, `mark` and
@@ -1752,8 +1754,9 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   (version 2) or unpaired (version 3) device gets in on loopback, so any local process may
   connect as a device, see every widget and answer asks; never use `--dev` on a hub you use. Any
   local process that can read the data dir's `say.key` can open a pairing window or connect as
-  a tool (as it can `say --yes`). Today's firmware speaks version 2: its LAN link is not
-  encrypted and it can't tell its hub from an impostor until the firmware task (epic #103). A
+  a tool (as it can `say --yes`). A board that still speaks version 2 (firmware from before #132,
+  not yet paired by code) has a LAN link that is not encrypted and can't tell its hub from an
+  impostor. A
   key read out of a board (no flash encryption), or out of a browser's storage, lets someone pose
   as it until `device remove`.
 - **Secrets** the hub uses live in the secret store only ([Secrets](#secrets-openshrimp-secret)):

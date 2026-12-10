@@ -71,5 +71,11 @@ Third-party notices (the sandbox's engine): [NOTICE.md](NOTICE.md).
   `voice setup`), `fake.ts` (`FakeSpeech` for tests) and `fake-worker.ts` (a stand-in worker
   process for the life-cycle tests), `wav.ts` (WAV files in and out). `cli-voice.ts`:
   `openshrimp voice setup | status | transcribe | say`.
+- `secrets/`: the secret store (ADR 0013, guide: [docs/agents/hub.md](../../docs/agents/hub.md#secrets-openshrimp-secret)).
+  `store.ts` (the `SecretStore` interface, names), `document.ts` (one JSON document per
+  backend, the lock, atomic writes), `file.ts` (the encrypted file: AES-256-GCM, where its key
+  comes from), `systemd-creds.ts` (user scope, host key; the probe), `index.ts` (choosing a
+  backend), `redact.ts` (values kept out of logs), `memory.ts` (`MemorySecretStore` for tests),
+  `fake-creds.ts` (a stand-in `systemd-creds`), `cli.ts` (`openshrimp secret …`).
 - `tokens.ts`, `config.ts`, `cli.ts`, `cli-apps.ts`: tokens (hashed, in the config dir, with
   their grants and roles), paths, the CLI (`openshrimp app …` in `cli-apps.ts`).

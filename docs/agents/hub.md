@@ -1009,11 +1009,64 @@ a check or cross mark as a `Result`, `since` as the last part of its `Detail`; `
 Remove the path (that file, `CATALOG_1_ONLY` in the protocol, the branch in `hello`) once the
 board runs #68's firmware.
 
+## Secrets (`openshrimp secret`)
+
+Credentials the hub must _use_ (an MCP server's API key or OAuth token, a provider key for a
+brain) live in the **secret store** ([ADR 0013](../adr/0013-the-secret-store.md), code in
+`packages/hub/src/secrets/`). Nothing calls it yet: the MCP client (epic #104) is the first.
+Bearer tokens (hashed) and device keys (public) stay where they are.
+
+```sh
+printf %s "$KEY" | nix develop -c bun run hub secret set mcp/gmail/api-key   # from stdin
+nix develop -c bun run hub secret set mcp/gmail/api-key    # on a terminal: asked twice, no echo
+nix develop -c bun run hub secret list                     # names and the backend, never values
+nix develop -c bun run hub secret remove mcp/gmail/api-key
+nix develop -c bun run hub secret status                   # backend, why, where the key is
+nix develop -c bun run hub secret migrate file             # or systemd-creds; no value is shown
+```
+
+- **Names** are paths: `mcp/<server>/<what>`, `provider/<role>/<what>` (segments of letters,
+  digits, `.`, `_`, `-`; at most 128 characters). A value never goes in an argument: `secret set
+<name> <value>` is refused (the process list and the shell history would keep it).
+- **Backends**, the hub picks one and prints it at start (`secrets systemd-creds, host key (…)`):
+  - **`systemd-creds`** (user scope, host key): each value encrypted with
+    `systemd-creds --user encrypt --with-key=host`, its name bound in, decrypted on use with
+    `--refuse-null`; kept in `<config dir>/secrets.creds.json`. Needs **systemd 256 or newer**
+    (user-scoped credentials; it asks the `io.systemd.Credentials` service, no polkit, no user
+    bus). The key is the machine's `/var/lib/systemd/credential.secret` (root only; systemd makes
+    it on first use) with the user's id mixed in. systemd offers no TPM in user scope.
+  - **The encrypted file**: `<config dir>/secrets.enc.json`, each value AES-256-GCM (a version
+    byte, a random nonce per write, the name as associated data). The key (32 random bytes),
+    first match wins: `OPENSHRIMP_SECRETS_KEY` (base64 or hex), `OPENSHRIMP_SECRETS_KEY_FILE`
+    (a mounted file; made 0600 if missing), `$CREDENTIALS_DIRECTORY/openshrimp-secrets.key` (a
+    system service with `LoadCredentialEncrypted=`), else
+    `~/.local/state/openshrimp/secrets.key` (`$XDG_STATE_HOME`, `OPENSHRIMP_STATE_DIR`), made
+    0600 on the first secret. That default **protects a copy of the config dir, not someone who
+    can read your whole home directory**. A key file in the config dir, or one others may read, is
+    refused. Back up the key with the file, or the secrets are gone.
+- **Choosing:** `--secrets systemd-creds|file` (env `OPENSHRIMP_SECRETS`) forces one (an error
+  if it is not usable here); otherwise the backend that holds secrets (so the hub and the CLI
+  agree whatever their environments); otherwise the strongest here. Two that hold secrets (a
+  migration cut short) give a warning; secrets in a `systemd-creds` that is gone give an error,
+  never an empty store. A hub whose store can't open still runs and says why.
+- **`secret migrate <backend>`** copies every secret, reads each back, then removes them from
+  the old one. Restart a running hub afterwards (it chose at start).
+- **Concurrency:** every write takes `<document>.lock` (a dead writer's lock is taken over), so
+  the hub and the CLI can write at the same time; documents are replaced atomically (0600).
+- **Never a value** in a log line, an error message or a process argument: errors name the
+  secret, not the value; the hub log, the brain log and an agent's stderr pass through
+  `redactSecrets`, which knows every value this process read or wrote (8 characters or more).
+- **Tests:** the test preload points `OPENSHRIMP_STATE_DIR` (and `XDG_STATE_HOME`) at a temp dir
+  like the config and data dirs; `secrets/fake-creds.ts` stands in for `systemd-creds`, and
+  the tests with the real one skip where it is not usable (CI). `MemorySecretStore` is the fake
+  backend for callers' tests.
+
 ## Other endpoints
 
-- `GET /health`: `{ok, service: "openshrimp-hub", version, devices, link, widgets, brain, talk}`, no token
+- `GET /health`: `{ok, service: "openshrimp-hub", version, devices, link, widgets, brain, talk, secrets}`, no token
   needed (`link`: `{encrypted, plain}`, how many connected devices are on each version) (nothing secret in it; `brain` is each role's state, e.g. `{"assistant": "off", "cheap": "off"}`;
-  `talk` the talk state's name).
+  `talk` the talk state's name; `secrets` the store's backend and where its key is, e.g.
+  `{"backend": "systemd-creds", "key": "host"}`, null when it could not open).
 - `GET /api/say`, `POST /api/say`, `/api/say/answer`, `/api/say/dismiss`: the talk flow
   ([Talking to the brain](#talking-to-the-brain-the-talk-flow)). The lab uses it to know a hub served the page; `connect` to say the
   hub is already running (and on which port) instead of "start the hub".
@@ -1101,6 +1154,9 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   encrypted and it can't tell its hub from an impostor until the firmware task (epic #103). A
   key read out of a board (no flash encryption), or out of a browser's storage, lets someone pose
   as it until `device remove`.
+- **Secrets** the hub uses live in the secret store only ([Secrets](#secrets-openshrimp-secret)):
+  `systemd-creds` (host key) or the encrypted file (its key outside the config dir); never in an
+  argument, a log line or an error.
 - One scene for all: every connected device (several simulator tabs, a board) sees the same
   screen, and a button on one changes it for all. The profile is `square-240`.
 - Widgets shown over MCP live in memory: a restart starts without them. Reported agents and

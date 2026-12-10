@@ -72,8 +72,11 @@ test("serve listens on 127.0.0.1 and stops on SIGTERM", async () => {
     out += new TextDecoder().decode(value);
   }
   const url = /on (http:\/\/127\.0\.0\.1:\d+)/.exec(out)![1]!;
-  expect(await (await fetch(`${url}/health`)).json()).toMatchObject({ ok: true });
+  const health = (await (await fetch(`${url}/health`)).json()) as { secrets: { backend: string } };
+  expect(health).toMatchObject({ ok: true });
+  expect(["systemd-creds", "file"]).toContain(health.secrets.backend);
   expect(out).toContain(`data    ${data}`);
+  expect(out).toMatch(/ {2}secrets (systemd-creds, host key|encrypted file, key in) /);
   p.kill("SIGTERM");
   expect(await p.exited).toBe(0);
 });

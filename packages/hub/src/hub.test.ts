@@ -294,6 +294,33 @@ describe("events", () => {
     ).toContain(id);
   });
 
+  test("an ask shown again under the same id after the old one left goes on from its rev: an answer to the old card never counts on the new one", async () => {
+    const { hub, clock } = setup();
+    const d = ready(hub);
+    const phone = { name: "pocket", fingerprint: "ab12" };
+    // An app's connection-call card reuses its id for every call of the same tool.
+    ok(hub.show(ask, { id: "q" }));
+    const old = d.of("define").at(-1)!.rev;
+    hub.dismiss("q");
+    clock.advance(ANSWERED_MS);
+    expect(hub.has("q")).toBe(false);
+    const other = structuredClone(ask);
+    other.elements.q.props.text = "Send it to everyone?";
+    ok(hub.show(other, { id: "q" }));
+    const now = d.of("define").at(-1)!.rev;
+    expect(now).toBeGreaterThan(old);
+    const answer = hub.waitForChoice("q", 60_000);
+    // The Yes a device (or the phone) gave to the old card arrives late: refused, the ask stays.
+    d.send({ t: "event", kind: "choose", widget: "q", element: "c", value: "yes", rev: old });
+    expect(hub.chooseAsOwner("q", "yes", phone, old)).toEqual({ ok: false, error: "stale" });
+    expect(hub.has("q")).toBe(true);
+    d.send({ t: "event", kind: "choose", widget: "q", element: "c", value: "no", rev: now });
+    expect(await answer).toMatchObject({ kind: "chosen", value: "no", rev: now });
+    // A widget that asks nothing starts at 0, as before.
+    ok(hub.show(agentSpec(), { id: "plain" }));
+    expect(d.of("define").at(-1)).toMatchObject({ id: "plain", rev: 0 });
+  });
+
   test("a wait times out, or ends when the widget is dismissed", async () => {
     const { hub, clock } = setup();
     const { id } = ok(hub.show(ask));

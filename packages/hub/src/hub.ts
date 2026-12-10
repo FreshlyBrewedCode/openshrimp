@@ -364,6 +364,9 @@ interface Session {
 const talkKey = (who: DeviceIdentity): string =>
   who.key ? `key:${who.key}` : `device:${who.device}`;
 
+/** Ask widgets that left whose last `rev` is kept (`Hub.goneRevs`); the oldest go first. */
+const GONE_REVS_KEPT = 1024;
+
 /** Whether an element answers an ask (its widget's `rev` changes with every change: `replace`). */
 const asks = (spec: WidgetSpec): boolean =>
   Object.values(spec.elements).some((e) => e.type === "Choice" || e.type === "PhoneOption");
@@ -393,6 +396,12 @@ export class Hub {
   private readonly log: Log;
   private readonly refusals: RefusalLog;
   private readonly widgets = new Map<string, Live>();
+  /**
+   * The last `rev` of each ask widget that left (at most `GONE_REVS_KEPT`): one shown again
+   * under the same id goes on from there instead of starting at 0, so an answer naming the old
+   * card's revision never matches the new card (an app's connection-call card reuses its id).
+   */
+  private readonly goneRevs = new Map<string, number>();
   private readonly devices = new Set<Session>();
   private nextConnection = 1;
   private readonly waiters = new Map<string, Set<(o: Outcome) => void>>();
@@ -579,7 +588,7 @@ export class Hub {
       id,
       spec,
       state,
-      rev: 0,
+      rev: this.reviveRev(id),
       shape: shapeOf(spec),
       owner,
       lastFlush: -Infinity,
@@ -982,12 +991,28 @@ export class Hub {
     });
   }
 
+  /** The first `rev` of a widget shown under `id`: 0, or after the last one of an ask that left. */
+  private reviveRev(id: string): number {
+    const last = this.goneRevs.get(id);
+    if (last === undefined) return 0;
+    this.goneRevs.delete(id);
+    return (last + 1) % 0x1_0000_0000;
+  }
+
   /** Forget a widget the scene no longer has. */
   private drop(id: string) {
     const w = this.widgets.get(id);
     if (!w) return;
     w.timer?.();
     this.widgets.delete(id);
+    if (asks(w.spec)) {
+      this.goneRevs.delete(id);
+      this.goneRevs.set(id, w.rev);
+      for (const old of this.goneRevs.keys()) {
+        if (this.goneRevs.size <= GONE_REVS_KEPT) break;
+        this.goneRevs.delete(old);
+      }
+    }
     this.attention.forget(id);
     for (const finish of [...(this.waiters.get(id) ?? [])]) finish({ kind: "dismissed" });
     this.waiters.delete(id);

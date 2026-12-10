@@ -38,6 +38,14 @@ export const SHOTS_LIST: Shot[] = [
     wait: 300,
   },
   {
+    name: "ask-offline",
+    caption: "The link is down: the ask waits",
+    fixture: "ask",
+    route: "/asks/ask-send",
+    steps: `window.__mock.dropLink(60000);`,
+    wait: 200,
+  },
+  {
     name: "ask-shrimp",
     caption: "The shrimp answered first",
     fixture: "ask",
@@ -100,7 +108,7 @@ export const SHOTS_LIST: Shot[] = [
   },
   {
     name: "sign-in-away",
-    caption: "Signing in at the provider",
+    caption: "Signing in: open the provider, paste the address",
     fixture: "one",
     route: "/connections/mail/sign-in",
     steps: tap(".strip .key", "Sign in"),

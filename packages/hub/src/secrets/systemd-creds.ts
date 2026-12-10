@@ -50,15 +50,37 @@ const childEnv = () => {
   return env;
 };
 
-export const spawnRunner: Runner = async (argv, stdin) => {
-  const p = Bun.spawn(argv, { stdin, stdout: "pipe", stderr: "pipe", env: childEnv() });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(p.stdout).bytes(),
-    new Response(p.stderr).text(),
-    p.exited,
-  ]);
-  return { code, stdout, stderr };
-};
+/**
+ * The longest one `systemd-creds` call may take (it takes ~20 ms). The hub probes it before it
+ * listens: a call that hangs (the credentials service stuck at boot) must not keep the hub, and
+ * with it the board, off the network. Past it the call is killed and fails.
+ */
+export const RUN_TIMEOUT_MS = 10_000;
+
+/** Run a program, its stdin given, its output read; killed and failed after `timeoutMs`. */
+export function runWithTimeout(timeoutMs: number): Runner {
+  return async (argv, stdin) => {
+    const p = Bun.spawn(argv, { stdin, stdout: "pipe", stderr: "pipe", env: childEnv() });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      p.kill("SIGKILL");
+    }, timeoutMs);
+    try {
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(p.stdout).bytes(),
+        new Response(p.stderr).text(),
+        p.exited,
+      ]);
+      if (timedOut) throw new Error(`no answer within ${timeoutMs / 1000} s`);
+      return { code, stdout, stderr };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+export const spawnRunner: Runner = runWithTimeout(RUN_TIMEOUT_MS);
 
 /** `a/b` → `openshrimp+a+b` (a credential name can't hold `/`; `+` can't be in a secret name). */
 export const credName = (name: string) => `openshrimp+${name.replaceAll("/", "+")}`;

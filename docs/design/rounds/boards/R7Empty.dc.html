@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The empty state</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:22px;width:240px}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background:#000;color:#F4EFE8;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'Space Grotesk',sans-serif}
+.full{position:absolute;inset:0;box-sizing:border-box;padding:0 30px;display:flex;flex-direction:column;justify-content:center}
+.stack{position:absolute;inset:0;display:flex;flex-direction:column;gap:2px;background:#000}
+.pane{box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;padding:0 30px;flex:none}
+.r{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 30px;flex:none}
+.k{font-size:15px;font-weight:600;line-height:1.25}
+.v{font-weight:700;letter-spacing:-0.03em}
+.lab{font-size:12px;line-height:15px;font-weight:700;letter-spacing:0.08em}
+.det{font-size:16px;line-height:22px;font-weight:500}
+.m{display:flex;align-items:center;gap:7px}
+.r .k,.r .v{white-space:nowrap}
+.el{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.btns{display:flex;gap:10px}
+.btn{flex:1;height:46px;box-sizing:border-box;border-radius:23px;border:2px solid;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:17px}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{font-weight:400;color:#5a5a5a}
+.tag{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A}
+.grid{display:grid;grid-template-columns:240px 240px;gap:52px 88px;padding:0 20px}
+.q{font:400 14px/20px Inter,sans-serif;color:#3a3a3a;margin:0}
+.q b{color:#111;font-weight:600}
+.nm{font-size:15px;line-height:19px;font-weight:600;white-space:nowrap;min-width:0}
+.tm{font-size:14px;line-height:18px;font-weight:500;white-space:nowrap;flex:none}
+.btn{white-space:nowrap}
+.sp{box-shadow:0 0 0 1px #0a0a0b;font-family:'Space Grotesk',sans-serif}
+.note{font:400 12px/16px Inter,sans-serif;color:#5a5a5a;width:240px;margin-top:7px;min-height:32px}
+.note b{font-weight:600;color:#161616}
+.rowlab{font:700 11px/15px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A;width:64px;flex:none;padding-top:4px}
+.rowlab span{display:block;font-weight:500;color:#5a5a5a;letter-spacing:0}
+.mx{display:flex;flex-direction:column;gap:16px}
+.mxr{display:flex;gap:32px;align-items:flex-start}
+.colh{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#161616;width:240px}
+.colh span{display:block;font-weight:400;letter-spacing:0;color:#5a5a5a}
+.h2{font:600 20px/26px 'Space Grotesk',sans-serif;color:#111;margin:0}
+.rules{display:flex;flex-direction:column;gap:8px}
+.wide{display:grid;gap:44px 40px}
+table.t{border-collapse:collapse;font:400 13px/18px Inter,sans-serif;color:#3a3a3a}
+table.t th{font-weight:600;color:#111;text-align:left;padding:6px 14px 6px 0;border-bottom:1px solid #bdbdbd}
+table.t td{padding:6px 14px 6px 0;border-bottom:1px solid #d4d4d2;vertical-align:middle}
+.yes{font-weight:700;color:#111}.no{color:#a0a0a0}
+.tile{display:flex;align-items:center;justify-content:center;flex:none;position:relative}
+.gn{font-weight:700;letter-spacing:-0.02em;white-space:nowrap}
+.gt{font-weight:500;white-space:nowrap}
+.leg{display:flex;gap:8px 22px;align-items:center;flex-wrap:wrap;font:400 13px/18px Inter,sans-serif;color:#3a3a3a}
+.lg{display:inline-block;width:14px;height:14px;box-sizing:border-box;vertical-align:-2px;margin-right:6px}
+.rr{display:flex;gap:44px;align-items:flex-start;padding:0 20px}
+.rt{flex:1;display:flex;flex-direction:column;gap:10px;padding-top:38px}
+.rt h3{font:600 22px/27px 'Space Grotesk',sans-serif;color:#111;margin:0}
+table.rt-t{width:100%}
+table.rt-t td:first-child{width:150px;vertical-align:top}
+table.t td{vertical-align:top}
+code{font:500 12px/18px ui-monospace,Menlo,monospace;color:#111}
+.pairs{display:grid;grid-template-columns:1fr 1fr;gap:36px 32px;padding:0 20px;align-items:start}
+.hf h3{font:600 18px/24px 'Space Grotesk',sans-serif;color:#111;margin:26px 0 6px}
+.hf table.rt-t td:first-child{width:84px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}
+.two table.t{width:100%}
+.tl{display:flex;flex-direction:column;gap:8px;padding:0 20px}
+.tlr{display:flex;align-items:center;gap:14px}
+.tll{width:112px;flex:none;font:600 12px/16px Inter,sans-serif;color:#111}
+.tlb{flex:1;display:flex;gap:2px;min-width:0}
+.tls{height:36px;min-width:0;box-sizing:border-box;border-radius:5px;display:flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;overflow:hidden;font:600 11px/13px Inter,sans-serif;background:#111;color:#F4EFE8}
+.tls.o{background:#FF6A3D;color:#000}
+.tls.w{background:#F4EFE8;color:#111;box-shadow:inset 0 0 0 1px #bdbdbd}
+.tls.g{background:#c9c9c6;color:#111}
+.tls.x{background:transparent;color:#5a5a5a;box-shadow:inset 0 0 0 1px #c4c4c2}
+</style>
+</helmet>
+<div style="width: 920px; height: 4969px; box-sizing: border-box; padding: 56px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 40px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ROUND 7 · THE EMPTY STATE · THREE OPTIONS</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">Nothing to show, and still on</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">New in the second pass. The user: "Currently if there are no widgets it looks like the screen is turned off." So a hub that is there with nothing to show gets a mark: small, calm, and inside "black when nothing needs you". Three options: E1 · the shrimp alone, E2 · the time with a small shrimp, E3 · a dot that breathes. Each at full brightness and dimmed, with its drift against burn-in, what the off-timer does, how the first widget arrives, and how it is told from the splash. Recommended: E1.</p>
+</div>
+<div class="leg"><span><i class="lg" style="border:2px dashed #1F6FEB"></i>where the mark's centre goes (for E2: the room its block moves in), with the direction</span><span><b style="color:#1F6FEB">Blue is the board's, never on the screen.</b></span></div>
+<h2 class="h2">1 · At full brightness</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">E1 · THE SHRIMP · RECOMMENDED</div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;left:86px;top:54px"><svg viewBox="0 0 100 100" width="36" height="36" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg></div></div><div class="cap">A small shrimp, turned down <span>· the glyph at 36 units (5.8 mm) in the orange at half strength: the shrimp of the splash, a third of its size and half as bright. Nothing to read</span></div></div>
+<div class="cell"><div class="tag">E2 · THE TIME AND A SHRIMP</div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;left:30px;top:76px"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg><div class="v" style="font-size:44px;line-height:46px;margin-top:4px;color:#8A8580;white-space:nowrap">14:32</div></div></div><div class="cap">The time, signed by the shrimp <span>· the time at 44 in the dim grey, a shrimp of 22 over it. A desk clock while nothing happens; the minute is redrawn when it turns</span></div></div>
+<div class="cell"><div class="tag">E3 · A DOT THAT BREATHES</div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;left:144px;top:44px;width:8px;height:8px;border-radius:4px;background:#8A8580"></div></div><div class="cap">One dot <span>· a dot of 8 units (1.3 mm) in the dim grey, the size of a position dot. It breathes: the panel's brightness goes down to 40 % and back, 8 s a breath</span></div></div></div>
+<h2 class="h2">2 · Dimmed: after 2 minutes, the panel at its dim level</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">E1 · DIMMED</div><div class="dev" style="background:#000;color:#7a7874;"><div style="position:absolute;left:86px;top:54px"><svg viewBox="0 0 100 100" width="36" height="36" fill="none" stroke="#401b10" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#401b10" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg></div></div><div class="cap">Still a shrimp <span>· the whole panel goes to its dim level, as with any scene. The mark has no dim form of its own</span></div></div>
+<div class="cell"><div class="tag">E2 · DIMMED</div><div class="dev" style="background:#000;color:#7a7874;"><div style="position:absolute;left:30px;top:76px"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#401b10" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#401b10" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg><div class="v" style="font-size:44px;line-height:46px;margin-top:4px;color:#454340;white-space:nowrap">14:32</div></div></div><div class="cap">Still readable <span>· digits of 44 hold up when dimmed; the small shrimp nearly goes</span></div></div>
+<div class="cell"><div class="tag">E3 · DIMMED</div><div class="dev" style="background:#000;color:#7a7874;"><div style="position:absolute;left:144px;top:44px;width:8px;height:8px;border-radius:4px;background:#312f2d"></div></div><div class="cap">Nearly nothing <span>· the breath goes on between the dim level and less; at the bottom of a breath the dot is hard to find</span></div></div></div>
+<h2 class="h2">3 · How it drifts</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">E1 · THE PATH</div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;left:86px;top:54px"><svg viewBox="0 0 100 100" width="36" height="36" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg></div><svg viewBox="0 0 240 240" width="240" height="240" style="position:absolute;left:0;top:0" fill="none" stroke="#1F6FEB" stroke-linecap="round" stroke-linejoin="round"><rect x="72" y="72" width="96" height="96" stroke-width="2" stroke-dasharray="5 5"/><path d="M115 66l8 6-8 6M162 115l6 8 6-8M125 162l-8 6 8 6M66 125l6-8 6 8" stroke-width="2.5"/></svg><div style="position:absolute;left:120px;top:187px;transform:translate(-50%,-50%);background:#1F6FEB;color:#fff;font:700 11px/15px Inter,sans-serif;padding:1px 7px;border-radius:8px;white-space:nowrap;box-shadow:0 0 0 1.5px #fff">2 units every 15 s</div><div style="position:absolute;left:120px;top:206px;transform:translate(-50%,-50%);background:#1F6FEB;color:#fff;font:700 11px/15px Inter,sans-serif;padding:1px 7px;border-radius:8px;white-space:nowrap;box-shadow:0 0 0 1.5px #fff">a lap in 48 min</div></div><div class="cap">Round a square <span>· the shrimp's centre goes round a square of 96 units in the middle of the screen, clockwise: one step of 2 units (0.3 mm) every 15 s. Too slow to see move; no pixel is lit for more than 4.5 min of a lap</span></div></div>
+<div class="cell"><div class="tag">E2 · THE ROOM IT MOVES IN</div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;left:30px;top:40px"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg><div class="v" style="font-size:44px;line-height:46px;margin-top:4px;color:#8A8580;white-space:nowrap">14:32</div></div><svg viewBox="0 0 240 240" width="240" height="240" style="position:absolute;left:0;top:0" fill="none" stroke="#1F6FEB" stroke-linecap="round" stroke-linejoin="round"><rect x="26" y="36" width="188" height="168" stroke-width="2" stroke-dasharray="5 5"/><path d="M115 30l8 6-8 6M208 115l6 8 6-8M125 198l-8 6 8 6M20 125l6-8 6 8" stroke-width="2.5"/></svg><div style="position:absolute;left:120px;top:153px;transform:translate(-50%,-50%);background:#1F6FEB;color:#fff;font:700 11px/15px Inter,sans-serif;padding:1px 7px;border-radius:8px;white-space:nowrap;box-shadow:0 0 0 1.5px #fff">4 units every minute</div><div style="position:absolute;left:120px;top:172px;transform:translate(-50%,-50%);background:#1F6FEB;color:#fff;font:700 11px/15px Inter,sans-serif;padding:1px 7px;border-radius:8px;white-space:nowrap;box-shadow:0 0 0 1.5px #fff">a lap in 80 min</div></div><div class="cap">With the minute <span>· the block is 108 × 72, so it slides round the inside of a room of 180 × 160 (its centre goes round 72 × 88). It steps 4 units when the minute turns: position and digits are one redraw a minute</span></div></div>
+<div class="cell"><div class="tag">E3 · THE PATH</div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;left:144px;top:44px;width:8px;height:8px;border-radius:4px;background:#8A8580"></div><svg viewBox="0 0 240 240" width="240" height="240" style="position:absolute;left:0;top:0" fill="none" stroke="#1F6FEB" stroke-linecap="round" stroke-linejoin="round"><rect x="48" y="48" width="144" height="144" stroke-width="2" stroke-dasharray="5 5"/><path d="M115 42l8 6-8 6M186 115l6 8 6-8M125 186l-8 6 8 6M42 125l6-8 6 8" stroke-width="2.5"/></svg><div style="position:absolute;left:120px;top:111px;transform:translate(-50%,-50%);background:#1F6FEB;color:#fff;font:700 11px/15px Inter,sans-serif;padding:1px 7px;border-radius:8px;white-space:nowrap;box-shadow:0 0 0 1.5px #fff">2 units a breath</div><div style="position:absolute;left:120px;top:130px;transform:translate(-50%,-50%);background:#1F6FEB;color:#fff;font:700 11px/15px Inter,sans-serif;padding:1px 7px;border-radius:8px;white-space:nowrap;box-shadow:0 0 0 1.5px #fff">a lap in 38 min</div></div><div class="cap">A wide square <span>· the dot is tiny, so it may go further out: a square of 144. One step at the bottom of each breath, where it is least seen</span></div></div></div>
+<div class="rules"><p class="q"><b>No animation:</b> a drift is a position step. Per step the device clears the mark's old box and draws it 2 or 4 units on: for E1 a box of 40 units, under 3 % of a full redraw, four times a minute. Where the mark stands comes from the clock (the step number is the seconds since boot divided by the period), so nothing has to be remembered, and after a sleep it is somewhere else.</p><p class="q"><b>Why a square in the middle:</b> the mark stays clear of the rounded corners, of the top edge where the hold's mark shows, of the right edge where the position dots show, and of the bottom edge where a pane or the "Reconnecting" strip comes up.</p></div>
+<h2 class="h2">4 · When the off-timer fires (in E1; the same for all three)</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">AFTER 3 MIN · OFF</div><div class="dev" style="background:#000;color:#F4EFE8;"></div><div class="cap">Off <span>· after 3 min without a press or news the panel sleeps, as with every scene: nothing is lit, nothing burns, the battery is spared. The mark does not hold the screen on, and it is no reason to wake it</span></div></div>
+<div class="cell"><div class="tag">A PRESS OR A TOUCH · AWAKE</div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;left:150px;top:108px"><svg viewBox="0 0 100 100" width="36" height="36" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg></div></div><div class="cap">A button or a touch <span>· the first one only wakes, as always. The mark is back at full brightness, further along its path</span></div></div>
+<div class="cell"><div class="tag">AN ASK ARRIVES · AWAKE</div><div class="dev" style="background:{{accent}};color:#000;"><div class="full"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="{{accent}}" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="{{accent}}"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="{{accent}}" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">docs</div><div class="tm" style="color:#000">40s</div></div><div style="height:8px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Delete the<br>dist folder?</div><div style="height:14px"></div><div class="btns" style="gap:10px"><div class="btn" style="height:46px;border-radius:23px;font-size:17px;gap:5px;border-color:#000">Keep</div><div class="btn" style="height:46px;border-radius:23px;font-size:17px;gap:5px;border-color:#000;background:#000;color:{{accent}}">Delete</div></div></div></div><div class="cap">Or something needs you <span>· a widget that asks or has news wakes the screen as it does today. A calm widget that arrives in the dark waits for you</span></div></div></div>
+<div class="rules"><p class="q"><b>Recommended: the empty state follows the same dim and off timers as every scene</b> (the user's setting: dim after 2 min, off after 3). It answers "is it on?" for the three minutes after you last touched it or something last happened, and again the moment you press or touch. Holding the screen on for a mark would spend the battery and the panel on saying nothing. So after 3 minutes an empty shrimp is black for real, exactly as one with five widgets is.</p><p class="q"><b>If the off-timer is set to "never"</b> (a shrimp on the cable), the mark stays, dimmed, and this is what the drift is for: it is the only screen that can stand for hours.</p></div>
+<h2 class="h2">5 · The first widget arrives (in E1; the same for all three)</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">1 · EMPTY</div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;left:86px;top:54px"><svg viewBox="0 0 100 100" width="36" height="36" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg></div></div><div class="cap">Nothing to show <span>· the hub is there and has no widget for this shrimp</span></div></div>
+<div class="cell"><div class="tag">2 · THE ARRIVAL</div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;left:86px;top:54px"><svg viewBox="0 0 100 100" width="36" height="36" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg></div><div style="position:absolute;left:0;right:0;bottom:0;height:112px;background:#2A2826;box-sizing:border-box;padding:0 30px 6px;display:flex;flex-direction:column;justify-content:center"><div style="opacity:0.45"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm" style="flex:1">api</div><div class="tm" style="color:#A39E98">2m 14s</div></div><div style="height:5px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Fixing the<br>login redirect</div></div></div></div><div class="cap">The first pane grows <span>· from the bottom edge, as the first pane on an empty screen always does (960 ms). The mark does nothing: it stands where it is until the pane covers it</span></div></div>
+<div class="cell"><div class="tag">3 · THE SCENE</div><div class="dev" style="background:#2A2826;color:#F4EFE8;"><div class="full"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm" style="flex:1">api</div><div class="tm" style="color:#A39E98">2m 14s</div></div><div style="height:10px"></div><div class="v" style="font-size:44px;line-height:46px;white-space:nowrap;">Fixing<br>the login<br>redirect</div></div></div><div class="cap">The scene <span>· the mark is gone; it never shows beside a widget. When the last widget leaves, its pane shrinks into the bottom edge and the mark stands behind it again</span></div></div></div>
+<h2 class="h2">6 · Never confused: the three screens with a shrimp and no widget</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">THE SPLASH · CONNECTED</div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;inset:0;box-sizing:border-box;padding-top:32px;display:flex;flex-direction:column;align-items:center"><svg viewBox="0 0 100 100" width="88" height="88" fill="none" stroke="{{accent}}" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/></svg><div style="height:6px"></div><div class="v" style="font-size:36px;line-height:38px;color:#F4EFE8;white-space:nowrap">ShrimpOS</div><div style="height:4px"></div><div style="font:500 16px/22px 'Space Grotesk',sans-serif;color:#F4EFE8;white-space:nowrap">Connected</div><div style="display:flex;gap:8px;margin-top:10px"><div style="width:8px;height:8px;border-radius:4px;background:#F4EFE8"></div><div style="width:8px;height:8px;border-radius:4px;background:#F4EFE8"></div><div style="width:8px;height:8px;border-radius:4px;background:#F4EFE8"></div></div></div></div><div class="cap">The splash, connected <span>· a title card: the shrimp at 88 in full orange, the word "ShrimpOS", a line, three dots, all standing still. It lasts a second</span></div></div>
+<div class="cell"><div class="tag">HUB AWAY</div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;inset:0;box-sizing:border-box;padding-top:32px;display:flex;flex-direction:column;align-items:center"><div style="width:88px;height:88px;position:relative;flex:none"><div style="position:absolute;left:0;top:-16px"><svg viewBox="0 -18 118 118" width="104" height="104" fill="none" stroke="#8A8580" style="flex:none;display:block" role="img" aria-label="Shrimp, idle">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="35 325" transform="rotate(236 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="35 325" transform="rotate(274 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="35 325" transform="rotate(312 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="33 327" transform="rotate(350 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#8A8580" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="4" stroke-linecap="round"/><path d="M18 38h10" fill="none" stroke="#000" stroke-width="3.2" stroke-linecap="round"/><path d="M80 2h12l-12 13h12M99 -13h8l-8 9h8" fill="none" stroke="#8A8580" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div style="height:6px"></div><div class="v" style="font-size:36px;line-height:38px;color:#F4EFE8;white-space:nowrap">ShrimpOS</div><div style="height:4px"></div><div style="font:500 16px/22px 'Space Grotesk',sans-serif;color:#8A8580;white-space:nowrap">No hub since 14:32</div></div></div><div class="cap">The hub is away <span>· a title card too: the shrimp at 88 asleep and grey, the word, "No hub since 14:32"</span></div></div>
+<div class="cell"><div class="tag">EMPTY · E1</div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;left:134px;top:150px"><svg viewBox="0 0 100 100" width="36" height="36" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg></div></div><div class="cap">The empty state <span>· no word, no line: one small shrimp, awake, in the orange at half strength, somewhere off the centre</span></div></div></div>
+<table class="t" style="width:100%"><tr><th style="width:150px"></th><th>The splash, connected</th><th>Hub away</th><th>The empty state (E1)</th></tr>
+<tr><td><b>Means</b></td><td>the hub answered; the scene is on its way</td><td>no hub for two minutes or more</td><td>the hub is there and has nothing to show</td></tr>
+<tr><td><b>The shrimp</b></td><td>88, orange, awake</td><td>88, dim grey, asleep (its eye a line, a "z")</td><td>36, orange at half strength, awake</td></tr>
+<tr><td><b>"ShrimpOS"</b></td><td class="yes">yes, at 36</td><td class="yes">yes, at 36</td><td>no: no text at all</td></tr>
+<tr><td><b>A line</b></td><td>"Connected", three dots</td><td>"No hub since 14:32"</td><td>none</td></tr>
+<tr><td><b>Where</b></td><td>centred, fixed</td><td>centred, fixed</td><td>off the centre, drifting</td></tr>
+<tr><td><b>How long</b></td><td>until the splash has been up 1.2 s</td><td>until the hub is back</td><td>until a widget arrives</td></tr></table>
+<div class="rules"><p class="q"><b>One rule keeps them apart:</b> a title card (the big shrimp over the word "ShrimpOS") is the device speaking about itself: starting, waiting, lost. The empty state has no word: it is the scene, and the scene is empty. E2 and E3 differ from the cards even more, having no big shrimp at all.</p><p class="q"><b>The link drops while the screen is empty:</b> the "Reconnecting" strip rises at the bottom edge as over any scene, the mark stays above it; after two minutes the sleeping card takes the screen.</p></div>
+<h2 class="h2">The three, side by side</h2>
+<table class="t" style="width:100%"><tr><th style="width:150px"></th><th>E1 · The shrimp alone</th><th>E2 · The time and a shrimp</th><th>E3 · A dot that breathes</th></tr>
+<tr><td><b>Lit, of 57,600 square units</b></td><td>about 400, at half strength</td><td>about 1,850</td><td>about 50</td></tr>
+<tr><td><b>Says "I am on"</b></td><td class="yes">yes, and whose screen it is</td><td class="yes">yes, and it is useful</td><td>hardly: it reads as a stuck pixel, or as a position dot that lost its column</td></tr>
+<tr><td><b>Calm</b></td><td class="yes">nothing to read, nothing seen moving</td><td>something to read at every glance; more than four times the light</td><td>the one option that moves in the corner of the eye, for nothing</td></tr>
+<tr><td><b>Mistaken for</b></td><td>nothing: the cards have the word</td><td>a clock widget: "empty" no longer looks empty</td><td>a waiting notice (a breathing light is the world's sign for "something is waiting")</td></tr>
+<tr><td><b>Costs on the C6</b></td><td>a box of 40 redrawn every 15 s</td><td>a box of 112 × 76 redrawn every minute</td><td>a brightness command twice a second, a box of 12 every 8 s</td></tr>
+<tr><td><b>Needs</b></td><td>the glyph at one more size</td><td>the hub's clock (it has it, from <code>welcome</code>); wrong time without a hub</td><td>the brightness to itself: a second thing on screen would breathe too</td></tr></table>
+<div class="rules"><p class="q"><b>Recommended: E1 · the shrimp alone.</b> It is the least that still says whose screen this is. A shrimp that small and that dark is plainly not a title card, plainly not a widget, and plainly on. It asks for nothing: no reading, no motion you can see, a few hundred units of half-bright orange on a black panel.</p><p class="q"><b>Why the orange at half strength, and not grey:</b> the splash has just said that the orange shrimp on black is the device getting on by itself, and the grey shrimp is the one whose hub is away. So the mark keeps the colour and loses the strength. At half strength it is far from the orange that asks: that one is a whole surface.</p><p class="q"><b>E2 · the time</b> is the one to take if the shrimp should also be a desk clock. Its price: the screen is on for three minutes at a time, so the clock is mostly dark anyway; the time is one hold away in the control centre; and a clock is a widget the assistant can put there when asked, which an empty state would pre-empt.</p><p class="q"><b>E3 · the dot</b> burns the least and says the least. Kept here as the lower bound.</p><p class="q"><b>Decided while drawing:</b> no words in any option (not "Nothing to show", not the hub's name); the mark is not a touch target and no button means anything on it beyond what it always means (the hold opens the tiles, the double press calls the shrimp); it never shows beside a widget.</p></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#FF6A3D","options":["#FF6A3D","#FF8FA3","#FFD23F","#7CE0C3"]},"$preview":{"width":920,"height":4969}}'>
+class Component extends DCLogic {
+renderVals() {
+return { accent: this.props.accent ?? '#FF6A3D' };
+}
+}
+</script>
+</body>
+</html>

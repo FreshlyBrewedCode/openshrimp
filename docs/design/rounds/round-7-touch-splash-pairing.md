@@ -8,8 +8,12 @@
 > touch: "a foundation: waiting means revisiting every new design decision when touch arrives;
 > afterwards design with touch alongside every decision."
 >
-> **This is a proposal. Nothing is chosen and nothing is implemented:** the design README, the
-> catalog, the tokens and the code are untouched. The rendered boards win over this text.
+> **Decided on 2026-12-10** (see [Decided](#decided-2026-12-10)): touch **B · direct, as
+> flicks**, the splash **A · the title card, with an orange shrimp**, pairing **P2 · two panes**.
+> The second pass marks the picks on the boards, redraws what changed, and adds two boards: the
+> **empty state** (three options, still to pick) and a **build sheet** for the firmware and the
+> simulator. **Nothing is implemented:** the design README, the catalog, the tokens and the code
+> are untouched; the builders' PRs fold the language in. The rendered boards win over this text.
 
 ## The boards
 
@@ -18,26 +22,84 @@ every frame is the language as it is today. `r7-qr.cjs` draws real QR codes. Thr
 to a row, 920 wide. **Blue is the boards' annotation colour and never on the device:** a ring is
 a fingertip's contact at true size, a dashed area is what a tap there hits, an arrow is a flick.
 
-| Board                                          | Shows                                                                      |
-| ---------------------------------------------- | -------------------------------------------------------------------------- |
-| [`R7TouchOptions.png`](png/R7TouchOptions.png) | touch, three options (mirror, direct, minimal) on six screens              |
-| [`R7TouchRules.png`](png/R7TouchRules.png)     | the recommended rule set: seven rules, each beside a screen, and the table |
-| [`R7TouchTargets.png`](png/R7TouchTargets.png) | what a fingertip can hit: every element against a 7 mm ring                |
-| [`R7Splash.png`](png/R7Splash.png)             | the splash, three treatments in eight states, and the way into the scene   |
-| [`R7Pair.png`](png/R7Pair.png)                 | the pairing screen three ways, the code's size, the flow around it         |
+| Board                                          | Shows                                                                          |
+| ---------------------------------------------- | ------------------------------------------------------------------------------ |
+| [`R7TouchOptions.png`](png/R7TouchOptions.png) | touch, three options (mirror, direct, minimal) on six screens; B chosen        |
+| [`R7TouchRules.png`](png/R7TouchRules.png)     | the chosen rule set: seven rules, each beside a screen, and the table          |
+| [`R7TouchTargets.png`](png/R7TouchTargets.png) | what a fingertip can hit: every element against a 7 mm ring                    |
+| [`R7Splash.png`](png/R7Splash.png)             | the chosen splash in nine states, the way into the scene; the first pass below |
+| [`R7Pair.png`](png/R7Pair.png)                 | the pairing screen three ways (P2 chosen), the code's size, the flow around it |
+| [`R7Empty.png`](png/R7Empty.png)               | new: the empty state, three options with a recommendation                      |
+| [`R7Build.png`](png/R7Build.png)               | new: the build sheet: the chosen screens in units, tokens and milliseconds     |
 
-## The recommendations in short
+The options that were not picked stay on the boards as history.
+
+# Decided (2026-12-10)
+
+The user's verdict on the first pass, in their words where they are quoted.
+
+| Part    | Pick                                                |
+| ------- | --------------------------------------------------- |
+| Touch   | **B · direct, as flicks**; every rule as proposed   |
+| Splash  | **A · the title card, "but with an orange shrimp"** |
+| Pairing | **P2 · two panes**                                  |
+
+**What changed against the first pass:**
+
+- **The splash's colours.** Boot, joining Wi-Fi, connecting, connected and "hub too old" are
+  black with the **orange** shrimp. "Not set up" and "Ready to pair" stay full orange with a
+  black shrimp: "I also like the full orange for your turn". When the hub is away the shrimp
+  sleeps, dimmed.
+- **The rule "white is the OS, orange is the assistant" is dropped.** "Here I am." stays the
+  hand-over from the phone, but it is no longer the orange shrimp's first appearance.
+- **A wrong code.** "Why do we wait 10s in between, it seems quite long." So "Wrong code" shows
+  for about 2 s (time to read it), then the new code stands there at once; the byline's
+  "2 of 3" keeps the failure in view.
+- **New: an empty state.** "Currently if there are no widgets it looks like the screen is
+  turned off." Three options are drawn in [part 4](#4--the-empty-state); the pick is open.
+
+**Agreed as drawn:**
+
+- Seeing against dismissing: a notice you opened goes quiet when you leave it and keeps its
+  place; the hold's word becomes "Dismiss".
+- The celebration without the shrimp, then "Here I am." rising over it.
+- "Can't verify the hub" without a button that pairs again.
+- "Forget" as the label, behind the hub tile, with the confirm "Forget studio?".
+- Into the scene: "Connected" held until the splash has been up 1.2 s, the first pane growing
+  over the splash; a "Reconnecting" strip while the link is down; the sleeping card after two
+  minutes.
+- The roster icons by touch: to be tried on the panel (the fallback is a tap that steps on).
+
+**Still to try on hardware:**
+
+- the top-edge flick: whether a band of 24 units (4 mm) is found reliably;
+- the roster icons of the grid by touch;
+- the QR code on the panel with two or three phones;
+- touch latency: how fast the controller reports a contact (the pressed picture should show
+  within two frames).
+
+**Later, its own round:** the onboarding after "Here I am." (the shrimp explains the buttons,
+the home screen, the control centre and push to talk, with the user trying each).
+
+**For the builders:** [`R7Build.png`](png/R7Build.png), in [The build sheet](#the-build-sheet).
+[ADR 0010](../../adr/0010-device-pairing-flow-and-link-encryption.md) still says 10 s for a
+wrong code; the builder of the pairing screens amends it.
+
+## The picks in short
 
 1. **Touch: B · Direct, as flicks.** You touch the thing itself: a tap looks closer, a tap on an
    option answers, a flick up or down moves through the stack, a flick to the side sends away
    what is finished, a flick down from the top edge opens the tiles. Nothing follows the finger
    and nothing is drawn for touch. Every gesture equals a press the OS already has.
-2. **The splash: A · the title card.** The shrimp (88 units, whole) over "ShrimpOS", one line
-   and three dots, centred like the celebration. White on black while it gets on by itself,
-   orange when it is your turn, a sleeping shrimp when the hub is away.
+2. **The splash: A · the title card, with an orange shrimp.** The shrimp (88 units, whole) over
+   "ShrimpOS", one line and three dots. Black with the orange shrimp while it gets on by itself,
+   full orange with a black shrimp when it is your turn, a sleeping shrimp when the hub is away.
 3. **The pairing screen: P2 · two panes.** The QR code in a white pane, the six digits at 40 in
-   a black pane under it. After the celebration the shrimp rises in the overlay and says
-   "Here I am.", which is the moment the phone round drew.
+   a black pane under it. A wrong code shows for 2 s. After the celebration the shrimp rises in
+   the overlay and says "Here I am.", which is the moment the phone round drew.
+4. **The empty state (recommended, not picked yet): E1 · the shrimp alone.** A shrimp of 36 in
+   the orange at half strength, drifting by 2 units every 15 s, following the screen's dim and
+   off timers.
 
 # 1 · Touch and the three buttons
 
@@ -66,24 +128,24 @@ on a phone (a swipe that starts at an edge 4 mm wide) has to be tried on the pan
 - **C** is the safest, and a screen that ignores most touches reads as broken. The control
   centre was chosen as tiles because touch would make it good.
 
-## Recommended: B · Direct, as flicks
+## Chosen: B · Direct, as flicks
 
-![Touch: the recommended rules](png/R7TouchRules.png)
+![Touch: the chosen rules](png/R7TouchRules.png)
 
 **Touch the thing, flick the stack.** B keeps A's virtue underneath: every gesture is one of
 the presses the OS already knows, so the reducer and the buttons do not change. It takes C's
 caution: only a tap on a button acts.
 
-| Gesture                      | Does                                                                      | The same on the buttons                         |
-| ---------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------- |
-| tap a pane, a strip, a peek  | opens it; on the open pane, full screen; at full screen, back to the stack | middle, on the thing you touch                  |
-| tap an option, a pill        | answers, at once                                                          | hold left or right; in the overlay a short press |
-| tap a tile                   | presses it; the ring goes with the finger                                 | left or right to it, then middle                |
-| flick up / down              | the next / the previous widget, pane or agent of a grid                   | right / left                                    |
-| flick to the side            | dismisses what is finished                                                | hold left                                       |
-| flick down from the top edge | opens the tiles; a flick up closes them                                   | hold middle                                     |
-| flick down on the overlay    | the shrimp sinks                                                          | left                                            |
-| a hold, two fingers          | nothing                                                                   | a hold on a button still means what it means    |
+| Gesture                      | Does                                                                       | The same on the buttons                          |
+| ---------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------ |
+| tap a pane, a strip, a peek  | opens it; on the open pane, full screen; at full screen, back to the stack | middle, on the thing you touch                   |
+| tap an option, a pill        | answers, at once                                                           | hold left or right; in the overlay a short press |
+| tap a tile                   | presses it; the ring goes with the finger                                  | left or right to it, then middle                 |
+| flick up / down              | the next / the previous widget, pane or agent of a grid                    | right / left                                     |
+| flick to the side            | dismisses what is finished                                                 | hold left                                        |
+| flick down from the top edge | opens the tiles; a flick up closes them                                    | hold middle                                      |
+| flick down on the overlay    | the shrimp sinks                                                           | left                                             |
+| a hold, two fingers          | nothing                                                                    | a hold on a button still means what it means     |
 
 The rules behind the table:
 
@@ -121,17 +183,17 @@ Two classes:
 - **A target that navigates** may be as low as **30 units at the full width**. A miss there is
   the wrong pane, which shows at once and costs one tap.
 
-| Element                              | Drawn (units)    | On the panel   | Touch                                              |
-| ------------------------------------ | ---------------- | -------------- | -------------------------------------------------- |
-| choice buttons, full                 | 85 × 46          | 13.7 × 7.4 mm  | a target as drawn                                  |
-| choice buttons, opened pane and half | 85 × 40          | 13.7 × 6.5 mm  | hit area 44 high or more, into the padding         |
-| choice buttons, a third              | 86 × 34, 8 apart | 13.9 × 5.5 mm  | hit area: the pane's lower 44, split in the middle |
-| a tile                               | 54, 9 apart      | 8.7 mm         | a target; cell 63 × 63                             |
-| the overlay's pills                  | 56 × 28          | 9.1 × 4.5 mm   | hit area 120 × 46 each                             |
-| a pane, a quarter or more            | 240 × 58 and up  | 9.4 mm and up  | navigates                                          |
-| a strip, a peek                      | 240 × 30 to 34   | 4.9 to 5.5 mm  | navigates only                                     |
-| a roster icon (the grid)             | 22, cell 30 × 36 | 4.9 × 5.8 mm   | navigates, the nearest icon wins; to be tried      |
-| a list row, a toggle                 | rows of about 26 | 4.2 mm         | not yet: a row ticked by touch needs rows of 44    |
+| Element                               | Drawn (units)    | On the panel  | Touch                                              |
+| ------------------------------------- | ---------------- | ------------- | -------------------------------------------------- |
+| choice buttons, full                  | 85 × 46          | 13.7 × 7.4 mm | a target as drawn                                  |
+| choice buttons, opened pane and half  | 85 × 40          | 13.7 × 6.5 mm | hit area 44 high or more, into the padding         |
+| choice buttons, a third               | 86 × 34, 8 apart | 13.9 × 5.5 mm | hit area: the pane's lower 44, split in the middle |
+| a tile                                | 54, 9 apart      | 8.7 mm        | a target; cell 63 × 63                             |
+| the overlay's pills                   | 56 × 28          | 9.1 × 4.5 mm  | hit area 120 × 46 each                             |
+| a pane, a quarter or more             | 240 × 58 and up  | 9.4 mm and up | navigates                                          |
+| a strip, a peek                       | 240 × 30 to 34   | 4.9 to 5.5 mm | navigates only                                     |
+| a roster icon (the grid)              | 22, cell 30 × 36 | 4.9 × 5.8 mm  | navigates, the nearest icon wins; to be tried      |
+| a list row, a toggle                  | rows of about 26 | 4.2 mm        | not yet: a row ticked by touch needs rows of 44    |
 | position dots, badges, pips, the mark | 8, 12, 8 × 4, 30 | 1.3 to 4.9 mm | never a target                                     |
 
 **Too small to be touch targets as drawn:** the buttons of 34 and 40 and the overlay's pills
@@ -170,7 +232,7 @@ touch-down, the ring lands on the tile, the dots come up after a flick.
 ### Two open questions from the playtests
 
 **A long left press "dismisses more than notices".** Read here as: the hold takes things off
-the screen, while its word said "Seen". The proposal separates the two, for touch and buttons
+the screen, while its word said "Seen". Agreed: the two are apart, for touch and buttons
 alike:
 
 - **Seeing is quiet and by itself.** A notice you opened (by a tap or with the buttons) is
@@ -183,7 +245,7 @@ alike:
 If the remark meant the other reading (the hold removes too many kinds of thing), the same
 split answers it: the list of what can be dismissed is short and written down.
 
-**What the control centre shows.** The device's name where "ShrimpOS" is today, at the top
+**What the control centre shows (agreed).** The device's name where "ShrimpOS" is today, at the top
 right beside the time: with two shrimps on one hub (a board and the simulator) it says which one
 this is, and "ShrimpOS" has the splash now. The hub's name stays on the line of the hub tile.
 "This shrimp" behind that tile gets two actions, "Back" and "Forget" (part 3). The six tiles
@@ -194,56 +256,62 @@ stay six.
 ![The splash and boot screen](png/R7Splash.png)
 
 What the device shows from power-on until the hub's first scene, and when it cannot get there.
-"ShrimpOS" is the main text and the shrimp is prominent in all three treatments; a connecting
-state replaces today's brief "No hub".
+"ShrimpOS" is the main text and the shrimp is prominent; a connecting state replaces today's
+brief "No hub". **Chosen: A · the title card, "but with an orange shrimp".**
 
-| Treatment             | The idea                                                                                                 |
-| --------------------- | -------------------------------------------------------------------------------------------------------- |
-| **A · Title card**    | the shrimp (88, whole) over the word, one line, three dots; centred, as only the celebration is          |
-| **B · The stage**     | the word at the top left; the shrimp where the overlay's shrimp lives, with a bubble when it needs you   |
-| **C · Outcome form**  | only what the catalog has: the big icon with a badge, a name, the word as the headline, a detail, steps  |
+## The chosen splash
 
-The eight states, in A:
+| State                 | Surface | Mark (88 units)                    | Under the word                                   |
+| --------------------- | ------- | ---------------------------------- | ------------------------------------------------ |
+| cold boot             | black   | the orange shrimp                  | nothing                                          |
+| joining Wi-Fi         | black   | the orange shrimp                  | "Joining Wi-Fi", the first of three dots         |
+| connecting to the hub | black   | the orange shrimp                  | "Connecting to studio", the second dot           |
+| connected             | black   | the orange shrimp                  | "Connected" in white, three dots; then the scene |
+| not set up            | orange  | a black shrimp                     | "Set me up over USB", `openshrimp device setup`  |
+| ready to pair         | orange  | a black shrimp                     | "Ready to pair", `openshrimp device pair`        |
+| hub away              | black   | the sleeping shrimp, dim grey      | "No hub since 14:32"                             |
+| hub too old           | black   | the orange shrimp, a warning badge | "Hub too old", "Update your hub"                 |
+| low battery at boot   | black   | the battery                        | "Plug me in", "Too low to start"; 3 s, then off  |
 
-| State                         | Shows                                                                                         |
-| ----------------------------- | --------------------------------------------------------------------------------------------- |
-| cold boot                     | the mark and the word, drawn by the device before anything is connected                       |
-| joining Wi-Fi                 | "Joining Wi-Fi", the first of three dots                                                      |
-| connecting to the hub         | "Connecting to studio" (the hub by its name), the second dot                                  |
-| connected                     | "Connected" in white, three dots; then the scene                                              |
-| no Wi-Fi yet (the first time) | the orange surface: "Set me up over USB" and the command `openshrimp device setup`            |
-| hub not found, or lost        | the shrimp sleeps, dim: "No hub since 14:32"                                                  |
-| hub too old                   | a warning badge on the mark: "Hub too old", "Update your hub"                                 |
-| low battery at boot           | the battery in the mark's place: "Plug me in", for 3 s, then off; on the cable it boots       |
-
-**Recommended: A · the title card.**
-
-- It is what was asked for, most directly: the word is the headline and the shrimp is the
-  biggest thing on the screen.
-- It is centred, which only the celebration is, so the device's two elevated moments look
-  related and neither looks like a widget.
-- **The colours follow the language.** White on black while it gets on by itself; the orange
-  surface when it is your turn (not set up, ready to pair); a sleeping, dim shrimp when the hub
-  is away, because a laptop that is closed every evening is no alarm; a warning badge when
-  something has to be done elsewhere.
-- **The white shrimp is the mark of the OS. The orange shrimp is your assistant,** and it first
-  appears when it rises after the pairing and says "Here I am.".
+- **The colour logic.** Black with the orange shrimp: the device is getting on by itself. Full
+  orange with a black shrimp: your turn. The sleeping shrimp, dimmed: the hub is away, and a
+  laptop that is closed every evening is no alarm. The lit dots stay warm white, so the shrimp
+  is the only orange on a black card.
+- **The rule "white is the OS, orange is the assistant" is dropped.** The shrimp of the splash
+  is orange from the first second.
+- **Nothing jumps.** The mark's top is at 32 in every state, so the shrimp and the word stand
+  still while the lines and the dots under them change. (The first pass centred each state,
+  and the shrimp moved by 22 units when the first line arrived.)
 - **Into the scene:** "Connected" is held until the splash has been up for 1.2 s in all, so it
   never flashes by. Then the scene arrives as a scene always arrives on an empty screen: its
-  first pane grows from the bottom edge, over the splash (960 ms). Nothing new to build.
-- **Later, while the link is down:** the strip over the last scene says "Reconnecting" instead
-  of "No hub"; after two minutes without the hub the screen becomes the sleeping card.
-
-B has the most character and hands over most beautifully (the shrimp sinks, the scene rises).
-It costs the overlay's machinery before a hub is there, shows less of the shrimp (47 units
-above the edge), and a bubble at every boot is more talk than "playful, not noisy" wants. Its
-idea is kept for one moment, the one after pairing. C is the cheapest and is what today's
-"No hub" screen already is with another headline; it reads as one more widget, not as the
-device starting.
+  first pane grows from the bottom edge, over the splash (960 ms). Nothing new to build. With no
+  widget at all the screen becomes the empty state (part 4), never the splash.
+- **Later, while the link is down:** after 3 s today's strip rises at the bottom edge over the
+  last scene; its word is "Reconnecting" where it said "No hub". After two minutes without the
+  hub the screen becomes the sleeping card.
+- **Touch:** nothing on the splash takes a tap. The top edge still opens the tiles.
 
 The first-time text is today's truth: Wi-Fi is set up over USB with a command
 ([ADR 0010](../../adr/0010-device-pairing-flow-and-link-encryption.md)). When setup moves to
 the phone app over Bluetooth, the second line becomes the app's name; the screen stays.
+
+## History: the three treatments of the first pass
+
+| Treatment            | The idea                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------- |
+| **A · Title card**   | the shrimp (88, whole) over the word, one line, three dots; centred, as only the celebration is. Chosen |
+| **B · The stage**    | the word at the top left; the shrimp where the overlay's shrimp lives, with a bubble when it needs you  |
+| **C · Outcome form** | only what the catalog has: the big icon with a badge, a name, the word as the headline, a detail, steps |
+
+A was recommended because the word is the headline and the shrimp is the biggest thing on the
+screen; it is centred, which only the celebration is, so the device's two elevated moments look
+related and neither looks like a widget; and it costs the least. In the first pass its shrimp
+was white. B has the most character and hands over most beautifully (the shrimp sinks, the
+scene rises). It costs the overlay's machinery before a hub is there, shows less of the shrimp
+(47 units above the edge), and a bubble at every boot is more talk than "playful, not noisy"
+wants. Its idea is kept for one moment, the one after pairing. C is the cheapest and is what
+today's "No hub" screen already is with another headline; it reads as one more widget, not as
+the device starting.
 
 # 3 · The pairing moment on the device
 
@@ -255,13 +323,13 @@ shrimp.
 
 ## The pairing screen, three ways
 
-| Treatment                | The idea                                                                                      |
-| ------------------------ | --------------------------------------------------------------------------------------------- |
-| **P1 · One white screen** | the code and under it the digits at 36, on the notice surface as round 4 drew it             |
-| **P2 · Two panes**       | the code in a white pane of 148; the digits at 40 in a black pane, with the byline "Pair"     |
-| **P3 · Two columns**     | the code at the left on white; the digits in two rows of three at the right                   |
+| Treatment                 | The idea                                                                                  |
+| ------------------------- | ----------------------------------------------------------------------------------------- |
+| **P1 · One white screen** | the code and under it the digits at 36, on the notice surface as round 4 drew it          |
+| **P2 · Two panes**        | the code in a white pane of 148; the digits at 40 in a black pane, with the byline "Pair" |
+| **P3 · Two columns**      | the code at the left on white; the digits in two rows of three at the right               |
 
-**Recommended: P2 · two panes.** The digits are the largest of the three (40 units: capitals of
+**Chosen: P2 · two panes.** The digits are the largest of the three (40 units: capitals of
 about 4.5 mm, readable from 70 cm) and stand on black, where the device is calm. Only the code
 is white, and no larger than it has to be. It is a split, which the device already draws, and
 its byline is the place for the hub's name and the count of tries. P1 is the brightest and has
@@ -283,7 +351,7 @@ the smallest digits. P3 reads well but spends a white column from edge to edge o
   whole number of pixels (6), so the code is sharp.
 - **Does a phone read it:** as a rule of thumb a phone reads a code from up to ten times its
   width, 20 cm for this one. The boards' codes decode from the rendered images (`zbarimg`
-  reads all five on `R7Pair.png`). The panel itself is still to be tried with two or three
+  reads all seven on `R7Pair.png`). The panel itself is still to be tried with two or three
   phones: an AMOLED flickers and reflects.
 - **If 20 mm is too small:** a tap on the code (or the middle button) shows it alone at 4 units
   a module, 164 units, 26.5 mm. If that is not enough either, the address gets shorter: in
@@ -292,28 +360,37 @@ the smallest digits. P3 reads well but spends a white column from edge to edge o
 
 ## The flow, in P2
 
-| Moment                  | The shrimp shows                                                                                      |
-| ----------------------- | ----------------------------------------------------------------------------------------------------- |
-| waiting for the hub     | the title card on orange: "Ready to pair" and `openshrimp device pair`; with the app, "In the app: Pair a shrimp" |
-| in a pairing session    | the code and the six digits (P2)                                                                      |
-| checking                | "Checking the code", three dots; under a second                                                       |
-| paired                  | confetti, a check, "Paired · with studio", for 3 s. No shrimp yet                                     |
-| the hand-over           | the overlay's shrimp rises over the celebration, cut to half: "Here I am."; then the hub's scene       |
-| a wrong code            | "Wrong code", the cross badge, a bar of 10 s; then a new code, the byline counting "2 of 3"           |
-| after three             | "Pairing paused · Press or tap to retry"                                                              |
-| can't verify the hub    | a warning badge, the hub's name, "retrying"; middle or a tap opens "This shrimp"                      |
-| forget hub              | "This shrimp" behind the hub tile: "Back" and "Forget"; then the OS's own question, "Forget studio?"  |
+| Moment               | The shrimp shows                                                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| waiting for the hub  | the title card on orange, a black shrimp: "Ready to pair" and `openshrimp device pair`; with the app, "In the app: Pair a shrimp" |
+| in a pairing session | the code and the six digits (P2)                                                                                                  |
+| checking             | "Checking the code", three dots; under a second                                                                                   |
+| paired               | confetti, a check, "Paired · with studio", for 3 s. No shrimp yet                                                                 |
+| the hand-over        | the overlay's shrimp rises over the celebration, cut to half: "Here I am." for 4 s; it sinks; the hub's scene                     |
+| a wrong code         | "Wrong code" with the cross badge for 2 s; then the new code at once, the byline counting "2 of 3"                                |
+| after three          | "Pairing paused · Press or tap to retry"                                                                                          |
+| can't verify the hub | a warning badge, the hub's name, "retrying"; middle or a tap opens "This shrimp"                                                  |
+| forget hub           | "This shrimp" behind the hub tile: "Back" and "Forget"; then the OS's own question, "Forget studio?"                              |
 
 - **The hand-over meets the phone round**
   ([round 6](https://github.com/FreshlyBrewedCode/openshrimp/pull/112)): there the phone shows
   "Paired", its shrimp says goodbye for two seconds and sinks (640 ms); a beat of 300 ms with no
   shrimp anywhere; then it rises on the device. So the device celebrates for those 3 s
   **without** a shrimp, and the shrimp arrives with "Here I am.". It is never on both screens
-  and never twice on one. Pairing from the command line plays the same frames.
+  and never twice on one. Pairing from the command line plays the same frames. The line stays
+  4 s (the overlay's time for one line), then the shrimp sinks in 640 ms and the hub's first
+  pane grows over the celebration.
+- **The colours through the pairing:** full orange with a black shrimp while it is your turn;
+  black and white for the code; black for the celebration; then the orange shrimp on black.
+  "Here I am." is the hand-over, not the orange shrimp's first appearance: the splash's shrimp
+  is orange from the first second.
 - **One difference to the phone round's drawing:** there the overlay rises over the code. Here
   the code has given way to "Paired" by then, so it rises over the celebration.
-- **A wrong code is no alarm:** black, the orange cross as the only orange, a bar. After three
-  the shrimp stops by itself (ADR 0010: three tries, then a press).
+- **A wrong code is no alarm, and it is short:** black, the orange cross as the only orange,
+  two words, for 2 s. Then the new code stands there at once, and "2 of 3" in its byline keeps
+  the failure in view for as long as the code shows. (The first pass waited 10 s with a bar:
+  "it seems quite long".) After three the shrimp stops by itself (ADR 0010: three tries, then
+  a press).
 - **"Can't verify the hub" has no button that pairs again.** The shrimp cannot tell a hub that
   was reset from someone in between, so the way out is deliberate and two steps away: "This
   shrimp", "Forget", a confirm. It keeps trying and never forgets the hub by itself.
@@ -321,21 +398,105 @@ the smallest digits. P3 reads well but spends a white column from edge to edge o
   shrimp" gets the two buttons of an ask: tap one, or hold left or right; a short middle press
   is still "Back". On a shrimp that is not paired the second button reads "Pair".
 
+# 4 · The empty state
+
+![The empty state](png/R7Empty.png)
+
+New in the second pass. The user: "Currently if there are no widgets it looks like the screen
+is turned off." A hub that is there with nothing to show gets a mark: small, calm, and inside
+"black when nothing needs you".
+
+| Option                         | The idea                                                                                      |
+| ------------------------------ | --------------------------------------------------------------------------------------------- |
+| **E1 · The shrimp alone**      | the shrimp glyph at 36 units in the orange at half strength (`#80351F`); nothing to read      |
+| **E2 · The time and a shrimp** | the time at 44 in the dim grey, a shrimp of 22 over it: a desk clock while nothing happens    |
+| **E3 · A dot that breathes**   | one dot of 8 in the dim grey; the panel's brightness goes down to 40 % and back, 8 s a breath |
+
+|                             | E1 · The shrimp alone                  | E2 · The time and a shrimp              | E3 · A dot that breathes            |
+| --------------------------- | -------------------------------------- | --------------------------------------- | ----------------------------------- |
+| Lit, of 57,600 square units | about 400, at half strength            | about 1,850                             | about 50                            |
+| Drifts                      | its centre round a square of 96        | its block round the inside of 180 × 160 | round a square of 144               |
+| A step                      | 2 units every 15 s; a lap in 48 min    | 4 units when the minute turns; 80 min   | 2 units a breath; 38 min            |
+| Costs                       | a box of 40 redrawn every 15 s         | a box of 112 × 76 redrawn every minute  | a brightness command twice a second |
+| Mistaken for                | nothing: the title cards have the word | a clock widget                          | a stuck pixel, a waiting notice     |
+
+**Recommended: E1 · the shrimp alone.** It is the least that still says whose screen this is. A
+shrimp that small and that dark is plainly not a title card, plainly not a widget, and plainly
+on. It asks for nothing: no reading, no motion you can see. E2 is the one to take if the shrimp
+should also be a desk clock; its price is four times the light, a screen that is mostly dark
+anyway, and a clock that the assistant could put there as a widget when asked. E3 burns the
+least and says the least, and a breathing light is the world's sign for "something is waiting".
+
+What holds for all three:
+
+- **No animation.** A drift is a position step: the device clears the mark's old box and draws
+  it a few units on. Where the mark stands comes from the clock (the step number is the seconds
+  since boot divided by the period), so nothing is stored and after a sleep it is somewhere
+  else. The path is a square in the middle, clear of the rounded corners, the hold's mark, the
+  position dots and the bottom edge where a pane or the "Reconnecting" strip comes up.
+- **The off-timer wins.** The empty state follows the same dim and off timers as every scene
+  (the user's setting: dim after 2 min, off after 3). It does not hold the screen on, and it is
+  no reason to wake it: after 3 minutes an empty shrimp is black for real, which spares the
+  panel and the battery. A button or a touch shows it again (the first one only wakes); a
+  widget that asks or has news wakes the screen as today. With the off-timer set to "never"
+  the mark stays, dimmed, and this is what the drift is for.
+- **The first widget** arrives as the first pane on an empty screen always does: it grows from
+  the bottom edge (960 ms). The mark does nothing; it stands where it is until the pane covers
+  it. It never shows beside a widget, and it is there again when the last pane has shrunk away.
+- **Never confused with the splash.** A title card (the shrimp at 88 over the word "ShrimpOS")
+  is the device speaking about itself: "Connected" in full orange for a second, "No hub since
+  14:32" with the grey sleeping shrimp. The empty state has no word and no line: one small
+  shrimp, awake, off the centre. It is the scene, and the scene is empty.
+- **Why the orange at half strength, and not grey:** the splash has just said that the orange
+  shrimp on black is the device getting on by itself, and the grey shrimp is the one whose hub
+  is away. So the mark keeps the colour and loses the strength; the orange that asks is a
+  whole surface.
+
+# The build sheet
+
+![The builders' sheet](png/R7Build.png)
+
+One board for the firmware and the simulator: the chosen screens on the 240 grid with their
+positions, sizes, type (size / line height, weight), colours by token and times in
+milliseconds; the touch table, the thresholds and the hit areas. It repeats the other boards;
+where they differ, they win. The times a builder needs:
+
+| What                                         | ms       |
+| -------------------------------------------- | -------- |
+| the splash, at least                         | 1,200    |
+| a first pane grows (`motion.durations.move`) | 960      |
+| link down, until the "Reconnecting" strip    | 3,000    |
+| no hub, until the sleeping card              | 120,000  |
+| low battery at boot, until off               | 3,000    |
+| "Wrong code"                                 | 2,000    |
+| the celebration, before the shrimp rises     | 3,000    |
+| the shrimp rises, sinks                      | 640      |
+| "Here I am." stays (one line)                | 4,000    |
+| the empty state's step (E1)                  | 15,000   |
+| a tap: down under; a flick: 24 units within  | 500; 400 |
+
+The title card's grid: the mark 88 × 88 at (76, 32), the word 36 / 38 at top 126, the first
+line at top 168, then three dots of 8 at top 200 or a second line at top 190. The pairing
+screen: a white pane of 148 with the code of 123 at (58.5, 12.5), a gap of 2, a black pane of
+90 with the byline at top 159 and the digits 40 / 42 at top 183. One colour has no token yet:
+the empty state's `#80351F`, the accent as the overlay's dim computes it.
+
 # What it costs on the ESP32-C6
 
 One core, a full redraw in about 24 ms and frames of about 50 ms in a move: no animation may
 depend on following a finger at 60 frames a second.
 
-| Cheap                                                                                           | Expensive, and not proposed                                              |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| a tap: the first and the last point of a contact and a clock                                    | content that follows the finger (a dragged pane, a pulled-down sheet)    |
-| a flick: the same two points, a direction, a threshold; then a move the OS already plays        | rubber-banding, momentum, a swipe that can be reversed halfway           |
-| the pressed picture: one button or one tile redrawn in the frame after touch-down               | pinch or any gesture with two fingers                                    |
-| hit areas: rectangles from the display list's keys, as the simulator's targets are today        | a press-and-hold preview                                                 |
-| the grip and palm rules: a duration and a count of contacts                                     | the scene playing on under the overlay (already marked "to be tried")    |
-| the title card: one glyph, three lines of text, three dots of 8 (one redrawn per step)          | B's splash at every boot: the overlay's rise and its bubble before a hub |
-| the QR code: 41 × 41 squares; encoding it is a small fixed table and a Reed-Solomon remainder   |                                                                          |
-| confetti: seven squares, static; the overlay's rise is built for talking anyway                 |                                                                          |
+| Cheap                                                                                         | Expensive, and not proposed                                              |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| a tap: the first and the last point of a contact and a clock                                  | content that follows the finger (a dragged pane, a pulled-down sheet)    |
+| a flick: the same two points, a direction, a threshold; then a move the OS already plays      | rubber-banding, momentum, a swipe that can be reversed halfway           |
+| the pressed picture: one button or one tile redrawn in the frame after touch-down             | pinch or any gesture with two fingers                                    |
+| hit areas: rectangles from the display list's keys, as the simulator's targets are today      | a press-and-hold preview                                                 |
+| the grip and palm rules: a duration and a count of contacts                                   | the scene playing on under the overlay (already marked "to be tried")    |
+| the title card: one glyph, three lines of text, three dots of 8 (one redrawn per step)        | B's splash at every boot: the overlay's rise and its bubble before a hub |
+| the empty state: one small glyph, moved by a position step every 15 s                         | an empty state that glides or breathes by redrawing                      |
+| the QR code: 41 × 41 squares; encoding it is a small fixed table and a Reed-Solomon remainder |                                                                          |
+| confetti: seven squares, static; the overlay's rise is built for talking anyway               |                                                                          |
 
 - **All three touch options respect the limit** as drawn; A is the cheapest, B needs a tap, a
   flick in four directions and an edge. B "as on a phone" would not.
@@ -348,9 +509,9 @@ depend on following a finger at 60 frames a second.
 - **To measure on the board:** how fast the touch controller reports a contact (the pressed
   picture should show within two frames), and whether the edge band is found.
 
-# What it would change in the design README, once chosen
+# What it changes in the design README
 
-Not changed by this round. If the recommendations are taken:
+Not changed by this round: the builders' PRs fold the language in.
 
 - **Buttons** becomes **Buttons and touch:** the table of gestures above next to the table of
   presses; "Choice buttons assume touch" leaves the open points.
@@ -363,14 +524,37 @@ Not changed by this round. If the recommendations are taken:
   quiet when left (a new rule beside the five minutes).
 - **The control centre:** the device's name at the top right; "This shrimp" with "Back" and
   "Forget"; a tap on a tile; the top-edge flick.
-- **The shrimp:** the white shrimp is the OS's mark, the orange one the assistant.
+- **The shrimp:** the splash's shrimp is orange on black and black on orange; the overlay's
+  shrimp is unchanged. (The first pass's "white is the OS, orange is the assistant" is dropped.)
+- **The empty state:** the mark, its drift and its timers, once one of the three is picked.
 - **Pairing and handoff:** the splash (the title card and its states), the pairing screen P2,
   the flow and the hand-over replace "gets its own design round". The QR code's size and
   version are written down.
 - **A dimmed or dark screen:** the first touch only wakes; asleep by the Sleep tile, only a
   button wakes.
 
-# Decided while drawing (say if any is wrong)
+# Decided while drawing the second pass (say if any is wrong)
+
+- **Hub away keeps the dim grey of the first pass.** The verdict says "the sleeping shrimp,
+  dimmed"; drawn as before, its colour gone with the hub. If the orange shrimp at half strength
+  was meant, it is one colour to change.
+- **The title card stands on a fixed grid** (the mark's top at 32), so nothing jumps between
+  the states. The first pass centred each state.
+- **The lit dots stay warm white;** the shrimp is the only orange on a black card.
+- **The warning badge of "hub too old"** sits inside the mark's height, clear of the word.
+- **"Wrong code" has no bar and no countdown;** its detail reads "A new code follows", after
+  the third "That was the third". The byline shows the try that failed ("1 of 3"), the next
+  code's byline the try that is running ("2 of 3").
+- **"Here I am." stays 4 s,** the overlay's time for one line, then the shrimp sinks and the
+  hub's scene arrives over the celebration. The onboarding round may replace what follows.
+- **The "Reconnecting" strip** is today's strip (at the bottom edge, after 3 s) with another
+  word; its place and size do not change.
+- **The empty state:** no words in any option; the orange at half strength for the shrimp; the
+  position from the clock; the dim and off timers win; the mark is no touch target and is
+  never shown beside a widget.
+- **After the splash with no widget** the card is cleared and the empty state is drawn: a cut.
+
+# Decided while drawing the first pass
 
 - **Flicks are vertical** (up is next), because the stack, the dots and the motion are.
 - **A tap on an option answers at once;** touch has **no hold** at all.
@@ -379,7 +563,8 @@ Not changed by this round. If the recommendations are taken:
 - **Opening the overlay stays on the button** (the microphone), and so does power off.
 - **The reading of "dismisses more than notices":** seeing and dismissing are two things.
 - **The control centre shows the device's name;** no new tile.
-- **The splash's shrimp is white;** the orange shrimp arrives with the pairing.
+- ~~The splash's shrimp is white; the orange shrimp arrives with the pairing.~~ Changed by the
+  verdict: the splash's shrimp is orange.
 - **"Not set up" and "Ready to pair" are orange** (your turn); a hub that is away is calm, with
   a sleeping shrimp; "Hub too old" and "Can't verify the hub" are black with a warning badge.
 - **The splash stays for at least 1.2 s;** after two minutes without the hub the sleeping card
@@ -387,7 +572,8 @@ Not changed by this round. If the recommendations are taken:
 - **Low battery at boot** shows for 3 s and powers off; an ordinary low battery is the battery
   widget's business, not the splash's.
 - **The celebration has no shrimp;** it arrives after it, with "Here I am.".
-- **A wrong code:** 10 s, then a new one by itself; "2 of 3" in the byline.
+- ~~A wrong code: 10 s, then a new one by itself.~~ Changed by the verdict: 2 s; "2 of 3" in
+  the byline stays.
 - **"Forget" is the label** on the button ("Forget hub" does not fit a button of 85); the
   confirm says the hub's name.
 - **Sample data:** the device is "kitchen", the hub "studio", the codes 481 516 and 730 284, a
@@ -395,14 +581,12 @@ Not changed by this round. If the recommendations are taken:
 
 # For the user to judge
 
-1. **Touch:** B · Direct as flicks, or A or C. In B: flicks up and down for next and previous;
-   a tap that answers without a hold; the flick to the side as "dismiss"; the top-edge flick.
-2. **Seeing and dismissing:** is this the right reading of the playtest remark, and should an
-   opened notice go quiet when left?
-3. **The grid's roster by touch:** try it on the panel; the fallback is a tap that steps on.
-4. **The splash:** A, B or C; the white shrimp for the OS against the orange one for the
-   assistant; orange for "Ready to pair"; the sleeping shrimp when the hub is away.
-5. **The pairing screen:** P1, P2 or P3, and whether digits of 40 beside a code of 20 mm are
-   the right balance. The code needs a try with real phones on the panel.
-6. **The hand-over:** the celebration without the shrimp, then "Here I am." over it.
-7. **"Can't verify the hub"** without a button to pair again, and "Forget" behind the hub tile.
+1. **The empty state:** E1, E2 or E3. In E1: a shrimp of 36 (or larger), the orange at half
+   strength (or grey), and that it follows the off-timer instead of holding the screen on.
+2. **Hub away:** the dim grey sleeping shrimp as first drawn, or the orange one at half
+   strength.
+3. **The splash in the new colours:** all nine states on `R7Splash.png`, and the warm white
+   dots beside the orange shrimp.
+4. **"Wrong code" for 2 s** without a bar, and its two details.
+5. **On the panel, once built:** the top-edge flick, the roster by touch, the QR code with
+   real phones, touch latency.

@@ -78,10 +78,12 @@ R5dStageAsk 920 1296
 R5dStageHeights 1232 1460
 R5dTalk 720 2402
 R5dTalkFlow 920 1579
-R7Pair 920 3481
-R7Splash 920 4354
+R7Build 920 6453
+R7Empty 920 4969
+R7Pair 920 5047
+R7Splash 920 6274
 R7TouchOptions 920 3916
 R7TouchRules 920 4298
-R7TouchTargets 920 2269
+R7TouchTargets 920 2287
 Signal 992 1240
 Terminal 992 1240

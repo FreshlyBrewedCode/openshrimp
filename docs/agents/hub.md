@@ -935,7 +935,9 @@ nix develop -c bun run hub voice say clip.wav           # to the running hub as 
 ```
 
 - **The language setting** (`voice/language.ts`, `<config dir>/voice.json`, written by `voice
-language`, read by the hub at start; a bad file is logged and counts as `auto`):
+language`, read by the hub at start; a bad file is logged and counts as `auto`; a setting
+  whose models are not set up yet hears with `auto`'s while those are there, and the log and
+  `GET /health` (`voiceLanguage`) say so):
 
   | Setting          | Recognizer                                                                                 | Disk   | Memory loaded | Cold load |
   | ---------------- | ------------------------------------------------------------------------------------------ | ------ | ------------- | --------- |
@@ -966,7 +968,10 @@ language`, read by the hub at start; a bad file is logged and counts as `auto`):
 - **The context line:** a spoken sentence reaches the brain with one more line,
   `(spoken; apps: Pomodoro, Reminders)` (a dozen titles at most, ~10–20 tokens), so it can read
   through a name the recognizer missed ("Starte meine Pomodoro ab"); the brain's instructions say
-  what it means. Typed sentences never get it. The brain log keeps it as `context`.
+  what it means. Only titles that are short names pass (at most 24 characters and three words;
+  letters, digits, spaces and `'’&+.-`): any assistant token can title an app, and the line
+  reaches the brain inside the user's own sentence, so a phrase that could read as an
+  instruction is left out. Typed sentences never get it. The brain log keeps it as `context`.
 - **Setup:** `voice setup` fetches the setting's models (above; each exported by sherpa-onnx's
   authors, from their Hugging Face repository at a fixed revision) and Silero VAD (MIT, from
   sherpa-onnx's releases) into `<data dir>/voice/`. Every file is checked against its SHA-256

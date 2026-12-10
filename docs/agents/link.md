@@ -25,7 +25,9 @@ and the lab's simulator (the browser), both as WebAssembly. Apache-2.0, like the
 - `sign`: the 110-byte payload over `h` and the Ed25519 signature (the same `ed25519-dalek` 2.2 as
   `shrimp-core`).
 - `pake`: **the PAKE seam.** `HubPake::start` → `finish(device_message, device_mac)` → the hub's
-  mac; `DevicePake::reply` → `confirm(hub_mac)`; `draw_code`. Today SPAKE2 (`spake2 =0.4.0`) with
+  mac; `DevicePake::reply` → `confirm(hub_mac)`; `draw_code`. Three passwords: `code:` · six
+  digits, `qr:` · the QR secret, `join:` · a phone's enrolment secret (ADR 0014, #156; the
+  WebAssembly takes the kind `"join"`). Today SPAKE2 (`spake2 =0.4.0`) with
   an HKDF/HMAC confirmation bound to `h`, as ADR 0010 proposes, **waiting for spike #110's
   verdict** on the board; CPace would replace the inside of this module only.
 - `address` (#147): the pairing address the QR code carries, `openshrimp:pair?v=1&k=…&s=…`
@@ -54,7 +56,7 @@ nix develop -c bun run link:build                        # rebuild packages/link
   hash of the crates' sources with the tree and fails with "bun run link:build" when they moved
   on. `link:build` runs `cargo build --profile wasm` (opt-level z, fat LTO), `wasm-bindgen`
   0.2.130 (the dev shell's; the crate pins the same) and `wasm-opt -Oz` (binaryen, in the dev
-  shell). Sizes in `stamp.json`: 177,053 B, 71,625 B gzipped (2026-12-09).
+  shell). Sizes in `stamp.json`: 178,744 B, 72,361 B gzipped (2026-12-10, with `join:`).
 - **The test vectors** live in `crates/shrimp-link/tests/vectors.json`: the crate must reproduce
   every value (`tests/vectors.rs`), the WebAssembly build too (`packages/link`), and the
   protocol package checks the signed payloads. After a deliberate change of the wire format:

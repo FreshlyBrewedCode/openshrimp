@@ -275,7 +275,10 @@ fn secret<'a>(kind: &str, bytes: &'a [u8]) -> Result<link::pake::Secret<'a>, JsE
     match kind {
         "code" => Ok(link::pake::Secret::Code(bytes)),
         "qr" => Ok(link::pake::Secret::Qr(bytes)),
-        _ => Err(JsError::new("a pairing secret is \"code\" or \"qr\"")),
+        "join" => Ok(link::pake::Secret::Join(bytes)),
+        _ => Err(JsError::new(
+            "a pairing secret is \"code\", \"qr\" or \"join\"",
+        )),
     }
 }
 
@@ -288,7 +291,8 @@ pub struct HubPake {
 
 #[wasm_bindgen]
 impl HubPake {
-    /// Start with the secret the user brought (`kind` "code": six ASCII digits; "qr": 16 bytes).
+    /// Start with the secret the user brought (`kind` "code": six ASCII digits; "qr": 16 bytes;
+    /// "join": a phone's 16-byte enrolment secret, ADR 0014).
     pub fn start(kind: &str, secret_bytes: &[u8], hash: &[u8]) -> Result<HubPake, JsError> {
         let (inner, message) =
             link::pake::HubPake::start(secret(kind, secret_bytes)?, &hash32(hash)?).map_err(err)?;

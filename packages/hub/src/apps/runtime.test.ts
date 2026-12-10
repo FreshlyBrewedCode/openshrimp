@@ -660,6 +660,8 @@ describe("lifecycle", () => {
 });
 
 describe("triggers, loads, toggles and dismissals", () => {
+  // Honestly slow by design: 84 loads, each a sandbox run (about 1 s on an idle machine);
+  // bun's default 5 s is too close for a loaded CI runner.
   test("the lamp app: a daily trigger, a load every ten minutes, a toggle and a dismiss", async () => {
     const w = world();
     const kept = await w.apps.keep(lampApp());
@@ -712,7 +714,7 @@ describe("triggers, loads, toggles and dismissals", () => {
       repeat: "weekdays",
     });
     await next.stop();
-  });
+  }, 20_000);
 
   test("ctx: now, the hub's zone, the firing; Date is local to the hub", async () => {
     const w = world();
@@ -873,6 +875,8 @@ describe("hardening (#55)", () => {
   });
 
   test("no tight self-rescheduling: +0s runs once a second; 60 scheduled runs a minute, the rest wait; actions are not limited", async () => {
+    // Honestly slow by design: over 60 scheduled runs, each a sandbox run (about 1 s on an idle
+    // machine); bun's default 5 s is too close for a loaded CI runner.
     const loop = {
       manifestVersion: 1,
       id: "loop",
@@ -924,7 +928,7 @@ describe("hardening (#55)", () => {
     expect(w.logs.filter((l) => l.startsWith("app loop: more than 60"))).toHaveLength(1);
     expect(w.apps.runs("loop").filter((r) => r.fn === "noop")).toHaveLength(20);
     await w.stop();
-  });
+  }, 20_000);
 
   test("an error outside the sandbox in an event or a fire run is recorded in the run log and logged", async () => {
     let fail = false;

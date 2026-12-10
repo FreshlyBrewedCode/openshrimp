@@ -109,8 +109,8 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
 
 - **The link** ([ADR 0010](adr/0010-device-pairing-flow-and-link-encryption.md), #121): protocol
   version 3 runs every message inside a Noise channel. The device opens `/device?v=3` and speaks
-  first: `NK` to connect (it knows the hub's link key), `NX` to pair (it learns it; refused until
-  the pairing task opens a window). The hub's handshake message carries the `hub` message (its
+  first: `NK` to connect (it knows the hub's link key), `NX` to pair (it learns it, only while a
+  pairing window is open). The hub's handshake message carries the `hub` message (its
   id and name); then each frame is one Noise transport message with a kind byte (a JSON message,
   or binary bytes such as voice's audio) inside. One implementation, `crates/shrimp-link` (Rust,
   `snow`), runs on the board natively and in the hub and the browser as WebAssembly
@@ -153,8 +153,9 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   `stop`. On version 3 an audio frame travels inside the link as its binary kind (`0x02`), on
   version 2 as a binary WebSocket frame. Byte-exact in
   [the protocol README](../packages/protocol/README.md#voice).
-- Next: pairing (#103, task 3) adds the `pake-*`, `pair` and `paired` messages inside `NX`
-  (their byte layout and the PAKE are in `shrimp-link` and the README already).
+- Pairing (#125): the `pake-start`, `pake-reply`, `pake-confirm`, `pake-fail`, `pair` and
+  `paired` messages inside `NX`, their own unions (`PairHubMessage`, `PairDeviceMessage`), read
+  only by the hub's pairing core; on a connect link they are fatal.
 
 JSON on the wire for now; a compact binary encoding (e.g. CBOR) is a later optimisation behind
 the same schema. In the hub, devices connect at `ws://127.0.0.1:7970/device`, and boards on the
@@ -470,15 +471,16 @@ agents domain is the first built-in one.
   version and its own key, under a fixed domain separator (byte-exact in
   [the protocol README](../packages/protocol/README.md#sign-in)); the hub keeps only public keys,
   in `devices.json` next to the tokens (only the CLI writes it; the hub's last-seen times are in
-  `devices-seen.json`). Registered by hand for now (`openshrimp device add`,
-  `list`, `remove`; removal closes the live connection), then the pairing flow of ADR 0010. The
+  `devices-seen.json`). Paired by the six digits the device shows (`openshrimp device pair`, the
+  pairing core, #125) or by hand (`device add`); `list` and `remove` cover both (removal closes
+  the live connection). The
   hub knows which device sent each event (who answered an ask). Failed sign-ins are answered
   after a delay and closed; logs show key fingerprints, never keys, and a flood of refusals is
   summarised once a minute instead of one line each.
-- **Audio crosses only links on the hub's machine** until the link is encrypted (epic #103): a
-  device on the LAN listener or behind `--allow-host` may send voice only with `--remote-talk`
-  (the same switch as talking; no second one), and the board's audio reaches the user's hub only
-  once the link is encrypted or that switch is set.
+- **Audio follows the talk rule:** devices on the hub's machine, paired devices on the encrypted
+  link (its binary kind `0x02`), anyone else only with `--remote-talk` (the same switch as
+  talking; no second one); the board's audio reaches the user's hub once its firmware speaks
+  version 3.
 - **LAN opt-in:** `--lan <address>[:port]` (env `OPENSHRIMP_LAN`) adds a second listener that
   serves `/device` alone, to paired devices with a valid signature; everything else there,
   browsers included, gets an empty 404. Off by default and logged at start.
@@ -490,19 +492,23 @@ agents domain is the first built-in one.
   Yes can run a command): devices on this machine, and **paired devices on an encrypted link**
   wherever they are; a clear-text (version 2) LAN device or an unpaired one behind a proxy only
   with `--remote-talk`.
+- **Pairing** (#125): every device pairs, the simulator too: a window opened on the hub
+  (`openshrimp device pair`, over loopback with the hub's local key; 5 minutes, one shrimp at a
+  time, three wrong codes close it), the six digits the device shows typed on the hub's machine,
+  SPAKE2 bound to the handshake hash (measured on the board, #110), the device's identity only
+  after the hub's confirmation, the hub's key pinned by the device. Watching needs pairing too.
 - **Known limits until ADR 0010 is built out:** today's firmware still speaks version 2, so the
   board's LAN link stays clear text (and unable to authenticate the hub) until the firmware task;
-  the hub serves both. On loopback an unsigned version 2 device or an unpaired version 3 one (the
-  simulator) still gets in, so any local process can act as a device. The simulator learns the
-  hub's key from the hub that served its page (`GET /link-key`, a development path the pairing
-  task replaces): encrypted, but the hub is only as authentic as the page. `--lan-allow-unsigned`
-  is a temporary, loudly logged development switch for version 2's first link check; it goes
-  away with the pairing epic (#103).
+  the hub serves both. `serve --dev` (development only) lets an unsigned or unpaired simulator in
+  on loopback and gives it the hub's key (`GET /link-key`). `--lan-allow-unsigned` is a
+  temporary, loudly logged development switch for version 2's first link check; it goes away
+  with the pairing epic (#103). No mDNS yet: the board uses the configured address.
 - **Reverse-proxy opt-in (playtest / expert escape hatch):** `--allow-host <name>` (repeatable,
   env `OPENSHRIMP_ALLOW_HOSTS`) adds an exact host name to the Host and Origin checks, for a
   proxy on the same machine such as `tailscale serve`. Off by default, the hub still binds
-  127.0.0.1, and it logs a warning at start: until pairing exists, anyone who can reach that name
-  can see the screen and answer asks. Safe by default, open on purpose (principles 5 and 8).
+  127.0.0.1, and it logs a warning at start: anyone who can reach that name can ask to pair
+  while a window is open (they still need the six digits), and under `--dev` can see the screen
+  and answer asks. Safe by default, open on purpose (principles 5 and 8).
 - Generated code (app functions) runs only on the hub, sandboxed (QuickJS-NG in WebAssembly, a
   fresh instance per run: no network, file system or host globals, limits per run), limited to
   the tools it uses (its grants, derived from the code), after the user approved those grants
@@ -516,13 +522,14 @@ agents domain is the first built-in one.
 - The brain (when configured) is fenced and checked on every session and turn (see
   [The brain](#the-brain)); its MCP token lives in the hub's memory only, never in `tokens.json`.
 - **Pairing and link encryption** ([ADR 0010](adr/0010-device-pairing-flow-and-link-encryption.md),
-  accepted, being built in #103; the link is built, #121): the device link runs inside Noise
+  accepted, being built in #103; the link (#121) and the pairing core with the CLI flow (#125)
+  are built, the firmware is next): the device link runs inside Noise
   (`NK` to connect, with the hub's link key pinned at pairing; `NX` to pair), and the device
   signs in over the handshake hash. A new shrimp pairs only during a window opened on the hub (5 minutes, one at a time;
   unknown devices are refused silently otherwise): it shows a QR code (scanned by the PWA, later)
   and a six-digit code the user types into the CLI or the PWA. The code authenticates the
-  handshake through a PAKE bound to the handshake hash (SPAKE2, proposed until a spike measures
-  it on the board): one guess per attempt for an active attacker, a fresh code per attempt,
+  handshake through a PAKE bound to the handshake hash (SPAKE2, measured on the board in #110:
+  87 ms): one guess per attempt for an active attacker, a fresh code per attempt,
   nothing to test offline for a passive one. The QR path carries the device's key and a 128-bit
   secret and ends in the same stored keys. One pairing core with pluggable flows (CLI code, PWA
   QR) and transports (WebSocket now, Bluetooth later); Wi-Fi setup over USB now.

@@ -1,9 +1,11 @@
 # 0010: Device pairing flow and link encryption
 
 - Status: **accepted (2026-12-09)**: the user's decisions below (epic
-  [#103](https://github.com/FreshlyBrewedCode/openshrimp/issues/103)). **Proposed** where marked:
-  how the six-digit code authenticates the handshake (SPAKE2 inside the Noise channel, section 3)
-  waits for a small spike on the board and the user's confirmation, and so do the attempt limits.
+  [#103](https://github.com/FreshlyBrewedCode/openshrimp/issues/103)). The PAKE (SPAKE2 inside the
+  Noise channel, section 3) is **measured on the board** (spike
+  [#110](https://github.com/FreshlyBrewedCode/openshrimp/issues/110), 2026-12-10) and kept; the
+  attempt limits were accepted by the driver. **Amended 2026-12-10** where the build (#121, #125)
+  deviated: see [Amendments](#amendments-2026-12-10).
   Builds on [ADR 0009](0009-device-identity-and-pairing.md) (step 1 is built). The link numbers are
   measured on the board in spike [#83](https://github.com/FreshlyBrewedCode/openshrimp/issues/83)
   (2026-12-08), not estimated.
@@ -32,19 +34,109 @@
 Each with the recommendation.
 
 1. **How the typed code authenticates the handshake: SPAKE2 inside the Noise `NX` channel,**
+   _(measured: spike #110 confirmed it on the C6; numbers in the amendments below)_
    bound to the handshake hash, with key confirmation (section 3). Through RustCrypto's `spake2`
    crate, pinned `=0.4.0`. It is a standard construction (a balanced PAKE, the way Magic Wormhole
    uses short codes), it gives an active attacker exactly one guess per attempt, and a passive
    one nothing. The spike "SPAKE2 on the C6" (section 3) measures it on the board before the
    pairing tasks start.
-2. **Attempt limits:** a fresh code for every attempt, one attempt per code, at most three failed
+2. **Attempt limits** _(accepted by the driver, built in #125)_: a fresh code for every attempt, one attempt per code, at most three failed
    attempts per window on the hub and three per button press on the shrimp. That is at most
    3 × 10⁻⁶ for an attacker per window you open.
 3. **The PWA flows wait for a confidential PWA ↔ hub link.** A code or QR secret typed or scanned
    on a phone travels to the hub. On plain HTTP over the LAN a passive listener would read it and
    win the attempt. The CLI is not affected: it talks to the hub over loopback.
 
-## What you will do, and what it protects you from
+## Amendments (2026-12-10)
+
+What the build ([#121](https://github.com/FreshlyBrewedCode/openshrimp/issues/121), PR #124;
+[#125](https://github.com/FreshlyBrewedCode/openshrimp/issues/125)) and spike #110 changed. The
+sections below keep the original text; where they disagree, this list wins.
+
+**From spike #110 (SPAKE2 on the C6).**
+
+- **Measured, and kept:** the shrimp's side of one exchange takes 87 ms (89 ms over the LAN inside
+  `NX`); with `NX` (69 ms) and the signature over `h` (26 ms) a pairing costs the device about
+  185 ms of CPU (197 ms wall). 6.5 KB of stack for the PAKE, 8.8 KB for the whole session (it fits
+  the 12 KB link thread with 3.5 KB to spare, so no new task); under 0.4 KB of heap; +40.6 KB of
+  flash, session code included. The hub's side takes 1.1 ms in WebAssembly under Bun.
+- **The exact construction** is the python-spake2 / Magic Wormhole variant that `spake2 =0.4.0`
+  ports, not RFC 9382: its own M and N, the password scalar from HKDF-SHA256 (info `SPAKE2 pw`,
+  48 bytes mod ℓ), the key `SHA-256(SHA-256(pw) ‖ SHA-256(idA) ‖ SHA-256(idB) ‖ X ‖ Y ‖ K)`, and
+  33-byte messages (a side byte `A`/`B` and a point). python-spake2 0.9 reproduces it byte for byte
+  (2 of 2 pairings against the board). Our HKDF + HMAC confirmation takes the place of RFC 9382's
+  KcA/KcB; RFC 9382 stays the background reference.
+- **Wire sizes:** `pake-start` 33 bytes, `pake-reply` 33 bytes and a 32-byte mac, `pake-confirm` a
+  32-byte mac (base64url in the JSON messages).
+- **`pake-fail`** (hub → device, new): sent before the hub closes when the device's mac did not
+  check out, so a device tells "wrong code" (show "Pairing failed", count the attempt, pause 10 s)
+  from a dropped link.
+- **CPace** stays the documented fallback: 55 ms, 5.8 KB of stack, but +53.7 KB of flash, and
+  `pake-cpace` 0.1.7 follows an old draft with no second implementation; a fallback should use an
+  implementation of the current CFRG draft.
+- `spake2` shares `curve25519-dalek` 4 and `sha2` 0.10 with `ed25519-dalek` (no third copy); the
+  WebAssembly side needs `getrandom` 0.2 with `js` through `rand_core` 0.6, next to 0.4's `wasm_js`.
+
+**From the link crate (#121, PR #124).**
+
+1. The device asks for version 3 in the URL (`/device?v=3`); plain `/device` stays version 2 byte
+   for byte, and an older hub's text `challenge` reads as "Hub too old".
+2. Version 2 stays served on both listeners (counted "not encrypted") until the firmware task, so
+   the desk board's released firmware keeps working; refusing it later is a small change.
+3. Every transport message starts with a kind byte (`0x01` JSON, `0x02` binary, others ignored),
+   so voice's audio frames (#119) travel inside the channel as version 2's binary frames do.
+4. `hub.json` gets no `linkKey` and no `name`: the public key is derived from `hub-link.key`, and
+   the `hub` message's name is `"OpenShrimp hub"` (a `serve` option) until `hub name` exists.
+5. On loopback a signed but unpaired version 3 key got in, as the unsigned simulator did; since
+   #125 only under `serve --dev`.
+6. `GET /link-key` (a development path) gave the simulator the hub's key before pairing existed;
+   since #125 it carries the key only under `--dev` (otherwise `{v: 3, dev: false}`).
+7. A text frame on `?v=3` is closed silently instead of answered with a clear-text `error`.
+8. The PAKE's vectors come from the crate, checked against python-spake2 (now also by #110).
+9. No `snow` resolver over dalek 4: the firmware carries two copies of `curve25519-dalek` and
+   `sha2` until that alignment is done.
+10. `PROTOCOL_VERSION` is 3 and `PLAIN_PROTOCOL_VERSION` 2; the `hub` message is `HubIntro`, frame
+    2's payload, outside the `HubMessage` union.
+
+**From the pairing core and the CLI flow (#125).**
+
+11. The pairing messages (`pake-*`, `pair`, `paired`) are their own unions (`PairHubMessage`,
+    `PairDeviceMessage`), read only by the pairing session; on a connect link any of them is
+    fatal (`error invalid`). `pair-failed` is not an error code: `pake-fail` says it.
+12. The CLI reaches the hub with the hub's **local key** (`<data dir>/brain/say.key`, the one
+    `openshrimp say` uses) on a loopback name, not a new owner credential in the config dir: one
+    local credential, already 0600 and rewritten at every start.
+13. **The seams, settled:** a flow is `secret(pending, signal)`, `name(device, signal)` and
+    `report(event)`; `name` resolves once the flow has stored the device (the CLI writes
+    `devices.json`, its single writer) and the core checks the store before it sends `paired`. A
+    transport runs `NX` through `shrimp-link` itself and hands the core an encrypted channel (send a
+    JSON message, close, `h`), not raw frames.
+14. **Stored devices:** `devices.json` keeps `version: 1` and its records; a device paired by a
+    flow gets optional fields an earlier hub skips (`via`, `pairedAt`, `device`, `profile`,
+    `firmware`); a device paired by hand keeps exactly its old record (no `via: "hand"`). A
+    rollback reads the file (tested with the earlier schema).
+15. **Limits as built:** a window of 5 min, one session, three wrong codes close it; a session's
+    device has 15 s to answer each step; a link that drops (or answers out of order) ends the
+    attempt without counting it; a good code with a bad `pair` signature counts as a failure.
+    The window also closes when the CLI has not polled for 30 s (it died) and on Ctrl-C.
+16. **mDNS is not built.** Bun has none, a JavaScript responder would bind UDP 5353 next to Avahi,
+    and this task opens no ports; the hub stays at the configured address (what the desk board
+    uses), and advertising moves to the firmware task with the browse.
+17. Not built yet: `device pair`'s question "Let shrimps on your network reach this hub?" (`--lan`
+    stays the way), `device setup`, `hub` / `hub name`, `unpair` from the device. The name
+    proposed is `shrimp` for a board and `simulator` for the lab's, then `-2`, `-3`.
+18. **`serve --dev`** admits an unsigned version 2 device and an unpaired version 3 key on
+    loopback and serves `/link-key`; `bun run demo` passes it. Without it the simulator pairs. A
+    tool on the hub's machine that shows the local key (`openshrimp voice say`) connects unsigned
+    without `--dev`.
+19. **Watching needs pairing too:** an unpaired page sees only the pairing screen, on loopback and
+    behind `--allow-host` alike (the scene can hold private content). Under `--dev` it watches.
+20. **The simulator** keeps its pins per hub URL in `localStorage` (seed and pins: one pairing
+    per browser profile; cleared storage pairs again and `device list` marks the stale
+    simulator), closes its link on `pagehide`, asks every 2 s while no window is open (every 6 s
+    after a minute), and draws its pairing screens itself (the board's come with the firmware
+    task and the splash-screen round). Pair-mode refusals outside a window get their own log
+    throttle: one line, then a summary a minute.
 
 _For someone who has never heard of Noise or a PAKE._
 

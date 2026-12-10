@@ -158,11 +158,17 @@ overrides it. `?bare` shows just the screen.
   WebAssembly, [link.md](link.md)), a `hello` signed over the handshake hash with its own Ed25519
   key, every message sealed. **Its key** is a seed in this browser's `localStorage`
   (`openshrimp.simulator.seed`: one identity per browser profile; a private window gets a new one
-  per load). **The hub's key** comes from the hub itself before every connection (`GET /link-key`
-  next to the device URL, `secure.ts`): a **development path until pairing**, which the pairing
-  task removes. It encrypts the link but authenticates the hub no better than the page's own
-  origin. The hub lets the unpaired key in on loopback (and behind `--allow-host`), as it let the
-  unsigned simulator in. An older hub without `/link-key` gets the clear-text version 2.
+  per load). **The hub's key** is pinned at pairing (#125): the simulator **pairs like a
+  board**. Not paired, it shows "Looking for a hub · On your hub, run openshrimp device pair";
+  once someone runs that on the hub's machine, it shows six digits under the hub's name ("Type
+  this on your hub"), and after the code is typed "Checking…", then "Paired · as <name>", and it
+  connects over `NK` to the key it pinned (`openshrimp.simulator.hubs` in `localStorage`, per hub
+  URL). A wrong code: "Pairing failed · A new code in 10 s"; three in a row: "Press to try
+  again" (any button). A hub that cannot prove the pinned key: "Can't verify the hub"; the
+  panel's **Forget hub** unpins it and pairs again. The screens are `sim/PairingScreen.tsx`
+  (plain, the device's language; the real look comes with the splash-screen round). **Under
+  `serve --dev`** (the lab's dev flow, `bun run demo`) the hub gives its key at `GET /link-key`
+  and lets the unpaired key in: no pairing. The page closes its link on `pagehide`.
 - **Status line** (right side): _Connected to the hub · encrypted · n widgets_ (or _not
   encrypted_ on version 2), _Connecting …_, _Lost the hub,
   reconnecting …_ (the last screen stays, time values keep ticking, retries every 0.5–4 s) or _Hub
@@ -176,9 +182,10 @@ overrides it. `?bare` shows just the screen.
 
 How it is built (`src/device/`): `state.ts` is the whole device in pure functions (apply
 `welcome` / `define` / `patch` / `scene` / `forget` / `ack` / `error`; number, keep and re-send
-events), `client.ts` is the thin WebSocket shell (the version 3 handshake or version 2's hello,
-backoff, subscriptions; the socket is injected), `secure.ts` the simulator's key and the hub's
-(development path), `renderable.ts` turns a compiled widget (what `define` carries: flat, bindings
+events), `client.ts` is the thin WebSocket shell (version 3: connect to the pinned hub, or pair
+and show the code, or the `--dev` key; version 2's hello without `secure`; backoff,
+subscriptions; the socket is injected), `secure.ts` the simulator's key, its pins and the `--dev`
+key, `renderable.ts` turns a compiled widget (what `define` carries: flat, bindings
 resolved, time bindings left) into the spec the renderer draws (a `Widget` root over the
 elements in keep-order; no re-validation), `hub-url.ts` the URL and the status text. Tests:
 `state.test.ts`, `client.test.ts` (fake socket and timers), `renderable.test.ts`,

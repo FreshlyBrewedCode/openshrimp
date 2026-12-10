@@ -72,7 +72,7 @@ nix develop -c bun run link:build                        # rebuild packages/link
     'CARGO_TARGET_DIR=/tmp/link-esp cargo check -p shrimp-link --target riscv32imac-esp-espidf -Zbuild-std=std,panic_abort'
   ```
 
-## For the firmware task (next after pairing)
+## For the firmware task (next)
 
 - Depend on `shrimp-link` by path. It is `no_std` + `alloc`; on ESP-IDF `getrandom` uses
   `esp_fill_random` (keep the radio on for real entropy, as the ADR says for the code).
@@ -85,18 +85,26 @@ nix develop -c bun run link:build                        # rebuild packages/link
 hub_id, &hash)` and sends `hello` (v 3) as the first transport message. A text frame on `?v=3`
   means a hub too old: show "Hub too old".
 - Any `Err` from `open` closes the link: reconnect with the backoff.
+- **Pairing, the device's side** (the simulator's `client.ts` `pair()` is the reference, the
+  same steps): no pinned hub → open `/device?v=3` with `DeviceHandshake::pair()` (`NX`). No
+  frame 2 (the hub closed): no window, show "Looking for a hub", ask again in 2 s (calmer after
+  a minute). Frame 2: keep `Established.hub_key` and the `hub` message, `draw_code()` from the
+  radio-on RNG, show it (`ddd ddd`, the hub's name small). On `pake-start`:
+  `DevicePake::reply(code, h, m)` → `pake-reply {m, mac}`, show "Checking…". On `pake-confirm`:
+  `confirm(mac)` (an error: a fake hub; close, count a failure, never send the identity), then
+  `pair {v, device, profile, firmware, key, sig}` with `sign::sign(seed, Mode::Pair, hub_id, &h)`.
+  On `pake-fail`: "Pairing failed", count it, wait 10 s, new connection, new code; after three
+  in a row stop and wait for a press. On `paired {name}`: store `h0_id`, `h0_key`, `h0_name` in
+  NVS, close, reconnect with `NK`. An `NK` connect that gets no frame 2 after the socket opened:
+  "Can't verify the hub" (keep retrying, never unpin). `not-paired` over a verified `NK` link:
+  forget the hub and look again. Spike #110 measured the PAKE at 87 ms and 8.8 KB of stack for
+  the whole session on the link thread.
 
-## For the pairing task (next)
+## Pairing on the hub (#125)
 
-- The hub refuses pair mode in `secure-link.ts` (`accepted.mode === MODE.pair`): that is where
-  the pairing window and its one session plug in. The `NX` session's `Established` gives `h`
-  and the link; run `HubPake.start("code", digits, h)` once the user typed the code, carry the
-  messages as `pake-start` / `pake-reply` / `pake-confirm` (base64url fields, README draft), then
-  check `pair`'s signature with the `openshrimp/device-pairing` separator
-  (`signInPayload({ …, context: PAIRING_CONTEXT })`).
-- The simulator pairs like a board: `DeviceHandshake.pair()`, `drawCode()`, `DevicePake.reply`,
-  then pin the hub's key from `Established.hubKey` (browser storage) and connect with NK. Then
-  **remove the development path**: `GET /link-key` (server.ts), `fetchHubKey` (lab
-  `secure.ts`) and the simulator's fallback to version 2 when no key comes.
-- Unpaired version 3 keys get in on loopback today (device-auth.ts, `ctx.secure`): with
-  `serve --dev` (ADR 0010) that becomes the development flag's job.
+- `packages/hub/src/pairing.ts` is the core (the window, one session, the limits), with a flow
+  seam (`PairingFlow`: the CLI's typed code now, `pair-api.ts`) and a transport seam
+  (`PairingChannel`: `secure-link.ts` runs `NX` and hands the encrypted channel over). The PAKE
+  is `HubPake` from this crate; the code never leaves the core's one attempt.
+- `serve --dev` keeps the development path: `GET /link-key` (the key, for the lab's dev flow)
+  and unpaired keys on loopback. Without it the simulator pairs.

@@ -180,24 +180,54 @@ run their functions, all without a model. At start it installs (or upgrades) the
 half a second. The manifest, the tools, Reminders, grants, the CLI and how to try it by hand:
 [apps.md](apps.md).
 
-## Devices: pairing by hand
+## Devices: pairing
 
-A board has its own Ed25519 key pair and signs in on every connection
+A device has its own Ed25519 key pair and signs in on every connection
 ([ADR 0009](../adr/0009-device-identity-and-pairing.md); the wire format, with a test vector, is in
 [packages/protocol/README.md](../../packages/protocol/README.md#sign-in)). The hub keeps the public
-keys of paired devices; step 1 pairs them by hand (the pairing flow of
-[ADR 0010](../adr/0010-device-pairing-flow-and-link-encryption.md) comes next, epic #103):
+keys of paired devices. Two ways to pair: **by the six digits** the shrimp (or the simulator)
+shows ([ADR 0010](../adr/0010-device-pairing-flow-and-link-encryption.md), #125, protocol
+version 3), or **by hand** (the key from the flash script; the desk board on version 2):
 
 ```sh
-nix develop -c bun run hub device add desk <public key>   # 43 characters of base64url, from the flash script
-nix develop -c bun run hub device list                    # name, fingerprint, added, last seen, key
+nix develop -c bun run hub device pair                    # opens the running hub's window; type the digits, name it
+nix develop -c bun run hub device pair --keep-open        # … for several shrimps, one after the other (Ctrl-C ends)
+nix develop -c bun run hub device add desk <public key>   # by hand: 43 characters of base64url
+nix develop -c bun run hub device list                    # name, fingerprint, how, last seen, key
 nix develop -c bun run hub device remove desk             # a running hub closes its connection at once
 ```
 
+**`device pair`** talks to the running hub over loopback with its local key
+(`<data dir>/brain/say.key`, as `say` does), so it takes the same `--port`, `--data-dir` and
+`--config-dir` as `serve` (it checks the hub's id against `hub.json`). It opens the **pairing
+window** (5 minutes, one shrimp at a time), waits for a shrimp that is not paired (it asks by
+itself every few seconds), asks "Type the six digits it shows", then "Name it [simulator]", writes
+`devices.json`, and the hub tells the shrimp `paired`; it pins the hub's key and reconnects. A
+wrong code: "That code did not match. Type the new code your shrimp shows" (the shrimp shows a new
+one after 10 s); three wrong codes close the window ("something else may be answering"); five
+minutes without a pairing close it too. The code is read from the terminal and sent in a request
+body over loopback: never on a command line, in a URL or in a log. Outside a window a pair-mode
+connection gets no answer (one log line, then a summary a minute). A key paired before keeps its
+name ("paired again").
+
+The pieces: `pairing.ts` (the core: the window, the session, the limits, the two seams: a
+**flow** brings the secret and the name, a **transport** brings the shrimp), `pair-api.ts` (the
+CLI's flow over `/api/pair`), `cli-pair.ts` (the command), `secure-link.ts` (the LAN/loopback
+transport). Tests: `pairing.test.ts` and, end to end with the simulator's client and the CLI,
+`packages/lab/src/device/pair.test.ts`.
+
 - They live in `devices.json` next to `tokens.json` (mode 0600, written atomically): public keys
-  only, nothing secret. **Only the CLI writes it** (`add`, `remove`); a running hub only reads it
-  on every sign-in and watches it (once a second), so `add` and `remove` work without a restart,
+  only, nothing secret. **Only the CLI writes it** (`pair`, `add`, `remove`); a running hub only
+  reads it on every sign-in and watches it (once a second), so changes work without a restart,
   and the hub can never put a removed device back or lose an added one.
+- **Both kinds in one file, readable by an earlier hub:** a device paired by code gets optional
+  fields (`via: "code"`, `pairedAt`, `device`, `profile`, `firmware`) that an earlier hub's
+  schema skips; a device added by hand keeps exactly its old record. A rollback to the previous
+  hub reads the file and lets both keys sign in (tested with the earlier schema). An earlier CLI
+  that rewrites the file drops the new fields, nothing else.
+- **Simulators** are listed as such (`simulator`). A browser whose storage was cleared has a new
+  key and pairs again; the old entry stays with its last-seen time: remove it with
+  `device remove <name>`.
 - "Last seen" is the hub's alone: it notes each connect and disconnect in `devices-seen.json`
   next to it (mode 0600, atomic write, only paired devices; missing or corrupt means "never").
   `device list` merges the two files. An older `devices.json` that still has a `lastSeen` field
@@ -231,25 +261,26 @@ crate `crates/shrimp-link` as WebAssembly (`@openshrimp/link`; [link.md](link.md
   up** with the config dir: a hub without it is a new hub to every paired device (once the
   firmware pins it). Deleting it makes a new one at the next start.
 - **Sign-in** on version 3: `hello` must carry `key` and `sig`, the signature over the handshake
-  hash `h` instead of a nonce. On the LAN listener only paired keys get in. On loopback a signed
-  but unpaired key gets in where an unsigned version 2 device does (the simulator, until it
-  pairs), logged as `lab-sim-… (unpaired 21fe-…)`.
+  hash `h` instead of a nonce. Only paired keys get in, on both listeners; under `serve --dev`
+  an unpaired key gets in on loopback too (logged as `lab-sim-… (unpaired 21fe-…)`).
+- **Pair mode** (`NX`) is answered only while a pairing window is open (above), for one shrimp
+  at a time.
 - **Silent refusals** (no reply, the socket closes, one line in the throttled refusal log): no
   handshake within 5 s, another version, a text frame on `?v=3`, a device that knows another
-  hub key, and **pair mode** (`NX`): there is no pairing window until the pairing task.
+  hub key, and pair mode outside a window (its own throttle: a line, then a summary a minute).
 - **Frames that do not verify** (replayed, reordered, changed, truncated) close the link; the hub
-  sees an ordinary disconnect. Binary frames inside the channel (kind `0x02`, voice) are
-  accepted by the link and not read by anything yet.
-- **For the simulator only (development path, removed by the pairing task):** `GET /link-key`
-  on the loopback listener (and behind `--allow-host`) answers `{v: 3, key, fingerprint,
-hubId}`, the public key, with CORS for the page's (already checked) origin. The lab's
-  simulator asks it before every connection and falls back to version 2 when it gets nothing (an
-  older hub). It gives encryption, not authentication beyond the page's own: whoever can change
-  what that origin serves can change the key too, and the page with it.
+  sees an ordinary disconnect. Binary frames inside the channel (kind `0x02`) are voice's audio
+  frames, read as a version 2 binary frame is.
+- **`serve --dev`** (the development flag; `bun run demo` passes it): unsigned version 2 devices
+  and unpaired version 3 keys get in on loopback, and `GET /link-key` answers with the public
+  key (`{v: 3, dev: true, key, fingerprint, hubId}`, CORS for the page's checked origin), so the
+  lab's simulator connects without pairing. Without `--dev` it answers `{v: 3, dev: false}` and
+  the simulator pairs. **Never on a hub you use:** under `--dev` any process on the machine (and
+  anyone behind `--allow-host`) is a device.
 
 ```sh
-nix develop -c bun run hub serve --port 7975 --config-dir /tmp/x   # prints "link    key …"
-curl -s http://127.0.0.1:7975/link-key                             # the public key (dev path)
+nix develop -c bun run hub serve --port 7975 --config-dir /tmp/x --data-dir /tmp/y   # prints "link    key …"
+nix develop -c bun run hub device pair --port 7975 --config-dir /tmp/x --data-dir /tmp/y
 curl -s http://127.0.0.1:7975/health                               # … "link":{"encrypted":1,"plain":0}
 ```
 
@@ -280,8 +311,9 @@ OPENSHRIMP_LAN=192.0.2.10 nix develop -c bun run hub serve
 - **`--lan-allow-unsigned`** (temporary, off by default, loudly logged): unsigned version 2
   devices get in on the LAN listener too (never an unpaired version 3 one). Only for the firmware's first link check (#34), before the board can
   sign; it goes away with the pairing task (D4, to be filed). Never leave it on.
-- On loopback nothing changes for the simulator: an unsigned `hello` gets in there (it pairs
-  with step 2). A device that does sign in on loopback is checked like on the LAN.
+- On loopback an unsigned `hello` gets in only under `--dev`, or from a tool on this machine that
+  shows the local key (`openshrimp voice say`). A device that signs in on loopback is checked
+  like on the LAN.
 - **Talking to the brain** (a sentence, an approval's Yes, and a device's voice) is open to a LAN
   device only when it is **paired and on the encrypted link** (version 3); a version 2 LAN
   device, signed or not, needs `--remote-talk` ([who may talk](#talking-to-the-brain-the-talk-flow)).
@@ -506,14 +538,16 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
 
 - **Who may talk** (a sentence, or a Yes that can run a command as the hub's user):
   - devices **on this machine**: the loopback listener under a loopback name (the simulator in a
-    local browser). Any local process can connect as an unsigned device (a known limit, below);
+    local browser). Since pairing (#125) those are paired devices, or, under `serve --dev`
+    only, unsigned or unpaired ones (then any local process can be one), or a tool that shows
+    the local key (`voice say`);
   - **paired devices on an encrypted link** (protocol version 3), wherever they are: the hub's
     key authenticated the channel, the signature over its handshake hash names a key in
     `devices.json`, and nobody in between can read or inject a Yes (#121);
   - everyone else only with `serve --remote-talk`: devices on the **clear-text LAN link**
     (version 2, today's firmware: whoever gets between the board and the hub could inject a
-    Yes), and **unpaired** devices **behind an `--allow-host` proxy** (the simulator is not
-    paired yet: anyone who reaches that name);
+    Yes), and **unpaired** devices **behind an `--allow-host` proxy** (only under `--dev`; a
+    paired simulator there is a paired device on an encrypted link, above);
     otherwise their `say`, `talk`, `listen-start` and `listen-end` events are refused with an
     `error` and a (throttled) log line, and the device gets a calm `talk` error bubble of its
     own ("I can't talk over this link yet.", `TALK_REFUSED`; not for a `dismiss`), which it
@@ -731,9 +765,10 @@ nix develop -c bun run hub voice say some.wav --port 7976                 # --fo
 
 Without a `brain.json` in the config dir the shrimp answers "I have no brain set up yet." after
 the sentence (the hub log shows it arrived: "a sentence from device voice-cli (voice, …)"); with
-one, each sentence is a real turn. `voice say` connects as an unsigned device on loopback (like
-the simulator), sends `listen-start`, the file as 20 ms frames at the speed of speech and
-`listen-end`, and prints the bubble. For test speech use a TTS (e.g. `espeak-ng` from nixpkgs)
+one, each sentence is a real turn. `voice say` connects as an unsigned device on loopback,
+showing the hub's local key (the data dir's `say.key`, so no `--dev` is needed), sends `listen-start`, the file as 20 ms frames at the speed of speech and
+`listen-end`, and prints the bubble. It shows the hub's local key (the data dir's `say.key`) in
+its upgrade request, so the hub lets it in unsigned without `--dev`. For test speech use a TTS (e.g. `espeak-ng` from nixpkgs)
 or public-domain recordings, kept out of the repo.
 
 ## MCP tools
@@ -983,12 +1018,15 @@ board runs #68's firmware.
   ([Talking to the brain](#talking-to-the-brain-the-talk-flow)). The lab uses it to know a hub served the page; `connect` to say the
   hub is already running (and on which port) instead of "start the hub".
 - `GET /` and `/assets/…`: the built design lab (read-only files, nothing outside its directory).
-- `GET /link-key`: the hub's public link key, for the simulator's development path (above; removed
-  by the pairing task).
+- `GET /link-key`: under `--dev` the hub's public link key, for the simulator's development path
+  (above); without it `{v: 3, dev: false}`.
+- `POST /api/pair`, `GET /api/pair/events`, `POST /api/pair/code`, `POST /api/pair/name`,
+  `DELETE /api/pair`: the CLI's pairing flow (`device pair`), on a loopback name with the local
+  key only (`pair-api.ts`).
 - `WS /device?v=3`: the device protocol, version 3, encrypted (above).
 - `WS /device`: the device protocol, version 2. The hub sends a `challenge` first; the device's first
   message must be a `hello` (signed, for a board); the hub answers with the full state. Try it on
-  loopback with any WebSocket client (unsigned): send
+  loopback with any WebSocket client (unsigned: under `--dev`): send
   `{"t":"hello","v":2,"device":"probe","profile":"square-240","catalog":2,"touch":true,"audio":false,"buttons":3,"firmware":"cli"}`.
 
 ## Behind a reverse proxy (`--allow-host`)
@@ -1006,11 +1044,20 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
 - The names are exact (no wildcards, no ports, no schemes) and additional to loopback; the hub
   still binds 127.0.0.1 only, so only the proxy on this machine can reach it. The page the hub
   serves then connects back to its own origin (`wss://device.example.ts.net/device`).
-- The hub logs a warning at start for every name: **unsigned devices (the simulator) get in
-  there, so anyone who can reach that name can see the screen and answer asks** (and, with
-  `--remote-talk`, talk to the brain and answer its approvals). MCP and the agents
-  API still need their tokens. Only use it on a network you trust (a tailnet), and stop the proxy
-  and the hub when the playtest is over.
+- **The simulator there pairs like a board** (#125): the page shows "Looking for a hub"; run
+  `openshrimp device pair` on the hub's machine (or an agent there does), and the page shows six
+  digits, `047 823`, under the hub's name; type them, name it, done. The browser keeps its key
+  and the hub's pinned key in `localStorage`, so it pairs **once per browser**; afterwards it
+  connects encrypted (`NK`) to the hub it pinned and may talk like any paired device. An
+  unpaired page sees only the pairing screen (no read-only watching: the scene can hold private
+  content). "Forget hub" in the panel unpins it; cleared storage means pairing again
+  (`device list` marks the old simulator entry, `device remove` it).
+- The hub logs a warning at start for every name: anyone who can reach that name can open the
+  simulator and ask to pair while a window is open (they still need the six digits typed on
+  this machine). Under `--dev` it is worse: **unpaired devices get in there, so anyone who can
+  reach that name can see the screen and answer asks** (and, with `--remote-talk`, talk to the
+  brain and answer its approvals). MCP and the agents API still need their tokens. Only use it
+  on a network you trust (a tailnet), and stop the proxy and the hub when the playtest is over.
 - It is an escape hatch (principles 5 and 8): off by default, never needed for the normal case.
 
 ## Security model
@@ -1044,12 +1091,16 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   (version 2) or over the handshake hash of the encrypted link (version 3); the hub keeps public
   keys only. Paired devices only on the LAN listener. The hub's own secret is the link key
   (`hub-link.key`, 0600; ADR 0013 moves it into the secret store).
-- **Known limits:** on loopback an unsigned (version 2) or unpaired (version 3) device still gets
-  in (the simulator, until it pairs), so any local process may connect as a device, see every
-  widget and answer asks. Today's firmware speaks version 2: its LAN link is not encrypted and it
-  can't tell its hub from an impostor until the firmware task (epic #103). The simulator's hub
-  key comes from the page's own origin (development path). A key read out of a board (no flash
-  encryption) lets someone pose as it until `device remove`.
+- **Pairing** (#125): every device pairs, the simulator too, by six digits it shows and someone
+  on the hub's machine types (`device pair`, the local key over loopback); a window of 5 minutes,
+  one shrimp at a time, three wrong codes close it. **Known limits:** under `--dev` an unsigned
+  (version 2) or unpaired (version 3) device gets in on loopback, so any local process may
+  connect as a device, see every widget and answer asks; never use `--dev` on a hub you use. Any
+  local process that can read the data dir's `say.key` can open a pairing window or connect as
+  a tool (as it can `say --yes`). Today's firmware speaks version 2: its LAN link is not
+  encrypted and it can't tell its hub from an impostor until the firmware task (epic #103). A
+  key read out of a board (no flash encryption), or out of a browser's storage, lets someone pose
+  as it until `device remove`.
 - One scene for all: every connected device (several simulator tabs, a board) sees the same
   screen, and a button on one changes it for all. The profile is `square-240`.
 - Widgets shown over MCP live in memory: a restart starts without them. Reported agents and

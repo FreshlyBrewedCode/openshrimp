@@ -425,12 +425,40 @@ h                   2469303f9a17ad40daf30f363776ebed955621a800ad2a93fbd0ae5a7a8a
 
 How a new device and the hub authenticate each other by a code the shrimp shows and the user
 types (ADR 0010, section 3). The byte layouts and the cryptography are in `shrimp-link` (module
-`pake`) with test vectors; the messages that carry them (`pake-start`, `pake-reply`,
-`pake-confirm`, `pair`, `paired`) and the pairing window come with the pairing task (#103, task 3).
+`pake`) with test vectors; the hub's side is the pairing core (`packages/hub/src/pairing.ts`),
+the messages are in `src/pairing.ts`.
 
-**The construction** (the PAKE seam: today SPAKE2 through RustCrypto's `spake2 =0.4.0` on its
-`Ed25519Group`, **waiting for spike #110's verdict** on the board; CPace would take its place
-behind the same seam):
+**Opening.** The device opens `/device?v=3` and sends frame 1 with mode `0x02` (`NX`). The hub
+answers only while a **pairing window** is open (`openshrimp device pair`: five minutes, one
+shrimp at a time); otherwise, or while another shrimp holds the window, it closes the socket
+without a word and the device asks again a few seconds later ("Looking for a hub"). Frame 2
+carries the hub's static link key (encrypted) and the `hub` message. The device then draws a
+fresh code and shows it.
+
+**Messages** (JSON inside the channel, binary fields unpadded base64url; only on a pair-mode
+link: on a connect link any of them is fatal):
+
+| `t`            | Direction    | Fields                                                 | Says                                                                                                         |
+| -------------- | ------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `pake-start`   | hub → device | `via` (`code`, later `qr`), `m` (33 bytes)             | the user typed the code: SPAKE2 side A                                                                       |
+| `pake-reply`   | device → hub | `m` (33 bytes), `mac` (32 bytes)                       | side B and the device's confirmation                                                                         |
+| `pake-confirm` | hub → device | `mac` (32 bytes)                                       | the hub checked the device's mac; the device checks the hub's                                                |
+| `pake-fail`    | hub → device | none                                                   | the device's mac did not check out: a wrong code. The hub closes; the device counts it, waits 10 s, new code |
+| `pair`         | device → hub | `v` (3), `device`, `profile`, `firmware`, `key`, `sig` | the identity, only after `pake-confirm` checked out: `sig` over the payload with `openshrimp/device-pairing` |
+| `paired`       | hub → device | `name`                                                 | stored on the hub: pin the hub's id, key and name, close, reconnect with `NK`                                |
+
+- **One attempt per code:** a code typed runs one PAKE. A wrong one gets `pake-fail`; three per
+  window close the window on the hub. The shrimp stops after three failures in a row and waits
+  for a press ("Pairing failed · press to try again").
+- **Time:** the device answers each step within 15 s, or the hub ends the attempt (not counted).
+  A link that drops or a message out of order ends it too, not counted.
+- A good code with a `pair` whose signature does not hold (another `h`, the sign-in separator)
+  counts as a failed attempt.
+
+**The construction** (the PAKE seam: SPAKE2 through RustCrypto's `spake2 =0.4.0` on its
+`Ed25519Group`, the python-spake2 / Magic Wormhole variant (not RFC 9382's transcript), measured
+on the board by spike #110: 87 ms, 6.5 KB of stack; CPace stays the fallback behind the same
+seam):
 
 - After `NX`, the hub is SPAKE2 side A, the device side B.
 - **Password:** ASCII `code:` · six ASCII digits, or ASCII `qr:` · the QR code's 16 bytes.

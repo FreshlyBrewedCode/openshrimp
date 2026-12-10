@@ -19,7 +19,12 @@ import { encryptedFileStore, FILE_DOC, keySource, openValue, parseKey, sealValue
 import { MemorySecretStore, openSecretStore, redactSecrets, SecretError } from "./index.ts";
 import { forgetSecrets, rememberSecret } from "./redact.ts";
 import { checkName } from "./store.ts";
-import { CREDS_DOC, probeSystemdCreds, systemdCredsStore } from "./systemd-creds.ts";
+import {
+  CREDS_DOC,
+  probeSystemdCreds,
+  runWithTimeout,
+  systemdCredsStore,
+} from "./systemd-creds.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -281,6 +286,18 @@ describe("systemd-creds (a fake binary: the plumbing)", () => {
       ok: true,
       version: 260,
     });
+  });
+});
+
+describe("a systemd-creds that hangs", () => {
+  test("the probe gives up (the hub then starts with the encrypted file)", async () => {
+    const dir = tempDir();
+    const bin = join(dir, "systemd-creds");
+    writeFileSync(bin, "#!/usr/bin/env sh\nexec sleep 30\n", { mode: 0o755 });
+    const t0 = Date.now();
+    const probe = await probeSystemdCreds({ bin, run: runWithTimeout(300) });
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(probe).toMatchObject({ ok: false, why: expect.stringContaining("no answer within") });
   });
 });
 

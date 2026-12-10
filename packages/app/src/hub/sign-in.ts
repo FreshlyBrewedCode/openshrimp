@@ -9,6 +9,20 @@
 
 export const SIGN_IN_CHANNEL = "openshrimp-sign-in";
 
+/**
+ * The provider's page may be opened from the app: an `https:` address, or `http:` on this
+ * computer's own loopback (a provider for tests). Never `javascript:`, `data:` or plain HTTP.
+ */
+export function openableSignIn(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.protocol === "https:") return true;
+    return u.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** The address is where this sign-in's redirect sends the browser back (same origin and path). */
 export function matchesRedirect(address: string, redirect: string): boolean {
   try {

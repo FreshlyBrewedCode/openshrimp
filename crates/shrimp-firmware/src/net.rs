@@ -61,6 +61,8 @@ struct Socket {
     generation: u32,
     link: Option<Link>,
     sealed: Vec<u8>,
+    /// Audio may go out (between `listen-start` and the `listen-end` or answer that ends it).
+    audio: bool,
 }
 
 static SOCKET: Mutex<Option<Socket>> = Mutex::new(None);
@@ -107,16 +109,41 @@ fn send_sealed(g: Option<u32>, kind: Kind, body: &[u8], timeout_ms: u32) -> Opti
     Some(ok)
 }
 
+/// Opens or closes the audio gate of the current socket. Closed under the lock every sender
+/// takes, before the message that ends a listen is sent: every audio frame then goes out before
+/// that message or not at all.
+pub fn audio_gate(open: bool) {
+    if let Some(s) = SOCKET.lock().unwrap().as_mut() {
+        s.audio = open;
+    }
+}
+
 /// Sends one binary frame (an audio chunk) on the socket of generation `g`, from the audio
 /// task: sealed as the binary kind on version 3, as a WebSocket binary frame on version 2.
 /// ESP-IDF's WebSocket client takes its own lock per send, so this runs beside the main loop's
 /// messages. Waits at most `timeout_ms` for room in the socket's buffer. False if the socket is
 /// gone (or another one's) or the send failed.
 pub fn send_audio(g: u32, frame: &[u8], timeout_ms: u32) -> bool {
-    if let Some(ok) = send_sealed(Some(g), Kind::Binary, frame, timeout_ms) {
-        return ok;
+    let mut sock = SOCKET.lock().unwrap();
+    let Some(s) = sock.as_mut().filter(|s| s.generation == g) else {
+        return false;
+    };
+    // A frame still in flight when the listen ended is dropped here (under the lock the message
+    // that ended it was sent under), not after `listen-end` on the wire.
+    if !s.audio {
+        return true;
     }
-    send_raw(g, frame, timeout_ms)
+    let Some(link) = s.link.as_mut() else {
+        return send_bin(s.handle, frame, timeout_ms);
+    };
+    s.sealed.resize(Link::sealed_len(frame.len()), 0);
+    match link.seal_into(Kind::Binary, frame, &mut s.sealed) {
+        Ok(n) => send_bin(s.handle, &s.sealed[..n], timeout_ms),
+        Err(e) => {
+            log::warn!("link: seal failed ({e}); the link is closed");
+            false
+        }
+    }
 }
 
 fn hold_until_us() -> i64 {
@@ -372,6 +399,7 @@ impl Net {
                 generation: g,
                 link: None,
                 sealed: Vec::new(),
+                audio: false,
             });
         }
         self.open

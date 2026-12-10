@@ -8,8 +8,11 @@ import type { SpeechToText } from "./speech.ts";
  * Voice on the hub (epic #102): a device's audio in, a sentence for the talk flow out.
  *
  *   listen-start {format}  the overlay listens: the talk state is `listening`, speech to text
- *                          warms (it loads while the person speaks)
- *   audio frames           into the intake (intake.ts), in order, the start-up click dropped
+ *                          warms (it loads while the person speaks). Taken at once (the hub's
+ *                          `ack` follows this synchronously): the device streams only after
+ *                          the ack, so nothing here may wait for the model. A load that fails
+ *                          is said at `listen-end` (`voiceFailed`), not here.
+ *   audio frames           into the intake (intake.ts), in order, nothing cut
  *   listen-end             `thinking`; the audio goes through the voice detector and Parakeet;
  *                          the text is a sentence like a typed one (`source: voice`); no speech
  *                          (silence, noise, an empty transcript) closes the overlay quietly

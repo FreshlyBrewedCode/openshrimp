@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { ManualClock } from "../test-kit.ts";
 import { MODEL_FILES, modelStatus, setupVoice, voiceModel, type ModelFile } from "./model.ts";
 import { WorkerSpeech, workerEnv } from "./speech.ts";
+import { PAD_AFTER_S, PAD_BEFORE_S, paddedSpan, SAMPLE_RATE } from "./worker.ts";
 import { readWav, writeWav } from "./wav.ts";
 
 const cleanups: (() => unknown)[] = [];
@@ -221,4 +222,26 @@ describe.skipIf(!realData)("the real model (opt in)", () => {
       expect(words(t.text)).toBe(words(process.env.OPENSHRIMP_VOICE_TEST_TEXT ?? t.text));
     }
   }, 120_000);
+});
+
+describe("the detector's trim", () => {
+  const S = SAMPLE_RATE;
+  test("keeps a margin before the first speech and after the last", () => {
+    expect(PAD_BEFORE_S).toBeGreaterThanOrEqual(0.3);
+    expect(PAD_AFTER_S).toBeGreaterThanOrEqual(0.2);
+    // Speech from 2 s to 3 s of 5 s: 0.5 s before, 0.35 s after.
+    expect(paddedSpan(2 * S, 3 * S, 5 * S)).toEqual([1.5 * S, 3.35 * S]);
+  });
+
+  test("speech at the very first sample keeps the very first sample; at the end, the end", () => {
+    // A clip whose speech starts at sample 0: the detector marks it a little late (a few
+    // windows), the margin reaches back to the start, never before it.
+    expect(paddedSpan(0, S, 2 * S)).toEqual([0, 1.35 * S]);
+    expect(paddedSpan(3 * 512, S, 2 * S)![0]).toBe(0);
+    expect(paddedSpan(S, 2 * S - 10, 2 * S)).toEqual([0.5 * S, 2 * S]);
+  });
+
+  test("no speech is no span", () => {
+    expect(paddedSpan(-1, -1, S)).toBeNull();
+  });
 });

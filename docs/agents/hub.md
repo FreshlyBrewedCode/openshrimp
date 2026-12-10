@@ -723,10 +723,13 @@ nix develop -c bun run hub voice say clip.wav           # to the running hub as 
   "Voice isn't set up on my hub yet.", and the banner and `GET /health` (`voice`) say so. A hub
   picks up a new setup at its next start.
 - **The flow:** `listen-start` with a `format` shows `listening` and warms speech to text; the
-  frames go into the intake (`intake.ts`: in order, gaps and repeats counted, the first 100 ms
-  dropped, at most 30 s); `listen-end` shows `thinking`, the voice detector finds the speech
-  (none: the overlay closes quietly, nothing goes to the brain), Parakeet turns the span of speech
-  into text, and the text goes to `talk.say` with `source: voice`. A press under 0.3 s is no
+  hub takes the listen (its `ack`) **at once, never waiting for the model**: the first listen
+  after a start or an idle stop loads it while the frames wait in memory, and a model that fails
+  to load is said at `listen-end` ("Sorry, I couldn't listen just now."). The frames go into the
+  intake (`intake.ts`: in order, gaps and repeats counted, nothing cut from the start: the board
+  drops its codec's settling itself, at most 30 s); `listen-end` shows `thinking`, the voice
+  detector finds the speech (none: the overlay closes quietly, nothing goes to the brain),
+  Parakeet turns the span of speech, with 0.5 s before and 0.35 s after, into text, and the text goes to `talk.say` with `source: voice`. A press under 0.3 s is no
   sentence. Left (dismiss) throws the audio away, also while it is being heard. No `listen-end`
   within 60 s: thrown away. The device going away while listening loses that utterance.
   Listening is refused (`stop` `busy`) while the user's turn runs or a question waits.

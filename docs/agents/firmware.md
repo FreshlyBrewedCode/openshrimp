@@ -185,6 +185,21 @@ sealed `hello` and owns the link: every message is sealed under the socket's loc
 audio task) into a buffer kept with the socket, and opened in place into a buffer `Net` keeps
 (no allocation per message once grown).
 
+**Measured on the board** (#132, 2026-12-10, the desk board on the user's hub over the LAN,
+the screen on, release build `0.1.0+104ee0f`):
+
+| What                              | Measured                                                                                                                                    |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NK`, the device's work           | frame 1 45–48 ms; frame 2 + `hello` signed over `h` 69–70 ms                                                                                |
+| `NK`, socket open → `welcome`     | 248–296 ms (5 connects)                                                                                                                     |
+| Pairing, the device's work        | frame 2 46 ms (the code drawn), `pake-reply` 89 ms, `pake-confirm` checked + `pair` signed 47 ms                                            |
+| Link thread stack (of 12,288 B)   | `NK` 9,460–9,600 B; pairing 9,860 B                                                                                                         |
+| Free heap                         | 128 KB at rest (version 2 before: 129–133 KB); a handshake dips it by about 4 KB; 105 KB while listening; the boot's low point 88.6–93.6 KB |
+| Reconnect after `wifi-drop`       | 6.2 s and 7.0 s from the drop to `welcome` (#126 on version 2: 6.8 s)                                                                       |
+| Reconnect after a hub restart     | 1.8 s from the close to `welcome`                                                                                                           |
+| Moves (the #126 bench, `speed=2`) | as before or better: split 20.8 fps, ask leaving 20.8, full screen 22.9, peek 30.4 (PR #134)                                                |
+| Flash                             | app image 5,053,728 B (+224,112 B against `2b708e1`): 60.2 % of the partition                                                               |
+
 **Numbers in the log:** `NUM|link|nk|frame1_us=…|frame2_and_hello_us=…`, `NUM|link|nk_up|…`,
 `NUM|link|nx|frame1_us=…`, `NUM|link|pair_step|n=…|us=…` (frame 2, the PAKE, the confirmation and
 `pair`), `NUM|link|pair_end|…|session_ms=…`, `NUM|link|ended|attempt=…|ending=…|next=…`, and
@@ -518,7 +533,10 @@ and the gain come from there.
   (`net::send_audio`: ESP-IDF's client locks per send, so they go beside the main loop's text
   frames; a send waits at most 50 ms for room in the socket). On version 3 (#132) each is sealed
   as the link's binary kind (`0x02`, 662 bytes on the wire) under the socket's lock, so the
-  nonces stay in the order the frames go out.
+  nonces stay in the order the frames go out. The socket's audio gate opens with `listen-start` and closes,
+  under the same lock, just before the `listen-end` (or the answer) that ends the listen: a
+  frame still in flight is dropped on the board, not after `listen-end` on the wire (the board
+  showed the last frame arriving after it every time, and the hub dropping it).
 - **The audio task:** started at the first listen with a 6 KB stack, above the main loop's
   priority; it blocks on the I2S read and never busy-waits. After a capture it keeps the codec
   and the I2S channel open for 30 s (a conversation's next turn starts at once, dropping one block

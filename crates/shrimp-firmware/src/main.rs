@@ -886,6 +886,12 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
             }
+            // The audio of a listen goes out before what ends it, or not at all.
+            match &e {
+                HubEvent::ListenStart { .. } => net::audio_gate(true),
+                HubEvent::ListenEnd { .. } | HubEvent::Talk { .. } => net::audio_gate(false),
+                _ => {}
+            }
             let what = format!("{e:?}");
             let json = outbox.push(e, $ms, live);
             if live && net.as_mut().is_some_and(|n| n.send(&json)) {

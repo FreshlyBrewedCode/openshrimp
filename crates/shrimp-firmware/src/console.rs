@@ -178,6 +178,11 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
                                 if crate::boot::command(&cmd) {
                                     continue;
                                 }
+                                // The firmware's trusted keys and developer mode (spike #155):
+                                // the cable is the owner's proof.
+                                if crate::ota::command(&cmd) {
+                                    continue;
+                                }
                                 let Some(ev) = parse(&cmd) else {
                                     if !cmd.is_empty() {
                                         log::warn!(

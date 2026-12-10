@@ -6,11 +6,13 @@ import {
   IMAGE_CHUNK_BYTES,
   parseDeviceMessage,
   parseHubMessage,
+  toBase64url,
   type UpdateCancel,
   type UpdateOffer,
   type UpdateState,
 } from "@openshrimp/protocol";
 import { ManualClock } from "../test-kit.ts";
+import { keyFromText, manifestFor, signManifest } from "./signing.ts";
 import { buildTestImage, checkImage, type FirmwareImage } from "./image.ts";
 import { ANSWER_MS, AWAY_MS, MAX_ATTEMPTS, PROOF_MS, Updates, type UpdatePeer } from "./updates.ts";
 
@@ -22,6 +24,10 @@ const image = (version = "0.1.1+bbbbbbb", size = 3 * IMAGE_CHUNK_BYTES + 100): F
   if (!r.ok) throw new Error(r.error);
   return r.image;
 };
+
+/** The image and its manifest, signed by a made-up owner key. */
+const OWNER = keyFromText("60".repeat(32));
+const im = (i: FirmwareImage) => [i, signManifest(manifestFor(i), OWNER)] as const;
 
 /** A device as the hub sees it: what it was sent, by connection. */
 class Peer implements UpdatePeer {
@@ -84,29 +90,28 @@ describe("the offer", () => {
     const p = new Peer(1);
     u.connected(p);
     const img = image();
-    const r = u.start("desk", img);
+    const r = u.start("desk", ...im(img));
     expect(r.ok).toBe(true);
     expect(p.sent).toEqual([
       {
         t: "update",
         id: 7,
-        firmware: "0.1.1+bbbbbbb",
-        size: img.size,
-        sha256: img.sha256,
+        manifest: toBase64url(im(img)[1]),
         chunk: IMAGE_CHUNK_BYTES,
+        origin: "owner",
       },
     ]);
   });
 
   test("refused for a device that is not connected, the same version, an older one", () => {
     const { u } = setup();
-    expect(u.start("desk", image())).toMatchObject({ ok: false, status: 409 });
+    expect(u.start("desk", ...im(image()))).toMatchObject({ ok: false, status: 409 });
     u.connected(new Peer(1, "0.2.0+ccccccc"));
-    expect(u.start("desk", image("0.2.0+ccccccc"))).toMatchObject({
+    expect(u.start("desk", ...im(image("0.2.0+ccccccc")))).toMatchObject({
       ok: false,
       error: "desk runs 0.2.0+ccccccc already",
     });
-    const older = u.start("desk", image("0.1.9+ddddddd"));
+    const older = u.start("desk", ...im(image("0.1.9+ddddddd")));
     expect(older.ok).toBe(false);
     expect(!older.ok && older.error).toContain("--allow-downgrade");
   });
@@ -115,25 +120,25 @@ describe("the offer", () => {
     const { u } = setup();
     const p = new Peer(1, "0.2.0+ccccccc");
     u.connected(p);
-    expect(u.start("desk", image("0.1.0+aaaaaaa"), { allowDowngrade: true }).ok).toBe(true);
+    expect(u.start("desk", ...im(image("0.1.0+aaaaaaa")), { allowDowngrade: true }).ok).toBe(true);
     expect((p.sent[0] as UpdateOffer).downgrade).toBe(true);
     const q = new Peer(2, "0.1.0+aaaaaaa", "other-key", "shelf");
     u.connected(q);
-    expect(u.start("shelf", image("0.1.0+eeeeeee")).ok).toBe(true);
+    expect(u.start("shelf", ...im(image("0.1.0+eeeeeee"))).ok).toBe(true);
     expect((q.sent[0] as UpdateOffer).downgrade).toBeUndefined();
   });
 
   test("one update per device at a time", () => {
     const { u } = setup();
     u.connected(new Peer(1));
-    expect(u.start("desk", image()).ok).toBe(true);
-    expect(u.start("desk", image("0.1.2+fffffff"))).toMatchObject({ ok: false });
+    expect(u.start("desk", ...im(image())).ok).toBe(true);
+    expect(u.start("desk", ...im(image("0.1.2+fffffff")))).toMatchObject({ ok: false });
   });
 
   test("no answer within the time: the firmware does not know updates", () => {
     const { u, clock } = setup();
     u.connected(new Peer(1));
-    const r = u.start("desk", image());
+    const r = u.start("desk", ...im(image()));
     clock.advance(ANSWER_MS);
     const s = u.session(r.ok ? r.id : 0)!;
     expect(s.phase).toBe("failed");
@@ -147,7 +152,7 @@ describe("the transfer", () => {
     const p = new Peer(1);
     u.connected(p);
     const img = image();
-    u.start("desk", img);
+    u.start("desk", ...im(img));
     u.state(1, state({ id: 7, state: "pull", offset: 0, credit: 2 }));
     expect(p.chunks.map((c) => c.offset)).toEqual([0, IMAGE_CHUNK_BYTES]);
     // The device asks again after the first chunk: only the third is new.
@@ -164,7 +169,7 @@ describe("the transfer", () => {
     const q = new Peer(2, "0.1.0+aaaaaaa", "other-key", "shelf");
     u.connected(p);
     u.connected(q);
-    u.start("desk", image());
+    u.start("desk", ...im(image()));
     u.state(1, state({ id: 99, state: "pull", offset: 0, credit: 4 }));
     u.state(2, state({ id: 7, state: "pull", offset: 0, credit: 4 }));
     expect(p.chunks.length + q.chunks.length).toBe(0);
@@ -175,7 +180,7 @@ describe("the transfer", () => {
     const p = new Peer(1);
     u.connected(p);
     const img = image();
-    u.start("desk", img);
+    u.start("desk", ...im(img));
     u.state(1, state({ id: 7, state: "pull", offset: 0, credit: 2 }));
     u.disconnected(1);
     const s = u.session(7)!;
@@ -193,7 +198,7 @@ describe("the transfer", () => {
   test("the device restarted mid-transfer: it starts from 0, another attempt, at most a few", () => {
     const { u } = setup();
     u.connected(new Peer(1));
-    u.start("desk", image());
+    u.start("desk", ...im(image()));
     u.state(1, state({ id: 7, state: "pull", offset: 0, credit: 2 }));
     u.state(1, state({ id: 7, state: "pull", offset: IMAGE_CHUNK_BYTES, credit: 2 }));
     for (let i = 2; i <= MAX_ATTEMPTS + 1; i++) {
@@ -211,7 +216,7 @@ describe("the transfer", () => {
   test("away too long during the transfer: failed", () => {
     const { u, clock } = setup();
     u.connected(new Peer(1));
-    u.start("desk", image());
+    u.start("desk", ...im(image()));
     u.state(1, state({ id: 7, state: "pull", offset: 0, credit: 2 }));
     u.disconnected(1);
     clock.advance(AWAY_MS);
@@ -221,7 +226,7 @@ describe("the transfer", () => {
   test("refused or failed on the device: the reason, in words", () => {
     const { u } = setup();
     u.connected(new Peer(1));
-    u.start("desk", image());
+    u.start("desk", ...im(image()));
     u.state(1, state({ id: 7, state: "refused", reason: "battery" }));
     expect(u.session(7)!.events.at(-1)).toMatchObject({
       kind: "refused",
@@ -233,10 +238,10 @@ describe("the transfer", () => {
     const { u } = setup();
     const p = new Peer(1);
     u.connected(p);
-    u.start("desk", image());
+    u.start("desk", ...im(image()));
     expect(u.cancel(7)).toBe(true);
     expect(p.sent.at(-1)).toEqual({ t: "update-cancel", id: 7 });
-    u.start("desk", image());
+    u.start("desk", ...im(image()));
     u.state(1, state({ id: 8, state: "done" }));
     expect(u.cancel(8)).toBe(false);
   });
@@ -248,7 +253,7 @@ describe("after the restart", () => {
     const p = new Peer(1);
     t.u.connected(p);
     const img = image();
-    t.u.start("desk", img);
+    t.u.start("desk", ...im(img));
     pullAll(t.u, p, 7, img.size);
     t.u.state(1, state({ id: 7, state: "verifying" }));
     t.u.state(1, state({ id: 7, state: "done" }));

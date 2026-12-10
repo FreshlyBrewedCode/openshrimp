@@ -1,4 +1,7 @@
+import { fromBase64url } from "@openshrimp/protocol";
+import type { SecretStore } from "../secrets/store.ts";
 import { checkImage } from "./image.ts";
+import { checkManifest, ownerKey, releaseKeys } from "./signing.ts";
 import type { Updates } from "./updates.ts";
 
 /**
@@ -6,7 +9,8 @@ import type { Updates } from "./updates.ts";
  * running hub with its local key (`<data dir>/brain/say.key`) on `127.0.0.1` only; the server
  * checks both before it calls this.
  *
- *   POST   /api/device-update?device=<name>[&allowDowngrade=1]   the image's bytes  → {id, firmware, size, from}
+ *   POST   /api/device-update?device=<name>[&allowDowngrade=1]   the image's bytes, its manifest
+ *          in the header `X-Firmware-Manifest` (base64url)     → {id, firmware, size, from, signer}
  *   GET    /api/device-update/<id>/events?after=n&wait=ms        what happened since n (long poll)
  *                                                                → {events, phase, over}
  *   DELETE /api/device-update/<id>                               cancel (before the restart)
@@ -25,6 +29,7 @@ export async function handleUpdate(
   req: Request,
   path: string,
   updates: Updates,
+  secrets: SecretStore | null = null,
 ): Promise<Response> {
   const url = new URL(req.url);
   if (path === UPDATE_PATH && req.method === "POST") {
@@ -33,8 +38,25 @@ export async function handleUpdate(
     const bytes = new Uint8Array(await req.arrayBuffer());
     const checked = checkImage(bytes);
     if (!checked.ok) return json({ error: `not an image for a shrimp: ${checked.error}` }, 400);
+    const manifest = fromBase64url(req.headers.get("x-firmware-manifest") ?? "");
+    if (!manifest)
+      return json({ error: "the image's manifest is missing (X-Firmware-Manifest)" }, 400);
+    // The hub checks what it offers: the manifest is this image's. The signature is checked by
+    // the CLI (with the keys the owner names) and, finally, by the device against the keys it
+    // trusts; here a key the hub does not know is reported, not refused.
+    const owner = secrets ? await ownerKey(secrets).catch(() => null) : null;
+    const m = checkManifest(
+      manifest,
+      checked.image,
+      {
+        release: releaseKeys(),
+        owner: owner ? [owner.public] : [],
+      },
+      false,
+    );
+    if (!m.ok) return json({ error: m.error }, 400);
     const peer = updates.peerByName(name);
-    const r = updates.start(name, checked.image, {
+    const r = updates.start(name, checked.image, manifest, {
       allowDowngrade: url.searchParams.get("allowDowngrade") === "1",
     });
     if (!r.ok) return json({ error: r.error }, r.status);
@@ -44,6 +66,8 @@ export async function handleUpdate(
       size: checked.image.size,
       sha256: checked.image.sha256,
       from: peer?.firmware ?? "?",
+      signer: m.signer,
+      keyId: m.keyId,
     });
   }
   const m = new RegExp(`^${UPDATE_PATH}/(\\d+)(/events)?$`).exec(path);

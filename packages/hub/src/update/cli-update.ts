@@ -1,6 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { toBase64url } from "@openshrimp/protocol";
+import type { SecretStore } from "../secrets/store.ts";
 import { SAY_KEY_FILE } from "../server.ts";
+import { describeSigner, manifestForUpdate } from "./cli-firmware.ts";
 import { checkImage } from "./image.ts";
 import type { NumberedUpdateEvent } from "./updates.ts";
 import { reasonText } from "./updates.ts";
@@ -20,6 +23,13 @@ export interface UpdateOptions {
   name: string;
   file: string;
   allowDowngrade?: boolean;
+  /** The signed manifest (else `<image>.manifest`, else signed now with the owner's key). */
+  manifest?: string;
+  /** No manifest at hand and no owner key: offer it unsigned (developer mode only). */
+  unsigned?: boolean;
+  /** More public keys (hex) to check the manifest's signature with (`--key`). */
+  keys?: string[];
+  openStore: () => Promise<SecretStore>;
   /** Return once the image is offered (do not follow it). */
   noWait?: boolean;
   out?: Out;
@@ -43,6 +53,16 @@ export async function updateCommand(o: UpdateOptions): Promise<number> {
     return 1;
   }
   const image = checked.image;
+  const man = await manifestForUpdate(o.file, image, {
+    ...(o.manifest ? { manifest: o.manifest } : {}),
+    ...(o.unsigned ? { unsigned: true } : {}),
+    ...(o.keys ? { keys: o.keys } : {}),
+    openStore: o.openStore,
+  });
+  if (!man.ok) {
+    err(man.error);
+    return 1;
+  }
   const keyFile = join(o.dataDir, "brain", SAY_KEY_FILE);
   if (!existsSync(keyFile)) {
     err(
@@ -73,7 +93,10 @@ export async function updateCommand(o: UpdateOptions): Promise<number> {
   });
   const started = await call(`?${q}`, {
     method: "POST",
-    headers: { "Content-Type": "application/octet-stream" },
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-Firmware-Manifest": toBase64url(man.bytes),
+    },
     body: bytes,
   });
   if (started.status === 0) {
@@ -92,7 +115,7 @@ export async function updateCommand(o: UpdateOptions): Promise<number> {
   }
   const id = Number(started.body.id);
   out(
-    `Updating ${o.name} from ${String(started.body.from)} to ${image.version} (${mb(image.size)}, sha256 ${image.sha256.slice(0, 12)}…).`,
+    `Updating ${o.name} from ${String(started.body.from)} to ${image.version} (${mb(image.size)}, sha256 ${image.sha256.slice(0, 12)}…, ${describeSigner(man.checked)}).`,
   );
   if (o.noWait) {
     out(`Offered (update #${id}). Follow it in the hub's log.`);

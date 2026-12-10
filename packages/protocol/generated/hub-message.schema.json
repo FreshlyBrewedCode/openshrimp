@@ -1559,24 +1559,21 @@
           "minimum": 1,
           "maximum": 4294967295
         },
-        "firmware": {
+        "manifest": {
           "type": "string",
-          "maxLength": 31,
-          "pattern": "^\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}(\\+[0-9A-Za-z.-]{1,20})?$"
-        },
-        "size": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 16777216
-        },
-        "sha256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
+          "pattern": "^[A-Za-z0-9_-]{342}$"
         },
         "chunk": {
           "type": "integer",
           "minimum": 512,
           "maximum": 16384
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "owner",
+            "auto"
+          ]
         },
         "downgrade": {
           "type": "boolean",
@@ -1586,10 +1583,9 @@
       "required": [
         "t",
         "id",
-        "firmware",
-        "size",
-        "sha256",
-        "chunk"
+        "manifest",
+        "chunk",
+        "origin"
       ],
       "additionalProperties": false
     },

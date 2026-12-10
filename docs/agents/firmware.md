@@ -481,8 +481,10 @@ The screen's black fill is left out (the rasterizer clears to black). While movi
 the write never runs ahead of the panel's scan; a full-scene frame is render-bound and slower
 than the scan anyway.
 
-**Flash:** the image is about 4 MB, most of it the core's baked glyph bitmaps; `partitions.csv`
-gives the app 8 MB of the 16 MB.
+**Flash:** the app image is about 5.4 MB (5,406,816 B on the desk build with the OTA spike,
+measured 2026-12-10), almost half of it the core's baked glyph bitmaps; where the rest goes is in
+[Updates over the air](#updates-over-the-air-spike-155-not-merged), "Where the image's bytes
+go". The OTA table gives each of two app slots 7 MB.
 
 **See what the board should show** without the board: record what the hub sends on its loopback
 `/device` (one JSON message per line) and draw it with the same core,
@@ -1261,41 +1263,96 @@ the rest of the bytes in flight.
 
 ## Updates over the air (spike #155, not merged)
 
-ADR 0015 (proposed). Spike code on `spike/155-ota`: the hub offers an image over the encrypted
-link, the board pulls it in 4 KB chunks into its free app slot, checks it, restarts into it, and
-keeps it only when it proves itself (it drew a frame and reached its pinned hub over `NK` within
-2 minutes); otherwise it rolls back to the slot before.
+ADR 0015 (proposed). Spike code on `spike/155-ota-b` (on the desk build): the hub offers an image
+with its **signed manifest** over the encrypted link; the board checks the manifest (who signed
+it, the board, the layout, the version, the security floor) before it writes a byte, pulls the
+image in 4 KB chunks into its free app slot, checks the image's SHA-256 against the manifest
+before it makes the slot bootable, restarts into it, and keeps it only when it proves itself
+(`shrimp_core::boot::proven`: healthy, and `welcome` over `NK` from its pinned hub, within
+2 minutes; never in safe mode); otherwise it rolls back to the slot before.
 
 - **Partition table** (`partitions.csv`): `nvs` and `phy_init` where they always were, `ota_0`
   (7 MB at 0x10000, where `factory` was), `ota_1` (7 MB at 0x710000), `otadata` (0xE10000),
-  `coredump` (0xE20000), 1.8 MB free. The table before is `partitions-factory.csv` (for firmware
-  from before #155). A board gets the new table, and the bootloader built with
-  `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, **once over USB**:
-
-  ```sh
-  espflash flash --port $PORT --non-interactive --bootloader <bootloader.bin> \
-    --partition-table partitions.csv --erase-parts otadata <shrimp-firmware.elf>
-  ```
-
-  `--erase-parts otadata` is required: on the desk board that flash still holds the stock
-  firmware's data, and espflash 4.2 erases nothing it does not write. It writes the app into the
-  first app partition (`ota_0`); a later USB flash must erase `otadata` again, or the bootloader
-  keeps booting the slot an update chose.
-
-- **The version** is `<version>+<commit>` (`hello` and the image's app description, which
-  `ota.rs` defines: ESP-IDF's own named the image `libespidf` with a stale version).
-  `OPENSHRIMP_FW_VERSION=0.1.1 ./with-env.sh cargo build --release` builds a test image that is
-  told apart.
+  `coredump` (0xE20000), 1.8 MB free. The table before is `partitions-factory.csv`. A board gets
+  the new table, and the bootloader built with `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, **once
+  over USB**, with `--erase-parts otadata` (on the desk board that flash still holds the stock
+  firmware's data, and espflash 4.2 erases nothing it does not write). Every later USB flash
+  must erase `otadata` too, or the bootloader keeps booting the slot an update chose.
+- **The version** is `<version>+<commit>` (`hello` and the image's app description, which `ota.rs`
+  defines). `OPENSHRIMP_FW_VERSION=0.1.1 cargo build --release` builds an image told apart.
 - **The image** for an update is the app image, not the ELF:
-  `espflash save-image --chip esp32c6 --flash-size 16mb --partition-table partitions.csv target/riscv32imac-esp-espidf/release/shrimp-firmware <image.bin>`
-  (5,238,000 B, 71 % of a slot). Then on the hub's machine:
-  `openshrimp device update <name> <image.bin>` (it follows the update to "proven" or "rolled back").
+  `espflash save-image --chip esp32c6 --flash-size 16mb --partition-table partitions.csv target/riscv32imac-esp-espidf/release/shrimp-firmware <image.bin>`.
+- **Signing** (`crates/shrimp-manifest`, 256 bytes next to the image as `<image.bin>.manifest`):
+  `openshrimp firmware key --create` makes the owner's key in the hub's secret store;
+  `openshrimp firmware sign <image.bin>` writes the manifest (`--key-file` for an offline key);
+  `openshrimp firmware verify <image.bin>`; `openshrimp device update <name> <image.bin>` sends the
+  manifest next to the image, or signs it with the owner's key (`--key <hex>` names another key
+  for the hub's check, `--unsigned` for a board in developer mode).
+- **The board's trust** (serial console, the cable is the owner's proof; handled on the console's
+  thread): `firmware-key` (`FWKEY|release=…|owner=…|dev=…|floor=…`), `firmware-key add <public
+key, 64 hex>`, `firmware-key remove <key id>`, `dev-mode on|off`. NVS keys: `fw_keys` (the
+  owner's keys), `fw_dev`, `fw_floor` (the security epoch), `ota_try`, `ota_why`, `ota_epoch`.
+  The release keys are compiled in (none yet).
 - **In the log:** `NUM|ota|boot|slot=…|state=…|pending=…|report=…`, `NUM|ota|offer|…`,
+  `NUM|ota|accepted|version=…|signer=…|epoch=…` or `NUM|ota|refused|…` (the reason:
+  `signature`, `unsigned`, `board`, `layout`, `epoch`, `version`, `replaces`, `approval`, …),
   `NUM|ota|begin|…`, `NUM|ota|progress|percent=…|ms=…|heap=…|min_heap=…` (every 10 %),
   `NUM|ota|transfer|bytes=…|ms=…`, `NUM|ota|end|verify_us=…`, `NUM|ota|restart`,
   `NUM|ota|proven|since_boot_ms=…`, `NUM|ota|rollback|reason=…`, `NUM|ota|report|…`.
 - The screen shows the title card "Updating 42 %" with a bar in the dots' place, then
   "Restarting".
+
+### Where the image's bytes go
+
+Measured on the desk build with the OTA spike (`d0d22ac` + the spike, secret-free, release):
+the app image is **5,406,816 B, 73.7 % of a 7 MB slot**. From the ELF's sections and symbols
+(`riscv32-esp-elf-nm -S`, ESP-IDF's symbols mapped to their archives, Rust's by crate), the
+glyphs from the baked files (`include_bytes!`, unnamed in the ELF):
+
+| What                                                                                                                                       | Bytes     | Share        |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | --------- | ------------ |
+| Baked glyphs: 20 font sizes (Space Grotesk 500/600/700, 28–144 px) 1,875,883 B; 30 icons at about 15 sizes 685,969 B; their tables 60 KB   | 2,622,000 | 48.5 %       |
+| Rust std, core, alloc (formatting, panics; panic backtraces alone about 72 KB: gimli, addr2line, miniz, rustc-demangle)                    | 388,900   | 7.2 %        |
+| ESP-IDF Wi-Fi, PHY, WPA supplicant (blobs and component)                                                                                   | 386,000   | 7.1 %        |
+| Our firmware (`shrimp_firmware`: the main loop, drivers, link, audio, setup, safe mode, OTA)                                               | 369,700   | 6.8 %        |
+| Our core's code (`shrimp_core`: layout, raster, morph, overlay, protocol, splash)                                                          | 339,200   | 6.3 %        |
+| Unnamed constants and padding (strings, tables, alignment), less the glyphs' tables                                                        | 303,800   | 5.6 %        |
+| ESP-IDF system: FreeRTOS, drivers, NVS (C++), WebSocket client, HTTP, esp_system                                                           | 304,900   | 5.6 %        |
+| Rust crypto: `sha2` (two versions, 113 KB), `curve25519-dalek` (two, 84 KB + a 30 KB table), `snow`, `ed25519-dalek`, `spake2`, ChaChaPoly | 248,200   | 4.6 %        |
+| ESP-IDF mbedTLS (linked by the transport layer; the link uses Noise)                                                                       | 144,000   | 2.7 %        |
+| ESP-IDF lwIP                                                                                                                               | 121,400   | 2.2 %        |
+| Rust `serde`, `serde_json`                                                                                                                 | 66,800    | 1.2 %        |
+| Our link and manifest crates                                                                                                               | 31,300    | 0.6 %        |
+| Rust esp-idf-svc / hal / sys                                                                                                               | 31,200    | 0.6 %        |
+| Other (the QR encoder 7 KB, `anyhow`, the C runtime 7 KB, unattributed)                                                                    | 49,400    | 0.9 %        |
+| Bluetooth                                                                                                                                  | 0         | (not linked) |
+
+**What grows, in plain units.** The headroom in a 7 MB slot is **1.93 MB**.
+
+- A glyph (one character in one font size) costs its 4-bit coverage bitmap: 130 B at 28 px,
+  250 B at 40 px, 490 B at 56 px, 1.4 KB at 96 px, 3.1 KB at 144 px. One more character in every
+  size (all 20; the eight largest carry 112 of the 229 characters) is about 13 KB: the headroom
+  holds about 150 more characters.
+- A new text size: about 60 KB for the full set at 40 px, 70–110 KB for the large digits' sizes
+  (64–80 px). The headroom holds about 25 more sizes.
+- A new icon at all its sizes (17 to 192 px): 16 KB typical, 63 KB for a large filled one (the
+  disc). The headroom holds about **120 typical icons** (today: 30).
+- A new element or component in code: our core's elements are 5 to 15 KB each (the layout row
+  11 KB, the byline 6 KB); 1.93 MB is more than five times all of our core's code today.
+
+**Cheap ways to win space back, if ever needed** (none is needed now):
+
+- The two largest font sizes (120 and 144 px, 598 KB) carry 112 characters each; they draw
+  numbers and times only. Digits and their punctuation alone (`reduced` exists in the baker):
+  about 500 KB back.
+- Compressing the glyph bitmaps (run-length on 4-bit coverage: an estimated half): about 1.2 MB,
+  at some cost per drawn glyph.
+- Panic backtraces off (`panic_immediate_abort` in `-Zbuild-std-features`): about 72 KB.
+- One copy each of `sha2` and `curve25519-dalek` (one snow resolver on dalek 4, PR #134): about
+  60–80 KB.
+- mbedTLS out of the WebSocket client's transport (no TLS on the link): up to 144 KB.
+- The glyphs in an assets partition of their own: the app shrinks to about 2.8 MB, but the
+  assets then need their own update in step with the app, and a table change.
 
 ## Toolchain (Nix, no global installs)
 

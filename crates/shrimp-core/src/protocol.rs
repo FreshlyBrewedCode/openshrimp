@@ -199,13 +199,12 @@ enum Raw {
     Pairing {
         open: bool,
     },
-    /// A firmware update over the air (spike #155): the offer.
+    /// A firmware update over the air (spike #155): the offer, with the signed manifest.
     Update {
         id: u32,
-        firmware: String,
-        size: u32,
-        sha256: String,
+        manifest: String,
         chunk: u32,
+        origin: String,
         #[serde(default)]
         downgrade: bool,
     },
@@ -425,7 +424,8 @@ pub enum HubMessage {
         open: bool,
     },
     /// A firmware update over the air (spike #155, [`crate::update`]): the hub's offer. An
-    /// offer whose hash is not a SHA-256 in hex is [`HubMessage::Unknown`].
+    /// offer whose manifest is not base64url, or whose origin this core does not know, is
+    /// [`HubMessage::Unknown`].
     Update(crate::update::Offer),
     /// The hub withdrew the offer `id`.
     UpdateCancel {
@@ -507,22 +507,27 @@ impl HubMessage {
             Raw::Pairing { open } => HubMessage::Pairing { open },
             Raw::Update {
                 id,
-                firmware,
-                size,
-                sha256,
+                manifest,
                 chunk,
+                origin,
                 downgrade,
-            } => match crate::update::parse_sha256(&sha256) {
-                Some(sha256) => HubMessage::Update(crate::update::Offer {
-                    id,
-                    firmware,
-                    size,
-                    sha256,
-                    chunk,
-                    downgrade,
-                }),
-                None => HubMessage::Unknown,
-            },
+            } => {
+                let origin = match origin.as_str() {
+                    "owner" => Some(crate::update::Origin::Owner),
+                    "auto" => Some(crate::update::Origin::Auto),
+                    _ => None,
+                };
+                match (crate::sign_in::from_base64url(&manifest), origin) {
+                    (Some(manifest), Some(origin)) => HubMessage::Update(crate::update::Offer {
+                        id,
+                        manifest,
+                        chunk,
+                        origin,
+                        downgrade,
+                    }),
+                    _ => HubMessage::Unknown,
+                }
+            }
             Raw::UpdateCancel { id } => HubMessage::UpdateCancel { id },
             Raw::Unknown => HubMessage::Unknown,
         })

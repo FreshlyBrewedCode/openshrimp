@@ -167,6 +167,7 @@ export {
   IMAGE_CREDIT_MAX,
   IMAGE_MAX_BYTES,
   parseFirmwareVersion,
+  UPDATE_ORIGINS,
   UPDATE_REASONS,
   UPDATE_STATES,
   UpdateCancel,
@@ -176,3 +177,16 @@ export {
   type UpdateReason,
   type UpdateStateName,
 } from "./update.ts";
+export {
+  BOARD_C6,
+  decodeManifest,
+  encodeManifest,
+  FIRMWARE_NAME,
+  isUnsigned,
+  LAYOUT_OTA_7M,
+  MANIFEST_BYTES,
+  MANIFEST_CONTEXT,
+  MANIFEST_SIGNED_BYTES,
+  manifestSignedBytes,
+  type FirmwareManifest,
+} from "./manifest.ts";

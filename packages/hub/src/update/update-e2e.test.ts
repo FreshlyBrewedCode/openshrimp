@@ -3,7 +3,14 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decodeImageChunk, type HubMessage, type UpdateOffer } from "@openshrimp/protocol";
+import {
+  decodeImageChunk,
+  decodeManifest,
+  fromBase64url,
+  type HubMessage,
+  type UpdateOffer,
+} from "@openshrimp/protocol";
+import { MemorySecretStore } from "../secrets/memory.ts";
 import { DeviceStore } from "../devices.ts";
 import { loadLinkKey } from "../link-key.ts";
 import { serve } from "../server.ts";
@@ -11,6 +18,8 @@ import { deviceKey, SecureDevice, type DeviceKey } from "../test-kit.ts";
 import { TokenStore } from "../tokens.ts";
 import { updateCommand } from "./cli-update.ts";
 import { buildTestImage } from "./image.ts";
+import { keyFromText, manifestFor, ownerKey, signManifest } from "./signing.ts";
+import { checkImage } from "./image.ts";
 
 // `openshrimp device update` end to end (spike #155): the CLI hands the image to a real hub over
 // loopback with the local key; the hub offers it to a paired device on the encrypted link
@@ -27,6 +36,7 @@ function start() {
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const devices = new DeviceStore(dir);
   const lines: string[] = [];
+  const secrets = new MemorySecretStore();
   const serving = serve({
     dev: true,
     port: 0,
@@ -38,9 +48,20 @@ function start() {
     version: "test",
     lan: { hostname: "127.0.0.1", port: 0 },
     signInFailDelayMs: 20,
+    secrets,
   });
   cleanups.push(() => serving.stop());
-  return { serving, devices, dir, lines, hubKey: serving.linkKey.public, url: serving.lanUrl! };
+  const openStore = async () => secrets;
+  return {
+    serving,
+    devices,
+    dir,
+    lines,
+    secrets,
+    openStore,
+    hubKey: serving.linkKey.public,
+    url: serving.lanUrl!,
+  };
 }
 
 /**
@@ -84,10 +105,17 @@ class FakeBoard {
     }
   }
 
+  size = 0;
+  sha256 = "";
+
   private onOffer(o: UpdateOffer) {
     if (this.offer?.id !== o.id || !this.image) {
+      // The real board checks the signature against its keys first (shrimp_core::update).
+      const m = decodeManifest(fromBase64url(o.manifest)!)!;
       this.offer = o;
-      this.image = new Uint8Array(o.size);
+      this.size = m.size;
+      this.sha256 = Buffer.from(m.sha256).toString("hex");
+      this.image = new Uint8Array(m.size);
       this.have = 0;
     }
     this.pull();
@@ -108,10 +136,10 @@ class FakeBoard {
     if (!c || !this.offer || c.id !== this.offer.id || c.offset !== this.have) return;
     this.image!.set(c.data, c.offset);
     this.have += c.data.length;
-    if (this.have === this.offer.size) {
+    if (this.have === this.size) {
       const sha = createHash("sha256").update(this.image!).digest("hex");
       this.device!.send({ t: "update-state", id: this.offer.id, state: "verifying" });
-      if (sha === this.offer.sha256) {
+      if (sha === this.sha256) {
         this.device!.send({ t: "update-state", id: this.offer.id, state: "done" });
         this.done = true;
         void this.device!.close();
@@ -137,7 +165,8 @@ class FakeBoard {
 
 describe("openshrimp device update, end to end", () => {
   test("offered, pulled, dropped and resumed, verified, restarted, proven", async () => {
-    const { serving, devices, dir, hubKey, url, lines } = start();
+    const { serving, devices, dir, hubKey, url, lines, secrets, openStore } = start();
+    await ownerKey(secrets, true);
     const desk = deviceKey();
     devices.add("desk", desk.key);
     const board = new FakeBoard(desk, hubKey, url);
@@ -159,6 +188,7 @@ describe("openshrimp device update, end to end", () => {
       out: (l) => out.push(l),
       err: (l) => out.push(`ERR ${l}`),
       pollMs: 200,
+      openStore,
     });
     // The board restarts into the new image once it has it, and proves itself.
     for (let i = 0; i < 200 && !board.done; i++) await new Promise((r) => setTimeout(r, 25));
@@ -172,6 +202,7 @@ describe("openshrimp device update, end to end", () => {
     expect(await cli).toBe(0);
     const text = out.join("\n");
     expect(text).toContain("Updating desk from 0.1.0+aaaaaaa to 0.1.1+bbbbbbb");
+    expect(text).toContain("signed by the owner key");
     expect(text).toContain("went away at");
     expect(text).toContain("Resuming at");
     expect(text).toContain("Done: desk runs 0.1.1+bbbbbbb");
@@ -179,7 +210,8 @@ describe("openshrimp device update, end to end", () => {
   });
 
   test("an image the hub refuses never reaches the device", async () => {
-    const { serving, devices, dir, hubKey, url } = start();
+    const { serving, devices, dir, hubKey, url, secrets, openStore } = start();
+    await ownerKey(secrets, true);
     const desk = deviceKey();
     devices.add("desk", desk.key);
     const board = new FakeBoard(desk, hubKey, url);
@@ -194,10 +226,58 @@ describe("openshrimp device update, end to end", () => {
       file,
       out: (l) => out.push(l),
       err: (l) => out.push(l),
+      openStore,
     });
     expect(code).toBe(1);
     expect(out.join("\n")).toContain("--allow-downgrade");
     expect(board.offer).toBeNull();
+  });
+
+  test("a manifest by a key the hub does not know, or none and no owner key, is never offered", async () => {
+    const { serving, devices, dir, hubKey, url, openStore } = start();
+    const desk = deviceKey();
+    devices.add("desk", desk.key);
+    const board = new FakeBoard(desk, hubKey, url);
+    await board.boot("0.1.0+aaaaaaa");
+    const bytes = buildTestImage({ version: "0.1.1+bbbbbbb" });
+    const file = join(dir, "b.bin");
+    writeFileSync(file, bytes);
+    const run = async (extra: { manifest?: string; unsigned?: boolean } = {}) => {
+      const out: string[] = [];
+      const code = await updateCommand({
+        port: serving.port,
+        dataDir: join(dir, "data"),
+        name: "desk",
+        file,
+        out: (l) => out.push(l),
+        err: (l) => out.push(l),
+        noWait: true,
+        openStore,
+        ...extra,
+      });
+      return { code, text: out.join("\n") };
+    };
+    // No owner key yet, no manifest: says how to make one.
+    expect(await run()).toMatchObject({
+      code: 1,
+      text: expect.stringContaining("firmware key --create"),
+    });
+    // Signed by a stranger's key.
+    const img = checkImage(bytes);
+    if (!img.ok) throw new Error(img.error);
+    const stranger = signManifest(manifestFor(img.image), keyFromText("66".repeat(32)));
+    writeFileSync(join(dir, "b.bin.manifest"), stranger);
+    expect(await run()).toMatchObject({
+      code: 1,
+      text: expect.stringContaining("not by a key this hub knows"),
+    });
+    expect(board.offer).toBeNull();
+    // Unsigned on purpose: offered (the device decides: developer mode only).
+    rmSync(join(dir, "b.bin.manifest"));
+    expect(await run({ unsigned: true })).toMatchObject({
+      code: 0,
+      text: expect.stringContaining("unsigned"),
+    });
   });
 
   test("the API wants the local key, from this machine", async () => {

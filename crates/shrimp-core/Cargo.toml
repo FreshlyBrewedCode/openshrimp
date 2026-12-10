@@ -14,6 +14,8 @@ serde_json = { version = "1", default-features = false, features = ["alloc"] }
 # base-point tables (`fast`, about 30 KB of flash, several times faster signing).
 ed25519-dalek = { version = "2.2", default-features = false, features = ["fast", "zeroize"] }
 sha2 = { version = "0.10", default-features = false }
+# The signed manifest of a firmware image (spike #155, ADR 0015): Apache-2.0, its own crate.
+shrimp-manifest = { path = "../shrimp-manifest" }
 # The pairing QR code (src/splash.rs, #147): Nayuki's QR Code generator, no_std and no heap,
 # MIT (fits Apache-2.0 and FSL). Pinned: the simulator's `uqr` (the same generator ported to
 # TypeScript) must draw the same modules (packages/lab's QR test).

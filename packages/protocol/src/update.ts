@@ -7,7 +7,7 @@ import { z } from "zod";
  * does not know `update` ignores it (the Rust core reads it as an unknown message), and a hub
  * that does not know `update-state` answers it with an `invalid` error (not fatal).
  *
- *   hub → device   update {id, firmware, size, sha256, chunk}       the offer
+ *   hub → device   update {id, manifest, chunk, origin}             the offer, with the signed manifest
  *   device → hub   update-state {id, state: "pull", offset, credit} send me `credit` chunks from `offset`
  *   hub → device   (binary) 0x02 · id · offset · bytes             one chunk of the image
  *   device → hub   update-state {id, state: "done"}                 written and checked; restarting
@@ -40,16 +40,22 @@ export const FirmwareVersion = z
   .max(31)
   .regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}(\+[0-9A-Za-z.-]{1,20})?$/);
 
-/** The offer (hub → device). `id` names this offer; a resent offer with the same id resumes it. */
+/** Who offers it: the owner's command, or the hub by itself (an automatic update from a release). */
+export const UPDATE_ORIGINS = ["owner", "auto"] as const;
+
+/**
+ * The offer (hub → device). `id` names this offer; a resent offer with the same id resumes it.
+ * Everything about the image is in its signed manifest (manifest.ts): the device checks the
+ * signature, the board, the layout, the version and the epoch before it writes a byte, and the
+ * image's SHA-256 before it makes the slot bootable.
+ */
 export const UpdateOffer = z.strictObject({
   t: z.literal("update"),
   id: z.number().int().min(1).max(0xffffffff),
-  /** The image's own version (its app description's); what `hello` will say after the restart. */
-  firmware: FirmwareVersion,
-  size: z.number().int().min(1).max(IMAGE_MAX_BYTES),
-  /** SHA-256 of the whole image, lowercase hex. */
-  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  /** The 256-byte manifest, base64url (342 characters). */
+  manifest: z.string().regex(/^[A-Za-z0-9_-]{342}$/),
   chunk: z.number().int().min(IMAGE_CHUNK_MIN).max(IMAGE_CHUNK_MAX),
+  origin: z.enum(UPDATE_ORIGINS),
   /** The owner allowed an older version (`device update --allow-downgrade`). */
   downgrade: z.literal(true).optional(),
 });
@@ -90,6 +96,14 @@ export const UPDATE_REASONS = [
   "battery",
   "slot",
   "header",
+  "manifest",
+  "signature",
+  "unsigned",
+  "board",
+  "layout",
+  "epoch",
+  "replaces",
+  "approval",
   // failed
   "write",
   "hash",

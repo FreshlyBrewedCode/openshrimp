@@ -638,6 +638,7 @@ dependencies = [
  "sha2 0.10.9",
  "shrimp-core",
  "shrimp-link",
+ "shrimp-manifest",
  "ttf-parser",
 ]
 
@@ -664,6 +665,15 @@ dependencies = [
  "getrandom 0.4.4",
  "shrimp-link",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "shrimp-manifest"
+version = "0.0.0"
+dependencies = [
+ "ed25519-dalek",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

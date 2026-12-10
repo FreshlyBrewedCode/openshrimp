@@ -25,7 +25,7 @@ export const DEVICE_HELP = `  device setup [--serial <port>] [--wifi-ssid <name>
   device remove <name>           Unpair a device or a phone; a running hub closes its connection
 `;
 export const DEVICE_USAGE =
-  "usage: openshrimp device setup [--serial <port>] [--hub <address>:<port>] [--no-pair] | pair [--name <name>] [--keep-open] | update <name> <image.bin> [--allow-downgrade] | add <name> <public key> | list | trust <name> on|off | remove <name>";
+  "usage: openshrimp device setup [--serial <port>] [--hub <address>:<port>] [--no-pair] | pair [--name <name>] [--keep-open] | update <name> <image.bin> [--manifest <file>] [--key <hex>] [--unsigned] [--allow-downgrade] | add <name> <public key> | list | trust <name> on|off | remove <name>";
 
 /** Runs a device command; null when the arguments don't make one (print the usage). */
 export function deviceCommand(

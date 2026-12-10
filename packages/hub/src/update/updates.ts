@@ -2,6 +2,7 @@ import {
   compareFirmware,
   encodeImageChunk,
   IMAGE_CHUNK_BYTES,
+  toBase64url,
   type UpdateCancel,
   type UpdateOffer,
   type UpdateReason,
@@ -86,6 +87,16 @@ const REASONS: Partial<Record<UpdateReason | "no-answer" | "gone", string>> = {
   battery: "the battery is too low to start (plug the device in)",
   slot: "the device has no second app slot: it needs the one-time USB flash with the new partition table",
   header: "the device does not accept this image's header (another chip, or not ShrimpOS)",
+  manifest: "the device could not read the manifest",
+  signature:
+    "the device does not trust the key that signed it (add the owner key over USB: firmware-key add), or the signature does not verify",
+  unsigned:
+    "the image is unsigned and the device is not in developer mode (sign it: openshrimp firmware sign, or device update signs it with the owner key)",
+  board: "the image is for another board or chip",
+  layout: "the image expects another partition layout (a USB flash first)",
+  epoch: "the image is below the device's security floor: it will never take it",
+  replaces: "the image cannot replace the version the device runs (it needs a newer one first)",
+  approval: "the image needs a yes on the device's panel (not built yet)",
   write: "writing the flash failed",
   hash: "the image arrived damaged (its SHA-256 did not match)",
   image: "ESP-IDF did not accept the image",
@@ -121,6 +132,8 @@ class Session {
     readonly image: FirmwareImage,
     readonly from: string,
     readonly downgrade: boolean,
+    /** The image's signed manifest (256 bytes): it goes with every offer. */
+    readonly manifest: Uint8Array,
     peer: UpdatePeer,
     now: number,
   ) {
@@ -154,10 +167,9 @@ class Session {
     return {
       t: "update",
       id: this.id,
-      firmware: this.image.version,
-      size: this.image.size,
-      sha256: this.image.sha256,
+      manifest: toBase64url(this.manifest),
       chunk: IMAGE_CHUNK_BYTES,
+      origin: "owner",
       ...(this.downgrade ? { downgrade: true as const } : {}),
     };
   }
@@ -191,7 +203,12 @@ export class Updates {
   }
 
   /** Start an update of the device named `name` (the CLI). */
-  start(name: string, image: FirmwareImage, o: { allowDowngrade?: boolean } = {}): StartResult {
+  start(
+    name: string,
+    image: FirmwareImage,
+    manifest: Uint8Array,
+    o: { allowDowngrade?: boolean } = {},
+  ): StartResult {
     const peer = this.peerByName(name);
     if (!peer)
       return {
@@ -229,6 +246,7 @@ export class Updates {
       image,
       peer.firmware,
       o.allowDowngrade === true && cmp !== 1,
+      manifest,
       peer,
       this.clock.now(),
     );

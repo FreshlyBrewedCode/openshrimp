@@ -762,7 +762,7 @@ export function serve(opts: ServeOptions): Serving {
           );
         }
         srv.timeout(req, 0); // the events poll waits
-        return handleUpdate(req, path, updates);
+        return handleUpdate(req, path, updates, opts.secrets ?? null);
       }
 
       // Pairing (#125): the CLI's flow, on a loopback name with the local key only.

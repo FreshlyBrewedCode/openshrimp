@@ -34,6 +34,7 @@ import { pairCommand } from "./cli-pair.ts";
 import { PHONE_HELP, phoneCommand } from "./cli-phone.ts";
 import { runningHubLan, setupCommand } from "./device-setup.ts";
 import { updateCommand } from "./update/cli-update.ts";
+import { FIRMWARE_HELP, FIRMWARE_USAGE, firmwareCommand } from "./update/cli-firmware.ts";
 import { DeviceStore } from "./devices.ts";
 import { loadLinkKey } from "./link-key.ts";
 import { openSecretStore, redactSecrets, secretsLine, type SecretStore } from "./secrets/index.ts";
@@ -66,7 +67,7 @@ ${DEVICE_HELP}${PHONE_HELP}  connect claude-code [--role assistant|watched]
                                  Answer an app's open ask for a connection's tool that asks first
                                  Changes reach a running hub within a second; without one they
                                  are applied when it starts
-${TALK_HELP}${VOICE_HELP}${SECRET_HELP}${CONNECTION_HELP}
+${TALK_HELP}${VOICE_HELP}${SECRET_HELP}${FIRMWARE_HELP}${CONNECTION_HELP}
 Options:
   --port <n>          Port on 127.0.0.1 (default ${DEFAULT_PORT}, env OPENSHRIMP_PORT; 0 = any free port)
   --allow-host <name> Also answer to this host name (repeatable, env OPENSHRIMP_ALLOW_HOSTS): for a
@@ -258,6 +259,14 @@ async function main(argv: string[]): Promise<number> {
       "no-wait": { type: "boolean", default: false },
       "keep-open": { type: "boolean", default: false },
       "allow-downgrade": { type: "boolean", default: false },
+      manifest: { type: "string" },
+      unsigned: { type: "boolean", default: false },
+      create: { type: "boolean", default: false },
+      out: { type: "string" },
+      "key-file": { type: "string" },
+      epoch: { type: "string" },
+      replaces: { type: "string" },
+      key: { type: "string", multiple: true },
       dev: { type: "boolean", default: false },
       lines: { type: "string", short: "n" },
       limit: { type: "string" },
@@ -420,6 +429,17 @@ async function main(argv: string[]): Promise<number> {
       file: positionals[3]!,
       allowDowngrade: values["allow-downgrade"],
       noWait: values["no-wait"],
+      ...(values.manifest !== undefined ? { manifest: values.manifest } : {}),
+      unsigned: values.unsigned,
+      ...(values.key !== undefined ? { keys: values.key } : {}),
+      openStore: async () =>
+        (
+          await openSecretStore({
+            configDir: configDir(values["config-dir"]),
+            stateDir: stateDir(),
+            ...(values.secrets !== undefined ? { force: values.secrets } : {}),
+          })
+        ).store,
     });
   }
 
@@ -508,6 +528,31 @@ async function main(argv: string[]): Promise<number> {
     console.error(
       "usage: openshrimp voice setup | status | language [auto|de|en|de,en] | transcribe <file.wav> | say <file.wav> [--format ima-adpcm]",
     );
+    return 1;
+  }
+
+  if (command === "firmware") {
+    const code = await firmwareCommand(action, positionals.slice(2), {
+      openStore: async () =>
+        (
+          await openSecretStore({
+            configDir: configDir(values["config-dir"]),
+            stateDir: stateDir(),
+            ...(values.secrets !== undefined ? { force: values.secrets } : {}),
+          })
+        ).store,
+      create: values.create,
+      ...(values.out !== undefined ? { out: values.out } : {}),
+      ...(values["key-file"] !== undefined ? { keyFile: values["key-file"] } : {}),
+      ...(values.epoch !== undefined ? { epoch: values.epoch } : {}),
+      ...(values.replaces !== undefined ? { replaces: values.replaces } : {}),
+      ...(values.manifest !== undefined ? { manifest: values.manifest } : {}),
+      ...(values.key !== undefined ? { keys: values.key } : {}),
+      say: (l) => console.log(l),
+      err: (l) => console.error(l),
+    });
+    if (code !== null) return code;
+    console.error(FIRMWARE_USAGE);
     return 1;
   }
 

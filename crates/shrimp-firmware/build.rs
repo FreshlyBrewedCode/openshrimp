@@ -14,6 +14,15 @@ fn main() {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "dev".into());
     println!("cargo:rustc-env=SHRIMP_BUILD={rev}");
+    // The version (spike #155): the crate's, or OPENSHRIMP_FW_VERSION for a build made to be
+    // told apart (an update's test image). `hello` and the image's app description carry
+    // `<version>+<commit>`.
+    let version = std::env::var("OPENSHRIMP_FW_VERSION")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap());
+    println!("cargo:rustc-env=SHRIMP_VERSION={version}");
+    println!("cargo:rerun-if-env-changed=OPENSHRIMP_FW_VERSION");
     // Rebuild when HEAD moves (a commit or a checkout).
     if let Ok(o) = Command::new("git")
         .args(["rev-parse", "--git-dir"])

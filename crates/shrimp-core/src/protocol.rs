@@ -199,6 +199,20 @@ enum Raw {
     Pairing {
         open: bool,
     },
+    /// A firmware update over the air (spike #155): the offer.
+    Update {
+        id: u32,
+        firmware: String,
+        size: u32,
+        sha256: String,
+        chunk: u32,
+        #[serde(default)]
+        downgrade: bool,
+    },
+    #[serde(rename = "update-cancel")]
+    UpdateCancel {
+        id: u32,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -410,6 +424,13 @@ pub enum HubMessage {
     Pairing {
         open: bool,
     },
+    /// A firmware update over the air (spike #155, [`crate::update`]): the hub's offer. An
+    /// offer whose hash is not a SHA-256 in hex is [`HubMessage::Unknown`].
+    Update(crate::update::Offer),
+    /// The hub withdrew the offer `id`.
+    UpdateCancel {
+        id: u32,
+    },
     /// A message type this core does not know (a newer hub): ignore it.
     Unknown,
 }
@@ -484,6 +505,25 @@ impl HubMessage {
                 .map(HubMessage::Stop)
                 .unwrap_or(HubMessage::Unknown),
             Raw::Pairing { open } => HubMessage::Pairing { open },
+            Raw::Update {
+                id,
+                firmware,
+                size,
+                sha256,
+                chunk,
+                downgrade,
+            } => match crate::update::parse_sha256(&sha256) {
+                Some(sha256) => HubMessage::Update(crate::update::Offer {
+                    id,
+                    firmware,
+                    size,
+                    sha256,
+                    chunk,
+                    downgrade,
+                }),
+                None => HubMessage::Unknown,
+            },
+            Raw::UpdateCancel { id } => HubMessage::UpdateCancel { id },
             Raw::Unknown => HubMessage::Unknown,
         })
     }

@@ -256,6 +256,8 @@ pub fn moment_name(m: &Moment) -> &'static str {
         Moment::Card(Card::LowBattery) => "too low to start",
         Moment::Card(Card::Safe { asked: false }) => "safe mode",
         Moment::Card(Card::Safe { asked: true }) => "safe mode (asked)",
+        Moment::Card(Card::Updating(_)) => "updating",
+        Moment::Card(Card::Restarting) => "restarting into the update",
         Moment::Pair(P::Code { .. }) => "pairing: the code",
         Moment::Pair(P::Large(_)) => "pairing: the code, larger",
         Moment::Pair(P::Checking(_)) => "pairing: checking",

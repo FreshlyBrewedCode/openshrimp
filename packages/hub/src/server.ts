@@ -34,6 +34,8 @@ import { type LinkKey, memoryLinkKey } from "./link-key.ts";
 import { HubLinkSession } from "./secure-link.ts";
 import { memoryDirectory } from "./device-auth.ts";
 import { handlePair, PAIR_PATH, type LoopbackFlow } from "./pair-api.ts";
+import { handleUpdate, UPDATE_PATH } from "./update/update-api.ts";
+import { Updates } from "./update/updates.ts";
 import { Pairing } from "./pairing.ts";
 import { RefusalLog } from "./refusal-log.ts";
 import { hasApp, hasLab, LAB_HEADERS, overHttps, serveApp, serveStatic } from "./static.ts";
@@ -500,6 +502,9 @@ export function serve(opts: ServeOptions): Serving {
     log,
   });
   hub.onVoiceInput((input) => voice.input(input));
+  // Firmware updates over the air (spike #155): offered by `openshrimp device update`.
+  const updates = new Updates(clock, log);
+  hub.onUpdates(updates);
   const talkMcp = {
     reply: talk.reply.bind(talk),
     say: talk.speakUp.bind(talk),
@@ -744,6 +749,20 @@ export function serve(opts: ServeOptions): Serving {
           connections,
           redirectBase: () => `http://${HOST}:${port}`,
         });
+      }
+
+      // Firmware updates (spike #155): the CLI's, on a loopback name with the local key only.
+      if (path === UPDATE_PATH || path.startsWith(`${UPDATE_PATH}/`)) {
+        const token = bearerToken(req.headers);
+        if (!fromThisMachine(req.headers) || token === null || !isSayKey(token)) {
+          log(`refused api device-update: ${token ? "not the local key" : "no key"}`);
+          return json(
+            { error: "an update is started on the hub's machine: openshrimp device update" },
+            403,
+          );
+        }
+        srv.timeout(req, 0); // the events poll waits
+        return handleUpdate(req, path, updates);
       }
 
       // Pairing (#125): the CLI's flow, on a loopback name with the local key only.

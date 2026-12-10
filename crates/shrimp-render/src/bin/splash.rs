@@ -160,6 +160,9 @@ fn main() {
         ("9-low-battery", card(Card::LowBattery)),
         ("10-safe-mode", card(Card::Safe { asked: false })),
         ("10-safe-mode-asked", card(Card::Safe { asked: true })),
+        ("11-updating-0", card(Card::Updating(0))),
+        ("11-updating-42", card(Card::Updating(42))),
+        ("11-restarting", card(Card::Restarting)),
         ("arrival-half", arriving(&card(Card::Connected), 0.5)),
         ("arrival-end", arriving(&card(Card::Connected), 1.0)),
         (

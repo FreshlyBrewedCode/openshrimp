@@ -251,6 +251,9 @@ export class HubLinkSession {
       send: (text) => {
         if (!this.done) s.sendBinary(secure.sealText(text));
       },
+      sendBinary: (bytes) => {
+        if (!this.done) s.sendBinary(secure.sealBinary(bytes));
+      },
       close: (code, reason) => {
         this.done = true;
         s.close(code, reason);

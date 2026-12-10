@@ -323,7 +323,12 @@ ${rules(
 // and in boards/canvas.json. CC2_HEIGHTS (JSON) overrides them while measuring.
 const HEIGHTS = { Cc2aHold: 3112, Cc2bTiles: 1692, Cc2cActions: 3378, Cc2dMoments: 2210, Cc2eDots: 3068, Cc2fPress: 2913, Cc2gIcons: 1684 };
 if (process.env.CC2_HEIGHTS) Object.assign(HEIGHTS, JSON.parse(process.env.CC2_HEIGHTS));
-for (const b of boards) {
-  fs.writeFileSync(path.join(OUT, `${b.file}.dc.html`), board(b.title, 720, HEIGHTS[b.file], b.over, b.h1, b.sub, b.body).replace(CSS0, CSS));
+if (require.main === module) {
+  for (const b of boards) {
+    fs.writeFileSync(path.join(OUT, `${b.file}.dc.html`), board(b.title, 720, HEIGHTS[b.file], b.over, b.h1, b.sub, b.body).replace(CSS0, CSS));
+  }
+  console.log(boards.length, 'boards written:', boards.map((b) => b.file).join(' '));
 }
-console.log(boards.length, 'boards written:', boards.map((b) => b.file).join(' '));
+
+// The pieces round 7 builds on (r7-boards.cjs).
+module.exports = { BTN_X, holdMark, battG, ST, tiles, tilesIn, gridT, holdButtons, askHtml, askFull, noticeFull, dots, focus, FIVE };

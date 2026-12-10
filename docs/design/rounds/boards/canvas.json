@@ -72,7 +72,12 @@
     "Cc2dMoments.dc.html": {"h": 2210, "title": "Chosen 4: a question, leaving, no hub", "w": 720, "x": 2400, "y": 21800, "page": "r5"},
     "Cc2eDots.dc.html": {"h": 3068, "title": "Chosen 5: the dots", "w": 720, "x": 3200, "y": 21800, "page": "r5"},
     "Cc2fPress.dc.html": {"h": 2913, "title": "Chosen 6: holding left or right", "w": 720, "x": 4000, "y": 21800, "page": "r5"},
-    "Cc2gIcons.dc.html": {"h": 1684, "title": "Chosen 7: the icons", "w": 720, "x": 4800, "y": 21800, "page": "r5"}
+    "Cc2gIcons.dc.html": {"h": 1684, "title": "Chosen 7: the icons", "w": 720, "x": 4800, "y": 21800, "page": "r5"},
+    "R7TouchOptions.dc.html": {"h": 3916, "title": "Touch: three options", "w": 920, "x": 0, "y": 0, "page": "r7"},
+    "R7TouchRules.dc.html": {"h": 4298, "title": "Touch: the recommended rules", "w": 920, "x": 1000, "y": 0, "page": "r7"},
+    "R7TouchTargets.dc.html": {"h": 2269, "title": "Touch: target sizes", "w": 920, "x": 2000, "y": 0, "page": "r7"},
+    "R7Splash.dc.html": {"h": 4354, "title": "The splash and boot screen", "w": 920, "x": 3000, "y": 0, "page": "r7"},
+    "R7Pair.dc.html": {"h": 3481, "title": "The pairing moment", "w": 920, "x": 4000, "y": 0, "page": "r7"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
@@ -151,8 +156,13 @@
     "CcKeys.dc.html",
     "CcList.dc.html",
     "CcTiles.dc.html",
-    "CcDots.dc.html"
+    "CcDots.dc.html",
+    "R7TouchOptions.dc.html",
+    "R7TouchRules.dc.html",
+    "R7TouchTargets.dc.html",
+    "R7Splash.dc.html",
+    "R7Pair.dc.html"
   ],
-  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}],
+  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r7", "name": "Round 7"}],
   "title": "OpenShrimp UI Atlases"
 }

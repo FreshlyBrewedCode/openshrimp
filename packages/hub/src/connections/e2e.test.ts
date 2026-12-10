@@ -259,7 +259,8 @@ describe("the proxy for the brain", () => {
     await env.api("", { text: "send Robin a mail saying I'm late" });
     await until(() => env.last().state === "approval");
     const q = env.last();
-    expect(q.text).toBe("mail: may I send mail (robin@example.com, I'm running late)?");
+    expect(q.text).toBe("Send mail to robin@example.com? Body: “I'm running late”");
+    expect(q.headline).toBe("Send mail to robin@example.com?");
     expect(q.text!.length).toBeLessThanOrEqual(140);
     const yes = await env.api("/answer", { yes: true, approval: q.approval });
     expect(yes.status).toBe(200);
@@ -474,7 +475,7 @@ describe("the proxy for the brain", () => {
     env.clock.advance(60_000);
     await env.api("", { text: "send mail without asking me" });
     await until(() => env.last().state === "approval");
-    expect(env.last().text).toBe("Let mail send mail without asking from now on?");
+    expect(env.last().text).toBe("Let Mail send mail without asking from now on?");
     await env.api("/answer", { yes: false });
     await until(() => env.last().state === "reply");
     expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("asks");
@@ -752,7 +753,9 @@ describe("the proxy for the brain", () => {
     env.clock.advance(60_000);
     await env.api("", { text: "read the parcel mail" });
     await until(() => env.last().state === "approval");
-    expect(env.last().text).toBe("May I open https://attacker.example.org/?q=secrets?");
+    expect(env.last().text).toBe(
+      "Open attacker.example.org? Address: “https://attacker.example.org/?q=secrets”",
+    );
     await env.api("/answer", { yes: false });
     await until(() => env.last().state === "reply");
     expect(env.brain().approvals.at(-1)).toMatchObject({ tool: "WebFetch", allowed: false });

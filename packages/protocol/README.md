@@ -68,14 +68,14 @@ with its own `mine` and the state's `rev`: [Who owns the exchange](#who-owns-the
 inside `welcome`, and after the full state of a `hello` when it is not `idle`. It is not a widget: the shrimp overlay (epic #101)
 always ranks above the widget UI and is drawn by the OS alone.
 
-| `state`     | Shows                                                                                        |
-| ----------- | -------------------------------------------------------------------------------------------- |
-| `idle`      | no overlay                                                                                   |
-| `listening` | the shrimp waits for the user's next sentence (its own listen, or after a reply that awaits) |
-| `thinking`  | the sentence is with the brain: the dots                                                     |
-| `reply`     | `text`: the shrimp's answer. `awaits: true`: it waits for the user's next sentence           |
-| `approval`  | `text`: the shrimp's question before it acts; `no` / `yes` the labels; `approval` its id     |
-| `error`     | `text`: a short bubble (no brain set up, the brain is resting, the turn failed)              |
+| `state`     | Shows                                                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `idle`      | no overlay                                                                                                                |
+| `listening` | the shrimp waits for the user's next sentence (its own listen, or after a reply that awaits)                              |
+| `thinking`  | the sentence is with the brain: the dots                                                                                  |
+| `reply`     | `text`: the shrimp's answer. `awaits: true`: it waits for the user's next sentence                                        |
+| `approval`  | `text`: the shrimp's question before it acts; `no` / `yes` the labels; `approval` its id; `headline` and `detail` (below) |
+| `error`     | `text`: a short bubble (no brain set up, the brain is resting, the turn failed)                                           |
 
 `text` is at most 140 characters. The overlay closes when the hub sends `idle` (a reply that
 ends, after a moment; one that awaits becomes `listening` after its message's time, then `idle`
@@ -91,8 +91,22 @@ typed stand-in for speech; after audio the hub transcribes it; with neither noth
 the hub closes the overlay; voice, #119, adds the audio's format to `listen-start`, see
 [Voice](#voice)), `say` (a sentence; the simulator's text field), `talk` with `yes` / `no` (naming the `approval` it showed, so a late
 press can't answer a newer question; the hub refuses a `yes` without it) or `dismiss` (closes the
-overlay and cancels the turn). A sentence while one is being answered is ignored by the hub (one
-exchange at a time). The hub takes `say` and `talk` only from devices on its own machine unless
+overlay and cancels the turn). **The next sentence:** while the brain is still on the last one
+before its reply, a sentence or a listen is refused (`stop busy`; a sentence gets a calm `error`
+bubble to that device alone, so it is never lost silently). Once it has replied and its turn
+works on, the owner's listen is taken and its sentence waits for that turn's end (the hub shows
+`thinking` meanwhile; at most one waits; docs/agents/hub.md, "The next sentence right after a
+reply"). Nothing changes on the device for it.
+
+**An approval's question** is written by the hub, never by the model (docs/agents/hub.md,
+"Approval questions"). `text` is the bubble's: a short headline in plain words ("Send mail to
+robin@example.com?", "Run git?"), then what the Yes rests on, labelled and quoted (`Subject:
+“Running late”`, a command's start and end). Two optional fields (additive: older devices
+ignore them, the Rust core does not read them yet) carry the same question for a screen with
+more room (the phone's ask, the CLI): `headline` (≤ 80 characters) and `detail`, at most 8
+lines `{label ≤ 24, value ≤ 600}`, every argument of the tool as one line of plain text
+(control, zero-width and direction characters taken out). All of it is data inside the hub's
+frame: a label is the hub's, a value is the tool's or the model's. The hub takes `say` and `talk` only from devices on its own machine unless
 it runs with `--remote-talk` (a device on the LAN listener or behind a reverse proxy gets an
 `error`, and for anything but a `dismiss` a `talk` error bubble of its own so its overlay does
 not hang; docs/agents/hub.md, "Who may talk").

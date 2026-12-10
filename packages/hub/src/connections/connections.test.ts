@@ -7,7 +7,8 @@ import { MemorySecretStore } from "../secrets/index.ts";
 import { deviceIsEncryptedAndPaired, mayApproveOutside, type AnswerSource } from "./approver.ts";
 import { connectionCommand, type ConnectionCliOptions } from "./cli.ts";
 import { FAKE_TOOLS } from "./fake-server.ts";
-import { CONNECTION_TOOLS, Connections, toolQuestion } from "./proxy.ts";
+import { CONNECTION_TOOLS, Connections } from "./proxy.ts";
+import { toolQuestion } from "../question.ts";
 import {
   checkConnectionName,
   ConnectionsError,
@@ -115,19 +116,27 @@ describe("the connections file and the tool settings", () => {
 
   test("the question fits the bubble, whatever the arguments", () => {
     const send = toolInfo(FAKE_TOOLS.find((t) => t.name === "send_mail")!);
-    expect(toolQuestion("mail", send, { to: "robin@example.com", body: "Late" })).toBe(
-      "mail: may I send mail (robin@example.com, Late)?",
-    );
+    expect(toolQuestion("mail", send, { to: "robin@example.com", body: "Late" })).toEqual({
+      source: "Mail",
+      headline: "Send mail to robin@example.com?",
+      detail: [
+        { label: "to", value: "robin@example.com" },
+        { label: "body", value: "Late" },
+      ],
+      text: "Send mail to robin@example.com? Body: “Late”",
+    });
     const q = toolQuestion("work-calendar", send, {
       to: "x".repeat(300),
       subject: "y".repeat(300),
       body: "z".repeat(300),
       nested: { a: 1 },
     });
-    expect(q.length).toBeLessThanOrEqual(140);
+    expect(q.text.length).toBeLessThanOrEqual(140);
+    expect(q.headline).toBe("Work calendar: send mail?");
     expect(
-      toolQuestion("mail", toolInfo(FAKE_TOOLS.find((t) => t.name === "archive_mail")!), {}),
-    ).toBe("mail: may I archive mail?");
+      toolQuestion("mail", toolInfo(FAKE_TOOLS.find((t) => t.name === "archive_mail")!), {})
+        .headline,
+    ).toBe("Archive mail?");
   });
 });
 

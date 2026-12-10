@@ -128,9 +128,15 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` 
  */
 export function elicitQuestion(connection: string, params: ElicitParams, c: Confirmation): string {
   const frame = `${connection} asks: `;
-  const parts = [c.title, params.message].map((s) => (s ? plain(s) : "")).filter(Boolean);
-  const words = parts.join(" — ") || "may I go on?";
-  return cut(`${frame}${words}`, BUBBLE_LIMIT);
+  return cut(`${frame}${elicitWords(params, c) || "may I go on?"}`, BUBBLE_LIMIT);
+}
+
+/** The server's words of a confirmation, as plain data: its title, then its message. */
+export function elicitWords(params: ElicitParams, c: Confirmation): string {
+  return [c.title, params.message]
+    .map((s) => (s ? plain(s) : ""))
+    .filter(Boolean)
+    .join(" — ");
 }
 
 /** Why a request that is not a yes/no was declined, for the brain. */

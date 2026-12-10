@@ -89,7 +89,8 @@ export async function sayCommand(o: SayOptions): Promise<number> {
   const asked = o.answer ? await call("") : null;
   const question =
     asked?.status === 200 && asked.body.talk.state === "approval" ? asked.body.talk : null;
-  if (question) out(`${o.answer === "yes" ? "Yes" : "No"} to: ${question.text}`);
+  if (question)
+    out(`${o.answer === "yes" ? "Yes" : "No"} to: ${question.headline ?? question.text}`);
   const r = o.dismiss
     ? await call("/dismiss", {})
     : o.answer
@@ -129,7 +130,9 @@ export async function sayCommand(o: SayOptions): Promise<number> {
       said = "thinking";
     }
     if (t.state === "approval" && said !== `approval ${t.approval}`) {
-      out(`? ${t.text}  (${secs})`);
+      // The hub's question: its headline, then the arguments as labelled lines (data).
+      out(`? ${t.headline ?? t.text}  (${secs})`);
+      for (const l of t.detail ?? []) out(`    ${l.label}: ${l.value}`);
       out("  answer: openshrimp say --yes | --no");
       return 0;
     }

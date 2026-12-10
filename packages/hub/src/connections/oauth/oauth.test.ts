@@ -327,8 +327,17 @@ describe("a server's own confirmation (elicitation)", () => {
     expect(asker.asked).toEqual([
       {
         tool: "mail/send_mail (the server asks)",
-        question:
-          "mail asks: Allow the agent to send this email? — To: robin@example.com On my way",
+        question: {
+          source: "Mail",
+          headline: "Mail asks: go ahead?",
+          detail: [
+            {
+              label: "Mail says",
+              value: "Allow the agent to send this email? — To: robin@example.com On my way",
+            },
+          ],
+          text: "mail asks: Allow the agent to send this email? — To: robin@example.com On my way",
+        },
       },
     ]);
     expect(t.fake.state.outbox).toEqual([

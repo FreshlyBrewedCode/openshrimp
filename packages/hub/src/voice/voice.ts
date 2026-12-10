@@ -234,7 +234,11 @@ export class Voice {
     const who = i.who ?? u.who;
     const party = who ? { device: i.device, who, connection: i.connection } : undefined;
     const r = await this.opts.talk.say(text, by, { source: "voice", party });
-    if (!r.ok) this.log(`voice: the sentence from ${by} was refused: ${r.error}`);
+    if (!r.ok) {
+      this.log(`voice: the sentence from ${by} was refused: ${r.error}`);
+      // Never lost silently: the device that heard it is told (a calm bubble).
+      this.opts.talk.tellRefused(party, r, "say");
+    }
   }
 
   /** Throw an open utterance away; whether there was one. */

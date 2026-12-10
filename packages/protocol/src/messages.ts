@@ -266,19 +266,38 @@ export type Challenge = z.infer<typeof Challenge>;
  * - `reply`: the shrimp answers, `text`; `awaits` true: it waits for the person's next sentence
  *   (listening again), else the overlay closes by itself a moment later (the hub sends `idle`).
  * - `approval`: the shrimp asks before it acts: `text` is the question, `no` / `yes` the two
- *   labels, `approval` the id a `talk` event's answer names.
+ *   labels, `approval` the id a `talk` event's answer names. The hub writes every question
+ *   itself (never the model): `text` is the bubble's (a short headline, then what the Yes rests
+ *   on, labelled and quoted); `headline` and `detail` (additive) are the same question for a
+ *   screen with room for more (the phone's ask, the CLI): the headline alone, and the arguments
+ *   as labelled lines. Both are data written into the hub's frame; a device that does not know
+ *   them shows `text`.
  * - `error`: a short bubble (no brain set up, the brain is resting, the turn failed); it closes
  *   by itself.
  */
 export const TALK_STATES = ["idle", "listening", "thinking", "reply", "approval", "error"] as const;
 /** The longest text a `talk` message carries (the `reply` tool's limit on the hub). */
 export const TALK_TEXT_MAX = 140;
+/** An approval's headline (`talk.headline`): about one bubble at full size, with room. */
+export const TALK_HEADLINE_MAX = 80;
+/** An approval's detail: at most this many lines, each a label and a value. */
+export const TALK_DETAIL_LINES = 8;
+export const TALK_DETAIL_VALUE_MAX = 600;
+export const TalkDetailLine = z.strictObject({
+  label: z.string().min(1).max(24),
+  value: z.string().min(1).max(TALK_DETAIL_VALUE_MAX),
+});
+export type TalkDetailLine = z.infer<typeof TalkDetailLine>;
 export const Talk = z.strictObject({
   t: z.literal("talk"),
   state: z.enum(TALK_STATES),
   text: z.string().min(1).max(TALK_TEXT_MAX).optional(),
   awaits: z.boolean().optional(),
   approval: z.string().min(1).max(32).optional(),
+  /** An approval's question as a headline alone (see above). Absent from an older hub. */
+  headline: z.string().min(1).max(TALK_HEADLINE_MAX).optional(),
+  /** An approval's arguments as labelled lines (untrusted data, one line each). */
+  detail: z.array(TalkDetailLine).max(TALK_DETAIL_LINES).optional(),
   no: z.string().min(1).max(10).optional(),
   yes: z.string().min(1).max(10).optional(),
   /**

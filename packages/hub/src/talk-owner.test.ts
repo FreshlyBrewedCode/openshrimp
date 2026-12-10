@@ -80,6 +80,8 @@ function start(dir?: string): Env {
     if (text.startsWith("slow"))
       return [{ tool: "reply", input: { text: "On it.", done: true } }, { wait: 20_000 }];
     if (text.startsWith("wait")) return [{ wait: 20_000 }];
+    if (text.startsWith("brief"))
+      return [{ tool: "reply", input: { text: "On it.", done: true } }, { wait: 400 }];
     return [{ tool: "reply", input: { text: `Heard: ${text}.`, done: true } }];
   };
   const serving: Serving = serve({
@@ -214,6 +216,37 @@ describe("whose exchange it is (gap 1)", () => {
   });
 });
 
+describe("the next sentence right after a reply, with two devices", () => {
+  test("the owner speaks again while the work runs: its sentence waits, then goes; the other device's double press is still refused", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    const b = await connect(env, sideKey, "side");
+    event(a, { kind: "listen-start" });
+    event(a, { kind: "listen-end", text: "brief job" });
+    await until("the reply", () => last(a)?.state === "reply");
+    // The owner's next listen, with audio, while the turn works on: taken, and it streams.
+    env.hear.text = "and the weather";
+    listen(a);
+    await until("listening", () => last(a)?.state === "listening");
+    expect(stops(a)).toEqual([]);
+    // The other device's double press now: the owner's exchange, refused calmly.
+    listen(b, 3);
+    await until("stop busy on side", () => stops(b).length === 1);
+    event(a, { kind: "listen-end" });
+    await until("the sentence waits", () =>
+      env.lines.some((l) => l.includes("waits for the turn before it to end")),
+    );
+    expect(env.brain().sent).toEqual(["brief job"]);
+    await until("thinking on the owner", () => last(a)?.state === "thinking");
+    expect(last(a)).toMatchObject({ state: "thinking", mine: true });
+    await until("it went", () => env.brain().sent.length === 2, 4000);
+    expect(env.brain().sent).toEqual(["brief job", "and the weather"]);
+    await until("its reply", () => last(a)?.text === "Heard: and the weather.");
+    expect(last(a)).toMatchObject({ mine: true });
+    expect(last(b)).toMatchObject({ mine: false });
+  });
+});
+
 describe("a refused listen (gap 2)", () => {
   test("stop busy ends it on the device; the dismiss its silence sends never cancels the running turn", async () => {
     const env = start();
@@ -233,19 +266,6 @@ describe("a refused listen (gap 2)", () => {
     expect(env.serving.talk.busy).toBe(true);
     expect(env.lines.some((l) => /the turn is cancelled/.test(l))).toBe(false);
     expect(last(a)).toMatchObject({ state: "reply", text: "On it.", mine: true });
-    // The owner itself, busy (its own turn runs): stop busy and the exchange as it is, at once;
-    // its dismiss that follows (older firmware) is its own view's too.
-    const before = talks(a).length;
-    listen(a, 3);
-    await until("stop busy on the owner", () => stops(a).length === 1);
-    await until("the truth", () => talks(a).length > before);
-    expect(last(a)).toMatchObject({ state: "reply", text: "On it.", mine: true });
-    event(a, { kind: "talk", answer: "dismiss" });
-    await until(
-      "the log",
-      () => env.lines.filter((l) => /after its refused listen/.test(l)).length === 2,
-    );
-    expect(env.serving.talk.busy).toBe(true);
     // Newer firmware sends nothing for a refused listen; a dismiss that names the revision on
     // show is the person's own, deliberate: it closes the bubble (the turn works on, done).
     listen(b, 3);
@@ -255,6 +275,17 @@ describe("a refused listen (gap 2)", () => {
     event(b, { kind: "talk", answer: "dismiss", rev: last(b)!.rev });
     await until("closed", () => last(a)?.state === "idle");
     expect(env.lines.some((l) => /the bubble closed by device side/.test(l))).toBe(true);
+    // The owner speaks again at once while that work goes on: its listen is taken (no stop),
+    // and the dismiss its silence sends closes only that listen: the work still goes on.
+    listen(a, 3);
+    await until("listening", () => last(a)?.state === "listening");
+    expect(stops(a)).toEqual([]);
+    event(a, { kind: "talk", answer: "dismiss", rev: last(a)!.rev });
+    await until("idle", () => last(a)?.state === "idle");
+    expect(env.lines.some((l) => /the turn is cancelled/.test(l))).toBe(false);
+    expect(env.lines.some((l) => /the next sentence's listen closed by device desk/.test(l))).toBe(
+      true,
+    );
   });
 
   test("a dismiss naming an exchange that is over closes only that device's view", async () => {

@@ -34,6 +34,7 @@ import { DeviceStore } from "./devices.ts";
 import { loadLinkKey } from "./link-key.ts";
 import { openSecretStore, redactSecrets, secretsLine, type SecretStore } from "./secrets/index.ts";
 import { SECRET_HELP, SECRET_USAGE, secretCommand } from "./secrets/cli.ts";
+import { CONNECTION_HELP, CONNECTION_USAGE, connectionCommand } from "./connections/cli.ts";
 import { serve } from "./server.ts";
 import { ROLE_GRANTS, roleOf, TokenStore, type Role } from "./tokens.ts";
 import pkg from "../package.json" with { type: "json" };
@@ -58,7 +59,7 @@ ${DEVICE_HELP}  connect claude-code [--role assistant|watched]
   app approve <id>               Approve what an app may do (grants beyond screen, store, schedule)
                                  Changes reach a running hub within a second; without one they
                                  are applied when it starts
-${TALK_HELP}${VOICE_HELP}${SECRET_HELP}
+${TALK_HELP}${VOICE_HELP}${SECRET_HELP}${CONNECTION_HELP}
 Options:
   --port <n>          Port on 127.0.0.1 (default ${DEFAULT_PORT}, env OPENSHRIMP_PORT; 0 = any free port)
   --allow-host <name> Also answer to this host name (repeatable, env OPENSHRIMP_ALLOW_HOSTS): for a
@@ -93,6 +94,8 @@ Options:
                       env OPENSHRIMP_SECRETS. Default: the backend that holds them, else the
                       strongest here. The file's key: OPENSHRIMP_SECRETS_KEY(_FILE), else
                       ~/.local/state/openshrimp/secrets.key (OPENSHRIMP_STATE_DIR)
+  --url, --command, --bearer, --secret-header, --env, --secret-env
+                      connection add: see above (repeat --secret-header, --env, --secret-env)
   --role <role>       assistant (composes the screen) or watched (reports status only)
   --no-wait           say: post the sentence and return (do not wait for the answer)
   -n, --lines <N>     brain log: how many entries (default 20)
@@ -123,6 +126,12 @@ const STRING_OPTIONS = new Set([
   "voice-idle",
   "format",
   "secrets",
+  "url",
+  "command",
+  "bearer",
+  "secret-header",
+  "env",
+  "secret-env",
 ]);
 const BOOLEAN_OPTIONS = new Set([
   "no-mcp",
@@ -214,6 +223,12 @@ async function main(argv: string[]): Promise<number> {
       "voice-idle": { type: "string" },
       format: { type: "string" },
       secrets: { type: "string" },
+      url: { type: "string" },
+      command: { type: "string" },
+      bearer: { type: "string" },
+      "secret-header": { type: "string", multiple: true },
+      env: { type: "string", multiple: true },
+      "secret-env": { type: "string", multiple: true },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -392,6 +407,32 @@ async function main(argv: string[]): Promise<number> {
     return 1;
   }
 
+  if (command === "connection") {
+    // A program's own arguments come after `--` (no shell parses them).
+    const dd = argv.indexOf("--");
+    const rest = dd >= 0 ? argv.slice(dd + 1) : [];
+    const own = positionals.slice(2, positionals.length - rest.length);
+    const code = await connectionCommand(action, own, {
+      configDir: configDir(values["config-dir"]),
+      stateDir: stateDir(),
+      dataDir: dataDir(values["data-dir"]),
+      ...(values.secrets !== undefined ? { force: values.secrets } : {}),
+      ...(values.url ? { url: values.url } : {}),
+      ...(values.command ? { command: values.command } : {}),
+      ...(values.bearer ? { bearer: values.bearer } : {}),
+      secretHeader: values["secret-header"] ?? [],
+      envVars: values.env ?? [],
+      secretEnv: values["secret-env"] ?? [],
+      rest,
+      version: pkg.version,
+      out: (l) => console.log(l),
+      err: (l) => console.error(l),
+    });
+    if (code !== null) return code;
+    console.error(CONNECTION_USAGE);
+    return 1;
+  }
+
   if (command === "brain" && action === "cheap") {
     const text = positionals.slice(2).join(" ").trim();
     const limit = values.limit === undefined ? undefined : Number(values.limit);
@@ -505,6 +546,7 @@ async function main(argv: string[]): Promise<number> {
     console.log(`  data    ${data}`);
     console.log(`  brain   ${serving.brains.summary()}`);
     console.log(`  secrets ${secretsSaid}`);
+    console.log(`  connect ${serving.connections.summary()}`);
     console.log(
       `  voice   ${serving.voice.state() === "not-set-up" ? "not set up (openshrimp voice setup)" : "set up: speech to text loads when a device listens"}`,
     );

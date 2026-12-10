@@ -132,6 +132,14 @@ export interface ToolListOptions {
   fullSchema?: boolean;
   /** The caller is the hub's own brain: `reply` and `say` (the speech bubble) come first. */
   talk?: boolean;
+  /** The brain's tools for the connections (connections/proxy.ts), after the hub's. */
+  connections?: BrainConnections | null;
+}
+
+/** The connections' tools for the hub's own brain (connections/proxy.ts `Connections`). */
+export interface BrainConnections {
+  brainTools(): { name: string; description: string; inputSchema: Record<string, unknown> }[];
+  handle(name: string, args: unknown, signal?: AbortSignal): Promise<CallToolResult | null>;
 }
 
 const BUBBLE_SCHEMA = {
@@ -167,6 +175,7 @@ export function toolList(compose = true, apps?: AppTools | null, opts: ToolListO
     ...(opts.talk ? [REPLY_TOOL, SAY_TOOL] : []),
     ...composeTools(Boolean(apps), opts),
     ...(apps?.tools(COMPOSE_TOOLS) ?? []),
+    ...(opts.talk ? (opts.connections?.brainTools() ?? []) : []),
   ];
 }
 
@@ -340,6 +349,8 @@ export interface McpContext extends Actor {
     say(text: unknown, done: unknown): CallToolResult;
     observe(tool: string, args: unknown, result: CallToolResult): void;
   } | null;
+  /** The connections' tools: the hub's own brain only (with `talk`). */
+  connections?: BrainConnections | null;
 }
 
 /** A widget's errors, with the pointer to the guide for a caller that has not read it. */
@@ -466,6 +477,10 @@ export async function callTool(
       return text(JSON.stringify(listing(hub.snapshot())));
     }
   }
+  if (ctx.talk && ctx.connections) {
+    const r = await ctx.connections.handle(name, args, ctx.signal);
+    if (r) return r;
+  }
   if (ctx.apps) {
     const r = await ctx.apps.call(name, args, { owner: ctx.owner, reserved: COMPOSE_TOOLS });
     if (r) return r;
@@ -511,6 +526,7 @@ export async function handleMcp(
   const tools = toolList(ctx.compose, ctx.apps, {
     fullSchema: ctx.fullSchema,
     talk: Boolean(ctx.talk),
+    connections: ctx.connections,
   });
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {

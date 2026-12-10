@@ -83,7 +83,14 @@ export type Log = (line: string) => void;
 /** What a device says to the talk flow: a sentence, or an answer to the overlay (talk.ts). */
 export type TalkInput =
   | { kind: "say"; text: string; device: string }
-  | { kind: "answer"; answer: "yes" | "no" | "dismiss"; approval?: string; device: string }
+  | {
+      kind: "answer";
+      answer: "yes" | "no" | "dismiss";
+      approval?: string;
+      device: string;
+      /** How it is linked: who may approve an outside action (connections/approver.ts). */
+      link: { lan: boolean; proxied: boolean };
+    }
   /** The overlay opened listening on the device (#118). */
   | { kind: "listen-start"; device: string }
   /** The device sent what was said: `text` is the typed stand-in; none: nothing was said. */
@@ -1079,6 +1086,7 @@ export class Hub {
                   answer: e.answer,
                   ...(e.approval ? { approval: e.approval } : {}),
                   device,
+                  link: { lan: Boolean(d.link.lan), proxied: Boolean(d.link.proxied) },
                 },
       );
     }

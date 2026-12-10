@@ -15,6 +15,8 @@ import type { DeviceDirectory } from "./device-auth.ts";
 import { Hub, systemClock, tokenOwner, type Clock, type Log } from "./hub.ts";
 import { handleMcp } from "./mcp.ts";
 import { AppTools } from "./mcp-apps.ts";
+import { Connections } from "./connections/proxy.ts";
+import type { AnswerSource } from "./connections/approver.ts";
 import { listenLan, wantsV3, type DeviceSocketData } from "./lan.ts";
 import { type LinkKey, memoryLinkKey } from "./link-key.ts";
 import { HubLinkSession } from "./secure-link.ts";
@@ -153,8 +155,12 @@ export interface ServeOptions {
   speech?: SpeechToText | null;
   /** The speech worker stops after this long unused (default 10 minutes, `--voice-idle`). */
   voiceIdleMs?: number;
-  /** The secret store (secrets/; ADR 0013): which backend shows in `/health`. No caller yet. */
+  /** The secret store (secrets/; ADR 0013): which backend shows in `/health`; the connections' credentials. */
   secrets?: SecretStore | null;
+  /** Tests: who may approve an outside action (a stub for the encrypted, paired link). */
+  approveOutside?: (source: AnswerSource | undefined) => boolean;
+  /** Tests: options for the connections' MCP clients (time-outs). */
+  connections?: { upstream?: ConstructorParameters<typeof Connections>[0]["upstream"] };
 }
 
 export interface Serving {
@@ -181,6 +187,8 @@ export interface Serving {
   talk: TalkFlow;
   /** Voice: devices' audio to sentences (voice/voice.ts). */
   voice: Voice;
+  /** The connections (connections/): the hub as an MCP client, the brain's proxy to them. */
+  connections: Connections;
   stop(): Promise<void>;
 }
 
@@ -283,6 +291,18 @@ export function serve(opts: ServeOptions): Serving {
     isAppAction: (tool) => appTools?.isActionTool(tool) ?? false,
     ...(opts.dataDir ? { brainFolder: brainFolder(opts.dataDir, "assistant") } : {}),
     ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
+    ...(opts.approveOutside ? { mayApproveOutside: opts.approveOutside } : {}),
+  });
+  // The connections (#129): the hub as an MCP client; the brain reaches them through its MCP
+  // server, and the hub asks the person on the overlay before a tool set to ask.
+  const connections = new Connections({
+    configDir: opts.tokens.dir,
+    dataDir: opts.dataDir ?? null,
+    secrets: opts.secrets ?? null,
+    log,
+    version: hub.version,
+    asker: talk,
+    upstream: opts.connections?.upstream,
   });
   hub.onTalkInput((input) => {
     const by = `device ${input.device}`;
@@ -299,7 +319,13 @@ export function serve(opts: ServeOptions): Serving {
       });
     else if (input.answer === "dismiss") talk.dismiss(by);
     else {
-      const r = talk.answer(input.answer === "yes", by, input.approval);
+      const r = talk.answer(input.answer === "yes", by, input.approval, {
+        kind: "device",
+        device: input.device,
+        lan: input.link.lan,
+        proxied: input.link.proxied,
+        // SEAM (#121, #125): `encryptedAndPaired` comes with the encrypted link.
+      });
       if (!r.ok) log(`talk: an answer from ${by} was refused: ${r.error}`);
     }
   });
@@ -466,6 +492,7 @@ export function serve(opts: ServeOptions): Serving {
           secrets: opts.secrets
             ? { backend: opts.secrets.info.id, key: opts.secrets.info.key }
             : null,
+          connections: connections.names(),
         });
       }
 
@@ -514,6 +541,7 @@ export function serve(opts: ServeOptions): Serving {
           apps: appTools,
           fullSchema: opts.mcpFullSchema,
           talk: caller.owner === BRAIN_OWNER ? talkMcp : null,
+          connections: caller.owner === BRAIN_OWNER ? connections : null,
         });
       }
 
@@ -598,7 +626,12 @@ export function serve(opts: ServeOptions): Serving {
               403,
             );
           return answer(
-            talk.answer(b.yes, by, typeof b.approval === "string" ? b.approval : undefined),
+            talk.answer(
+              b.yes,
+              by,
+              typeof b.approval === "string" ? b.approval : undefined,
+              local ? { kind: "cli" } : { kind: "token", name: record!.name },
+            ),
           );
         }
         if (action === "/dismiss") return answer(talk.dismiss(by));
@@ -659,6 +692,7 @@ export function serve(opts: ServeOptions): Serving {
       void voice.close();
       removeSayKey();
       void brains.stop();
+      void connections.stop();
       void data?.schedules.stop();
       void apps?.stop();
       agents.close();
@@ -691,6 +725,7 @@ export function serve(opts: ServeOptions): Serving {
     brains,
     talk,
     voice,
+    connections,
     async stop() {
       stopping = true;
       pairing.close("ended");
@@ -700,6 +735,7 @@ export function serve(opts: ServeOptions): Serving {
       await voice.close();
       removeSayKey();
       await brains.stop();
+      await connections.stop();
       await ready.catch(() => {});
       stopRequests();
       await data?.schedules.stop();

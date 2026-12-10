@@ -43,8 +43,12 @@
   up). See [agents/claude-code.md](agents/claude-code.md).
 - **Phone:** handoff for anything too fiddly for the device, and the place where the hub is set
   up (connecting MCP servers, signing in, grants, paired devices, the list of apps). A PWA
-  served by the hub first; an Expo app later for Bluetooth setup, pocket mode and iOS data
-  (calendar, reminders).
+  served by the hub first (over HTTPS, or on loopback); an Expo app later for Bluetooth setup,
+  pocket mode and iOS data (calendar, reminders). It is **a paired, trusted peer in the owner
+  role** on the device link ([ADR 0014](adr/0014-the-phone-app-and-the-hub.md)): it sees the
+  state (shrimps and their screens, asks, apps, connections, settings) and answers asks, sets
+  approvals both ways, pairs shrimps, signs in and picks models; programs and credentials stay at
+  the hub's shell.
 
 ## Widgets
 
@@ -259,8 +263,12 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
 - **The phone app** (`packages/app`, a PWA the hub serves under `/app/`): round 6's language
   for the owner's phone (pairing, connections and approvals, asks, settings). It draws a
   shrimp's screen with the lab's `SceneView` at thumbnail size and talks to the hub through one
-  `HubClient` interface; today a mock stands behind it, the owner's link of ADR 0014 (proposed)
-  comes next ([agents/app.md](agents/app.md)).
+  `HubClient` interface; today a mock stands behind it. The hub's side of the real link is built
+  (ADR 0014, #156): the phone is a paired peer of kind `phone`, enrolled by `openshrimp phone`
+  (a QR code, a link and a code that work once), speaking the **owner role** inside the same
+  encrypted link (`/device?v=3`; messages in `@openshrimp/protocol`, the client in
+  `@openshrimp/owner-client`); the app's real `HubClient` on it comes next
+  ([agents/app.md](agents/app.md)).
 - **Rust core** (`crates/shrimp-core`, `no_std + alloc`): the _device truth_. Compiled widget
   (`define`) + pane → layout and collapse → **display list** (flat draw commands in 1/16 device
   pixels, each with its bounds) → **rasterizer** (feature `raster`) that draws any rectangle of
@@ -533,9 +541,9 @@ agents domain is the first built-in one.
   `--remote-talk`; such a device gets a calm "I can't take a Yes over this link." and the
   question stays open. Tightening applies at once; loosening needs **a Yes on a shrimp** (from
   the brain's request: the CLI key or any paired device its record trusts, every paired device
-  by default since 2026-12-10; one the owner set to `device trust <name> off` gets "Say Yes on
-  your shrimp.") or the owner
-  at the hub's shell (`connection allow`). An audit line
+  by default since 2026-12-10, the phone included; one the owner set to `device trust <name> off`
+  gets "Say Yes on your shrimp.") or the owner at the hub's shell (`connection allow`) or on the
+  phone (at once, with an undo; ADR 0014). An audit line
   per call. A stdio server runs without a shell, with `PATH` and its declared environment only
   (secrets from the store), in its own process group. Content from a connection is data: once a
   session has read some, the brain's web fetch asks for the rest of it.
@@ -554,8 +562,12 @@ agents domain is the first built-in one.
   Ed25519 key pair and signs a fresh per-connection challenge bound to this hub's id, the protocol
   version and its own key, under a fixed domain separator (byte-exact in
   [the protocol README](../packages/protocol/README.md#sign-in)); the hub keeps only public keys,
-  in `devices.json` next to the tokens (only the CLI writes it; the hub's last-seen times are in
-  `devices-seen.json`). Paired by the six digits the device shows (`openshrimp device pair`, the
+  in `devices.json` next to the tokens (the CLI and, for shrimps paired from the phone, the hub
+  write it under its lock; the hub's last-seen times are in `devices-seen.json`). A phone is a
+  record of kind `phone` ([ADR 0014](adr/0014-the-phone-app-and-the-hub.md)): it signs in with
+  the owner role only, and only from the hub's shell is one enrolled (`openshrimp phone`: a
+  128-bit secret, one use, ten minutes, the same SPAKE2 as a shrimp's QR path). The hub serves
+  the phone app over HTTPS (a proxy's `X-Forwarded-Proto`) or loopback only. Paired by the six digits the device shows (`openshrimp device pair`, the
   pairing core, #125) or by hand (`device add`); `list` and `remove` cover both (removal closes
   the live connection). The
   hub knows which device sent each event (who answered an ask). Failed sign-ins are answered

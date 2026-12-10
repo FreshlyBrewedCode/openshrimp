@@ -138,6 +138,13 @@ Options:
 
 const STRING_OPTIONS = new Set([
   "port",
+  // firmware updates (spike #155)
+  "manifest",
+  "key",
+  "out",
+  "key-file",
+  "epoch",
+  "replaces",
   "config-dir",
   "data-dir",
   "name",
@@ -171,6 +178,10 @@ const STRING_OPTIONS = new Set([
 ]);
 const BOOLEAN_OPTIONS = new Set([
   "no-mcp",
+  // firmware updates (spike #155)
+  "allow-downgrade",
+  "unsigned",
+  "create",
   "no-plugin",
   "lan-allow-unsigned",
   "remote-talk",

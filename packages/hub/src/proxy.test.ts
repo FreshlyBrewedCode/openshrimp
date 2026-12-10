@@ -21,7 +21,9 @@ function tempDir() {
   return dir;
 }
 
-function start(opts: { allowHosts?: string[]; labDir?: string; appDir?: string } = {}) {
+function start(
+  opts: { allowHosts?: string[]; labDir?: string; appDir?: string; appPlainHttp?: boolean } = {},
+) {
   const lines: string[] = [];
   const serving: Serving = serve({
     dev: true,
@@ -211,7 +213,11 @@ describe("serving the phone app", () => {
     ])
       expect(csp).toContain(d);
     expect(csp).not.toContain("unsafe-inline");
-    expect(csp).not.toContain("unsafe-eval");
+    // WebAssembly for the link may compile; `eval` may not.
+    expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
+    expect(csp).not.toMatch(/ 'unsafe-eval'/);
+    // The link's WebSocket on the page's own origin (older Safari does not count it as 'self').
+    expect(csp).toContain(`connect-src 'self' ws://127.0.0.1:${serving.port}`);
     expect(page.headers.get("x-content-type-options")).toBe("nosniff");
     expect(page.headers.get("cache-control")).toBe("no-cache");
     const js = await fetch(`${serving.url}/app/assets/index-abc123.js`);
@@ -244,6 +250,43 @@ describe("serving the phone app", () => {
     expect(
       status(await raw(serving.port, "/app/../app/index.html", { Host: "attacker.example" })),
     ).toContain("403");
+  });
+
+  test("refused on plain HTTP away from this machine; HTTPS through the proxy and loopback work", async () => {
+    const { serving } = start({ appDir: app(), allowHosts: [PROXY] });
+    const port = serving.port;
+    // tailscale serve: HTTPS, its headers say so.
+    const https = await raw(port, "/app/", {
+      Host: PROXY,
+      "X-Forwarded-For": "100.64.0.7",
+      "X-Forwarded-Proto": "https",
+    });
+    expect(status(https)).toContain("200");
+    expect(https).toContain(`connect-src 'self' wss://${PROXY}`);
+    expect(
+      status(await raw(port, "/app/", { Host: PROXY, Forwarded: "for=100.64.0.7;proto=https" })),
+    ).toContain("200");
+    // The same name over plain HTTP (or a proxy that says nothing): the page that says why.
+    const plain = await raw(port, "/app/", {
+      Host: PROXY,
+      "X-Forwarded-For": "192.0.2.7",
+      "X-Forwarded-Proto": "http",
+    });
+    expect(status(plain)).toContain("403");
+    expect(plain).toContain("This address isn't secure");
+    expect(status(await raw(port, "/app/assets/index-abc123.js", { Host: PROXY }))).toContain(
+      "403",
+    );
+    // Loopback is a secure context: the lab, the device path and the app all work there.
+    expect(status(await raw(port, "/app/", { Host: "localhost" }))).toContain("200");
+    expect(status(await raw(port, "/health", { Host: PROXY }))).toContain("200");
+  });
+
+  test("--app-plain-http serves it on plain HTTP too", async () => {
+    const { serving } = start({ appDir: app(), allowHosts: [PROXY], appPlainHttp: true });
+    expect(
+      status(await raw(serving.port, "/app/", { Host: PROXY, "X-Forwarded-Proto": "http" })),
+    ).toContain("200");
   });
 
   test("without a build /app/ says how to build it, and the API still answers", async () => {

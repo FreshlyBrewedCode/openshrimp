@@ -169,6 +169,8 @@ export type Outcome =
        *  (connections/approver.ts: may it approve an outside action). */
       connection?: number;
       encryptedAndPaired?: boolean;
+      /** The owner's phone answered (ADR 0014, `chooseAsOwner`); `by.name` is its name. */
+      phone?: true;
     }
   | { kind: "timeout" }
   | { kind: "dismissed" }
@@ -236,6 +238,10 @@ export type WidgetEvent = { id: string; owner: Owner } & (
       /** The device's link is encrypted and paired (an app's tool that asks, #139). */
       encryptedAndPaired?: boolean;
       device?: string;
+      /** Who answered, by name (a paired shrimp's or the phone's); absent: an unpaired device. */
+      name?: string;
+      /** The owner's phone answered, not a device (ADR 0014). */
+      phone?: true;
     }
   | { kind: "toggle"; element: string; value: boolean }
   | { kind: "dismiss" }
@@ -1247,6 +1253,7 @@ export class Hub {
         label: option.label,
         encryptedAndPaired,
         device: describeDevice(d.who!),
+        ...(d.who!.name ? { name: d.who!.name } : {}),
       });
       return;
     }
@@ -1273,6 +1280,65 @@ export class Hub {
       value: e.value,
     });
     this.emit({ kind: "toggle", id: w.id, owner: w.owner, element: e.element, value: e.value });
+  }
+
+  /**
+   * The owner's phone answers a widget's question (ADR 0014): what a device's `choose` does, by
+   * the phone, on the widget's first Choice (or PhoneOption). Its answer counts as one from an
+   * encrypted, paired link (the owner role exists only there); the app's ask, the `ask` tool and
+   * the agents hear it as they hear a shrimp's, with `phone` set. Refused when the widget is gone
+   * (someone answered first) or the value is not one of its options.
+   */
+  chooseAsOwner(
+    id: string,
+    value: string,
+    phone: { name: string; fingerprint: string },
+  ): Result<{ label: string }> {
+    const w = this.widgets.get(id);
+    if (!w || this.os.widgets.some((x) => x.id === id && x.leaving !== undefined))
+      return { ok: false, error: "gone" };
+    const element = Object.entries(w.spec.elements).find(
+      ([, el]) => el.type === "Choice" || el.type === "PhoneOption",
+    );
+    if (!element) return { ok: false, error: "not a question" };
+    const [key, el] = element;
+    const options = resolved((el.props as { options?: unknown }).options, w.state) as
+      | { label: string; value: string }[]
+      | undefined;
+    const option = options?.find((o) => o.value === value);
+    if (!option) return { ok: false, error: `"${value}" is not an option` };
+    this.input({ type: "input", widget: w.id, element: key, event: "choose", value });
+    this.log(`${w.id}: "${option.value}" chosen on the phone ${phone.name} (${phone.fingerprint})`);
+    const by: DeviceIdentity = {
+      device: "phone",
+      name: phone.name,
+      fingerprint: phone.fingerprint,
+      key: null,
+      via: "loopback",
+      encrypted: true,
+    };
+    for (const finish of [...(this.waiters.get(w.id) ?? [])])
+      finish({
+        kind: "chosen",
+        value: option.value,
+        label: option.label,
+        by,
+        encryptedAndPaired: true,
+        phone: true,
+      });
+    this.emit({
+      kind: "choose",
+      id: w.id,
+      owner: w.owner,
+      element: key,
+      value: option.value,
+      label: option.label,
+      encryptedAndPaired: true,
+      device: `phone ${phone.name} (${phone.fingerprint})`,
+      name: phone.name,
+      phone: true,
+    });
+    return { ok: true, label: option.label };
   }
 
   /** Log a refused connection the throttled way (the LAN listener's refusals go through it). */

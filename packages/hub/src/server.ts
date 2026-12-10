@@ -36,13 +36,16 @@ import { memoryDirectory } from "./device-auth.ts";
 import { handlePair, PAIR_PATH, type LoopbackFlow } from "./pair-api.ts";
 import { Pairing } from "./pairing.ts";
 import { RefusalLog } from "./refusal-log.ts";
-import { hasApp, hasLab, serveApp, serveStatic } from "./static.ts";
+import { hasApp, hasLab, overHttps, serveApp, serveStatic } from "./static.ts";
+import { DeviceStore } from "./devices.ts";
+import { OwnerService } from "./owner/service.ts";
+import { handlePhone, PHONE_PATH, type JoinFlow } from "./phone-api.ts";
 import { TalkFlow, type TalkResult } from "./talk.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
 import { modelStatus } from "./voice/model.ts";
 import { WorkerSpeech, type SpeechToText } from "./voice/speech.ts";
 import { Voice } from "./voice/voice.ts";
-import { MAX_AUDIO_FRAME, toBase64url } from "@openshrimp/protocol";
+import { JOIN_QUERY, MAX_AUDIO_FRAME, toBase64url } from "@openshrimp/protocol";
 
 export const DEVICE_PATH = "/device";
 export const MCP_PATH = "/mcp";
@@ -66,7 +69,11 @@ export const SAY_KEY_FILE = "say.key";
  *   GET  /health            liveness and counts, no auth (nothing secret in it)
  *   GET  /, /assets/...     the built design lab (the simulator), when `labDir` holds a build
  *   GET  /app/...           the built phone app (`packages/app`), when `appDir` holds a build, under
- *                           a strict content security policy (static.ts `APP_CSP`)
+ *                           a strict content security policy (static.ts `APP_CSP`); refused on
+ *                           plain HTTP away from this machine (ADR 0014; `appPlainHttp` allows it)
+ *   WS   /device?v=3        a phone in the owner role too (its first message is `owner-hello`,
+ *                           owner/service.ts); `/device?v=3&join` enrols a phone (`openshrimp phone`)
+ *   POST /api/phone…        `openshrimp phone`'s window (phone-api.ts): loopback, the local key
  *   WS   /device            the device protocol, version 2 (clear text: today's firmware, the
  *                           simulator's fallback); `/device?v=3`: version 3, encrypted (Noise)
  *   GET  /link-key          the hub's public link key, for the simulator's development path
@@ -200,6 +207,17 @@ export interface ServeOptions {
   approveOutside?: (source: AnswerSource | undefined) => boolean;
   /** Tests: options for the connections' MCP clients (time-outs). */
   connections?: { upstream?: ConstructorParameters<typeof Connections>[0]["upstream"] };
+  /**
+   * The address phones use for this hub (`serve --public-url`, env `OPENSHRIMP_PUBLIC_URL`):
+   * what `openshrimp phone` puts in its link. Default: `https://<the one --allow-host>`, else
+   * loopback (this computer only).
+   */
+  publicUrl?: string;
+  /**
+   * Serve the phone app on plain HTTP away from this machine too (`serve --app-plain-http`; ADR
+   * 0014 open question 2, refused by default). The app's code then travels in clear.
+   */
+  appPlainHttp?: boolean;
 }
 
 export interface Serving {
@@ -222,6 +240,10 @@ export interface Serving {
   linkKey: LinkKey;
   /** The pairing core (its window, for tests and the CLI flow). */
   pairing: Pairing;
+  /** The phones' enrolment core (`openshrimp phone`, ADR 0014): `join` secrets only. */
+  phonePairing: Pairing;
+  /** The owner role (the phone app's link, ADR 0014). */
+  owner: OwnerService;
   /** The brains (`brain.json`): each role's brain, its status, the brain's MCP token. */
   brains: Brains;
   /** The talk flow: `POST /api/say`, the talk state, the `reply` tool. */
@@ -313,6 +335,18 @@ export function serve(opts: ServeOptions): Serving {
     onWindow: (open) => hub.pairingWindow(open),
   });
   const pairFlow: { current: LoopbackFlow | null } = { current: null };
+  // The phones' core (ADR 0014): a window of its own, `join` secrets only, so a shrimp that asks
+  // to pair never takes a phone's slot (or costs it an attempt), and the reverse.
+  const phonePairing = new Pairing({
+    hubId: hub.hubId,
+    lookup: (key) => directory.lookup(key),
+    clock,
+    log,
+    accepts: ["join"],
+    label: "phone",
+  });
+  const phoneFlow: { current: JoinFlow | null } = { current: null };
+  const store = directory instanceof DeviceStore ? directory : null;
   // An unpaired simulator or board asks every few seconds: one line, then a summary a minute.
   const pairRefusals = new RefusalLog((line) => log(`pairing: ${line}`), clock, 1);
   const hubName = opts.name ?? "OpenShrimp hub";
@@ -360,6 +394,24 @@ export function serve(opts: ServeOptions): Serving {
     .loadSignIns()
     .catch((e) => log(`connections: sign-ins: ${(e as Error).message}`));
   appConnections = connectionsForApps(connections);
+  // The owner role (ADR 0014): the phone's link, its state and its requests.
+  const owner = new OwnerService({
+    hub,
+    hubName,
+    directory,
+    devices: store,
+    apps,
+    connections,
+    brains,
+    secrets: opts.secrets ?? null,
+    talk,
+    pairing,
+    configDir: opts.tokens.dir,
+    redirectBase: () => `http://${HOST}:${port}`,
+    clock,
+    log,
+    ...(opts.signInFailDelayMs !== undefined ? { failDelayMs: opts.signInFailDelayMs } : {}),
+  });
   hub.onTalkInput((input) => {
     const by = `device ${input.device}`;
     if (input.kind === "say")
@@ -488,6 +540,8 @@ export function serve(opts: ServeOptions): Serving {
           clock,
           refusal: (line) => hub.logRefusal(line),
           pairing,
+          phonePairing,
+          owner,
           pairRefusal: (line) => pairRefusals.line(line),
           socket: {
             sendBinary: (bytes) => void ws.sendBinary(bytes),
@@ -495,6 +549,7 @@ export function serve(opts: ServeOptions): Serving {
             remote: ws.data.remote,
             lan: ws.data.lan,
             ...(ws.data.proxied ? { proxied: true } : {}),
+            ...(ws.data.join ? { join: true } : {}),
           },
         });
         return;
@@ -601,7 +656,9 @@ export function serve(opts: ServeOptions): Serving {
         // Under an --allow-host name (or with a proxy's headers) it came through a proxy:
         // someone on that network.
         const proxied = !fromThisMachine(req.headers);
-        const v3 = wantsV3(url) ? { v3: true } : {};
+        const v3 = wantsV3(url)
+          ? { v3: true, ...(url.searchParams.has(JOIN_QUERY) ? { join: true } : {}) }
+          : {};
         // A tool on this machine that shows the local key (voice say) gets in unsigned.
         const token = bearerToken(req.headers);
         const localTool = !proxied && token !== null && isSayKey(token) ? { localTool: true } : {};
@@ -665,6 +722,26 @@ export function serve(opts: ServeOptions): Serving {
           clock,
           hubId: toBase64url(hub.hubId),
           flow: pairFlow,
+        });
+      }
+
+      // Enrolling a phone (ADR 0014): `openshrimp phone`, on a loopback name with the local key
+      // only (only the hub's shell enrols a phone).
+      if (path === PHONE_PATH || path.startsWith(`${PHONE_PATH}/`)) {
+        const token = bearerToken(req.headers);
+        if (!fromThisMachine(req.headers) || token === null || !isSayKey(token)) {
+          log(`refused api phone: ${token ? "not the local key" : "no key"}`);
+          return json({ error: "a phone is enrolled on the hub's machine: openshrimp phone" }, 403);
+        }
+        srv.timeout(req, 0); // the events poll waits
+        return handlePhone(req, path, {
+          pairing: phonePairing,
+          clock,
+          hubId: hub.hubId,
+          origin: () =>
+            opts.publicUrl ??
+            (allowed.length === 1 ? `https://${allowed[0]}` : `http://${HOST}:${port}`),
+          flow: phoneFlow,
         });
       }
 
@@ -768,7 +845,13 @@ export function serve(opts: ServeOptions): Serving {
       }
 
       // The phone app owns /app and everything under it, built or not.
-      const app = serveApp(appDir, req, path);
+      // The app over plain HTTP away from this machine is refused (ADR 0014, open question 2).
+      const local = fromThisMachine(req.headers);
+      const https = overHttps(req.headers);
+      const app = serveApp(appDir, req, path, {
+        secure: local || https || opts.appPlainHttp === true,
+        https,
+      });
       if (app) return app;
       if (labDir) {
         const file = serveStatic(labDir, req, path);
@@ -816,7 +899,11 @@ export function serve(opts: ServeOptions): Serving {
       );
   }
   log(`link key ${linkKey.fingerprint} (protocol version 3, encrypted; version 2 still served)`);
-  const stopWatching = opts.devices?.watch?.(() => hub.recheckDevices()) ?? (() => {});
+  const stopWatching =
+    opts.devices?.watch?.(() => {
+      hub.recheckDevices();
+      owner.recheck();
+    }) ?? (() => {});
   const lanHost = opts.lan?.hostname.includes(":") ? `[${opts.lan.hostname}]` : opts.lan?.hostname;
   return {
     hub,
@@ -830,6 +917,8 @@ export function serve(opts: ServeOptions): Serving {
     lanUrl: lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null,
     linkKey,
     pairing,
+    phonePairing,
+    owner,
     brains,
     talk,
     voice,
@@ -837,6 +926,8 @@ export function serve(opts: ServeOptions): Serving {
     async stop() {
       stopping = true;
       pairing.close("ended");
+      phonePairing.close("ended");
+      owner.close();
       pairRefusals.close();
       stopWatching();
       talk.close();

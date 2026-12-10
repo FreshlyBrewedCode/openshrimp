@@ -55,6 +55,11 @@ export interface Paired {
    * added by hand (`device add`, no `via`) keeps version 2. Absent: false.
    */
   encryptedOnly?: boolean;
+  /**
+   * A phone (ADR 0014; `kind: "phone"` in its record): it signs in with the owner role only. In
+   * the device role its key is refused like an unknown one. Absent: a device.
+   */
+  phone?: boolean;
 }
 
 /** Where the hub looks up keys (the `DeviceStore`, or an in-memory one in tests). */
@@ -253,6 +258,15 @@ export function checkSignIn(
       code: "not-paired",
       message: `not paired: key ${fp}`,
       log: `key ${fp} is not paired (openshrimp device pair)`,
+    };
+  // A phone's key (ADR 0014) speaks the owner role, never the device role: refused here the way
+  // an unknown key is, so a phone can't pose as a shrimp (and a shrimp's key can't be a phone).
+  if (paired.phone)
+    return {
+      ok: false,
+      code: "not-paired",
+      message: `not paired: key ${fp}`,
+      log: `${paired.name} is a phone: it signs in with the owner role, not as a device (key ${fp})`,
     };
   // Paired by code: the encrypted link only. The device hears exactly what an unknown key hears.
   if (paired.encryptedOnly && !ctx.secure)

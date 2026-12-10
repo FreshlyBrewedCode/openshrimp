@@ -24,7 +24,14 @@ export {
   type DeviceIdentity,
   type Paired,
 } from "./device-auth.ts";
-export { DeviceStore, loadHubId, parseDeviceKey, type DeviceRecord } from "./devices.ts";
+export {
+  DeviceStore,
+  isPhone,
+  kindOf,
+  loadHubId,
+  parseDeviceKey,
+  type DeviceRecord,
+} from "./devices.ts";
 export {
   LINK_KEY_FILE,
   linkKeyFrom,
@@ -61,7 +68,16 @@ export {
 } from "./schedule.ts";
 export { DocStore, TooLargeError, VersionedStore } from "./store.ts";
 export { callTool, handleMcp, MCP_SERVER_NAME, toolList } from "./mcp.ts";
-export { APP_CSP, APP_PATH, hasApp, hasLab, serveApp, serveStatic } from "./static.ts";
+export {
+  APP_CSP,
+  APP_PATH,
+  appCsp,
+  hasApp,
+  hasLab,
+  overHttps,
+  serveApp,
+  serveStatic,
+} from "./static.ts";
 export {
   AGENTS_PATH,
   DEVICE_PATH,
@@ -90,3 +106,8 @@ export {
 } from "./pairing.ts";
 export { handlePair, LoopbackFlow, PAIR_PATH } from "./pair-api.ts";
 export { pairCommand, proposedName, type PairOptions } from "./cli-pair.ts";
+export { handlePhone, JoinFlow, PHONE_PATH, PHONE_WINDOW_MS } from "./phone-api.ts";
+export { isSecureOrigin, phoneCommand, terminalQr, type PhoneOptions } from "./cli-phone.ts";
+export { OWNER_HELLO_MS, OWNER_TICK_MS, OwnerService } from "./owner/service.ts";
+export { SETTLED_KEEP_MS } from "./owner/asks.ts";
+export { SUBMIT_WAIT_MS } from "./owner/pair-flow.ts";

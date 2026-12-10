@@ -155,6 +155,24 @@ export const BUBBLES = {
   voiceFailed: "Sorry, I couldn't listen just now. Try again?",
 } as const;
 
+/** The approval on show (`TalkFlow.openApproval`). */
+export interface OpenApproval {
+  id: string;
+  tool: string;
+  question: string;
+  at: number;
+  /** About an outside action (a connection's tool, loosening it): asked by the hub. */
+  outside: boolean;
+  loosen?: { connection: string; tool: string };
+}
+
+/** An approval that settled: Yes or No, and who (or `time-out`, `dismissed`). */
+export interface SettledApproval {
+  id: string;
+  yes: boolean;
+  by: string;
+}
+
 export type TalkResult = { ok: true; talk: Talk } | { ok: false; status: number; error: string };
 
 export interface TalkFlowOptions {
@@ -214,6 +232,12 @@ interface Exchange {
     settle?: (yes: boolean, by: string, why?: "no" | "time-out" | "dismissed") => void;
     /** Loosening a setting: only a Yes on a shrimp counts (`mayConfirmLoosening`). */
     loosening?: boolean;
+    /** The question as shown, and when (the phone's ask, owner/asks.ts). */
+    question?: string;
+    at?: number;
+    /** Asked by the hub itself (an outside action), not the brain. */
+    outside?: boolean;
+    loosen?: { connection: string; tool: string };
   } | null;
   /** Closed by the user (or taken over by the user's sentence): its events are ignored. */
   dismissed: boolean;
@@ -251,10 +275,35 @@ export class TalkFlow {
   private carryUntrusted: string | null = null;
   private outsideIds = 0;
   private readonly outsideRun = Math.random().toString(36).slice(2, 8);
+  private readonly settledListeners = new Set<(s: SettledApproval) => void>();
 
   constructor(private readonly opts: TalkFlowOptions) {
     this.log = opts.log ?? (() => {});
     this.untrustedSessions = opts.brainLog ? readUntrusted(opts.brainLog.dir) : [];
+  }
+
+  /**
+   * The approval on show, for the phone (ADR 0014: an ask it may answer): its id, the question,
+   * when it came, and whether it is about an outside action or a loosening. Null when none.
+   */
+  openApproval(): OpenApproval | null {
+    const x = this.turn;
+    const a = x && !x.dismissed ? x.approval : null;
+    if (!a) return null;
+    return {
+      id: a.id,
+      tool: a.tool,
+      question: a.question ?? a.tool,
+      at: a.at ?? 0,
+      outside: a.outside === true,
+      ...(a.loosen ? { loosen: a.loosen } : {}),
+    };
+  }
+
+  /** Hear every approval settle (answered, timed out, dismissed). Returns the unsubscribe. */
+  onApprovalSettled(fn: (s: SettledApproval) => void): () => void {
+    this.settledListeners.add(fn);
+    return () => this.settledListeners.delete(fn);
   }
 
   /** What the devices show now. */
@@ -897,7 +946,7 @@ export class TalkFlow {
         if (this.turn === x && x.approval?.id === e.id) this.settleApproval(x, false, "time-out");
       },
     );
-    x.approval = { id: e.id, tool, cancelTimer };
+    x.approval = { id: e.id, tool, cancelTimer, question, at: this.opts.clock.now() };
     this.opts.brainLog?.append({ kind: "approval", tool, question });
     this.log(`talk: the brain asks to run ${tool}`);
     this.show({
@@ -915,6 +964,12 @@ export class TalkFlow {
     if (!a) return;
     a.cancelTimer();
     x.approval = null;
+    for (const fn of [...this.settledListeners])
+      try {
+        fn({ id: a.id, yes, by });
+      } catch (e) {
+        this.log(`talk: a listener failed: ${(e as Error).message}`);
+      }
     if (a.settle) a.settle(yes, by, by === "time-out" ? "time-out" : "no");
     else x.brain.answerApproval(a.id, yes);
     this.opts.brainLog?.append({ kind: "answer", tool: a.tool, answer: yes ? "yes" : "no", by });
@@ -961,6 +1016,10 @@ export class TalkFlow {
         id,
         tool: ask.tool,
         ...(ask.loosening ? { loosening: true } : {}),
+        ...(ask.loosen ? { loosen: ask.loosen } : {}),
+        question,
+        at: this.opts.clock.now(),
+        outside: true,
         cancelTimer,
         settle: (yes, by, why = "no") => resolve(yes ? { yes: true, by } : { yes: false, why, by }),
       };

@@ -22,6 +22,13 @@
 export type AnswerSource =
   /** `openshrimp say --yes | --no` with the local key. */
   | { kind: "cli" }
+  /**
+   * The owner's phone (ADR 0014): a key of kind `phone` signed in with the owner role, on the
+   * encrypted link (the role exists only there). A paired phone is a trusted device (the user's
+   * decision of 2026-12-10, #104): its Yes counts for an outside action and, unless `device trust
+   * <name> off`, as a Yes on a shrimp for a loosening the agent asked for.
+   */
+  | { kind: "phone"; name: string; trusted: boolean }
   /** A bearer token (an agent): it may say No, never Yes. */
   | { kind: "token"; name: string }
   /**
@@ -59,6 +66,7 @@ export function deviceIsEncryptedAndPaired(s: DeviceSource): boolean {
 export function mayApproveOutside(s: AnswerSource | undefined): boolean {
   if (!s) return false;
   if (s.kind === "cli") return true;
+  if (s.kind === "phone") return true;
   if (s.kind === "device") return deviceIsEncryptedAndPaired(s);
   return false;
 }
@@ -70,7 +78,11 @@ export function mayApproveOutside(s: AnswerSource | undefined): boolean {
  */
 export function mayConfirmLoosening(s: AnswerSource | undefined): boolean {
   if (!mayApproveOutside(s)) return false;
-  return s!.kind === "cli" || (s!.kind === "device" && s!.shrimp === true);
+  return (
+    s!.kind === "cli" ||
+    (s!.kind === "phone" && s!.trusted) ||
+    (s!.kind === "device" && s!.shrimp === true)
+  );
 }
 
 /** Why a Yes to a loosening did not count, for the answerer (the API's error, the log). */
@@ -87,6 +99,8 @@ export interface OutsideAsk {
   tool: string;
   /** Loosening a setting (asks → runs): only a Yes on a shrimp counts (`mayConfirmLoosening`). */
   loosening?: boolean;
+  /** Which tool a loosening is about (the phone shows the ask where that tool stands). */
+  loosen?: { connection: string; tool: string };
   /** The bubble's question (short). */
   question: string;
 }

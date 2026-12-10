@@ -1,4 +1,5 @@
 import type { Server, WebSocketHandler } from "bun";
+import { JOIN_QUERY } from "@openshrimp/protocol";
 import { isWildcard, type LanListen } from "./config.ts";
 import type { DeviceHandle, Log } from "./hub.ts";
 import type { HubLinkSession } from "./secure-link.ts";
@@ -29,6 +30,8 @@ export interface DeviceSocketData {
   localTool?: boolean;
   /** It asked for protocol version 3 (`/device?v=3`): the encrypted link. */
   v3?: boolean;
+  /** `/device?v=3&join`: a phone's enrolment (secure-link.ts). */
+  join?: boolean;
   /** The version 3 session (the handshake, then the encryption), set when the socket opens. */
   secure?: HubLinkSession;
 }
@@ -67,7 +70,14 @@ export function listenLan(opts: {
           return nothing();
         }
         if (
-          srv.upgrade(req, { data: { remote, lan: true, ...(wantsV3(url) ? { v3: true } : {}) } })
+          srv.upgrade(req, {
+            data: {
+              remote,
+              lan: true,
+              ...(wantsV3(url) ? { v3: true } : {}),
+              ...(wantsV3(url) && url.searchParams.has(JOIN_QUERY) ? { join: true } : {}),
+            },
+          })
         )
           return undefined;
         return nothing();

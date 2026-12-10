@@ -314,11 +314,10 @@ describe("the connections in the hub", () => {
         added: "x",
       };
     });
-    await Bun.sleep(5);
     expect(conns.names()).toEqual(["mail"]);
     expect(lines.at(-1)).toBe("connections: the file changed; now mail");
+    // At once: a write in the same tick as the last one is still seen.
     writeFileSync(join(config, "connections.json"), "{");
-    await Bun.sleep(5);
     expect(conns.names()).toEqual(["mail"]);
     expect(conns.summary()).toContain("UNAVAILABLE");
   });

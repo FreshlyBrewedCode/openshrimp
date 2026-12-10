@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ManualClock } from "../test-kit.ts";
+import { ManualClock, waitFor } from "../test-kit.ts";
 import { MODEL_FILES, modelStatus, setupVoice, voiceModel, type ModelFile } from "./model.ts";
 import { WorkerSpeech, workerEnv } from "./speech.ts";
 import { PAD_AFTER_S, PAD_BEFORE_S, paddedSpan, SAMPLE_RATE } from "./worker.ts";
@@ -52,8 +52,7 @@ describe("the speech worker's life cycle", () => {
     clock.advance(10 * 60_000 - 1);
     expect(speech.state()).toBe("ready");
     clock.advance(1);
-    await Bun.sleep(50);
-    expect(speech.state()).toBe("off");
+    await waitFor(() => speech.state() === "off", "the worker to stop");
     expect(lines.some((l) => l.includes("unloaded after 10 idle minutes"))).toBe(true);
     expect((await speech.transcribe(loud)).text).toBe("1600 samples");
     expect(speech.state()).toBe("ready");

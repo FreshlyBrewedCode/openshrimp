@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ANSWERED_MS } from "@openshrimp/os";
 import { openData, type Data } from "../data.ts";
 import { Hub } from "../hub.ts";
-import { FakeDevice, hello, ManualClock } from "../test-kit.ts";
+import { FakeDevice, hello, ManualClock, waitFor } from "../test-kit.ts";
 import { createQuickJsRunner } from "./quickjs.ts";
 import { AppRuntime } from "./runtime.ts";
 import type { Runner } from "./sandbox.ts";
@@ -407,10 +407,13 @@ describe("runs", () => {
         },
       },
     };
-    const t0 = performance.now();
+    // Counted in the main thread's CPU time, not on the wall clock: a loaded machine pauses
+    // the process for longer than the margin, but a pause burns no CPU.
+    const t0 = process.threadCpuUsage();
     const r = await w.apps.testRun(app, "run");
+    const used = process.threadCpuUsage(t0);
     // Ten busy calls used to compute 50 ms each: half a second for one run.
-    expect(performance.now() - t0).toBeLessThan(300);
+    expect((used.user + used.system) / 1000).toBeLessThan(300);
     const spins = (r.ok && r.run.ok ? r.run.result : []) as string[];
     const cut = spins.filter((m) => /computed for more than \d+ ms in all/.test(m));
     expect(cut.length).toBeGreaterThanOrEqual(8);
@@ -660,6 +663,8 @@ describe("lifecycle", () => {
 });
 
 describe("triggers, loads, toggles and dismissals", () => {
+  // Honestly slow by design: 84 loads, each a sandbox run (about 1 s on an idle machine);
+  // bun's default 5 s is too close for a loaded CI runner.
   test("the lamp app: a daily trigger, a load every ten minutes, a toggle and a dismiss", async () => {
     const w = world();
     const kept = await w.apps.keep(lampApp());
@@ -712,7 +717,7 @@ describe("triggers, loads, toggles and dismissals", () => {
       repeat: "weekdays",
     });
     await next.stop();
-  });
+  }, 20_000);
 
   test("ctx: now, the hub's zone, the firing; Date is local to the hub", async () => {
     const w = world();
@@ -802,12 +807,19 @@ describe("hardening (#55)", () => {
     await w1.settle();
     hang = true;
     clock.advance(MIN);
-    for (let i = 0; i < 5; i++) await Bun.sleep(0);
     // Both runs started and never finished; on disk they are marked as firing.
     const file = (owner: string) =>
       JSON.parse(readFileSync(join(dir, "schedules", `app.${owner}.json`), "utf8")) as {
         entries: { id: string; attempt?: { firing?: boolean; tries: number } }[];
       };
+    const firing = (owner: string) => {
+      try {
+        return file(owner).entries.some((e) => e.attempt?.firing && e.attempt.tries === 1);
+      } catch {
+        return false; // not written yet
+      }
+    };
+    await waitFor(() => firing("reminders") && firing("flaky"), "both runs marked as firing");
     expect(file("reminders").entries.find((e) => e.id === "r1")!.attempt).toMatchObject({
       firing: true,
       tries: 1,
@@ -866,6 +878,8 @@ describe("hardening (#55)", () => {
   });
 
   test("no tight self-rescheduling: +0s runs once a second; 60 scheduled runs a minute, the rest wait; actions are not limited", async () => {
+    // Honestly slow by design: over 60 scheduled runs, each a sandbox run (about 1 s on an idle
+    // machine); bun's default 5 s is too close for a loaded CI runner.
     const loop = {
       manifestVersion: 1,
       id: "loop",
@@ -917,7 +931,7 @@ describe("hardening (#55)", () => {
     expect(w.logs.filter((l) => l.startsWith("app loop: more than 60"))).toHaveLength(1);
     expect(w.apps.runs("loop").filter((r) => r.fn === "noop")).toHaveLength(20);
     await w.stop();
-  });
+  }, 20_000);
 
   test("an error outside the sandbox in an event or a fire run is recorded in the run log and logged", async () => {
     let fail = false;

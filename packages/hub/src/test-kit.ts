@@ -21,6 +21,30 @@ import type { Clock, DeviceHandle, DeviceLink, Hub } from "./hub.ts";
 
 /** Helpers shared by the hub's tests. */
 
+/**
+ * A time zone in which it is about noon now ("Etc/GMT-5", local time 12:00 to 13:00), for a hub
+ * whose manual clock starts at the real time and then moves on by minutes: the hub's local day
+ * (the brain's daily rotation) stays the same for the whole test, also when it runs at midnight.
+ */
+export function middayZone(now = Date.now()): string {
+  // Local time is UTC plus `offset` hours; the Etc/GMT names have the sign the other way round.
+  const offset = 12 - new Date(now).getUTCHours();
+  return offset === 0 ? "Etc/GMT" : `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`;
+}
+
+/**
+ * Wait until `what` holds (polled every 5 ms), or fail naming `label` after `ms`. For something
+ * that happens on another task (a socket's close, a worker's exit): never wait a fixed time for
+ * it, a loaded machine (a CI runner) takes longer than any guess.
+ */
+export async function waitFor(what: () => unknown, label: string, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!what()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${label}`);
+    await Bun.sleep(5);
+  }
+}
+
 /** A clock the test moves by hand; timers fire in order as it advances. */
 export class ManualClock implements Clock {
   private timers: { at: number; seq: number; fn: () => void }[] = [];

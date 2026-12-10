@@ -56,7 +56,14 @@ import {
 } from "./talk.ts";
 import { memoryDirectory } from "./device-auth.ts";
 import { mayTalk, TALK_REFUSED } from "./hub.ts";
-import { deviceKey, FakeDevice, hello, ManualClock, signedHelloV3 } from "./test-kit.ts";
+import {
+  deviceKey,
+  FakeDevice,
+  hello,
+  ManualClock,
+  middayZone,
+  signedHelloV3,
+} from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 import tokens from "@openshrimp/schema/tokens.json" with { type: "json" };
 
@@ -125,6 +132,8 @@ async function start(
       });
       return brain;
     },
+    // The day stays the same while the clock moves (the daily rotation is tested on purpose).
+    timeZone: middayZone(clock.now()),
     ...opts,
   });
   url = serving.url;
@@ -1147,10 +1156,11 @@ describe("turns the brain starts by itself", () => {
     await brain.startUnprompted([{ tool: "list" }]);
     await until(() => log(env).at(-1)?.kind === "end");
     expect(env.last().state).toBe("idle");
+    const ends = log(env).filter((e) => e.kind === "end").length;
     await brain.startUnprompted([say("Your tea is ready."), { wait: 30 }]);
-    await until(
-      () => env.serving.talk.view().state === "reply" && env.brain().status().state === "ready",
-    );
+    // The hub logs the turn's end right before it times the bubble (the fake brain is ready a
+    // little earlier, before the hub's turn loop has taken the end).
+    await until(() => log(env).filter((e) => e.kind === "end").length === ends + 1);
     expect(env.last()).toEqual({ t: "talk", state: "reply", text: "Your tea is ready." });
     env.clock.advance(REPLY_ENDS_MS);
     expect(env.last().state).toBe("idle");

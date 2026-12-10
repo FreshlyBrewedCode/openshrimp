@@ -65,6 +65,16 @@ function zoneOffset(zone: string) {
   };
 }
 
+/**
+ * This thread's CPU time in ms: what a function's CPU budget counts. Not the wall clock: on a
+ * loaded machine the OS pauses the hub mid-slice, and that pause is no work of the function's (a
+ * well-behaved app would be cut off as a loop that never ends, or refused at keep).
+ */
+function cpuNow(): number {
+  const u = process.threadCpuUsage();
+  return (u.user + u.system) / 1000;
+}
+
 export function createQuickJsRunner(): Runner {
   const module = loadModule();
 
@@ -90,7 +100,8 @@ export function createQuickJsRunner(): Runner {
     const t0 = performance.now();
     const wallDeadline = t0 + limits.wallMs;
     let cpuUsed = 0;
-    let sliceDeadline = 0;
+    /** Where the guest's slice must end, on the thread's CPU clock (`cpuNow`). */
+    let sliceCpuDeadline = 0;
     let limitHit: LimitName | undefined;
     let toolCalls = 0;
     const logs: string[] = [];
@@ -114,11 +125,9 @@ export function createQuickJsRunner(): Runner {
       wasi: pinnedClock(input.ctx.now),
       interruptHandler: () => {
         if (limitHit) return true;
-        if (performance.now() > sliceDeadline) {
-          limitHit = performance.now() > wallDeadline ? "wall" : "cpu";
-          return true;
-        }
-        return false;
+        if (performance.now() > wallDeadline) limitHit = "wall";
+        else if (cpuNow() > sliceCpuDeadline) limitHit = "cpu";
+        return limitHit !== undefined;
       },
       onUnhandledRejection: (_promise, reason, isHandled) => {
         const message = describeReason(vm, reason);
@@ -129,14 +138,14 @@ export function createQuickJsRunner(): Runner {
     });
 
     // Every entry into the guest goes through here: it bounds the synchronous stretch by what is
-    // left of the CPU budget (and the wall deadline), and books the time spent.
+    // left of the CPU budget (and the wall deadline), and books the CPU time spent.
     function enter<T>(f: () => T): T {
-      const start = performance.now();
-      sliceDeadline = Math.min(start + (limits.cpuMs - cpuUsed), wallDeadline);
+      const start = cpuNow();
+      sliceCpuDeadline = start + (limits.cpuMs - cpuUsed);
       try {
         return f();
       } finally {
-        cpuUsed += performance.now() - start;
+        cpuUsed += cpuNow() - start;
       }
     }
 

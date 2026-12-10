@@ -8,7 +8,7 @@ import { FAKE_TOOLS, fakeCall } from "../connections/fake-server.ts";
 import { openData } from "../data.ts";
 import { memoryDirectory } from "../device-auth.ts";
 import { Hub, OUTSIDE_YES_REFUSED, STALE_REFUSED, UNNAMED_YES_REFUSED } from "../hub.ts";
-import { deviceKey, FakeDevice, hello, ManualClock, signedHelloV3 } from "../test-kit.ts";
+import { deviceKey, FakeDevice, hello, ManualClock, signedHelloV3, waitFor } from "../test-kit.ts";
 import { BUILTIN_APPS } from "./builtins.ts";
 import { POMODORO_EXAMPLE } from "./guide.ts";
 import {
@@ -122,12 +122,19 @@ function world(
     hub.close();
   };
   stops.push(stop);
+  // A run waiting for a person holds its app's queue: wait for the work to end, or for an app
+  // to ask (not for a fixed time: a loaded machine runs a function slower than any guess).
+  const asking = () => apps.list().some((a) => (a.asking?.length ?? 0) > 0);
+  const doneOrAsking = async (work: Promise<unknown>) => {
+    let done = false;
+    void work.then(() => (done = true));
+    await waitFor(() => done || asking(), "the apps to finish or ask", 10_000);
+  };
   const settle = async () => {
     for (let i = 0; i < 6; i++) {
       clock.advance(0);
-      // A run waiting for a person holds its app's queue: do not wait for it.
-      await Promise.race([data.schedules.idle(), Bun.sleep(20)]);
-      await Promise.race([apps.idle(), Bun.sleep(20)]);
+      await doneOrAsking(data.schedules.idle());
+      await doneOrAsking(apps.idle());
       await Bun.sleep(1);
     }
   };
@@ -329,7 +336,7 @@ describe("approvals at run time follow the tool's setting", () => {
       element: "choice",
       value: "read",
     });
-    await Bun.sleep(5);
+    await w.settle();
     const ask = askWidgetId("mail-count", "mail", "mark_read");
     expect(ask).toBe("mail-count._ask.mail.mark_read");
     const card = widget(w, ask)!;
@@ -347,7 +354,7 @@ describe("approvals at run time follow the tool's setting", () => {
       value: "yes",
       rev: d.revs.get(ask)!,
     });
-    await Bun.sleep(5);
+    await w.settle();
     expect(d.of("talk").at(-1)).toMatchObject({ state: "error", text: OUTSIDE_YES_REFUSED });
     expect(widget(w, ask)?.spec.elements.detail!.props).toEqual({
       text: "Yes from a paired shrimp or the hub",
@@ -381,7 +388,7 @@ describe("approvals at run time follow the tool's setting", () => {
       element: "choice",
       value: "read",
     });
-    await Bun.sleep(5);
+    await w.settle();
     w.clock.advance(MCP_LIMITS.askMs);
     await w.settle();
     expect(w.hub.has(askWidgetId("mail-count", "mail", "mark_read"))).toBe(false);
@@ -441,7 +448,7 @@ describe("approvals at run time follow the tool's setting", () => {
       element: "choice",
       value: "read",
     });
-    await Bun.sleep(5);
+    await w.settle();
     expect(w.lines).toContain(
       "app mail-count: a press on mail-count.from.m1, changed since the app drew it: no consent",
     );
@@ -520,18 +527,18 @@ describe("approvals at run time follow the tool's setting", () => {
       element: "choice",
       value: "read",
     });
-    await Bun.sleep(5);
+    await w.settle();
     const d = securePaired(w.hub, desk);
     // Firmware before talk ownership names no revision: its Yes does not count (#100).
     d.send({ t: "event", kind: "choose", widget: ask, element: "choice", value: "yes" });
-    await Bun.sleep(5);
+    await w.settle();
     expect(d.of("talk").at(-1)).toMatchObject({ state: "error", text: UNNAMED_YES_REFUSED });
     expect(w.mail.calls.map((c) => c.tool)).toEqual(["list_unread"]);
     expect(w.hub.has(ask)).toBe(true);
     // A revision from before the card was shown again is stale: refused, the ask stays.
     const old = d.revs.get(ask)! - 1;
     d.send({ t: "event", kind: "choose", widget: ask, element: "choice", value: "yes", rev: old });
-    await Bun.sleep(5);
+    await w.settle();
     expect(d.of("talk").at(-1)).toMatchObject({ state: "error", text: STALE_REFUSED });
     expect(w.mail.calls.map((c) => c.tool)).toEqual(["list_unread"]);
     d.send({
@@ -558,7 +565,7 @@ describe("approvals at run time follow the tool's setting", () => {
       element: "choice",
       value: "read",
     });
-    await Bun.sleep(5);
+    await w.settle();
     plain.send({ t: "event", kind: "choose", widget: ask, element: "choice", value: "no" });
     await w.settle();
     expect(w.mail.calls.filter((c) => c.tool === "mark_read")).toHaveLength(1);
@@ -579,7 +586,7 @@ describe("approvals at run time follow the tool's setting", () => {
       element: "choice",
       value: "read",
     });
-    await Bun.sleep(5);
+    await w.settle();
     const ask = askWidgetId("mail-count", "mail", "mark_read");
     const live = widget(w, ask)!;
     const swapped = structuredClone(live.spec) as unknown as {
@@ -591,7 +598,7 @@ describe("approvals at run time follow the tool's setting", () => {
     ];
     expect(w.hub.show(swapped, { id: ask, compose: true }).ok).toBe(true);
     d.send({ t: "event", kind: "choose", widget: ask, element: "choice", value: "yes" });
-    await Bun.sleep(5);
+    await w.settle();
     expect(w.lines).toContain(
       "app mail-count: its ask for mail/mark_read was changed by someone else; shown again",
     );
@@ -695,8 +702,7 @@ describe("caps", () => {
     w.mail.hang = true;
     const t0 = Date.now();
     w.clock.advance(5 * MIN);
-    await w.settle();
-    await Bun.sleep(80);
+    // The call's own limit is real time (40 ms): the run ends with the problem after it.
     await w.settle();
     expect(Date.now() - t0).toBeLessThan(2000);
     expect(w.apps.list().find((a) => a.id === "mail-count")?.problems).toEqual([

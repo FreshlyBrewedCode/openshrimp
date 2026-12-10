@@ -7,7 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { appCommand } from "../cli-apps.ts";
 import { serve } from "../server.ts";
-import { FakeDevice, hello, ManualClock } from "../test-kit.ts";
+import { FakeDevice, hello, ManualClock, waitFor } from "../test-kit.ts";
 import { TokenStore } from "../tokens.ts";
 import { askWidgetId } from "./mcp.ts";
 import { mailCountApp } from "./test-apps.ts";
@@ -79,11 +79,19 @@ async function start() {
     const r = (await client.callTool({ name, arguments: args })) as CallToolResult;
     return { isError: r.isError === true, text: (r.content[0] as { text: string }).text };
   };
+  // A run waiting for a person holds its app's queue: wait for the work to end, or for an app
+  // to ask (not for a fixed time: a loaded machine runs a function slower than any guess).
+  const asking = () => serving.apps!.list().some((a) => (a.asking?.length ?? 0) > 0);
+  const doneOrAsking = async (work: Promise<unknown>) => {
+    let done = false;
+    void work.then(() => (done = true));
+    await waitFor(() => done || asking(), "the apps to finish or ask", 10_000);
+  };
   const settle = async () => {
     for (let i = 0; i < 5; i++) {
       clock.advance(0);
-      await Promise.race([serving.data!.schedules.idle(), Bun.sleep(50)]);
-      await Promise.race([serving.apps!.idle(), Bun.sleep(50)]);
+      await doneOrAsking(serving.data!.schedules.idle());
+      await doneOrAsking(serving.apps!.idle());
     }
   };
   const cli = async (action: string, id: string, rest: string[] = []) => {
@@ -166,8 +174,8 @@ describe("Mail count, the example app on a proxied server", () => {
       element: "choice",
       value: "read",
     });
-    await Bun.sleep(20);
     const ask = askWidgetId("mail-count", "mail", "mark_read");
+    await waitFor(() => h.serving.hub.has(ask), "the app's ask");
     expect(h.serving.hub.get(ask)?.spec.elements.question?.props).toEqual({
       text: "May I mark read?",
     });

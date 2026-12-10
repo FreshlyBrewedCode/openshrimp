@@ -20,26 +20,32 @@ Read before changing anything:
 which ports are free, what must not be touched. Read it first; in a worktree, read it from the
 main checkout. Never copy anything from it into the repo.
 
-## Layout (planned; it grows with the first epic)
+## Layout
 
 - `packages/schema`: tokens, device catalog, widget rules, scenarios (Apache-2.0)
 - `packages/protocol`: device ⇄ controller messages (Apache-2.0)
 - `packages/link`: the device link (`crates/shrimp-link`, Noise) as WebAssembly (Apache-2.0)
-- `packages/hub`: the controller as a Bun process: device link, MCP server, scene policy
+- `packages/os`: the scene policy, a pure reducer that decides what is on screen (runs in the hub and the lab)
+- `packages/hub`: the controller as a Bun process: device link, MCP server, apps, the brain over ACP,
+  voice, connections, the secret store, pairing
 - `packages/lab`: the React design lab and OS simulator
-- `packages/app`: the phone app (a PWA), served by the hub under `/app/`; on a mock of the hub for now
-- `packages/app`: the phone app (a PWA), served by the hub under `/app/`; on a mock of the hub for now
+- `packages/app`: the phone app (a PWA), served by the hub under `/app/`; on the real hub over the owner role (`packages/owner-client`), or a mock (`?fixture=`)
 - `integrations/`: harness integrations (`claude-code`: the plugin whose hooks report sessions to the hub)
-- `crates/`: the Rust core (layout, collapse, display list, rasterizer) and firmware
-- `docs/design/rounds/`: the four design rounds (boards, html, png; `render.sh` re-renders)
+- `crates/`: `shrimp-core` (the Rust core: layout, collapse, display list, rasterizer, touch, overlay),
+  `shrimp-link` and `shrimp-link-wasm` (the encrypted link), `shrimp-render` (host renders and
+  benchmarks), `shrimp-firmware` (ShrimpOS on the ESP32-C6; outside the root workspace and the gate,
+  built by its own CI job, see [docs/agents/firmware.md](docs/agents/firmware.md))
+- `docs/design/rounds/`: the design rounds (boards, html, png; `render.sh` re-renders)
 - `docs/research/`: earlier explorations that inform the design (not decisions)
 
 ## Stack
 
-- TypeScript on Bun (workspace), React for the design lab and later the PWA; Zod for schemas;
-  json-render for the widget envelope (pinned exact version, pre-1.0)
-- Rust for the device core, compiled to WebAssembly for the browser; ESP-IDF via `esp-idf-svc`
-  underneath the firmware (confirmed by the C6 spike, ADR 0005)
+- TypeScript on Bun (workspace), React and Vite for the design lab and the phone app; Zod for
+  schemas; json-render for the widget envelope (pinned exact version, pre-1.0)
+- Rust for the device core and the link (Noise), compiled to WebAssembly for the browser and the
+  hub; ESP-IDF via `esp-idf-svc` underneath the firmware (confirmed by the C6 spike, ADR 0005)
+- On the hub: MCP (the official SDK), ACP for the brain, QuickJS-NG in WebAssembly for app
+  functions, sherpa-onnx for speech to text
 - Nix flake for the dev shell (NixOS machine: no global toolchains)
 
 ## Ways of working

@@ -71,16 +71,25 @@ static DOWNS: AtomicU32 = AtomicU32::new(0);
 static ERRORS: AtomicU32 = AtomicU32::new(0);
 static STALE: AtomicU32 = AtomicU32::new(0);
 static INTERRUPTS: AtomicU32 = AtomicU32::new(0);
+/// The task's stack never used so far (bytes; 0 until measured), for `status` (the device
+/// review: 4 KB, never measured on the board).
+static STACK_LEFT: AtomicU32 = AtomicU32::new(0);
+/// The task's stack (bytes).
+const STACK: usize = 4096;
 
 /// `reports=… downs=… errors=… stale=… interrupts=…` for `status`.
 pub fn counters() -> String {
     format!(
-        "touch_reports={}|touch_downs={}|touch_errors={}|touch_stale={}|touch_ints={}",
+        "touch_reports={}|touch_downs={}|touch_errors={}|touch_stale={}|touch_ints={}|touch_stack_used={}|touch_stack={STACK}",
         REPORTS.load(Ordering::Relaxed),
         DOWNS.load(Ordering::Relaxed),
         ERRORS.load(Ordering::Relaxed),
         STALE.load(Ordering::Relaxed),
         INTERRUPTS.load(Ordering::Relaxed),
+        match STACK_LEFT.load(Ordering::Relaxed) {
+            0 => "-".to_string(),
+            left => (STACK as u32 - left).to_string(),
+        }
     )
 }
 
@@ -167,7 +176,7 @@ pub fn start(
     let (ctx, crx) = mpsc::channel::<Cmd>();
     std::thread::Builder::new()
         .name("touch".into())
-        .stack_size(4096)
+        .stack_size(STACK)
         .spawn(move || {
             if let Err(e) = run(int, rst, tx, crx) {
                 log::warn!("touch: stopped ({e})");
@@ -287,6 +296,11 @@ fn run(
         }
         if let Some(out) = rec.poll(ms) {
             let _ = tx.send(Event::Touch(out, t));
+        }
+        if !rec.down() {
+            // ESP-IDF counts the high-water mark in bytes.
+            let left = unsafe { sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) };
+            STACK_LEFT.store(left, Ordering::Relaxed);
         }
         let _ = int.enable_interrupt();
     }

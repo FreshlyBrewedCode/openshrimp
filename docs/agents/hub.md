@@ -210,6 +210,15 @@ body over loopback: never on a command line, in a URL or in a log. Outside a win
 connection gets no answer (one log line, then a summary a minute). A key paired before keeps its
 name ("paired again").
 
+**A board paired the old way** (by hand, version 2: the desk board before #132) learns that a
+window opened: the hub sends `{"t":"pairing","open":true}` to every signed version 2 device when
+`device pair` opens one (and after the `welcome` of one that connects meanwhile; `open: false`
+when it closes; `hub.ts` `pairingWindow`, the core's `onWindow`). Firmware from #132 on leaves
+version 2, asks to pair and shows its code; the same `device pair` then takes the six digits, and
+the key keeps its name (`desk`). Released firmware ignores the message. Tests: `pairing.test.ts`
+("the window notice") and `crates/shrimp-core/tests/pair_with_hub.rs` (the firmware's Rust
+sessions against this core, `device-peer.ts`).
+
 The pieces: `pairing.ts` (the core: the window, the session, the limits, the two seams: a
 **flow** brings the secret and the name, a **transport** brings the shrimp), `pair-api.ts` (the
 CLI's flow over `/api/pair`), `cli-pair.ts` (the command), `secure-link.ts` (the LAN/loopback

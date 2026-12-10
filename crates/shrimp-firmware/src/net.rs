@@ -5,6 +5,13 @@
 //! Credentials and the hub URL are baked in at build time (`OPENSHRIMP_WIFI_SSID`,
 //! `OPENSHRIMP_WIFI_PASS`, `OPENSHRIMP_WS_URL`, from `.local/` and never committed); none of them
 //! is ever logged.
+//!
+//! **Version 3** (#132, ADR 0010): the same URL with `?v=3` ([`Net::set_next`] says which the
+//! next client asks for). The socket's handle, its generation and, once `NK` is done, the
+//! encrypted link live in one lock ([`SOCKET`]): every sender (the main loop's messages, the
+//! audio task's frames, the link thread's handshake frames) seals and sends under it, so the
+//! order of Noise's nonces is the order on the wire. Sealing and opening use buffers kept here
+//! (no allocation per message once they have grown).
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
@@ -24,6 +31,9 @@ use esp_idf_svc::{
     },
 };
 
+use shrimp_core::link::shrimp_link::{Kind, Link};
+use shrimp_core::link::Attempt;
+
 use crate::{now_us, Event};
 
 pub const SSID: Option<&str> = option_env!("OPENSHRIMP_WIFI_SSID");
@@ -42,23 +52,20 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// since boot; the C6 has no 64-bit atomics), the station does not rejoin (0: not held).
 static HOLD_UNTIL_S: AtomicU32 = AtomicU32::new(0);
 
-/// The open socket for the audio task (`audio`): the client's handle (as an address) and its
-/// generation. Set while the socket is open; cleared under the lock before the client is
-/// dropped, so a send that holds the lock never reaches a destroyed client.
-static AUDIO_LINK: Mutex<Option<(usize, u32)>> = Mutex::new(None);
+/// The open socket, for every sender: the client's handle (as an address), its generation, the
+/// encrypted link once `NK` is done (version 3), and the buffer frames are sealed into. Set
+/// while the socket is open; cleared under the lock before the client is dropped, so a send that
+/// holds the lock never reaches a destroyed client.
+struct Socket {
+    handle: usize,
+    generation: u32,
+    link: Option<Link>,
+    sealed: Vec<u8>,
+}
 
-/// Sends one binary frame (an audio chunk) on the socket of generation `g`, from the audio
-/// task. ESP-IDF's WebSocket client takes its own lock per send, so this runs beside the main
-/// loop's text frames. Waits at most `timeout_ms` for room in the socket's buffer. False if the
-/// socket is gone (or another one's) or the send failed.
-pub fn send_audio(g: u32, frame: &[u8], timeout_ms: u32) -> bool {
-    let link = AUDIO_LINK.lock().unwrap();
-    let Some((handle, gen)) = *link else {
-        return false;
-    };
-    if gen != g {
-        return false;
-    }
+static SOCKET: Mutex<Option<Socket>> = Mutex::new(None);
+
+fn send_bin(handle: usize, frame: &[u8], timeout_ms: u32) -> bool {
     let r = unsafe {
         sys::esp_websocket_client_send_bin(
             handle as sys::esp_websocket_client_handle_t,
@@ -68,6 +75,48 @@ pub fn send_audio(g: u32, frame: &[u8], timeout_ms: u32) -> bool {
         )
     };
     r == frame.len() as i32
+}
+
+/// Sends one binary frame on the socket of generation `g` as it is (version 3's handshake
+/// frames, from the link thread). False if the socket is gone (or another one's).
+pub fn send_raw(g: u32, frame: &[u8], timeout_ms: u32) -> bool {
+    let sock = SOCKET.lock().unwrap();
+    match sock.as_ref() {
+        Some(s) if s.generation == g => send_bin(s.handle, frame, timeout_ms),
+        _ => false,
+    }
+}
+
+/// Seals (version 3) and sends one message of `kind` under the lock. False if there is no
+/// socket of generation `g` (any, with `None`) or the send failed; a seal that fails closes the
+/// link for good (the caller's next receive or the hub's close ends the connection).
+fn send_sealed(g: Option<u32>, kind: Kind, body: &[u8], timeout_ms: u32) -> Option<bool> {
+    let mut sock = SOCKET.lock().unwrap();
+    let s = sock.as_mut().filter(|s| g.is_none_or(|g| s.generation == g))?;
+    let Some(link) = s.link.as_mut() else {
+        return None; // clear text: the caller sends it as before
+    };
+    s.sealed.resize(Link::sealed_len(body.len()), 0);
+    let ok = match link.seal_into(kind, body, &mut s.sealed) {
+        Ok(n) => send_bin(s.handle, &s.sealed[..n], timeout_ms),
+        Err(e) => {
+            log::warn!("link: seal failed ({e}); the link is closed");
+            false
+        }
+    };
+    Some(ok)
+}
+
+/// Sends one binary frame (an audio chunk) on the socket of generation `g`, from the audio
+/// task: sealed as the binary kind on version 3, as a WebSocket binary frame on version 2.
+/// ESP-IDF's WebSocket client takes its own lock per send, so this runs beside the main loop's
+/// messages. Waits at most `timeout_ms` for room in the socket's buffer. False if the socket is
+/// gone (or another one's) or the send failed.
+pub fn send_audio(g: u32, frame: &[u8], timeout_ms: u32) -> bool {
+    if let Some(ok) = send_sealed(Some(g), Kind::Binary, frame, timeout_ms) {
+        return ok;
+    }
+    send_raw(g, frame, timeout_ms)
 }
 
 fn hold_until_us() -> i64 {
@@ -85,6 +134,11 @@ pub fn configured() -> bool {
 
 pub struct Net {
     wifi: EspWifi<'static>,
+    /// What the next client asks for, and what the current one asked for.
+    next: Option<Attempt>,
+    pub asks: Attempt,
+    /// The kept buffer frames are opened into (version 3).
+    opened: Vec<u8>,
     _wifi_events: EspSubscription<'static, System>,
     ws: Option<EspWebSocketClient<'static>>,
     tx: Sender<Event>,
@@ -138,6 +192,9 @@ impl Net {
         wifi.connect()?;
         Ok(Self {
             wifi,
+            next: Some(Attempt::Plain),
+            asks: Attempt::Plain,
+            opened: Vec::new(),
             _wifi_events: wifi_events,
             ws: None,
             tx,
@@ -200,6 +257,8 @@ impl Net {
         if !self.wifi_up {
             return self.holding.then(hold_until_us);
         }
+        // Nothing to try (pairing stopped until a press).
+        self.next?;
         let at = self.retry_at?;
         if now < at {
             return Some(at);
@@ -209,8 +268,27 @@ impl Net {
         None
     }
 
+    /// What the next client asks for (None: nothing until [`Net::retry_in`] after a press), and
+    /// optionally when (else the backoff's own time).
+    pub fn set_next(&mut self, next: Option<Attempt>, after_ms: Option<i64>) {
+        self.next = next;
+        if let (Some(ms), None) = (after_ms, self.ws.as_ref()) {
+            self.retry_at = Some(now_us() + ms * 1000);
+        }
+    }
+
     fn connect(&mut self) {
         let Some(url) = URL else { return };
+        let Some(attempt) = self.next else { return };
+        self.asks = attempt;
+        // Version 3 asks for itself in the URL; plain `/device` stays version 2 byte for byte.
+        let v3;
+        let url = if attempt == Attempt::Plain {
+            url
+        } else {
+            v3 = format!("{url}{}v=3", if url.contains('?') { '&' } else { '?' });
+            v3.as_str()
+        };
         let cfg = EspWebSocketClientConfig {
             // We reconnect ourselves, with a backoff (a new client per attempt).
             disable_auto_reconnect: true,
@@ -238,6 +316,16 @@ impl Net {
                         drop(tx.send(Event::Text(g, t, s)));
                     }
                 }
+                // Version 3: every frame is binary (handshake or a sealed message).
+                Ok(WebSocketEventType::Binary(m)) => {
+                    if m.is_first() {
+                        partial.clear();
+                    }
+                    partial.extend_from_slice(m.data());
+                    if m.is_last() {
+                        drop(tx.send(Event::Binary(g, t, std::mem::take(&mut partial))));
+                    }
+                }
                 Ok(_) => {}
                 // esp-idf-svc reports the component's newer events (begin, finish, headers) and
                 // its error event as errors; a failed connect or a lost link always ends in
@@ -262,8 +350,8 @@ impl Net {
 
     fn drop_client(&mut self, now: i64) {
         self.open = false;
-        // The audio task's sends end before the client does.
-        *AUDIO_LINK.lock().unwrap() = None;
+        // The other senders' sends end before the client does (and the link with it).
+        *SOCKET.lock().unwrap() = None;
         if self.ws.take().is_some() {
             self.schedule_retry(now);
         }
@@ -279,7 +367,12 @@ impl Net {
     pub fn opened(&mut self, g: u32) -> bool {
         self.open = g == self.generation && self.ws.is_some();
         if let Some(ws) = self.ws.as_ref().filter(|_| self.open) {
-            *AUDIO_LINK.lock().unwrap() = Some((ws.handle() as usize, g));
+            *SOCKET.lock().unwrap() = Some(Socket {
+                handle: ws.handle() as usize,
+                generation: g,
+                link: None,
+                sealed: Vec::new(),
+            });
         }
         self.open
     }
@@ -332,9 +425,60 @@ impl Net {
         true
     }
 
-    /// Sends one text frame; false if there is no open socket or the send failed.
+    /// `NK` is done on the current socket: from now on every message on it is sealed.
+    pub fn install(&mut self, link: Link) {
+        if let Some(s) = SOCKET.lock().unwrap().as_mut() {
+            if s.generation == self.generation {
+                s.link = Some(link);
+            }
+        }
+    }
+
+    /// Whether the current socket carries the encrypted link.
+    pub fn encrypted(&self) -> bool {
+        SOCKET
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|s| s.generation == self.generation && s.link.is_some())
+    }
+
+    /// Opens a frame of the encrypted link in place: `frame` then holds the body (its own
+    /// allocation reused). None if there is no link or the frame does not verify (the link is
+    /// then closed for good: the caller ends the connection).
+    pub fn open_frame(&mut self, frame: &mut Vec<u8>) -> Option<Kind> {
+        let mut sock = SOCKET.lock().unwrap();
+        let link = sock
+            .as_mut()
+            .filter(|s| s.generation == self.generation)?
+            .link
+            .as_mut()?;
+        if self.opened.len() < frame.len() {
+            self.opened.resize(frame.len(), 0);
+        }
+        match link.open_into(frame, &mut self.opened) {
+            Ok((kind, body)) => {
+                frame.clear();
+                frame.extend_from_slice(body);
+                Some(kind)
+            }
+            Err(e) => {
+                log::warn!("link: a frame did not open ({e}); closing");
+                None
+            }
+        }
+    }
+
+    /// Sends one message; false if there is no open socket or the send failed. Sealed on
+    /// version 3, a text frame on version 2.
     pub fn send(&mut self, text: &str) -> bool {
-        let Some(ws) = self.ws.as_mut().filter(|_| self.open) else {
+        if !self.open {
+            return false;
+        }
+        if let Some(ok) = send_sealed(Some(self.generation), Kind::Text, text.as_bytes(), 1000) {
+            return ok;
+        }
+        let Some(ws) = self.ws.as_mut() else {
             return false;
         };
         match ws.send(FrameType::Text(false), text.as_bytes()) {

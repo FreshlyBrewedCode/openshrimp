@@ -72,33 +72,30 @@ nix develop -c bun run link:build                        # rebuild packages/link
     'CARGO_TARGET_DIR=/tmp/link-esp cargo check -p shrimp-link --target riscv32imac-esp-espidf -Zbuild-std=std,panic_abort'
   ```
 
-## For the firmware task (next)
+## The firmware (#132)
 
-- Depend on `shrimp-link` by path. It is `no_std` + `alloc`; on ESP-IDF `getrandom` uses
-  `esp_fill_random` (keep the radio on for real entropy, as the ADR says for the code).
-- **Run the handshake on a short-lived link thread with a 12 KB stack**, not on the main task
-  or the WebSocket client's event task (#83 measured 7.3 KB, 10.5 KB with the benchmark). Hand
-  the `Link` to the main loop; seal and open there with `seal_into` / `open_into` into buffers
-  the firmware keeps (no allocation per message: 0.11 ms per 200 B, 1.6 ms per 4 KB on the C6).
-- The device opens `/device?v=3`, sends frame 1 at once, reads frame 2, parses the `hub` message,
-  checks `hubId` against the pinned id (connect), signs with `sign::sign(seed, Mode::Connect,
-hub_id, &hash)` and sends `hello` (v 3) as the first transport message. A text frame on `?v=3`
-  means a hub too old: show "Hub too old".
-- Any `Err` from `open` closes the link: reconnect with the backoff.
-- **Pairing, the device's side** (the simulator's `client.ts` `pair()` is the reference, the
-  same steps): no pinned hub → open `/device?v=3` with `DeviceHandshake::pair()` (`NX`). No
-  frame 2 (the hub closed): no window, show "Looking for a hub", ask again in 2 s (calmer after
-  a minute). Frame 2: keep `Established.hub_key` and the `hub` message, `draw_code()` from the
-  radio-on RNG, show it (`ddd ddd`, the hub's name small). On `pake-start`:
-  `DevicePake::reply(code, h, m)` → `pake-reply {m, mac}`, show "Checking…". On `pake-confirm`:
-  `confirm(mac)` (an error: a fake hub; close, count a failure, never send the identity), then
-  `pair {v, device, profile, firmware, key, sig}` with `sign::sign(seed, Mode::Pair, hub_id, &h)`.
-  On `pake-fail`: "Pairing failed", count it, wait 10 s, new connection, new code; after three
-  in a row stop and wait for a press. On `paired {name}`: store `h0_id`, `h0_key`, `h0_name` in
-  NVS, close, reconnect with `NK`. An `NK` connect that gets no frame 2 after the socket opened:
-  "Can't verify the hub" (keep retrying, never unpin). `not-paired` over a verified `NK` link:
-  forget the hub and look again. Spike #110 measured the PAKE at 87 ms and 8.8 KB of stack for
-  the whole session on the link thread.
+Built as this section's plan said; the details are in [firmware.md](firmware.md#the-encrypted-link-and-pairing-132).
+
+- The firmware links `shrimp-link` through `shrimp-core`'s feature `link` (one copy:
+  `shrimp_core::link::shrimp_link`). `shrimp_core::link` holds what can run on the host: the
+  **plan** (which connection next, the migration from version 2, the fallback rules), the
+  **sessions** (`Connect`: `NK` then the `hello` signed over `h`; `Pair`: frame 2, the code,
+  `pake-reply`, the check of `pake-confirm`, `pair`, `paired`) and the **NVS layout** of the pin
+  (`h0_id`, `h0_key`, `h0_name`) behind a trait.
+- Host tests: the plan's rules (`plan.rs`), the sessions against a hub made of the crate's hub
+  side (`session.rs`), the NVS layout against the desk board's keys (`store.rs`), and
+  `crates/shrimp-core/tests/pair_with_hub.rs`: the same sessions against **the hub's real pairing
+  core** (`packages/hub/src/device-peer.ts`: `HubLinkSession`, `Pairing`, `Hub` behind a pipe).
+- The board runs the handshakes on a 12 KB link thread (`crates/shrimp-firmware/src/link.rs`);
+  the main loop sends the sealed `hello`, then seals and opens in buffers it keeps, under one
+  lock with the audio task (the nonces' order is the order on the wire).
+- **The desk board's migration:** with no pin it keeps version 2 until the hub's `pairing`
+  notice (README, "Pairing"), then asks to pair; pinned, it never falls back to clear text
+  ("Can't verify the hub", "Hub too old"); `forget-hub` or KEY at boot is the way back.
+- Still open: mDNS browse (the configured address stays), setup over USB for a factory-new
+  board, the QR code, refusing version 2 on the hub, "Forget hub" in the control centre (design
+  round 7). One snow resolver over `curve25519-dalek` 4 would drop the second copy of dalek and
+  `sha2` from the image (not done: it changes `shrimp-link` and its WebAssembly build).
 
 ## Pairing on the hub (#125)
 

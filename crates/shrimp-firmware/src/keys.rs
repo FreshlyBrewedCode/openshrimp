@@ -1,7 +1,11 @@
 //! The board's identity (ADR 0009): an Ed25519 seed drawn once from the hardware RNG and kept in
-//! NVS, and the id of the hub it is bound to (the first hub that let it in). The seed is never
-//! logged or sent; the public key goes to the log once per boot (the line `flash.sh` turns into
-//! a `device add` command and redacts) and in every `hello`.
+//! NVS, and the id of the hub it is bound to (the first hub that let it in, version 2). The seed
+//! is never logged or sent; the public key goes to the log once per boot (the line `flash.sh`
+//! turns into a `device add` command and redacts) and in every `hello`.
+//!
+//! Since #132 also **the pinned hub** (ADR 0010): its id, link key and name, learned by pairing,
+//! in the keys `h0_id`, `h0_key`, `h0_name` next to the old ones (`shrimp_core::link::store`:
+//! the layout, and why a downgrade still boots and connects the old way).
 //!
 //! The key is readable with physical access (no flash encryption, no eFuses): ADR 0009 accepts
 //! that; the identity is a login, not a vault.
@@ -10,11 +14,28 @@ use esp_idf_svc::{
     nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault},
     sys,
 };
+use shrimp_core::link::store::{self, Pin, Store};
 use shrimp_core::sign_in::{HubId, Identity, HUB_ID_LEN};
 
-const NAMESPACE: &str = "shrimp";
-const SEED: &str = "seed";
-const HUB: &str = "hub_id";
+const NAMESPACE: &str = store::NAMESPACE;
+const SEED: &str = store::SEED;
+const HUB: &str = store::HUB_ID;
+
+/// `EspNvs` as the core's [`Store`] (blobs by key).
+struct Nvs<'a>(&'a EspNvs<NvsDefault>);
+
+impl Store for Nvs<'_> {
+    type Error = sys::EspError;
+    fn get(&self, key: &str, buf: &mut [u8]) -> Result<Option<usize>, Self::Error> {
+        Ok(self.0.get_blob(key, buf)?.map(|b| b.len()))
+    }
+    fn set(&mut self, key: &str, value: &[u8]) -> Result<(), Self::Error> {
+        self.0.set_blob(key, value)
+    }
+    fn remove(&mut self, key: &str) -> Result<(), Self::Error> {
+        self.0.remove(key).map(|_| ())
+    }
+}
 /// Fresh seeds tried before giving up (a working RNG never needs a second).
 const ATTEMPTS: usize = 8;
 
@@ -23,6 +44,8 @@ pub struct Keys {
     pub identity: Identity,
     /// The hub this board signs in to; None until the first hub lets it in.
     pub hub: Option<HubId>,
+    /// The hub this board paired with (version 3): it connects to that one only.
+    pub pin: Option<Pin>,
 }
 
 /// 32 bytes from the hardware RNG. Callers make sure the RNG has entropy: Wi-Fi is started
@@ -62,6 +85,7 @@ impl Keys {
                 nvs.set_blob(SEED, id.seed())?;
                 // A new key is a new identity: whatever hub the old one knew is gone with it.
                 nvs.remove(HUB)?;
+                store::forget(&mut Nvs(&nvs))?;
                 log::info!(
                     "keys: new device key generated and stored (radio on: {radio_on}, {} ms)",
                     (crate::now_us() - t) / 1000
@@ -74,7 +98,13 @@ impl Keys {
             Some(b) if b.len() == HUB_ID_LEN => Some(hub),
             _ => None,
         };
-        Ok(Self { nvs, identity, hub })
+        let pin = store::load(&Nvs(&nvs));
+        Ok(Self {
+            nvs,
+            identity,
+            hub,
+            pin,
+        })
     }
 
     fn generate(radio_on: bool) -> anyhow::Result<Identity> {
@@ -107,11 +137,26 @@ impl Keys {
         Ok(())
     }
 
-    /// Forgets the hub: the next hub that lets the board in becomes its hub. The key stays.
+    /// Pins the hub this board just paired with (`paired`).
+    pub fn pin(&mut self, pin: Pin) -> anyhow::Result<()> {
+        store::save(&mut Nvs(&self.nvs), &pin)?;
+        self.pin = Some(pin);
+        Ok(())
+    }
+
+    /// Forgets the pinned hub only (the hub removed this device: `not-paired` over `NK`).
+    pub fn unpin(&mut self) -> anyhow::Result<bool> {
+        self.pin = None;
+        Ok(store::forget(&mut Nvs(&self.nvs))?)
+    }
+
+    /// Forgets the hub: the pinned one and the version 2 binding. The board goes back to
+    /// version 2 and the next hub that lets it in becomes its hub. The key stays.
     pub fn forget_hub(&mut self) -> anyhow::Result<bool> {
         let had = self.hub.take().is_some();
         self.nvs.remove(HUB)?;
-        Ok(had)
+        let pinned = self.unpin()?;
+        Ok(had || pinned)
     }
 }
 

@@ -51,8 +51,9 @@ const ES7210: u8 = 0x40;
 /// The gain of MIC1 and MIC2 (dB): the maximum, chosen in the spoken test (#88).
 pub const GAIN_DB: f32 = 37.5;
 /// After a fresh start, drop this many blocks (the codec's state machine and high-pass filter
-/// settle; spike #88 dropped 300 ms).
-pub const SETTLE_BLOCKS: usize = 15;
+/// settle). #123 measured 3 zero blocks, then the level within about 8 blocks (160 ms); 8 keeps
+/// 140 ms more of the first word than the 15 spike #88 started with (#132).
+pub const SETTLE_BLOCKS: usize = 8;
 /// Blocks kept while the hub has not taken the listen yet.
 pub const PREROLL: usize = 5;
 /// A level reading for the overlay every this many blocks (100 ms).

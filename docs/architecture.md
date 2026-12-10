@@ -158,7 +158,9 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   any `ack`, so no audio reaches it.
 - Pairing (#125): the `pake-start`, `pake-reply`, `pake-confirm`, `pake-fail`, `pair` and
   `paired` messages inside `NX`, their own unions (`PairHubMessage`, `PairDeviceMessage`), read
-  only by the hub's pairing core; on a connect link they are fatal.
+  only by the hub's pairing core; on a connect link they are fatal. `pairing` (hub → device,
+  #132, version 2 only): a pairing window opened or closed, so a board paired the old way asks to
+  pair and moves to the encrypted link; additive.
 
 JSON on the wire for now; a compact binary encoding (e.g. CBOR) is a later optimisation behind
 the same schema. In the hub, devices connect at `ws://127.0.0.1:7970/device`, and boards on the

@@ -1,8 +1,12 @@
 //! Commands over the USB serial port (the one `flash.sh` logs from), one per line. The log
 //! itself stays on ESP-IDF's console; this only reads what the host types.
 //!
-//! - `forget-hub`: forget the hub this board is bound to (the key stays), so it can be paired
-//!   with another hub. The same as holding KEY for 3 s at boot.
+//! - `forget-hub`: forget the hub this board is bound to and the hub it pinned at pairing (the
+//!   key stays): it goes back to version 2 and can be paired again or with another hub. The
+//!   same as holding KEY for 3 s at boot.
+//! - `pair-code`: print the pairing code, only while the pairing screen shows it (for the owner
+//!   at the cable: the cable is physical access to the device, ADR 0010). Otherwise it says
+//!   there is none.
 //! - `key`: print the public key line again (the one `flash.sh` reads).
 //! - `press <button> [long|hold=<ms>]`: a press of `top`, `middle` or `bottom` (also `left`,
 //!   `right`, `up`, `down`, `select`, or the pins `boot`, `pwr`, `key`): the button goes down
@@ -179,6 +183,7 @@ fn parse(cmd: &str) -> Option<Event> {
     let mut words = cmd.split_whitespace();
     let ev = match words.next()? {
         "forget-hub" => Event::ForgetHub,
+        "pair-code" => Event::PairCode,
         "key" => Event::PrintKey,
         "status" => Event::Status,
         "bench" => Event::Bench,

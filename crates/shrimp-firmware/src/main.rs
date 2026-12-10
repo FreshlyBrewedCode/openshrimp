@@ -44,6 +44,13 @@
 //! from then on; holding KEY (the right button) for 3 s at boot or the serial command `forget-hub` ([`console`])
 //! forgets it. Numbers go to the log on lines starting with `NUM|` (see
 //! docs/agents/firmware.md).
+//!
+//! The encrypted link and pairing (#132, ADR 0010): `shrimp_core::link::Plan` says what each
+//! connection asks for. A board without a pinned hub keeps version 2 until the hub says a
+//! pairing window is open (`pairing`), then asks to pair (`NX`, the code on screen); once paired
+//! it connects with `NK` only, never in clear text again ("Can't verify the hub" if the hub
+//! cannot prove its key; forgetting the hub is the way back). The handshakes run on the link
+//! thread ([`link`]); the main loop seals and opens everything after them ([`net`]).
 
 mod audio;
 mod bench;
@@ -52,6 +59,7 @@ mod clock;
 mod console;
 mod hub;
 mod keys;
+mod link;
 mod motion;
 mod net;
 mod panel;
@@ -78,6 +86,8 @@ use shrimp_core::frame::{frame_of, Frame, FrameLayout};
 use shrimp_core::idle::{self, Idle, News, Power, Seen};
 use shrimp_core::input::{button_choice, ButtonChoice, Outbox};
 use shrimp_core::layout::Answer;
+use shrimp_core::link::shrimp_link::Kind;
+use shrimp_core::link::{Attempt, Connected, Ending, PairShow, Pin, Plan, Shows};
 use shrimp_core::morph::Content;
 use shrimp_core::overlay::{self as ov, DoublePress, Overlay};
 use shrimp_core::press::{Act, Presses, View};
@@ -148,6 +158,16 @@ pub enum Event {
     Closed(u32, i64),
     /// A text frame from client `.0`.
     Text(u32, i64, String),
+    /// A binary frame from client `.0` (version 3: a handshake frame or a sealed message).
+    Binary(u32, i64, Vec<u8>),
+    /// The link thread finished `NK` on client `.0`: the link and the sealed `hello`.
+    LinkUp(u32, Box<Connected>),
+    /// The link thread's connection `.0` ended this way (with the pin after `paired`).
+    LinkEnd(u32, Ending, Option<Pin>),
+    /// The pairing screen changes (the code, "Checking").
+    PairShow(u32, PairShow),
+    /// Serial command `pair-code`.
+    PairCode,
     /// A button went down (true) or up, from the buttons or the serial command `press`.
     Edge(Button, bool, i64),
     /// Serial command `press <button> hold=<ms>`: the console sent the down edge; the main loop
@@ -323,15 +343,19 @@ enum Link {
     Down,
     /// Socket open, waiting for the hub's `challenge` since this time.
     Challenge(i64),
+    /// Version 3: socket open, the link thread runs the handshake (or the pairing session).
+    Handshake,
     /// `hello` sent, waiting for `welcome`.
     Hello,
     Live,
 }
 
-/// A signed `hello`: the public key and the signature, unpadded base64url.
-fn hello_json(key: &str, sig: &str) -> String {
+/// A signed `hello` of protocol version `v`: the public key and the signature, unpadded
+/// base64url.
+fn hello_json(v: u32, key: &str, sig: &str) -> String {
     let firmware = format!("{VERSION}+{BUILD}");
     let mut h = Hello::new(DEVICE, &firmware);
+    h.v = v;
     // Three buttons, no touch: a Choice is answered with the buttons.
     h.touch = false;
     // The microphones (ES7210): voice capture (#123).
@@ -339,6 +363,11 @@ fn hello_json(key: &str, sig: &str) -> String {
     h.key = Some(key);
     h.sig = Some(sig);
     h.to_json()
+}
+
+/// The `hello` of version 3 (signed over `h`), for the link thread.
+fn hello_v3(key: &str, sig: &str) -> String {
+    hello_json(shrimp_core::protocol::LINK_PROTOCOL_VERSION, key, sig)
 }
 
 /// The one log line with the whole public key: `flash.sh` turns it into the `device add`
@@ -629,6 +658,8 @@ fn main() -> anyhow::Result<()> {
     // way into its channel (the bench's scenes).
     let mut capture = audio::Capture::new(tx.clone());
     let tx_local = tx.clone();
+    // The link thread's way back (#132).
+    let tx_link = tx.clone();
     if let Err(e) = console::start(tx.clone()) {
         log::warn!("console: no serial commands ({e})");
     }
@@ -660,6 +691,26 @@ fn main() -> anyhow::Result<()> {
             .map_or("none yet".to_string(), keys::hub_name)
     );
     log_heap("keys");
+    // The encrypted link (#132): what each connection asks for, from the pin (ADR 0010).
+    let mut plan = Plan::new(keys.pin.is_some());
+    match &keys.pin {
+        Some(p) => log::info!(
+            "link: paired with hub {} ({:?}): version 3 (NK) only",
+            keys::hub_name(&p.hub_id),
+            p.name
+        ),
+        None => log::info!(
+            "link: no pinned hub: version 2 until a hub opens a pairing window"
+        ),
+    }
+    if let Some(n) = net.as_mut() {
+        n.set_next(plan.next(), None);
+    }
+    // The link thread of the current version 3 connection, what the connection's end means
+    // (set before the close when the device knows), and whether a code was shown on it.
+    let mut link_thread: Option<link::Thread> = None;
+    let mut ending: Option<Ending> = None;
+    let mut pair_shown = false;
     // The hub id of the challenge we last signed: bound to on `welcome` if we have none yet.
     let mut signed_for: Option<HubId> = None;
     let mut challenge_warned = false;
@@ -729,6 +780,67 @@ fn main() -> anyhow::Result<()> {
     let (mut morphs, mut in_place, mut crisp_fallbacks) = (0u32, 0u32, 0u32);
     // Moves that stepped down to `draw_moving` (frames over budget).
     let mut moving_fallbacks = 0u32;
+
+    // A connection ended (closed, abandoned, Wi-Fi gone): the plan says what comes next, when,
+    // and what the screen says meanwhile (#132). `$n`: the `Net`.
+    macro_rules! link_ended {
+        ($n:expr, $t:expr, $e:expr) => {{
+            let t: i64 = $t;
+            let e: Ending = $e;
+            let attempt = $n.asks;
+            link_thread = None;
+            pair_shown = false;
+            ending = None;
+            if link != Link::Down {
+                t_down.get_or_insert(t);
+            }
+            link = Link::Down;
+            hub.reset();
+            // Nobody to talk to: the overlay closes (the hub sends it again after the next
+            // `welcome` if it is still open there).
+            talk.hub(Talk::idle(), t / 1000, &FontMeasure);
+            double.cancel();
+            let next = plan.ended(attempt, e, t / 1000);
+            log::info!(
+                "NUM|link|ended|attempt={attempt:?}|ending={e:?}|next={:?}|after_ms={:?}|shows={:?}",
+                next.attempt,
+                next.after_ms,
+                next.shows
+            );
+            $n.set_next(next.attempt, next.after_ms);
+            let hub_name = || keys.pin.as_ref().map_or_else(|| "hub".to_string(), |p| p.name.clone());
+            why = match next.shows {
+                // A refusal stays on screen while the board keeps trying and the hub keeps
+                // answering; a connect that fails (the hub is gone) says so instead.
+                Shows::Nothing
+                    if (e == Ending::Refused || why == Why::OtherHub)
+                        && matches!(
+                            why,
+                            Why::Refused(_) | Why::NotPaired(_) | Why::SignInFailed(_) | Why::OtherHub
+                        ) =>
+                {
+                    why.clone()
+                }
+                Shows::Nothing => {
+                    if $n.wifi_up() {
+                        Why::Hub
+                    } else {
+                        Why::Wifi
+                    }
+                }
+                Shows::Looking if plan.asked() => Why::Asking,
+                Shows::Looking => Why::Looking(fingerprint.clone()),
+                Shows::CantVerify => Why::CantVerify(hub_name()),
+                Shows::TooOld => Why::TooOld,
+                Shows::Failed { failures, .. } => Why::PairFailed {
+                    last: failures >= shrimp_core::link::plan::MAX_FAILURES,
+                },
+                Shows::Stopped => Why::PairStopped,
+                Shows::Paired => Why::Paired(hub_name()),
+            };
+            dirty = true;
+        }};
+    }
 
     // A button event to the hub (numbered, waits for the link).
     macro_rules! to_hub {
@@ -866,6 +978,13 @@ fn main() -> anyhow::Result<()> {
                     Why::SignInFailed(_) => control::Link::Refused("sign-in failed".into()),
                     Why::OtherHub => control::Link::Refused("other hub".into()),
                     Why::Refused(c) => control::Link::Refused(c.clone()),
+                    Why::Looking(_) | Why::PairStopped => control::Link::NotPaired,
+                    Why::Asking | Why::PairCode(..) | Why::Checking(_) | Why::Paired(_) => {
+                        control::Link::Refused("pairing".into())
+                    }
+                    Why::PairFailed { .. } => control::Link::Refused("pairing failed".into()),
+                    Why::CantVerify(_) => control::Link::Refused("can't verify".into()),
+                    Why::TooOld => control::Link::Refused("hub too old".into()),
                 }
             };
             control::Status {
@@ -1024,14 +1143,39 @@ fn main() -> anyhow::Result<()> {
                 Event::ForgetHub => {
                     match keys.forget_hub() {
                         Ok(true) => log::info!(
-                            "keys: hub forgotten (serial); the next hub that lets us in is ours"
+                            "keys: hub forgotten (serial); version 2, and the next hub that lets us in is ours"
                         ),
                         Ok(false) => log::info!("keys: no hub to forget"),
                         Err(e) => log::warn!("keys: forgetting the hub failed: {e}"),
                     }
-                    if why == Why::OtherHub {
+                    // Back to version 2 (ADR 0010: forgetting is the way back from "Can't
+                    // verify the hub"); a version 3 connection under way ends now.
+                    let pinned = plan.pinned();
+                    plan.forget();
+                    if why.refused() {
                         why = Why::Hub;
                         dirty = true;
+                    }
+                    if let Some(n) = net.as_mut() {
+                        if n.asks != Attempt::Plain || pinned {
+                            n.abandon(now_us());
+                            link_ended!(n, now_us(), Ending::Lost);
+                            n.set_next(plan.next(), Some(0));
+                        } else {
+                            n.set_next(plan.next(), None);
+                        }
+                    }
+                    continue;
+                }
+                Event::PairCode => {
+                    // Only while the pairing screen shows the code anyway (the owner at the
+                    // cable; ADR 0010).
+                    match &showing {
+                        Showing::NoHub(Why::PairCode(code, _)) => log::info!(
+                            "PAIR|code={}|type it on the hub (openshrimp device pair)",
+                            core::str::from_utf8(&code.0).unwrap_or("?")
+                        ),
+                        _ => log::info!("PAIR|no code on screen"),
                     }
                     continue;
                 }
@@ -1139,8 +1283,11 @@ fn main() -> anyhow::Result<()> {
                         .map_or_else(|e| format!("battery=? ({e})"), |b| b.fields());
                     let t = ms_now();
                     log::info!(
-                        "NUM|status|uptime_s={}|link={link:?}|showing={showing:?}|clock={:?}|pending_events={}|answers={}|widgets={}|moving={}|ticks={ticks}|free={free}|min_free={min}|idle={:?}|quiet_s={}|bright={panel_level}|preview={}|budget={}|floor={}|{battery}",
+                        "NUM|status|uptime_s={}|link={link:?}|attempt={:?}|encrypted={}|pinned={}|showing={showing:?}|clock={:?}|pending_events={}|answers={}|widgets={}|moving={}|ticks={ticks}|free={free}|min_free={min}|idle={:?}|quiet_s={}|bright={panel_level}|preview={}|budget={}|floor={}|{battery}",
                         (now_us() - t_boot) / 1_000_000,
+                        net.as_ref().map(|n| n.asks),
+                        net.as_ref().is_some_and(|n| n.encrypted()),
+                        plan.pinned(),
                         clock.source,
                         outbox.pending().len(),
                         hub.answers.len(),
@@ -1313,6 +1460,93 @@ fn main() -> anyhow::Result<()> {
             // A message made on the board passes as one from the current connection.
             let e = match e {
                 Event::Local(text) => Event::Text(LOCAL, now_us(), text),
+                // Version 3 (#132): a frame of the established link is opened here (into the
+                // frame's own buffer) and handled as the text message it carries; a handshake
+                // or pairing frame goes to the link thread.
+                Event::Binary(g, t, mut frame) => {
+                    if !n.current(g) {
+                        continue;
+                    }
+                    if n.encrypted() {
+                        match n.open_frame(&mut frame) {
+                            Some(Kind::Text) => match String::from_utf8(frame) {
+                                Ok(text) => Event::Text(g, t, text),
+                                Err(_) => continue,
+                            },
+                            // The hub sends no binary kind (yet); a newer kind is ignored.
+                            Some(_) => continue,
+                            None => {
+                                // A frame that does not verify closes the link for good.
+                                n.abandon(now_us());
+                                link_ended!(n, t, Ending::Lost);
+                                continue;
+                            }
+                        }
+                    } else {
+                        match &link_thread {
+                            Some(th) => {
+                                th.frame(frame);
+                            }
+                            None => log::warn!("ws: a binary frame on a version 2 link; ignored"),
+                        }
+                        continue;
+                    }
+                }
+                Event::LinkUp(g, done) => {
+                    if !n.current(g) || link != Link::Handshake {
+                        continue;
+                    }
+                    // The `hello` first (sealed with the link's first nonce), then the link is
+                    // the socket's: everything after it is sealed and opened by the main loop.
+                    let done = *done;
+                    let sent = net::send_raw(g, &done.hello, 1000);
+                    n.install(done.link);
+                    link_thread = None;
+                    link = Link::Hello;
+                    log::info!(
+                        "NUM|link|nk_up|hub={:?}|hello_sent={sent}|since_open_ms={}",
+                        done.hub_name,
+                        t_open.map_or(-1, |o| (now_us() - o) / 1000)
+                    );
+                    log_heap("link_up");
+                    continue;
+                }
+                Event::PairShow(g, show) => {
+                    if !n.current(g) {
+                        continue;
+                    }
+                    why = match show {
+                        PairShow::Code { code, hub } => {
+                            pair_shown = true;
+                            log::info!("pair: the code is on screen (hub {hub:?}); `pair-code` prints it at the cable");
+                            // The person has to read it: a dimmed or dark screen wakes.
+                            idle.news(News::Attention, now_us() / 1000);
+                            Why::PairCode(screens::Code(code), hub)
+                        }
+                        PairShow::Checking { hub } => Why::Checking(hub),
+                    };
+                    dirty = true;
+                    continue;
+                }
+                Event::LinkEnd(g, e, pin) => {
+                    if !n.current(g) {
+                        continue;
+                    }
+                    let mut e = e;
+                    if let Some(pin) = pin {
+                        let name = pin.name.clone();
+                        match keys.pin(pin) {
+                            Ok(()) => log::info!("keys: paired; hub {name:?} pinned (version 3 from now on)"),
+                            Err(err) => {
+                                log::warn!("keys: storing the pinned hub failed ({err}); not paired");
+                                e = Ending::Dropped;
+                            }
+                        }
+                    }
+                    n.abandon(now_us());
+                    link_ended!(n, now_us(), e);
+                    continue;
+                }
                 e => e,
             };
             match e {
@@ -1329,12 +1563,11 @@ fn main() -> anyhow::Result<()> {
                         clock.start_sntp();
                     } else {
                         log::warn!("wifi: link down");
-                        why = Why::Wifi;
-                        if link != Link::Down {
-                            link = Link::Down;
-                            hub.reset();
-                            talk.hub(Talk::idle(), t / 1000, &FontMeasure);
-                            double.cancel();
+                        if link != Link::Down || link_thread.is_some() {
+                            // Wi-Fi is down already: the screen says so (or the plan's own).
+                            link_ended!(n, t, Ending::Lost);
+                        } else {
+                            why = Why::Wifi;
                         }
                         t_down.get_or_insert(t);
                     }
@@ -1351,11 +1584,31 @@ fn main() -> anyhow::Result<()> {
                     );
                     log_heap("ws_open");
                     hub.reset();
-                    link = Link::Challenge(t);
                     challenge_warned = false;
                     signed_for = None;
-                    // Frees the challenge if it came with the upgrade answer (see `Net::ping`).
+                    // Frees the challenge if it came with the upgrade answer (see `Net::ping`);
+                    // on version 3 the device speaks first, and the pong is harmless.
                     n.ping();
+                    let job = match n.asks {
+                        Attempt::Plain => {
+                            link = Link::Challenge(t);
+                            continue;
+                        }
+                        Attempt::Connect => keys.pin.clone().map(link::Job::Connect),
+                        Attempt::Pair => Some(link::Job::Pair),
+                    };
+                    let setup = link::Setup {
+                        seed: *keys.identity.seed(),
+                        device: DEVICE,
+                        firmware: format!("{VERSION}+{BUILD}"),
+                        hello: hello_v3,
+                    };
+                    link = Link::Handshake;
+                    link_thread = job.and_then(|j| link::start(g, j, setup, tx_link.clone()));
+                    if link_thread.is_none() {
+                        n.abandon(now_us());
+                        link_ended!(n, t, Ending::Lost);
+                    }
                 }
                 Event::Closed(g, t) => {
                     if !n.closed(g, t) {
@@ -1364,24 +1617,28 @@ fn main() -> anyhow::Result<()> {
                     if link == Link::Live {
                         log::info!("ws: closed, reconnecting");
                     }
-                    let was_open = link != Link::Down;
-                    if was_open {
-                        t_down.get_or_insert(t);
-                    }
-                    link = Link::Down;
-                    hub.reset();
-                    // Nobody to talk to: the overlay closes (the hub sends it again after the
-                    // next `welcome` if it is still open there).
-                    talk.hub(Talk::idle(), t / 1000, &FontMeasure);
-                    double.cancel();
-                    // A refusal stays on screen while the board keeps trying and the hub keeps
-                    // answering; a connect that fails (the hub is gone) says so instead.
-                    if !was_open || !why.refused() {
-                        why = if n.wifi_up() { Why::Hub } else { Why::Wifi };
-                    }
+                    // What the close means, when nothing said so before it (ADR 0010): a
+                    // pinned hub that closes before its frame 2 could not prove its key; a pair
+                    // request without frame 2 found no window; after the code, the attempt
+                    // ended without an outcome.
+                    let e = ending.take().unwrap_or(match (n.asks, link) {
+                        (Attempt::Connect, Link::Handshake) => Ending::CantVerify,
+                        (Attempt::Pair, Link::Handshake) if pair_shown => Ending::Dropped,
+                        (Attempt::Pair, Link::Handshake) => Ending::NoWindow,
+                        _ => Ending::Lost,
+                    });
+                    link_ended!(n, t, e);
                 }
                 Event::Text(g, t, text) => {
                     if g != LOCAL && !n.current(g) {
+                        continue;
+                    }
+                    // Clear text on `?v=3`: a hub from before version 3 (its `challenge`). A
+                    // pinned device never answers it (no fallback to clear text).
+                    if g != LOCAL && n.asks != Attempt::Plain && !n.encrypted() {
+                        log::warn!("hub: clear text on a version 3 link: the hub is too old");
+                        n.abandon(now_us());
+                        link_ended!(n, t, Ending::TooOld);
                         continue;
                     }
                     msgs += 1;
@@ -1407,6 +1664,18 @@ fn main() -> anyhow::Result<()> {
                                 listen_n = None;
                                 log::info!("NUM|talk|listen_taken|n={k}");
                                 capture.go();
+                            }
+                        }
+                        Effect::Pairing(open) => {
+                            log::info!("hub: a pairing window is {}", if open { "open" } else { "closed" });
+                            // A board paired the old way (no pin, version 2) asks to pair now.
+                            if g != LOCAL
+                                && n.asks == Attempt::Plain
+                                && plan.notice(open, t / 1000)
+                            {
+                                log::info!("link: leaving version 2 to ask the hub to pair");
+                                n.abandon(now_us());
+                                link_ended!(n, t, Ending::Lost);
                             }
                         }
                         Effect::Error(code) => {
@@ -1459,7 +1728,7 @@ fn main() -> anyhow::Result<()> {
                             let Some((hub_id, nonce)) = decode_challenge(&hub_id, &nonce) else {
                                 log::warn!("hub: challenge not understood (v {v}); not signing");
                                 n.abandon(now_us());
-                                link = Link::Down;
+                                link_ended!(n, t, Ending::Lost);
                                 continue;
                             };
                             if let Some(ours) = keys.hub.filter(|h| *h != hub_id) {
@@ -1469,18 +1738,18 @@ fn main() -> anyhow::Result<()> {
                                     keys::hub_name(&ours)
                                 );
                                 n.abandon(now_us());
-                                link = Link::Down;
-                                t_down.get_or_insert(t);
-                                if why != Why::OtherHub {
-                                    why = Why::OtherHub;
-                                    dirty = true;
-                                }
+                                why = Why::OtherHub;
+                                link_ended!(n, t, Ending::Lost);
                                 continue;
                             }
                             let t0 = now_us();
                             let sig = keys.identity.sign(PROTOCOL_VERSION, &hub_id, &nonce);
                             let sign_us = now_us() - t0;
-                            let sent = n.send(&hello_json(&public_key, &to_base64url(&sig)));
+                            let sent = n.send(&hello_json(
+                                PROTOCOL_VERSION,
+                                &public_key,
+                                &to_base64url(&sig),
+                            ));
                             log::info!(
                                 "NUM|signed_hello|sign_us={sign_us}|total_us={}|sent={sent}",
                                 now_us() - t0
@@ -1489,6 +1758,18 @@ fn main() -> anyhow::Result<()> {
                             link = Link::Hello;
                         }
                         Effect::Refused(code) => {
+                            // The hub closes the link next: what that close means (#132).
+                            ending = Some(match (n.asks, code.as_str()) {
+                                // The hub removed this device: forget the pinned hub, pair again.
+                                (Attempt::Connect, "not-paired") => {
+                                    match keys.unpin() {
+                                        Ok(_) => log::warn!("hub: this device was removed on the hub; the pinned hub is forgotten"),
+                                        Err(e) => log::warn!("keys: forgetting the pinned hub failed: {e}"),
+                                    }
+                                    Ending::Removed
+                                }
+                                _ => Ending::Refused,
+                            });
                             why = match code.as_str() {
                                 "not-paired" => {
                                     log::warn!("hub: NOT PAIRED: key fingerprint {fingerprint}; pair it with `openshrimp device add <name> <key>` (the key is on the KEY| line, `flash.sh` prints the command)");
@@ -1505,6 +1786,7 @@ fn main() -> anyhow::Result<()> {
                             dirty = true;
                         }
                         Effect::Welcome(hub_now, zone) => {
+                            plan.welcomed();
                             clock.hub_says(hub_now, t / 1000);
                             utc_offset = zone;
                             if keys.hub.is_none() {
@@ -1693,6 +1975,14 @@ fn main() -> anyhow::Result<()> {
                         double.first(ms);
                     } else if matches!(showing, Showing::Hub(_)) {
                         to_hub!(b, false, ms);
+                    } else if showing == Showing::NoHub(Why::PairStopped) && plan.press() {
+                        // Three wrong codes stopped pairing: a press asks again (ADR 0010).
+                        log::info!("input: {} asks to pair again", b.name());
+                        why = Why::Looking(fingerprint.clone());
+                        if let Some(n) = net.as_mut() {
+                            n.set_next(plan.next(), Some(0));
+                        }
+                        dirty = true;
                     } else {
                         log::info!("input: {} ignored (no hub on screen)", b.name());
                     }

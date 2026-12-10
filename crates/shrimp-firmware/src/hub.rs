@@ -47,6 +47,8 @@ pub enum Effect {
     Talk(Talk),
     /// Stop capturing audio (`stop`, voice): the main loop hands it to the overlay.
     Stop(StopReason),
+    /// A pairing window opened (true) or closed on the hub (#132; sent on version 2 only).
+    Pairing(bool),
     /// A non-fatal `error` (the code): the link stays. A listen the hub has not taken yet ends
     /// on it (a hub that does not know voice answers `listen-start` this way).
     Error(String),
@@ -222,6 +224,7 @@ impl Hub {
             HubMessage::Ack { n } => Effect::Ack(n),
             HubMessage::Talk(t) => Effect::Talk(t),
             HubMessage::Stop(r) => Effect::Stop(r),
+            HubMessage::Pairing { open } => Effect::Pairing(open),
             HubMessage::Unknown => Effect::None,
             HubMessage::Error {
                 code,

@@ -28,22 +28,23 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 
 ## What it does
 
-| Module                | What                                                                                                                                                                                       |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `main.rs`             | The loop: network, button and serial events over one channel; at rest a redraw per batch and per tick, a move's frames on their schedule                                                   |
-| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout)                                                         |
-| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device                                                                                       |
-| `buttons.rs`          | BOOT, PWR, KEY (left to right) polled and debounced; their edges run the core's one clock for presses (`press`), the table is `buttons::TABLE`                                             |
-| `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                                                                    |
-| `motion.rs`           | A move between two frames: the core's content morph on an absolute frame schedule, the crisp fallback, and its numbers                                                                     |
-| `keys.rs`             | The device key (Ed25519 seed in NVS) and the hub it is bound to                                                                                                                            |
-| `console.rs`          | Serial commands from the USB port: `forget-hub`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then); `talk`, `talk-stop`, `scene`, `mic` for measuring |
-| `audio.rs`            | Voice capture (#123): the ES7210 on the PMIC's I2C bus, I2S at 16 kHz, the audio task, the binary audio frames to the link (or a bench sink), the level                                    |
-| `bench.rs`            | Hub messages made on the board for measuring (`talk`, `talk-stop`, `scene`): the overlay in any state, widgets and scenes for moves                                                        |
-| `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                                                                                 |
-| `screens.rs`          | The device's own screens, made of the same widgets: boot, "no hub", "not paired", "sign-in failed", "other hub", the "No hub" strip                                                        |
-| `screen.rs`           | Draws a display list in column strips, right to left; skips strips (and rows) whose commands did not change                                                                                |
-| `panel.rs`, `pmic.rs` | The CO5300 over QSPI (brightness, sleep, wake), the AXP2101's rails, the panel's power-cycle reset, the battery and the power key (read), the power-off                                    |
+| Module                | What                                                                                                                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`             | The loop: network, button and serial events over one channel; at rest a redraw per batch and per tick, a move's frames on their schedule                                                                |
+| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout); `/device` or `/device?v=3`, sealing and opening (#132)              |
+| `link.rs`             | The link thread (#132): the version 3 handshakes (`NK`; pairing inside `NX`) on a 12 KB thread, frames in over a channel                                                                                |
+| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device                                                                                                    |
+| `buttons.rs`          | BOOT, PWR, KEY (left to right) polled and debounced; their edges run the core's one clock for presses (`press`), the table is `buttons::TABLE`                                                          |
+| `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                                                                                 |
+| `motion.rs`           | A move between two frames: the core's content morph on an absolute frame schedule, the crisp fallback, and its numbers                                                                                  |
+| `keys.rs`             | The device key (Ed25519 seed in NVS), the hub it is bound to (version 2) and the hub it pinned at pairing (version 3)                                                                                   |
+| `console.rs`          | Serial commands from the USB port: `forget-hub`, `pair-code`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then); `talk`, `talk-stop`, `scene`, `mic` for measuring |
+| `audio.rs`            | Voice capture (#123): the ES7210 on the PMIC's I2C bus, I2S at 16 kHz, the audio task, the binary audio frames to the link (or a bench sink), the level                                                 |
+| `bench.rs`            | Hub messages made on the board for measuring (`talk`, `talk-stop`, `scene`): the overlay in any state, widgets and scenes for moves                                                                     |
+| `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                                                                                              |
+| `screens.rs`          | The device's own screens, made of the same widgets: boot, "no hub", "not paired", "sign-in failed", "other hub", the "No hub" strip; pairing's (the code, "Can't verify", …)                            |
+| `screen.rs`           | Draws a display list in column strips, right to left; skips strips (and rows) whose commands did not change                                                                                             |
+| `panel.rs`, `pmic.rs` | The CO5300 over QSPI (brightness, sleep, wake), the AXP2101's rails, the panel's power-cycle reset, the battery and the power key (read), the power-off                                                 |
 
 **The connection** (protocol version 2, `packages/protocol/README.md`, "Sign-in"): the hub
 sends `challenge` when the socket opens; the board signs it and answers `hello` (profile
@@ -137,13 +138,66 @@ ADR 0009, step 1. The hub side (`openshrimp device add/list/remove`, `--lan`) is
 
   The next hub that lets the board in becomes its hub.
 
+## The encrypted link and pairing (#132)
+
+ADR 0010 with its amendments; the device side step by step in [link.md](link.md); the plan and
+the sessions are host-tested in `shrimp_core::link` (feature `link`, the firmware's).
+
+**Which connection, from what is stored** (`shrimp_core::link::Plan`):
+
+| The board has                                                                                                                                                                | It connects                                                                                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| no pinned hub (paired the old way, or forgotten)                                                                                                                             | **version 2, exactly as before** (`/device`, the challenge, a signed `hello`); flashing this firmware changes nothing on the wire                                           |
+| no pinned hub, and the hub says `pairing {open: true}` (sent to signed version 2 devices when `openshrimp device pair` opens a window, and after `welcome` while it is open) | leaves version 2 and asks to pair (`/device?v=3`, `NX`) up to 5 times, 2 s apart; no answer: back to version 2, notices ignored for 20 s                                    |
+| no pinned hub, version 2 refused (`not-paired`, `sign-in`, …)                                                                                                                | looks for a window: asks to pair every 2 s (6 s after a minute), version 2 again every 10th try (a key added by hand still gets in); "Not paired · on the hub: device pair" |
+| a pinned hub (`h0_id`, `h0_key`, `h0_name`)                                                                                                                                  | **`NK` only** (`/device?v=3`). Never version 2 again until the hub is forgotten                                                                                             |
+
+**Pairing on the board:** frame 1 (`NX`), the hub's frame 2 (its key and name), then a fresh
+code from the hardware RNG (radio on) on the panel: black, the hub's name in the byline, the six
+digits as the hero (`481 516`), "type it on your hub". `openshrimp device pair` asks for them;
+"Checking", then `pake-confirm` is checked before the board sends `pair` (signed over `h`);
+`paired` pins the hub (NVS) and the board reconnects with `NK` after 1.5 s ("Paired"). A wrong
+code: "Pairing failed", a new code after 10 s; three in a row: a board that has version 2 goes
+back to it (notices ignored for a minute), a board that looks stops ("press to try again": any
+button). The serial command `pair-code` prints the code while it is on screen (for setup at the
+cable without eyes on the panel); nothing else prints it.
+
+**Pinned:** `NK` to the pinned key; frame 2 must verify and name the pinned hub id, then `hello`
+(v 3) signed over `h`, sealed. The hub closes before frame 2 (another key: its config dir was
+replaced, or someone in the middle), or frame 2 does not verify: **"Can't verify · hold KEY at
+boot"**, tried again every 2 s, never in clear text. A hub that answers `?v=3` in clear text:
+"Hub too old" (every 5 s). `not-paired` over a verified `NK` link (`device remove`): the pin is
+forgotten and the board looks for a window. **The way back** from either: forget the hub (the
+serial `forget-hub`, or KEY held 3 s at boot: back to version 2). A long press in the control
+centre's hub tile comes with design round 7.
+
+**NVS** (namespace `shrimp`, `shrimp_core::link::store`, host-tested against the desk board's
+keys): pairing **adds** `h0_id` (16 bytes), `h0_key` (32), `h0_name` and never writes `seed`,
+`hub_id`, `settings` or the Wi-Fi driver's namespace. `h0_id` is written last and removed first,
+so a power cut leaves the board unpaired, never half paired. Firmware from before #132 reads none
+of the new keys: **a downgrade boots and connects the old way** (version 2 with `hub_id`, its key
+still in `devices.json`), and an upgrade again finds the pin.
+
+**Threads and memory:** the handshakes run on the **link thread** (`link.rs`, 12 KB stack from
+the heap while it lives; `NK` ends after frame 2, pairing lives as long as the session). Its
+`NUM|link|thread_end|stack_used=…` line is the high-water mark. After `NK` the main loop sends the
+sealed `hello` and owns the link: every message is sealed under the socket's lock (main loop,
+audio task) into a buffer kept with the socket, and opened in place into a buffer `Net` keeps
+(no allocation per message once grown).
+
+**Numbers in the log:** `NUM|link|nk|frame1_us=…|frame2_and_hello_us=…`, `NUM|link|nk_up|…`,
+`NUM|link|nx|frame1_us=…`, `NUM|link|pair_step|n=…|us=…` (frame 2, the PAKE, the confirmation and
+`pair`), `NUM|link|pair_end|…|session_ms=…`, `NUM|link|ended|attempt=…|ending=…|next=…`, and
+`status` gains `attempt`, `encrypted`, `pinned`.
+
 **Serial commands:** `console.rs` reads lines from the USB serial port (the USB-Serial-JTAG
 driver, next to ESP-IDF's console, which still writes the log). They stay in release builds:
 they are harmless, and agents and the playtest use them.
 
 | Command                            | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `forget-hub`                       | forget the hub the board is bound to (the key stays)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `forget-hub`                       | forget the hub the board is bound to and the hub it pinned at pairing (the key stays): back to version 2                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `pair-code`                        | print the pairing code (`PAIR\|code=…`), only while the pairing screen shows it (the owner at the cable); otherwise `PAIR\|no code on screen`                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `key`                              | print the `KEY\|` line again                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `press <button> [long\|hold=<ms>]` | a press of `top`, `middle`, `bottom`: the button's down edge now and its up edge after the hold (timed by the main loop: a thread per press leaked about 200 bytes each on ESP-IDF, 70 KB in the first soak) (60 ms; `long` 1200 ms; `hold=` 1 to 15000 ms), the same two edges a real button sends, so a hold of any length runs exactly as a finger would; also by place (`left`, `right`), by what it does (`up`, `select`, `down`) or by pin (`boot`, `pwr`, `key`). `top` = `left`. The first press on a dimmed or dark screen only wakes it, as a real one |
 | `wifi-drop <seconds>`              | disconnect the station for 1 to 600 s, then let it rejoin: link loss without touching the network                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -462,12 +516,15 @@ and the gain come from there.
 - **The frames:** `01`, the sequence number (u32 LE, from 0 per listen), 640 bytes of s16le mono:
   645 bytes every 20 ms, one WebSocket binary frame each, sent from the audio task
   (`net::send_audio`: ESP-IDF's client locks per send, so they go beside the main loop's text
-  frames; a send waits at most 50 ms for room in the socket).
+  frames; a send waits at most 50 ms for room in the socket). On version 3 (#132) each is sealed
+  as the link's binary kind (`0x02`, 662 bytes on the wire) under the socket's lock, so the
+  nonces stay in the order the frames go out.
 - **The audio task:** started at the first listen with a 6 KB stack, above the main loop's
   priority; it blocks on the I2S read and never busy-waits. After a capture it keeps the codec
   and the I2S channel open for 30 s (a conversation's next turn starts at once, dropping one block
   of the ring), then powers the codec down, deletes the channel and ends. A fresh start drops the
-  first 15 blocks (300 ms) while the codec settles.
+  first 8 blocks (160 ms) while the codec settles (15 until #132; #123 measured the level
+  settled within about 8).
 - **The level:** every 100 ms the task sends the main loop a reading (RMS and peak, dBFS). The
   overlay's bars follow it in 8 steps from −60 dBFS (flat) to −30 (the design's bars), redrawn
   only when the step changes (`NUM|talk_frame|listening|…|level=true`); above −52 dBFS counts as
@@ -858,7 +915,9 @@ curl -s -X PUT http://127.0.0.1:7978/api/agents/demo -H "Authorization: Bearer $
   in `networking.firewall.allowedTCPPorts`. Changing that is the user's call, not an agent's.
 - Listen only for the duration of the test, and stop the hub afterwards.
 - A board paired with a test hub is **bound** to that hub's id: `forget-hub` before you hand it
-  back (or it shows "Other hub" at the user's hub).
+  back (or it shows "Other hub" at the user's hub). A board **pinned** to a test hub by pairing
+  (version 3) shows "Can't verify" at any other hub: `forget-hub` (or KEY held at boot) takes it
+  back to version 2, and the user's hub pairs it again by its code.
 - What the board shows is what the simulator shows in Hub mode for the same hub (`bun run demo`
   on the same port, then open it), at rest.
 

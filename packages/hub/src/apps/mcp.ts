@@ -4,6 +4,7 @@ import { mcpGrant, type AppManifest, type WidgetSpec } from "@openshrimp/schema"
 import { mayApproveOutside, type AnswerSource } from "../connections/approver.ts";
 import { ConnectionProblem } from "../connections/client.ts";
 import { oneLine } from "../connections/elicit.ts";
+import { appAskQuestion, sourceName } from "../question.ts";
 import {
   OUTSIDE_YES_REFUSED,
   UNNAMED_YES_REFUSED,
@@ -196,11 +197,14 @@ export function askSpec(
   args: Record<string, unknown>,
   note?: string,
 ): WidgetSpec {
-  const values = Object.values(args)
-    .filter((v) => typeof v === "string" || typeof v === "number")
-    .map((v) => oneLine(String(v)))
-    .filter(Boolean);
-  const detail = note ?? cut(`${connection}${values.length ? `: ${values.join(", ")}` : ""}`, 40);
+  // The hub's question (question.ts): the tool's verb and its telling argument, the
+  // connection named; the card's detail line, the arguments that make the Yes.
+  const q = appAskQuestion(m.title, connection, { name: tool, ...(title ? { title } : {}) }, args, {
+    headlineMax: 40,
+  });
+  const lines = q.detail.filter((l) => l.label !== "asked by").map((l) => l.value);
+  const detail =
+    note ?? cut(`${sourceName(connection)}${lines.length ? `: ${lines.join(", ")}` : ""}`, 40);
   return {
     schemaVersion: 2,
     root: "widget",
@@ -210,7 +214,7 @@ export function askSpec(
         props: { status: "needs-you", kind: appKind(m) },
         children: ["question", "choice", "label", "detail"],
       },
-      question: { type: "Headline", props: { text: cut(`May I ${toolWords(tool, title)}?`, 40) } },
+      question: { type: "Headline", props: { text: q.headline } },
       choice: {
         type: "Choice",
         props: {

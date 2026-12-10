@@ -248,7 +248,11 @@ export class Voice {
       party,
       ...(context ? { context } : {}),
     });
-    if (!r.ok) this.log(`voice: the sentence from ${by} was refused: ${r.error}`);
+    if (!r.ok) {
+      this.log(`voice: the sentence from ${by} was refused: ${r.error}`);
+      // Never lost silently: the device that heard it is told (a calm bubble).
+      this.opts.talk.tellRefused(party, r, "say");
+    }
   }
 
   /** The hot words now (none when collecting them fails: a sentence never fails for them). */

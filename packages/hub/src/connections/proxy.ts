@@ -1,5 +1,4 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { TALK_TEXT_MAX as REPLY_LIMIT } from "@openshrimp/protocol";
 import type { Log } from "../hub.ts";
 import type { SecretStore } from "../secrets/index.ts";
 import type { OutsideAsker, OutsideAnswer } from "./approver.ts";
@@ -7,12 +6,13 @@ import { ConnectionProblem, Upstream, type UpstreamOptions } from "./client.ts";
 import {
   confirmationOf,
   elicitQuestion,
-  oneLine,
+  elicitWords,
   refusedWhy,
   type ElicitAnswer,
   type ElicitParams,
 } from "./elicit.ts";
 import { SignIns, type SignInState } from "./oauth/index.ts";
+import { looseningQuestion, serverAsksQuestion, toolQuestion } from "../question.ts";
 import {
   connectionsStamp,
   ConnectionsError,
@@ -344,7 +344,10 @@ export class Connections {
     let answer: OutsideAnswer | null = null;
     if (setting === "asks") {
       answer = this.o.asker
-        ? await this.o.asker.askOutside({ tool: label, question: toolQuestion(c, tool, args) })
+        ? await this.o.asker.askOutside({
+            tool: label,
+            question: toolQuestion(c, tool, args, { now: Date.now() }),
+          })
         : { yes: false, why: "nobody" };
       if (!answer.yes) {
         this.audit(label, setting, answer, "not run");
@@ -408,7 +411,7 @@ export class Connections {
             tool: `${label} (setting)`,
             loosening: true,
             loosen: { connection: c, tool: t },
-            question: cut(`Let ${c} ${toolWords(tool)} without asking from now on?`, REPLY_LIMIT),
+            question: looseningQuestion(c, tool),
           })
         : { yes: false, why: "nobody" };
       if (!answer.yes) {
@@ -609,7 +612,14 @@ export class Connections {
       return { action: "decline" };
     }
     const answer: OutsideAnswer = this.o.asker
-      ? await this.o.asker.askOutside({ tool: label, question: elicitQuestion(c, params, confirm) })
+      ? await this.o.asker.askOutside({
+          tool: label,
+          question: serverAsksQuestion(
+            c,
+            elicitWords(params, confirm),
+            elicitQuestion(c, params, confirm),
+          ),
+        })
       : { yes: false, why: "nobody" };
     this.log(
       `audit: connection ${label}: ${answerWords(answer)} → ${answer.yes ? "accepted" : "declined"}`,
@@ -637,29 +647,6 @@ function sameReach(a: Connection, b: Connection): boolean {
   const { tools: _a, ...ra } = a;
   const { tools: _b, ...rb } = b;
   return JSON.stringify(ra) === JSON.stringify(rb);
-}
-
-/** "send mail", from the tool's title or name. */
-function toolWords(t: ToolInfo): string {
-  const w = oneLine(t.title ?? t.name)
-    .replace(/[_-]+/g, " ")
-    .trim();
-  return w.charAt(0).toLowerCase() + w.slice(1);
-}
-
-/**
- * The approval's question, written by the hub from the tool and its arguments, short enough
- * for the bubble: `mail: may I send mail (robin@example.com, "I'm late")?`.
- */
-export function toolQuestion(connection: string, t: ToolInfo, args: Args): string {
-  const values = Object.values(args)
-    .filter((v) => typeof v === "string" || typeof v === "number")
-    .map((v) => oneLine(String(v)))
-    .filter(Boolean)
-    .slice(0, 3)
-    .map((v) => cut(v, 40));
-  const what = values.length ? ` (${cut(values.join(", "), 80)})` : "";
-  return cut(`${connection}: may I ${toolWords(t)}${what}?`, REPLY_LIMIT);
 }
 
 function answerWords(a: OutsideAnswer): string {

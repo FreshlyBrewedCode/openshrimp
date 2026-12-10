@@ -692,9 +692,50 @@ The interface the talk flow uses (`Brain` in `brain/brain.ts`):
   sending the user's files out (found in #117's review: `Read` had gone to Claude Code as allowed
   everywhere). The harness's other tools only reach the table when Claude Code asks: what it
   runs without asking in its mode `default` (read-only commands, its task list, its own
-  scheduling) runs. The hub writes the question from the tool and its input
-  (`May I run "git push"?`, `May I write ~/notes.md?`), cut to the bubble; a command longer than
-  100 characters shows its start and its end, so a tail can't hide behind the cut.
+  scheduling) runs. The hub writes the question from the tool and its input ("Approval
+  questions", below): `Run git? “git push”`, `Write notes.md? Path: “~/notes.md”`; a command
+  longer than 100 characters shows its start and its end, so a tail can't hide behind the cut.
+
+  **Approval questions** (`question.ts`; every one the hub asks: the brain's tools, a
+  connection's tool, loosening a setting, a server's own confirmation, an app's ask card). The
+  hub writes every question itself, never the model, as three parts:
+
+  - **headline** (≤ 60 characters, plain words; the bubble's first words, the phone's headline,
+    the CLI's `?` line): the hub's verb from a table over the tool's `title` annotation or its
+    name's words (`send_*`, `reply`, `forward`, `create_*`/`add_*` → "Add to …", `update_*` →
+    "Change …", `delete_*`/`remove_*`, `trash_*`, `archive_*`, `mark_*_read`, `label_*`,
+    `respond_*`, …; `create_draft` → "Write a draft"), plus at most one telling argument chosen
+    **by its key name** (a recipient: `to`, `recipients`, `attendees`, …; a name: `title`,
+    `summary`, `subject`, `name`; a time: `start`, `when`, `date`, shown as "Fri 15:00" in the
+    hub's zone; a path's last part; a URL's host), never by guessing content. Examples: "Send mail
+    to robin@example.com?", "Add to Calendar: Dentist, Fri 15:00?", "Gmail: send a message to
+    robin@example.com?", "Run git?", "Run apt as root?", "Run cd and more?", "Build the app Water
+    count?".
+  - **detail**: every argument as a labelled line (`file_path` → "file path"), the telling ones
+    first, each one line and cut (200 characters; a command 600, its start and end), at most 8.
+    The phone's detail area and the CLI show it; a talk message carries it as `detail`.
+  - **text** (≤ 140, the device's bubble, `talk.text`): the headline, then what the Yes rests on
+    that the headline does not show, labelled and quoted: a recipient shown only by name, every
+    `cc`/`bcc`, the subject, the time, the body; a command's start and end; a path; a URL.
+    Longer than a bubble, the overlay shrinks it, then pages it.
+
+  **The frame can't be forged:** server titles, tool names and argument values are data. A value
+  goes into the headline only when it is short (≤ 32) and plain: letters, digits and a little
+  punctuation, never `?`, `!`, quotes or line breaks, and no "yes", "approve", "allow",
+  "confirm", "press", "tap", "click", "ignore"; otherwise the headline goes without it ("Send
+  mail?") and the bubble shows it after a label, in the hub's quotes (its own quotes made plain).
+  A title that looks like a question or an order ("Approve this now? Yes") is not used: the tool
+  shows by its name, and a name that is not a plain identifier as "one of its tools". Control,
+  zero-width, direction (bidi) and line-separator characters are taken out everywhere. Every
+  question names its source when that is not the assistant itself: the connection ("Gmail: …",
+  unless the words name it already: "Add to Calendar: …"), "Mail asks: …" for a server's own
+  confirmation, the app's name on its ask card. Tests: `question.test.ts` (Google's Gmail and
+  Calendar tools, the fake servers, the hub's app tools, Claude Code's tools, and the forging
+  attempts).
+
+  **One language:** hub-written questions are English, also in an exchange in German. A
+  translation would put words the hub did not write (or a table per language) inside the frame;
+  until there is a reason, the questions stay in one language.
 
   **Refused without asking (#140's review):** a file tool on the hub's own files (its data,
   config and state dirs outside the brain's folder: the app requests `openshrimp app approve |
@@ -792,13 +833,37 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
   once and its `say` is refused ("show a widget instead"), with one calm log line until the hour
   has room again and a `by itself REFUSED` entry in the brain log. `GET /health` and
   `GET /api/say` carry `selfStarted: {lastHour, max}`; `brain status` prints it.
-- **One exchange at a time.** A sentence while the user's turn runs is refused with `409`
-  ("busy"); there is no queue for sentences. **Dismiss** cancels the running turn and returns to
-  idle at once; after a reply that ends (`done`) it only closes the bubble and the brain works
-  on unseen (it answered first and the work follows: a widget, a timer; the first spoken
-  playtest cut a screen clean-up in half). Such a turn is not busy: the user may talk again,
-  and their next sentence ends it; it comes back on the overlay only through `reply`, `say` or
-  an approval (both wait, like a turn of its own, while the user is in another exchange).
+- **One exchange at a time.** **Dismiss** cancels the running turn and returns to idle at once;
+  after a reply that ends (`done`) it only closes the bubble and the brain works on unseen (it
+  answered first and the work follows: a widget, a timer; the first spoken playtest cut a screen
+  clean-up in half). It comes back on the overlay only through `reply`, `say` or an approval
+  (both wait, like a turn of its own, while the user is in another exchange).
+- **The next sentence right after a reply** (#166 found that one in the gap between the bubble
+  and the turn's end was refused as busy; with "reply first, then the work" the gap is seconds).
+  Once the brain has replied in a turn that still runs (done or awaiting, the bubble on show or
+  closed), the person may speak again at once:
+
+  | What comes                                                                          | Before (base of this change)                        | Now                                                                                                                           |
+  | ----------------------------------------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+  | a typed sentence (API, CLI, a device's `say`) after a reply, the turn still running | `409` busy (a device: nothing shown)                | **waits** for the turn's end (`200`, `busy: true`, the overlay shows thinking), then goes as the next turn                    |
+  | a listen (`listen-start`) then, from the owner                                      | `stop busy`                                         | taken: listening, the audio streams; its sentence waits as above                                                              |
+  | after the user closed the done bubble                                               | the next sentence **cancelled** the work            | it waits for the work's end; the work is not cancelled                                                                        |
+  | the old turn's own later `reply`/`say` meanwhile                                    | shown                                               | not shown (the brain is told "the user has moved on"; the brain log has it)                                                   |
+  | the old turn asks an approval meanwhile                                             | —                                                   | asked while the sentence waits (thinking); refused while the person is still speaking                                         |
+  | the turn ends while the person still speaks                                         | its bubble showed over the listen                   | nothing of it shows; the sentence goes as a turn of its own                                                                   |
+  | a second sentence while one waits                                                   | —                                                   | `409` busy ("a sentence already waits"); a device gets the calm bubble "I'm still on the last one. Say it again in a moment." |
+  | a sentence or listen **before** the first reply (thinking)                          | `409` / `stop busy`                                 | the same (the person waits or dismisses); a device's refused sentence now gets the calm bubble too                            |
+  | another device's listen or sentence                                                 | `stop busy` and "I'm talking on your other shrimp." | the same (talk ownership)                                                                                                     |
+  | dismiss while a sentence waits                                                      | —                                                   | the turn before it is cancelled and the sentence dropped, both in the log                                                     |
+  | dismiss during the next sentence's listen                                           | —                                                   | the listen closes; the old turn by its reply's rule (done: works on; awaits: cancelled)                                       |
+  | the old turn works on past `NEXT_WAIT_MS` (120 s)                                   | —                                                   | it is cancelled and the waiting sentence goes                                                                                 |
+
+  At most one sentence waits. No path drops a sentence silently: a refused one is a `409` to the
+  API and the CLI and a calm bubble on a device (also a spoken one refused after its
+  transcription), and a dropped one (dismiss) is logged. Tests: `talk.test.ts` "the next
+  sentence right after a reply" (the fake brain's slow turns), `talk-owner.test.ts` (two paired
+  devices: the owner's follow-up listen streams and waits, the other's double press is refused).
+
 - **`reply`** is offered only to the hub's own brain (its in-memory token), first in its tool
   list: `text` up to **140** characters (`REPLY_LIMIT`, said in the description; a longer text is
   refused with the limit, so the model shortens it) and `done`. Without a `reply`, the model's
@@ -1004,7 +1069,9 @@ language`, read by the hub at start; a bad file is logged and counts as `auto`; 
   the hub's own `listening` needs the device to start capture itself (protocol README,
   "Listening the hub opens"); a `listen-end` with no `listen-start` before it is logged as "no
   audio was recorded".
-  Listening is refused (`stop` `busy`) while the user's turn runs or a question waits.
+  Listening is refused (`stop` `busy`) while the user's turn runs before its first reply, while a
+  sentence already waits, or while a question waits; after a reply it is taken (the talk flow,
+  "The next sentence right after a reply").
 - **Only on the press:** no end-of-speech detection, no auto-send after a pause (the user's
   decision for now). Everything said goes to the brain: no phrase grammar. No hosted speech to
   text.
@@ -1427,8 +1494,8 @@ nix develop -c bun run hub connection logout gmail       # revoke at the server,
   search. Fixed names also keep the allowed list and the fence stable.
 - **Approvals are enforced at the hub:** the three tools run without the harness asking; for a
   tool set to `asks`, the hub itself shows the overlay's approval (the question written from the
-  tool and its arguments, `mail: may I send mail (robin@example.com, I'm late)?`, cut to the
-  bubble) and waits; no answer in 120 s is a No. One question at a time; a turn the brain
+  tool and its arguments, "Approval questions" above: `Send mail to robin@example.com? Body:
+“I'm late”`, with the headline and the labelled detail) and waits; no answer in 120 s is a No. One question at a time; a turn the brain
   started by itself does not interrupt the user's exchange (the call is refused as busy).
 - **Who may say Yes to an outside action** (one call of a connection's tool): **this
   machine's CLI key** (`openshrimp say --yes`) and a shrimp on an **encrypted (version 3),

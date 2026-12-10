@@ -518,7 +518,10 @@ and the gain come from there.
   (`net::send_audio`: ESP-IDF's client locks per send, so they go beside the main loop's text
   frames; a send waits at most 50 ms for room in the socket). On version 3 (#132) each is sealed
   as the link's binary kind (`0x02`, 662 bytes on the wire) under the socket's lock, so the
-  nonces stay in the order the frames go out.
+  nonces stay in the order the frames go out. The socket's audio gate opens with `listen-start` and closes,
+  under the same lock, just before the `listen-end` (or the answer) that ends the listen: a
+  frame still in flight is dropped on the board, not after `listen-end` on the wire (the board
+  showed the last frame arriving after it every time, and the hub dropping it).
 - **The audio task:** started at the first listen with a 6 KB stack, above the main loop's
   priority; it blocks on the I2S read and never busy-waits. After a capture it keeps the codec
   and the I2S channel open for 30 s (a conversation's next turn starts at once, dropping one block

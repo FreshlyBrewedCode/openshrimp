@@ -8,7 +8,10 @@
   an undo. **Built** (task [#156](https://github.com/FreshlyBrewedCode/openshrimp/issues/156)):
   enrolment (`openshrimp phone`), the owner role on the encrypted link, the hub's side of pairing
   a shrimp from the phone and of signing in from it, serving the app over HTTPS only; where this
-  text says "as built" it means that. The questions the user has not answered are built as
+  text says "as built" it means that. **Built in the app** (task
+  [#162](https://github.com/FreshlyBrewedCode/openshrimp/issues/162)): its real client, adding
+  the phone, the key store, the link's states; "as built (#162)" marks where that settled a
+  point. The questions the user has not answered are built as
   recommended, each behind one switch, and listed at the end. This text supersedes the one in PR
   #141. Part of epic [#105](https://github.com/FreshlyBrewedCode/openshrimp/issues/105) (the PWA
   shell), in the language of design round 6 (#106, draft PR #112). Builds on
@@ -328,8 +331,16 @@ made in a Safari tab would stay behind in Safari. So:
 - Opened in **Safari on iOS, not installed** (`display-mode: standalone` false): the page does
   not enrol. It says "Add OpenShrimp to your Home Screen, open it there, and scan the code
   again", with the Share-sheet steps drawn. The window stays open.
+  **As built (#162), the driver's decision:** a tab is a valid phone, just a different one, so
+  the tab may enrol too, but **not by itself**: opened with the link in an iPhone's Safari tab,
+  the app says "Add it in the app" (the installed app keeps its own key; Share, Add to Home
+  Screen, scan there) and enrols the tab only on "Use this tab", so the one-time code is not
+  spent on the tab by accident. Elsewhere a link in the address enrols at once.
 - **The installed app's first run** has "Scan the code on your computer" (the in-app camera and
-  the app's QR decoder) and "Paste the link or type the code" as a fallback. It reads the same
+  the app's QR decoder) and "Paste the link or type the code" as a fallback. As built
+  (#162): "Add this phone" with the scanner and "Type it" (the code or a pasted link, one field);
+  every way enrols against the app's own origin, and the hub in the link must be the one that
+  answers. It reads the same
   `#join=` link (`parseJoin` in the protocol package reads a link, its fragment, or the code); a
   typed code uses the app's own origin.
 - **Android and desktop:** the installed app shares the browser's storage for the origin (to be
@@ -340,7 +351,15 @@ made in a Safari tab would stay behind in Safari. So:
 after enrolment. If the key is gone anyway (storage cleared, the app removed, a new phone), the
 app shows its first run with "This phone isn't paired. Run `openshrimp phone` on your hub's
 computer." The old entry stays in `device list` with its last-seen time (as a simulator's does);
-remove it there. The hub's pin lost but the key kept cannot happen in practice (both live in the
+remove it there. **As built (#162):** `persist()` is asked after every enrolment and a refusal
+is not mentioned (nothing the person can act on). A marker in `localStorage` (the phone's and the
+hub's names, nothing secret) tells an evicted key from a phone never added: then the app says
+"Add this phone again" and names `openshrimp device remove <name>` for the stale entry. With both
+gone it can't tell, and shows "Add this phone". A phone the hub no longer knows (`not-paired`)
+shows "This phone was removed"; the key is not deleted then (the app may be pointed at the wrong
+hub), and adding the phone again replaces it. Settings › This phone forgets the key and the
+marker. The browser check before a key is made says which versions are needed (Safari 17 / iOS
+17, Chrome 137, Firefox 130) instead of failing halfway. The hub's pin lost but the key kept cannot happen in practice (both live in the
 same IndexedDB database).
 
 **Several phones:** each has its own key and entry; nothing limits the number. A phone shared by
@@ -485,6 +504,24 @@ paste. That registers a new redirect address and is not built here.
   against the vectors.
 - **Pocket mode is not prevented:** when the phone is the hub, the owner messages run in-process
   over a local channel, and the shrimps reach the phone over Bluetooth with the same link.
+
+**The app's side, as built (#162)** (`packages/app/src/hub/real.ts`, `docs/agents/app.md`):
+
+- **Nothing is queued while the link is down.** The owner client would hold a request until the
+  link is back; the app refuses it at once ("Not connected to <hub>…"), because an answer or a
+  loosening sent minutes later, after the person looked away, is not what they meant. The last
+  state stays readable; the strip says "Reconnecting…"; an ask's keys give way to a line until
+  the link is back.
+- **Connected** means welcomed **and** the shrimps arrived, so the first run (a hub with no
+  shrimp) is never opened on a list that has not arrived yet. A welcome of another owner
+  vocabulary is shown as "the app and your hub don't match", never half-used.
+- **A shrimp's screen** is subscribed only while it is shown and the app is in front
+  (`visibilitychange`): a phone in a pocket costs the hub nothing.
+- **Signing in:** the provider's page opens from a real link the person taps (a page opened after
+  a request's await is blocked on iOS); the address the browser ended on is pasted and sent once
+  (`sign-in-finish`), never kept. A redirect to an address of the app's own would be caught by
+  the tab it lands in and handed to the app over a `BroadcastChannel`, behind the same seam
+  (none exists today: the web-type client with the tailnet name is later).
 
 ### 5. Serving the app
 

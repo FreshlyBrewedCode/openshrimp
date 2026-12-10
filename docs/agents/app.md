@@ -1,11 +1,11 @@
 # The phone app
 
-`packages/app`: the phone app's shell, a PWA in design round 6's language (A · Ember refined;
+`packages/app`: the phone app, a PWA in design round 6's language (A · Ember refined;
 [design README, "Phone"](../design/README.md#phone)), built with React and Vite like the lab, with
-no UI framework. **It runs on a mock of the hub:** everything goes through one typed
-`HubClient` (`src/hub/types.ts`) and today a `MockHubClient` (`src/hub/mock.ts`) holds the
-fixtures behind it. The real link to the hub (ADR 0014) is the next task and plugs in behind the
-same interface; the hub's side and the client it is built on are done (below, "The real link").
+no UI framework. Everything goes through one typed `HubClient` (`src/hub/types.ts`). **Served by
+a hub it is the real app** (`src/hub/real.ts`, the owner role over the encrypted link, ADR 0014):
+it adds this phone to the hub, keeps its key, and shows the hub's live state. **With `?fixture=…`,
+and always in development (Vite), it runs on the mock** (`src/hub/mock.ts`, fixtures).
 
 ## Run it
 
@@ -13,6 +13,35 @@ same interface; the hub's side and the client it is built on are done (below, "T
 nix develop -c bun install       # first time
 nix develop -c bun run app:dev   # Vite on http://127.0.0.1:7973/app/, on the mock
 ```
+
+### Try it on a real hub
+
+`scripts/try-hub.ts` starts a hub in its own process with a **simulator paired as the shrimp**, a
+**scripted brain** (no model, no Claude Code turn), two connections (`mail` signs in at a fake
+OAuth provider on this computer, `calendar` has four tools) and the app's build under `/app/`,
+and opens the enrolment window with its QR code and the code to type:
+
+```sh
+export OPENSHRIMP_CONFIG_DIR=$(mktemp -d) OPENSHRIMP_DATA_DIR=$(mktemp -d) OPENSHRIMP_STATE_DIR=$(mktemp -d)
+nix develop -c bun run app:build
+nix develop -c bun packages/app/scripts/try-hub.ts --port 7976     # [--shrimp paired|waiting|none]
+```
+
+Open `http://127.0.0.1:7976/app/` in a browser on this computer (loopback is a secure context)
+and add the phone with the printed code (`Type it`), or open the printed link. Then type commands
+into the script: `ask` (the brain asks to run a tool: an orange ask on the phone and the shrimp),
+`phone` (a new enrolment window), `pair` (a simulator that asks to pair: its QR code and six
+digits; `--shrimp none` opens the app on its first run), `drop` (the phone's link drops and comes
+back), `remove <name>` (as `openshrimp device remove`), `quit`. The dirs are the three
+`OPENSHRIMP_*` variables when set (throwaway ones only), else temp folders removed at `quit`. The
+script passes them to the hub itself, so it never reaches the real ones.
+
+**On a phone, against a hub you run:** the app needs HTTPS away from the hub's computer. Serve
+the hub through `tailscale serve` (HTTPS on the tailnet name to the hub's port), start it with
+`--allow-host <name> --public-url https://<name>`, run `openshrimp phone` on its computer and
+scan the QR code. On an iPhone: open the address in Safari, Share › Add to Home Screen, open
+OpenShrimp from the Home Screen and scan the code (or type it) **inside the app**: the installed
+app has storage of its own.
 
 Use `localhost` or `127.0.0.1`: the camera (the QR scan) needs a secure context, and those count
 as one; on a phone over the LAN it does not (the scan then says so and offers the typed code).
@@ -80,48 +109,86 @@ code})` → paired, wrong code with tries left, paused, no shrimp), `handOver(id
   came first); `settings`, `setRole`; `on(listener)` for transient events (announced to screen
   readers).
 
-## The real link (ADR 0014; the hub's side is built, #156)
+## The real app (ADR 0014; #156 the hub's side, #162 the app's)
 
-The app's real `HubClient` is the next task. Everything on the hub's side is there, and the
-transport-independent client is **`@openshrimp/owner-client`** (`packages/owner-client`,
-browser-safe; the hub's tests drive it over real sockets): build the `HubClient` on it.
+`main.tsx` picks the mock or the real app; the real one is `boot.tsx` (`PhoneApp`), which
+decides which phone this is:
 
-- **Enrolment** (first run): read `#join=…&hub=…` from the address the app was opened on
-  (`parseJoin(location.href)`, then `history.replaceState` it away), or from a pasted link or a
-  typed code (`parseJoin(text)`: the code is the same secret; it uses the app's own origin).
-  Make the key with `newPhoneKey()` (WebCrypto Ed25519, not extractable; store the
-  `CryptoKeyPair` in an IndexedDB database of the app's own), then
-  `enrol({url: enrolUrl(origin), link: loadLink, identity: await identityOf(pair), secret,
-hubId, app: "openshrimp-app/<version>"})` → `{pin, name}`; keep the pin (hub id, link key,
-  name) next to the key. Failures: `EnrolError.reason` `closed` (ran out or used: "Run
-  openshrimp phone again"), `wrong-secret`, `wrong-hub`, `unreachable`, `timeout`. On iOS enrol
-  inside the installed app only (`display-mode: standalone`): a key made in a Safari tab stays
-  there.
-- **The link:** `new OwnerLink({url: linkUrl(location.origin), link: loadLink, identity, pin,
-app})`, `start()`. `state` is the `LinkState` (`connecting`, `connected`, `lost` with the
-  retry, `refused` with `fix`: `not-paired` means "This phone isn't paired" and the first run).
-- **`Live` values:** `topic("hub" | "shrimps" | "apps" | "connections" | "asks" | "settings")`,
-  and `topic("screen:<shrimp>")` for `screen(id)` (subscribe only while the shrimp's page is
-  open). The items are `ShrimpItem`, `AppItem`, `ConnectionItem` (tools with `mode`),
-  `AskItem` (`options` is a list: the app keeps its pair), `SettingsState`, `ScreenState`
-  (`{scene, widgets}`: each widget its spec with its `state`) in `@openshrimp/protocol`; map
-  them to the interface's shapes (`brief`, `where`, `on`, `answered.by` are there).
-- **Requests:** `request("answer", {ask, value})` → `AnswerOutcome` as is; `set-approval` →
-  `{before}` is the undo; `set-app`; `forget-shrimp`; `pair-open` → `{session}`, then
-  `pair-submit {session, proof: {kind: "qr", address} | {kind: "code", code}}` → the
-  `PairOutcome`s (`closed` too), `pair-close` when the screens are left; `hand-over`;
-  `set-role`. Errors are `OwnerRequestError` with `code` (map to `HubErrorCode`) and `fix`.
-- **Signing in:** `request("sign-in-start", {connection})` → `{attempt, url, site, scopes,
-redirect}`; open `url`. The provider sends the browser to the hub's **loopback** callback
-  (`redirect`), which the phone cannot reach, so the app must hand the final address back:
-  catch it when the redirect lands on an address of the app's, else show "Your browser
-  couldn't open the last page. Copy its address and paste it here", then
-  `request("sign-in-finish", {attempt, address})` → `{ok, text}`. `on()` hears
-  `{kind: "sign-in", attempt, ok, text}` however it ended (also on the hub's machine); resolve
-  `SignInStart.finished` from it. Replace the mock's "signs in by itself" note.
-- **The policy** (`static.ts`): `script-src 'self' 'wasm-unsafe-eval'` (the link's WebAssembly)
-  and `connect-src 'self' wss://<host>` are in place; the hub refuses `/app/` on plain HTTP away
-  from its machine.
+1. A tab a sign-in provider sent back to (`?state=…&code=…` on the app's own origin) hands the
+   address to the app that started it (`BroadcastChannel`, `src/hub/sign-in.ts`) and stops.
+2. A link the app was opened with (`#join=…&hub=…`) is read (`parseJoin`) and taken out of the
+   address bar at once.
+3. No key, or a link to use: the browser is checked (`phone/support.ts`: a secure context,
+   IndexedDB, Ed25519 in WebCrypto; an old one hears "Safari 17 (iOS 17), Chrome 137 or Firefox
+   130"), then **Add this phone** (`screens/enrol.tsx`).
+4. A key: the client connects. A hub that says it doesn't know this phone (`not-paired`) leads
+   back to "This phone was removed"; nothing is deleted then (adding it again replaces the key).
+
+### Adding this phone (`screens/enrol.tsx`, `phone/`)
+
+- **The first screen** says what to do in one line: run `openshrimp phone` on the hub's computer,
+  scan the code it shows. The app's own scanner (`ui/viewfinder.tsx`, shared with pairing a
+  shrimp: explained before the browser asks, started at once when the camera is allowed, a denied
+  or missing camera says so and "Type it" becomes the action) reads the link; **Type it** takes
+  the typed code (`XXXX-XXXX-…`, Crockford base32: case, dashes and I/L/O forgiven) or a pasted
+  link. Every way enrols against **the app's own origin**; the hub named in the link must be the
+  one that answers.
+- **A link in the address** is used at once, except in an **iPhone's Safari tab**
+  (`isIos() && !isInstalled()`): the screen says the installed app is a phone of its own (Share ›
+  Add to Home Screen, scan there), and adds the tab only on "Use this tab". Without a link, an
+  iPhone's tab shows the same hint under the scanner. A tab is a valid phone (Android, desktop).
+- **The key** (`phone/enrol.ts`): `newPhoneKey()` (WebCrypto Ed25519, not extractable),
+  `enrol({url: enrolUrl(origin), …})`, then the key pair and the pinned hub go into IndexedDB
+  (`phone/store.ts`: database `openshrimp-app`, store `phone`, key `this`). Next to it a marker
+  in `localStorage` (the phone's and the hub's names, nothing secret): a key gone with the marker
+  still there is an **evicted key**: "Add this phone again", naming `openshrimp device remove
+<name>` for the stale entry (the only place the command is named). `navigator.storage.persist()`
+  is asked after every enrolment and a refusal is not mentioned.
+- **Failures** (`enrolWords`): `closed` (run out or used: run `openshrimp phone` again),
+  `wrong-secret`, `wrong-hub`, `unreachable`, `timeout`, each a sentence on the screen.
+- **After enrolment** the app opens with "Added to <hub> as <name>." (hidden during the first
+  run, where the shrimp's bubble is the only voice); a hub with no shrimp opens the first run,
+  one with shrimps the home stack.
+- **Settings › This phone:** its name; Forget (a sheet) deletes the key and the marker and goes
+  back to "Add this phone", naming `openshrimp device remove <name>` for the hub's list.
+  Settings › Phones, adding a connection and entering secrets stay at the hub's computer: the
+  app shows the command there ("Something else", and a connection with `auth: "secret"`).
+
+### The client (`src/hub/real.ts`)
+
+`RealHubClient` over `@openshrimp/owner-client`'s `OwnerLink` (`clientFor(phone, deps)`):
+
+- **Live values:** the topics `hub`, `shrimps`, `apps`, `connections`, `asks`, `settings`,
+  subscribed for as long as the client runs, mapped to the interface's shapes (`toShrimp`,
+  `toApp`, `toConnection` with `auth` and `problem`, `toAsk` keeping the first and the last
+  option, `toSettings`). **`screen(id)`** subscribes `screen:<id>` only while something shows it
+  **and the page is visible** (`visibilitychange`); today the hub has one scene for every shrimp.
+- **Link states:** `connecting`; `connected` only once the hub welcomed the phone **and the
+  shrimps arrived** (so the first run never opens on a list that isn't there yet); after the first
+  connection every drop or retry is `lost` ("Reconnecting…"); `refused` with `reason`
+  (`removed` for `not-paired`, `version` for a hub of another owner vocabulary, `other`) and its
+  sentence. While not connected the strip shows a calm pill where the spacer was (`kit.tsx`
+  `LinkState`), the last state stays readable, an ask's keys give way to a line saying it can't be
+  answered here now, and **every request is refused here at once** (`HubError` `not-connected`:
+  "Not connected to <hub>. This works again once the link is back.") rather than queued.
+- **Requests:** one per method; `OwnerRequestError`s become `HubError`s with the hub's `fix`
+  (`unavailable` → `unreachable`); a request the hub's `ops` lack is `unknown` ("update the
+  hub"). `pair()` opens a window (`pair-open`), relays the scanned pairing address or the six
+  digits (`pair-submit`), closes it when the pairing screens are left; a window the hub closed by
+  itself (five minutes) says so and the next try opens a new one.
+- **Events** (for the screen reader): an ask that arrived or settled, a connection that signed
+  out (both from the topics' changes), a pairing window that closed (the hub's event).
+- **Signing in** (`connections.tsx` `SignIn`): "Sign in" asks the hub (`sign-in-start`), then the
+  strip's action is a real link to the provider (`Open <site>`: a page opened after an await
+  would be blocked). The provider ends on the hub's loopback callback, which a phone can't load:
+  the sheet says so in two lines and takes **"Paste the address from the browser"**, sent once
+  with `sign-in-finish` and never kept. The hub's `sign-in` event ends it however it ended (also
+  at the hub's computer); leaving the sheet early sends `sign-in-cancel`. A redirect to an
+  address of the app's own (none today) is caught instead: the tab it lands in hands it over
+  (`sign-in.ts`), behind the same seam. The mock finishes on a pasted
+  `http://127.0.0.1:7970/oauth/callback?code=…` (or by itself with `signInMs`).
+- **No secrets at rest** beyond the phone's own key; the service worker still caches the shell
+  only (the link's WebAssembly is a hashed file of the shell, from the app's own origin).
 
 ## The service worker and the policy
 
@@ -140,7 +207,15 @@ the tokens and the glyph at build (`src/pwa.ts`); the PNG icons with
 scenes), the QR decoder against generated codes of the pairing address (the device's own
 `qrModules`, scaled, turned, dimmed, noisy), the service worker's policy, and the screens in a
 DOM (`app.test.tsx`, happy-dom, test-only: what they say, what their buttons do, where back
-goes).
+goes; adding this phone, an evicted key, a removed phone, the link's states, the paste sign-in).
+**`src/hub/real.test.ts` runs the real client against a real hub** (`scripts/hub-kit.ts`: `serve`
+in the test's process, temp dirs, port 0, a scripted brain, the simulator's own client as the
+shrimp, `openshrimp phone`'s own code): enrolment by link and by code, every topic, an ask
+answered on the phone and one the shrimp answered first, apps, approvals, a role, pairing a
+shrimp (a wrong code, then its QR code), signing in at the fake provider with the pasted
+address, a request while the link is down, a removed phone; and without a hub, the screen's
+subscription with the page hidden, the link's states, a hub of another vocabulary, the sign-in
+capture.
 
 ## Screenshots
 
@@ -152,7 +227,19 @@ APP_URL=http://127.0.0.1:7970/app/ nix develop -c bun run app:shots /tmp/app-sho
 nix develop -c bun packages/app/scripts/boards.ts /tmp/app-shots   # the overview boards
 ```
 
-`scripts/shots.ts` drives nix Chromium over the DevTools protocol (no browser library), with
+**On a real hub, end to end** (`scripts/real-shots.ts`, the same kit; Chromium's fake camera
+films the enrolment QR code, so the scan really adds the phone): add this phone (the screen, the
+typed code, the scan), the first run, pairing the simulator by its digits, home on real data, the
+reconnecting strip, an ask from the brain answered on the phone, the sign-in sheet with the
+pasted address, a removed phone; light and dark; it fails on any console error (the hub's real
+policy):
+
+```sh
+nix develop -c bun run app:build
+nix develop -c bun packages/app/scripts/real-shots.ts /tmp/real-shots 7977   # CDP on 7978
+```
+
+`scripts/shots.ts` drives nix Chromium over the DevTools protocol (`scripts/cdp.ts`, no browser library), with
 the phone's safe areas, and reports a page that scrolls sideways or logs an error (a refused
 script or style under the policy, when a hub serves it). The `check-*` shots are the narrowest
 phone (360) and larger text (20 px); `check-sw` (under a hub) reports the worker's scope and

@@ -1,6 +1,12 @@
-# Name,   Type, SubType, Offset,  Size
-# 16 MB of flash: the app gets 8 MB (the baked glyphs make it about 4 MB today); the rest is
-# free for an OTA slot or assets later.
-nvs,      data, nvs,     0x9000,  0x6000
-phy_init, data, phy,     0xf000,  0x1000
-factory,  app,  factory, 0x10000, 0x800000
+# Name,   Type, SubType,  Offset,   Size
+# 16 MB of flash, two app slots for updates over the air (#155, ADR 0015). `nvs` and `phy_init`
+# keep the offsets and sizes of the table before (partitions-factory.csv): the one-time USB flash
+# to this table keeps the board's key, its pinned hub, Wi-Fi and settings. `ota_0` starts where
+# `factory` started; `otadata` and `coredump` sit above the slots, in flash the old table never
+# used (so they must be erased once: `--erase-parts otadata`). 1.8 MB stay free for assets.
+nvs,      data, nvs,      0x9000,   0x6000
+phy_init, data, phy,      0xf000,   0x1000
+ota_0,    app,  ota_0,    0x10000,  0x700000
+ota_1,    app,  ota_1,    0x710000, 0x700000
+otadata,  data, ota,      0xe10000, 0x2000
+coredump, data, coredump, 0xe20000, 0x10000

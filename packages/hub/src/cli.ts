@@ -31,6 +31,7 @@ import { brainCommand, cheapCommand, sayCommand, TALK_HELP } from "./cli-talk.ts
 import { VOICE_HELP, voiceCommand } from "./cli-voice.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { pairCommand } from "./cli-pair.ts";
+import { updateCommand } from "./update/cli-update.ts";
 import { DeviceStore } from "./devices.ts";
 import { loadLinkKey } from "./link-key.ts";
 import { openSecretStore, redactSecrets, secretsLine, type SecretStore } from "./secrets/index.ts";
@@ -227,6 +228,7 @@ async function main(argv: string[]): Promise<number> {
       dismiss: { type: "boolean", default: false },
       "no-wait": { type: "boolean", default: false },
       "keep-open": { type: "boolean", default: false },
+      "allow-downgrade": { type: "boolean", default: false },
       dev: { type: "boolean", default: false },
       lines: { type: "string", short: "n" },
       limit: { type: "string" },
@@ -321,6 +323,18 @@ async function main(argv: string[]): Promise<number> {
       keepOpen: values["keep-open"],
       ...(values.name !== undefined ? { name: values.name } : {}),
       ask: askLine,
+    });
+  }
+
+  if (command === "device" && action === "update" && arg && positionals.length === 4) {
+    if (port === 0) throw new Error("device update needs the hub's real port (not 0)");
+    return updateCommand({
+      port,
+      dataDir: dataDir(values["data-dir"]),
+      name: arg,
+      file: positionals[3]!,
+      allowDowngrade: values["allow-downgrade"],
+      noWait: values["no-wait"],
     });
   }
 

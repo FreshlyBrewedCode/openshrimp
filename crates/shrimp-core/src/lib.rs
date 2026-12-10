@@ -27,6 +27,9 @@
 //! - [`audio`] is voice on the link: the binary audio frames and the level of the voice.
 //! - [`preview`] is the panel preview's wire format: an image streamed over USB to the panel
 //!   for judging a design at true size (a development tool, not the hub's protocol).
+//! - [`update`] is a firmware update over the air (spike #155): the offer's checks, the chunks
+//!   pulled, written and hashed, the "prove itself, then mark valid" rule, the report after the
+//!   restart; the flash behind a trait.
 //! - [`sign_in`] signs the hub's challenge with the device's Ed25519 key (ADR 0009).
 //! - [`link`] (feature `link`) is the encrypted link's device side (ADR 0010): the pinned hub in
 //!   NVS, which connection to try next (and the migration from version 2), and the `NK` and
@@ -69,4 +72,5 @@ pub mod splash;
 pub mod time;
 pub mod tokens;
 pub mod touch;
+pub mod update;
 pub mod widget;

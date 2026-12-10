@@ -1014,6 +1014,44 @@ mid-transfer gives `transfer failed (timeout)` after 3 s and the console is back
 a command typed within those 3 s ends the transfer as a bad chunk (`magic`) and is dropped with
 the rest of the bytes in flight.
 
+## Updates over the air (spike #155, not merged)
+
+ADR 0015 (proposed). Spike code on `spike/155-ota`: the hub offers an image over the encrypted
+link, the board pulls it in 4 KB chunks into its free app slot, checks it, restarts into it, and
+keeps it only when it proves itself (it drew a frame and reached its pinned hub over `NK` within
+2 minutes); otherwise it rolls back to the slot before.
+
+- **Partition table** (`partitions.csv`): `nvs` and `phy_init` where they always were, `ota_0`
+  (7 MB at 0x10000, where `factory` was), `ota_1` (7 MB at 0x710000), `otadata` (0xE10000),
+  `coredump` (0xE20000), 1.8 MB free. The table before is `partitions-factory.csv` (for firmware
+  from before #155). A board gets the new table, and the bootloader built with
+  `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, **once over USB**:
+
+  ```sh
+  espflash flash --port $PORT --non-interactive --bootloader <bootloader.bin> \
+    --partition-table partitions.csv --erase-parts otadata <shrimp-firmware.elf>
+  ```
+
+  `--erase-parts otadata` is required: on the desk board that flash still holds the stock
+  firmware's data, and espflash 4.2 erases nothing it does not write. It writes the app into the
+  first app partition (`ota_0`); a later USB flash must erase `otadata` again, or the bootloader
+  keeps booting the slot an update chose.
+
+- **The version** is `<version>+<commit>` (`hello` and the image's app description, which
+  `ota.rs` defines: ESP-IDF's own named the image `libespidf` with a stale version).
+  `OPENSHRIMP_FW_VERSION=0.1.1 ./with-env.sh cargo build --release` builds a test image that is
+  told apart.
+- **The image** for an update is the app image, not the ELF:
+  `espflash save-image --chip esp32c6 --flash-size 16mb --partition-table partitions.csv target/riscv32imac-esp-espidf/release/shrimp-firmware <image.bin>`
+  (5,238,000 B, 71 % of a slot). Then on the hub's machine:
+  `openshrimp device update <name> <image.bin>` (it follows the update to "proven" or "rolled back").
+- **In the log:** `NUM|ota|boot|slot=…|state=…|pending=…|report=…`, `NUM|ota|offer|…`,
+  `NUM|ota|begin|…`, `NUM|ota|progress|percent=…|ms=…|heap=…|min_heap=…` (every 10 %),
+  `NUM|ota|transfer|bytes=…|ms=…`, `NUM|ota|end|verify_us=…`, `NUM|ota|restart`,
+  `NUM|ota|proven|since_boot_ms=…`, `NUM|ota|rollback|reason=…`, `NUM|ota|report|…`.
+- The screen shows the title card "Updating 42 %" with a bar in the dots' place, then
+  "Restarting".
+
 ## Toolchain (Nix, no global installs)
 
 Everything comes from the crate's own flake: run `nix develop` in `crates/shrimp-firmware` (the

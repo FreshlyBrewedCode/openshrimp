@@ -62,6 +62,7 @@ mod keys;
 mod link;
 mod motion;
 mod net;
+mod ota;
 mod panel;
 mod pmic;
 mod screen;
@@ -114,8 +115,11 @@ use motion::{Before, Move, Start};
 use screens::{Ctx, Local, Moment, Why};
 
 /// The firmware's version and the commit it was built from.
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = env!("SHRIMP_VERSION");
 const BUILD: &str = env!("SHRIMP_BUILD");
+/// What `hello` says and the image's app description names (`0.1.0+<commit>`): the version
+/// updates over the air compare (spike #155).
+pub const FIRMWARE: &str = concat!(env!("SHRIMP_VERSION"), "+", env!("SHRIMP_BUILD"));
 /// The device id in `hello`: a name, not a serial number (the key identifies the board).
 const DEVICE: &str = "shrimp-c6";
 /// QSPI clock: Waveshare's demo value (80 MHz is untested with eyes on the screen).
@@ -359,13 +363,16 @@ enum Showing {
     Handover,
     /// The hub's scene; with the "Reconnecting" strip while the link is down.
     Hub(Option<Why>),
+    /// A firmware update over the air (spike #155): the title card, its percent (100:
+    /// restarting).
+    Updating(u8),
 }
 
 impl Showing {
     /// Drawn by the splash (an empty frame with the card under it), not by a widget.
     fn splash(&self) -> bool {
         match self {
-            Showing::Boot | Showing::Connected | Showing::Handover => true,
+            Showing::Boot | Showing::Connected | Showing::Handover | Showing::Updating(_) => true,
             Showing::NoHub(w) => !matches!(
                 w,
                 Why::Refused(_) | Why::NotPaired(_) | Why::SignInFailed(_) | Why::OtherHub
@@ -391,7 +398,7 @@ enum Link {
 /// A signed `hello` of protocol version `v`: the public key and the signature, unpadded
 /// base64url.
 fn hello_json(v: u32, key: &str, sig: &str) -> String {
-    let firmware = format!("{VERSION}+{BUILD}");
+    let firmware = FIRMWARE.to_string();
     let mut h = Hello::new(DEVICE, &firmware);
     h.v = v;
     // Three buttons, no touch: a Choice is answered with the buttons.
@@ -656,6 +663,8 @@ fn main() -> anyhow::Result<()> {
     };
     let forget_at_boot = key_held_at_boot();
     let mut store = store::Store::open(nvs.clone())?;
+    // Updates over the air (spike #155): is this image to prove itself, is there one to report.
+    let mut ota = ota::Ota::boot(nvs.clone(), FIRMWARE, now_us() / 1000)?;
     let mut settings = store.load();
     log::info!("settings: {}", settings.line());
     // Too low to start (#147): "Plug me in" for 3 s, then off. Only on the battery (no USB), and
@@ -913,6 +922,7 @@ fn main() -> anyhow::Result<()> {
             }
             link = Link::Down;
             hub.reset();
+            ota.link_lost();
             // Nobody to talk to. Listening or thinking, the overlay says so calmly and closes by
             // itself (the playtest: a listen that just stopped); anything else closes (the hub
             // sends it again after the next `welcome` if it is still open there).
@@ -1195,7 +1205,7 @@ fn main() -> anyhow::Result<()> {
                 link: lk,
                 bars: bars(net.as_ref().and_then(|n| n.rssi())),
                 key: fingerprint.clone(),
-                version: format!("{VERSION}+{BUILD}"),
+                version: FIRMWARE.to_string(),
                 time: utc_offset
                     .and_then(|z| clock.now().map(|t| shrimp_core::time::clock_text(t, z))),
                 name: device_name.clone(),
@@ -1332,6 +1342,9 @@ fn main() -> anyhow::Result<()> {
             }
         }
         if let Some(t) = net.as_mut().and_then(|n| n.poll()) {
+            wake = wake.min(t);
+        }
+        if let Some(t) = ota.tick(now / 1000) {
             wake = wake.min(t);
         }
         for (_, _, t) in &sim_up {
@@ -1763,7 +1776,18 @@ fn main() -> anyhow::Result<()> {
                                 Ok(text) => Event::Text(g, t, text),
                                 Err(_) => continue,
                             },
-                            // The hub sends no binary kind (yet); a newer kind is ignored.
+                            // The binary kind: a firmware image chunk (spike #155).
+                            Some(Kind::Binary) => {
+                                let b = pmic.battery().ok();
+                                let (usb, pct) =
+                                    (b.as_ref().is_none_or(|b| b.usb), b.and_then(|b| b.percent));
+                                for m in ota.chunk(&frame, usb, pct) {
+                                    n.send(&m);
+                                }
+                                dirty = true;
+                                continue;
+                            }
+                            // A newer kind is ignored.
                             Some(_) => continue,
                             None => {
                                 // A frame that does not verify closes the link for good.
@@ -1908,7 +1932,7 @@ fn main() -> anyhow::Result<()> {
                     let setup = link::Setup {
                         seed: *keys.identity.seed(),
                         device: DEVICE,
-                        firmware: format!("{VERSION}+{BUILD}"),
+                        firmware: FIRMWARE.to_string(),
                         hello: hello_v3,
                     };
                     link = Link::Handshake;
@@ -1983,6 +2007,22 @@ fn main() -> anyhow::Result<()> {
                                 log::info!("NUM|talk|listen_taken|n={k}");
                                 capture.go();
                             }
+                        }
+                        Effect::Update(offer) => {
+                            let b = pmic.battery().ok();
+                            let (usb, pct) =
+                                (b.as_ref().is_none_or(|b| b.usb), b.and_then(|b| b.percent));
+                            if g != LOCAL && n.encrypted() {
+                                for m in ota.offer(offer, usb, pct) {
+                                    n.send(&m);
+                                }
+                            }
+                        }
+                        Effect::UpdateCancel(id) => {
+                            for m in ota.cancel(id) {
+                                n.send(&m);
+                            }
+                            dirty = true;
                         }
                         Effect::Pairing(open) => {
                             log::info!(
@@ -2138,6 +2178,11 @@ fn main() -> anyhow::Result<()> {
                             link = Link::Live;
                             n.welcomed();
                             why = Why::Hub;
+                            // Updates (spike #155): reaching the pinned hub encrypted is half the
+                            // new image's proof; the report of the last update goes out.
+                            for m in ota.welcomed(n.encrypted(), keys.pin.is_some()) {
+                                n.send(&m);
+                            }
                             // The hub sends its talk state after `welcome` when it is not idle; an
                             // error bubble (the link lost) stays its 5 s.
                             if talk.talk().state != TalkState::Error {
@@ -2824,7 +2869,9 @@ fn main() -> anyhow::Result<()> {
         // minutes.
         let live = link == Link::Live && hub.welcomed && hub.scene.is_some();
         let down_us = t_down.map_or(0, |d| now - d);
-        let want = if handover.is_some() {
+        let want = if let Some(p) = ota.showing() {
+            Showing::Updating(p)
+        } else if handover.is_some() {
             Showing::Handover
         } else if live {
             let from_card = matches!(showing, Showing::Boot | Showing::Connected)
@@ -2862,6 +2909,8 @@ fn main() -> anyhow::Result<()> {
         let moment = match &showing {
             Showing::Boot => Some(Moment::Card(Card::Boot)),
             Showing::Connected => Some(Moment::Card(Card::Connected)),
+            Showing::Updating(p) if *p >= 100 => Some(Moment::Card(Card::Restarting)),
+            Showing::Updating(p) => Some(Moment::Card(Card::Updating(*p))),
             Showing::Handover => Some(Moment::Pair(splash::Pair::Paired(
                 pinned_name.clone().unwrap_or_else(|| "your hub".into()),
             ))),
@@ -3374,6 +3423,10 @@ fn main() -> anyhow::Result<()> {
             let faint_out = in_motion && moving.as_ref().is_some_and(|m| m.moving());
             let d = screen.show(list, filter, in_motion && tune.paced, faint_out)?;
             let t2 = now_us();
+            // A frame drawn while the hub is there: the other half of a new image's proof.
+            if link == Link::Live {
+                ota.drew();
+            }
             if waking {
                 // Drawn while the display was off: show it, then fade up.
                 waking = false;

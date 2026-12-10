@@ -140,6 +140,10 @@ export function receive(s: DeviceState, m: HubMessage, deviceNow: number): Devic
       };
     case "talk":
       return { ...s, talk: m };
+    // A pairing window on the hub (#132): for version 2 boards paired the old way. The
+    // simulator pairs on version 3 by itself (client.ts), so it has nothing to do.
+    case "pairing":
+      return s;
     // Stop streaming audio: the simulator sends none (it has no microphone yet), but a refused
     // or unavailable listen shows the overlay's calm error bubble (as the core does).
     case "stop": {

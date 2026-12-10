@@ -283,6 +283,9 @@ interface Session {
 
 type ErrorCode = (typeof ERROR_CODES)[number];
 
+/** Who hears about pairing windows: signed devices on the clear-text version 2 link. */
+const wantsPairingNotice = (d: Session): boolean => d.version === 2 && d.who?.key != null;
+
 /**
  * The hub's core, transport-free: the widget store, compile, the scene policy (the
  * `@openshrimp/os` reducer, which the hub owns and ticks) and the connected devices.
@@ -302,6 +305,8 @@ export class Hub {
   private readonly waiters = new Map<string, Set<(o: Outcome) => void>>();
   private readonly seen = new Map<string, number[]>();
   private readonly listeners = new Set<(e: WidgetEvent) => void>();
+  /** A pairing window is open (#132): version 2 devices hear it after `welcome` too. */
+  private pairingOpen = false;
   private talk: Talk = { t: "talk", state: "idle" };
   private talkListener: ((input: TalkInput) => void) | null = null;
   private voiceListener: ((input: VoiceInput) => void) | null = null;
@@ -1037,6 +1042,20 @@ export class Hub {
     }
     this.sendScene(d);
     if (this.talk.state !== "idle") this.send(d, this.talk);
+    if (this.pairingOpen && wantsPairingNotice(d)) this.send(d, { t: "pairing", open: true });
+  }
+
+  /**
+   * A pairing window opened or closed (#132, the pairing core's `onWindow`): every signed
+   * version 2 device hears it, and again after its `welcome` while the window is open. A board
+   * paired the old way then asks to pair over version 3; one that does not know the message
+   * ignores it. Encrypted devices are paired already and get nothing.
+   */
+  pairingWindow(open: boolean) {
+    if (this.pairingOpen === open) return;
+    this.pairingOpen = open;
+    for (const d of this.devices)
+      if (d.hello && !d.refusing && wantsPairingNotice(d)) this.send(d, { t: "pairing", open });
   }
 
   private event(d: Session, e: Event) {

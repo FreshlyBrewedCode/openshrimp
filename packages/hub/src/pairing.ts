@@ -149,6 +149,11 @@ export class Pairing {
       lookup: (key: string) => { name: string } | null;
       clock: Clock;
       log: Log;
+      /**
+       * A window opened or closed (#132): the hub tells its version 2 devices, so a board
+       * paired the old way asks to pair (hub.ts `pairingWindow`).
+       */
+      onWindow?: (open: boolean) => void;
     },
   ) {}
 
@@ -177,6 +182,7 @@ export class Pairing {
       `pairing: window open for ${Math.round(ms / 60_000)} min${w.keepOpen ? " (kept open after a pairing)" : ""}`,
     );
     flow.report({ kind: "open", until, keepOpen: w.keepOpen });
+    this.opts.onWindow?.(true);
     return { ok: true, until };
   }
 
@@ -189,6 +195,7 @@ export class Pairing {
     w.busy = null;
     this.opts.log(`pairing: window closed (${reason})`);
     w.flow.report({ kind: "closed", reason });
+    this.opts.onWindow?.(false);
   }
 
   /**

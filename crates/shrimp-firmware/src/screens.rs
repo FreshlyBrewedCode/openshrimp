@@ -1,8 +1,10 @@
 //! The device's own screens, made of the same widgets the hub sends (one design language, catalog
 //! version 2: the byline's kind icon and name, a headline, a detail; a mark makes the full-screen
 //! outcome with the big icon and its badge): the
-//! boot screen, the "no hub" screen while the link is down, and the sign-in's screens ("not
-//! paired", "sign-in failed", "other hub"). Each is a widget plus a one-pane
+//! boot screen, the "no hub" screen while the link is down, the sign-in's screens ("not
+//! paired", "sign-in failed", "other hub"), and pairing's (#132, ADR 0010: the code as the hero,
+//! "Checking…", "Paired", "Pairing failed", "Looking for a hub", "Can't verify the hub", "Hub
+//! too old"; plain until design round 7 designs the pairing moment). Each is a widget plus a one-pane
 //! scene, drawn by the core like any other. While the hub is away after it was there, its last
 //! scene stays (time values keep ticking) and a strip at the bottom says so ([`link`]).
 //!
@@ -69,6 +71,17 @@ pub fn boot(version: &str, build: &str) -> Local {
     )
 }
 
+/// A pairing code (six ASCII digits). Its `Debug` does not show it: the screen-change and
+/// `status` log lines print [`Why`]; only the serial `pair-code` prints the digits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Code(pub [u8; 6]);
+
+impl std::fmt::Debug for Code {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Code(..)")
+    }
+}
+
 /// Why there is no hub on screen.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Why {
@@ -86,16 +99,31 @@ pub enum Why {
     OtherHub,
     /// Nothing baked in to connect with.
     NotSetUp,
+    /// Pairing (version 3): no window open yet; the key's fingerprint.
+    Looking(String),
+    /// The hub said a window is open: asking it to pair (the code follows).
+    Asking,
+    /// The code to type on the hub and the hub's name.
+    PairCode(Code, String),
+    /// The code was typed; the hub's name.
+    Checking(String),
+    /// Paired with this hub.
+    Paired(String),
+    /// A wrong code; `last`: the third in a row (the device goes back to what it had).
+    PairFailed { last: bool },
+    /// Three wrong codes while looking: a press tries again.
+    PairStopped,
+    /// The pinned hub did not prove its key; its name.
+    CantVerify(String),
+    /// A hub without version 3 answered the pinned device.
+    TooOld,
 }
 
 impl Why {
     /// The hub (or the board itself) refused the sign-in: stays on screen while the board keeps
     /// trying, and does not wait for the grace after a drop.
     pub fn refused(&self) -> bool {
-        matches!(
-            self,
-            Why::Refused(_) | Why::NotPaired(_) | Why::SignInFailed(_) | Why::OtherHub
-        )
+        !matches!(self, Why::Wifi | Why::Hub | Why::NotSetUp)
     }
 }
 
@@ -108,6 +136,9 @@ impl Why {
 pub fn no_hub(why: &Why) -> Local {
     let key = |fp: &str| format!("key {}", plain(fp));
     let os = || "ShrimpOS".to_string();
+    if let Why::PairCode(code, hub) = why {
+        return pairing_code(&code.0, hub);
+    }
     let (headline, name, detail) = match why {
         Why::Wifi => ("No hub", os(), "joining Wi-Fi".to_string()),
         Why::Hub => ("No hub", os(), "hub not answering".to_string()),
@@ -116,6 +147,19 @@ pub fn no_hub(why: &Why) -> Local {
         Why::SignInFailed(fp) => ("Sign-in failed", key(fp), "hub refused the key".to_string()),
         Why::OtherHub => ("Other hub", os(), "hold KEY at boot".to_string()),
         Why::NotSetUp => ("Not set up", os(), "no Wi-Fi in this build".to_string()),
+        Why::Looking(fp) => ("Not paired", key(fp), "on the hub: device pair".to_string()),
+        Why::Asking => ("Pairing", os(), "asking the hub".to_string()),
+        Why::PairCode(..) => unreachable!(),
+        Why::Checking(hub) => ("Checking", name_of(hub), "the code you typed".to_string()),
+        Why::Paired(hub) => ("Paired", name_of(hub), "connecting".to_string()),
+        Why::PairFailed { last: false } => {
+            ("Pairing failed", os(), "a new code follows".to_string())
+        }
+        Why::PairFailed { last: true } => ("Pairing failed", os(), "3 wrong codes".to_string()),
+        Why::PairStopped => ("Pairing failed", os(), "press to try again".to_string()),
+        // The headline stays short so the way out keeps its line.
+        Why::CantVerify(hub) => ("Can't verify", name_of(hub), "hold KEY at boot".to_string()),
+        Why::TooOld => ("Hub too old", os(), "update the hub".to_string()),
     };
     local(
         "~no-hub",
@@ -126,6 +170,44 @@ pub fn no_hub(why: &Why) -> Local {
             r#"{{"key":"name","type":"Label","props":{{"text":"{name}"}}}},
                {{"key":"state","type":"Headline","props":{{"text":"{headline}"}}}},
                {{"key":"detail","type":"Detail","props":{{"text":"{detail}"}}}}"#
+        ),
+    )
+}
+
+/// A hub's name for the byline (plain characters; "hub" if none are left).
+fn name_of(hub: &str) -> String {
+    let n: String = hub
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | ' ' | '.' | '+' | '_'))
+        .take(24)
+        .collect();
+    let n = n.trim().to_string();
+    if n.is_empty() {
+        "hub".into()
+    } else {
+        n
+    }
+}
+
+/// The pairing screen (ADR 0010, "What each side shows"): black; the hub's name in the byline,
+/// the six digits as the hero (`481 516`), and one line saying where they go. A Value widget:
+/// the number where an agent has its headline, at the largest size the core fits.
+fn pairing_code(code: &[u8; 6], hub: &str) -> Local {
+    let digits: String = code
+        .iter()
+        .map(|&d| if d.is_ascii_digit() { d as char } else { '0' })
+        .collect();
+    let shown = format!("{} {}", &digits[..3], &digits[3..]);
+    local(
+        "~no-hub",
+        "calm",
+        r#""kind":"device""#,
+        "black",
+        &format!(
+            r#"{{"key":"name","type":"Label","props":{{"text":"{}"}}}},
+               {{"key":"value","type":"Value","props":{{"text":"{shown}"}}}},
+               {{"key":"detail","type":"Detail","props":{{"text":"type it on your hub"}}}}"#,
+            name_of(hub)
         ),
     )
 }

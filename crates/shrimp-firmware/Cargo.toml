@@ -28,7 +28,7 @@ debug = true
 esp-idf-svc = "=0.54.2"
 log = "0.4"
 anyhow = "1"
-shrimp-core = { path = "../shrimp-core", features = ["raster"] }
+shrimp-core = { path = "../shrimp-core", features = ["raster", "link"] }
 
 [build-dependencies]
 embuild = "0.33"

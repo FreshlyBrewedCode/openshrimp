@@ -153,9 +153,14 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   `stop`. On version 3 an audio frame travels inside the link as its binary kind (`0x02`), on
   version 2 as a binary WebSocket frame. Byte-exact in
   [the protocol README](../packages/protocol/README.md#voice).
+  The board (#123) sends `pcm16` in 20 ms frames (645 bytes) and only after the hub's `ack` of
+  its `listen-start`: a hub that refuses (`stop`) or does not know voice (`error`) answers before
+  any `ack`, so no audio reaches it.
 - Pairing (#125): the `pake-start`, `pake-reply`, `pake-confirm`, `pake-fail`, `pair` and
   `paired` messages inside `NX`, their own unions (`PairHubMessage`, `PairDeviceMessage`), read
-  only by the hub's pairing core; on a connect link they are fatal.
+  only by the hub's pairing core; on a connect link they are fatal. `pairing` (hub → device,
+  #132, version 2 only): a pairing window opened or closed, so a board paired the old way asks to
+  pair and moves to the encrypted link; additive.
 
 JSON on the wire for now; a compact binary encoding (e.g. CBOR) is a later optimisation behind
 the same schema. In the hub, devices connect at `ws://127.0.0.1:7970/device`, and boards on the
@@ -609,13 +614,16 @@ at a device speed factor (2× the tokens by default); after a while without a pr
 screen dims, then turns off, and a press or a widget that wants attention wakes it (settings
 kept in NVS). It signs in with its own Ed25519 key (drawn at first boot, kept in NVS, paired by
 hand) and signs only for the first hub that let it in. Its own screens (boot, "no hub", "not
-paired" with the key's fingerprint) are widgets drawn by the same core. Wi-Fi
+paired" with the key's fingerprint) are widgets drawn by the same core. A double press of the
+middle button opens the shrimp overlay over the dimmed scene (#118); while it listens, an audio
+task reads the ES7210's MIC1 over I2S (16 kHz, gain 37.5 dB) and streams 20 ms frames to the hub,
+and the overlay's level follows the microphone (#123). Wi-Fi
 credentials and the hub URL are baked in at build time from `.local/` (until ADR 0010's setup
 over USB). Guide:
 [agents/firmware.md](agents/firmware.md).
 
-Input: push-to-talk on a button first (no always-on wake word: battery, privacy, and the C6
-can't do it reliably). Speech-to-text runs on the hub (above, [Voice](#voice)).
+Input: a double press to talk, a press to send (no always-on wake word: battery, privacy, and
+the C6 can't do it reliably). Speech-to-text runs on the hub (above, [Voice](#voice)).
 
 ## Not decided yet
 

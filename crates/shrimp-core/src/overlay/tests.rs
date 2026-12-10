@@ -80,7 +80,7 @@ fn a_press_with_no_single_press_waiting_is_no_second_press() {
 fn the_double_press_opens_listening_and_says_listen_start() {
     let mut o = Overlay::default();
     assert!(!o.open());
-    assert_eq!(o.begin(100), Event::ListenStart);
+    assert_eq!(o.begin(100), Event::ListenStart { audio: None });
     assert!(o.open());
     assert!(o.mine());
     assert_eq!(o.talk().state, TalkState::Listening);
@@ -132,7 +132,10 @@ fn a_reply_that_awaits_goes_on_left_and_middle_listens_at_once() {
     let mut o = showing(reply("For how long?", true));
     assert_eq!(o.press(Button::Bottom, 10), None);
     assert_eq!(o.talk().state, TalkState::Reply);
-    assert_eq!(o.press(Button::Middle, 10), Some(Event::ListenStart));
+    assert_eq!(
+        o.press(Button::Middle, 10),
+        Some(Event::ListenStart { audio: None })
+    );
     assert_eq!(o.talk().state, TalkState::Listening);
     assert!(o.mine());
 
@@ -496,7 +499,7 @@ fn a_stop_refused_or_unavailable_shows_the_calm_error_and_closes_by_itself() {
         (StopReason::Unavailable, STOP_UNAVAILABLE),
     ] {
         let mut o = Overlay::default();
-        assert_eq!(o.begin(0), Event::ListenStart);
+        assert_eq!(o.begin(0), Event::ListenStart { audio: None });
         o.hear(true, 100);
         o.stop(reason, 200, &M);
         assert_eq!(o.talk(), &Talk::with_text(TalkState::Error, text));
@@ -529,4 +532,49 @@ fn a_stop_after_the_overlay_closed_opens_nothing() {
     let mut o = showing(reply("Done.", false));
     o.stop(StopReason::Unavailable, 10, &M);
     assert_eq!(o.talk().state, TalkState::Reply);
+}
+
+// ---------- the level of the voice (voice capture, #123) ----------
+
+/// The heights of the listening bars (in 1/16 px), left to right.
+fn bars(o: &Overlay, now: Ms) -> Vec<i32> {
+    drawn(o, now)
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Fill { rect, color, .. } if *color == K && rect.w == to_fx(O.level_bar, SCALE) => {
+                Some(rect.h)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_bars_follow_the_microphone_in_steps() {
+    let mut o = Overlay::default();
+    o.begin(0);
+    let up = RISE_MS + 10;
+    let flat = vec![to_fx(O.level_bar, SCALE); O.level.len()];
+    let full: Vec<i32> = O.level.iter().map(|b| to_fx(*b, SCALE)).collect();
+    // No reading yet: flat in silence, full while speech is heard (as the simulator draws it).
+    assert_eq!(bars(&o, up), flat);
+    // A first reading of 0 (the room) changes nothing on screen.
+    assert!(!o.level(0));
+    assert_eq!(bars(&o, up), flat);
+    assert!(o.level(crate::audio::LEVEL_STEPS));
+    assert_eq!(bars(&o, up), full);
+    assert!(
+        !o.level(crate::audio::LEVEL_STEPS),
+        "the same step draws nothing new"
+    );
+    assert!(o.level(4));
+    let half = bars(&o, up);
+    for ((h, f), b) in half.iter().zip(&full).zip(&flat) {
+        assert!(h >= b && h <= f, "{half:?}");
+    }
+    assert!(half != flat && half != full);
+    // Thinking: the level is gone, and a reading changes nothing.
+    o.press(Button::Middle, up);
+    assert!(!o.level(3));
 }

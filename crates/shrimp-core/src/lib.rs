@@ -20,9 +20,13 @@
 //!   schedule); [`settings`] are what a person tunes on the device and it keeps.
 //! - [`overlay`] is the shrimp overlay (talking with the shrimp): the hub's `talk` state drawn
 //!   over the dimmed scene, the buttons while it is open, and the double press that opens it.
+//! - [`audio`] is voice on the link: the binary audio frames and the level of the voice.
 //! - [`preview`] is the panel preview's wire format: an image streamed over USB to the panel
 //!   for judging a design at true size (a development tool, not the hub's protocol).
 //! - [`sign_in`] signs the hub's challenge with the device's Ed25519 key (ADR 0009).
+//! - [`link`] (feature `link`) is the encrypted link's device side (ADR 0010): the pinned hub in
+//!   NVS, which connection to try next (and the migration from version 2), and the `NK` and
+//!   pairing handshakes over `shrimp-link`.
 //! - [`raster`] (feature `raster`) draws any rectangle of a display list into an RGB565
 //!   buffer, with glyph bitmaps baked at build time: column strips on the device.
 //!
@@ -31,7 +35,10 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
+pub mod audio;
 pub mod buttons;
 pub mod control;
 pub mod display;
@@ -41,6 +48,8 @@ pub mod frame;
 pub mod idle;
 pub mod input;
 pub mod layout;
+#[cfg(feature = "link")]
+pub mod link;
 pub mod morph;
 pub mod num;
 pub mod overlay;

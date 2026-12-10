@@ -204,6 +204,9 @@ enum Raw {
     Stop {
         reason: String,
     },
+    Pairing {
+        open: bool,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -354,6 +357,11 @@ pub enum HubMessage {
     /// Stop capturing audio (voice, epic #102; a reason this core does not know is
     /// [`HubMessage::Unknown`]).
     Stop(StopReason),
+    /// A pairing window opened (`open`) or closed on the hub (#132): sent on a version 2 link
+    /// only, so a device paired the old way (no pinned hub key) asks to pair now (ADR 0010).
+    Pairing {
+        open: bool,
+    },
     /// A message type this core does not know (a newer hub): ignore it.
     Unknown,
 }
@@ -439,6 +447,7 @@ impl HubMessage {
             Raw::Stop { reason } => StopReason::from_name(&reason)
                 .map(HubMessage::Stop)
                 .unwrap_or(HubMessage::Unknown),
+            Raw::Pairing { open } => HubMessage::Pairing { open },
             Raw::Unknown => HubMessage::Unknown,
         })
     }
@@ -493,6 +502,21 @@ impl<'a> Hello<'a> {
     }
 }
 
+/// The audio a `listen-start` announces: the frames' payload format and its sample rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioFormat {
+    pub format: &'static str,
+    pub rate: u32,
+}
+
+impl AudioFormat {
+    /// Raw PCM, the device's format so far ([`crate::audio`]).
+    pub const PCM16: AudioFormat = AudioFormat {
+        format: crate::audio::FORMAT,
+        rate: crate::audio::RATE,
+    };
+}
+
 /// Something the user did.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -514,8 +538,12 @@ pub enum Event {
         widget: String,
     },
     /// The shrimp overlay opened, listening (the double press, or the middle button on a reply
-    /// that awaits): the hub can warm up speech to text. Voice (#119) adds the audio's format.
-    ListenStart,
+    /// that awaits): the hub can warm up speech to text. `audio`: the device streams audio
+    /// frames in this format until `listen-end` (voice, #119; [`crate::audio`]); without it the
+    /// device types (the simulator's stand-in).
+    ListenStart {
+        audio: Option<AudioFormat>,
+    },
     /// The middle button sent what was said. `text`: the typed stand-in for speech (the
     /// simulator); without it and without audio nothing was said.
     ListenEnd {
@@ -570,7 +598,13 @@ impl Event {
                 put("kind", "dismiss".into());
                 put("widget", widget.as_str().into());
             }
-            Event::ListenStart => put("kind", "listen-start".into()),
+            Event::ListenStart { audio } => {
+                put("kind", "listen-start".into());
+                if let Some(a) = audio {
+                    put("format", a.format.into());
+                    put("rate", a.rate.into());
+                }
+            }
             Event::ListenEnd { text } => {
                 put("kind", "listen-end".into());
                 if let Some(t) = text {
@@ -589,11 +623,122 @@ impl Event {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Version 3 (ADR 0010; packages/protocol/README.md, "Link" and "Pairing")
+
+/// The protocol version of the encrypted link (`shrimp_link::VERSION`).
+pub const LINK_PROTOCOL_VERSION: u32 = 3;
+
+/// The payload of the hub's handshake message (frame 2): who the hub is. `hub_id` is unpadded
+/// base64url, as on the wire.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct HubIntro {
+    t: String,
+    pub v: u32,
+    #[serde(rename = "hubId")]
+    pub hub_id: String,
+    pub name: String,
+}
+
+impl HubIntro {
+    /// Parses frame 2's payload; None unless it is a `hub` message with a name.
+    pub fn parse(bytes: &[u8]) -> Option<HubIntro> {
+        let m: HubIntro = serde_json::from_slice(bytes).ok()?;
+        (m.t == "hub" && !m.name.is_empty()).then_some(m)
+    }
+}
+
+/// A pairing message from the hub, inside a pair-mode (`NX`) link. Binary fields are unpadded
+/// base64url, as on the wire.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "t", rename_all = "kebab-case")]
+pub enum PairHubMessage {
+    /// SPAKE2 side A, from the code the person typed (`via` is `code` or `qr`).
+    PakeStart { via: String, m: String },
+    /// The hub checked the device's mac: its own.
+    PakeConfirm { mac: String },
+    /// The device's mac did not check out: a wrong code.
+    PakeFail,
+    /// The hub stored the device under this name: pin the hub and reconnect.
+    Paired { name: String },
+}
+
+impl PairHubMessage {
+    pub fn parse(json: &str) -> Result<PairHubMessage, String> {
+        serde_json::from_str(json).map_err(|e| e.to_string())
+    }
+}
+
+/// `pake-reply`: the device's SPAKE2 message and its confirmation (base64url).
+pub fn pake_reply_json(m: &str, mac: &str) -> String {
+    let mut o = Map::new();
+    o.insert("t".into(), "pake-reply".into());
+    o.insert("m".into(), m.into());
+    o.insert("mac".into(), mac.into());
+    Value::Object(o).to_string()
+}
+
+/// `pair`: the device's identity, after it checked the hub's mac (`key` and `sig` base64url).
+pub fn pair_json(device: &str, firmware: &str, key: &str, sig: &str) -> String {
+    let mut o = Map::new();
+    o.insert("t".into(), "pair".into());
+    o.insert("v".into(), LINK_PROTOCOL_VERSION.into());
+    o.insert("device".into(), device.into());
+    o.insert("profile".into(), crate::tokens::profile::ID.into());
+    o.insert("firmware".into(), firmware.into());
+    o.insert("key".into(), key.into());
+    o.insert("sig".into(), sig.into());
+    Value::Object(o).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::time::{TimeFormat, TimeText};
     use crate::widget::{Kind, Text};
+
+    #[test]
+    fn parses_the_pairing_notice_and_the_version_3_messages() {
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"pairing","open":true}"#).unwrap(),
+            HubMessage::Pairing { open: true }
+        );
+        let intro =
+            HubIntro::parse(br#"{"t":"hub","v":3,"hubId":"AAECAwQFBgcICQoLDA0ODw","name":"Den"}"#)
+                .unwrap();
+        assert_eq!((intro.v, intro.name.as_str()), (3, "Den"));
+        assert_eq!(intro.hub_id, "AAECAwQFBgcICQoLDA0ODw");
+        assert!(HubIntro::parse(br#"{"t":"welcome","v":3,"hubId":"x","name":"Den"}"#).is_none());
+        assert!(HubIntro::parse(b"not json").is_none());
+        assert_eq!(
+            PairHubMessage::parse(r#"{"t":"pake-start","via":"code","m":"AA"}"#).unwrap(),
+            PairHubMessage::PakeStart {
+                via: "code".into(),
+                m: "AA".into()
+            }
+        );
+        assert_eq!(
+            PairHubMessage::parse(r#"{"t":"pake-fail"}"#).unwrap(),
+            PairHubMessage::PakeFail
+        );
+        assert_eq!(
+            PairHubMessage::parse(r#"{"t":"paired","name":"desk"}"#).unwrap(),
+            PairHubMessage::Paired {
+                name: "desk".into()
+            }
+        );
+        assert!(PairHubMessage::parse(r#"{"t":"welcome"}"#).is_err());
+        let v: Value =
+            serde_json::from_str(&pair_json("shrimp-c6", "0.1.0+abc", "K", "S")).unwrap();
+        assert_eq!(v["t"], "pair");
+        assert_eq!(v["v"], 3);
+        assert_eq!(v["profile"], crate::tokens::profile::ID);
+        let v: Value = serde_json::from_str(&pake_reply_json("M", "C")).unwrap();
+        assert_eq!(
+            (v["t"].as_str(), v["m"].as_str(), v["mac"].as_str()),
+            (Some("pake-reply"), Some("M"), Some("C"))
+        );
+    }
 
     #[test]
     fn parses_the_talk_state() {
@@ -646,8 +791,15 @@ mod tests {
     #[test]
     fn writes_the_talk_events() {
         assert_eq!(
-            Event::ListenStart.to_json(Some(3)),
+            Event::ListenStart { audio: None }.to_json(Some(3)),
             r#"{"kind":"listen-start","n":3,"t":"event"}"#
+        );
+        assert_eq!(
+            Event::ListenStart {
+                audio: Some(AudioFormat::PCM16)
+            }
+            .to_json(Some(4)),
+            r#"{"format":"pcm16","kind":"listen-start","n":4,"rate":16000,"t":"event"}"#
         );
         assert_eq!(
             Event::ListenEnd { text: None }.to_json(None),

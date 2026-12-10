@@ -50,6 +50,7 @@ export {
   SceneMessage,
   STOP_REASONS,
   StopMessage,
+  PairingNotice,
   Talk,
   TALK_STATES,
   TALK_TEXT_MAX,

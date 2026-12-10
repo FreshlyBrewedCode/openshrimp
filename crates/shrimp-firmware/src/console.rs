@@ -1,8 +1,12 @@
 //! Commands over the USB serial port (the one `flash.sh` logs from), one per line. The log
 //! itself stays on ESP-IDF's console; this only reads what the host types.
 //!
-//! - `forget-hub`: forget the hub this board is bound to (the key stays), so it can be paired
-//!   with another hub. The same as holding KEY for 3 s at boot.
+//! - `forget-hub`: forget the hub this board is bound to and the hub it pinned at pairing (the
+//!   key stays): it goes back to version 2 and can be paired again or with another hub. The
+//!   same as holding KEY for 3 s at boot.
+//! - `pair-code`: print the pairing code, only while the pairing screen shows it (for the owner
+//!   at the cable: the cable is physical access to the device, ADR 0010). Otherwise it says
+//!   there is none.
 //! - `key`: print the public key line again (the one `flash.sh` reads).
 //! - `press <button> [long|hold=<ms>]`: a press of `top`, `middle` or `bottom` (also `left`,
 //!   `right`, `up`, `down`, `select`, or the pins `boot`, `pwr`, `key`): the button goes down
@@ -20,6 +24,13 @@
 //! - `bench`: render what is on screen again (not to the panel), timed by kind of command.
 //! - `preview 480 480 <crc32>`: an image for the panel follows, as binary chunks
 //!   (`shrimp_core::preview`, sent by `preview.sh`); `preview off` ends a preview.
+//! - `press middle double`: a double press (down, up after 60 ms, down again 150 ms after the
+//!   first, up 60 ms later): the shrimp overlay opens as it does by hand.
+//! - Measuring the overlay and voice capture (#123) without a hub that plays along: `talk
+//!   <state> [text]` and `talk-stop <reason>` (the hub's `talk` and `stop`, made on the board,
+//!   [`crate::bench`]), `scene <name>` (bench widgets and scenes for moves), `mic <seconds>
+//!   [null|tcp]` (a capture into a sink that is not the hub; `mic stop` ends it,
+//!   [`crate::audio`]).
 //!
 //! All of them stay in release builds: they are harmless, and the playtest guide uses them.
 //!
@@ -44,6 +55,9 @@ use crate::{now_us, Event};
 pub const DRAIN_QUIET_MS: i64 = 200;
 /// The receive buffer: the chunks the host may send unanswered, and room for a line.
 const RX_BUFFER: usize = preview::WINDOW * (preview::CHUNK_MAX + preview::CHUNK_OVERHEAD) + 512;
+
+/// The longest command line (`talk reply <text>`).
+const LINE_MAX: usize = 200;
 
 /// Set by the main loop when it ends a preview whose bytes still arrive.
 static CANCEL: AtomicBool = AtomicBool::new(false);
@@ -114,7 +128,7 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
                         },
                         Mode::Line => {
                             if b != b'\n' && b != b'\r' {
-                                if line.len() < 64 {
+                                if line.len() < LINE_MAX {
                                     line.push(b);
                                 }
                                 continue;
@@ -127,7 +141,7 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
                                 }
                                 continue;
                             };
-                            if let Event::Press(b, _) = ev {
+                            if let Event::Press(b, _) | Event::Double(b) = ev {
                                 // The down edge now; the main loop sends the up edge after the
                                 // hold (no thread per press).
                                 if tx.send(Event::Edge(b, true, now_us())).is_err() {
@@ -169,13 +183,37 @@ fn parse(cmd: &str) -> Option<Event> {
     let mut words = cmd.split_whitespace();
     let ev = match words.next()? {
         "forget-hub" => Event::ForgetHub,
+        "pair-code" => Event::PairCode,
         "key" => Event::PrintKey,
         "status" => Event::Status,
         "bench" => Event::Bench,
         "tune" => return Some(Event::Tune(words.collect::<Vec<_>>().join(" "))),
+        "talk" => {
+            let state = words.next()?;
+            let text = words.collect::<Vec<_>>().join(" ");
+            return crate::bench::talk(state, &text).map(Event::Local);
+        }
+        "talk-stop" => Event::Local(crate::bench::stop(words.next()?)?),
+        "scene" => Event::Scene(words.next()?.to_string()),
+        "mic" => match words.next()? {
+            "stop" => Event::Mic(None),
+            s => {
+                let secs: u32 = s.parse().ok()?;
+                let sink = match words.next() {
+                    None | Some("null") => crate::audio::Sink::Null,
+                    Some("tcp") => crate::audio::Sink::Tcp,
+                    Some(_) => return None,
+                };
+                Event::Mic(Some((secs.clamp(1, 3600), sink)))
+            }
+        },
         "press" => {
             let b = Button::parse(words.next()?)?;
             let hold = match words.next() {
+                Some("double") => {
+                    log::info!("console: press {} double", b.name());
+                    return Some(Event::Double(b));
+                }
                 None | Some("short") => 60,
                 Some("long") => 1200,
                 Some(w) => w

@@ -1402,6 +1402,23 @@
         "reason"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "pairing"
+        },
+        "open": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "t",
+        "open"
+      ],
+      "additionalProperties": false
     }
   ],
   "$defs": {

@@ -50,7 +50,8 @@ Each with the recommendation.
 ## Amendments (2026-12-10)
 
 What the build ([#121](https://github.com/FreshlyBrewedCode/openshrimp/issues/121), PR #124;
-[#125](https://github.com/FreshlyBrewedCode/openshrimp/issues/125)) and spike #110 changed. The
+[#125](https://github.com/FreshlyBrewedCode/openshrimp/issues/125);
+[#132](https://github.com/FreshlyBrewedCode/openshrimp/issues/132)) and spike #110 changed. The
 sections below keep the original text; where they disagree, this list wins.
 
 **From spike #110 (SPAKE2 on the C6).**
@@ -137,6 +138,35 @@ sections below keep the original text; where they disagree, this list wins.
     after a minute), and draws its pairing screens itself (the board's come with the firmware
     task and the splash-screen round). Pair-mode refusals outside a window get their own log
     throttle: one line, then a summary a minute.
+
+**From the firmware (#132).**
+
+21. **The desk board migrates by a notice, not by probing.** A board with no pinned hub keeps
+    version 2. The hub tells signed version 2 devices that a window opened
+    (`{"t":"pairing","open":true}`, also after a `welcome` while it is open; additive), and only
+    then does the board ask to pair (`NX`, five asks 2 s apart; none answered: back to version 2,
+    notices ignored for 20 s). Probing pair mode next to a live version 2 link would cost a
+    second socket and a key pair every few seconds on the daily device. A forged notice on the
+    clear-text link can only make the board ask a hub to pair, which still needs the code typed
+    there.
+22. **No pin, version 2 refused:** the board looks for a window (every 2 s, 6 s after a minute)
+    and tries version 2 again every tenth ask, so a key added by hand still gets in.
+23. **Pinned: `NK` only, never clear text.** The hub closing before frame 2, a frame 2 that does
+    not verify or names another hub id: "Can't verify" (the hub's name above it), every 2 s. Clear
+    text on `?v=3`: "Hub too old", every 5 s. **The way back is forgetting the hub**: the serial
+    `forget-hub` or KEY held 3 s at boot (both back to version 2). "Forget hub" in the control
+    centre waits for design round 7. `not-paired` over a verified `NK` link unpins and looks.
+24. **Three wrong codes in a row:** a board that has version 2 goes back to it (notices ignored
+    for a minute); one that was looking stops until a press.
+25. **NVS:** `h0_id`, `h0_key`, `h0_name` only (no `h0_addr`, `h0_fixed` while mDNS is not
+    built); `h0_id` is written last and removed first. `seed`, `hub_id`, `settings` are never
+    rewritten, so firmware from before #132 still boots and connects the old way.
+26. **Screens** (plain until design round 7): the code as a Value widget (`481 516`, the hub's
+    name in the byline, "type it on your hub"); "Not paired · on the hub: device pair" for
+    looking (the fingerprint in the byline); "Can't verify" and "Hub too old" short enough to keep
+    the line that says what to do. The serial `pair-code` prints the code only while it is on
+    screen (for setup at the cable).
+27. **The audio settle** drops 8 blocks after a fresh start (160 ms), not 15.
 
 _For someone who has never heard of Noise or a PAKE._
 

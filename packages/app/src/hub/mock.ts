@@ -63,7 +63,10 @@ export interface MockOptions {
   shrimpAnswersAfterMs?: number;
   /** Calendar's sign-in runs out this long after the start (`?expire=`). */
   signOutAfterMs?: number;
-  /** Signing in at the provider takes this long. Default 1800. */
+  /**
+   * The sign-in finishes by itself this long after it started (as if finished at the hub's
+   * computer). Unset: only the pasted address finishes it, as on the real hub.
+   */
   signInMs?: number;
 }
 
@@ -218,18 +221,41 @@ export class MockHubClient implements HubClient {
     await this.wait();
     const c = this.connections.get().find((x) => x.id === id);
     if (!c) throw new HubError("not-found", "That connection is not known to your hub.");
-    const finished = new Promise<{ ok: true }>((resolve) =>
-      this.later(this.o.signInMs ?? 1800, () => {
-        const now = this.connections.get().find((x) => x.id === id)!;
-        this.patchConnection(id, {
-          state: "connected",
-          // Signing in again keeps what you set; a new connection starts with the defaults.
-          tools: now.tools.length ? now.tools : (TOOLS_OF[id] ?? []).map((t) => ({ ...t })),
-        });
-        resolve({ ok: true });
-      }),
-    );
-    return { url: `https://${c.signIn.site}/sign-in`, site: c.signIn.site, finished };
+    let settle: (v: { ok: true }) => void = () => {};
+    const finished = new Promise<{ ok: true }>((resolve) => (settle = resolve));
+    let done = false;
+    const signedIn = () => {
+      if (done) return;
+      done = true;
+      const now = this.connections.get().find((x) => x.id === id)!;
+      this.patchConnection(id, {
+        state: "connected",
+        // Signing in again keeps what you set; a new connection starts with the defaults.
+        tools: now.tools.length ? now.tools : (TOOLS_OF[id] ?? []).map((t) => ({ ...t })),
+      });
+      settle({ ok: true });
+    };
+    if (this.o.signInMs !== undefined) this.later(this.o.signInMs, signedIn);
+    const redirect = "http://127.0.0.1:7970/oauth/callback";
+    return {
+      url: `https://${c.signIn.site}/sign-in`,
+      site: c.signIn.site,
+      redirect,
+      finished,
+      finish: async (address) => {
+        await this.wait();
+        if (!address.startsWith(redirect) || !/[?&]code=/.test(address))
+          return {
+            ok: false,
+            fix: "That isn't the address the sign-in ended on. Copy the whole address from the browser.",
+          };
+        signedIn();
+        return { ok: true };
+      },
+      cancel: () => {
+        done = true;
+      },
+    };
   }
 
   async setApproval(connection: string, tool: string, mode: ToolMode): Promise<void> {

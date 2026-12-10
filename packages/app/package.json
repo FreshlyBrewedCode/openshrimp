@@ -2,7 +2,7 @@
   "name": "@openshrimp/app",
   "version": "0.0.0",
   "private": true,
-  "description": "OpenShrimp phone app: the PWA shell in round 6's language, on a mock of the hub for now",
+  "description": "OpenShrimp phone app: the PWA in round 6's language, on the real hub (the owner role) or a mock of it",
   "license": "FSL-1.1-ALv2",
   "type": "module",
   "scripts": {
@@ -12,7 +12,9 @@
   },
   "dependencies": {
     "@openshrimp/lab": "workspace:*",
+    "@openshrimp/link": "workspace:*",
     "@openshrimp/os": "workspace:*",
+    "@openshrimp/owner-client": "workspace:*",
     "@openshrimp/protocol": "workspace:*",
     "@openshrimp/schema": "workspace:*",
     "jsqr": "1.4.0",
@@ -21,6 +23,7 @@
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "20.14.0",
+    "@openshrimp/hub": "workspace:*",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",

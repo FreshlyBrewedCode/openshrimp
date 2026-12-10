@@ -35,7 +35,7 @@ export function Apps() {
               />
             </div>
             <div className="d" style={{ marginTop: 4 }}>
-              {a.on ? `${a.state} · ${a.next.toLowerCase()}` : a.next}
+              {a.on ? [a.state, a.next.toLowerCase()].filter(Boolean).join(" · ") : a.next}
             </div>
             <div className="d">{a.by}</div>
           </div>

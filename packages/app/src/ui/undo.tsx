@@ -17,8 +17,19 @@ export const useSay = () => useContext(Ctx);
 export const UNDO_MS = 8000;
 export const NOTE_MS = 4000;
 
-export function UndoProvider({ children }: { children: ReactNode }) {
-  const [note, setNote] = useState<Note | null>(null);
+export function UndoProvider({
+  children,
+  initial,
+  quiet,
+}: {
+  children: ReactNode;
+  initial?: string;
+  /** Hide the line meanwhile (the first run: the shrimp's bubble is the only voice). */
+  quiet?: boolean;
+}) {
+  const [note, setNote] = useState<Note | null>(() =>
+    initial ? { text: initial, id: Date.now() } : null,
+  );
   const say = useCallback(
     (text: string, undo?: () => void) => setNote({ text, undo, id: Date.now() }),
     [],
@@ -32,7 +43,7 @@ export function UndoProvider({ children }: { children: ReactNode }) {
     <Ctx.Provider value={say}>
       {children}
       <output aria-live="polite">
-        {note && (
+        {note && !quiet && (
           <div className="undo" key={note.id}>
             <span style={{ flex: 1 }}>{note.text}</span>
             {note.undo && (

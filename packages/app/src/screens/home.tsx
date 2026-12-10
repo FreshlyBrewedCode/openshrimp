@@ -2,7 +2,7 @@ import { useHub, useLive, useNow } from "../hub/react.tsx";
 import type { Ask, HubInfo, Shrimp } from "../hub/types.ts";
 import { useNav } from "../nav/router.tsx";
 import { Icon, KindIcon } from "../ui/icons.tsx";
-import { ago, Pane, Screen } from "../ui/kit.tsx";
+import { ago, breakable, Pane, Screen } from "../ui/kit.tsx";
 import { Thumb } from "../ui/device.tsx";
 
 /** The byline's right side and the headline while the link is not up. */
@@ -82,7 +82,7 @@ export function Home() {
       <Section
         kind="settings"
         name="Settings"
-        detail={`${assistant?.provider ?? "No assistant"} · ${settings.secrets.store}`}
+        detail={`${assistant?.provider ?? "No assistant"} · ${settings.secrets.store.split(",")[0]}`}
         onClick={() => nav.push({ name: "settings" })}
       />
     </Screen>
@@ -109,7 +109,7 @@ function AskPane({ ask: a, now, onOpen }: { ask: Ask; now: number; onOpen: () =>
           </div>
         </div>
         <div className="n" style={{ marginTop: 8, fontSize: "1.75rem", lineHeight: "2rem" }}>
-          {a.question}
+          {breakable(a.question)}
         </div>
         <div className="d" style={{ marginTop: 6 }}>
           {also}

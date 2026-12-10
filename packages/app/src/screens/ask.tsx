@@ -4,7 +4,7 @@ import { useHub, useLive, useNow } from "../hub/react.tsx";
 import { HubError, type Ask, type AskOption } from "../hub/types.ts";
 import { useNav } from "../nav/router.tsx";
 import { Icon } from "../ui/icons.tsx";
-import { ago, Key, Screen, Strip } from "../ui/kit.tsx";
+import { ago, breakable, Key, Screen, Strip } from "../ui/kit.tsx";
 
 /**
  * An ask, opened: the device's ask at phone size. The orange pane grown to the whole screen, the
@@ -25,6 +25,8 @@ export function AskScreen({ id }: { id: string }) {
   const [lost, setLost] = useState<{ by: string; label: string } | null>(null);
   const [fix, setFix] = useState<string | null>(null);
   const a = live ?? seen;
+  // Nothing is answerable while the link is down: the strip says so, the keys wait.
+  const up = useLive(hub.hub).link.kind === "connected";
 
   // Our answer counted: hold it a second, then back.
   useEffect(() => {
@@ -60,13 +62,16 @@ export function AskScreen({ id }: { id: string }) {
     }
   };
   const on = a.on.join(" and ");
-  const line = mine
-    ? `Answered here. ${on || "Your shrimp"} shows your ${label(a.options.find((o) => o.value === mine)!)} too, then both move on.`
-    : chosen
-      ? `${by} answered first: ${lost?.label ?? a.options.find((o) => o.value === chosen)?.label}.`
-      : on
-        ? `${on} ${a.on.length > 1 ? "ask" : "asks"} the same. Whichever answers first counts.`
-        : null;
+  const line =
+    !up && !chosen
+      ? "Your hub is out of reach, so this can't be answered here right now. Your shrimp may still show it."
+      : mine
+        ? `Answered here. ${on || "Your shrimp"} shows your ${label(a.options.find((o) => o.value === mine)!)} too, then both move on.`
+        : chosen
+          ? `${by} answered first: ${lost?.label ?? a.options.find((o) => o.value === chosen)?.label}.`
+          : on
+            ? `${on} ${a.on.length > 1 ? "ask" : "asks"} the same. Whichever answers first counts.`
+            : null;
 
   const key = (o: AskOption, side: 0 | 1) => {
     if (chosen)
@@ -94,11 +99,11 @@ export function AskScreen({ id }: { id: string }) {
       kind={a.kind}
       name={a.from}
       right={chosen ? "answered" : ago(a.at, now)}
-      title={a.question}
+      title={breakable(a.question)}
       strip={
         <Strip back={!mine}>
-          {key(a.options[0], 0)}
-          {key(a.options[1], 1)}
+          {(up || chosen) && key(a.options[0], 0)}
+          {(up || chosen) && key(a.options[1], 1)}
         </Strip>
       }
     >

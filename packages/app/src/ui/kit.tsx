@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from "react";
-import type { IconKind } from "../hub/types.ts";
+import { useHubMaybe, useLive } from "../hub/react.tsx";
+import type { HubClient, IconKind } from "../hub/types.ts";
 import { useNav } from "../nav/router.tsx";
 import { Icon, KindIcon } from "./icons.tsx";
 
@@ -90,9 +91,31 @@ export function Strip({
           <Icon name="back" />
         </button>
       )}
-      <div className="sp" />
+      <LinkNote />
       {children}
     </nav>
+  );
+}
+
+/** The spacer; while the link is not up, it says so (nothing answerable goes out meanwhile). */
+function LinkNote() {
+  const hub = useHubMaybe();
+  return hub ? <LinkState hub={hub} /> : <div className="sp" />;
+}
+
+function LinkState({ hub }: { hub: HubClient }) {
+  const link = useLive(hub.hub).link;
+  if (link.kind === "connected") return <div className="sp" />;
+  const text =
+    link.kind === "connecting"
+      ? "Connecting…"
+      : link.kind === "lost"
+        ? "Reconnecting…"
+        : "Not connected";
+  return (
+    <output className="state">
+      <span>{text}</span>
+    </output>
   );
 }
 
@@ -253,3 +276,9 @@ export function ago(at: number, now: number): string {
   const h = Math.round(m / 60);
   return `${h} h ago`;
 }
+
+/**
+ * Text that may carry a long name (a tool's `calendar_create_event`): a line may break after an
+ * underscore or a dot, so it never breaks inside a word elsewhere.
+ */
+export const breakable = (text: string): string => text.replace(/([_.])(?=\w)/g, "$1\u200B");

@@ -312,6 +312,10 @@ label.pane:has(input:focus-visible) {
   flex: none;
   padding: 0 22px;
 }
+a.key {
+  text-decoration: none;
+  color: var(--fg);
+}
 .key.round {
   padding: 0;
   width: 56px;
@@ -589,6 +593,97 @@ figure {
   gap: 16px;
   color: var(--dark-fg);
   text-align: center;
+}
+
+.viewfinder .inside.over {
+  background: rgb(0 0 0 / 0.55);
+}
+/* The explanation sits on the black of the viewfinder: the key in warm white. */
+.key.on-dark {
+  background: var(--dark-fg);
+  color: var(--dark-bg);
+  border-color: var(--dark-fg);
+  margin-top: 4px;
+}
+
+/* ---- adding this phone: the typed enrolment code ----------------------------------------------- */
+
+.join-input {
+  display: block;
+  width: calc(100% - 56px);
+  margin: 6px 28px 0;
+  min-height: 64px;
+  padding: 14px 18px;
+  border: 2px solid transparent;
+  border-radius: 18px;
+  background: var(--bg2);
+  color: var(--fg);
+  font: inherit;
+  font-size: 1.375rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+  resize: none;
+}
+.join-input::placeholder {
+  color: var(--dim);
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+.join-input:focus-visible {
+  outline: 3px solid var(--fg);
+  outline-offset: 2px;
+}
+.paste-input {
+  display: block;
+  width: calc(100% - 56px);
+  margin: 10px 28px 0;
+  min-height: 56px;
+  padding: 12px 16px;
+  border: 2px solid var(--fg);
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1.375rem;
+}
+.paste-input::placeholder {
+  color: var(--dim);
+}
+.cmd {
+  margin: 0 28px;
+  padding: 14px 18px;
+  border-radius: 16px;
+  background: var(--bg2);
+}
+.cmd code {
+  font-family: ui-monospace, monospace;
+  font-size: 1rem;
+}
+/* The link's state in the strip while it is not up: a calm pill where the spacer was. */
+.strip .state {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.strip .state span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: var(--bg2);
+  color: var(--fg);
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  font-weight: 600;
 }
 
 /* ---- the shrimp: only the first run and the hand-over ---------------------------------------- */

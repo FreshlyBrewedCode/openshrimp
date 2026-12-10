@@ -20,6 +20,11 @@ export function useHub(): HubClient {
   return c;
 }
 
+/** The client, when there is one (the enrolment screens have none). */
+export function useHubMaybe(): HubClient | null {
+  return useContext(Ctx);
+}
+
 /** A `Live` value, re-rendering on every change. */
 export function useLive<T>(live: Live<T>): T {
   return useSyncExternalStore(live.subscribe, live.get, live.get);

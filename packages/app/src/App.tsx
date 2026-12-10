@@ -7,7 +7,7 @@ import { AskScreen } from "./screens/ask.tsx";
 import { Approvals, Connections, Other, SignIn } from "./screens/connections.tsx";
 import { Home } from "./screens/home.tsx";
 import { Code, Paired, PairingKeeper, PairingProvider, Scan } from "./screens/pair.tsx";
-import { RolePage, Secrets, Settings } from "./screens/settings.tsx";
+import { ForgetPhone, RolePage, Secrets, Settings } from "./screens/settings.tsx";
 import { Forget, ShrimpPage, Shrimps } from "./screens/shrimps.tsx";
 import { Welcome } from "./screens/welcome.tsx";
 import { Screen, Strip } from "./ui/kit.tsx";
@@ -47,6 +47,8 @@ export function screenOf(r: Route) {
       return <RolePage id={r.id} />;
     case "secrets":
       return <Secrets />;
+    case "this-phone":
+      return <ForgetPhone />;
     case "welcome":
       return <Welcome step={r.step} />;
     case "missing":
@@ -63,7 +65,7 @@ export function screenOf(r: Route) {
 }
 
 /** The app: the place the route names, the pairing window, the line at the bottom, announcements. */
-export function App() {
+export function App({ greeting }: { greeting?: string } = {}) {
   const hub = useHub();
   const nav = useNav();
   const info = useLive(hub.hub);
@@ -101,7 +103,7 @@ export function App() {
 
   return (
     <PairingProvider keeper={keeper}>
-      <UndoProvider>
+      <UndoProvider initial={greeting} quiet={r.name === "welcome"}>
         {screenOf(r)}
         <Announcer />
       </UndoProvider>
@@ -120,6 +122,7 @@ function Announcer() {
         if (e.kind === "ask-settled" && e.ask.answered?.by === "shrimp")
           setText(`${e.ask.answered.shrimp ?? "Your shrimp"} answered: ${e.ask.question}`);
         if (e.kind === "signed-out") setText(`${e.connection.name} needs you to sign in again.`);
+        if (e.kind === "pairing-closed") setText("The pairing window closed.");
       }),
     [hub],
   );

@@ -599,6 +599,12 @@ impl Net {
     }
 
     fn connect(&mut self) {
+        // A test image for updates over the air (spike #155): it boots, joins Wi-Fi and never
+        // reaches its hub, so the proof's time runs out and it rolls back. Built only with
+        // SHRIMP_TEST_NO_HUB set; never in a real image.
+        if option_env!("SHRIMP_TEST_NO_HUB").is_some() {
+            return;
+        }
         let Some(url) = self.url.clone() else { return };
         let url = url.as_str();
         let Some(attempt) = self.next else { return };

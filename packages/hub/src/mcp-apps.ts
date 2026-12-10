@@ -188,6 +188,12 @@ function effectLine(e: Effect): Json {
       };
     case "cancel":
       return { cancel: e.id };
+    case "mcp":
+      return {
+        mcp: `${e.connection}/${e.tool}`,
+        args: e.args,
+        ran: e.called ? "for real (a read tool, approved)" : "no: a test run used the sample",
+      };
   }
 }
 
@@ -361,8 +367,16 @@ export class AppTools {
             : {}),
           ...(app.paused ? { paused: true } : {}),
           ...(app.pending.length
-            ? { waiting: `for the user to approve ${app.pending.join(", ")}` }
+            ? {
+                waiting: `for the user to approve ${app.pending.join(", ")} (openshrimp app approve ${app.id})`,
+              }
             : {}),
+          ...(app.problems?.length
+            ? {
+                problem: `${app.problems.join("; ")}. Its widgets show it; the user fixes this at the hub, not you`,
+              }
+            : {}),
+          ...(app.asking?.length ? { asking: `the user about ${app.asking.join(", ")}` } : {}),
           actions: Object.fromEntries(
             app.actions.map((act) => [
               act.name,
@@ -419,7 +433,7 @@ export class AppTools {
     return text(
       [
         `Valid: "${m.id}" (${m.title}). Test runs: ${v.testRuns.map(runLine).join("; ") || "none"}.`,
-        `It would ${grantWords(m.grants ?? [])}.`,
+        `It would ${this.words(m.grants ?? [])}.`,
         `Nothing is kept yet${kept ? ` (the kept version is unchanged)` : ""}: when the user wants it, app_keep {"id":"${m.id}"}.`,
       ].join("\n") + warnings,
     );
@@ -471,11 +485,11 @@ export class AppTools {
     const info = this.apps.list().find((a) => a.id === r.id);
     const approved = r.grants.filter((g) => !r.pending.includes(g));
     const lines = [
-      `Kept "${r.id}"${info ? ` (${info.title})` : ""}, version ${r.version}. It may ${grantWords(approved)}: tell the user.`,
+      `Kept "${r.id}"${info ? ` (${info.title})` : ""}, version ${r.version}. It may ${this.words(approved)}: tell the user.`,
     ];
     if (r.pending.length)
       lines.push(
-        `It does not run yet: it also wants to ${grantWords(r.pending)}, which the user approves with: openshrimp app approve ${r.id}. Tell them.`,
+        `It does not run yet: it also wants to ${this.words(r.pending)}, which the user approves with: openshrimp app approve ${r.id}. Tell them.`,
       );
     const actions = info?.actions ?? [];
     if (actions.length) {
@@ -485,6 +499,11 @@ export class AppTools {
       );
     }
     return text(lines.join("\n"));
+  }
+
+  /** Grants in words; a connection's tool as the hub last saw it ("read from mail (…)"). */
+  private words(grants: readonly string[]): string {
+    return grantWords(grants, (g) => this.apps.mcp.grantWords(g));
   }
 
   // ---------- drafts ----------

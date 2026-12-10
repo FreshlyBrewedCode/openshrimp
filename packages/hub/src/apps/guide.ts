@@ -200,6 +200,8 @@ keep going and that no app does yet, and keep it only when the user wants it kep
 - on: { "<template>.choose|toggle|dismiss": function }: answers on the device. choose passes
   { key, template, answer } (the option's value); toggle { key, template, value }; dismiss
   (notices only) { key, template }.
+- mcpSamples: { "<connection>/<tool>": { data?, text? } }: what tools.mcp.call returns in a
+  test run when the tool is not called for real (below).
 - grants are derived from the code; leave them out.
 
 ## Functions
@@ -218,7 +220,33 @@ A run is all or nothing: if it throws, nothing it did happened. Return JSON.
   cancel(id); get(id) and list() -> { id, fn, next, ... }. Name a schedule after its item (id)
   so it can be cancelled or replaced.
 - tools.call(fn, params?): run another function of the app in the same run.
+- tools.mcp.call("<connection>", "<tool>", { arguments }): a tool of the user's connected
+  services (below).
 Limits per run: 5 s, 50 ms of CPU, 50 tool calls.
+
+## Connected services: tools.mcp
+The user's connections (mail, calendar, ...) are reachable as tools.mcp.call("mail",
+"list_unread", { max: 50 }); find them with connection_tools (when you have it). Rules:
+- Write the connection and the tool as plain strings: each one the code names is a grant the
+  user approves (openshrimp app approve <id>); until then the app is kept but does not run. Tell
+  the user what it reads or changes.
+- It returns { data, text }: data is the tool's structured result (or its text parsed as JSON),
+  text its text. Prefer tools that give structured data; check the shape (Array.isArray ...). A
+  tool's own error throws "<connection>/<tool>: ...".
+- Test runs never touch the world: a read tool runs for real only once the app is approved;
+  until then, and for every tool that changes things, the manifest's mcpSamples stands in. Call
+  the tool once with connection_call to see a real result and copy its shape into mcpSamples.
+  Once kept and approved, app_test { app: "<id>", function } runs read tools for real: put
+  console.log(JSON.stringify(r.data)) in the code to look at a result.
+- A tool that changes things usually asks the user first (an orange card from the app). So
+  scheduled functions and loads should use read tools only; put writes behind a Choice on the
+  app's own card: pressing it on the user's paired shrimp is the consent for that call.
+- A call happens when it is made, not when the run ends: put it before the store and screen
+  changes that depend on it, and keep scheduled functions idempotent.
+- When a call is not allowed (a No, a limit, a service that needs the user at the hub) it
+  throws; the hub shows the app's widgets as stale and app_list says why. Do not retry in code.
+- Runs that call tools.mcp get 60 s; each call 30 s; at most 10 calls per run and 60 per hour
+  per app and connection (a load every 5 minutes is fine).
 
 ## Schedules fire at least once
 A scheduled function can run twice for the same firing: after a hub restart in the middle of

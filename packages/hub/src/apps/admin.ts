@@ -28,7 +28,7 @@ import { AUTO_GRANTS, type AppRuntime } from "./runtime.ts";
  */
 
 export const REQUESTS_DIR = "requests";
-export const REQUEST_OPS = ["pause", "resume", "remove", "approve"] as const;
+export const REQUEST_OPS = ["pause", "resume", "remove", "approve", "revoke", "answer"] as const;
 export type RequestOp = (typeof REQUEST_OPS)[number];
 /** How often a running hub looks for requests (a readdir of a small directory). */
 export const REQUEST_POLL_MS = 500;
@@ -38,6 +38,9 @@ const RESULT_TTL_MS = 60 * 60_000;
 export interface AppRequest {
   op: RequestOp;
   id: string;
+  /** `answer`: the person's answer to the app's open ask, and which tool (when it asks about several). */
+  answer?: "yes" | "no";
+  tool?: string;
 }
 export interface RequestResult {
   ok: boolean;
@@ -131,6 +134,26 @@ async function apply(apps: AppRuntime, raw: unknown): Promise<RequestResult> {
     return { ok: false, message: `not a request the hub knows: ${JSON.stringify(raw)}` };
   const { op, id } = req as AppRequest;
   switch (op) {
+    case "answer": {
+      if (req.answer !== "yes" && req.answer !== "no")
+        return { ok: false, message: "an answer is yes or no" };
+      const r = apps.answer(
+        id,
+        req.answer === "yes",
+        typeof req.tool === "string" ? req.tool : undefined,
+      );
+      return r.ok ? { ok: true, message: r.message } : { ok: false, message: r.error };
+    }
+    case "revoke": {
+      const r = await apps.revoke(id);
+      if (!r.ok) return { ok: false, message: r.error };
+      return {
+        ok: true,
+        message: r.revoked.length
+          ? `Took back from "${id}": ${r.revoked.join(", ")}. It waits until openshrimp app approve ${id}; its widgets show it.`
+          : `"${id}" has nothing to take back (it only shows its own widgets, keeps its store and schedules itself).`,
+      };
+    }
     case "pause": {
       const r = await apps.pause(id);
       return r.ok ? { ok: true, message: `Paused "${id}".` } : { ok: false, message: r.error };
@@ -218,6 +241,8 @@ export interface KeptApp {
   storeBytes: number;
   /** Its latest version no longer passes the static check: the hub keeps it but does not run it. */
   broken?: string[];
+  /** Problems with its connections a person fixes (#139). */
+  problems?: string[];
 }
 
 /** Every kept app in a data dir, by id. Unreadable apps are skipped. */
@@ -270,6 +295,7 @@ export function readApps(dataDir: string): KeptApp[] {
       approved?: string[];
       builtin?: number;
       showing?: Record<string, { template: string; key: string }>;
+      problems?: Record<string, { text: string; fix: string }>;
     };
     const approved = new Set([
       ...(record.approved ?? []),
@@ -301,6 +327,11 @@ export function readApps(dataDir: string): KeptApp[] {
         })),
       storeBytes: existsSync(store) ? statSync(store).size : 0,
       ...(broken ? { broken } : {}),
+      ...(record.problems && Object.keys(record.problems).length
+        ? {
+            problems: Object.entries(record.problems).map(([c, p]) => `${c}: ${p.text} (${p.fix})`),
+          }
+        : {}),
     });
   }
   return out;

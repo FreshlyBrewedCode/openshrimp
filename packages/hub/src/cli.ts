@@ -57,6 +57,9 @@ ${DEVICE_HELP}  connect claude-code [--role assistant|watched]
   app pause|resume <id>          Pause an app (widgets leave, schedules wait) or resume it
   app remove <id>                Remove an app and its data (built-in apps can only be paused)
   app approve <id>               Approve what an app may do (grants beyond screen, store, schedule)
+  app revoke <id>                Take that back (its connections' tools): it waits, its widgets show it
+  app answer <id> yes|no [connection/tool]
+                                 Answer an app's open ask for a connection's tool that asks first
                                  Changes reach a running hub within a second; without one they
                                  are applied when it starts
 ${TALK_HELP}${VOICE_HELP}${SECRET_HELP}${CONNECTION_HELP}
@@ -364,11 +367,11 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "app") {
-    if (positionals.length > 3) {
+    if (positionals.length > (action === "answer" ? 5 : 3)) {
       console.error(`unknown command: ${positionals.join(" ")}\n\n${HELP}`);
       return 1;
     }
-    return appCommand(action, arg, dataDir(values["data-dir"]));
+    return appCommand(action, arg, dataDir(values["data-dir"]), undefined, positionals.slice(3));
   }
 
   if (command === "say") {

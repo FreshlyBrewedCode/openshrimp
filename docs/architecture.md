@@ -312,8 +312,22 @@ Grants at keep, wave 1: `screen`, `store` and `schedule` are approved automatica
 answer says what the app may do; any other grant waits for `openshrimp app approve`. Built-in
 apps (Reminders, a manifest in the repo) are installed and upgraded at start, keep the user's
 items, and can be paused but not removed or overwritten. The CLI (`openshrimp app list / show /
-pause / resume / remove / approve`) reads the data dir and hands changes to the running hub
-through request files, so the hub's memory and its files never disagree.
+pause / resume / remove / approve / revoke / answer`) reads the data dir and hands changes to
+the running hub through request files, so the hub's memory and its files never disagree.
+
+**Apps reach connections** (#139): `tools.mcp.call("mail", "list_unread", args)` in the
+sandbox is bridged out to the hub's MCP client, which adds the credential; nothing secret enters
+the sandbox. Each connection and tool the code names (string literals only) is a grant of its
+own, `mcp:mail/list_unread`, shown in words and never approved automatically. At run time the
+tool's own setting decides: a tool that runs, runs; one that asks shows the app's own orange
+card (No / Yes), answered like any outside action (the hub's CLI, a paired shrimp on an
+encrypted link), and a press on the app's own widget on such a shrimp is the consent for one
+call. Caps (one place, `apps/mcp.ts`): 10 calls a run, 60 an hour per app and connection, 120
+an hour per connection for all apps, 30 s a call, 60 s for a run that calls one. Test runs at
+save never touch the world (approved read tools only; `mcpSamples` otherwise). A problem a person
+fixes (a sign-in, a removed connection, access taken back) turns the app's calm widgets stale
+(the warning badge, the problem in the Detail line) and is one line in `app_list`; a scheduled
+firing it hits is settled, not retried. The example: "Mail count".
 
 ## The brain
 
@@ -472,8 +486,9 @@ the person pastes the address it ended on); the tokens are one value in the secr
 renewed before expiry and once on a 401, and a renewal the server refuses shows as "sign in
 again", never a retry loop. **A server's own confirmation mid-call** (MCP form elicitation, how
 Google's servers confirm sending) becomes an approval on the overlay by the same rule, in the
-hub's frame; anything richer than a yes or no is declined. Apps (`tools.mcp`) and other clients
-(the gateway, per-token grants) come next.
+hub's frame; anything richer than a yes or no is declined. Apps reach the same connections
+through `tools.mcp` (#139, [Apps](#apps)), with a grant per tool and the same per-tool setting;
+other clients (the gateway, per-token grants) come next.
 Credentials live in the hub's secret store: one interface, the strongest backend the platform
 offers ([ADR 0013](adr/0013-the-secret-store.md)); a connection names its secrets, never holds
 them. **Plugins** are hub
@@ -570,8 +585,10 @@ agents domain is the first built-in one.
   fresh instance per run: no network, file system or host globals, limits per run), limited to
   the tools it uses (its grants, derived from the code), after the user approved those grants
   (wave 1: `screen`, `store` and `schedule` are approved automatically, and the assistant tells
-  the user what a kept app may do). Integration credentials are encrypted at rest;
-  grants per client and per app are the real fence.
+  the user what a kept app may do; a connection's tool, `mcp:<connection>/<tool>`, only after
+  `openshrimp app approve`, and each call again by the tool's own setting). Integration
+  credentials are encrypted at rest and never enter the sandbox; grants per client and per app
+  are the real fence.
 - Widgets have owners (`token:<name>`, `agents`, `app:<id>`; hub state, never sent to a
   device): `update` and `dismiss` work for the owner and for the compose grant. The assistant
   reads the screen with the `list` tool; a watched agent cannot.

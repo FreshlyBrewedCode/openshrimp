@@ -176,8 +176,8 @@ at start (their widgets too), their triggers and schedules fire, device events o
 run their functions, all without a model. At start it installs (or upgrades) the built-in
 **Reminders** app and prints the apps it keeps. Assistants use apps through MCP (`reminders_add`,
 `app_list`, `app_call`, `app_define`, `app_keep`, …); `openshrimp app list / show / pause / resume
-/ remove / approve` looks after them from the terminal, and a running hub applies a change within
-half a second. The manifest, the tools, Reminders, grants, the CLI and how to try it by hand:
+/ remove / approve / revoke / answer` looks after them from the terminal, and a running hub
+applies a change within half a second. Apps reach the connections through `tools.mcp` (#139). The manifest, the tools, Reminders, grants, the CLI and how to try it by hand:
 [apps.md](apps.md).
 
 ## Devices: pairing
@@ -1083,8 +1083,8 @@ nix develop -c bun run hub secret migrate file             # or systemd-creds; n
 The hub is an **MCP client** of outside services the owner adds (#129, epic #104,
 [ADR 0008](../adr/0008-integrations-plugins-and-secrets.md)): mail, a calendar. "Connection" is
 the word people see. Code: `packages/hub/src/connections/`. The hub's own brain reaches them
-through three tools of the hub's MCP server; nothing else does yet (an app's `tools.mcp` and
-grants for other tokens come later).
+through three tools of the hub's MCP server, and apps through `tools.mcp` with a grant per tool
+(#139, [apps.md](apps.md#connections-toolsmcp)); grants for other tokens come later.
 
 ```sh
 # Over Streamable HTTP, a bearer token from the secret store:
@@ -1194,6 +1194,8 @@ CLI) → accepted`.
   audit: connection mail/send_mail: asked, time-out → not run
   audit: connection mail/list_unread: runs → failed in 3 ms: <problem>
   audit: connection mail/send_mail: set to runs by the brain, after a yes (the CLI)
+  audit: connection mail/list_unread: app mail-count (load), runs → done in 12 ms
+  audit: connection mail/mark_read: app mail-count (event), asked, yes (pressed on its widget, device desk (…)) → done in 30 ms
   ```
 
   Arguments and results only in the brain log.
@@ -1394,7 +1396,8 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   `systemd-creds` (host key) or the encrypted file (its key outside the config dir); never in an
   argument, a log line or an error.
 - **Connections** ([Connections](#connections-openshrimp-connection)): only the brain's token
-  reaches them; a tool that changes things asks by default, enforced at the hub; a Yes for an
+  and apps with an approved grant per tool (`tools.mcp`, the credential added outside the
+  sandbox) reach them; a tool that changes things asks by default, enforced at the hub; a Yes for an
   outside action counts only from `openshrimp say --yes` on this machine or a shrimp on an
   encrypted (version 3), paired link; an audit line per call; a stdio server runs without a shell, with a
   minimal environment, in its own process group. After a connection's content the brain's web

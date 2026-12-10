@@ -11,6 +11,7 @@ import {
 import { missingBindings } from "../compile.ts";
 import { MAX_STORE_BYTES } from "../data.ts";
 import type { ScheduleEntry, ScheduleInput } from "../schedule.ts";
+import { mayCallMcp } from "./mcp.ts";
 import { getAt, mergePatch, setAt } from "./pointer.ts";
 import {
   DEFAULT_LIMITS,
@@ -59,7 +60,9 @@ export type Effect =
   | ({ kind: "show"; id: string } & Shown)
   | { kind: "dismiss"; key: string; template?: string }
   | { kind: "schedule"; input: ScheduleInput & { id: string } }
-  | { kind: "cancel"; id: string };
+  | { kind: "cancel"; id: string }
+  /** A test run's `tools.mcp.call`: `called` when a read tool ran for real (else the sample). */
+  | { kind: "mcp"; connection: string; tool: string; args: Json; called: boolean };
 
 /** How runs reach the world: the real hub or a draft for test runs. */
 export interface Env {
@@ -79,6 +82,10 @@ export interface Env {
   /** Check a schedule entry without storing it (throws a readable error). */
   checkSchedule(input: ScheduleInput): ScheduleEntry;
   limits?: Partial<Limits>;
+  /** `tools.mcp.call` (#139): the hub's connections, after the grant check below. */
+  mcp?: (connection: string, tool: string, args: Record<string, unknown>) => Promise<Json>;
+  /** The wall time of a run that may call `tools.mcp` (`MCP_LIMITS.wallMs` plus the ask's wait). */
+  mcpWallMs?: number;
 }
 
 /** The store and effects of one run (and of the `tools.call` runs inside it). */
@@ -109,6 +116,11 @@ export interface Invocation {
   via: Via;
   /** More for `ctx` (`schedule: { id, due, late }`). */
   ctx?: Record<string, Json>;
+  /**
+   * The run was started by a press on the app's own widget on a shrimp whose Yes counts for an
+   * outside action (who): the consent for one call of a tool that asks (#139).
+   */
+  consent?: string;
 }
 
 /** A run's outcome, with what it did. */
@@ -185,11 +197,12 @@ export async function execute(
   }
   const now = env.now();
   const cpuMs = env.limits?.cpuMs ?? DEFAULT_LIMITS.cpuMs;
-  const shared = budget ?? {
-    calls: 0,
-    deadline: now + (env.limits?.wallMs ?? DEFAULT_LIMITS.wallMs),
-    cpuLeft: cpuMs,
-  };
+  // A run that may call a connection's tool waits for the outside world: it gets longer.
+  const wallMs =
+    env.mcpWallMs !== undefined && mayCallMcp(env.manifest, code)
+      ? Math.max(env.mcpWallMs, env.limits?.wallMs ?? 0)
+      : (env.limits?.wallMs ?? DEFAULT_LIMITS.wallMs);
+  const shared = budget ?? { calls: 0, deadline: now + wallMs, cpuLeft: cpuMs };
   const first = tx.effects.length;
   const nestedLogs: string[] = [];
   // A run's calls take turns: each one starts from the store as the one before it left it (two
@@ -284,6 +297,28 @@ function makeTools(env: Env, tx: Tx, call: (fn: string, params: Json) => Promise
     tx.doc = next;
     tx.dirty = true;
   }
+
+  const mcpGrants = [...grants].filter((g) => g.startsWith("mcp:"));
+  if (mcpGrants.length)
+    tree.mcp = {
+      call: async (connection: Json, tool: Json, args: Json) => {
+        if (typeof connection !== "string" || typeof tool !== "string")
+          throw new Error(
+            'tools.mcp.call takes (connection, tool, { arguments }) with the names as strings, e.g. tools.mcp.call("mail", "list_unread", {})',
+          );
+        if (!grants.has(`mcp:${connection}/${tool}`))
+          throw new Error(
+            `this app may not call ${connection}/${tool}: its code names ${mcpGrants.map((g) => g.slice(4)).join(", ")} (as plain strings in tools.mcp.call), and only those`,
+          );
+        if (
+          args !== undefined &&
+          (typeof args !== "object" || args === null || Array.isArray(args))
+        )
+          throw new Error("the arguments of tools.mcp.call are an object, e.g. { max: 10 }");
+        if (!env.mcp) throw new Error("this hub has no connections");
+        return env.mcp(connection, tool, (args ?? {}) as Record<string, unknown>);
+      },
+    };
 
   if (grants.has("screen"))
     tree.screen = {

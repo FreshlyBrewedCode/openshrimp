@@ -16,6 +16,8 @@ import { Hub, OUTSIDE_YES_REFUSED, systemClock, tokenOwner, type Clock, type Log
 import { handleMcp } from "./mcp.ts";
 import { AppTools } from "./mcp-apps.ts";
 import { Connections } from "./connections/proxy.ts";
+import { connectionsForApps } from "./connections/for-apps.ts";
+import type { AppConnections } from "./apps/mcp.ts";
 import { OUTSIDE_YES_ONLY, type AnswerSource } from "./connections/approver.ts";
 import { CONNECTIONS_API, handleCallback, handleConnectionsApi } from "./connections/oauth/api.ts";
 import { CALLBACK_PATH, STATE_WORDS } from "./connections/oauth/index.ts";
@@ -253,7 +255,11 @@ export function serve(opts: ServeOptions): Serving {
   // including what came due while the hub was down (once, late).
   // Built-in ids are reserved from the start: no app can take "reminders" before it installs.
   const builtins = opts.builtins !== false ? BUILTIN_APPS.map((b) => b.id) : [];
-  const apps = data ? new AppRuntime({ hub, data, clock, log, builtins }) : null;
+  // Apps reach the connections (#139) once they exist (made below, after the talk flow).
+  let appConnections: AppConnections | null = null;
+  const apps = data
+    ? new AppRuntime({ hub, data, clock, log, builtins, connections: () => appConnections })
+    : null;
   apps?.start();
   data?.schedules.start();
   const appTools = apps ? new AppTools(apps, hub, clock) : null;
@@ -335,6 +341,7 @@ export function serve(opts: ServeOptions): Serving {
   void connections
     .loadSignIns()
     .catch((e) => log(`connections: sign-ins: ${(e as Error).message}`));
+  appConnections = connectionsForApps(connections);
   hub.onTalkInput((input) => {
     const by = `device ${input.device}`;
     if (input.kind === "say")
@@ -811,6 +818,8 @@ export function serve(opts: ServeOptions): Serving {
       await connections.stop();
       await ready.catch(() => {});
       stopRequests();
+      // A run waiting for a person's answer (#139) would keep the scheduler waiting: a No.
+      apps?.mcp.closeAsks();
       await data?.schedules.stop();
       await apps?.stop();
       agents.close();

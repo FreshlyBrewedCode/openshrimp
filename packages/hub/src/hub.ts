@@ -149,7 +149,16 @@ export type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
 
 /** How a wait for an answer ended. */
 export type Outcome =
-  | { kind: "chosen"; value: string; label: string; by: DeviceIdentity }
+  | {
+      kind: "chosen";
+      value: string;
+      label: string;
+      by: DeviceIdentity;
+      /** The device's connection (`talkErrorTo`), and whether its link is encrypted and paired
+       *  (connections/approver.ts: may it approve an outside action). */
+      connection?: number;
+      encryptedAndPaired?: boolean;
+    }
   | { kind: "timeout" }
   | { kind: "dismissed" }
   | { kind: "aborted" };
@@ -208,7 +217,15 @@ export function mayChange(owner: Owner, by: Actor): boolean {
  * `dismiss` is followed by `gone`.
  */
 export type WidgetEvent = { id: string; owner: Owner } & (
-  | { kind: "choose"; element: string; value: string; label: string }
+  | {
+      kind: "choose";
+      element: string;
+      value: string;
+      label: string;
+      /** The device's link is encrypted and paired (an app's tool that asks, #139). */
+      encryptedAndPaired?: boolean;
+      device?: string;
+    }
   | { kind: "toggle"; element: string; value: boolean }
   | { kind: "dismiss" }
   | { kind: "gone" }
@@ -1176,8 +1193,17 @@ export class Hub {
         value: e.value,
       });
       this.log(`${w.id}: "${option.value}" chosen on device ${describeDevice(d.who!)}`);
+      // The same test as a talk answer's (`encryptedAndPaired` there), never widened by flags.
+      const encryptedAndPaired = d.link.secure !== undefined && d.who!.name !== null;
       for (const finish of [...(this.waiters.get(w.id) ?? [])])
-        finish({ kind: "chosen", value: option.value, label: option.label, by: d.who! });
+        finish({
+          kind: "chosen",
+          value: option.value,
+          label: option.label,
+          by: d.who!,
+          connection: d.id,
+          encryptedAndPaired,
+        });
       this.emit({
         kind: "choose",
         id: w.id,
@@ -1185,6 +1211,8 @@ export class Hub {
         element: e.element,
         value: option.value,
         label: option.label,
+        encryptedAndPaired,
+        device: describeDevice(d.who!),
       });
       return;
     }

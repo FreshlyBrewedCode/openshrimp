@@ -521,6 +521,22 @@ export class Connections {
     return tools;
   }
 
+  /**
+   * For apps (#139, `tools.mcp`): call one tool now. The caller has decided that it may (its
+   * grants, the tool's setting, an approval, its caps) and writes the audit line; a failure a
+   * person fixes is a `ConnectionProblem`.
+   */
+  async callForApp(
+    name: string,
+    tool: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<CallToolResult> {
+    const conn = this.get(name);
+    if (!conn) throw new Error(`no connection "${name}"`);
+    return (await this.upstream(name, conn).call(tool, args, signal)) as CallToolResult;
+  }
+
   private upstream(name: string, conn: Connection): Upstream {
     let up = this.upstreams.get(name);
     if (!up) {

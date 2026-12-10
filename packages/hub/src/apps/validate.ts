@@ -19,6 +19,7 @@ import {
   type Store,
   type Via,
 } from "./run.ts";
+import type { AppMcp } from "./mcp.ts";
 import { formatRunError, type Json, type Limits, type RunError, type Runner } from "./sandbox.ts";
 
 /**
@@ -69,6 +70,10 @@ export interface Deps {
   runner: Runner;
   clock: Clock;
   limits?: Partial<Limits>;
+  /** The connections for `tools.mcp` (#139); without, an app that calls one does not validate. */
+  mcp?: AppMcp | null;
+  /** The grants the kept app with this id has approved: its read tools run for real in a test. */
+  approved?: (id: string) => ReadonlySet<string>;
 }
 
 /** A pretend world for test runs: the store, screen and schedules live in here. */
@@ -79,6 +84,9 @@ export class Draft implements Env {
   readonly limits?: Partial<Limits>;
   screen: Map<string, Shown>;
   schedules: Map<string, ScheduleInput & { id: string }>;
+  readonly mcpWallMs?: number;
+  /** The run in progress: a test run's `tools.mcp.call` is recorded in it. */
+  private current: Tx | null = null;
 
   constructor(
     readonly manifest: AppManifest,
@@ -92,7 +100,18 @@ export class Draft implements Env {
     this.limits = deps.limits;
     this.screen = new Map(from.screen);
     this.schedules = new Map((from.schedules ?? []).map((e) => [e.id, entryInput(e)]));
+    if (deps.mcp) this.mcpWallMs = deps.mcp.limits.wallMs;
   }
+
+  /** A test run's `tools.mcp.call`: nothing in the world changes (AppMcp.testCall). */
+  mcp = async (connection: string, tool: string, args: Record<string, unknown>): Promise<Json> => {
+    const mcp = this.deps.mcp;
+    if (!mcp) throw new Error("this hub has no connections");
+    const approved = this.deps.approved?.(this.manifest.id) ?? new Set<string>();
+    return mcp.testCall(this.manifest, approved, connection, tool, args, (e) =>
+      this.current?.effects.push({ kind: "mcp", ...e }),
+    );
+  };
 
   now = () => this.deps.clock.now();
   showing = () => this.screen;
@@ -121,7 +140,10 @@ export class Draft implements Env {
   /** Run a function here; a successful run's store and effects stay in the draft. */
   async run(fn: string, params: Json, via: Via = "test"): Promise<TestRun> {
     const tx = new Tx(structuredClone(this.doc));
-    const r = await execute(this, tx, { fn, params, via });
+    this.current = tx;
+    const r = await execute(this, tx, { fn, params, via }).finally(() => {
+      this.current = null;
+    });
     if (r.ok) {
       this.doc = tx.doc;
       for (const e of r.effects) this.apply(e);
@@ -138,7 +160,7 @@ export class Draft implements Env {
       for (const [id, s] of this.screen)
         if (s.key === e.key && (!e.template || s.template === e.template)) this.screen.delete(id);
     } else if (e.kind === "schedule") this.schedules.set(e.input.id, e.input);
-    else this.schedules.delete(e.id);
+    else if (e.kind === "cancel") this.schedules.delete(e.id);
   }
 }
 
@@ -207,6 +229,18 @@ export async function validate(input: unknown, deps: Deps): Promise<Validation> 
       const c = await deps.runner.check(def.code);
       if (!c.ok) errors.push(`/${kind}/${name}/code: ${formatRunError(c.error)}.`);
     }
+  // The connections and tools it calls exist (#139): checked before any test run.
+  if ((m.grants ?? []).some((g) => g.startsWith("mcp:"))) {
+    if (!deps.mcp)
+      errors.push(
+        `/grants: the app calls tools.mcp, but this hub has no connections; the user adds one at the hub (openshrimp connection add).`,
+      );
+    else {
+      const c = await deps.mcp.check(m);
+      errors.push(...c.errors);
+      warnings.push(...c.warnings);
+    }
+  }
   if (errors.length) return fail();
 
   const { runs: testRuns, twice } = await simulate(m, deps, structuredClone(initial));

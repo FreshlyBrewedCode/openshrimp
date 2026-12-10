@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { AppGrant } from "@openshrimp/schema";
+import { mcpGrant } from "@openshrimp/schema";
 import {
   isGrant,
   queuedRequests,
@@ -10,7 +10,9 @@ import {
   type KeptApp,
   type RequestOp,
 } from "./apps/admin.ts";
-import { grantWords } from "./apps/runtime.ts";
+import { mcpGrantWords } from "./apps/mcp.ts";
+import { grantWords as grantSentence } from "./apps/runtime.ts";
+import { kindOf, readTools } from "./connections/tools.ts";
 
 /**
  * `openshrimp app list | show <id> | pause <id> | resume <id> | remove <id> | approve <id>`.
@@ -19,7 +21,7 @@ import { grantWords } from "./apps/runtime.ts";
  */
 
 export const APP_USAGE =
-  "usage: openshrimp app list | show <id> | pause <id> | resume <id> | remove <id> | approve <id>  [--data-dir <dir>]";
+  "usage: openshrimp app list | show <id> | pause <id> | resume <id> | remove <id> | approve <id> | revoke <id> | answer <id> yes|no [connection/tool]  [--data-dir <dir>]";
 
 type Say = (line: string) => void;
 
@@ -28,9 +30,20 @@ export async function appCommand(
   id: string | undefined,
   dataDir: string,
   io: { say: Say; err: Say; waitMs?: number } = { say: console.log, err: console.error },
+  rest: string[] = [],
 ): Promise<number> {
   const { say, err } = io;
   const apps = readApps(dataDir);
+  // A connection's tool in words, from the tool list the hub keeps in the data dir.
+  const grantWords = (gs: string[]) =>
+    grantSentence(gs, (g) => {
+      const p = mcpGrant(g)!;
+      const t = readTools(dataDir, p.connection)?.tools.find((x) => x.name === p.tool);
+      return mcpGrantWords(
+        g,
+        t ? { kind: kindOf(t), ...(t.title ? { title: t.title } : {}) } : undefined,
+      );
+    });
   if (action === "list" && !id) {
     if (apps.length === 0)
       say(
@@ -46,6 +59,7 @@ export async function appCommand(
           `  broken: ${a.broken.slice(0, 3).join("; ")}${a.builtIn ? " (a bug in the hub)" : " (repair it with app_edit)"}`,
         );
       say(`  may ${grantWords(grantsOf(a.approved))}`);
+      for (const p of a.problems ?? []) say(`  problem: ${p}`);
       const actions = Object.keys(a.manifest.actions ?? {});
       if (actions.length) say(`  actions: ${actions.join(", ")}`);
     }
@@ -63,6 +77,7 @@ export async function appCommand(
     if (m.description) say(`  ${m.description}`);
     say(`  state      ${stateOf(a)}`);
     for (const e of a.broken ?? []) say(`  broken     ${e}`);
+    for (const p of a.problems ?? []) say(`  problem    ${p}`);
     say(
       `  may        ${grantWords(grantsOf(a.approved))} (grants: ${a.approved.join(", ") || "none"})`,
     );
@@ -94,11 +109,16 @@ export async function appCommand(
     say(`  versions   ${join(dataDir, "apps", a.id)}`);
     return 0;
   }
-  const ops: RequestOp[] = ["pause", "resume", "remove", "approve"];
+  const ops: RequestOp[] = ["pause", "resume", "remove", "approve", "revoke", "answer"];
   if (ops.includes(action as RequestOp) && id) {
     const op = action as RequestOp;
     const a = apps.find((x) => x.id === id);
     if (!a) return unknown(id, apps, err);
+    const [answer, tool] = rest;
+    if (op === "answer" && answer !== "yes" && answer !== "no") {
+      err(APP_USAGE);
+      return 1;
+    }
     if (op === "remove" && a.builtIn) {
       err(
         `"${id}" is built into the hub: it can be paused (openshrimp app pause ${id}), not removed.`,
@@ -107,7 +127,11 @@ export async function appCommand(
     }
     if (op === "approve")
       say(`Approving "${id}": it may ${grantWords(grantsOf(a.manifest.grants ?? []))}.`);
-    const name = writeRequest(dataDir, { op, id });
+    const name = writeRequest(dataDir, {
+      op,
+      id,
+      ...(op === "answer" ? { answer: answer as "yes" | "no", ...(tool ? { tool } : {}) } : {}),
+    });
     const r = await waitForResult(dataDir, name, io.waitMs ?? 3000);
     if (!r) {
       say(
@@ -129,7 +153,7 @@ function stateOf(a: KeptApp): string {
   return "running";
 }
 
-const grantsOf = (gs: string[]): AppGrant[] => gs.filter(isGrant);
+const grantsOf = (gs: string[]): string[] => gs.filter((g) => isGrant(g) || mcpGrant(g));
 
 function unknown(id: string, apps: KeptApp[], err: Say): number {
   err(`There is no app "${id}" (kept: ${apps.map((a) => a.id).join(", ") || "none"}).`);

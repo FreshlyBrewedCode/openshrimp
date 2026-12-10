@@ -186,3 +186,16 @@ agents API keeps working as it is. The MCP client, gateway and secrets come afte
 >   does); either way an expiry shows as "sign in again". Whether Google's authorization server
 >   accepts the `resource` parameter the spec requires (Claude and Antigravity connect, so it is
 >   expected to).
+
+> **Amended 2026-12-10 (#139, apps reach connections, as built).** "Apps use them through the
+> sandbox's `mcp` tool" is `tools.mcp.call(connection, tool, args)` with **a grant per tool**
+> (`mcp:mail/list_unread`), read from the code, approved only by the user and revocable
+> ([ADR 0007](0007-apps-on-the-hub.md)'s amendment, [agents/apps.md](../agents/apps.md#connections-toolsmcp)).
+> The per-tool setting applies to apps as to the brain: a tool that asks asks, on the app's own
+> orange card rather than the overlay (an app's request is not a talk exchange), with the same
+> rule for whose Yes counts (`mayApproveOutside`); a press on the app's own widget on a paired,
+> encrypted shrimp is the consent for one call. **Politeness:** besides per-app caps, a
+> per-connection limit of 120 calls an hour shared by all apps, so several apps polling one
+> mail server do not get the account throttled. Each app call gets an audit line like the
+> brain's (`app <id> (<why>)` in it). `connections/` gained one entry point for this
+> (`Connections.callForApp`, `for-apps.ts`); the decisions live in `apps/mcp.ts`.

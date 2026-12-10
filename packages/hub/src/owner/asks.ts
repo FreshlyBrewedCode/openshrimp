@@ -123,6 +123,10 @@ export class OwnerAsks {
         from: a.outside ? outsideFrom(a.tool) : "Your assistant",
         kind: a.outside ? "plug" : "agent",
         question: a.question,
+        // The hub's composed question (#171): the headline alone and the labelled lines, as
+        // text; `question` stays the bubble's text (an older app shows that).
+        headline: a.headline,
+        ...(a.detail.length ? { detail: { fields: a.detail } } : {}),
         on,
         at: a.at,
         options: [
@@ -173,6 +177,8 @@ export class OwnerAsks {
       from: (app ? this.s.appTitle?.(app) : undefined) ?? label ?? app ?? "An agent",
       kind: typeof root.props.kind === "string" ? root.props.kind : app ? "app" : "agent",
       question: text("Headline")[0] ?? "A question",
+      // The card's headline (an app's is composed by the hub, #171): the phone's title.
+      ...(text("Headline")[0] ? { headline: text("Headline")[0] } : {}),
       on,
       at: typeof since === "number" ? since : this.firstSeen(`widget:${id}`),
       options: (options as { label: unknown; value: unknown }[]).map((o) => ({

@@ -6,7 +6,7 @@ import { APPROVAL_TIMEOUT_MS, type Brain, type BrainEvent } from "./brain/brain.
 import { toolName } from "./brain/claude-code.ts";
 import { cut, LOG_CUT, writeHandover, type BrainLog } from "./brain/log.ts";
 import { policyFor, TOOL_POLICY } from "./brain/policy.ts";
-import { approvalQuestion, plainQuestion, type Question } from "./question.ts";
+import { approvalQuestion, plainQuestion, type DetailLine, type Question } from "./question.ts";
 import {
   mayApproveOutside,
   mayConfirmLoosening,
@@ -205,7 +205,11 @@ export const BUBBLES = {
 export interface OpenApproval {
   id: string;
   tool: string;
+  /** The bubble's text (`talk.text`). */
   question: string;
+  /** The composed question (question.ts): the headline alone, and the labelled lines. */
+  headline: string;
+  detail: DetailLine[];
   at: number;
   /** About an outside action (a connection's tool, loosening it): asked by the hub. */
   outside: boolean;
@@ -310,6 +314,9 @@ interface Exchange {
     loosening?: boolean;
     /** The question as shown, and when (the phone's ask, owner/asks.ts). */
     question?: string;
+    /** The same question composed (question.ts): the headline and the labelled lines. */
+    headline?: string;
+    detail?: DetailLine[];
     at?: number;
     /** Asked by the hub itself (an outside action), not the brain. */
     outside?: boolean;
@@ -385,6 +392,8 @@ export class TalkFlow {
       id: a.id,
       tool: a.tool,
       question: a.question ?? a.tool,
+      headline: a.headline ?? a.question ?? a.tool,
+      detail: a.detail ?? [],
       at: a.at ?? 0,
       outside: a.outside === true,
       ...(a.loosen ? { loosen: a.loosen } : {}),
@@ -1323,7 +1332,15 @@ export class TalkFlow {
         if (this.turn === x && x.approval?.id === e.id) this.settleApproval(x, false, "time-out");
       },
     );
-    x.approval = { id: e.id, tool, cancelTimer, question, at: this.opts.clock.now() };
+    x.approval = {
+      id: e.id,
+      tool,
+      cancelTimer,
+      question,
+      headline: q.headline,
+      detail: q.detail,
+      at: this.opts.clock.now(),
+    };
     this.opts.brainLog?.append({ kind: "approval", tool, question });
     this.log(`talk: the brain asks to run ${tool}`);
     this.show(approvalTalk(q, e.id));
@@ -1390,6 +1407,8 @@ export class TalkFlow {
         ...(ask.loosening ? { loosening: true } : {}),
         ...(ask.loosen ? { loosen: ask.loosen } : {}),
         question,
+        headline: q.headline,
+        detail: q.detail,
         at: this.opts.clock.now(),
         outside: true,
         cancelTimer,

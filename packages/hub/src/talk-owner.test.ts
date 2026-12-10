@@ -86,6 +86,13 @@ function start(dir?: string): Env {
     if (text.startsWith("slow"))
       return [{ tool: "reply", input: { text: "On it.", done: true } }, { wait: 20_000 }];
     if (text.startsWith("wait")) return [{ wait: 20_000 }];
+    if (text.startsWith("later"))
+      return [
+        { tool: "reply", input: { text: "On it.", done: true } },
+        { wait: 300 },
+        { approval: "frobnicate" },
+        { wait: 100 },
+      ];
     if (text.startsWith("brief"))
       return [{ tool: "reply", input: { text: "On it.", done: true } }, { wait: 400 }];
     return [{ tool: "reply", input: { text: `Heard: ${text}.`, done: true } }];
@@ -726,3 +733,71 @@ describe("the phone and the exchange (#161 × #163)", () => {
 function fp(env: Env, name: string): string {
   return env.devices.list().find((d) => d.name === name)!.fingerprint;
 }
+
+describe("the next sentence (#171) with ownership (#163), the brain's own listening (#172) and the phone", () => {
+  test("the brain asks by itself: its listening is nobody's; the first press takes it; that device's next sentence waits for the turn, the other's is refused", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    const b = await connect(env, sideKey, "side");
+    env.serving.talk.speakUp("Shall I water the plants?", false);
+    await until("the bubble", () => last(a)?.state === "reply" && last(b)?.state === "reply");
+    env.clock.advance(replyAwaitsMs("Shall I water the plants?"));
+    await until(
+      "listening",
+      () => last(a)?.state === "listening" && last(b)?.state === "listening",
+    );
+    // Nobody pressed: no microphone opens by itself, on either device.
+    expect(last(a)).toMatchObject({ mine: false });
+    expect(last(b)).toMatchObject({ mine: false });
+    // The side shrimp answers: it takes the exchange, and its answer starts a turn that replies
+    // first and works on.
+    event(b, { kind: "listen-start" });
+    await until("its", () => last(b)?.mine === true);
+    event(b, { kind: "listen-end", text: "brief yes please" });
+    await until("the reply", () => last(b)?.state === "reply" && last(b)?.text === "On it.");
+    expect(last(a)).toMatchObject({ mine: false });
+    // Its next sentence while the work runs: it waits (not refused).
+    event(b, { kind: "say", text: "and the roses" });
+    await until("the sentence waits", () =>
+      env.lines.some((l) => l.includes("waits for the turn before it to end")),
+    );
+    // The desk's sentence now: the side's exchange, so a calm refusal, never queued.
+    event(a, { kind: "say", text: "from the desk" });
+    await until("the desk's note", () => last(a)?.text === BUBBLES.elsewhere);
+    await until("the waiting one went", () => env.brain().sent.length === 2, 4000);
+    expect(said(env)).toEqual(["brief yes please", "and the roses"]);
+    await until("its reply", () => last(b)?.text === "Heard: and the roses.");
+    expect(last(b)).toMatchObject({ mine: true });
+    expect(env.brain().sent.some((t) => t.includes("from the desk"))).toBe(false);
+  });
+
+  test("with a phone: the old turn asks while the owner's next sentence waits; the phone answers it by revision; the sentence goes after it, the board keeps the exchange", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    const p = await phone(env);
+    event(a, { kind: "listen-start" });
+    event(a, { kind: "listen-end", text: "later then" });
+    await until("the reply", () => last(a)?.state === "reply" && last(a)?.text === "On it.");
+    event(a, { kind: "say", text: "and the lights" });
+    await until("the sentence waits", () =>
+      env.lines.some((l) => l.includes("waits for the turn before it to end")),
+    );
+    // The turn before it asks to run a tool: the question shows (on the board, on the phone).
+    await until("the question", () => last(a)?.state === "approval", 4000);
+    expect(last(a)).toMatchObject({ mine: true });
+    await phoneSees(env, p, (l) => l.some((x) => x.source === "talk" && !x.answered));
+    const ask = p.asks.get()!.find((x) => x.source === "talk" && !x.answered)!;
+    expect(ask.rev).toBe(last(a)!.rev!);
+    expect(ask.headline).toBe((last(a) as { headline?: string }).headline!);
+    expect(await p.link.request("answer", { ask: ask.id, value: "yes", rev: ask.rev! })).toEqual({
+      counted: true,
+    });
+    await until("the approval", () => env.brain().approvals.length === 1);
+    expect(env.brain().approvals[0]).toMatchObject({ tool: "frobnicate", allowed: true });
+    // The turn ends; the waiting sentence goes as the next turn, still the board's exchange.
+    await until("the waiting one went", () => env.brain().sent.length === 2, 4000);
+    expect(said(env)).toEqual(["later then", "and the lights"]);
+    await until("its reply", () => last(a)?.text === "Heard: and the lights.");
+    expect(last(a)).toMatchObject({ mine: true });
+  });
+});

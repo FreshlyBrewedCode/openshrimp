@@ -99,7 +99,7 @@ function AskPane({ ask: a, now, onOpen }: { ask: Ask; now: number; onOpen: () =>
       need
       minHeight={150}
       onClick={onOpen}
-      label={`${a.from} asks: ${a.question}. ${also}. Open it.`}
+      label={`${a.from} asks: ${a.headline ?? a.question}. ${also}. Open it.`}
     >
       <div className="col" style={{ padding: "18px 0" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 22 }}>
@@ -109,7 +109,7 @@ function AskPane({ ask: a, now, onOpen }: { ask: Ask; now: number; onOpen: () =>
           </div>
         </div>
         <div className="n" style={{ marginTop: 8, fontSize: "1.75rem", lineHeight: "2rem" }}>
-          {breakable(a.question)}
+          {breakable(a.headline ?? a.question)}
         </div>
         <div className="d" style={{ marginTop: 6 }}>
           {also}

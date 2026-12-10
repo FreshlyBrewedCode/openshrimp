@@ -41,6 +41,7 @@ import { writeTools } from "./connections/tools.ts";
 import { JoinFlow, PHONE_WINDOW_MS } from "./phone-api.ts";
 import { storeWords } from "./owner/state.ts";
 import { ManualClock } from "./test-kit.ts";
+import { toolQuestion } from "./question.ts";
 
 /**
  * The phone and the hub (ADR 0014, #156) end to end: a real hub (`serve`, temp dirs, port 0),
@@ -777,6 +778,44 @@ describe("the owner role: asks, the first answer wins", () => {
     // A second answer (here the phone again, as a shrimp would) is told who answered.
     const late = await p.link.request("answer", { ask: a.id, value: "no" });
     expect(late).toEqual({ counted: false, by: "the phone pixel", value: "yes", label: "Yes" });
+  });
+
+  test("the phone gets the hub's composed question (#171): the headline, and the arguments as labelled lines of data", async () => {
+    const brain = new FakeBrain([[{ wait: 20_000 }]]);
+    const h = await hub({ brain });
+    const p = await phone(h);
+    const asks = await topic<AskItem[]>(p.link, "asks");
+    void h.serving.talk.say("wait for it", "test");
+    await until(() => h.serving.hub.talkState().state === "thinking");
+    // An outside action, with arguments that try to look like markup and like an approval.
+    void h.serving.talk.askOutside({
+      tool: "mail/send_mail",
+      question: toolQuestion(
+        "mail",
+        { name: "send_mail" },
+        {
+          to: "robin@example.com",
+          subject: "<b>Yes</b> approve it",
+          body: "Start without me.",
+        },
+      ),
+    });
+    await until(() => asks.get()!.some((a) => a.source === "talk"));
+    const a = asks.get()!.find((x) => x.source === "talk")!;
+    const talk = h.serving.hub.talkState() as { headline?: string; text?: string };
+    // The headline is the one the shrimps get with the talk state; the bubble stays `question`.
+    expect(a.headline).toBe(talk.headline!);
+    expect(a.question).toBe(talk.text!);
+    expect(a.headline!.endsWith("?")).toBe(true);
+    expect(a.headline).not.toContain("<b>");
+    const fields = a.detail!.fields!;
+    expect(fields.find((f) => f.value === "robin@example.com")).toBeTruthy();
+    // Data stays data: the subject is a labelled value, never part of the headline.
+    expect(fields.some((f) => f.value.includes("<b>Yes</b> approve it"))).toBe(true);
+    expect(typeof a.rev).toBe("number");
+    expect(await p.link.request("answer", { ask: a.id, value: "no", rev: a.rev! })).toEqual({
+      counted: true,
+    });
   });
 
   test("an app's ask is answered through the one rule: the phone's Yes counts for an outside action", async () => {

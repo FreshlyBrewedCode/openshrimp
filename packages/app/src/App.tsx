@@ -118,9 +118,12 @@ function Announcer() {
   useEffect(
     () =>
       hub.on((e) => {
-        if (e.kind === "ask-arrived") setText(`${e.ask.from} asks: ${e.ask.question}`);
+        if (e.kind === "ask-arrived")
+          setText(`${e.ask.from} asks: ${e.ask.headline ?? e.ask.question}`);
         if (e.kind === "ask-settled" && e.ask.answered?.by === "shrimp")
-          setText(`${e.ask.answered.shrimp ?? "Your shrimp"} answered: ${e.ask.question}`);
+          setText(
+            `${e.ask.answered.shrimp ?? "Your shrimp"} answered: ${e.ask.headline ?? e.ask.question}`,
+          );
         if (e.kind === "signed-out") setText(`${e.connection.name} needs you to sign in again.`);
         if (e.kind === "pairing-closed") setText("The pairing window closed.");
       }),

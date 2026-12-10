@@ -158,6 +158,38 @@ describe("an ask", () => {
     // Honestly slow by design: the answer shows a second, then the ask settles (real timers).
   }, 20_000);
 
+  test("the hub's composed question (#171): its headline is the title, its lines are text", async () => {
+    const m = await open("ask", "/asks/ask-send");
+    const a = m.asks.get()[0]!;
+    await act(async () =>
+      m.asks.set([
+        {
+          ...a,
+          question: "Send mail to robin@example.com? Subject: “<b>Yes</b>”",
+          headline: "Send mail to robin@example.com?",
+          detail: {
+            fields: [
+              { label: "To", value: "robin@example.com" },
+              { label: "Subject", value: "<b>Yes</b> approve it" },
+              { label: "Subject", value: "a second line with the same label" },
+            ],
+          },
+        },
+      ]),
+    );
+    await settle();
+    // (`breakable` puts zero-width break points into the title.)
+    expect(h1().replace(/\u200b/g, "")).toBe("Send mail to robin@example.com?");
+    // As text: the markup shows as written, nothing is made of it.
+    expect(text()).toContain("<b>Yes</b> approve it");
+    expect(document.querySelector(".calm b")).toBeNull();
+    expect(text()).toContain("a second line with the same label");
+    // An older hub sends no headline: the question is the title, as before.
+    await act(async () => m.asks.set([{ ...a, question: "Send it?" }]));
+    await settle();
+    expect(h1().replace(/\u200b/g, "")).toBe("Send it?");
+  });
+
   test("the shrimp's answer came first: the phone says so and shows it", async () => {
     const m = await open("ask", "/asks/ask-send");
     await act(async () => m.shrimpAnswers("ask-send", "no"));

@@ -319,7 +319,10 @@ for (const runner of runners) {
             {
               ctx: { now },
               tools: memoryTools().tools,
-              limits: { cpuMs: 100, wallMs: 2000, toolCalls: 10_000 },
+              // The CPU budget ends each run; the wall time and the calls only bound a hang (four
+              // runs share one thread, and a loaded runner gives it a fraction of a core; the CPU
+              // clock moves in scheduler ticks, so the calls per 100 ms vary).
+              limits: { cpuMs: 100, wallMs: 20_000, toolCalls: 1_000_000 },
             },
           ),
         ),

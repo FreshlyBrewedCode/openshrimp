@@ -122,6 +122,11 @@ export class DeviceStore implements DeviceDirectory {
     this.seenFile = join(dir, "devices-seen.json");
   }
 
+  /** The paired devices' names. */
+  names(): string[] {
+    return this.readDevices().map((d) => d.name);
+  }
+
   /** The paired devices, with last-seen times merged in. */
   list(): DeviceRecord[] {
     const seen = this.readSeen();

@@ -100,7 +100,7 @@ function start() {
             { wait: 150 },
             { tool: "reply", input: { text: "Which list?", done: false } },
           ]
-        : [{ tool: "reply", input: { text: `Heard: ${text}.`, done: true } }];
+        : [{ tool: "reply", input: { text: `Heard: ${text.split("\n")[0]}.`, done: true } }];
   const serving = serve({
     dev: true,
     port: 0,
@@ -183,6 +183,9 @@ function start() {
   return { serving, client, clock, hear, brain: () => brain!, device, act, frames };
 }
 
+/** What the brain got, without the hub's context line after a spoken sentence. */
+const spoken = (sent: string[]) => sent.map((s) => s.split("\n")[0]);
+
 describe("the device and the hub together: the first spoken playtest's listens", () => {
   test("after a reply that awaits, the device that asked listens by itself and the answer reaches the brain", async () => {
     const { client, clock, hear, brain, device, act, frames } = start();
@@ -206,7 +209,7 @@ describe("the device and the hub together: the first spoken playtest's listens",
     await frames(0, 50);
     act((o) => press(o, "middle", clock.now()));
     await until("the second sentence", () => brain().sent.length === 2);
-    expect(brain().sent).toEqual(["ask me something", "the blue one"]);
+    expect(spoken(brain().sent)).toEqual(["ask me something", "the blue one"]);
     await until("the last reply", () => device.o.talk.text === "Heard: the blue one.");
   }, 10_000);
 
@@ -230,7 +233,7 @@ describe("the device and the hub together: the first spoken playtest's listens",
     await frames(0, 50);
     act((o) => press(o, "middle", clock.now()));
     await until("the answer", () => brain().sent.length === 2);
-    expect(brain().sent).toEqual(["work on the list", "the shopping list"]);
+    expect(spoken(brain().sent)).toEqual(["work on the list", "the shopping list"]);
   }, 10_000);
 
   test("the cap: the device shows the dots at once, sends nothing, runs no silence timer; the hub hears the 30 s", async () => {
@@ -245,7 +248,7 @@ describe("the device and the hub together: the first spoken playtest's listens",
     expect(client.getState().talk.state).toBe("reply");
     // Nothing but the listen's start went out: no listen-end, no dismiss.
     expect(device.said.map((e) => e.kind)).toEqual(["listen-start"]);
-    expect(brain().sent).toEqual(["a long story"]);
+    expect(spoken(brain().sent)).toEqual(["a long story"]);
     // No silence timer runs after it.
     expect(poll(device.o, clock.now() + SILENCE_MS * 2)[1]).toBe(null);
     // The next listen works.
@@ -254,6 +257,6 @@ describe("the device and the hub together: the first spoken playtest's listens",
     await frames(0, 50);
     act((o) => press(o, "middle", clock.now()));
     await until("the second sentence", () => brain().sent.length === 2);
-    expect(brain().sent[1]).toBe("and then");
+    expect(spoken(brain().sent)[1]).toBe("and then");
   }, 15_000);
 });

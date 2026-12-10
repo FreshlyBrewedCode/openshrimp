@@ -7,12 +7,15 @@ Nothing here runs in the gate: no audio and no model is in the repo, and CI neve
 
 ## The test set (kept outside the repo)
 
-| Part                                  | Clips                   | What                                                                                                             | Licence                                                                                |
-| ------------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Common Voice 17.0, German test split  | 110                     | read sentences of 3–9 words, 3–10 s, one clip per speaker (110 speakers), validated (≥ 2 up votes, no down vote) | CC0-1.0                                                                                |
-| Common Voice 17.0, English test split | 55                      | the same rule, 55 speakers                                                                                       | CC0-1.0                                                                                |
-| piper, German                         | 5 voices × 24 sentences | `sentences.json`: the gate sentences and desk commands, English app names inside German sentences                | voices: thorsten (CC0), kerstin (CC0), eva_k, ramona, karlsson (see their model cards) |
-| piper, English                        | 4 voices × 15 sentences | the same commands in English                                                                                     | lessac (Blizzard licence), amy, alan (not for commercial use), ryan (CC BY-NC-SA 4.0)  |
+| Part                                  | Clips                   | What                                                                                                                                                                                       | Licence                                                                                                                                                      |
+| ------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Common Voice 17.0, German test split  | 110                     | read sentences of 3–9 words, 3–10 s, one clip per speaker (110 speakers), validated (≥ 2 up votes, no down vote)                                                                           | CC0-1.0                                                                                                                                                      |
+| Common Voice 17.0, English test split | 55                      | the same rule, 55 speakers                                                                                                                                                                 | CC0-1.0                                                                                                                                                      |
+| piper, German                         | 5 voices × 24 sentences | `sentences.json`: the gate sentences and desk commands, English app names inside German sentences                                                                                          | voices: thorsten (CC0), kerstin (CC0), eva_k, ramona, karlsson (see their model cards)                                                                       |
+| piper, English                        | 4 voices × 15 sentences | the same commands in English                                                                                                                                                               | lessac (Blizzard licence), amy, alan (not for commercial use), ryan (CC BY-NC-SA 4.0)                                                                        |
+| piper, app names                      | 5 × 10 de, 4 × 8 en     | `apps.json`: the hub's names in sentences ("Starte meine Pomodoro-App", "Öffne Mail count", "Wasserzähler")                                                                                | the same voices                                                                                                                                              |
+| piper, one word                       | 5 × 8 de, 4 × 8 en      | `words.json`: answers ("Ja", "Nein", "Stopp", "Berlin", "Yes", "No", "Stop", …)                                                                                                            | the same voices                                                                                                                                              |
+| no speech                             | 57                      | generated clicks, a tap, noise bursts, a breath, slow and fast typing, the silent room; cuts of three keyboard and two cough recordings; each at the board's speech level and 10 dB louder | generated; Wikimedia Commons "Computer keyboard.ogg", "Laptop keyboard.ogg", "Cough 1.ogg", "Cough 2.ogg" (public domain), "Typing - Model M 1986.ogg" (CC0) |
 
 - **Common Voice** through the Hugging Face datasets-server rows API on the `fixie-ai/common_voice_17_0`
   mirror (ungated parquet of Mozilla's CC0 release), so only the chosen clips are fetched (~30 MB,
@@ -36,6 +39,12 @@ $FF bun packages/hub/eval/voice/make-set.ts cv en 55 $T/cv
 $FF bun packages/hub/eval/voice/make-set.ts wav $T/cv
 # piper voices: <voice>.onnx and <voice>.onnx.json from huggingface.co/rhasspy/piper-voices into $T/voices
 $FF bun packages/hub/eval/voice/make-set.ts piper $T/voices $T/tts
+mkdir -p $T/apps $T/words $T/noise $T/noise-src
+$FF bun packages/hub/eval/voice/make-set.ts piper $T/voices $T/apps apps.json
+$FF bun packages/hub/eval/voice/make-set.ts piper $T/voices $T/words words.json
+# the five recordings above, from upload.wikimedia.org, into $T/noise-src
+$FF bun packages/hub/eval/voice/make-set.ts wav $T/noise-src
+$FF bun packages/hub/eval/voice/make-set.ts noise $T/noise-src $T/noise
 ```
 
 ## Running a set-up
@@ -46,7 +55,17 @@ $FF bun packages/hub/eval/voice/make-set.ts piper $T/voices $T/tts
 exports listed in `src/voice/model.ts`, plus `csukuangfj/sherpa-onnx-whisper-{small,turbo}`).
 `EVAL_TAIL_S=1` appends the second of silence the hub now adds; `EVAL_EVERY=5` takes every fifth
 clip (the slow Whisper runs). `eval.ts rescore <out.json>…` scores saved results again after a
-change to `score.ts`. Every clip goes through the hub's VAD trim first.
+change to `score.ts`. Every clip goes through the hub's VAD trim first (its settings,
+`VAD_SETTINGS`; `EVAL_VAD=old` for the ones before the one-word fix).
+
+- **Hot words:** `parakeet-hw`, `de-fc-hw` (beam search with the phrases in `EVAL_HOTWORDS`, `/`
+  between them, tokenized as the hub does; `EVAL_HW_SCORE`, `EVAL_BEAM`), `parakeet-beam`,
+  `de-fc-beam` (beam search alone). Every row is also scored on `EVAL_NAMES`: names said and
+  heard, and names heard but not said (insertions).
+- **The voice detector:** `vad.ts <models dir> <out.json> <parakeet|de-fc> <set dir>…` runs the
+  `words` and `noise` clips through the hub's pipeline under several detector settings.
+- **Latency:** `latency.ts <model dir> <bpe|unigram> <clip.wav>` times greedy, beam and beam with
+  hot words on the same cuts, in turns (fair on a busy machine).
 
 **Scoring** (`score.ts`): words lower-cased, punctuation dropped, hyphens split ("Pomodoro-App" is
 two words), numbers up to 99 as words ("3" = "drei"), "E-Mail"/"email" and "wieviel"/"wie viel"
@@ -99,13 +118,110 @@ these six: Parakeet 21.3 %, German model 14.2 %, `de,en` 16.8 %.
   90 % of the English ones right if "not English" counts as German, but names a third language
   for about 8 % of all clips; the built rule sends those to Parakeet, which finds the language
   itself.
-- **Hot words** (sherpa-onnx `createStream(hotwords)` with `modified_beam_search` on the German
-  model, an approximate tokenisation of "Pomodoro App/Timer/Spotify/Claude"): "Time" → "Timer"
-  twice, "potifie" → "Spotify", "Pomodoro ab" stays, one "Podoro" became "Punktore". A real
-  lever, not yet built: it needs the model's SentencePiece tokenisation, tuning and a run over
-  the whole set.
+- **Hot words:** built for the German model; see the next section.
 - **Not tried:** faster-whisper and whisper.cpp (another runtime: Python or a native binary in
   the Nix closure and the systemd unit, and Whisper's quality here was the problem, not only its
   speed); Canary 1B v2 (only community ONNX exports, not sherpa-onnx's; ~1 B parameters, likely
   too slow for 1 s on 6 vCPUs given the turbo numbers; not measured); Moonshine (no German model from its authors;
   community fine-tunes at 36 % WER).
+
+## Hot words and one-word answers (#102, later the same day)
+
+Same machine, **load average 12–24** (other agents' builds): every time below is pessimistic,
+and only the interleaved latency (`latency.ts`) compares set-ups fairly. Every row has the
+second of silence after.
+
+### What sherpa-onnx supports (v2.0.3, the pinned addon; checked against v2.0.4's source)
+
+- **Contextual biasing** is for transducers decoded with `modified_beam_search`: per stream
+  (`createStream("a/b")`) or a hot-words file, a context graph over the phrases' token sequences,
+  a bonus per matched token (`hotwordsScore`, or `:3.0` per phrase). The NeMo transducer decoder
+  (`offline-transducer-modified-beam-search-nemo-decoder`) supports it, TDT included, so both
+  of the hub's recognizers can take hot words (the German model's export is its transducer half;
+  its CTC half is not used). Greedy search ignores them.
+- **Tokenisation:** a phrase is either encoded with a SentencePiece vocabulary (`bpeVocab` +
+  `modelingUnit`; neither export ships one) or given **pretokenized**: starting with a `▁` piece,
+  every piece in `tokens.txt`. The hub does the latter (`src/voice/hotwords.ts`): Parakeet's
+  tokenizer is SentencePiece **BPE** (its `tokenizer.json` on NVIDIA's model page has the merges),
+  and the ids in `tokens.txt` are the merge order, so joining the lowest-id pair first is its
+  own BPE: 607 of 610 words Parakeet wrote on Common Voice split the same way (the 3 others:
+  words it spelt oddly). The German model's is a SentencePiece **unigram** model (1024 pieces,
+  ordered by probability): the split maximising a Zipf-like 1/(id + 10) per piece matches 735
+  of 769 words it wrote (fewest pieces: 609; BPE order: 385). Both models write cased text, so
+  each word is biased as given, lower-cased and capitalised; `▁` marks a word start.
+- **Cost:** with any hot word at all, beam search takes about twice as long again (one word or
+  thirty-two cost the same): 8 s of German speech, interleaved, greedy 0.23–0.33 s, beam 4
+  paths 0.45–0.52 s, beam 4 with hot words 1.2–1.3 s; beam 2: 0.31–0.38 s, with hot words 0.60–0.65 s.
+  3 s: greedy 0.09–0.14 s, beam 2 with hot words 0.27 s, beam 4 with hot words 0.38–0.45 s.
+  **Later, on a quieter machine (load 4–6):** 3 s greedy 0.06 s, beam 2 0.09 s, beam 2 with hot
+  words 0.14 s, beam 4 with hot words 0.32 s; 8 s greedy 0.14 s, beam 2 0.19 s, beam 2 with hot
+  words 0.39 s, beam 4 with hot words 0.50 s.
+
+### Results
+
+Hot words as the hub would collect them for the test (`EVAL_HOTWORDS`): Pomodoro, Timer,
+Reminder, Erinnerung, Wetter, "Pomodoro App", Reminders, "Reminders App", "Mail count", "Mail
+count App", Wasserzähler, "Wasserzähler App", Spotify, desk. **Names** counts Pomodoro App,
+Pomodoro, Timer, Erinnerungen, Reminders, Mail count, Wasserzähler, Spotify in the piper
+commands and app sentences (142 in all); **made up** counts those names in the text that were not
+said (Common Voice / the piper sets).
+
+| Set-up                                         | WER de (CV / TTS / apps) | WER en (CV / TTS / apps) | Names        | Made up |
+| ---------------------------------------------- | ------------------------ | ------------------------ | ------------ | ------- |
+| German model, greedy (today's `de`)            | 5.7 / 19.0 / 24.9 %      | (English as German)      | 43 / 142     | 0 / 0   |
+| German, beam 4                                 | 5.4 / 18.5 / 25.3 %      |                          | 43 / 142     | 0 / 0   |
+| German, beam 4, hot words, bonus 1.5           | 5.4 / 17.1 / 21.8 %      |                          | 59 / 142     | 0 / 0   |
+| German, beam 4, hot words, bonus 3             | 5.4 / 15.8 / 20.9 %      |                          | 77 / 142     | 0 / 1   |
+| **German, beam 2, hot words, bonus 3** (built) | **5.5 / 17.3 / 23.6 %**  |                          | **67 / 142** | 0 / 2   |
+| Parakeet, greedy (today's `auto`)              | 7.1 / 23.0 / 36.9 %      | 10.0 / 7.1 / 21.4 %      | 59 / 142     | 0 / 0   |
+| Parakeet, beam 4                               | 6.5 / 21.3 / 36.0 %      | **12.2** / 7.4 / 20.7 %  | 59 / 142     | 0 / 0   |
+| Parakeet, beam 4, hot words, bonus 1.5         | 6.5 / 20.5 / 32.4 %      | **12.2** / 6.8 / 17.1 %  | 86 / 142     | 0 / 0   |
+| Parakeet, beam 4, hot words, bonus 3           | 6.5 / 26.6 / 35.6 %      | 21.4 / 14.9 / 13.6 %     | 93 / 142     | 22 / 44 |
+| Parakeet, beam 2, hot words, bonus 1.5         | 7.1 / 20.3 / 32.0 %      | **11.7** / 6.1 / 17.1 %  | 79 / 142     | 0 / 0   |
+
+- **Built for the German model** (`de`, and German sentences under `de,en`): beam 2, bonus 3.
+  Ordinary German sentences get slightly better, never worse in sum; names 43 → 67 ("Timer"
+  19 → 28 of 32, "Pomodoro" 8 → 20 of 41, "Wasserzähler" 6 → 8 of 14). The two names it made up
+  are "tomorrow" → "timer" in English sentences given to the German model (which `de,en` sends
+  to Parakeet). Beam 4 hears 10 more names but doubles the cost again.
+- **Not built for Parakeet:** beam search itself drops words from ordinary English sentences
+  ("That's not Carson Sphinx." → nothing, "At the hospital, I met …" → "I met …"), with or
+  without hot words, beam 2 or 4: English Common Voice 10.0 → 11.7–12.2 %. Hot words at 1.5
+  add no made-up names on top; at 3 they make up names everywhere.
+- **"Pomodoro-App" stays unheard at the recognizer:** 0 of 32 with the German model in every
+  set-up, 3 → 9 of 32 with Parakeet. The piper voices say "App" like "ab", and "Pomodoro ab"
+  stays the likelier German. So a spoken sentence carries a **context line** for the brain:
+  `(spoken; apps: Pomodoro, Reminders)` after the transcript (~10–20 tokens; ~7 for the one
+  built-in app, by the usual four characters per token; a dozen titles at most), and one
+  sentence in the brain's instructions says what it means. Typed sentences never get it
+  (tested with the fake brain: `voice.test.ts`).
+
+### One-word answers: the voice detector
+
+`vad.ts` on the one-word set (piper, 40 German and 32 English words at the board's level) and the
+no-speech set (57 clips). **Detector:** the clip had a span of speech. **Text:** a non-empty
+transcript (what the hub sends to the brain). Noise "text" is a false accept.
+
+| Detector settings                                      | German words: detector / text (German model, Parakeet) | English words: detector / text (Parakeet) | No speech: detector / text (German model, Parakeet) |
+| ------------------------------------------------------ | ------------------------------------------------------ | ----------------------------------------- | --------------------------------------------------- |
+| before: threshold 0.5, 0.25 s                          | 29 / 28, 22 of 40                                      | 31 / 28 of 32                             | 12 / 3, 0 of 57                                     |
+| 0.5, 0.1 s                                             | 37 / 33, 27                                            | 32 / 29                                   | 15 / 2, 0                                           |
+| 0.5, 0.15 s                                            | 35 / 31, 26                                            | 32 / 30                                   | 14 / 1, 0                                           |
+| 0.4, 0.1 s                                             | 39 / 35, 29                                            | 32 / 29                                   | 16 / 2, 0                                           |
+| 0.4, 0.15 s                                            | 38 / 35, 29                                            | 32 / 30                                   | 15 / 1, 0                                           |
+| 0.6, 0.1 s                                             | 33 / 31, 24                                            | 32 / 30                                   | 15 / 2, 0                                           |
+| 0.5, 0.05 s                                            | 38 / 34, 25                                            | 32 / 30                                   | 17 / 3, 0                                           |
+| **built: before, then 0.4, 0.15 s when it found none** | **38 / 35, 30**                                        | **32 / 29**                               | **15 / 3, 0**                                       |
+
+- Typing (slow, fast, three real keyboards), clicks, a tap, a 100 ms burst and the silent room
+  never reach the recognizer under any setting. What does: the coughs (both recordings, every
+  setting) and, at the lower settings, the 300 ms noise burst and the breath. Only the coughs ever became text,
+  and only with the German model ("Töte."), as often as before.
+- **Why two passes:** with 0.4 / 0.15 s as the only setting, a sentence's span starts a few ms
+  earlier, and Parakeet's text changes with it, for better and worse (43 of 247 clips changed;
+  German Common Voice 7.1 → 6.7 %, English 10.0 → 11.9 %). The second pass runs only when the
+  first found nothing, so every sentence the hub heard before keeps exactly its span and text.
+- The German words still lost: three of the eva_k voice (x_low quality), a "Stopp" by ramona
+  and a "Nein" by kerstin (the German model; two of them never reach it).
+- The device's own 8 s timeout (no speech by its level threshold) is unchanged: this is only the
+  hub's decision after the press.

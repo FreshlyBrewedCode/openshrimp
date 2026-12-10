@@ -18,6 +18,9 @@ import {
 import type { Clock, Hub, Log } from "./hub.ts";
 import { localTimeZone, wallTime } from "./wallclock.ts";
 
+/** The context line after a spoken sentence, at most (characters). */
+export const CONTEXT_MAX = 300;
+
 /**
  * The talk flow (#108, #115, epic #100): a sentence in, a bubble out.
  *
@@ -316,9 +319,15 @@ export class TalkFlow {
 
   /**
    * A sentence from the user (`POST /api/say`, `openshrimp say`, a device's `say` event, or a
-   * device's voice: `source: "voice"`, the transcript of what it heard).
+   * device's voice: `source: "voice"`, the transcript of what it heard). `context` is one short
+   * line the brain gets after a spoken sentence (`(spoken; apps: Pomodoro, Reminders)`), so it
+   * can read through a misheard name ("Pomodoro ab"); a typed sentence never has one.
    */
-  async say(raw: string, from: string, opts: { source?: "voice" } = {}): Promise<TalkResult> {
+  async say(
+    raw: string,
+    from: string,
+    opts: { source?: "voice"; context?: string } = {},
+  ): Promise<TalkResult> {
     const text = raw.replace(/\s+/g, " ").trim();
     if (!text) return { ok: false, status: 400, error: "say something: the text is empty" };
     if (text.length > SAY_MAX)
@@ -365,18 +374,24 @@ export class TalkFlow {
     const rotate = !midExchange && this.dayChanged(brain);
     const x = this.exchange(brain, false);
     this.turn = x;
+    const context =
+      opts.source === "voice" && opts.context
+        ? opts.context.replace(/\s+/g, " ").trim().slice(0, CONTEXT_MAX)
+        : "";
     this.opts.brainLog?.append({
       kind: "say",
       text,
       from,
       ...(opts.source ? { source: opts.source } : {}),
+      ...(context ? { context } : {}),
     });
     this.log(
       `talk: a sentence from ${from} (${opts.source ? `${opts.source}, ` : ""}${text.length} characters) goes to the brain`,
     );
     this.show({ t: "talk", state: "thinking" });
     void (async () => {
-      const prompt = rotate ? await this.rotate(x, text) : text;
+      const sentence = context ? `${text}\n${context}` : text;
+      const prompt = rotate ? await this.rotate(x, sentence) : sentence;
       if (x.dismissed || this.closed) return this.endExchange(x);
       await this.run(x, brain.send(prompt));
     })().finally(() => x.resolveEnded());

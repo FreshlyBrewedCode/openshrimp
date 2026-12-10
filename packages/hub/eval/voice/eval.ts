@@ -12,6 +12,12 @@
  * Set-ups (`<models dir>` holds each model's folder, as fetched by hand from the sources in
  * README.md):
  *   parakeet                      Parakeet TDT 0.6B v3 int8, greedy (the hub's model today)
+ *   parakeet-beam, de-fc-beam     the same with modified beam search (EVAL_BEAM paths, default 4)
+ *   parakeet-hw, de-fc-hw         beam search biased to the hot words in EVAL_HOTWORDS
+ *                                 (`/` between phrases; bonus EVAL_HW_SCORE per token, default
+ *                                 1.5), tokenized like the hub does (src/voice/hotwords.ts).
+ *                                 Each clip is also scored on EVAL_NAMES (default: the hot
+ *                                 words): names said and heard, and names heard but not said
  *   whisper-<size>-<de|en|auto>   Whisper (sherpa-onnx export, int8), language fixed or found
  *   de-fc                         NeMo FastConformer hybrid large German, transducer, int8
  *   route-<lid>-<de model>        a {de, en} decision by Whisper <lid> (tiny, base, small), then
@@ -20,14 +26,21 @@
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { paddedSpan, SAMPLE_RATE } from "../../src/voice/worker.ts";
+import { encodeHotwords, parseTokens, type Tokenizer } from "../../src/voice/hotwords.ts";
+import {
+  findSpan,
+  SAMPLE_RATE,
+  VAD_SETTINGS,
+  VAD_SHORT_SETTINGS,
+  type VadSettings,
+} from "../../src/voice/worker.ts";
 import { readWav } from "../../src/voice/wav.ts";
 import { editDistance, flipped, normalize } from "./score.ts";
 import type { Clip } from "./make-set.ts";
 
 type Lang = "de" | "en";
 interface Recognizer {
-  createStream(): {
+  createStream(hotwords?: string): {
     acceptWaveform(w: { samples: Float32Array; sampleRate: number }): void;
   };
   decode(s: object): void;
@@ -58,8 +71,14 @@ const sherpa = () => (loaded ??= createRequire(import.meta.url)("sherpa-onnx-nod
 const THREADS = 4;
 const feat = { sampleRate: SAMPLE_RATE, featureDim: 80 };
 
+/** Beam width for modified_beam_search (EVAL_BEAM, default 4) and the hot-word bonus per token. */
+const BEAM = Number(process.env.EVAL_BEAM ?? 4);
+const HW_SCORE = Number(process.env.EVAL_HW_SCORE ?? 1.5);
+
 function transducer(dir: string, decodingMethod = "greedy_search"): Recognizer {
   return new (sherpa().OfflineRecognizer)({
+    maxActivePaths: BEAM,
+    hotwordsScore: HW_SCORE,
     featConfig: feat,
     modelConfig: {
       transducer: {
@@ -95,8 +114,8 @@ function whisper(dir: string, size: string, language: string): Recognizer {
   });
 }
 
-function recognize(r: Recognizer, samples: Float32Array): string {
-  const s = r.createStream();
+function recognize(r: Recognizer, samples: Float32Array, hotwords?: string): string {
+  const s = hotwords ? r.createStream(hotwords) : r.createStream();
   s.acceptWaveform({ samples, sampleRate: SAMPLE_RATE });
   r.decode(s);
   return r.getResult(s).text.trim();
@@ -104,17 +123,25 @@ function recognize(r: Recognizer, samples: Float32Array): string {
 
 type Setup = (samples: Float32Array) => { text: string; lang?: string };
 
+/** The phrases to bias (EVAL_HOTWORDS, `/` between them), for the `-hw` set-ups. */
+const PHRASES = (process.env.EVAL_HOTWORDS ?? "")
+  .split("/")
+  .map((p) => p.trim())
+  .filter(Boolean);
+
 function build(name: string, models: string): Setup {
-  if (name === "parakeet" || name === "parakeet-beam") {
-    const r = transducer(
-      join(models, "parakeet"),
-      name === "parakeet" ? "greedy_search" : "modified_beam_search",
-    );
-    return (s) => ({ text: recognize(r, s) });
-  }
-  if (name === "de-fc") {
-    const r = transducer(join(models, "de-fc"));
-    return (s) => ({ text: recognize(r, s) });
+  // parakeet, de-fc: greedy; -beam: modified beam search; -hw: beam search with the hot words.
+  const t = /^(parakeet|de-fc)(-beam|-hw)?$/.exec(name);
+  if (t) {
+    const dir = join(models, t[1]!);
+    const r = transducer(dir, t[2] ? "modified_beam_search" : "greedy_search");
+    const tokenizer: Tokenizer = t[1] === "parakeet" ? "bpe" : "unigram";
+    const hw =
+      t[2] === "-hw"
+        ? encodeHotwords(PHRASES, parseTokens(readFileSync(`${dir}/tokens.txt`, "utf8")), tokenizer)
+        : undefined;
+    if (hw) console.error(`hot words (${t[1]}): ${hw}`);
+    return (s) => ({ text: recognize(r, s, hw) });
   }
   const w = /^whisper-(\w+)-(de|en|auto)$/.exec(name);
   if (w) {
@@ -133,7 +160,8 @@ function build(name: string, models: string): Setup {
       provider: "cpu",
       debug: 0,
     });
-    const en = transducer(join(models, "parakeet"));
+    const enSetup = /-hw$/.test(route[2]!) ? build("parakeet-hw", models) : null;
+    const en = enSetup ? null : transducer(join(models, "parakeet"));
     const deSetup = route[2] === "parakeet" ? null : build(route[2]!, models);
     return (s) => {
       const st = lid.createStream();
@@ -142,20 +170,18 @@ function build(name: string, models: string): Setup {
       // Only German and English are expected: anything else counts as English (Parakeet
       // finds the language itself, so a third language still has a chance).
       if (found === "de" && deSetup) return { ...deSetup(s), lang: "de" };
-      return { text: recognize(en, s), lang: found };
+      return { ...(enSetup ? enSetup(s) : { text: recognize(en!, s) }), lang: found };
     };
   }
   throw new Error(`unknown set-up ${name}`);
 }
 
-function makeVad(models: string) {
+function makeVad(models: string, settings: VadSettings) {
   return new (sherpa().Vad)(
     {
       sileroVad: {
         model: join(models, "silero_vad.onnx"),
-        threshold: 0.5,
-        minSilenceDuration: 0.5,
-        minSpeechDuration: 0.25,
+        ...settings,
         maxSpeechDuration: 30,
         windowSize: 512,
       },
@@ -168,25 +194,15 @@ function makeVad(models: string) {
   );
 }
 
-function trim(vad: ReturnType<typeof makeVad>, samples: Float32Array): Float32Array | null {
-  vad.reset();
-  let first = -1;
-  let last = -1;
-  const take = () => {
-    while (!vad.isEmpty()) {
-      const seg = vad.front(false);
-      if (first < 0) first = seg.start;
-      last = seg.start + seg.samples.length;
-      vad.pop();
-    }
-  };
-  for (let i = 0; i + 512 <= samples.length; i += 512) {
-    vad.acceptWaveform(samples.subarray(i, i + 512));
-    take();
-  }
-  vad.flush();
-  take();
-  const span = paddedSpan(first, last, samples.length);
+type Vad = ReturnType<typeof makeVad>;
+
+/**
+ * The hub's trim: the first pass, then the second for none (EVAL_VAD=old: the first only, as
+ * before the one-word fix).
+ */
+function trim(vads: Vad[], samples: Float32Array): Float32Array | null {
+  let span: [number, number] | null = null;
+  for (const v of vads) if (!span) span = findSpan(v, samples);
   if (!span) return null;
   // EVAL_TAIL_S: silence appended after the span (the trim can end too close to the last word).
   const tail = Math.round(Number(process.env.EVAL_TAIL_S ?? 0) * SAMPLE_RATE);
@@ -209,25 +225,57 @@ interface Row {
   words: number;
   errors: number;
   flip: boolean;
+  /** Hot-word names in the reference, those of them heard, and names heard that were not said. */
+  names: number;
+  hits: number;
+  inserted: number;
   speechS: number;
   ms: number;
 }
 
-function score(row: Omit<Row, "words" | "errors" | "flip">): Row {
+/** The names a clip is scored on (EVAL_NAMES, `/` between them; default: the hot words). */
+const NAMES = (process.env.EVAL_NAMES ?? process.env.EVAL_HOTWORDS ?? "")
+  .split("/")
+  .map((p) => p.trim())
+  .filter(Boolean);
+
+/** How often a name (as normalized words) occurs in the words. */
+function occurrences(words: string[], name: string[]): number {
+  let n = 0;
+  for (let i = 0; i + name.length <= words.length; i++)
+    if (name.every((w, k) => words[i + k] === w)) n++;
+  return n;
+}
+
+function score(row: Omit<Row, "words" | "errors" | "flip" | "names" | "hits" | "inserted">): Row {
   const ref = normalize(row.ref, row.lang);
   const hyp = normalize(row.hyp, row.lang);
+  let names = 0;
+  let hits = 0;
+  let inserted = 0;
+  for (const n of NAMES) {
+    const w = normalize(n, row.lang);
+    const inRef = occurrences(ref, w);
+    const inHyp = occurrences(hyp, w);
+    names += inRef;
+    hits += Math.min(inRef, inHyp);
+    inserted += Math.max(0, inHyp - inRef);
+  }
   return {
     ...row,
     words: ref.length,
     errors: editDistance(ref, hyp),
     flip: flipped(row.lang, hyp),
+    names,
+    hits,
+    inserted,
   };
 }
 
 function summarize(rows: Row[]) {
   const summary: Record<string, unknown> = {};
   for (const lang of ["de", "en"] as Lang[])
-    for (const kind of ["cv", "tts", "all"]) {
+    for (const kind of ["cv", "tts", "apps", "words", "all"]) {
       const sel = rows.filter((r) => r.lang === lang && (kind === "all" || r.kind === kind));
       if (sel.length === 0) continue;
       const words = sel.reduce((n, r) => n + r.words, 0);
@@ -241,6 +289,9 @@ function summarize(rows: Row[]) {
         flips: sel.filter((r) => r.flip).length,
         shortClips: short.length,
         shortFlips: short.filter((r) => r.flip).length,
+        names: sel.reduce((n, r) => n + r.names, 0),
+        nameHits: sel.reduce((n, r) => n + r.hits, 0),
+        nameInsertions: sel.reduce((n, r) => n + r.inserted, 0),
         msMedian: median(sel.map((r) => r.ms)),
       };
     }
@@ -273,7 +324,10 @@ async function main(argv: string[]) {
   const rss0 = rssMb();
   const t0 = performance.now();
   const setup = build(name, models);
-  const vad = makeVad(models);
+  const vads = [
+    makeVad(models, VAD_SETTINGS),
+    ...(process.env.EVAL_VAD === "old" ? [] : [makeVad(models, VAD_SHORT_SETTINGS)]),
+  ];
   setup(new Float32Array(SAMPLE_RATE / 2));
   const loadMs = Math.round(performance.now() - t0);
   const rssLoaded = rssMb();
@@ -291,7 +345,7 @@ async function main(argv: string[]) {
   for (const c of clips) {
     const samples = toFloat(readWav(readFileSync(join(c.dir, `${c.id}.wav`))));
     const t = performance.now();
-    const speech = trim(vad, samples);
+    const speech = trim(vads, samples);
     const r = speech ? setup(speech) : { text: "" };
     const ms = performance.now() - t;
     rows.push(
@@ -328,6 +382,8 @@ async function main(argv: string[]) {
   const summary = {
     setup: name,
     tailS: Number(process.env.EVAL_TAIL_S ?? 0),
+    ...(/-(beam|hw)/.test(name) ? { beam: BEAM } : {}),
+    ...(/-hw/.test(name) ? { hotwordsScore: HW_SCORE, hotwords: PHRASES.length } : {}),
     loadMs,
     rssMb: { before: rss0, loaded: rssLoaded, end: rssMb() },
     latencyMs,

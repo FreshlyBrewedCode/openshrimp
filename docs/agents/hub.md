@@ -486,17 +486,17 @@ The interface the talk flow uses (`Brain` in `brain/brain.ts`):
   has not ended 10 s later (`CANCEL_GRACE_MS`: a wedged agent) ends anyway and the process is
   stopped; the next sentence starts it again and resumes the session. So a dismiss always frees
   the brain.
-- Which tools run without asking is one table, `brain/policy.ts` (per-tool settings come later,
-  epic #104):
+- Which tools run without asking is one table, `brain/policy.ts` (the connections' tools have a
+  setting each, [Connections](#connections-openshrimp-connection)):
 
-  |                     | Runs without asking                                                                                                                             | Asks (the approval: No / Yes)                                                                              |
-  | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-  | The hub's tools     | `reply`, `say`, `list`, `guide`, `app_list`, `show`, `update`, `dismiss`, `ask`, `app_call`, the running apps' own actions (`reminders_add`, …) | `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause`, `app_remove`, and any tool not in the table |
-  | The harness's tools | `WebSearch`, `WebFetch`; `Read`, `Glob`, `Grep`, `LS`, `NotebookRead`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` inside the brain's folder   | reading or writing a file outside it, `Bash`, and any other tool Claude Code asks for                      |
+  |                     | Runs without asking                                                                                                                                                                                                                           | Asks (the approval: No / Yes)                                                                                                          |
+  | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+  | The hub's tools     | `reply`, `say`, `list`, `guide`, `app_list`, `show`, `update`, `dismiss`, `ask`, `app_call`, the running apps' own actions (`reminders_add`, …), `connection_tools`, `connection_call`, `connection_set` (the hub asks inside them, per tool) | `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause`, `app_remove`, and any tool not in the table                             |
+  | The harness's tools | `WebSearch`; `WebFetch` until the session has read a connection's content; `Read`, `Glob`, `Grep`, `LS`, `NotebookRead`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` inside the brain's folder                                               | `WebFetch` after a connection's content, reading or writing a file outside the folder, `Bash`, and any other tool Claude Code asks for |
 
-  The fixed names go to Claude Code as allowed tools (the harness's only `WebSearch` and
-  `WebFetch`, when the session has them); the apps' actions change with the apps, so Claude Code
-  asks for them and the talk flow says Yes at once. **Reading runs only inside the brain's
+  The fixed names go to Claude Code as allowed tools (of the harness's only `WebSearch`, when
+  the session has it); the apps' actions change with the apps, and `WebFetch` depends on the
+  session (#129), so Claude Code asks for them and the talk flow says Yes at once while they run. **Reading runs only inside the brain's
   folder** (#115 asked for "reading files in its own folder"): a read anywhere without asking,
   next to a fetch that runs without asking, would let any page the brain reads talk it into
   sending the user's files out (found in #117's review: `Read` had gone to Claude Code as allowed
@@ -1013,7 +1013,7 @@ board runs #68's firmware.
 
 Credentials the hub must _use_ (an MCP server's API key or OAuth token, a provider key for a
 brain) live in the **secret store** ([ADR 0013](../adr/0013-the-secret-store.md), code in
-`packages/hub/src/secrets/`). Nothing calls it yet: the MCP client (epic #104) is the first.
+`packages/hub/src/secrets/`). The connections (below) are its first user.
 Bearer tokens (hashed) and device keys (public) stay where they are.
 
 ```sh
@@ -1061,12 +1061,116 @@ nix develop -c bun run hub secret migrate file             # or systemd-creds; n
   the tests with the real one skip where it is not usable (CI). `MemorySecretStore` is the fake
   backend for callers' tests.
 
+## Connections (`openshrimp connection`)
+
+The hub is an **MCP client** of outside services the owner adds (#129, epic #104,
+[ADR 0008](../adr/0008-integrations-plugins-and-secrets.md)): mail, a calendar. "Connection" is
+the word people see. Code: `packages/hub/src/connections/`. The hub's own brain reaches them
+through three tools of the hub's MCP server; nothing else does yet (an app's `tools.mcp` and
+grants for other tokens come later).
+
+```sh
+# Over Streamable HTTP, a bearer token from the secret store:
+nix develop -c bun run hub secret set mcp/mail/token
+nix develop -c bun run hub connection add mail --url https://mail.example.com/mcp --bearer mcp/mail/token
+# A program the hub runs (stdio): its arguments after --, no shell; its environment is PATH and
+# what --env (NAME=value, or NAME to pass the hub's own) and --secret-env (NAME=<secret>) declare:
+nix develop -c bun run hub connection add mail --command uvx --env HOME \
+  --secret-env MAIL_PASSWORD=mcp/mail/password -- some-mail-mcp --imap imap.example.com
+nix develop -c bun run hub connection list               # target, secrets (set or MISSING), tools, last problem
+nix develop -c bun run hub connection tools mail         # fetch now: each tool read or changes things, runs or asks
+nix develop -c bun run hub connection allow mail send_mail   # runs without asking
+nix develop -c bun run hub connection ask mail list_unread   # asks on the shrimp first
+nix develop -c bun run hub connection remove mail        # its secrets stay (secret remove)
+```
+
+- **The file:** `connections.json` in the config dir (0600, replaced atomically under a lock, so
+  the hub and the CLI can both write it): how to reach each connection, the **names** of its
+  secrets (never a value), its auth kind (`none`, `secret`, `oauth`: the seam for the OAuth
+  subtask; an OAuth connection is refused with "not built yet"), and each tool's setting. A
+  running hub reads it again before each use when it changed. A change at the hub's shell needs
+  no second approval: the person at the hub's shell is the owner.
+- **The tool list** is kept in the data dir (`connections/<name>.json`) and fetched again when
+  older than an hour, when a name is unknown, and by `connection tools`. Each tool is **read**
+  (the server's `readOnlyHint: true`) or **changes things** (anything else, no annotation
+  included). **Reading runs; changing things asks.** That default is written into the file the
+  first time the hub sees a tool, and stays: a server that later calls a tool read-only does not
+  loosen it (annotations are hints). New tools get the default when they appear.
+- **The client:** the official TypeScript SDK's v2 client (`@modelcontextprotocol/client`,
+  pinned), which speaks the current revision (2026-07-28: stateless, `server/discover`) and
+  falls back to the `initialize` handshake for an older server. Opened on first use, closed
+  after 10 minutes unused, when the connection changes, and when the hub stops. Calls time out
+  after 60 s, connecting after 20 s.
+- **A stdio connection** runs the program the owner named (resolved to a full path when added),
+  with its arguments as a list (no shell), an environment of exactly `PATH` plus what it
+  declares (secrets injected from the store at start, never in an argument or the file), in its
+  own process group (stopping it stops what it started: TERM, then KILL after 2 s), stopped
+  with the hub. If the hub dies without stopping, the server's stdin closes (a well-behaved
+  stdio server ends); under systemd the unit's control group ends the rest.
+- **The brain's tools** (only its token sees them, and only when a connection exists; a new
+  connection reaches a session at its next start):
+  - `connection_tools {query?, connection?}`: tools by words (name and title count most), each
+    with what it does, `runs` or `asks`, and its input (at most 8 with their input; without a
+    query, all of them without). Also the answer to "what may you do?".
+  - `connection_call {connection, tool, arguments}`: its description names every connection's
+    tools (from the kept list), so a known tool needs no search first.
+  - `connection_set {connection, tool, setting}`: `asks` applies at once; `runs` needs the
+    person's Yes (below).
+- **Why a search + call pair** and not one tool per upstream tool (measured with the fake's 16
+  tools, characters ÷ 3.5): one namespaced tool each is ~990 tokens for one server (~2,000 for
+  two; real servers' longer descriptions make it more: Gmail's remote server alone has 30
+  tools), the pair ~400 tokens, growing by ~4 per tool name. Every tool is in every session.
+  Claude Code defers MCP tools behind its tool search when its own tools are on (the real run:
+  ~20,000 tokens before any of the hub's tools were loaded; loading six of them, `show` among
+  them, added ~2,100), so there the difference is small; a direct-API brain later has no such
+  search. Fixed names also keep the allowed list and the fence stable.
+- **Approvals are enforced at the hub:** the three tools run without the harness asking; for a
+  tool set to `asks`, the hub itself shows the overlay's approval (the question written from the
+  tool and its arguments, `mail: may I send mail (robin@example.com, I'm late)?`, cut to the
+  bubble) and waits; no answer in 120 s is a No. One question at a time; a turn the brain
+  started by itself does not interrupt the user's exchange (the call is refused as busy).
+- **Who may say Yes to an outside action** (a connection's tool, loosening a setting): **only
+  this machine's CLI key** (`openshrimp say --yes`) today, and a shrimp on an **encrypted,
+  paired link** once that link exists (one predicate, `mayApproveOutside` in
+  `connections/approver.ts`; the seam is `deviceIsEncryptedAndPaired`, false until the restack
+  on #121/#125). Not a device on loopback (any local process can be the simulator), not one on
+  the LAN, not with `--remote-talk`, never a token. Such a Yes is refused (the API answers 403
+  with the reason; a device's is logged) and the question stays; a No counts from anyone who may
+  answer. The hub's own approvals (apps, the harness's tools) keep their rule.
+- **Errors:** one a person fixes at the hub (a missing secret, a refused credential, a server
+  that is down, a program that is not there, OAuth not built) comes back to the brain as "_name_
+  can't be used right now: _problem_. The user fixes this at the hub (_how_). Tell them in a few
+  words; do not retry now.", and into `connection list` as the last problem. A tool's own error
+  passes through as its answer. A tool call is never repeated by the hub.
+- **An audit line per call** in the hub log, for example:
+
+  ```text
+  audit: connection mail/send_mail: asked, yes (the CLI) → done in 41 ms
+  audit: connection mail/list_unread: runs → done in 12 ms
+  audit: connection mail/send_mail: asked, no (the CLI) → not run
+  audit: connection mail/send_mail: asked, time-out → not run
+  audit: connection mail/list_unread: runs → failed in 3 ms: <problem>
+  audit: connection mail/send_mail: set to runs by the brain, after a yes (the CLI)
+  ```
+
+  Arguments and results only in the brain log.
+- **Content from outside is data:** the brain's instructions say so in one line, and once a
+  connection's result reached a session, the harness's `WebFetch` asks for the rest of that
+  session (until the daily rotation): a mail cannot talk the brain into sending what it read out
+  in a URL without the person seeing it. A web search still runs. A changing tool the owner set
+  to `runs` stays the owner's choice.
+- **Tests:** `connections/fake-server.ts` is a fake MCP server (stdio or `--http`; 16 mail and
+  calendar tools, read and changing ones, one without an annotation, a tool error, a thrown
+  error, one that needs `FAKE_MCP_KEY`, a bearer check with `FAKE_MCP_TOKEN`, an outbox file).
+  `connections/e2e.test.ts` drives it through the hub with the fake brain.
+
 ## Other endpoints
 
-- `GET /health`: `{ok, service: "openshrimp-hub", version, devices, link, widgets, brain, talk, secrets}`, no token
+- `GET /health`: `{ok, service: "openshrimp-hub", version, devices, link, widgets, brain, talk, secrets, connections}`, no token
   needed (`link`: `{encrypted, plain}`, how many connected devices are on each version) (nothing secret in it; `brain` is each role's state, e.g. `{"assistant": "off", "cheap": "off"}`;
   `talk` the talk state's name; `secrets` the store's backend and where its key is, e.g.
-  `{"backend": "systemd-creds", "key": "host"}`, null when it could not open).
+  `{"backend": "systemd-creds", "key": "host"}`, null when it could not open; `connections` their
+  names).
 - `GET /api/say`, `POST /api/say`, `/api/say/answer`, `/api/say/dismiss`: the talk flow
   ([Talking to the brain](#talking-to-the-brain-the-talk-flow)). The lab uses it to know a hub served the page; `connect` to say the
   hub is already running (and on which port) instead of "start the hub".
@@ -1157,6 +1261,12 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
 - **Secrets** the hub uses live in the secret store only ([Secrets](#secrets-openshrimp-secret)):
   `systemd-creds` (host key) or the encrypted file (its key outside the config dir); never in an
   argument, a log line or an error.
+- **Connections** ([Connections](#connections-openshrimp-connection)): only the brain's token
+  reaches them; a tool that changes things asks by default, enforced at the hub; a Yes for an
+  outside action counts only from `openshrimp say --yes` on this machine (later a shrimp on an
+  encrypted, paired link); an audit line per call; a stdio server runs without a shell, with a
+  minimal environment, in its own process group. After a connection's content the brain's web
+  fetch asks.
 - One scene for all: every connected device (several simulator tabs, a board) sees the same
   screen, and a button on one changes it for all. The profile is `square-240`.
 - Widgets shown over MCP live in memory: a restart starts without them. Reported agents and

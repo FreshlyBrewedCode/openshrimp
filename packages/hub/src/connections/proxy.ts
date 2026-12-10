@@ -103,7 +103,7 @@ export class Connections {
    * Pick up the file when it changed (the CLI writes it; the hub reads it before each use).
    * Connections whose definition changed or went away are closed.
    */
-  reload() {
+  reload(quiet = false) {
     const stamp = connectionsStamp(this.o.configDir);
     if (stamp === this.stamp) return;
     let next: ConnectionsFile;
@@ -130,7 +130,7 @@ export class Connections {
     const names = Object.keys(next.connections);
     if (first) {
       if (names.length) this.log(`connections: ${names.join(", ")}`);
-    } else this.log(`connections: the file changed; now ${names.join(", ") || "none"}`);
+    } else if (!quiet) this.log(`connections: the file changed; now ${names.join(", ") || "none"}`);
   }
 
   names(): string[] {
@@ -371,7 +371,7 @@ export class Connections {
       const conn = f.connections[c];
       if (conn) conn.tools[t] = setting;
     });
-    this.reload();
+    this.reload(true);
   }
 
   private unknownConnection(c: string): CallToolResult {
@@ -463,7 +463,7 @@ export class Connections {
             .map((n) => `${n} ${defaultSetting(tools.find((t) => t.name === n)!)}`)
             .join(", ")})`,
         );
-      this.reload();
+      this.reload(true);
     }
     return tools;
   }

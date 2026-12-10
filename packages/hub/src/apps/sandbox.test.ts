@@ -61,14 +61,25 @@ for (const runner of runners) {
     });
 
     test("tool calls can run concurrently with Promise.all", async () => {
-      const { tools } = memoryTools();
-      const t = performance.now();
+      // All four are in flight at once (counted, not timed: a loaded machine stretches time).
+      let open = 0;
+      let most = 0;
+      const tools: ToolTree = {
+        slow: {
+          wait: async (ms) => {
+            most = Math.max(most, ++open);
+            await Bun.sleep(Number(ms));
+            open--;
+            return "done";
+          },
+        },
+      };
       const r = await runner.run(
         `return await Promise.all([1,2,3,4].map(() => tools.slow.wait(50)));`,
         { ctx: { now }, tools },
       );
       expect(r).toMatchObject({ ok: true, result: ["done", "done", "done", "done"] });
-      expect(performance.now() - t).toBeLessThan(150);
+      expect(most).toBe(4);
     });
 
     test("isolation: no host globals, no network, no fs, no clock beyond ctx.now", async () => {
@@ -168,7 +179,8 @@ for (const runner of runners) {
         }),
       );
       expect(e).toMatchObject({ kind: "limit", limit: "wall" });
-      expect(performance.now() - t).toBeLessThan(260);
+      // Ended by the 200 ms limit, not by the tool's 5 s (a margin a loaded runner cannot eat).
+      expect(performance.now() - t).toBeLessThan(2500);
     });
 
     test("limit: a busy loop is interrupted, and so is one after an await", async () => {
@@ -182,7 +194,8 @@ for (const runner of runners) {
           }),
         );
         expect(e).toMatchObject({ kind: "limit", limit: "cpu" });
-        expect(performance.now() - t).toBeLessThan(150);
+        // Interrupted at once, long before the 5 s wall time would end it.
+        expect(performance.now() - t).toBeLessThan(2500);
       }
     });
 
@@ -284,12 +297,20 @@ for (const runner of runners) {
     });
 
     test("the hub's event loop stays responsive while a run spins", async () => {
+      // The longest stretch the main thread spent between two timer turns, counted in its own
+      // CPU time: a stretch the guest blocked shows in both clocks, while the OS pausing the
+      // whole process on a loaded machine (tens of ms on a busy CI runner) shows on the wall
+      // clock only. So the smaller of the two is the time the hub's loop was really blocked.
       let last = performance.now();
+      let lastCpu = process.threadCpuUsage();
       let worst = 0;
       const probe = setInterval(() => {
         const t = performance.now();
-        worst = Math.max(worst, t - last);
+        const cpu = process.threadCpuUsage(lastCpu);
+        const cpuMs = (cpu.user + cpu.system) / 1000;
+        worst = Math.max(worst, Math.min(t - last, cpuMs));
         last = t;
+        lastCpu = process.threadCpuUsage();
       }, 1);
       const runs = await Promise.all(
         Array.from({ length: 4 }, () =>

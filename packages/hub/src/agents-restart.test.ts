@@ -609,7 +609,7 @@ describe("agents across a restart (API level)", () => {
         () => "answered",
         () => "failed",
       );
-    for (let i = 0; i < 50 && a.serving.hub.ids().length === 0; i++) await Bun.sleep(10);
+    for (let i = 0; i < 500 && a.serving.hub.ids().length === 0; i++) await Bun.sleep(10);
     expect(a.serving.hub.ids()).toHaveLength(1);
     await a.stop();
     expect(await asking).toBe("failed"); // the caller learns the ask is over

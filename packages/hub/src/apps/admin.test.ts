@@ -122,7 +122,8 @@ describe("openshrimp app", () => {
     );
 
     hub = await startHub(d);
-    for (let i = 0; i < 20 && queuedRequests(d.data).length; i++) await Bun.sleep(50);
+    // Polls until applied; the limit only bounds a hang (10 s: a loaded CI runner is slow).
+    for (let i = 0; i < 200 && queuedRequests(d.data).length; i++) await Bun.sleep(50);
     expect(hub.apps!.get("countdown")!.paused).toBe(true);
     expect(queuedRequests(d.data)).toEqual([]);
     expect(existsSync(join(d.data, REQUESTS_DIR))).toBe(true);

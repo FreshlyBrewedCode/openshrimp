@@ -56,12 +56,21 @@ exit 0
   return { bin, calls };
 }
 
+// A port nothing listens on: `connect` asks the hub's port whether a hub runs there, and the
+// default (7970) may be a real hub on the machine that runs the tests. Never ask that one.
+const closedPort = (() => {
+  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+  const port = s.port!;
+  void s.stop(true);
+  return port;
+})();
+
 function run(args: string[], env: Record<string, string> = {}, path?: string) {
   const p = Bun.spawnSync(["bun", cli, ...args], {
     env: {
       ...process.env,
       OPENSHRIMP_CONFIG_DIR: "",
-      OPENSHRIMP_PORT: "",
+      OPENSHRIMP_PORT: String(closedPort),
       ...(path !== undefined ? { PATH: path } : {}),
       ...env,
     },

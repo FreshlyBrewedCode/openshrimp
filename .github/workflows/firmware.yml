@@ -41,14 +41,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ESP-IDF, std and the target directory together take several GB; the runner's free space
-      # is tight with the Nix store on top. Drop what this job never uses.
-      - name: Free disk space
-        working-directory: .
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-
       - uses: nixbuild/nix-quick-install-action@v34
         with:
           nix_conf: |

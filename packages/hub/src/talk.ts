@@ -5,7 +5,8 @@ import { SAY_MAX, TALK_TEXT_MAX, type Talk } from "@openshrimp/protocol";
 import { APPROVAL_TIMEOUT_MS, type Brain, type BrainEvent } from "./brain/brain.ts";
 import { toolName } from "./brain/claude-code.ts";
 import { cut, LOG_CUT, writeHandover, type BrainLog } from "./brain/log.ts";
-import { approvalQuestion, policyFor, TOOL_POLICY } from "./brain/policy.ts";
+import { policyFor, TOOL_POLICY } from "./brain/policy.ts";
+import { approvalQuestion, plainQuestion, type Question } from "./question.ts";
 import {
   mayApproveOutside,
   mayConfirmLoosening,
@@ -38,11 +39,22 @@ export const CONTEXT_MAX = 300;
  *                 └─ error (no brain, resting, failed) ─5 s→ idle
  *   dismiss: cancels the running turn, idle at once. After a reply that ends (done) it only
  *   closes the bubble: the brain works on unseen (it answered first, the work follows: a
- *   widget, a timer); the user's next sentence ends that work.
- *   The next sentence continues the session from any state but a running turn.
+ *   widget, a timer).
  *
- * One exchange at a time, one talk state per hub: a sentence while the user's turn runs is
- * refused ("busy"); there is no queue for sentences. The state reaches every device as the
+ * **The next sentence after a reply** (the reply comes first, the work follows): once the brain
+ * has replied in a turn that still runs (`reply` done or awaiting, the bubble on show or closed),
+ * the person may speak again at once. A listen opens as usual; the sentence it brings, or a typed
+ * one, **waits for the turn's end** (`Exchange.next`, at most one; the overlay shows thinking)
+ * and then goes to the brain as the next turn. The running work is not cancelled by it; if it
+ * runs on past `NEXT_WAIT_MS` it is, and the sentence goes. Meanwhile the old turn's bubbles are
+ * not shown (the brain is told), and its approvals are asked only while the sentence waits (not
+ * while the person is still speaking). A dismiss while a sentence waits cancels the old turn and
+ * drops the sentence, logged; a dismiss during the listen closes it, and the old turn goes on or
+ * is cancelled by the rule for its reply (done: on; awaits: cancelled). Before the first reply
+ * (thinking) a new sentence or listen is still refused ("busy"): the person waits or dismisses.
+ * A refused sentence from a device is never silent: that device gets a calm bubble.
+ *
+ * One exchange at a time, one talk state per hub. The state reaches every device as the
  * protocol's `talk` message (`Hub.setTalk`). The bubble's text comes from the `reply` and `say`
  * tools the hub offers only to its own brain (mcp.ts); plain text the model writes without them
  * is a fallback, cut at the limit.
@@ -111,6 +123,11 @@ const HOUR_MS = 3_600_000;
  * this long (talk ownership, #100); else to the first trusted board.
  */
 export const OWNER_RECENT_MS = 15 * 60_000;
+/**
+ * A sentence that waits for the turn before it (it replied and works on) waits at most this long;
+ * then that turn is cancelled and the sentence goes.
+ */
+export const NEXT_WAIT_MS = 120_000;
 /** The daily rotation's summary must come within this long; else the session rotates without. */
 export const SUMMARY_TIMEOUT_MS = 60_000;
 /** The handed-over summary is cut to this many characters. */
@@ -180,6 +197,8 @@ export const BUBBLES = {
   voiceFailed: "Sorry, I couldn't listen just now. Try again?",
   /** Another device's listen or answer while this exchange is on show (talk ownership, #100). */
   elsewhere: "I'm talking on your other shrimp.",
+  /** A sentence that could not be taken (before the first reply, or one waits already). */
+  notNow: "I'm still on the last one. Say it again in a moment.",
 } as const;
 
 /** The approval on show (`TalkFlow.openApproval`). */
@@ -209,7 +228,8 @@ export interface SettledApproval {
 export type RefusalCode = "elsewhere" | "busy" | "stale" | "unnamed";
 
 export type TalkResult =
-  | { ok: true; talk: Talk }
+  /** `queued`: the sentence waits for the turn before it to end (it replied and works on). */
+  | { ok: true; talk: Talk; queued?: true }
   | { ok: false; status: number; error: string; code?: RefusalCode };
 
 /** A device's part in the talk flow (`TalkParty`), or none: the hub's API, the CLI. */
@@ -250,6 +270,14 @@ export interface TalkFlowOptions {
 interface Bubble {
   text: string;
   done: boolean;
+}
+
+/** A sentence that waits for the turn before it to end. */
+interface Waiting {
+  text: string;
+  from: string;
+  source?: "voice";
+  party?: Party;
 }
 
 interface Exchange {
@@ -294,6 +322,12 @@ interface Exchange {
    * one the brain started by itself, until it speaks again or the user's next sentence comes.
    */
   closed: boolean;
+  /**
+   * The person's next sentence after this turn replied, while it still runs: `sentence` waits
+   * for the turn's end; without one the person is still speaking (a listen, or its words being
+   * turned into text).
+   */
+  next: { sentence?: Waiting; cancelWait?: () => void } | null;
   /** The harness's own tool calls seen, for the log (their input comes with the first event). */
   harness: Map<string, { name: string; input: unknown }>;
   /** Resolves when the brain's turn has ended. */
@@ -377,6 +411,37 @@ export class TalkFlow {
   }
 
   /**
+   * The user's turn that has replied and works on: the person's next sentence may follow it
+   * (it waits for the turn's end). Null when there is none, before its first reply, while it
+   * asks a question, or when a sentence waits already (one at a time).
+   */
+  private followable(): Exchange | null {
+    const x = this.turn;
+    if (!x || x.dismissed || x.unprompted || x.phase === "summary" || x.approval) return null;
+    if (!x.reply || x.next?.sentence) return null;
+    return x;
+  }
+
+  /** The person is saying their next sentence (a listen, or its words becoming text) after a reply. */
+  private get following(): boolean {
+    const x = this.turn;
+    return x !== null && !x.dismissed && x.next !== null && !x.next.sentence;
+  }
+
+  /** Why a sentence or a listen can't be taken now (the user's turn runs). */
+  private busyResult(): TalkResult {
+    const waits = this.turn?.next?.sentence !== undefined;
+    return {
+      ok: false,
+      code: "busy",
+      status: 409,
+      error: waits
+        ? "busy: a sentence already waits for the shrimp to finish the last one; dismiss to stop it (openshrimp say --dismiss)"
+        : "busy: the shrimp is still on the last sentence; wait for its answer or dismiss it (openshrimp say --dismiss)",
+    };
+  }
+
+  /**
    * Whether this device may act on what shows (a listen, a sentence, an answer): nothing shows,
    * nobody owns it, or it is the owner. The API and the CLI (no party) always may.
    */
@@ -455,6 +520,9 @@ export class TalkFlow {
     if (r.code === "elsewhere") this.opts.hub.talkNoteTo(p.connection, BUBBLES.elsewhere);
     else if (r.code === "stale") this.opts.hub.talkNoteTo(p.connection, STALE_REFUSED);
     else if (r.code === "unnamed") this.opts.hub.talkNoteTo(p.connection, UNNAMED_YES_REFUSED);
+    // A sentence the hub could not take is never lost silently: that device is told.
+    else if (what === "say" && r.code === "busy")
+      this.opts.hub.talkNoteTo(p.connection, BUBBLES.notNow);
     else if (what !== "say") this.opts.hub.talkTruthTo(p.connection);
   }
 
@@ -518,14 +586,9 @@ export class TalkFlow {
     if (text.length > SAY_MAX)
       return { ok: false, status: 400, error: `a sentence is at most ${SAY_MAX} characters` };
     if (!this.mayAct(opts.party)) return this.elsewhere(opts.party);
-    if (this.busy)
-      return {
-        ok: false,
-        code: "busy",
-        status: 409,
-        error:
-          "busy: the shrimp is still on the last sentence; wait for its answer or dismiss it (openshrimp say --dismiss)",
-      };
+    // After a reply, while its turn works on: the sentence waits for that turn's end.
+    const follow = this.followable();
+    if (this.busy && !follow) return this.busyResult();
     const brain = this.opts.brain();
     if (!brain) {
       const why = this.opts.offReason?.() ?? "not configured";
@@ -545,12 +608,7 @@ export class TalkFlow {
     // The user's sentence takes over from a turn the brain started by itself (the brain ends
     // it on send); its open question is refused.
     if (this.turn?.unprompted && !this.turn.dismissed) this.supersede(this.turn);
-    // A turn whose bubble the user closed and that still works: the new sentence ends it.
-    if (this.turn?.closed && !this.turn.dismissed) {
-      this.turn.dismissed = true;
-      void this.turn.brain.cancel();
-      this.log("talk: the user's next sentence ends the turn that worked on");
-    }
+    if (follow) return this.wait(follow, { text, from, ...opts });
     // A dismissed turn may still be finishing its cancel: let it end first (briefly).
     const previous = this.turn;
     if (previous?.dismissed && !previous.unprompted)
@@ -596,6 +654,53 @@ export class TalkFlow {
     return { ok: true, talk: this.view() };
   }
 
+  /**
+   * The sentence waits for the turn before it (it replied and works on): the overlay shows
+   * thinking; the sentence goes to the brain when that turn ends, or after `NEXT_WAIT_MS` (the
+   * turn is cancelled then).
+   */
+  private wait(x: Exchange, w: Waiting): TalkResult {
+    x.next?.cancelWait?.();
+    x.closed = false;
+    const cancelWait = this.opts.clock.later(NEXT_WAIT_MS, () => {
+      if (this.turn !== x || x.dismissed || !x.next?.sentence) return;
+      this.log(
+        `talk: the turn before the waiting sentence worked on for ${NEXT_WAIT_MS / 1000} s more: it is cancelled, the sentence goes`,
+      );
+      void x.brain.cancel();
+    });
+    x.next = { sentence: w, cancelWait };
+    this.spoke(w.party);
+    if (!w.party) this.viewOwner = null;
+    this.log(
+      `talk: a sentence from ${w.from} (${w.source ? `${w.source}, ` : ""}${w.text.length} characters) waits for the turn before it to end`,
+    );
+    this.show({ t: "talk", state: "thinking" });
+    return { ok: true, talk: this.view(), queued: true };
+  }
+
+  /** The turn before it ended: the waiting sentence goes to the brain now. */
+  private deliver(w: Waiting) {
+    this.log(`talk: the turn before it ended; the sentence from ${w.from} goes now`);
+    void this.say(w.text, w.from, {
+      ...(w.source ? { source: w.source } : {}),
+      party: w.party,
+    }).then((r) => {
+      if (r.ok) return;
+      this.log(`talk: the sentence that waited was refused: ${r.error}`);
+      this.tellRefused(w.party, r, "say");
+    });
+  }
+
+  /** The person starts their next sentence (a listen) while the turn before it works on. */
+  private follow(x: Exchange | null) {
+    if (!x) return;
+    x.next?.cancelWait?.();
+    x.next = {};
+    x.closed = false;
+    this.log("talk: the next sentence begins while the turn before it works on");
+  }
+
   // ---------- voice (voice/voice.ts) ----------
 
   /**
@@ -605,15 +710,11 @@ export class TalkFlow {
   listenFor(from: string, ms: number, party?: Party): TalkResult {
     if (this.closed) return { ok: false, status: 409, error: "the hub stops" };
     if (!this.mayAct(party)) return this.elsewhere(party);
-    if (this.busy)
-      return {
-        ok: false,
-        status: 409,
-        error: "busy: the shrimp is still on the last sentence",
-        code: "busy",
-      };
+    const follow = this.followable();
+    if (this.busy && !follow && !this.following) return this.busyResult();
     if (this.view().state === "approval")
       return { ok: false, status: 409, error: "a question waits for its answer", code: "busy" };
+    if (!this.following) this.follow(follow);
     // A turn the brain started by itself gives way, as to a typed sentence.
     if (this.turn?.unprompted && !this.turn.dismissed) this.supersede(this.turn);
     this.spoke(party);
@@ -624,7 +725,7 @@ export class TalkFlow {
 
   /** The person pressed send: the audio becomes text now (`thinking`, until `say` or `quiet`). */
   hearing(from: string) {
-    if (this.busy || this.closed) return;
+    if ((this.busy && !this.following) || this.closed) return;
     this.show({ t: "talk", state: "thinking" });
     this.log(`talk: ${from}'s voice becomes text`);
   }
@@ -632,20 +733,20 @@ export class TalkFlow {
   /** Nothing was said (silence, noise, an empty transcript): the overlay closes quietly. */
   quiet(from: string, why: string) {
     this.log(`talk: nothing to send from ${from} (${why})`);
-    if (this.busy || this.closed) return;
+    if ((this.busy && !this.following) || this.closed) return;
     const s = this.view().state;
     if (s === "listening" || s === "thinking") this.toIdle();
   }
 
   /** A device wanted to talk, but voice is not set up on this hub: a short error bubble. */
   voiceUnavailable() {
-    if (this.busy || this.closed) return;
+    if ((this.busy && !this.following) || this.closed) return;
     this.show({ t: "talk", state: "error", text: BUBBLES.voiceOff }, ERROR_MS);
   }
 
   /** Speech to text failed: a short error bubble. */
   voiceFailed() {
-    if (this.busy || this.closed) return;
+    if ((this.busy && !this.following) || this.closed) return;
     this.show({ t: "talk", state: "error", text: BUBBLES.voiceFailed }, ERROR_MS);
   }
 
@@ -693,6 +794,7 @@ export class TalkFlow {
       approval: null,
       dismissed: false,
       closed: false,
+      next: null,
       harness: new Map(),
       ended: new Promise<void>((r) => (resolveEnded = r)),
       resolveEnded: () => resolveEnded(),
@@ -803,17 +905,14 @@ export class TalkFlow {
   listenStart(by: string, party?: Party): TalkResult {
     if (this.closed) return { ok: false, status: 409, error: "the hub stops" };
     if (!this.mayAct(party)) return this.elsewhere(party);
-    if (this.busy)
-      return {
-        ok: false,
-        status: 409,
-        error: "busy: the shrimp is still on the last sentence",
-        code: "busy",
-      };
+    // After a reply the person may speak again at once, while its turn works on.
+    const follow = this.followable();
+    if (this.busy && !follow && !this.following) return this.busyResult();
     // As for voice (`listenFor`): a question on show keeps the overlay (another device's
     // double press must not hide it while it waits for its answer).
     if (this.view().state === "approval")
       return { ok: false, status: 409, error: "a question waits for its answer", code: "busy" };
+    if (!this.following) this.follow(follow);
     // A turn the brain started by itself gives way, as to a typed sentence.
     if (this.turn?.unprompted && !this.turn.dismissed) this.supersede(this.turn);
     this.spoke(party);
@@ -831,7 +930,8 @@ export class TalkFlow {
     // Another device's press must not close the owner's exchange ("nothing heard").
     if (!this.mayAct(party)) return this.elsewhere(party);
     if (text?.trim()) return this.say(text, by, { party });
-    if (this.busy) return { ok: false, status: 409, error: "busy", code: "busy" };
+    if (this.busy && !this.following)
+      return { ok: false, status: 409, error: "busy", code: "busy" };
     this.log(`talk: nothing heard from ${by}; the overlay closes`);
     this.toIdle();
     return { ok: true, talk: this.view() };
@@ -914,6 +1014,23 @@ export class TalkFlow {
       this.log(`talk: ${by} closes an exchange another device holds`);
     this.clearTimer();
     const x = this.turn;
+    if (x && !x.dismissed && x.next) {
+      const n = x.next;
+      x.next = null;
+      n.cancelWait?.();
+      // A sentence waited for the turn before it: the person stops waiting. That turn is
+      // cancelled and the sentence dropped (said here, not lost silently).
+      if (n.sentence) {
+        this.log(
+          `talk: dismissed by ${by} while a sentence waited: the turn before it is cancelled, the sentence (${n.sentence.text.length} characters) is dropped`,
+        );
+        this.cancelTurn(x, by);
+        this.toIdle();
+        return { ok: true, talk: this.view() };
+      }
+      // The listen for the next sentence closes; the turn before it by its reply's rule.
+      this.log(`talk: the next sentence's listen closed by ${by}`);
+    }
     // The brain answered (done) and works on: closing the bubble does not stop the work.
     if (x && !x.dismissed && !x.unprompted && !x.approval && x.reply?.done) {
       if (!x.closed) this.log(`talk: the bubble closed by ${by}; the brain works on`);
@@ -922,16 +1039,20 @@ export class TalkFlow {
       return { ok: true, talk: this.view() };
     }
     if (x && !x.dismissed && (!x.unprompted || x.shown)) {
-      x.dismissed = true;
-      x.approval?.cancelTimer();
-      x.approval?.settle?.(false, by, "dismissed");
-      x.approval = null;
-      void x.brain.cancel();
-      this.opts.brainLog?.append({ kind: "dismiss", by });
+      this.cancelTurn(x, by);
       this.log(`talk: dismissed by ${by}; the turn is cancelled`);
     }
     this.toIdle();
     return { ok: true, talk: this.view() };
+  }
+
+  private cancelTurn(x: Exchange, by: string) {
+    x.dismissed = true;
+    x.approval?.cancelTimer();
+    x.approval?.settle?.(false, by, "dismissed");
+    x.approval = null;
+    void x.brain.cancel();
+    this.opts.brainLog?.append({ kind: "dismiss", by });
   }
 
   /** The `reply` tool, called by the hub's own brain over MCP. */
@@ -974,6 +1095,17 @@ export class TalkFlow {
           true,
         );
       return this.sayByItself(bubble);
+    }
+    // The person has started their next sentence after this turn's reply: not shown over it.
+    if (x.next && !x.unprompted) {
+      x.reply = bubble;
+      this.opts.brainLog?.append({ kind: "reply", text, done, ...(via === "say" ? { via } : {}) });
+      this.log(
+        "talk: the brain's later bubble is not shown: the user has moved on to the next sentence",
+      );
+      return result(
+        "Not shown: the user has already started their next sentence; it comes to you as the next message once this turn ends. End your turn.",
+      );
     }
     if (this.unseen(x)) return this.enqueue(bubble, via);
     x.shown = true;
@@ -1077,7 +1209,16 @@ export class TalkFlow {
     });
     if (end.message) this.log(`talk: the turn ended (${end.reason}): ${end.message}`);
     this.endExchange(x);
+    x.next?.cancelWait?.();
     if (x.dismissed || this.closed) return;
+    // The person's next sentence came after the reply: it goes now (or, still being said, it
+    // comes as a sentence of its own); nothing of this turn shows over it.
+    if (x.next) {
+      const w = x.next.sentence;
+      x.next = null;
+      if (w) this.deliver(w);
+      return;
+    }
     // Its bubble was closed and it said nothing since: nothing to show again.
     if (x.closed) return;
     if (x.reply || !x.unprompted) this.viewOf(x);
@@ -1156,16 +1297,26 @@ export class TalkFlow {
     }
     // One question at a time: a second while one is open is refused (the brain hears No).
     // A turn the brain started by itself does not interrupt the user's exchange to ask.
-    if (x.approval || x.phase === "summary" || this.unseen(x)) {
+    if (
+      x.approval ||
+      x.phase === "summary" ||
+      this.unseen(x) ||
+      (this.turn === x && this.following)
+    ) {
       if ((x.unprompted || x.closed) && !x.approval)
         this.log(`talk: ${tool} refused: the user is in an exchange`);
+      else if (x.next) this.log(`talk: ${tool} refused: the user is saying their next sentence`);
       x.brain.answerApproval(e.id, false);
       return;
     }
     x.shown = true;
     x.closed = false;
     this.viewOf(x);
-    const question = cut(approvalQuestion(tool, e.input), REPLY_LIMIT);
+    const q = approvalQuestion(tool, e.input, {
+      now: this.opts.clock.now(),
+      ...(this.opts.timeZone ? { timeZone: this.opts.timeZone } : {}),
+    });
+    const question = q.text;
     const cancelTimer = this.opts.clock.later(
       this.opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS,
       () => {
@@ -1175,14 +1326,7 @@ export class TalkFlow {
     x.approval = { id: e.id, tool, cancelTimer, question, at: this.opts.clock.now() };
     this.opts.brainLog?.append({ kind: "approval", tool, question });
     this.log(`talk: the brain asks to run ${tool}`);
-    this.show({
-      t: "talk",
-      state: "approval",
-      text: question,
-      approval: e.id,
-      no: "No",
-      yes: "Yes",
-    });
+    this.show(approvalTalk(q, e.id));
   }
 
   private settleApproval(x: Exchange, yes: boolean, by: string) {
@@ -1201,7 +1345,7 @@ export class TalkFlow {
     this.opts.brainLog?.append({ kind: "answer", tool: a.tool, answer: yes ? "yes" : "no", by });
     this.log(`talk: ${a.tool} ${yes ? "allowed" : "refused"} (${by})`);
     this.show(
-      x.reply
+      x.reply && !x.next
         ? {
             t: "talk",
             state: "reply",
@@ -1223,7 +1367,7 @@ export class TalkFlow {
   askOutside(ask: OutsideAsk): Promise<OutsideAnswer> {
     const x = this.turn && !this.turn.dismissed ? this.turn : null;
     if (!x || this.closed) return Promise.resolve({ yes: false, why: "nobody" });
-    if (x.approval || x.phase === "summary" || this.unseen(x)) {
+    if (x.approval || x.phase === "summary" || this.unseen(x) || this.following) {
       this.log(`talk: ${ask.tool} could not ask: another question is open or the user is busy`);
       return Promise.resolve({ yes: false, why: "busy" });
     }
@@ -1232,7 +1376,8 @@ export class TalkFlow {
       x.shown = true;
       x.closed = false;
       this.viewOf(x);
-      const question = cut(ask.question, REPLY_LIMIT);
+      const q = typeof ask.question === "string" ? plainQuestion(ask.question) : ask.question;
+      const question = q.text;
       const cancelTimer = this.opts.clock.later(
         this.opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS,
         () => {
@@ -1252,14 +1397,7 @@ export class TalkFlow {
       };
       this.opts.brainLog?.append({ kind: "approval", tool: ask.tool, question });
       this.log(`talk: the hub asks before ${ask.tool}`);
-      this.show({
-        t: "talk",
-        state: "approval",
-        text: question,
-        approval: id,
-        no: "No",
-        yes: "Yes",
-      });
+      this.show(approvalTalk(q, id));
     });
   }
 
@@ -1335,7 +1473,7 @@ export class TalkFlow {
     if (closeAfter !== undefined && !this.closed)
       this.cancelTimer = this.opts.clock.later(closeAfter, () => {
         this.cancelTimer = null;
-        if (this.busy) return;
+        if (this.busy && !this.following) return;
         if (next) next();
         else this.toIdle();
       });
@@ -1344,6 +1482,14 @@ export class TalkFlow {
   /** The overlay closes; a bubble the brain said meanwhile shows now. */
   private toIdle() {
     this.clearTimer();
+    // The next sentence did not come (the listen heard nothing, or closed): the turn before it
+    // works on unseen, as after a closed bubble.
+    const x = this.turn;
+    if (x && this.following) {
+      x.next = null;
+      x.closed = true;
+      this.log("talk: no next sentence came; the turn before it works on unseen");
+    }
     this.viewOwner = null;
     this.viewPicked = false;
     this.opts.hub.setTalk({ t: "talk", state: "idle" });
@@ -1359,6 +1505,20 @@ export class TalkFlow {
     this.cancelTimer?.();
     this.cancelTimer = null;
   }
+}
+
+/** The talk state of an approval: the bubble's text, and the headline and detail (additive). */
+function approvalTalk(q: Question, id: string): Talk {
+  return {
+    t: "talk",
+    state: "approval",
+    text: cut(q.text, REPLY_LIMIT),
+    approval: id,
+    headline: q.headline,
+    ...(q.detail.length ? { detail: q.detail } : {}),
+    no: "No",
+    yes: "Yes",
+  };
 }
 
 const result = (text: string, isError = false): CallToolResult => ({

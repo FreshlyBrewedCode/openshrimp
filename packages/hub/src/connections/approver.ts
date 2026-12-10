@@ -19,6 +19,9 @@
  * one). The guard is against the agent loosening its own rules: its request is an ordinary ask.
  * One outside action's Yes stays with `mayApproveOutside`.
  */
+
+import type { Question } from "../question.ts";
+
 export type AnswerSource =
   /** `openshrimp say --yes | --no` with the local key. */
   | { kind: "cli" }
@@ -101,8 +104,11 @@ export interface OutsideAsk {
   loosening?: boolean;
   /** Which tool a loosening is about (the phone shows the ask where that tool stands). */
   loosen?: { connection: string; tool: string };
-  /** The bubble's question (short). */
-  question: string;
+  /**
+   * The question, written by the hub (question.ts: a headline, the detail, the bubble's text);
+   * a plain string is a sentence of the hub's own.
+   */
+  question: Question | string;
 }
 
 /**

@@ -70,7 +70,7 @@ function start(opts: Partial<ServeOptions> = {}): Env {
       return [
         { tool: "reply", input: { text: "On it.", done: true } },
         { tool: "show" },
-        { wait: 10_000 },
+        { wait: 1_500 },
         { tool: "show" },
       ];
     return [{ tool: "reply", input: { text: `Heard ${text.length}.`, done: true } }];
@@ -288,9 +288,8 @@ describe("the encrypted link while the device streams audio (bug 1 of the first 
     event(d, { kind: "listen-end" });
     await until(() => said(env).includes("what next"), 6000);
     expect(env.lines.some((l) => l.includes("the bubble closed by"))).toBe(true);
-    expect(env.lines.some((l) => l.includes("next sentence ends the turn that worked on"))).toBe(
-      true,
-    );
+    // The sentence waited for the work before it (reply first, then the work), then went.
+    expect(env.lines.some((l) => l.includes("waits for the turn before it to end"))).toBe(true);
     sound(env, d);
     expect(d.closed).toBe(false);
   }, 15_000);

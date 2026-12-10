@@ -342,8 +342,8 @@ describe("approvals at run time follow the tool's setting", () => {
     const card = widget(w, ask)!;
     expect(card.owner).toBe("app:mail-count");
     expect(card.spec.elements.widget!.props).toMatchObject({ status: "needs-you", kind: "mail" });
-    expect(card.spec.elements.question!.props).toEqual({ text: "May I mark read?" });
-    expect(card.spec.elements.detail!.props).toEqual({ text: "mail: m1" });
+    expect(card.spec.elements.question!.props).toEqual({ text: "Mail: mark a message as read?" });
+    expect(card.spec.elements.detail!.props).toEqual({ text: "Mail: m1" });
     expect(card.spec.elements.label!.props).toEqual({ text: "Mail count" });
     expect(w.apps.list().find((a) => a.id === "mail-count")?.asking).toEqual(["mail/mark_read"]);
     d.send({

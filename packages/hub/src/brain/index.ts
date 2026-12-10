@@ -32,13 +32,8 @@ export {
   type ProviderConfig,
   type Roles,
 } from "./roles.ts";
-export {
-  approvalQuestion,
-  HARNESS_POLICY,
-  policyFor,
-  RUNS_WITHOUT_ASKING,
-  TOOL_POLICY,
-} from "./policy.ts";
+export { approvalQuestion } from "../question.ts";
+export { HARNESS_POLICY, policyFor, RUNS_WITHOUT_ASKING, TOOL_POLICY } from "./policy.ts";
 export { CHEAP_INSTRUCTIONS, complete, compress, type CheapResult } from "./cheap.ts";
 export { BrainLog, formatEntry, readBrainLog } from "./log.ts";
 

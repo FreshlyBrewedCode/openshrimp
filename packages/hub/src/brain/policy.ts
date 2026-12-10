@@ -194,67 +194,7 @@ export function isInside(path: string, folder: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
-/** The question the approval bubble asks for a tool call (short: it is a bubble). */
-export function approvalQuestion(tool: string, input: unknown): string {
-  const a = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-  const manifest = (a.manifest && typeof a.manifest === "object" ? a.manifest : {}) as Record<
-    string,
-    unknown
-  >;
-  const name = str(manifest.title) ?? str(manifest.id) ?? str(a.id) ?? str(a.app);
-  const app = name ? `the app "${name}"` : "an app";
-  switch (tool) {
-    case "app_define":
-      return `May I draft ${name ? app : "a new app"}?`;
-    case "app_test":
-      return `May I try out ${app}?`;
-    case "app_keep":
-      return `May I keep ${app} running?`;
-    case "app_edit":
-      return `May I change ${app}?`;
-    case "app_pause":
-      return a.resume === true ? `May I resume ${app}?` : `May I pause ${app}?`;
-    case "app_remove":
-      return `May I remove ${app} and its data?`;
-    case "Bash": {
-      // The start and the end: a long command can't hide its tail behind the cut.
-      const cmd = typeof a.command === "string" ? a.command.replace(/\s+/g, " ").trim() : "";
-      if (!cmd) return "May I run a command?";
-      return `May I run "${cmd.length > 100 ? `${cmd.slice(0, 45)}…${cmd.slice(-50)}` : cmd}"?`;
-    }
-    case "Write":
-    case "NotebookEdit": {
-      const path = filePath(a);
-      return path ? `May I write ${shortPath(path)}?` : "May I write a file?";
-    }
-    case "Edit":
-    case "MultiEdit": {
-      const path = filePath(a);
-      return path ? `May I change ${shortPath(path)}?` : "May I change a file?";
-    }
-    case "Read":
-    case "NotebookRead":
-    case "Glob":
-    case "Grep":
-    case "LS": {
-      const path = filePath(a);
-      return path ? `May I read ${shortPath(path)}?` : "May I read your files?";
-    }
-    case "WebFetch": {
-      const url = str(a.url, 90);
-      return url ? `May I open ${url}?` : "May I open a web page?";
-    }
-    default:
-      return `May I use "${tool}"?`;
-  }
-}
-
-const str = (v: unknown, n = 40): string | undefined =>
-  typeof v === "string" && v.trim()
-    ? v.trim().length > n
-      ? `${v.trim().slice(0, n - 1)}…`
-      : v.trim()
-    : undefined;
+// The approval's question (the hub's words for a tool call): question.ts `approvalQuestion`.
 
 /** The file a harness tool call names (`file_path`, `notebook_path`, `path`). */
 function filePath(input: unknown): string | undefined {

@@ -177,7 +177,7 @@ describe("Mail count, the example app on a proxied server", () => {
     const ask = askWidgetId("mail-count", "mail", "mark_read");
     await waitFor(() => h.serving.hub.has(ask), "the app's ask");
     expect(h.serving.hub.get(ask)?.spec.elements.question?.props).toEqual({
-      text: "May I mark read?",
+      text: "Mail: mark a message as read?",
     });
     expect(h.sent()).toEqual([]);
     const answered = await h.cli("answer", "mail-count", ["yes"]);

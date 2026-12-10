@@ -16,7 +16,9 @@
       "version": "0.0.0",
       "dependencies": {
         "@openshrimp/lab": "workspace:*",
+        "@openshrimp/link": "workspace:*",
         "@openshrimp/os": "workspace:*",
+        "@openshrimp/owner-client": "workspace:*",
         "@openshrimp/protocol": "workspace:*",
         "@openshrimp/schema": "workspace:*",
         "jsqr": "1.4.0",
@@ -25,6 +27,7 @@
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "20.14.0",
+        "@openshrimp/hub": "workspace:*",
         "@types/react": "19.3.3",
         "@types/react-dom": "19.3.0",
         "@vitejs/plugin-react": "6.3.1",

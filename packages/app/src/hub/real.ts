@@ -1,0 +1,629 @@
+import type { WidgetSpec } from "@openshrimp/schema";
+import {
+  OwnerRequestError,
+  type Live as OwnerLive,
+  type OwnerLinkState,
+} from "@openshrimp/owner-client";
+import {
+  OWNER_VERSION,
+  type AppItem,
+  type AskItem,
+  type ConnectionItem,
+  type HubState,
+  type OwnerEvent,
+  type OwnerOp,
+  type OwnerRequest,
+  type OwnerResults,
+  type OwnerWelcome,
+  type ScreenState,
+  type SettingsState,
+  type ShrimpItem,
+  type Topic,
+} from "@openshrimp/protocol";
+import { matchesRedirect, SIGN_IN_CHANNEL } from "./sign-in.ts";
+import {
+  HubError,
+  type AnswerOutcome,
+  type App,
+  type Ask,
+  type Connection,
+  type HubClient,
+  type HubErrorCode,
+  type HubEvent,
+  type HubInfo,
+  type IconKind,
+  type Live,
+  type LinkState,
+  type PairingSession,
+  type PairOutcome,
+  type PairProof,
+  type Role,
+  type Settings,
+  type Shrimp,
+  type ShrimpScreen,
+  type SignInStart,
+  type ToolMode,
+} from "./types.ts";
+
+/**
+ * The real `HubClient` (ADR 0014, section 4): the owner role over the encrypted link, through
+ * `@openshrimp/owner-client`'s `OwnerLink`. Each `Live` is a topic the hub pushes, mapped to the
+ * interface's shapes; each method is one request; the transient events are what changed between
+ * two values of a topic (an ask came, one settled, a connection signed out) and the hub's own
+ * events (a sign-in ended, a pairing window closed).
+ *
+ * - **The six topics** are held for as long as the client runs (they are small, and the events
+ *   need asks and connections). **A shrimp's screen** (`screen:<shrimp>`) is asked for only while
+ *   something shows it and the app is in front; it is let go when the page is hidden
+ *   (`visibilitychange`). Today the hub has one scene for every shrimp (#161).
+ * - **Nothing is queued while the link is down:** a request then fails here at once with
+ *   `not-connected`, and the screens say so. The last values stay readable meanwhile.
+ * - **Connected** means the hub welcomed the phone and the shrimps have arrived since, so the
+ *   first run is never opened on a list that is not there yet.
+ */
+
+/** What the client needs of an `OwnerLink` (the tests give it the real one, over real sockets). */
+export interface OwnerPort {
+  readonly state: OwnerLive<OwnerLinkState>;
+  readonly welcome: OwnerWelcome | null;
+  start(): void;
+  stop(): void;
+  topic<T>(name: Topic): OwnerLive<T | null>;
+  on(fn: (e: OwnerEvent) => void): () => void;
+  request<Op extends OwnerOp>(
+    op: Op,
+    args: Omit<Extract<OwnerRequest, { op: Op }>, "t" | "id" | "op">,
+  ): Promise<OwnerResults[Op]>;
+}
+
+/** Whether the app is in front, and when that changes (the document's, or a test's). */
+export interface Visibility {
+  visible(): boolean;
+  subscribe(fn: () => void): () => void;
+}
+
+export const documentVisibility = (): Visibility => ({
+  visible: () => typeof document === "undefined" || document.visibilityState !== "hidden",
+  subscribe: (fn) => {
+    if (typeof document === "undefined") return () => {};
+    document.addEventListener("visibilitychange", fn);
+    return () => document.removeEventListener("visibilitychange", fn);
+  },
+});
+
+export interface RealOptions {
+  link: OwnerPort;
+  /** The hub's name as pinned at enrolment, until the hub says it. */
+  hubName: string;
+  visibility?: Visibility;
+  /** Where a sign-in that lands on an address of the app's is handed over (default: a BroadcastChannel). */
+  signInChannel?: { onmessage: ((e: { data: unknown }) => void) | null; close(): void } | null;
+}
+
+/** The kinds the app draws; anything else falls back. */
+const KINDS = new Set<string>([
+  "agent",
+  "app",
+  "calendar",
+  "device",
+  "files",
+  "home",
+  "list",
+  "mail",
+  "plug",
+  "reminder",
+  "settings",
+  "timer",
+]);
+const kindOf = (k: string, fallback: IconKind): IconKind =>
+  KINDS.has(k) ? (k as IconKind) : fallback;
+
+/** A `Live` that maps a topic's value, the same object until the topic's value changes. */
+function mapped<S, T>(source: OwnerLive<S | null>, map: (s: S) => T, empty: T): Live<T> {
+  let raw: S | null = null;
+  let out = empty;
+  return {
+    get: () => {
+      const v = source.get();
+      if (v !== raw) {
+        raw = v;
+        out = v === null ? empty : map(v);
+      }
+      return out;
+    },
+    subscribe: (fn) => source.subscribe(fn),
+  };
+}
+
+const EMPTY_SETTINGS: Settings = {
+  roles: [],
+  secrets: { store: "…", bound: "", strongest: false, others: [] },
+  leaves: "",
+};
+
+export const toShrimp = (s: ShrimpItem): Shrimp => ({
+  id: s.id,
+  name: s.name,
+  where: s.where,
+  ...(s.battery !== undefined ? { battery: s.battery } : {}),
+  online: s.online,
+  showing: s.showing || "Nothing on its screen",
+  brief: s.brief || "Nothing yet",
+  asks: s.asks,
+});
+
+export const toApp = (a: AppItem): App => ({
+  id: a.id,
+  name: a.name,
+  kind: kindOf(a.kind, "app"),
+  on: a.on,
+  state: a.state,
+  next: a.next,
+  by: a.by,
+});
+
+export const toConnection = (c: ConnectionItem): Connection => ({
+  id: c.id,
+  name: c.name,
+  kind: kindOf(c.kind, "plug"),
+  what: c.what,
+  state: c.state,
+  tools: c.tools.map((t) => ({
+    id: t.id,
+    title: t.title,
+    changes: t.changes,
+    mode: t.mode,
+    ...(t.request ? { request: t.request } : {}),
+  })),
+  signIn: c.signIn,
+  auth: c.auth,
+  ...(c.problem ? { problem: c.problem } : {}),
+});
+
+/** An ask as the screens take it: its two answers (no-side first, yes-side last). */
+export function toAsk(a: AskItem): Ask {
+  const first = a.options[0] ?? { label: "No", value: "no" };
+  const last = a.options[a.options.length - 1] ?? first;
+  return {
+    id: a.id,
+    from: a.from,
+    kind: kindOf(a.kind, a.source === "app" ? "app" : "agent"),
+    question: a.question,
+    on: a.on,
+    at: a.at,
+    options: [first, last],
+    ...(a.detail ? { detail: a.detail } : {}),
+    ...(a.loosening ? { loosening: a.loosening } : {}),
+    ...(a.answered
+      ? {
+          answered: {
+            value: a.answered.value,
+            by: a.answered.by,
+            ...(a.answered.name ? { shrimp: a.answered.name } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+export const toSettings = (s: SettingsState): Settings => ({
+  roles: s.roles.map((r): Role => ({
+    id: r.id,
+    title: r.title,
+    what: r.what,
+    provider: r.provider === "none" ? "Off" : r.provider,
+    via: r.via,
+    model: r.model,
+    ...(r.address ? { address: r.address } : {}),
+    choices: r.choices,
+  })),
+  secrets: s.secrets,
+  leaves: s.leaves,
+});
+
+/** The sentence for a link the hub ended for good. */
+export function refusal(code: string, hub: string): Extract<LinkState, { kind: "refused" }> {
+  switch (code) {
+    case "not-paired":
+      return {
+        kind: "refused",
+        reason: "removed",
+        fix: `${hub} doesn't know this phone any more. Add it again with openshrimp phone on your hub's computer.`,
+      };
+    case "version":
+      return {
+        kind: "refused",
+        reason: "version",
+        fix: "The app and your hub don't match: one of them is too old. Update the hub, then reload the app.",
+      };
+    case "wrong-hub":
+      return {
+        kind: "refused",
+        reason: "other",
+        fix: "Another hub answers at this address than the one this phone was added to.",
+      };
+    default:
+      return {
+        kind: "refused",
+        reason: "other",
+        fix: "Your hub turned this phone away. Add it again with openshrimp phone on your hub's computer.",
+      };
+  }
+}
+
+const CODES: Record<string, HubErrorCode> = {
+  unknown: "unknown",
+  invalid: "invalid",
+  "not-found": "not-found",
+  conflict: "conflict",
+  refused: "refused",
+  timeout: "timeout",
+  unavailable: "unreachable",
+};
+
+export class RealHubClient implements HubClient {
+  readonly kind = "hub" as const;
+  readonly hub: Live<HubInfo>;
+  readonly shrimps: Live<Shrimp[]>;
+  readonly apps: Live<App[]>;
+  readonly connections: Live<Connection[]>;
+  readonly asks: Live<Ask[]>;
+  readonly settings: Live<Settings>;
+
+  private readonly link: OwnerPort;
+  private readonly hubName: string;
+  private readonly visibility: Visibility;
+  private readonly screens = new Map<string, Live<ShrimpScreen | null>>();
+  private readonly visibilityHooks = new Set<() => void>();
+  private readonly events = new Set<(e: HubEvent) => void>();
+  private readonly offs: (() => void)[] = [];
+  private readonly signIns = new Map<string, { redirect: string; finish: (a: string) => void }>();
+  private channel: RealOptions["signInChannel"];
+  /** The shrimps arrived since the hub last welcomed the phone. */
+  private synced = false;
+  /** The link has been up (and synced) once: a later `connecting` is reconnecting. */
+  private everConnected = false;
+  private versionRefused: LinkState | null = null;
+  private infoMemo: { key: unknown[]; value: HubInfo } | null = null;
+
+  constructor(o: RealOptions) {
+    this.link = o.link;
+    this.hubName = o.hubName;
+    this.visibility = o.visibility ?? documentVisibility();
+    const hubTopic = this.link.topic<HubState>("hub");
+    const shrimps = this.link.topic<ShrimpItem[]>("shrimps");
+    this.shrimps = mapped(shrimps, (l) => l.map(toShrimp), []);
+    this.apps = mapped(this.link.topic<AppItem[]>("apps"), (l) => l.map(toApp), []);
+    this.connections = mapped(
+      this.link.topic<ConnectionItem[]>("connections"),
+      (l) => l.map(toConnection),
+      [],
+    );
+    this.asks = mapped(this.link.topic<AskItem[]>("asks"), (l) => l.map(toAsk), []);
+    this.settings = mapped(this.link.topic<SettingsState>("settings"), toSettings, EMPTY_SETTINGS);
+    this.hub = {
+      get: () => {
+        const st = this.link.state.get();
+        const h = hubTopic.get();
+        const key = [st, h, this.synced, this.versionRefused];
+        if (this.infoMemo && key.every((k, i) => k === this.infoMemo!.key[i]))
+          return this.infoMemo.value;
+        const name = h?.name ?? this.link.welcome?.hub.name ?? this.hubName;
+        const value: HubInfo = {
+          name,
+          version: h?.version ?? this.link.welcome?.hub.version ?? "",
+          link: this.linkState(st, name),
+          ...(h?.phone ? { phone: h.phone } : {}),
+        };
+        this.infoMemo = { key, value };
+        return value;
+      },
+      subscribe: (fn) => {
+        const a = this.link.state.subscribe(fn);
+        const b = hubTopic.subscribe(fn);
+        const c = shrimps.subscribe(fn);
+        return () => {
+          a();
+          b();
+          c();
+        };
+      },
+    };
+
+    // The link's state: a welcome starts a new sync; a hub of another vocabulary is refused.
+    this.offs.push(
+      this.link.state.subscribe(() => {
+        const st = this.link.state.get();
+        if (st.kind !== "connected") this.synced = false;
+        if (st.kind === "connected") {
+          if (st.welcome.owner !== OWNER_VERSION) {
+            this.versionRefused = refusal("version", st.welcome.hub.name);
+            this.link.stop();
+          }
+        }
+      }),
+    );
+    this.offs.push(
+      shrimps.subscribe(() => {
+        if (this.link.state.get().kind === "connected") this.synced = this.everConnected = true;
+      }),
+    );
+    // Held for as long as the client runs: the home stack and the events need them.
+    for (const live of [this.hub, this.apps, this.settings]) this.offs.push(live.subscribe(noop));
+    this.watchAsks();
+    this.watchConnections();
+    this.offs.push(
+      this.link.on((e) => {
+        if (e.kind === "pairing" && e.step === "closed")
+          this.emit({ kind: "pairing-closed", session: e.session });
+      }),
+    );
+    this.offs.push(this.visibility.subscribe(() => this.visibilityHooks.forEach((f) => f())));
+
+    // A sign-in whose redirect is an address of the app's: the tab it landed in hands it here.
+    this.channel =
+      o.signInChannel !== undefined
+        ? o.signInChannel
+        : typeof BroadcastChannel === "function"
+          ? (new BroadcastChannel(SIGN_IN_CHANNEL) as unknown as RealOptions["signInChannel"])
+          : null;
+    if (this.channel)
+      this.channel.onmessage = (e) => {
+        const address = (e.data as { address?: unknown } | null)?.address;
+        if (typeof address !== "string") return;
+        for (const s of this.signIns.values())
+          if (matchesRedirect(address, s.redirect)) return s.finish(address);
+      };
+  }
+
+  start(): void {
+    this.link.start();
+  }
+
+  stop(): void {
+    this.offs.splice(0).forEach((f) => f());
+    this.channel?.close();
+    this.link.stop();
+  }
+
+  can(op: string): boolean {
+    const w = this.link.welcome;
+    return w ? w.ops.includes(op) : true;
+  }
+
+  // ---- state --------------------------------------------------------------------------------
+
+  private linkState(st: OwnerLinkState, name: string): LinkState {
+    if (this.versionRefused) return this.versionRefused;
+    switch (st.kind) {
+      case "connected":
+        return this.synced
+          ? { kind: "connected" }
+          : this.everConnected
+            ? { kind: "lost", retryInMs: 0 }
+            : { kind: "connecting" };
+      case "connecting":
+        return this.everConnected ? { kind: "lost", retryInMs: 0 } : { kind: "connecting" };
+      case "lost":
+        return { kind: "lost", retryInMs: st.retryInMs };
+      case "refused":
+        return refusal(st.code, name);
+    }
+  }
+
+  screen(shrimp: string): Live<ShrimpScreen | null> {
+    const cached = this.screens.get(shrimp);
+    if (cached) return cached;
+    const topic = this.link.topic<ScreenState>(`screen:${shrimp}`);
+    const listeners = new Set<() => void>();
+    let inner: (() => void) | null = null;
+    const sync = () => {
+      const want = listeners.size > 0 && this.visibility.visible();
+      if (want && !inner) inner = topic.subscribe(() => listeners.forEach((f) => f()));
+      if (!want && inner) {
+        inner();
+        inner = null;
+      }
+    };
+    this.visibilityHooks.add(sync);
+    let raw: ScreenState | null = null;
+    let out: ShrimpScreen | null = null;
+    const live: Live<ShrimpScreen | null> = {
+      get: () => {
+        const v = topic.get();
+        if (v !== raw) {
+          raw = v;
+          out = v ? { scene: v.scene, widgets: v.widgets as Record<string, WidgetSpec> } : null;
+        }
+        return out;
+      },
+      subscribe: (fn) => {
+        listeners.add(fn);
+        sync();
+        return () => {
+          listeners.delete(fn);
+          sync();
+        };
+      },
+    };
+    this.screens.set(shrimp, live);
+    return live;
+  }
+
+  // ---- requests -----------------------------------------------------------------------------
+
+  /** One request, refused here when the link is not up (never queued). */
+  private async req<Op extends OwnerOp>(
+    op: Op,
+    args: Omit<Extract<OwnerRequest, { op: Op }>, "t" | "id" | "op">,
+  ): Promise<OwnerResults[Op]> {
+    const info = this.hub.get();
+    if (info.link.kind !== "connected")
+      throw new HubError(
+        "not-connected",
+        info.link.kind === "refused"
+          ? info.link.fix
+          : `Not connected to ${info.name}. This works again once the link is back.`,
+      );
+    if (!this.can(op))
+      throw new HubError("unknown", `${info.name} can't do this yet: update the hub.`);
+    try {
+      return await this.link.request(op, args);
+    } catch (e) {
+      if (e instanceof OwnerRequestError)
+        throw new HubError(CODES[e.code] ?? "refused", e.fix || "That did not work. Try again.");
+      throw new HubError("unreachable", "That did not reach your hub. Try again.");
+    }
+  }
+
+  async forgetShrimp(shrimp: string): Promise<void> {
+    await this.req("forget-shrimp", { shrimp });
+  }
+
+  async pair(): Promise<PairingSession> {
+    const { session } = await this.req("pair-open", {});
+    let closed = false;
+    const off = this.link.on((e) => {
+      if (e.kind === "pairing" && e.session === session && e.step === "closed") closed = true;
+    });
+    return {
+      isClosed: () => closed,
+      submit: async (proof: PairProof): Promise<PairOutcome> => {
+        if (closed) return { ok: false, reason: "closed" };
+        const r = await this.req("pair-submit", {
+          session,
+          proof: proof.kind === "qr" ? { kind: "qr", address: proof.address.address } : proof,
+        });
+        if (r.ok) return { ok: true, shrimp: this.shrimpNamed(r.shrimp) };
+        if (r.reason === "closed") closed = true;
+        return r;
+      },
+      close: () => {
+        off();
+        if (!closed && this.link.state.get().kind === "connected")
+          void this.link.request("pair-close", { session }).catch(() => {});
+        closed = true;
+      },
+    };
+  }
+
+  private shrimpNamed(name: string): Shrimp {
+    return (
+      this.shrimps.get().find((s) => s.id === name) ?? {
+        id: name,
+        name,
+        where: "Paired just now",
+        online: true,
+        showing: "Nothing on its screen yet",
+        brief: "Nothing yet",
+        asks: false,
+      }
+    );
+  }
+
+  async handOver(shrimp: string): Promise<void> {
+    await this.req("hand-over", { shrimp });
+  }
+
+  async setAppOn(app: string, on: boolean): Promise<void> {
+    await this.req("set-app", { app, on });
+  }
+
+  async signIn(connection: string): Promise<SignInStart> {
+    const r = await this.req("sign-in-start", { connection });
+    let settle: (v: { ok: true } | { ok: false; fix: string }) => void = () => {};
+    const finished = new Promise<{ ok: true } | { ok: false; fix: string }>((res) => {
+      settle = res;
+    });
+    const end = (v: { ok: true } | { ok: false; fix: string }) => {
+      off();
+      this.signIns.delete(r.attempt);
+      settle(v);
+    };
+    const off = this.link.on((e) => {
+      if (e.kind === "sign-in" && e.attempt === r.attempt)
+        end(e.ok ? { ok: true } : { ok: false, fix: e.text });
+    });
+    const finish = async (address: string) => {
+      const f = await this.req("sign-in-finish", { attempt: r.attempt, address });
+      const v = f.ok ? ({ ok: true } as const) : ({ ok: false, fix: f.text } as const);
+      if (f.ok) end(v);
+      return v;
+    };
+    this.signIns.set(r.attempt, {
+      redirect: r.redirect,
+      finish: (a) => void finish(a).catch(() => {}),
+    });
+    return {
+      url: r.url,
+      site: r.site,
+      redirect: r.redirect,
+      finished,
+      finish,
+      cancel: () => {
+        off();
+        this.signIns.delete(r.attempt);
+        if (this.link.state.get().kind === "connected")
+          void this.link.request("sign-in-cancel", { attempt: r.attempt }).catch(() => {});
+      },
+    };
+  }
+
+  async setApproval(connection: string, tool: string, mode: ToolMode): Promise<void> {
+    await this.req("set-approval", { connection, tool, mode });
+  }
+
+  async answer(ask: string, value: string): Promise<AnswerOutcome> {
+    return this.req("answer", { ask, value });
+  }
+
+  async setRole(role: Role["id"], provider: string, model: string): Promise<void> {
+    await this.req("set-role", { role, provider, model });
+  }
+
+  on(listener: (e: HubEvent) => void): () => void {
+    this.events.add(listener);
+    return () => this.events.delete(listener);
+  }
+
+  // ---- events from what changed --------------------------------------------------------------
+
+  private emit(e: HubEvent) {
+    for (const l of [...this.events]) l(e);
+  }
+
+  /** An ask that is new, or newly answered, between two values of `asks`. */
+  private watchAsks() {
+    let before: Map<string, Ask> | null = null;
+    this.offs.push(
+      this.asks.subscribe(() => {
+        const now = this.asks.get();
+        const prev = before;
+        before = new Map(now.map((a) => [a.id, a]));
+        if (!prev) return;
+        for (const a of now) {
+          const was = prev.get(a.id);
+          if (!was && !a.answered) this.emit({ kind: "ask-arrived", ask: a });
+          else if (a.answered && !was?.answered) this.emit({ kind: "ask-settled", ask: a });
+        }
+      }),
+    );
+  }
+
+  private watchConnections() {
+    let before: Map<string, Connection> | null = null;
+    this.offs.push(
+      this.connections.subscribe(() => {
+        const now = this.connections.get();
+        const prev = before;
+        before = new Map(now.map((c) => [c.id, c]));
+        if (!prev) return;
+        for (const c of now)
+          if (c.state === "signed-out" && prev.get(c.id)?.state === "connected")
+            this.emit({ kind: "signed-out", connection: c });
+      }),
+    );
+  }
+}
+
+const noop = () => {};

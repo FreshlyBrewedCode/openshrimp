@@ -8,6 +8,10 @@ import { MockHubClient, type MockOptions } from "./hub/mock.ts";
 import { HubProvider } from "./hub/react.tsx";
 import { Router } from "./nav/router.tsx";
 import { BEAT_MS, PAIRED_MS } from "./screens/pair.tsx";
+import { encodeJoinCode, joinLink, type JoinInput } from "@openshrimp/protocol";
+import { PhoneApp, type BootProps, type Running } from "./boot.tsx";
+import { memoryStore, type StoredPhone } from "./phone/store.ts";
+import type { Support } from "./phone/support.ts";
 
 // The screens, rendered in a DOM (happy-dom, only for these tests) on the mock with no latency:
 // what they say, what their buttons do, where back goes. The pictures are in the PR; these pin
@@ -355,5 +359,203 @@ describe("accessibility basics", () => {
       mock!.dispose();
     }
     root = null;
+  });
+});
+
+// ---------- the real app's own screens: adding this phone, the link's states ----------
+
+const SECRET = new Uint8Array(16).map((_, i) => i * 7 + 1);
+
+/** A stored phone without real keys (the screens never sign). */
+const storedPhone = (): StoredPhone => ({
+  pair: { publicKey: {} as CryptoKey, privateKey: {} as CryptoKey },
+  pin: { hubId: new Uint8Array(16), key: new Uint8Array(32), name: "Home hub" },
+  name: "pixel",
+  at: 0,
+});
+
+/** The mock as a running client (start and stop), as the real one would be. */
+const running = (m: MockHubClient): Running =>
+  Object.assign(m, { start() {}, stop() {} }) as unknown as Running;
+
+async function boot(
+  o: Partial<BootProps> & { support?: Support; store?: ReturnType<typeof memoryStore> } = {},
+) {
+  history.replaceState(null, "", "/app/#/");
+  const store = o.store ?? memoryStore();
+  const enrolled: JoinInput[] = [];
+  const cleared: string[] = [];
+  mock = new MockHubClient({ latencyMs: 0, signInMs: 0, fixture: "one" });
+  const el = document.createElement("div");
+  document.body.append(el);
+  root = createRoot(el);
+  await act(async () =>
+    root!.render(
+      <PhoneApp
+        deps={{ store, origin: "http://127.0.0.1", link: () => Promise.reject(new Error("no")) }}
+        ios={false}
+        installed={false}
+        href="http://127.0.0.1/app/#/"
+        clearJoin={() => cleared.push("join")}
+        checkSupport={async () => o.support ?? { ok: true }}
+        enrol={async (j) => {
+          enrolled.push(j);
+          const p = storedPhone();
+          await store.save(p);
+          return p;
+        }}
+        clientFor={async () => running(mock!)}
+        {...o}
+      />,
+    ),
+  );
+  await settle(10);
+  return { store, enrolled, cleared };
+}
+
+/** Type into a text field: its change handler with the new value (as the pairing code's test). */
+const typeInto = async (sel: string, value: string) => {
+  const i = top().querySelector(sel)!;
+  const props = Object.entries(i).find(([k]) => k.startsWith("__reactProps$"))![1] as {
+    onChange: (e: { target: { value: string } }) => void;
+  };
+  await act(async () => props.onChange({ target: { value } }));
+  await settle();
+};
+
+describe("adding this phone", () => {
+  test("no key: scan or type; the typed code adds it; the app opens with the greeting", async () => {
+    const b = await boot();
+    expect(h1()).toBe("Add this phone");
+    expect(text()).toContain("run openshrimp phone");
+    await click("Type it");
+    expect(h1()).toBe("Type the code");
+    expect(button("Add").disabled).toBe(true);
+    await typeInto(".join-input", "7K2M-9QXD");
+    expect(button("Add").disabled).toBe(true);
+    await typeInto(".join-input", encodeJoinCode(SECRET).toLowerCase());
+    expect(text()).toContain("That's a whole code.");
+    await click("Add");
+    await settle(10);
+    expect(b.enrolled[0]!.secret).toEqual(SECRET);
+    expect(h1()).toBe("All calm");
+    expect(text()).toContain("Added to Home hub as pixel.");
+  });
+
+  test("a pasted link works in the field too; a failure says what helps and keeps the screen", async () => {
+    await boot({
+      enrol: async () => {
+        throw new Error("never shown");
+      },
+    });
+    await click("Type it");
+    await typeInto(".join-input", joinLink("https://hub.example", SECRET));
+    await click("Add");
+    await settle(10);
+    expect(h1()).toBe("Type the code");
+    expect(text()).toContain("Adding this phone did not work. Run openshrimp phone again");
+  });
+
+  test("opened with the link: added at once, and the link leaves the address bar", async () => {
+    const b = await boot({ href: joinLink("http://127.0.0.1", SECRET) });
+    expect(b.cleared).toEqual(["join"]);
+    expect(b.enrolled.length).toBe(1);
+    expect(h1()).toBe("All calm");
+  });
+
+  test("in an iPhone's Safari tab the link waits: the installed app is a phone of its own", async () => {
+    const b = await boot({ href: joinLink("http://127.0.0.1", SECRET), ios: true });
+    expect(h1()).toBe("Add it in the app");
+    expect(text()).toContain("Add to Home Screen");
+    expect(b.enrolled.length).toBe(0);
+    await click("Use this tab");
+    await settle(10);
+    expect(b.enrolled.length).toBe(1);
+  });
+
+  test("on an iPhone's tab without a link, the screen says to do it in the installed app", async () => {
+    await boot({ ios: true });
+    expect(text()).toContain("A Safari tab is a phone of its own.");
+  });
+
+  test("the key gone, the marker kept: add it again, and how to remove the old one", async () => {
+    const store = memoryStore(storedPhone());
+    store.evict();
+    await boot({ store });
+    expect(h1()).toBe("Add this phone again");
+    expect(text()).toContain("openshrimp device remove pixel");
+  });
+
+  test("an old browser hears why, with the versions", async () => {
+    await boot({ support: { ok: false, why: "no-ed25519" } });
+    expect(h1()).toBe("This browser is too old");
+    expect(text()).toContain("Safari 17 (iOS 17), Chrome 137 or Firefox 130");
+  });
+
+  test("a phone the hub removed goes back to adding it, with that said", async () => {
+    await boot({ store: memoryStore(storedPhone()) });
+    expect(h1()).toBe("All calm");
+    await act(async () =>
+      mock!.hub.set({
+        ...mock!.hub.get(),
+        link: { kind: "refused", reason: "removed", fix: "gone" },
+      }),
+    );
+    await settle();
+    expect(h1()).toBe("This phone was removed");
+    expect(text()).toContain("Home hub doesn't know it any more.");
+  });
+
+  test("Settings › This phone: forget it, and the app asks to add it again", async () => {
+    const b = await boot({ store: memoryStore(storedPhone()) });
+    history.replaceState(null, "", "/app/#/settings");
+    await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
+    await settle();
+    await click(/^This phone:/);
+    expect(h1()).toBe("Forget this phone?");
+    expect(text()).toContain("openshrimp device remove pixel");
+    await click("Forget");
+    await settle(10);
+    expect(await b.store.load()).toBeNull();
+    expect(h1()).toBe("Add this phone");
+  });
+});
+
+describe("the link's states", () => {
+  test("reconnecting shows in the strip; the last state stays readable", async () => {
+    const m = await open("one", "/apps");
+    expect(document.querySelector(".strip .state")).toBeNull();
+    await act(async () => m.dropLink(60_000));
+    expect(document.querySelector(".strip .state")?.textContent).toBe("Reconnecting…");
+    expect(h1()).toBe("Apps");
+    expect(text()).toContain("Reminders");
+  });
+
+  test("an ask can't be answered while the link is down; its keys come back with the link", async () => {
+    const m = await open("ask", "/asks/ask-send");
+    expect(button("Yes")).toBeTruthy();
+    await act(async () => m.dropLink(50));
+    expect(() => button("Yes")).toThrow();
+    expect(text()).toContain("can't be answered here right now");
+    expect(document.querySelector(".strip .state")?.textContent).toBe("Reconnecting…");
+    await settle(80);
+    expect(button("Yes")).toBeTruthy();
+  });
+
+  test("signing in: the provider's page opens from a real link, then the pasted address finishes", async () => {
+    await open("one", "/connections/mail/sign-in", { signInMs: undefined });
+    await click("Sign in");
+    const link = top().querySelector("a.key") as HTMLAnchorElement;
+    expect(link.textContent).toBe("Open mail.example.com");
+    expect(link.target).toBe("_blank");
+    expect(text()).toContain("Paste the address from the browser");
+    expect(text()).toContain("ends on a page that doesn't load");
+    await typeInto(".paste-input", "http://127.0.0.1:7970/elsewhere");
+    await click("Finish");
+    expect(text()).toContain("isn't the address the sign-in ended on");
+    await typeInto(".paste-input", "http://127.0.0.1:7970/oauth/callback?code=abc&state=xyz");
+    await click("Finish");
+    await settle(10);
+    expect(hash()).toBe("#/connections/mail");
   });
 });

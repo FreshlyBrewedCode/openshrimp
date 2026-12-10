@@ -1,6 +1,12 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useHub, useLive } from "../hub/react.tsx";
-import { HubError, type Connection, type Tool, type ToolMode } from "../hub/types.ts";
+import {
+  HubError,
+  type Connection,
+  type SignInStart,
+  type Tool,
+  type ToolMode,
+} from "../hub/types.ts";
 import { useNav } from "../nav/router.tsx";
 import { Icon, KindIcon, type LineIcon } from "../ui/icons.tsx";
 import { Chips, Key, Pane, Screen, Seg, Sheet, Strip } from "../ui/kit.tsx";
@@ -63,7 +69,7 @@ function ConnectionPane({ c, alt, onClick }: { c: Connection; alt: boolean; onCl
       ? `Connected · ${c.tools.length} tools`
       : need
         ? "Signed out: sign in again"
-        : c.what;
+        : (c.problem ?? c.what);
   return (
     <Pane
       alt={alt && !need}
@@ -96,38 +102,86 @@ function ConnectionPane({ c, alt, onClick }: { c: Connection; alt: boolean; onCl
 
 /**
  * The login step, as a sheet over the list: three statements (where you sign in, what asks,
- * where the key stays) and one action, which leaves to the provider. Then back here, on the
- * connection's approvals.
+ * where the key stays) and one action, which starts the sign-in at the hub. Then the provider's
+ * page opens in the browser (a real link the person taps: a page opened after a request's await
+ * would be blocked). The provider sends the browser back to the hub's own address, which the
+ * phone can't load, so the sheet says so in two lines and takes the address the browser ended on
+ * (pasted, sent once, never kept). The hub's word ends it either way, also when the sign-in was
+ * finished at the hub's computer. A connection that signs in with a key, not at a provider, is
+ * set up at the hub's computer for now: the sheet says how.
  */
 export function SignIn({ id }: { id: string }) {
   const hub = useHub();
   const nav = useNav();
   const c = useLive(hub.connections).find((x) => x.id === id);
   const secrets = useLive(hub.settings).secrets;
-  const [state, setState] = useState<"ready" | "starting" | "away">("ready");
+  const [state, setState] = useState<"ready" | "starting" | "away" | "finishing">("ready");
+  const [started, setStarted] = useState<SignInStart | null>(null);
+  const [opened, setOpened] = useState(false);
+  const [address, setAddress] = useState("");
   const [note, setNote] = useState<string | null>(null);
+  const live = useRef(true);
+  const current = useRef<SignInStart | null>(null);
+  useEffect(
+    () => () => {
+      live.current = false;
+      // Left before the hub said it is done: give the attempt up.
+      current.current?.cancel?.();
+    },
+    [],
+  );
+  // Signed in another way meanwhile (at the hub's computer): done here too.
+  const connected = c?.state === "connected";
+  useEffect(() => {
+    if (connected && (state === "away" || state === "finishing")) {
+      current.current = null;
+      nav.replace({ name: "connection", id });
+    }
+  }, [connected, state, nav, id]);
   if (!c) return <Missing />;
+  if (c.auth === "secret" || c.auth === "none") return <AtTheHub c={c} />;
   const again = c.state === "signed-out";
+  const done = (r: { ok: true } | { ok: false; fix: string }) => {
+    if (!live.current) return;
+    if (r.ok) {
+      current.current = null;
+      nav.replace({ name: "connection", id });
+    } else {
+      current.current = null;
+      setStarted(null);
+      setState("ready");
+      setNote(r.fix);
+    }
+  };
   const start = async () => {
     setState("starting");
     setNote(null);
     try {
-      const s = await hub.signIn(id);
+      const st = await hub.signIn(id);
+      if (!live.current) return st.cancel?.();
+      current.current = st;
+      setStarted(st);
+      setOpened(false);
+      setAddress("");
       setState("away");
-      if (hub.kind === "hub") window.open(s.url, "_blank", "noopener");
-      setNote(
-        hub.kind === "mock"
-          ? `On the real hub you finish on ${s.site} now. The mock signs in by itself.`
-          : `Finish on ${s.site}, then come back here.`,
-      );
-      const r = await s.finished;
-      if (r.ok) nav.replace({ name: "connection", id });
-      else {
-        setState("ready");
-        setNote(r.fix);
-      }
+      void st.finished.then(done);
     } catch (e) {
       setState("ready");
+      setNote(failed(e));
+    }
+  };
+  const finish = async () => {
+    const st = current.current;
+    if (!st?.finish) return;
+    setState("finishing");
+    setNote(null);
+    try {
+      const r = await st.finish(address.trim());
+      if (r.ok) return done(r);
+      setState("away");
+      setNote(r.fix);
+    } catch (e) {
+      setState("away");
       setNote(failed(e));
     }
   };
@@ -139,12 +193,33 @@ export function SignIn({ id }: { id: string }) {
       </div>
     </Pane>
   );
+  const away = (state === "away" || state === "finishing") && started;
+  const site = started?.site || c.signIn.site;
+  const action = !away ? (
+    <Key onClick={start} disabled={state !== "ready"}>
+      {state === "ready" ? (again ? "Sign in again" : "Sign in") : "Starting…"}
+    </Key>
+  ) : address.trim() ? (
+    <Key onClick={finish} disabled={state === "finishing"}>
+      {state === "finishing" ? "Finishing…" : "Finish"}
+    </Key>
+  ) : (
+    <a
+      className={`key ${opened ? "line" : "fill"}`}
+      href={started.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={() => setOpened(true)}
+    >
+      {opened ? "Open again" : `Open ${site}`}
+    </a>
+  );
   return (
     <Sheet under={<Connections />}>
       <Screen
         kind={c.kind}
         name={c.name}
-        right={again ? "Signed out" : "2 of 3"}
+        right={again ? "Signed out" : away ? "Signing in" : "2 of 3"}
         title={
           <>
             Sign in
@@ -152,22 +227,80 @@ export function SignIn({ id }: { id: string }) {
             to {c.name}
           </>
         }
-        strip={
-          <Strip>
-            <Key onClick={start} disabled={state !== "ready"}>
-              {state === "ready" ? (again ? "Sign in again" : "Sign in") : "Signing in…"}
-            </Key>
-          </Strip>
-        }
+        strip={<Strip>{action}</Strip>}
       >
-        {line(true, "globe", `You sign in on ${c.signIn.site}. Your password never comes here.`)}
-        {line(false, "eye", c.signIn.defaults)}
-        {line(true, "lock", `The key stays in your hub: ${secrets.store}, ${secrets.bound}.`)}
+        {away ? (
+          <>
+            {line(true, "globe", `Sign in on ${site}. Your password never comes here.`)}
+            {line(
+              false,
+              "eye",
+              "Your browser then ends on a page that doesn't load. That's expected: copy that page's address.",
+            )}
+            {started.finish && (
+              <label style={{ display: "block", padding: "18px 0 0" }}>
+                <span className="lab" style={{ padding: "0 28px" }}>
+                  Paste the address from the browser
+                </span>
+                <input
+                  className="paste-input"
+                  type="url"
+                  inputMode="url"
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={address}
+                  placeholder={started.redirect ? `${started.redirect}?code=…` : "https://…"}
+                  onChange={(e) => setAddress(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && address.trim() && void finish()}
+                />
+              </label>
+            )}
+          </>
+        ) : (
+          <>
+            {line(
+              true,
+              "globe",
+              `You sign in on ${c.signIn.site}. Your password never comes here.`,
+            )}
+            {line(false, "eye", c.signIn.defaults)}
+            {line(true, "lock", `The key stays in your hub: ${secrets.store}, ${secrets.bound}.`)}
+          </>
+        )}
         {note && (
-          <output className="d ink" style={{ padding: "18px 28px 0" }}>
+          <output className="d ink" role="alert" style={{ padding: "18px 28px 0" }}>
             {note}
           </output>
         )}
+      </Screen>
+    </Sheet>
+  );
+}
+
+/** A connection that signs in with a key: entered at the hub's computer for now. */
+function AtTheHub({ c }: { c: Connection }) {
+  return (
+    <Sheet short under={<Connections />}>
+      <Screen
+        kind={c.kind}
+        name={c.name}
+        title={`Set up ${c.name}`}
+        sub={
+          c.problem
+            ? `${c.problem}. Its key is entered on your hub's computer for now:`
+            : "Its key is entered on your hub's computer for now:"
+        }
+        strip={<Strip inline />}
+      >
+        <div className="cmd">
+          <code className="t">openshrimp connection list</code>
+        </div>
+        <p className="d" style={{ padding: "14px 28px 8px" }}>
+          It names the secret {c.name} needs; openshrimp secret set enters it. Then it shows here
+          with its tools.
+        </p>
       </Screen>
     </Sheet>
   );
@@ -184,17 +317,8 @@ export function Other() {
         sub="A server by its address (MCP) is added on your hub's computer for now:"
         strip={<Strip inline />}
       >
-        <div
-          style={{
-            margin: "0 28px",
-            padding: "14px 18px",
-            borderRadius: 16,
-            background: "var(--bg2)",
-          }}
-        >
-          <code className="t" style={{ fontFamily: "ui-monospace, monospace", fontSize: "1rem" }}>
-            openshrimp connection add
-          </code>
+        <div className="cmd">
+          <code className="t">openshrimp connection add</code>
         </div>
         <p className="d" style={{ padding: "14px 28px 8px" }}>
           It then shows here with its tools, ready for approvals.

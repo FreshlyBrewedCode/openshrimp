@@ -3,7 +3,8 @@ import { useHub, useLive } from "../hub/react.tsx";
 import { HubError, type Role } from "../hub/types.ts";
 import { useNav } from "../nav/router.tsx";
 import { Icon } from "../ui/icons.tsx";
-import { Pane, Screen, Strip } from "../ui/kit.tsx";
+import { useThisPhone } from "../phone/context.tsx";
+import { Key, Pane, Screen, Sheet, Strip } from "../ui/kit.tsx";
 import { useSay } from "../ui/undo.tsx";
 import { linkWords } from "./home.tsx";
 
@@ -16,6 +17,7 @@ export function Settings() {
   const nav = useNav();
   const info = useLive(hub.hub);
   const s = useLive(hub.settings);
+  const phone = useThisPhone();
   const row = (alt: boolean, label: string, name: string, detail: string, onClick?: () => void) => (
     <Pane
       key={label}
@@ -62,6 +64,14 @@ export function Settings() {
         info.name,
         `Version ${info.version} · ${linkWords(info).right}`,
       )}
+      {phone &&
+        row(
+          s.roles.length % 2 === 1,
+          "This phone",
+          info.phone ?? phone.name,
+          `Added to ${info.name}`,
+          () => nav.push({ name: "this-phone" }),
+        )}
     </Screen>
   );
 }
@@ -172,5 +182,58 @@ export function Secrets() {
         </Pane>
       )}
     </Screen>
+  );
+}
+
+/**
+ * This phone: forget its key and the hub (a short sheet). The hub's list is changed at the hub's
+ * computer (Settings › Phones is later), so the sheet names the command.
+ */
+export function ForgetPhone() {
+  const phone = useThisPhone();
+  const hub = useHub();
+  const info = useLive(hub.hub);
+  const [busy, setBusy] = useState(false);
+  if (!phone)
+    return (
+      <Screen
+        kind="settings"
+        name="Settings"
+        title="Not here"
+        sub="This app runs without a hub."
+        strip={<Strip />}
+      />
+    );
+  const name = info.phone ?? phone.name;
+  return (
+    <Sheet short under={<Settings />}>
+      <Screen
+        kind="settings"
+        name={name}
+        title="Forget this phone?"
+        sub={`It forgets its key and ${info.name}. ${info.name} still lists it as ${name} until you remove it there:`}
+        strip={
+          <Strip inline>
+            <Key
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                void phone.forget();
+              }}
+            >
+              {busy ? "Forgetting…" : "Forget"}
+            </Key>
+          </Strip>
+        }
+      >
+        <div className="cmd">
+          <code className="t">openshrimp device remove {name}</code>
+        </div>
+        <p className="d" style={{ padding: "14px 28px 8px" }}>
+          Other phones are added with openshrimp phone and listed with openshrimp device list, on
+          your hub's computer.
+        </p>
+      </Screen>
+    </Sheet>
   );
 }

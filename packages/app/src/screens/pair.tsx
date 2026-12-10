@@ -10,13 +10,8 @@ import {
 } from "../hub/types.ts";
 import { useNav } from "../nav/router.tsx";
 import { parsePairingAddress } from "../qr/address.ts";
-import {
-  cameraPermission,
-  openCamera,
-  scan,
-  stateOfError,
-  type CameraState,
-} from "../qr/camera.ts";
+import type { CameraState } from "../qr/camera.ts";
+import { blocked, Viewfinder } from "../ui/viewfinder.tsx";
 import { Stage } from "../ui/device.tsx";
 import { Icon } from "../ui/icons.tsx";
 import { Key, Screen, Strip } from "../ui/kit.tsx";
@@ -31,21 +26,28 @@ import { Key, Screen, Strip } from "../ui/kit.tsx";
 /** One pairing window while the phone is on the pairing screens; `App` closes it on leaving. */
 export class PairingKeeper {
   private session: Promise<PairingSession> | null = null;
+  private opened: PairingSession | null = null;
   constructor(private readonly hub: HubClient) {}
   get(): Promise<PairingSession> {
-    this.session ??= this.hub.pair();
+    // A window the hub closed (it ran out) is replaced by a new one.
+    if (this.opened?.isClosed?.()) this.close();
+    if (!this.session) {
+      this.session = this.hub.pair();
+      void this.session.then((s) => (this.opened = s)).catch(() => {});
+    }
     // A window that would not open is tried again next time.
     this.session.catch(() => (this.session = null));
     return this.session;
   }
   async submit(proof: PairProof): Promise<PairOutcome> {
     const o = await (await this.get()).submit(proof);
-    if (!o.ok && (o.reason === "paused" || o.reason === "no-shrimp")) this.close();
+    if (!o.ok && o.reason !== "wrong-code") this.close();
     return o;
   }
   close(): void {
     this.session?.then((s) => s.close()).catch(() => {});
     this.session = null;
+    this.opened = null;
   }
 }
 
@@ -75,8 +77,14 @@ export function outcomeWords(o: PairOutcome): string {
       return "Too many wrong codes, so your shrimp paused pairing. Wait a minute, then start again on the shrimp.";
     case "no-shrimp":
       return "No shrimp is waiting to pair. Put yours in pairing mode, then try again.";
+    case "closed":
+      return CLOSED;
   }
 }
+
+/** The hub's pairing window ran out; the next try opens a new one. */
+const CLOSED =
+  "The pairing window closed after five minutes. Put your shrimp in pairing mode again, then try again.";
 
 const failed = (e: unknown) =>
   e instanceof HubError ? e.fix : "That did not reach your hub. Try again.";
@@ -84,98 +92,41 @@ const failed = (e: unknown) =>
 // ---- the scan -----------------------------------------------------------------------------------
 
 export function Scan({ first }: { first: boolean }) {
+  const hub = useHub();
   const nav = useNav();
   const keeper = useKeeper();
-  const video = useRef<HTMLVideoElement>(null);
-  const [camera, setCamera] = useState<CameraState>(() =>
-    window.isSecureContext ? "explain" : "insecure",
-  );
+  const [camera, setCamera] = useState<CameraState>("explain");
   const [note, setNote] = useState<string | null>(null);
   const [pairing, setPairing] = useState(false);
-  const stream = useRef<MediaStream | null>(null);
 
   // Open the window as the screen opens: the shrimp starts showing its code.
   useEffect(() => {
     keeper.get().catch((e: unknown) => setNote(failed(e)));
   }, [keeper]);
+  useEffect(() => hub.on((e) => e.kind === "pairing-closed" && setNote(CLOSED)), [hub]);
 
-  const start = async () => {
-    setCamera("asking");
-    try {
-      stream.current = await openCamera();
-      setCamera("on");
-    } catch (e) {
-      setCamera((e as { name?: string }).name === "InsecureContext" ? "insecure" : stateOfError(e));
+  const found = (text: string) => {
+    const address = parsePairingAddress(text);
+    if (!address) {
+      setNote("That is not a shrimp's code. Point the camera at the code on your shrimp.");
+      return false;
     }
-  };
-
-  // A camera already allowed starts without the explanation; a blocked one goes to the code.
-  useEffect(() => {
-    let live = true;
-    if (window.isSecureContext)
-      void cameraPermission().then((p) => {
-        if (!live) return;
-        if (p === "granted") void start();
-        if (p === "denied") setCamera("denied");
-      });
-    return () => {
-      live = false;
-      stream.current?.getTracks().forEach((t) => t.stop());
-    };
-    // eslint-disable-next-line react/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    if (camera !== "on" || !video.current || !stream.current) return;
-    const v = video.current;
-    v.srcObject = stream.current;
-    void v.play().catch(() => {});
-    return scan(v, (text) => {
-      const address = parsePairingAddress(text);
-      if (!address) {
-        setNote("That is not a shrimp's code. Point the camera at the code on your shrimp.");
-        return false;
-      }
-      setPairing(true);
-      setNote(null);
-      keeper
-        .submit({ kind: "qr", address })
-        .then((o) => {
-          if (o.ok) nav.replace({ name: "paired", id: o.shrimp.id, first });
-          else {
-            setPairing(false);
-            setNote(outcomeWords(o));
-          }
-        })
-        .catch((e: unknown) => {
+    setPairing(true);
+    setNote(null);
+    keeper
+      .submit({ kind: "qr", address })
+      .then((o) => {
+        if (o.ok) nav.replace({ name: "paired", id: o.shrimp.id, first });
+        else {
           setPairing(false);
-          setNote(failed(e));
-        });
-      return true;
-    });
-  }, [camera, keeper, nav, first]);
-
-  const blocked = camera === "denied" || camera === "unavailable" || camera === "insecure";
-  const inside: Record<CameraState, ReactNode> = {
-    explain: (
-      <>
-        <p className="t">
-          The camera reads the code on your shrimp. Nothing is recorded or sent anywhere.
-        </p>
-        <div>
-          <button type="button" className="key fill" style={camLight} onClick={start}>
-            Use the camera
-          </button>
-        </div>
-      </>
-    ),
-    asking: <p className="t">Allow the camera when your phone asks.</p>,
-    on: null,
-    denied: <p className="t">The camera is off for this app. Type the code instead.</p>,
-    unavailable: <p className="t">This phone has no camera to use here. Type the code instead.</p>,
-    insecure: (
-      <p className="t">The camera needs a secure address (https). Type the code instead.</p>
-    ),
+          setNote(outcomeWords(o));
+        }
+      })
+      .catch((e: unknown) => {
+        setPairing(false);
+        setNote(failed(e));
+      });
+    return true;
   };
 
   return (
@@ -187,7 +138,7 @@ export function Scan({ first }: { first: boolean }) {
       strip={
         <Strip>
           <Key
-            variant={blocked ? "fill" : "line"}
+            variant={blocked(camera) ? "fill" : "line"}
             onClick={() => nav.replace({ name: "pair-code", first })}
           >
             Type it
@@ -196,17 +147,12 @@ export function Scan({ first }: { first: boolean }) {
       }
       over={first ? <Stage size={132} rise={0.6} say="Show me the code." small /> : undefined}
     >
-      <div className="viewfinder">
-        {camera === "on" && <video ref={video} muted playsInline aria-label="The camera's view" />}
-        {(inside[camera] || pairing) && (
-          <div
-            className="inside"
-            style={camera === "on" ? { background: "rgb(0 0 0 / 0.55)" } : undefined}
-          >
-            {pairing ? <p className="t">Found it. Pairing…</p> : inside[camera]}
-          </div>
-        )}
-      </div>
+      <Viewfinder
+        explain="The camera reads the code on your shrimp. Nothing is recorded or sent anywhere."
+        found={found}
+        busy={pairing ? <p className="t">Found it. Pairing…</p> : undefined}
+        onState={setCamera}
+      />
       <output className="d big" style={{ padding: "30px 28px 0" }}>
         {note ?? (first ? "" : "Your shrimp shows it for five minutes.")}
       </output>
@@ -214,17 +160,10 @@ export function Scan({ first }: { first: boolean }) {
   );
 }
 
-// The explanation sits on the black of the viewfinder: the key in warm white.
-const camLight = {
-  background: "var(--dark-fg)",
-  color: "var(--dark-bg)",
-  borderColor: "var(--dark-fg)",
-  marginTop: 4,
-};
-
 // ---- the typed code ------------------------------------------------------------------------------
 
 export function Code({ first }: { first: boolean }) {
+  const hub = useHub();
   const nav = useNav();
   const keeper = useKeeper();
   const [code, setCode] = useState("");
@@ -236,6 +175,7 @@ export function Code({ first }: { first: boolean }) {
     keeper.get().catch((e: unknown) => setNote(failed(e)));
     input.current?.focus({ preventScroll: true });
   }, [keeper]);
+  useEffect(() => hub.on((e) => e.kind === "pairing-closed" && setNote(CLOSED)), [hub]);
 
   const submit = async (c: string) => {
     setState("checking");

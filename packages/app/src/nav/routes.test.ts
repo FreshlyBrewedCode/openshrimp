@@ -19,6 +19,7 @@ const ALL: Route[] = [
   { name: "settings" },
   { name: "role", id: "cheap" },
   { name: "secrets" },
+  { name: "this-phone" },
   { name: "welcome", step: 2 },
 ];
 

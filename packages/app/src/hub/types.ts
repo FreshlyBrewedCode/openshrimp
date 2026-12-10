@@ -3,10 +3,10 @@ import type { WidgetSpec } from "@openshrimp/schema";
 import type { PairingAddress } from "../qr/address.ts";
 
 /**
- * Everything the app knows and does goes through one `HubClient`. Today a `MockHubClient` holds
- * fixtures behind it (`mock.ts`); the real link to the hub (ADR 0014, proposed: the owner role
- * on the encrypted device link) plugs in behind the same interface, so nothing here names an
- * endpoint, a message or a credential.
+ * Everything the app knows and does goes through one `HubClient`: the real one (`real.ts`, the
+ * owner role on the encrypted device link, ADR 0014) when a hub serves the app, a
+ * `MockHubClient` (`mock.ts`, fixtures) for development, screenshots and tests. Nothing here
+ * names an endpoint, a message or a credential.
  *
  * The shape follows what a link gives: state the hub pushes (each `Live` is a value with
  * subscribers, fed by the hub's events), requests that answer once (each method is async), and
@@ -26,13 +26,18 @@ export type LinkState =
   | { kind: "connected" }
   /** The link dropped; the client tries again by itself. */
   | { kind: "lost"; retryInMs: number }
-  /** The hub said no (not paired, too old): retrying will not help; `fix` says what will. */
-  | { kind: "refused"; fix: string };
+  /**
+   * The hub said no for good: retrying will not help; `fix` says what will. `removed`: this
+   * phone is not (or no longer) paired with the hub; `version`: the app and the hub don't match.
+   */
+  | { kind: "refused"; fix: string; reason?: "removed" | "version" | "other" };
 
 export interface HubInfo {
   name: string;
   version: string;
   link: LinkState;
+  /** This phone's name on the hub (the real link; the mock has none). */
+  phone?: string;
 }
 
 /** A paired shrimp. `showing` is the hub's one line for what is on its screen. */
@@ -123,6 +128,13 @@ export interface Connection {
     /** "Reading runs by itself. Sending and deleting ask you first." */
     defaults: string;
   };
+  /**
+   * How it signs in: `oauth` (at the provider, from the phone), `secret` (a key entered at the
+   * hub's computer: the phone can't yet), `none`. Absent: `oauth` (the mock's).
+   */
+  auth?: "none" | "secret" | "oauth";
+  /** Why it can't be used now ("the server did not answer"). */
+  problem?: string;
 }
 
 export interface AskOption {
@@ -157,7 +169,7 @@ export interface Ask {
   /** An agent asked to loosen an approval: this ask is that request. */
   loosening?: { connection: string; tool: string };
   /** Settled: by whom and how. An answered ask stays a moment, then leaves `asks`. */
-  answered?: { value: string; by: "phone" | "shrimp"; shrimp?: string };
+  answered?: { value: string; by: "phone" | "shrimp" | "hub"; shrimp?: string };
 }
 
 /** The answer counted, or a shrimp's came first. */
@@ -207,18 +219,33 @@ export type PairOutcome =
   /** Too many wrong codes: the shrimp pauses pairing. */
   | { ok: false; reason: "paused" }
   /** No shrimp is waiting to pair (none in pairing mode, or its window closed). */
-  | { ok: false; reason: "no-shrimp" };
+  | { ok: false; reason: "no-shrimp" }
+  /** The hub's pairing window closed (it ran out, or was closed at the hub): a new one opens next time. */
+  | { ok: false; reason: "closed" };
 
 /** A pairing window: open while the phone is on the pairing screens. */
 export interface PairingSession {
   submit(proof: PairProof): Promise<PairOutcome>;
   close(): void;
+  /** The hub closed this window (it ran out): the next pairing opens a new one. */
+  isClosed?(): boolean;
 }
 
-/** Signing in to a connection: the provider's page to open, and the hub's word when it is done. */
+/**
+ * Signing in to a connection: the provider's page to open, and the hub's word when it is done.
+ * The provider sends the browser back to `redirect`; when that is the hub's own loopback address
+ * (as today) the phone can't load it, so the person pastes the address the browser ended on
+ * (`finish`). A redirect to an address of the app's is caught by the app (`sign-in.ts`).
+ */
 export interface SignInStart {
   url: string;
   site: string;
+  /** Where the provider sends the browser back. */
+  redirect?: string;
+  /** Hand the hub the address the browser ended on (never stored). */
+  finish?(address: string): Promise<{ ok: true } | { ok: false; fix: string }>;
+  /** Give up on this sign-in (leaving the sheet). */
+  cancel?(): void;
   finished: Promise<{ ok: true } | { ok: false; fix: string }>;
 }
 
@@ -226,9 +253,21 @@ export interface SignInStart {
 export type HubEvent =
   | { kind: "ask-arrived"; ask: Ask }
   | { kind: "ask-settled"; ask: Ask }
-  | { kind: "signed-out"; connection: Connection };
+  | { kind: "signed-out"; connection: Connection }
+  /** The hub's pairing window closed by itself (five minutes, or closed at the hub). */
+  | { kind: "pairing-closed"; session: string };
 
-export type HubErrorCode = "unreachable" | "refused" | "not-found" | "conflict" | "timeout";
+export type HubErrorCode =
+  | "unreachable"
+  | "refused"
+  | "not-found"
+  | "conflict"
+  | "timeout"
+  | "invalid"
+  /** The link is down: refused here, never queued. */
+  | "not-connected"
+  /** This hub doesn't know the request (an older hub): the app hides the feature. */
+  | "unknown";
 
 /** A request that failed; `fix` is the sentence the screen shows. */
 export class HubError extends Error {
@@ -244,10 +283,15 @@ export class HubError extends Error {
 export interface HubClient {
   /** "mock" draws a note where the real hub would leave the app (the provider's page). */
   readonly kind: "mock" | "hub";
+  /** The hub knows this request (an older hub may not): the screens hide what it lacks. */
+  can?(op: string): boolean;
 
   readonly hub: Live<HubInfo>;
   readonly shrimps: Live<Shrimp[]>;
-  /** A shrimp's screen, live; null while unknown (offline, not sent yet). */
+  /**
+   * A shrimp's screen, live; null while unknown (offline, not sent yet). The real client asks
+   * the hub for it only while someone listens and the app is in front.
+   */
   screen(shrimp: string): Live<ShrimpScreen | null>;
   forgetShrimp(shrimp: string): Promise<void>;
 

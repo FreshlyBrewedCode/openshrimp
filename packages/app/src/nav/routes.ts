@@ -20,6 +20,7 @@ export type Route =
   | { name: "settings" }
   | { name: "role"; id: "assistant" | "cheap" }
   | { name: "secrets" }
+  | { name: "this-phone" }
   | { name: "welcome"; step: 1 | 2 | 3 }
   | { name: "missing"; path: string };
 
@@ -53,6 +54,7 @@ export function parse(hash: string): Route {
   if (a === "settings") {
     if (!b) return { name: "settings" };
     if (b === "secrets" && p.length === 2) return { name: "secrets" };
+    if (b === "phone" && p.length === 2) return { name: "this-phone" };
     if ((b === "assistant" || b === "cheap") && p.length === 2) return { name: "role", id: b };
   }
   if (a === "welcome" && p.length === 2 && (b === "1" || b === "2" || b === "3"))
@@ -97,6 +99,8 @@ export function format(r: Route): string {
       return `/settings/${r.id}`;
     case "secrets":
       return "/settings/secrets";
+    case "this-phone":
+      return "/settings/phone";
     case "welcome":
       return `/welcome/${r.step}`;
     case "missing":
@@ -121,6 +125,7 @@ export function parentOf(r: Route): Route {
       return { name: "connections" };
     case "role":
     case "secrets":
+    case "this-phone":
       return { name: "settings" };
     case "welcome":
       return r.step === 1 ? HOME : { name: "welcome", step: (r.step - 1) as 1 | 2 };
@@ -137,6 +142,8 @@ export function under(r: Route): Route | null {
       return { name: "connections" };
     case "forget":
       return { name: "shrimp", id: r.id };
+    case "this-phone":
+      return { name: "settings" };
     default:
       return null;
   }

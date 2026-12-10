@@ -1,5 +1,6 @@
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 
 /**
  * Which tools the brain may call without asking the user (#108, #115). One table, so per-tool
@@ -27,6 +28,16 @@ import { isAbsolute, relative, resolve } from "node:path";
  *   talk it into sending them out.
  * - everything else asks (a shell command, any tool not in the table).
  *
+ * **Never, not even with a Yes** (`never`, #140's review): a file tool on the hub's own files
+ * (its data, config and state dirs, outside the brain's own folder: the approval requests
+ * `openshrimp app approve | answer` drop, the local key `openshrimp say --yes` uses, the secret
+ * store, the paired devices), and a shell command that names those dirs, the local key, or the
+ * CLI's commands that approve, loosen or read secrets. Through them the brain could approve its
+ * own app or outside action with one habitual Yes to "May I write …?". Paths are compared after
+ * resolving symbolic links. The shell rule is a tripwire, not a fence (a command can hide what
+ * it does): a shell command's Yes is the user's account, which is why its question shows the
+ * command's start and its end.
+ *
  * An approval nobody answers is a No (the brain's `APPROVAL_TIMEOUT_MS`).
  *
  * **The connections' tools** (#129, connections/proxy.ts) run at this level: the hub enforces
@@ -34,6 +45,8 @@ import { isAbsolute, relative, resolve } from "node:path";
  * person itself (a Yes there counts only from a source that may approve an outside action).
  */
 export type ToolPolicy = "runs" | "asks";
+/** What one call gets: the table's `runs` / `asks`, or `never` (refused without asking). */
+export type CallPolicy = ToolPolicy | "never";
 
 export const TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   reply: "runs",
@@ -92,13 +105,15 @@ export interface PolicyContext {
   folder?: string;
   /** The session has read content from a connection: outbound tools ask. */
   untrusted?: boolean;
+  /** The hub's own dirs (data, config, state): the brain's tools never touch them outside its folder. */
+  hubDirs?: readonly string[];
 }
 
 /**
  * The policy for one call: the hub's table, then a running app's own action runs; for the
  * harness's tools its table (a file write runs inside the brain's folder); anything else asks.
  */
-export function policyFor(tool: string, input: unknown = {}, ctx: PolicyContext = {}): ToolPolicy {
+export function policyFor(tool: string, input: unknown = {}, ctx: PolicyContext = {}): CallPolicy {
   const hub = TOOL_POLICY[tool];
   if (hub) return hub;
   if (ctx.isAppAction?.(tool)) return "runs";
@@ -107,9 +122,70 @@ export function policyFor(tool: string, input: unknown = {}, ctx: PolicyContext 
   if (harness === "inside") {
     // A search with no path searches the working directory: the brain's folder.
     const path = filePath(input) ?? (SEARCHES.has(tool) ? ctx.folder : undefined);
-    return path && ctx.folder && isInside(path, ctx.folder) ? "runs" : "asks";
+    if (path && touchesHub(path, ctx)) return "never";
+    // Compared with links resolved: a link in the folder must not lead out of it unasked.
+    return path &&
+      ctx.folder &&
+      isInside(real(resolve(ctx.folder, expandHome(path))), real(ctx.folder))
+      ? "runs"
+      : "asks";
   }
+  if (tool === "Bash" && commandTouchesHub(input, ctx)) return "never";
   return harness ?? "asks";
+}
+
+/** A path (absolute, or relative to the folder) in one of the hub's dirs, outside the folder. */
+function touchesHub(path: string, ctx: PolicyContext): boolean {
+  if (!ctx.hubDirs?.length) return false;
+  const p = real(resolve(ctx.folder ?? "/", expandHome(path)));
+  if (ctx.folder && isInside(p, real(ctx.folder))) return false;
+  return ctx.hubDirs.some((d) => isInside(p, real(d)));
+}
+
+/**
+ * The CLI's commands that approve, answer, loosen, pair, trust or read secrets; the local key's
+ * file; the request files' dir.
+ */
+const HUB_COMMAND =
+  /\bopenshrimp\s+(app|say|secret|connection|device|token|voice)\b|\bbun\s+(run\s+)?hub\b|\bsay\.key\b|\brequests\/|\bsecrets\.(enc|creds)\.json\b|\bsecrets\.key\b|\bhub-link\.key\b|\bdevices\.json\b/;
+
+/** A shell command that names the hub's dirs (outside the brain's folder) or its approval routes. */
+function commandTouchesHub(input: unknown, ctx: PolicyContext): boolean {
+  const a = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const cmd = typeof a.command === "string" ? a.command : "";
+  if (!cmd) return false;
+  if (HUB_COMMAND.test(cmd)) return true;
+  if (!ctx.hubDirs?.length) return false;
+  // The brain's own folder may be named; anything else under the hub's dirs may not.
+  const home = homedir();
+  const forms = (p: string) => [p, p.startsWith(home + "/") ? `~${p.slice(home.length)}` : p];
+  let rest = cmd;
+  if (ctx.folder) for (const f of forms(ctx.folder)) rest = rest.split(f).join(" ");
+  return ctx.hubDirs.some((d) => forms(d).some((f) => rest.includes(f)));
+}
+
+const expandHome = (p: string) =>
+  p === "~" ? homedir() : p.startsWith("~/") ? `${homedir()}${p.slice(1)}` : p;
+
+/**
+ * The path with symbolic links resolved, so a link can't lead out of a dir: the part that
+ * exists, and a link that points at something not there yet (a write would create it there).
+ */
+function real(path: string, depth = 0): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    // Not there (yet): a dangling link is followed, else its parent is resolved.
+  }
+  if (depth > 40) return path;
+  try {
+    if (lstatSync(path).isSymbolicLink())
+      return real(resolve(dirname(path), readlinkSync(path)), depth + 1);
+  } catch {
+    // Not there at all.
+  }
+  const parent = dirname(path);
+  return parent === path ? path : resolve(real(parent, depth + 1), basename(path));
 }
 
 /** Whether `path` (absolute, or relative to the folder) lies inside `folder`. */
@@ -141,8 +217,10 @@ export function approvalQuestion(tool: string, input: unknown): string {
     case "app_remove":
       return `May I remove ${app} and its data?`;
     case "Bash": {
-      const cmd = str(a.command, 90);
-      return cmd ? `May I run "${cmd}"?` : "May I run a command?";
+      // The start and the end: a long command can't hide its tail behind the cut.
+      const cmd = typeof a.command === "string" ? a.command.replace(/\s+/g, " ").trim() : "";
+      if (!cmd) return "May I run a command?";
+      return `May I run "${cmd.length > 100 ? `${cmd.slice(0, 45)}…${cmd.slice(-50)}` : cmd}"?`;
     }
     case "Write":
     case "NotebookEdit": {

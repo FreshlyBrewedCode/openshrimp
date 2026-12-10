@@ -1,4 +1,6 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { SAY_MAX, TALK_TEXT_MAX, type Talk } from "@openshrimp/protocol";
 import { APPROVAL_TIMEOUT_MS, type Brain, type BrainEvent } from "./brain/brain.ts";
 import { toolName } from "./brain/claude-code.ts";
@@ -167,6 +169,8 @@ export interface TalkFlowOptions {
   isAppAction?: (tool: string) => boolean;
   /** The brain's own folder: the harness's file writes inside it run without asking. */
   brainFolder?: string;
+  /** The hub's data, config and state dirs: the harness's tools never reach them (policy.ts). */
+  hubDirs?: readonly string[];
   approvalTimeoutMs?: number;
   /** Turns the brain may start by itself in an hour (default `SELF_STARTS_PER_HOUR`). */
   selfStartsPerHour?: number;
@@ -174,6 +178,13 @@ export interface TalkFlowOptions {
   timeZone?: string;
   /** Who may approve an outside action (default `mayApproveOutside`; tests stub the link). */
   mayApproveOutside?: (source: AnswerSource | undefined) => boolean;
+  /**
+   * Content from a connection can reach the brain other than through `connection_call`: an app
+   * the user approved to call a connection's tool shows its results on the screen (`list`), in
+   * `app_call`, `app_test` and `app_list`. While this says so, every session counts as having
+   * read untrusted content (the harness's web fetch asks).
+   */
+  connectionContent?: () => boolean;
 }
 
 interface Bubble {
@@ -223,13 +234,20 @@ export class TalkFlow {
   private selfStarts: number[] = [];
   /** The cap's calm line was logged for this stretch at the cap. */
   private capNoted = false;
-  /** The brain session that has read content from a connection (`markUntrusted`). */
-  private untrustedSession: string | null = null;
+  /**
+   * The brain sessions that have read content from a connection (`markUntrusted`), kept in
+   * `<data dir>/brain/untrusted.json` so a restart (the session is resumed) or the daily
+   * rotation (its handover carries what the old session read) does not forget it.
+   */
+  private readonly untrustedSessions: string[];
+  /** A rotation handed an untrusted session's summary over: the next session (from this id on) is too. */
+  private carryUntrusted: string | null = null;
   private outsideIds = 0;
   private readonly outsideRun = Math.random().toString(36).slice(2, 8);
 
   constructor(private readonly opts: TalkFlowOptions) {
     this.log = opts.log ?? (() => {});
+    this.untrustedSessions = opts.brainLog ? readUntrusted(opts.brainLog.dir) : [];
   }
 
   /** What the devices show now. */
@@ -503,6 +521,7 @@ export class TalkFlow {
     const summary =
       error || !clean || /^nothing[.!]?$/i.test(clean) ? null : cut(clean, SUMMARY_MAX);
     if (!error && !clean) error = "no summary came back";
+    const wasUntrusted = this.untrusted;
     try {
       await x.brain.rotate();
     } catch (e) {
@@ -510,6 +529,9 @@ export class TalkFlow {
       error ??= `rotation: ${(e as Error).message}`;
     }
     x.phase = "turn";
+    // The handover carries what the old session read: the next session starts where it left
+    // off (it opens with the next turn).
+    if (wasUntrusted && summary) this.carryUntrusted = old?.id ?? "no-session";
     this.opts.brainLog?.append({
       kind: "rotate",
       ...(old ? { from: old.id } : {}),
@@ -806,9 +828,23 @@ export class TalkFlow {
       isAppAction: this.opts.isAppAction,
       folder: this.opts.brainFolder,
       untrusted: this.untrusted,
+      ...(this.opts.hubDirs ? { hubDirs: this.opts.hubDirs } : {}),
     });
     if (policy === "runs") {
       x.brain.answerApproval(e.id, true);
+      return;
+    }
+    // The hub's own files (approval requests, the local key, secrets): refused, never asked.
+    if (policy === "never") {
+      this.log(`talk: ${tool} refused without asking: it reaches the hub's own files`);
+      this.opts.brainLog?.append({
+        kind: "tool",
+        tool,
+        args: cut(JSON.stringify(e.input ?? {}), LOG_CUT),
+        result: "refused: the hub's own files",
+        error: true,
+      });
+      x.brain.answerApproval(e.id, false);
       return;
     }
     // One question at a time: a second while one is open is refused (the brain hears No).
@@ -919,20 +955,34 @@ export class TalkFlow {
    * can say anything). Until the session rotates, the harness's outbound tools ask (policy.ts).
    */
   markUntrusted() {
-    const s = this.opts.brain()?.session();
-    const id = s?.id ?? "no-session";
-    if (this.untrustedSession !== id) {
-      this.untrustedSession = id;
-      this.log(
-        "talk: the brain's session has read content from a connection; web fetching asks from now on in it",
-      );
-    }
+    this.markSession(this.opts.brain()?.session()?.id ?? "no-session");
   }
 
-  /** The brain's current session has read content from a connection. */
+  private markSession(id: string) {
+    if (this.untrustedSessions.includes(id)) return;
+    this.untrustedSessions.push(id);
+    this.untrustedSessions.splice(0, Math.max(0, this.untrustedSessions.length - UNTRUSTED_KEPT));
+    if (this.opts.brainLog)
+      writeUntrusted(this.opts.brainLog.dir, this.untrustedSessions, this.log);
+    this.log(
+      "talk: the brain's session has read content from a connection; web fetching asks from now on in it",
+    );
+  }
+
+  /**
+   * The brain's current session may hold content from a connection: it read a result
+   * (`markUntrusted`), or an app the user approved to call a connection's tool can show it one.
+   */
   get untrusted(): boolean {
-    if (this.untrustedSession === null) return false;
-    return (this.opts.brain()?.session()?.id ?? "no-session") === this.untrustedSession;
+    if (this.opts.connectionContent?.()) return true;
+    const id = this.opts.brain()?.session()?.id ?? "no-session";
+    if (this.carryUntrusted !== null) {
+      // Until the next session has an id, the handover counts as untrusted already.
+      if (id === this.carryUntrusted || id === "no-session") return true;
+      this.carryUntrusted = null;
+      this.markSession(id);
+    }
+    return this.untrustedSessions.includes(id);
   }
 
   // ---------- the state ----------
@@ -990,3 +1040,29 @@ const result = (text: string, isError = false): CallToolResult => ({
   content: [{ type: "text", text }],
   ...(isError ? { isError: true } : {}),
 });
+
+/** The untrusted sessions kept (the current one, a few before it). */
+const UNTRUSTED_KEPT = 8;
+export const UNTRUSTED_FILE = "untrusted.json";
+
+function readUntrusted(dir: string): string[] {
+  try {
+    const v = JSON.parse(readFileSync(join(dir, UNTRUSTED_FILE), "utf8")) as { sessions?: unknown };
+    return Array.isArray(v.sessions)
+      ? v.sessions.filter((x): x is string => typeof x === "string").slice(-UNTRUSTED_KEPT)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeUntrusted(dir: string, sessions: string[], log: Log) {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = join(dir, `${UNTRUSTED_FILE}.${process.pid}.tmp`);
+    writeFileSync(tmp, JSON.stringify({ sessions }) + "\n", { mode: 0o600 });
+    renameSync(tmp, join(dir, UNTRUSTED_FILE));
+  } catch (e) {
+    log(`talk: could not keep the untrusted session: ${(e as Error).message}`);
+  }
+}

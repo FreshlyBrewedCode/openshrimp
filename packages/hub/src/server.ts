@@ -7,7 +7,7 @@ import { watchRequests } from "./apps/admin.ts";
 import { BRAIN_OWNER, BrainLog, brainFolder, Brains, type BrainsOptions } from "./brain/index.ts";
 import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
 import { AppRuntime } from "./apps/runtime.ts";
-import { HOST, type LanListen } from "./config.ts";
+import { HOST, stateDir, type LanListen } from "./config.ts";
 import { redactSecrets, type SecretStore } from "./secrets/index.ts";
 import { openData, type Data } from "./data.ts";
 import type { WidgetOrder } from "./order.ts";
@@ -330,7 +330,10 @@ export function serve(opts: ServeOptions): Serving {
     log,
     brainLog: opts.dataDir ? new BrainLog(join(opts.dataDir, "brain"), clock.now, log) : null,
     isAppAction: (tool) => appTools?.isActionTool(tool) ?? false,
+    // An approved app that calls a connection's tool can bring its content to the brain.
+    connectionContent: () => apps?.readsConnections() ?? false,
     ...(opts.dataDir ? { brainFolder: brainFolder(opts.dataDir, "assistant") } : {}),
+    hubDirs: [...(opts.dataDir ? [opts.dataDir] : []), opts.tokens.dir, stateDir()],
     ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
     ...(opts.approveOutside ? { mayApproveOutside: opts.approveOutside } : {}),
   });

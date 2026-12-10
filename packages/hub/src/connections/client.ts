@@ -223,7 +223,7 @@ export class Upstream {
       );
     return new StreamableHTTPClientTransport(new URL(c.url), {
       requestInit: { headers },
-      ...(oauth ? { authProvider: oauth.authProvider(), onInsufficientScope: "throw" } : {}),
+      ...(oauth ? { authProvider: oauth.authProvider(c.url), onInsufficientScope: "throw" } : {}),
     } as ConstructorParameters<typeof StreamableHTTPClientTransport>[1]) as Transport;
   }
 

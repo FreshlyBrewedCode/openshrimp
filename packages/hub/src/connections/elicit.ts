@@ -105,6 +105,21 @@ export function plain(text: string): string {
   );
 }
 
+/**
+ * Text from outside (a tool's title, an argument's value) for a one-line question: control,
+ * zero-width and direction characters out (they could reorder or hide what the person reads),
+ * whitespace collapsed. Unlike `plain`, nothing else is touched (an address keeps its `_`).
+ */
+export function oneLine(text: string): string {
+  return (
+    text
+      // oxlint-disable-next-line no-control-regex -- taking them out is the point
+      .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+  );
+}
+
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /**

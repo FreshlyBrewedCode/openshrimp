@@ -47,6 +47,26 @@ export const KNOWN_SCOPES: Record<string, readonly string[]> = {
   ],
 };
 
+/**
+ * Scopes the hub never takes from a server's own list (its challenge, its metadata's
+ * `scopes_supported`): everything in a mailbox (deleting for good included), everything in the
+ * calendars (sharing included). Only `--scope` asks for them.
+ */
+export const BROAD_SCOPES: ReadonlySet<string> = new Set([
+  "https://mail.google.com/",
+  `${G}calendar`,
+]);
+
+/** A server's address as `KNOWN_SCOPES` has it: no query, no trailing slash, the host in lower case. */
+export function knownKey(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return url.replace(/\/+$/, "");
+  }
+}
+
 /** `https://www.googleapis.com/auth/gmail.readonly` → `gmail.readonly`, for a short line. */
 export function shortScope(scope: string): string {
   return scope.startsWith(G) ? scope.slice(G.length) : scope;
@@ -64,7 +84,7 @@ export const describeScopes = (scopes: readonly string[]): ScopeLine[] =>
 /**
  * Which scopes to ask for: the connection's own (`--scope`), else the hub's defaults for a
  * server it knows, else the server's challenge, else everything its metadata names (the spec's
- * order), else none (the server decides).
+ * order) but `BROAD_SCOPES`, else none (the server decides).
  */
 export function chooseScopes(o: {
   configured?: readonly string[];
@@ -73,8 +93,8 @@ export function chooseScopes(o: {
   supported?: readonly string[];
 }): string[] {
   if (o.configured?.length) return [...o.configured];
-  const known = KNOWN_SCOPES[o.url.replace(/\/+$/, "")];
+  const known = KNOWN_SCOPES[knownKey(o.url)];
   if (known) return [...known];
-  if (o.challenged) return o.challenged.split(/\s+/).filter(Boolean);
-  return [...(o.supported ?? [])];
+  const named = o.challenged ? o.challenged.split(/\s+/).filter(Boolean) : [...(o.supported ?? [])];
+  return named.filter((s) => !BROAD_SCOPES.has(s));
 }

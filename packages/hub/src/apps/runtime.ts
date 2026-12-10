@@ -270,6 +270,12 @@ export class AppRuntime {
   private readonly autoApprove: readonly AppGrant[];
   private readonly apps = new Map<string, App>();
   private readonly broken = new Map<string, BrokenApp>();
+  /**
+   * Each app widget as the runtime last drew it (its spec without the device's state), by
+   * widget id: a press counts as consent only on the widget as its app drew it, not as an agent
+   * with the compose grant may have changed it since (#140's review).
+   */
+  private readonly drawn = new Map<string, string>();
   private readonly reserved: ReadonlySet<string>;
   private readonly offEvents: () => void;
   /** Connections' tools for apps: caps, asks, calls (#139). */
@@ -563,6 +569,17 @@ export class AppRuntime {
       this.log(`app ${id}: took back ${revoked.join(", ")}; it waits for openshrimp app approve`);
       return { ok: true, revoked };
     });
+  }
+
+  /**
+   * Whether an app may bring a connection's content to the brain: one the user approved to call
+   * a connection's tool (its widgets on the screen, its results in `app_call`, `app_test`,
+   * `app_list`). The talk flow then treats the brain's session as having read untrusted content.
+   */
+  readsConnections(): boolean {
+    for (const app of this.apps.values())
+      for (const g of app.approved) if (g.startsWith("mcp:")) return true;
+    return false;
   }
 
   /** The CLI's answer to an app's open ask (`openshrimp app answer <id> yes|no [tool]`). */
@@ -910,10 +927,17 @@ export class AppRuntime {
     return {
       ...(run
         ? {
-            mcp: (c: string, t: string, args: Record<string, unknown>) =>
-              this.mcp.call(run, c, t, args, {
+            mcp: async (c: string, t: string, args: Record<string, unknown>) => {
+              // The grant must be approved now, not only named by the code (a revoke between
+              // runs, any path that runs an app whose grants wait).
+              if (!app.approved.has(`mcp:${c}/${t}`))
+                throw new Error(
+                  `${c}/${t} is not approved for this app (openshrimp app approve ${app.id})`,
+                );
+              return this.mcp.call(run, c, t, args, {
                 problem: (conn, p) => this.setProblem(app, conn, p),
-              }),
+              });
+            },
             mcpWallMs: this.mcp.limits.wallMs + this.mcp.limits.askMs,
           }
         : {}),
@@ -1103,6 +1127,7 @@ export class AppRuntime {
       return true;
     }
     app.showing.set(id, shown);
+    this.drawn.set(id, specKey(stale ?? (built as { spec: WidgetSpec }).spec));
     return true;
   }
 
@@ -1246,6 +1271,7 @@ export class AppRuntime {
     if (!shown) return;
     if (e.kind === "gone") {
       app.showing.delete(e.id);
+      this.drawn.delete(e.id);
       this.saveRecord(app);
       return;
     }
@@ -1256,8 +1282,15 @@ export class AppRuntime {
     }
     // A press on its own widget on a shrimp whose Yes counts for an outside action: the
     // consent for one call of a tool that asks (#139).
+    // Only on the widget as the app drew it: the brain (compose) may change any widget, and must
+    // not be able to turn another button into this consent.
+    const live = e.kind === "choose" ? this.hub.get(e.id) : null;
+    const asDrawn = live ? this.drawn.get(e.id) === specKey(live.spec) : false;
+    if (e.kind === "choose" && !asDrawn)
+      this.log(`app ${app.id}: a press on ${e.id}, changed since the app drew it: no consent`);
     const consent =
       e.kind === "choose" &&
+      asDrawn &&
       mayApproveOutside({
         kind: "device",
         device: e.device ?? "",
@@ -1280,6 +1313,12 @@ export class AppRuntime {
       this.invoke(app, { fn, params, via: "event", ...(consent ? { consent } : {}) }),
     );
   }
+}
+
+/** A widget's spec without the state a device changes (what was drawn, to compare). */
+function specKey(spec: WidgetSpec): string {
+  const { state: _s, ...rest } = spec as WidgetSpec & { state?: unknown };
+  return JSON.stringify(rest);
 }
 
 const approveFix = (id: string) => `openshrimp app approve ${id}`;

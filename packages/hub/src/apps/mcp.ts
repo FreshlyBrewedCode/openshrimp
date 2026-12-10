@@ -3,6 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { mcpGrant, type AppManifest, type WidgetSpec } from "@openshrimp/schema";
 import { mayApproveOutside } from "../connections/approver.ts";
 import { ConnectionProblem } from "../connections/client.ts";
+import { oneLine } from "../connections/elicit.ts";
 import { OUTSIDE_YES_REFUSED, type Clock, type Hub, type Log } from "../hub.ts";
 import type { Json } from "./sandbox.ts";
 
@@ -39,6 +40,8 @@ export const MCP_LIMITS = {
   callsPerHourPerConnection: 120,
   /** One call's time-out. */
   callMs: 30_000,
+  /** The most a result may bring into the sandbox (its text and structured content, UTF-16 units). */
+  resultChars: 512_000,
   /** The wall time of a run that calls `tools.mcp` (instead of 5 s), not counting `askMs`. */
   wallMs: 60_000,
   /** How long an ask waits for the person; then it counts as a No. Not part of `wallMs`. */
@@ -111,10 +114,19 @@ export interface McpRun {
 }
 
 /** What `tools.mcp.call` gives the function: the structured result, and the text. */
-export function toResult(label: string, r: CallToolResult): Json {
+export function toResult(
+  label: string,
+  r: CallToolResult,
+  max: number = MCP_LIMITS.resultChars,
+): Json {
   const text = (r.content ?? [])
     .flatMap((c) => (c.type === "text" && typeof c.text === "string" ? [c.text] : []))
     .join("\n");
+  const size = text.length + (r.structuredContent ? JSON.stringify(r.structuredContent).length : 0);
+  if (size > max)
+    throw new Error(
+      `${label}: its result is too large for an app (${Math.ceil(size / 1000)} k characters, at most ${max / 1000} k): ask for less (a smaller max, fewer fields)`,
+    );
   if (r.isError) throw new Error(`${label}: ${text.slice(0, 300) || "the tool failed"}`);
   let data: unknown = r.structuredContent ?? null;
   if (data === null && text) {
@@ -139,7 +151,9 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` 
 
 /** "send mail", from the tool's title or name. */
 export function toolWords(tool: string, title?: string): string {
-  const w = (title ?? tool).replace(/[_-]+/g, " ").trim();
+  const w = oneLine(title ?? tool)
+    .replace(/[_-]+/g, " ")
+    .trim();
   return w.charAt(0).toLowerCase() + w.slice(1);
 }
 
@@ -178,7 +192,7 @@ export function askSpec(
 ): WidgetSpec {
   const values = Object.values(args)
     .filter((v) => typeof v === "string" || typeof v === "number")
-    .map((v) => String(v).replace(/\s+/g, " ").trim())
+    .map((v) => oneLine(String(v)))
     .filter(Boolean);
   const detail = note ?? cut(`${connection}${values.length ? `: ${values.join(", ")}` : ""}`, 40);
   return {
@@ -421,7 +435,7 @@ export class AppMcp {
       `${how} → ${r.isError ? "the tool's error" : "done"} in ${this.now() - started} ms`,
     );
     on.problem(connection, null);
-    return toResult(label, r);
+    return toResult(label, r, L.resultChars);
   }
 
   /**
@@ -462,7 +476,7 @@ export class AppMcp {
         const r = await c.call(connection, tool, args, abort.signal);
         this.audit(m.id, "test", label, `runs (a test run, read) → done`);
         effect({ connection, tool, args: args as Json, called: true });
-        return toResult(label, r);
+        return toResult(label, r, this.limits.resultChars);
       } catch (e) {
         problem = problemText(e);
         this.audit(m.id, "test", label, `runs (a test run, read) → failed: ${problem}`);

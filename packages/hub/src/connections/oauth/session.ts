@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import {
+  checkResourceAllowed,
   discoverAuthorizationServerMetadata,
   OAuthError,
   refreshAuthorization,
@@ -179,12 +180,18 @@ export class OAuthSession {
     if (JSON.stringify(this.state()) !== before) this.o.changed?.(this.name, this.state());
   }
 
-  /** What the MCP transport uses: the token before every request, one renewal on a 401. */
-  authProvider(): AuthProvider {
+  /**
+   * What the MCP transport uses: the token before every request, one renewal on a 401. `url`:
+   * the connection's address now; a token is sent only there if it was issued for it (its
+   * resource), never to another server (a connection changed by hand, a sign-in left behind).
+   */
+  authProvider(url?: string): AuthProvider {
     let sent: string | null = null;
     return {
       token: async () => {
         const s = await this.current();
+        if (s && url && !forThisAddress(s, url))
+          throw signInAgain(this.name, "it was signed in for another address");
         sent = s?.access ?? null;
         return sent ?? undefined;
       },
@@ -249,6 +256,8 @@ export class OAuthSession {
     } catch (e) {
       throw unreachable(this.name, e);
     }
+    // The server the refresh token goes to must still be the one that issued it.
+    if (!sameIssuerAs(metadata, s)) throw issuerChanged(this.name);
     this.metadata = metadata;
     let tokens;
     try {
@@ -289,6 +298,25 @@ export class OAuthSession {
   }
 }
 
+/** The token was issued for this address (its resource indicator), or names none. */
+function forThisAddress(s: SignIn, url: string): boolean {
+  if (!s.resource) return true;
+  try {
+    return checkResourceAllowed({ requestedResource: url, configuredResource: s.resource });
+  } catch {
+    return false;
+  }
+}
+
+const sameIssuerAs = (m: AuthorizationServerMetadata | undefined, s: SignIn) =>
+  !m?.issuer || m.issuer.replace(/\/+$/, "") === s.issuer.replace(/\/+$/, "");
+
+const issuerChanged = (name: string) =>
+  new ConnectionProblem(
+    `${name}'s sign-in server now names another issuer than the one it signed in at; nothing was sent`,
+    `openshrimp connection login ${name}`,
+  );
+
 function unreachable(name: string, e: unknown): ConnectionProblem {
   const why = (e as Error).name === "TimeoutError" ? "no answer in time" : "it can't be reached";
   return new ConnectionProblem(
@@ -316,6 +344,9 @@ export async function revoke(
   } catch {
     return { revoked: false, why: "the sign-in server can't be reached" };
   }
+  // The refresh token goes only to the server that issued it.
+  if (!sameIssuerAs(metadata, s))
+    return { revoked: false, why: "the sign-in server now names another issuer" };
   // RFC 8414 names it; the OpenID metadata type does not, though Google's lists it there too.
   const m = (metadata ?? {}) as {
     revocation_endpoint?: string;

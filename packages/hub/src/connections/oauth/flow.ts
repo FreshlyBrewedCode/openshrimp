@@ -16,7 +16,7 @@ import { ConnectionProblem } from "../client.ts";
 import type { HttpConnection } from "../store.ts";
 import { chooseScopes, describeScopes, type ScopeLine } from "./scopes.ts";
 import { clientInformation, fromTokens, timedFetch } from "./session.ts";
-import { writeSignIn, type SignIn, type SignInClient } from "./signin.ts";
+import { readSignIn, writeSignIn, type SignIn, type SignInClient } from "./signin.ts";
 
 /**
  * Signing in to a connection (#137), following the MCP authorization spec (2026-07-28):
@@ -127,7 +127,15 @@ export async function beginLogin(o: BeginOptions): Promise<Begun> {
         url: conn.url,
         supported: prm?.scopes_supported,
       });
+  // A Google token works for every Google API the scopes allow: it goes to Google's own servers
+  // only, never to a look-alike address that sends the person to Google's sign-in.
+  if (sameIssuer(metadata.issuer, GOOGLE_ISSUER) && !isGoogleApi(conn.url))
+    throw new LoginError(
+      `${name}: its address (${hostOf(conn.url)}) is not one of Google's (https://….googleapis.com), but its sign-in is Google's; refused (a Google sign-in must only go to Google's servers)`,
+    );
   const { client, clientInfo } = await chooseClient(o, metadata, info.authorizationServerUrl);
+  if (client.how === "pre-registered")
+    await checkClientIssuer(o, client.name, clientInfo.client_id, metadata.issuer);
   const state = randomBytes(32).toString("base64url");
   let started;
   try {
@@ -143,7 +151,7 @@ export async function beginLogin(o: BeginOptions): Promise<Begun> {
     throw new LoginError(`${name}: ${short(e)}`);
   }
   const url = started.authorizationUrl;
-  if (metadata.issuer === GOOGLE_ISSUER) {
+  if (sameIssuer(metadata.issuer, GOOGLE_ISSUER)) {
     url.searchParams.set("access_type", "offline");
     url.searchParams.set("prompt", "consent");
   }
@@ -216,6 +224,60 @@ async function chooseClient(
   throw new LoginError(
     `${o.name}: its server needs a client registered with it beforehand (it offers neither registration nor client metadata documents). Create one there, keep its id and secret (openshrimp secret set mcp/<client>/client-id and …/client-secret), then add the connection again with --oauth-client <client>`,
   );
+}
+
+/** Two issuer identifiers name the same server (a trailing slash aside). */
+export const sameIssuer = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
+
+/** An address on Google's APIs: HTTPS, `googleapis.com` or a name under it. */
+export function isGoogleApi(url: string): boolean {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase();
+    return (
+      u.protocol === "https:" && (host === "googleapis.com" || host.endsWith(".googleapis.com"))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return clean(url, 60);
+  }
+}
+
+/**
+ * A pre-registered client belongs to one authorization server: its secret goes to that server's
+ * token endpoint and nowhere else. A Google client (its id ends in `.apps.googleusercontent.com`)
+ * only to Google's; any client only to the issuer its other connections signed in at. Otherwise a
+ * look-alike connection added with the same `--oauth-client` would get the secret.
+ */
+async function checkClientIssuer(
+  o: BeginOptions,
+  client: string,
+  clientId: string,
+  issuer: string,
+): Promise<void> {
+  if (clientId.endsWith(".apps.googleusercontent.com") && !sameIssuer(issuer, GOOGLE_ISSUER))
+    throw new LoginError(
+      `${o.name}: the client "${client}" is registered with Google, but this server signs in at ${clean(issuer, 80)}; refused (its secret goes only to Google)`,
+    );
+  const others = new Set<string>();
+  for (const secret of await o.secrets.list().catch(() => [] as string[])) {
+    const m = /^mcp\/([^/]+)\/oauth$/.exec(secret);
+    if (!m || m[1] === o.name) continue;
+    const s = await readSignIn(o.secrets, m[1]!).catch(() => null);
+    if (s?.client.how === "pre-registered" && s.client.name === client) others.add(s.issuer);
+  }
+  const wrong = [...others].find((i) => !sameIssuer(i, issuer));
+  if (wrong)
+    throw new LoginError(
+      `${o.name}: the client "${client}" signs in at ${clean(wrong, 80)} for your other connections, but this server signs in at ${clean(issuer, 80)}; refused (a client's secret goes to one server). Register a client there and use its own name.`,
+    );
 }
 
 /**

@@ -7,6 +7,7 @@ import { ConnectionProblem, Upstream, type UpstreamOptions } from "./client.ts";
 import {
   confirmationOf,
   elicitQuestion,
+  oneLine,
   refusedWhy,
   type ElicitAnswer,
   type ElicitParams,
@@ -606,7 +607,9 @@ function sameReach(a: Connection, b: Connection): boolean {
 
 /** "send mail", from the tool's title or name. */
 function toolWords(t: ToolInfo): string {
-  const w = (t.title ?? t.name).replace(/[_-]+/g, " ").trim();
+  const w = oneLine(t.title ?? t.name)
+    .replace(/[_-]+/g, " ")
+    .trim();
   return w.charAt(0).toLowerCase() + w.slice(1);
 }
 
@@ -617,7 +620,7 @@ function toolWords(t: ToolInfo): string {
 export function toolQuestion(connection: string, t: ToolInfo, args: Args): string {
   const values = Object.values(args)
     .filter((v) => typeof v === "string" || typeof v === "number")
-    .map((v) => String(v).replace(/\s+/g, " ").trim())
+    .map((v) => oneLine(String(v)))
     .filter(Boolean)
     .slice(0, 3)
     .map((v) => cut(v, 40));

@@ -8,6 +8,7 @@ import { confirmationOf, elicitQuestion, plain } from "../elicit.ts";
 import { Connections } from "../proxy.ts";
 import { oauthSecret, type Connection } from "../store.ts";
 import { serveFakeOAuth, type FakeOAuthOptions } from "./fake-oauth.ts";
+import { isGoogleApi, sameIssuer } from "./flow.ts";
 import { queryOf } from "./index.ts";
 import { chooseScopes, describeScopes, KNOWN_SCOPES } from "./scopes.ts";
 import { readSignIn } from "./signin.ts";
@@ -452,6 +453,117 @@ describe("the parts", () => {
         words: "read your mail and mail settings",
       },
       { scope: "odd", words: null },
+    ]);
+  });
+});
+
+describe("where a sign-in may go (#140's review)", () => {
+  test("a Google sign-in goes only with Google's own servers (a look-alike address is refused)", () => {
+    // beginLogin refuses an address that is not Google's when its sign-in is Google's (the
+    // issuer `https://accounts.google.com`; the SDK checks the metadata's issuer is its address).
+    expect(isGoogleApi("https://gmailmcp.googleapis.com/mcp/v1")).toBe(true);
+    expect(isGoogleApi("https://calendarmcp.googleapis.com/mcp/v1")).toBe(true);
+    expect(isGoogleApi("https://gmailmcp.googleapis.com.evil.example/mcp/v1")).toBe(false);
+    expect(isGoogleApi("https://evilgoogleapis.com/mcp")).toBe(false);
+    expect(isGoogleApi("http://gmailmcp.googleapis.com/mcp/v1")).toBe(false);
+    expect(isGoogleApi("not a url")).toBe(false);
+    expect(sameIssuer("https://accounts.google.com/", "https://accounts.google.com")).toBe(true);
+  });
+
+  test("a server whose metadata names another issuer is refused before the browser opens", async () => {
+    const t = await setup({ issuer: "https://accounts.google.com" });
+    await expect(t.conns.signIns.start("mail", t.conns.get("mail"), "http://x")).rejects.toThrow(
+      /could not be found \(Issuer mismatch/,
+    );
+    expect(t.fake.state.counts.authorize).toBe(0);
+  });
+
+  test("a Google client's secret goes only to Google's sign-in", async () => {
+    const t = await setup({
+      clients: { "123.apps.googleusercontent.com": "fake-secret-123456" },
+      secrets: {
+        "mcp/fake/client-id": "123.apps.googleusercontent.com",
+        "mcp/fake/client-secret": "fake-secret-123456",
+      },
+    });
+    await expect(t.conns.signIns.start("mail", t.conns.get("mail"), "http://x")).rejects.toThrow(
+      /registered with Google.*refused/,
+    );
+  });
+
+  test("a client that signs in at one server for a connection is refused at another", async () => {
+    const t = await setup();
+    const { writeSignIn } = await import("./signin.ts");
+    await writeSignIn(t.secrets, "cal", {
+      v: 1,
+      issuer: "https://other.example",
+      authorizationServer: "https://other.example/",
+      resource: "https://other.example/mcp",
+      client: { how: "pre-registered", name: "fake" },
+      asked: [],
+      access: "at_other_0123456789",
+      tokenType: "Bearer",
+      expiresAt: null,
+      refresh: null,
+      scope: null,
+      obtainedAt: 1,
+      signedInAt: 1,
+      problem: null,
+    });
+    await expect(t.conns.signIns.start("mail", t.conns.get("mail"), "http://x")).rejects.toThrow(
+      /signs in at https:\/\/other\.example for your other connections/,
+    );
+  });
+
+  test("a token is sent only to the address it was issued for", async () => {
+    const t = await setup();
+    await t.signIn();
+    const { updateConnections } = await import("../store.ts");
+    await updateConnections(t.config, (f) => {
+      (f.connections.mail as { url: string }).url = "http://127.0.0.1:9/other/mcp";
+    });
+    const calls = t.fake.state.counts.calls;
+    const r = await t.call("list_unread");
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("signed in for another address");
+    expect(t.fake.state.counts.calls).toBe(calls);
+  });
+
+  test("a renewal goes only to the server that issued the sign-in", async () => {
+    const t = await setup();
+    await t.signIn();
+    t.fake.setIssuer("https://other.example");
+    t.fake.expireAccess();
+    const r = await t.call("list_unread");
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("could not be renewed");
+    expect(t.fake.state.counts.refresh).toBe(0);
+    // Logout does not hand the refresh token to it either.
+    expect(await t.conns.signIns.logout("mail")).toMatchObject({ revoked: false });
+    expect(t.fake.state.revoked).toEqual([]);
+  });
+
+  test("scopes: never everything from a server's own list; Google's address in any spelling", () => {
+    const gmail = "https://gmailmcp.googleapis.com/mcp/v1";
+    expect(
+      chooseScopes({ url: "https://GMAILMCP.googleapis.com/mcp/v1/?x=1", supported: ["a"] }),
+    ).toEqual([...KNOWN_SCOPES[gmail]!]);
+    expect(
+      chooseScopes({
+        url: "https://gmailmcp.googleapis.com/mcp/v2",
+        supported: [
+          "https://mail.google.com/",
+          "https://www.googleapis.com/auth/gmail.readonly",
+          "https://www.googleapis.com/auth/calendar",
+        ],
+      }),
+    ).toEqual(["https://www.googleapis.com/auth/gmail.readonly"]);
+    expect(
+      chooseScopes({ url: "https://x/mcp", challenged: "https://mail.google.com/ b" }),
+    ).toEqual(["b"]);
+    // Asked for by name, it is asked for.
+    expect(chooseScopes({ url: gmail, configured: ["https://mail.google.com/"] })).toEqual([
+      "https://mail.google.com/",
     ]);
   });
 });

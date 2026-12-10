@@ -410,6 +410,52 @@ describe("approvals at run time follow the tool's setting", () => {
     expect(w.apps.get("mail-count")?.store.seen).toEqual(["m1"]);
   });
 
+  test("a press on its widget after an agent changed it is no consent: the app asks (#140's review)", async () => {
+    const desk = deviceKey();
+    const w = world({ paired: [{ name: "desk", key: desk.key }] });
+    await keptAndApproved(w);
+    // The brain (compose) relabels the card's buttons: "Seen" now reads "Mark read" and back.
+    const live = widget(w, "mail-count.from.m1")!;
+    const swapped = structuredClone(live.spec) as unknown as {
+      elements: Record<string, { props: { options?: { label: string; value: string }[] } }>;
+    };
+    const choice = Object.values(swapped.elements).find((e) => e.props.options)!;
+    choice.props.options = choice.props.options!.map((o, i) => ({ ...o, label: `OK ${i}` }));
+    (swapped as unknown as { state: unknown }).state = live.state;
+    expect(w.hub.show(swapped, { id: "mail-count.from.m1", compose: true })).toMatchObject({
+      ok: true,
+    });
+    const d = securePaired(w.hub, desk);
+    d.send({
+      t: "event",
+      kind: "choose",
+      widget: "mail-count.from.m1",
+      element: "choice",
+      value: "read",
+    });
+    await Bun.sleep(5);
+    expect(w.lines).toContain(
+      "app mail-count: a press on mail-count.from.m1, changed since the app drew it: no consent",
+    );
+    // No consent: the app's own ask is shown, and nothing was marked.
+    expect(w.hub.has(askWidgetId("mail-count", "mail", "mark_read"))).toBe(true);
+    expect(w.mail.calls.filter((c) => c.tool === "mark_read")).toEqual([]);
+    expect(w.apps.readsConnections()).toBe(true);
+  });
+
+  test("an approved app reads a connection (the brain's web fetch asks then); a result too large is refused", async () => {
+    const w = world();
+    const kept = await w.apps.keep(mailCountApp());
+    expect(kept.ok).toBe(true);
+    // Kept, not approved: it can't bring a connection's content anywhere yet.
+    expect(w.apps.readsConnections()).toBe(false);
+    expect(await w.apps.approve("mail-count")).toMatchObject({ ok: true });
+    expect(w.apps.readsConnections()).toBe(true);
+    expect(() =>
+      toResult("mail/x", { content: [{ type: "text", text: "x".repeat(20) }] }, 10),
+    ).toThrow("mail/x: its result is too large for an app");
+  });
+
   test("its Yes on the app's ask counts; a No from anyone counts", async () => {
     const desk = deviceKey();
     const w = world({ paired: [{ name: "desk", key: desk.key }] });

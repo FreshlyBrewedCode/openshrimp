@@ -34,6 +34,8 @@ export interface FakeOAuthOptions {
   /** Leave the PKCE methods out of the metadata. */
   noPkce?: boolean;
   scopes?: string[];
+  /** The issuer its metadata and responses name (default: its own address). */
+  issuer?: string;
 }
 
 const b64url = (b: Buffer) => b.toString("base64url");
@@ -47,6 +49,7 @@ export function serveFakeOAuth(o: FakeOAuthOptions = {}) {
   >();
   const access = new Map<string, { exp: number; scope: string }>();
   const refresh = new Map<string, { client: string; scope: string; resource: string | null }>();
+  let issuer: string | undefined = o.issuer;
   const state = {
     counts: { authorize: 0, token: 0, refresh: 0, revoke: 0, calls: 0, register: 0 },
     revoked: [] as string[],
@@ -67,7 +70,7 @@ export function serveFakeOAuth(o: FakeOAuthOptions = {}) {
       const p = url.pathname;
       if (p === "/.well-known/oauth-authorization-server")
         return Response.json({
-          issuer: asUrl,
+          issuer: issuer ?? asUrl,
           authorization_endpoint: `${asUrl}/authorize`,
           token_endpoint: `${asUrl}/token`,
           revocation_endpoint: `${asUrl}/revoke`,
@@ -95,7 +98,7 @@ export function serveFakeOAuth(o: FakeOAuthOptions = {}) {
           return new Response("PKCE required", { status: 400 });
         const back = new URL(redirect);
         back.searchParams.set("state", q.get("state") ?? "");
-        back.searchParams.set("iss", asUrl);
+        back.searchParams.set("iss", issuer ?? asUrl);
         if (state.deny) back.searchParams.set("error", "access_denied");
         else {
           const code = token("code");
@@ -414,6 +417,10 @@ export function serveFakeOAuth(o: FakeOAuthOptions = {}) {
       if (!loc)
         throw new Error(`the fake refused the authorization: ${res.status} ${await res.text()}`);
       return loc;
+    },
+    /** Name another issuer from now on (a server that changed, or claims to be another). */
+    setIssuer(i: string) {
+      issuer = i;
     },
     /** Every access token is refused from now on (a 401 mid-call). */
     expireAccess() {

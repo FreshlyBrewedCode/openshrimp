@@ -7,6 +7,7 @@ import {
   type Tool,
   type ToolMode,
 } from "../hub/types.ts";
+import { openableSignIn } from "../hub/sign-in.ts";
 import { useNav } from "../nav/router.tsx";
 import { Icon, KindIcon, type LineIcon } from "../ui/icons.tsx";
 import { Chips, Key, Pane, Screen, Seg, Sheet, Strip } from "../ui/kit.tsx";
@@ -159,6 +160,16 @@ export function SignIn({ id }: { id: string }) {
     try {
       const st = await hub.signIn(id);
       if (!live.current) return st.cancel?.();
+      // The app opens only a secure address (https, or this computer's own): anything else is
+      // given up and done at the hub instead.
+      if (!openableSignIn(st.url)) {
+        st.cancel?.();
+        setState("ready");
+        setNote(
+          `Your hub gave an address that isn't secure. Sign in at the hub's computer: openshrimp connection login ${id}.`,
+        );
+        return;
+      }
       current.current = st;
       setStarted(st);
       setOpened(false);

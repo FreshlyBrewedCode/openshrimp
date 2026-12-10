@@ -1,5 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { isSignInReturn, matchesRedirect } from "./sign-in.ts";
+import { isSignInReturn, matchesRedirect, openableSignIn } from "./sign-in.ts";
+
+describe("the provider's page the app opens", () => {
+  test("https, or http on loopback only; never a script, data or plain http address", () => {
+    expect(openableSignIn("https://accounts.example/o/oauth2/auth?x=1")).toBe(true);
+    expect(openableSignIn("http://127.0.0.1:7976/authorize")).toBe(true);
+    expect(openableSignIn("http://accounts.example/authorize")).toBe(false);
+    expect(openableSignIn("javascript:alert(1)")).toBe(false);
+    expect(openableSignIn("data:text/html,<b>hi</b>")).toBe(false);
+    expect(openableSignIn("not an address")).toBe(false);
+  });
+});
 
 describe("a sign-in that comes back to the app", () => {
   test("only a page of the app's origin with the provider's state and a code (or an error)", () => {

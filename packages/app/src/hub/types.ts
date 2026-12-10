@@ -157,6 +157,11 @@ export interface Ask {
   id: string;
   /** Who asks: "Mail", "Reminders". */
   from: string;
+  /**
+   * The question alone in plain words (the hub's composed headline): the ask's title. Absent
+   * from an older hub: `question` is the title. Text only.
+   */
+  headline?: string;
   kind: IconKind;
   question: string;
   /** The shrimps that show it too, by name. */

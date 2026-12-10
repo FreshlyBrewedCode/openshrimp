@@ -726,6 +726,11 @@ the undo is the same request with `before`), `set-app {app, on}`, `forget-shrimp
 `set-role {role, provider, model}`. Asks are `talk:<id>` (the talk flow's approval) and
 `widget:<id>` (an app's or an agent's question on the screen).
 
+**An ask's question as the hub composed it** (#171): `question` is the shrimp's bubble (the
+headline, then what the Yes rests on); `headline` is the question alone, the phone's title (a
+widget ask's own headline; absent from an older hub, which the app shows as `question`); a
+talk approval's labelled argument lines are `detail.fields`. All of it is text, never markup.
+
 **An answer names the ask's revision** (talk ownership × the phone): each ask in `asks` carries
 `rev`, the revision the shrimps show it at (the talk state's `rev` for `talk:`, the widget's
 `rev` for `widget:`), and `answer {ask, value, rev?}` sends it back. A `rev` that is not the

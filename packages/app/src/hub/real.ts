@@ -189,6 +189,7 @@ export function toAsk(a: AskItem): Ask {
     from: a.from,
     kind: kindOf(a.kind, a.source === "app" ? "app" : "agent"),
     question: a.question,
+    ...(a.headline ? { headline: a.headline } : {}),
     on: a.on,
     at: a.at,
     options: [first, last],

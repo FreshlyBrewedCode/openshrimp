@@ -100,7 +100,7 @@ export function AskScreen({ id }: { id: string }) {
       kind={a.kind}
       name={a.from}
       right={chosen ? "answered" : ago(a.at, now)}
-      title={breakable(a.question)}
+      title={breakable(a.headline ?? a.question)}
       strip={
         <Strip back={!mine}>
           {(up || chosen) && key(a.options[0], 0)}
@@ -113,9 +113,9 @@ export function AskScreen({ id }: { id: string }) {
           className="calm"
           style={{ background: "var(--bg)", color: "var(--fg)", padding: "20px 28px 22px" }}
         >
-          {d.fields?.map((f) => (
+          {d.fields?.map((f, i) => (
             <div
-              key={f.label}
+              key={`${i}:${f.label}`}
               style={{ display: "flex", gap: 14, alignItems: "baseline", minHeight: 28 }}
             >
               <div className="lab" style={{ width: 68, flex: "none" }}>

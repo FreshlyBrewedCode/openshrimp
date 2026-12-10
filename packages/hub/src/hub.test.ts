@@ -3,6 +3,9 @@ import { Hub, localUtcOffset, PATCH_INTERVAL_MS } from "./hub.ts";
 import { PLAIN_PROTOCOL_VERSION } from "@openshrimp/protocol";
 import { ANSWERED_MS } from "@openshrimp/os";
 import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
+import type { AppManifest } from "@openshrimp/schema";
+import { askSpec, askWidgetId } from "./apps/mcp.ts";
+import { mailCountApp } from "./apps/test-apps.ts";
 
 function setup() {
   const clock = new ManualClock();
@@ -319,6 +322,61 @@ describe("events", () => {
     // A widget that asks nothing starts at 0, as before.
     ok(hub.show(agentSpec(), { id: "plain" }));
     expect(d.of("define").at(-1)).toMatchObject({ id: "plain", rev: 0 });
+  });
+
+  test("composed questions (#171) and revisions (#163, #172): a changed detail is a new revision; a card shown again goes on from the old one's", async () => {
+    const { hub, clock } = setup();
+    const d = ready(hub);
+    const phone = { name: "pocket", fingerprint: "ab12" };
+    const m = mailCountApp() as unknown as AppManifest;
+    const id = askWidgetId("mail-count", "mail", "send_mail");
+    const card = (subject: string) =>
+      askSpec(m, "mail", "send_mail", undefined, { to: "robin@example.com", subject });
+    // The same headline, another detail: the question changed, so its revision does.
+    ok(hub.show(card("Running late"), { id, owner: "app:mail-count" }));
+    const first = d.of("define").at(-1)!.rev;
+    const before = structuredClone(hub.get(id)!.spec.elements);
+    ok(hub.show(card("Everyone: we are moving"), { id, owner: "app:mail-count" }));
+    const second = d.of("define").at(-1)!.rev;
+    expect(hub.get(id)!.spec.elements.question).toEqual(before.question);
+    expect(hub.get(id)!.spec.elements.detail).not.toEqual(before.detail);
+    expect(second).toBeGreaterThan(first);
+    expect(hub.chooseAsOwner(id, "yes", phone, first)).toEqual({ ok: false, error: "stale" });
+    // The card leaves and the app asks again for the next call: the composed card goes on from
+    // the last revision, so a late Yes to the one before never counts on it (#172).
+    hub.dismiss(id);
+    clock.advance(ANSWERED_MS);
+    expect(hub.has(id)).toBe(false);
+    ok(hub.show(card("Running late"), { id, owner: "app:mail-count" }));
+    const third = d.of("define").at(-1)!.rev;
+    expect(third).toBeGreaterThan(second);
+    for (const old of [first, second])
+      expect(hub.chooseAsOwner(id, "yes", phone, old)).toEqual({ ok: false, error: "stale" });
+    const answer = hub.waitForChoice(id, 60_000);
+    d.send({ t: "event", kind: "choose", widget: id, element: "choice", value: "no", rev: second });
+    expect(hub.has(id)).toBe(true);
+    expect(hub.chooseAsOwner(id, "yes", phone, third)).toMatchObject({ ok: true });
+    expect(await answer).toMatchObject({ kind: "chosen", value: "yes", rev: third, phone: true });
+  });
+
+  test("a talk approval whose detail changes is a new talk revision (#171 × #163)", () => {
+    const { hub } = setup();
+    const approval = (subject: string) => ({
+      t: "talk" as const,
+      state: "approval" as const,
+      text: "Send mail to robin@example.com?",
+      approval: "a1",
+      headline: "Send mail to robin@example.com?",
+      detail: [{ label: "Subject", value: subject }],
+      no: "No",
+      yes: "Yes",
+    });
+    hub.setTalk(approval("Running late"));
+    const one = hub.talkRev().now;
+    hub.setTalk(approval("Running late"));
+    expect(hub.talkRev().now).toBe(one);
+    hub.setTalk(approval("Everyone: we are moving"));
+    expect(hub.talkRev().now).not.toBe(one);
   });
 
   test("a wait times out, or ends when the widget is dismissed", async () => {

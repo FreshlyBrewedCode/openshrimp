@@ -358,7 +358,14 @@ export interface AskItem {
   source: "talk" | "app" | "agent";
   from: string;
   kind: IconKind;
+  /** The question as the shrimp's bubble says it (the headline and what the Yes rests on). */
   question: string;
+  /**
+   * The question alone, in plain words (the hub's composed headline, #171; a widget ask's own
+   * headline): the phone's title. Absent from an older hub: show `question`. The labelled lines
+   * of a composed question are `detail.fields`. All of it is text, never markup.
+   */
+  headline?: string;
   /** The shrimps that show it too, by name. */
   on: string[];
   at: number;

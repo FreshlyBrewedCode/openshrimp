@@ -1303,8 +1303,8 @@ before concluding the passthrough is down.
 **In CI, apart from the gate:** `.github/workflows/firmware.yml` builds the crate in release and
 runs clippy with `-D warnings` for `riscv32imac-esp-espidf` in the crate's own dev shell, on
 every pull request or push to main that touches `crates/` (the firmware's inputs: itself and
-`shrimp-core`). It sets obvious dummy values for the three build-time secrets and uploads
-nothing. The Nix store and the cargo registry plus `target` (ESP-IDF's build included) are
+`shrimp-core`). It builds the secret-free image (no build-time values, as setup over USB
+made the default) and uploads nothing. The Nix store and the cargo registry plus `target` (ESP-IDF's build included) are
 cached; a cold run takes about 8 minutes, a warm one less. Still build and clippy the crate
 yourself before a commit that touches it: the job only tells you afterwards.
 

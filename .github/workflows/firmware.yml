@@ -32,12 +32,8 @@ jobs:
     defaults:
       run:
         working-directory: crates/shrimp-firmware
-    env:
-      # What the firmware reads at compile time (src/net.rs, `option_env!`). Obvious dummies:
-      # the image is never flashed, never uploaded, and holds no real network or hub.
-      OPENSHRIMP_WIFI_SSID: ci-dummy-network
-      OPENSHRIMP_WIFI_PASS: ci-dummy-password
-      OPENSHRIMP_WS_URL: ws://192.0.2.1:7979/device
+    # No build-time Wi-Fi or hub values: since setup over USB (#168) the default build is the
+    # secret-free one a board is set up for over the cable, and that is the one checked here.
     steps:
       - uses: actions/checkout@v4
 
@@ -83,8 +79,8 @@ jobs:
           ls -l target/riscv32imac-esp-espidf/release/shrimp-firmware
           df -h /
 
-      # Not uploaded, on purpose: the image holds the dummy values above and is only a proof
-      # that the firmware compiles and links.
+      # Not uploaded (yet): a proof that the firmware compiles and links. It holds no secrets,
+      # so it could become an artifact once releases are decided (ADR 0015).
 
       - name: Save cargo and the build
         if: always() && steps.cache.outputs.cache-hit != 'true'

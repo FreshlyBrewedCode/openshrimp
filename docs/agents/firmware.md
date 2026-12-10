@@ -170,8 +170,9 @@ ADR 0009, step 1. The hub side (`openshrimp device add/list/remove`, `--lan`) is
   another hub.
 - **Forget the hub** (to pair the board with another hub, or a hub with a new config dir), the
   key stays:
-  - hold **KEY** (the **right** one of the three buttons, GPIO 10) while the board boots, for 3 s
-    (the boot screen stays meanwhile), or
+  - hold **KEY** (the **right** one of the three buttons, GPIO 10) while the board boots, for 3 s,
+    then let go (the boot screen stays meanwhile; a button still held after 15 s is stuck and
+    forgets nothing, `keys: KEY still held after 15 s`), or
   - the serial command `forget-hub`: `./with-env.sh ./flash.sh --send forget-hub $PORT 10`.
 
   The next hub that lets the board in becomes its hub.
@@ -226,6 +227,12 @@ the heap while it lives; `NK` ends after frame 2, pairing lives as long as the s
 sealed `hello` and owns the link: every message is sealed under the socket's lock (main loop,
 audio task) into a buffer kept with the socket, and opened in place into a buffer `Net` keeps
 (no allocation per message once grown).
+
+**The watchdog** (the device review): from the main loop's start the task watchdog watches the
+main task as well as the idle task, with a 30 s time-out, and a task that does not check in
+restarts the board (`NUM|wdt|main|…` at the start; ESP-IDF's settings until then). The loop
+checks in at least once a second. Before, the watchdog only printed, and a main loop that hung
+left the board frozen until its power was cut.
 
 **Measured on the board** (#132, 2026-12-10, the desk board on the user's hub over the LAN,
 the screen on, release build `0.1.0+104ee0f`):
@@ -394,8 +401,11 @@ recogniser, the hit areas, the rule set, the CST92xx report), so the simulator d
 - **The main loop:** touch events do not clear the layouts a move reuses. A contact down wakes a
   dimmed or dark screen and does nothing else (`Idle::touch`), is ignored while asleep by the
   Sleep tile (the controller sleeps then: command mode, `D1 05`; a reset wakes it), ends a
-  preview, and on a live option (the scene still for 0.4 s) shows it pressed (the hold's fill,
-  whole). A gesture goes to the tiles (`touch::rules::control`), the overlay
+  preview, and on a live option shows it pressed (the hold's fill, whole). **Live** (the device
+  review, `touch::live`): nothing moves, and the scene and the option's widget stood still for
+  0.4 s **before the finger landed**: an ask that arrives, moves or changes in place under a
+  resting finger answers nothing (`input: … changed under the finger; not answered`). A held
+  left or right does not answer an ask that changed while it was held either. A gesture goes to the tiles (`touch::rules::control`), the overlay
   (`Overlay::touch`) or the scene (`touch::rules::scene`: `tap`, `choose` with "got it",
   `button top|bottom`, `dismiss`); a flick down from the top band opens the tiles from anywhere.
 - **The hold's word:** left held on a notice shows "Dismiss" where its byline's time was
@@ -560,7 +570,10 @@ buttons, the link and the frame loop. Flashed and measured on the board in #123 
   a press acts as before.
 - **While it is open** every short press goes to `Overlay::press` (its events: `listen-end`,
   `talk` `dismiss` / `no` / `yes`), never to the hub's OS; left and right holds answer nothing
-  (no option fills under it). The middle hold still opens the control centre and powers off.
+  (no option fills under it). The middle hold still opens the control centre and powers off;
+  **a listen of this device ends there** (the device review): whenever the overlay cannot be
+  seen (the tiles, "Keep holding", "Off", a preview, a dark panel) it says `dismiss` and the
+  microphone closes (`NUM|talk|hidden|listen_ends|…`).
   The screen stays lit (`idle.hold`); a `talk` that opens the overlay wakes a dimmed or dark
   screen. The link going down while it listens or thinks shows "I lost the connection. Try
   again." for 5 s (`Overlay::lost`, `NUM|talk|link_lost|was=…`); anything else closes (the hub
@@ -627,7 +640,12 @@ and the gain come from there.
   while the overlay listens, this device opened it and the link is live; it stops on the middle
   press (`listen-end`), left (`talk` `dismiss`), 8 s without speech, the hub's `stop` (any reason;
   `cap` turns the overlay to the dots at once and sends nothing: the hub transcribes what it
-  has), a `talk` that changes the state, and the link going down. Only the device the exchange
+  has), a `talk` that changes the state, the link going down, the overlay hidden (above), and
+  **35 s after the `listen-start` in any case** (`overlay::LISTEN_CAP_MS`, the device review: the
+  hub's cap is 30 s of audio; should its `stop` never come, the device ends the listen as the
+  middle press does). The socket's audio gate closes whenever the capture stops, and opens only
+  for a capture this `listen-start` started, once it is on the wire. 25 I2S reads in a row
+  that bring no block end a capture (`NUM|capture|error|…`) instead of spinning the audio task. Only the device the exchange
   belongs to listens again (`Overlay::mine`: it opened the exchange or sent the sentence the reply
   answers; the protocol README's "Listening the hub opens"); a `listen-start` made while the hub's messages are
   handled goes out after them, and only while the link is live (never from the outbox after a
@@ -702,7 +720,9 @@ left a hole in the nonces that the hub can never open past. Now:
 
 **Why a connection closed** is always in the log now: `NUM|link|close|by=board|reason=…` for the
 board's own closes (`open-failed` after `NUM|link|open_fail|…`: a frame from the hub did not open,
-out of order or damaged; `send-failed-…`; `link-thread-ended-…`; `clear-text-on-v3`; `forget-hub`;
+out of order or damaged; `send-failed-…`; `link-thread-ended-…`; `clear-text-on-v3`;
+`clear-text-on-encrypted-link` (a text frame after `NK`: the hub sends only sealed frames there,
+so it is never obeyed); `frame-too-large` (a frame over 65,535 bytes, `net::MAX_FRAME`); `forget-hub`;
 `pair-asked`; …), `NUM|link|close|by=wifi` (the station dropped), and
 `NUM|link|close|by=socket|…|talk=…|capture=…|since_listen_start_ms=…` when the hub closed it or the
 client gave up (the `websocket_client` / `transport_base` error line and `NUM|ws|event_error|…`

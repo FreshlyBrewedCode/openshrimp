@@ -62,16 +62,21 @@ impl Keys {
     pub fn load(partition: EspDefaultNvsPartition, radio_on: bool) -> anyhow::Result<Self> {
         let nvs = EspNvs::new(partition, NAMESPACE, true)?;
         let mut buf = [0u8; 32];
-        let stored = match nvs.get_blob(SEED, &mut buf)? {
-            Some(b) if b.len() == 32 => match Identity::from_seed(&buf) {
-                Ok(id) => Some(id),
-                Err(e) => {
-                    log::warn!("keys: the stored seed is unusable ({e:?}); drawing a new key");
-                    None
-                }
+        // The length first (the device review): a blob longer than the buffer is an error from
+        // NVS, and that error used to end `main`: a reboot, and the same at every boot.
+        let stored = match nvs.blob_len(SEED)? {
+            Some(32) => match nvs.get_blob(SEED, &mut buf)? {
+                Some(b) if b.len() == 32 => match Identity::from_seed(&buf) {
+                    Ok(id) => Some(id),
+                    Err(e) => {
+                        log::warn!("keys: the stored seed is unusable ({e:?}); drawing a new key");
+                        None
+                    }
+                },
+                _ => None,
             },
-            Some(_) => {
-                log::warn!("keys: the stored seed has the wrong length; drawing a new key");
+            Some(n) => {
+                log::warn!("keys: the stored seed has the wrong length ({n}); drawing a new key");
                 None
             }
             None => None,
@@ -93,10 +98,23 @@ impl Keys {
                 id
             }
         };
+        // A binding that does not read (another length, a read error) counts as none: the
+        // board then binds to the next hub that lets it in, instead of failing to boot.
         let mut hub = [0u8; HUB_ID_LEN];
-        let hub = match nvs.get_blob(HUB, &mut hub)? {
-            Some(b) if b.len() == HUB_ID_LEN => Some(hub),
-            _ => None,
+        let hub = match nvs.blob_len(HUB) {
+            Ok(Some(HUB_ID_LEN)) => match nvs.get_blob(HUB, &mut hub) {
+                Ok(Some(b)) if b.len() == HUB_ID_LEN => Some(hub),
+                _ => None,
+            },
+            Ok(None) => None,
+            Ok(Some(n)) => {
+                log::warn!("keys: the stored hub id has the wrong length ({n}); none");
+                None
+            }
+            Err(e) => {
+                log::warn!("keys: the stored hub id does not read ({e}); none");
+                None
+            }
         };
         let pin = store::load(&Nvs(&nvs));
         Ok(Self {

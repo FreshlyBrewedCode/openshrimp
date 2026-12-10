@@ -467,7 +467,7 @@ paste. That registers a new redirect address and is not built here.
   | Request                                                                               | Result                                                                                                         |
   | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
   | `subscribe` / `unsubscribe`                                                           | topics `hub`, `shrimps`, `apps`, `connections`, `asks`, `settings`, `screen:<shrimp>`                          |
-  | `answer {ask, value}`                                                                 | `{counted: true}`, or `{counted: false, by, value, label}` when another came first                             |
+  | `answer {ask, value, rev?}` (`rev`: the ask's, since talk ownership, #163)            | `{counted: true}`, or `{counted: false, by, value, label}` when another came first                             |
   | `set-approval {connection, tool, mode}`                                               | `{before, after}` (the undo is the same request with `before`)                                                 |
   | `set-app {app, on}`                                                                   | `{on}`                                                                                                         |
   | `forget-shrimp {shrimp}`                                                              | `{}`                                                                                                           |

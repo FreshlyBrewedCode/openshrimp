@@ -95,7 +95,15 @@ export class OwnerAsks {
   list(): AskItem[] {
     const now = this.s.clock.now();
     for (const [id, s] of this.settled) if (s.until <= now) this.settled.delete(id);
-    const open = this.open().filter((a) => !this.settled.has(a.id));
+    const all = this.open();
+    // An answer that did not count (a Yes without a revision to an app's connection call, #163)
+    // shows the card again under the same id with the next revision: a new question, open again.
+    for (const a of all) {
+      const s = this.settled.get(a.id)?.item;
+      if (s && s.rev !== undefined && a.rev !== undefined && s.rev !== a.rev)
+        this.settled.delete(a.id);
+    }
+    const open = all.filter((a) => !this.settled.has(a.id));
     for (const a of open) this.lastSeen.set(a.id, a);
     // Forget views of asks that are neither open nor settled (gone unanswered: dismissed).
     const keep = new Set([...open.map((a) => a.id), ...this.settled.keys()]);
@@ -122,6 +130,8 @@ export class OwnerAsks {
           { label: "Yes", value: "yes" },
         ],
         ...(a.loosen ? { loosening: a.loosen } : {}),
+        // What the shrimps show it at: the phone's answer names it, like a shrimp's (#100).
+        rev: this.s.hub.talkRev().now,
       });
     for (const w of this.s.hub.snapshot().widgets) {
       const item = this.widgetAsk(w.id, w.owner, w.spec, w.state, on);
@@ -154,6 +164,9 @@ export class OwnerAsks {
     const label = text("Label")[0];
     const details = text("Detail");
     const since = (root.props as { since?: unknown }).since;
+    // The widget's revision as the shrimps have it (`define`/`patch`): an ask's card is defined
+    // anew at every change (#163), so an answer naming it never answers a replaced question.
+    const rev = this.s.hub.get(id)?.rev;
     return {
       id: `widget:${id}`,
       source: app ? "app" : "agent",
@@ -167,6 +180,7 @@ export class OwnerAsks {
         value: String(o.value),
       })),
       ...(details.length ? { detail: { body: details.join("\n") } } : {}),
+      ...(rev !== undefined ? { rev } : {}),
     };
   }
 
@@ -184,14 +198,24 @@ export class OwnerAsks {
   /**
    * The phone answers. The first answer counts: an ask settled already says who answered; one
    * that is not there (never was, or left unanswered) is `not-found`.
+   *
+   * `rev` is the ask's revision as the phone showed it (`AskItem.rev`), checked like a shrimp's
+   * (talk ownership, #100): a stale one is refused (`conflict`) and the ask stays open; a Yes
+   * without it never approves an outside action (an app from before it sends none).
    */
   answer(
     askId: string,
     value: string,
     phone: { name: string; fingerprint: string; trusted: boolean },
+    rev?: number,
   ):
     | { ok: true; result: OwnerResults["answer"] }
-    | { ok: false; code: "not-found" | "invalid" | "refused"; message: string; fix: string } {
+    | {
+        ok: false;
+        code: "not-found" | "invalid" | "refused" | "conflict";
+        message: string;
+        fix: string;
+      } {
     const late = this.settled.get(askId);
     if (late?.item.answered) return { ok: true, result: lost(late.item.answered) };
     // Make sure the view is current (the ask may have just arrived).
@@ -215,14 +239,21 @@ export class OwnerAsks {
       };
     const by = `phone "${phone.name}"`;
     if (askId.startsWith("talk:")) {
-      const r = this.s.talk!.answer(value === "yes", by, askId.slice(5), {
-        kind: "phone",
-        name: phone.name,
-        trusted: phone.trusted,
-      });
+      const r = this.s.talk!.answer(
+        value === "yes",
+        by,
+        askId.slice(5),
+        { kind: "phone", name: phone.name, trusted: phone.trusted },
+        // No party: the phone answers what it sees but never owns the exchange (no microphone).
+        rev !== undefined ? { rev } : {},
+      );
       if (!r.ok) {
         const won = this.settled.get(askId)?.item.answered;
         if (won) return { ok: true, result: lost(won) };
+        if (r.code === "stale")
+          return { ok: false, code: "conflict", message: r.error, fix: STALE_FIX };
+        if (r.code === "unnamed")
+          return { ok: false, code: "refused", message: r.error, fix: UNNAMED_FIX };
         return {
           ok: false,
           code: r.status === 403 ? "refused" : "not-found",
@@ -235,15 +266,27 @@ export class OwnerAsks {
       }
       return { ok: true, result: { counted: true } };
     }
-    const r = this.s.hub.chooseAsOwner(askId.slice(7), value, phone);
+    const r = this.s.hub.chooseAsOwner(askId.slice(7), value, phone, rev);
     if (!r.ok) {
       const won = this.settled.get(askId)?.item.answered;
       if (won) return { ok: true, result: lost(won) };
+      if (r.error === "stale")
+        return {
+          ok: false,
+          code: "conflict",
+          message: "the ask changed meanwhile",
+          fix: STALE_FIX,
+        };
       return { ok: false, code: "not-found", message: r.error, fix: "This question is gone." };
     }
     return { ok: true, result: { counted: true } };
   }
 }
+
+/** For the person: their answer named a version of the ask that changed meanwhile. */
+const STALE_FIX = "That changed. Look again.";
+/** For the person: an app that names no revision may not say Yes to an outside action. */
+const UNNAMED_FIX = "Update the app to say Yes to this here.";
 
 /** The answer did not count: who answered first, and how. */
 function lost(a: Answered): OwnerResults["answer"] {

@@ -464,6 +464,48 @@ describe("approvals at run time follow the tool's setting", () => {
     ).toThrow("mail/x: its result is too large for an app");
   });
 
+  test("the phone's Yes on the app's ask names the card's revision like a shrimp's (#161 × #163)", async () => {
+    const w = world();
+    await keptAndApproved(w);
+    const plain = new FakeDevice(w.hub);
+    plain.send(hello());
+    const ask = askWidgetId("mail-count", "mail", "mark_read");
+    plain.send({
+      t: "event",
+      kind: "choose",
+      widget: "mail-count.from.m1",
+      element: "choice",
+      value: "read",
+    });
+    await w.settle();
+    expect(w.hub.has(ask)).toBe(true);
+    const phone = { name: "pixel", fingerprint: "aa:bb" };
+    const first = w.hub.get(ask)!.rev;
+    // A stale revision: refused at once; the card stays as it was.
+    expect(w.hub.chooseAsOwner(ask, "yes", phone, first - 1)).toEqual({
+      ok: false,
+      error: "stale",
+    });
+    await w.settle();
+    expect(w.hub.get(ask)!.rev).toBe(first);
+    expect(w.mail.calls.map((c) => c.tool)).toEqual(["list_unread"]);
+    // No revision (an app from before talk ownership): it does not count; the card is asked
+    // again with the next revision.
+    expect(w.hub.chooseAsOwner(ask, "yes", phone)).toMatchObject({ ok: true });
+    await w.settle();
+    expect(w.mail.calls.map((c) => c.tool)).toEqual(["list_unread"]);
+    expect(w.lines.some((l) => /from phone pixel names no revision/.test(l))).toBe(true);
+    const again = w.hub.get(ask)!.rev;
+    expect(again).toBeGreaterThan(first);
+    // The card's revision now: it counts, by the phone.
+    expect(w.hub.chooseAsOwner(ask, "yes", phone, again)).toMatchObject({ ok: true });
+    await w.settle();
+    expect(w.mail.calls.map((c) => c.tool)).toEqual(["list_unread", "mark_read"]);
+    expect(w.lines).toContain(
+      "audit: connection mail/mark_read: app mail-count (event), asked, yes (phone pixel) → done in 0 ms",
+    );
+  });
+
   test("its Yes on the app's ask counts; a No from anyone counts", async () => {
     const desk = deviceKey();
     const w = world({ paired: [{ name: "desk", key: desk.key }] });

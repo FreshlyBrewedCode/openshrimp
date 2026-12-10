@@ -237,8 +237,17 @@ export const OwnerRequest = z.discriminatedUnion("op", [
   /** Start (or keep) getting these topics: a `snapshot` each, then `change`s. */
   req("subscribe", { topics: z.array(TopicName).min(1).max(16) }),
   req("unsubscribe", { topics: z.array(TopicName).min(1).max(16) }),
-  /** Answer an ask by its id; the first answer counts, phone or shrimp. */
-  req("answer", { ask: z.string().min(1).max(128), value: z.string().min(1).max(32) }),
+  /**
+   * Answer an ask by its id; the first answer counts, phone or shrimp. `rev`: the ask's `rev` as
+   * the phone showed it (sent only when the ask carried one: an older hub's strict schema refuses
+   * the field). A stale one is refused (`conflict`) and the ask stays open; a Yes without it never
+   * approves an outside action (talk ownership, #100 × #156).
+   */
+  req("answer", {
+    ask: z.string().min(1).max(128),
+    value: z.string().min(1).max(32),
+    rev: z.number().int().min(0).max(0xffff_ffff).optional(),
+  }),
   /** A tool runs or asks; both apply at once (a paired phone is trusted, #104). */
   req("set-approval", { connection: Name, tool: z.string().min(1).max(128), mode: ToolMode }),
   /** An app on (resumed) or off (paused). */
@@ -359,6 +368,12 @@ export interface AskItem {
   detail?: { fields?: { label: string; value: string }[]; body?: string; note?: string };
   /** The agent asked to loosen a tool: this ask is that request. */
   loosening?: { connection: string; tool: string };
+  /**
+   * The ask's revision as the shrimps show it (the talk state's `rev` for `talk:`, the widget's
+   * `rev` for `widget:`): an answer names it, so a question replaced meanwhile is never answered
+   * blind (#100). Absent from a hub before talk ownership; the app then sends none.
+   */
+  rev?: number;
   /** Settled: by whom and how. It stays a moment, then leaves. */
   answered?: { value: string; label: string; by: "phone" | "shrimp" | "hub"; name?: string };
 }

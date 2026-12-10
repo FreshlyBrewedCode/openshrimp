@@ -10,11 +10,15 @@ import {
   type Talk,
 } from "@openshrimp/protocol";
 import { SCHEMA_VERSION } from "@openshrimp/schema";
+import { linkSync } from "@openshrimp/link/bun";
+import { OwnerLink, OwnerRequestError } from "@openshrimp/owner-client";
+import { fromBase64url, linkUrl, type AskItem } from "@openshrimp/protocol";
 import type { OutsideAnswer } from "./connections/approver.ts";
 import { FakeBrain, type FakeTurn } from "./brain/fake.ts";
 import { DeviceStore } from "./devices.ts";
 import { NOTE_MS, STALE_REFUSED, UNNAMED_YES_REFUSED } from "./hub.ts";
 import { loadLinkKey } from "./link-key.ts";
+import { OWNER_TICK_MS } from "./owner/service.ts";
 import { serve, type Serving } from "./server.ts";
 import { BUBBLES, OWNER_RECENT_MS, replyAwaitsMs } from "./talk.ts";
 import { deviceKey, ManualClock, SecureDevice } from "./test-kit.ts";
@@ -539,6 +543,123 @@ describe("compatibility: firmware that sends no revision and ignores mine", () =
     expect(env.lines.some((l) => /dismissed by device desk .*the turn is cancelled/.test(l))).toBe(
       true,
     );
+  });
+});
+
+/** A phone enrolled on this hub (kind `phone`), linked in the owner role over the real link. */
+async function phone(env: Env, name = "pixel") {
+  const k = deviceKey();
+  env.devices.enrol(name, k.key, { device: "phone", profile: "phone", firmware: "app-test" });
+  const link = new OwnerLink({
+    url: linkUrl(`http://127.0.0.1:${env.serving.port}`),
+    link: linkSync,
+    identity: { key: fromBase64url(k.key)!, sign: async (p) => k.sign(p) },
+    pin: { hubId: env.serving.hub.hubId, key: env.serving.linkKey.public, name: "hub" },
+    app: "openshrimp-app/test",
+    backoff: [50],
+    requestTimeoutMs: 15_000,
+  });
+  link.start();
+  cleanups.push(() => link.stop());
+  await until("the phone's link", () => link.state.get().kind === "connected");
+  const asks = link.topic<AskItem[]>("asks");
+  cleanups.push(asks.subscribe(() => {}));
+  return { link, asks };
+}
+
+/** Wait for the phone's asks topic (pushed on the hub's tick, which runs on the manual clock). */
+async function phoneSees(
+  env: Env,
+  p: Awaited<ReturnType<typeof phone>>,
+  ok: (a: AskItem[]) => boolean,
+) {
+  const end = Date.now() + 4000;
+  while (!ok(p.asks.get() ?? [])) {
+    if (Date.now() > end) throw new Error("timed out waiting for the phone's asks");
+    env.clock.advance(OWNER_TICK_MS);
+    await Bun.sleep(5);
+  }
+}
+
+/** A request's refusal code (or "ok"). */
+async function refusal(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+    return "ok";
+  } catch (e) {
+    if (e instanceof OwnerRequestError) return e.code;
+    throw e;
+  }
+}
+
+describe("the phone and the exchange (#161 × #163)", () => {
+  test("the phone answers an outside ask by its id and revision: without one never, a stale one is refused; the board keeps the exchange", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    const p = await phone(env);
+    event(a, { kind: "listen-start" });
+    event(a, { kind: "listen-end", text: "wait for it" });
+    await until("thinking", () => last(a)?.state === "thinking");
+    expect(last(a)).toMatchObject({ mine: true });
+    let answer: OutsideAnswer | null = null;
+    void env.serving.talk
+      .askOutside({ tool: "mail/send", question: "Send the mail?" })
+      .then((r) => (answer = r));
+    await until("the question", () => last(a)?.state === "approval");
+    await phoneSees(env, p, (l) => l.some((x) => x.source === "talk"));
+    const ask = p.asks.get()!.find((x) => x.source === "talk")!;
+    // The phone sees what the board shows, at the same revision.
+    expect(ask.rev).toBe(last(a)!.rev!);
+    // No revision (an app from before talk ownership): never a Yes to an outside action.
+    expect(await refusal(p.link.request("answer", { ask: ask.id, value: "yes" }))).toBe("refused");
+    // A stale revision: refused, the question stays.
+    expect(
+      await refusal(
+        p.link.request("answer", {
+          ask: ask.id,
+          value: "yes",
+          rev: (ask.rev! + 0x8000_0000) % 0x1_0000_0000,
+        }),
+      ),
+    ).toBe("conflict");
+    expect(answer).toBeNull();
+    expect(env.serving.hub.talkState().state).toBe("approval");
+    // Named: it counts, by the phone.
+    expect(await p.link.request("answer", { ask: ask.id, value: "yes", rev: ask.rev! })).toEqual({
+      counted: true,
+    });
+    await until("the answer", () => answer !== null);
+    expect(answer).toMatchObject({ yes: true, by: 'phone "pixel"' });
+    // The phone answered but owns nothing: the turn goes on, and the exchange is still the
+    // board's (its microphone): the talk state after the answer says so.
+    await until("the turn goes on", () => last(a)?.state === "thinking");
+    expect(last(a)).toMatchObject({ mine: true });
+    expect(env.serving.hub.talkOwnerNow()).not.toBeNull();
+    expect(env.lines.some((l) => /phone pixel.*not the owner|device undefined/.test(l))).toBe(
+      false,
+    );
+  });
+
+  test("a phone is never the owner of what the brain says by itself: with no board, nobody owns it", async () => {
+    const env = start();
+    const p = await phone(env);
+    // The phone answers the brain's own question: it counts, and it speaks for nobody's microphone.
+    const sim = await connect(env, sideKey, "lab-sim", "lab-0.1");
+    event(sim, { kind: "listen-start" });
+    event(sim, { kind: "listen-end", text: "approve it" });
+    await until("the question", () => last(sim)?.state === "approval");
+    await phoneSees(env, p, (l) => l.some((x) => x.source === "talk"));
+    const ask = p.asks.get()!.find((x) => x.source === "talk")!;
+    expect(await p.link.request("answer", { ask: ask.id, value: "yes", rev: ask.rev! })).toEqual({
+      counted: true,
+    });
+    await until("the reply", () => last(sim)?.state === "reply");
+    sim.close();
+    env.clock.advance(OWNER_RECENT_MS + 1000);
+    expect(env.serving.hub.firstTrustedBoard()).toBeNull();
+    env.serving.talk.speakUp("Shall I water the plants?", false);
+    await until("the ask on the phone", () => env.serving.hub.talkState().state === "reply");
+    expect(env.serving.hub.talkOwnerNow()).toBeNull();
   });
 });
 

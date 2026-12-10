@@ -54,7 +54,8 @@ export function AskScreen({ id }: { id: string }) {
   const answer = async (o: AskOption) => {
     setFix(null);
     try {
-      const r = await hub.answer(a.id, o.value);
+      // What this screen showed: a question replaced meanwhile is refused, never answered blind.
+      const r = await hub.answer(a.id, o.value, a.rev);
       if (r.counted) setMine(o.value);
       else setLost({ by: r.by, label: r.label });
     } catch (e) {

@@ -515,11 +515,12 @@ class OwnerSession {
         for (const t of m.topics) this.sent.delete(t);
         return ok();
       case "answer": {
-        const r = this.svc.asks.answer(m.ask, m.value, {
-          name: phone.name,
-          fingerprint: phone.fingerprint,
-          trusted: this.trusted,
-        });
+        const r = this.svc.asks.answer(
+          m.ask,
+          m.value,
+          { name: phone.name, fingerprint: phone.fingerprint, trusted: this.trusted },
+          m.rev,
+        );
         if (!r.ok) return fail(r.code, r.message, r.fix);
         this.say(
           `answered ${m.ask} with ${m.value}${r.result.counted ? "" : ` (late: ${r.result.by} answered first)`}`,

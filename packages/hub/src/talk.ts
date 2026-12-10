@@ -830,12 +830,13 @@ export class TalkFlow {
       this.log(`talk: a yes from ${by} to ${a.tool} does not count (needs a yes on a shrimp)`);
       return { ok: false, status: 403, error: SHRIMP_YES_ONLY };
     }
-    // A Yes to an outside action from a device must name the question and what it showed:
-    // firmware before talk ownership sends no revision, and its Yes never counts there.
+    // A Yes to an outside action from a device or the phone must name the question and what it
+    // showed: firmware (or an app) before talk ownership sends no revision, and its Yes never
+    // counts there.
     if (
       yes &&
       a.settle &&
-      source?.kind === "device" &&
+      (source?.kind === "device" || source?.kind === "phone") &&
       (approval === undefined || from.rev === undefined)
     ) {
       this.log(

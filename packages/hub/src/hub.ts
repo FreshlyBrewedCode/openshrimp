@@ -1499,15 +1499,27 @@ export class Hub {
    * encrypted, paired link (the owner role exists only there); the app's ask, the `ask` tool and
    * the agents hear it as they hear a shrimp's, with `phone` set. Refused when the widget is gone
    * (someone answered first) or the value is not one of its options.
+   *
+   * `rev`: the widget's revision the phone showed (`AskItem.rev`). One that is not the widget's
+   * now answered a question replaced meanwhile: refused (`stale`), the ask stays (#100). Absent
+   * (an app from before talk ownership): its Yes never approves an app's connection call
+   * (apps/mcp.ts), as a shrimp's without one.
    */
   chooseAsOwner(
     id: string,
     value: string,
     phone: { name: string; fingerprint: string },
+    rev?: number,
   ): Result<{ label: string }> {
     const w = this.widgets.get(id);
     if (!w || this.os.widgets.some((x) => x.id === id && x.leaving !== undefined))
       return { ok: false, error: "gone" };
+    if (rev !== undefined && rev !== w.rev) {
+      this.log(
+        `${w.id}: a choice from the phone ${phone.name} answered rev ${rev}, not ${w.rev}: it changed meanwhile; refused`,
+      );
+      return { ok: false, error: "stale" };
+    }
     const element = Object.entries(w.spec.elements).find(
       ([, el]) => el.type === "Choice" || el.type === "PhoneOption",
     );
@@ -1536,6 +1548,7 @@ export class Hub {
         by,
         encryptedAndPaired: true,
         phone: true,
+        ...(rev !== undefined ? { rev } : {}),
       });
     this.emit({
       kind: "choose",
@@ -1548,6 +1561,7 @@ export class Hub {
       device: `phone ${phone.name} (${phone.fingerprint})`,
       name: phone.name,
       phone: true,
+      ...(rev !== undefined ? { rev } : {}),
     });
     return { ok: true, label: option.label };
   }

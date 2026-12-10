@@ -194,6 +194,7 @@ export function toAsk(a: AskItem): Ask {
     options: [first, last],
     ...(a.detail ? { detail: a.detail } : {}),
     ...(a.loosening ? { loosening: a.loosening } : {}),
+    ...(a.rev !== undefined ? { rev: a.rev } : {}),
     ...(a.answered
       ? {
           answered: {
@@ -573,8 +574,9 @@ export class RealHubClient implements HubClient {
     await this.req("set-approval", { connection, tool, mode });
   }
 
-  async answer(ask: string, value: string): Promise<AnswerOutcome> {
-    return this.req("answer", { ask, value });
+  async answer(ask: string, value: string, rev?: number): Promise<AnswerOutcome> {
+    // The revision only when the ask carried one: an older hub's strict schema refuses the field.
+    return this.req("answer", { ask, value, ...(rev !== undefined ? { rev } : {}) });
   }
 
   async setRole(role: Role["id"], provider: string, model: string): Promise<void> {

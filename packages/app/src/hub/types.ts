@@ -168,6 +168,11 @@ export interface Ask {
   detail?: AskDetail;
   /** An agent asked to loosen an approval: this ask is that request. */
   loosening?: { connection: string; tool: string };
+  /**
+   * The ask's revision as the hub sent it; `answer` names it, so a question replaced meanwhile
+   * is never answered blind. Absent from a hub before talk ownership (the answer then names none).
+   */
+  rev?: number;
   /** Settled: by whom and how. An answered ask stays a moment, then leaves `asks`. */
   answered?: { value: string; by: "phone" | "shrimp" | "hub"; shrimp?: string };
 }
@@ -315,8 +320,11 @@ export interface HubClient {
 
   /** Open asks, the newest first. */
   readonly asks: Live<Ask[]>;
-  /** Answers an ask; the first answer counts, phone or shrimp. */
-  answer(ask: string, value: string): Promise<AnswerOutcome>;
+  /**
+   * Answers an ask; the first answer counts, phone or shrimp. `rev`: the ask's `rev` as shown
+   * (a stale one is refused with `conflict`; a Yes without one never approves an outside action).
+   */
+  answer(ask: string, value: string, rev?: number): Promise<AnswerOutcome>;
 
   readonly settings: Live<Settings>;
   setRole(role: Role["id"], provider: string, model: string): Promise<void>;

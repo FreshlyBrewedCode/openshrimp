@@ -885,9 +885,34 @@ and the gain come from there.
   settled within about 8).
 - **The level:** every 100 ms the task sends the main loop a reading (RMS and peak, dBFS). The
   overlay's bars follow it in 8 steps from −60 dBFS (flat) to −30 (the design's bars), redrawn
-  only when the step changes (`NUM|talk_frame|listening|…|level=true`); above −52 dBFS counts as
-  speech (it holds the 8 s silence close). The night room is −62 at this gain, speech −42.
+  only when the step changes (`NUM|talk_frame|listening|…|level=true`). Whether it is speech
+  (the microphone turns to waves; it holds the 8 s silence close) is `shrimp_core::audio::
+SpeechGate`'s, a new one per listen: speech is some dB above the room as measured in that
+  listen (core.md, "Speech"), not a fixed level. `NUM|talk|first_speech|rms_dbfs=…|floor_dbfs=…`
+  and `NUM|talk|speech_ends|…` say what it decided. The night room is −62 at this gain, speech −42.
 - **`hello`** says `"audio": true`.
+
+**Speech: what a board run should measure** (the gate's constants are guesses until then; not
+run yet). With the user at the desk, in the safe window, the board on USB:
+
+1. **The room for a minute:** a listen with nobody speaking (and the 35 s cap twice), at the
+   desk's usual state (the fan, the computer) and quiet: the histogram of the 100 ms readings
+   (`rms_dbfs`, 1 dB bins), their 10th percentile and their spread. This sets
+   `SPEECH_MIN_DBFS` and `SPEECH_ON_DB` (the spread of the room must sit below the floor + 6).
+2. **Speech at the desk:** the person reading a sentence at 50 cm and at 1 m, normal and quiet:
+   the readings during words and in the pauses between them (sets `SPEECH_ON_DB`,
+   `SPEECH_OFF_DB`, `SPEECH_OFF_READINGS`).
+3. **The settling:** the first 1 s of ten listens (each 100 ms reading): when it reaches the
+   room (sets `SETTLE_MS`; today 500).
+4. **Sounds that are not speech:** a key pressed, typing for 2 s, a cup set down, a door: how
+   many readings above the room each makes (sets `SPEECH_ON_READINGS`).
+5. **The result:** ten listens with nobody speaking all close at 8 s (`talk: closes (no speech
+for 8 s)` and no `first_speech`), ten with a sentence turn to waves within 300 ms of the first
+   word and close 8 s after the last.
+
+Every listen logs what it read when its capture ends: `NUM|talk|levels|floor_dbfs=…|
+speech_heard=…|hist=-62:41,-61:73,…` (1 dB bins of its 100 ms readings after the settling, from
+`SpeechGate::levels`), next to `first_speech` / `speech_ends` with the floor at that moment.
 
 **When a send stalls** (the first spoken playtest: the board closed the link three times
 0.14 to 3.6 s after a `listen-start`; the hub logged nothing of its own). ESP-IDF's WebSocket
@@ -907,8 +932,9 @@ left a hole in the nonces that the hub can never open past. Now:
   default (5,760 bytes): 11,520 (`CONFIG_LWIP_TCP_SND_BUF_DEFAULT`) **hung lwIP's task at boot
   on the board** (the task watchdog every 10 s, `CPU 0: tiT`, right after Wi-Fi started; seen
   2026-12-10). The 2 s wait, not the buffer, is what keeps the link through a stall;
-- the first 500 ms of a listen never count as speech (`SETTLING_US`): a codec that has just
-  started read −50 dBFS at ~220 ms in a quiet room and turned the microphone to waves at once;
+- the first 500 ms of a listen never count as speech (`audio::SETTLE_MS` in the core's gate): a
+  codec that has just started read −50 dBFS at ~220 ms in a quiet room and turned the microphone
+  to waves at once;
 - Wi-Fi power save is off while the microphone streams (`NUM|wifi|power_save=false`, back on
   after);
 - a sealed frame the client did not write while still connected is sent once more (it is still

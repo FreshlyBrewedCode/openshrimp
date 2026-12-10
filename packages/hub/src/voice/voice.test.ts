@@ -316,6 +316,24 @@ describe("voice: set up or not, and who may send audio", () => {
     );
   });
 
+  test("a refused board pressing again and again logs once per kind, not per press or frame", async () => {
+    const env = await start({ lanAllowUnsigned: true });
+    const d = new FakeDevice(env.serving.hub, { lan: true });
+    d.send(hello({ device: "board", audio: true }));
+    for (let i = 0; i < 5; i++) env.speak(tone(1000), "pcm16", d);
+    expect(d.of("stop")).toHaveLength(5);
+    expect(env.lines.filter((l) => l.includes("dropped audio from device board"))).toHaveLength(1);
+    expect(
+      env.lines.filter((l) => l.includes("talk: refused a listen-start from device board")),
+    ).toHaveLength(1);
+    expect(
+      env.lines.filter((l) => l.includes("talk: refused a listen-end from device board")),
+    ).toHaveLength(1);
+    // The shared refusal log keeps room for a real refusal (it summarises past 20 a minute).
+    expect(env.lines.some((l) => l.includes("more than 20 in a minute"))).toBe(false);
+    expect(d.closed).toBeNull();
+  });
+
   test("--remote-talk lets a LAN device send audio", async () => {
     const env = await start({ remoteTalk: true, lanAllowUnsigned: true });
     const d = new FakeDevice(env.serving.hub, { lan: true });

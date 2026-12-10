@@ -30,7 +30,7 @@ import { bearerToken, type TokenStore } from "./tokens.ts";
 import { modelStatus } from "./voice/model.ts";
 import { WorkerSpeech, type SpeechToText } from "./voice/speech.ts";
 import { Voice } from "./voice/voice.ts";
-import { toBase64url } from "@openshrimp/protocol";
+import { MAX_AUDIO_FRAME, toBase64url } from "@openshrimp/protocol";
 
 export const DEVICE_PATH = "/device";
 export const MCP_PATH = "/mcp";
@@ -88,6 +88,29 @@ export function isLoopbackHost(host: string | null, allowed: readonly string[] =
   if (!host) return false;
   const name = host.replace(/:\d+$/, "").toLowerCase();
   return LOOPBACK_NAMES.has(name) || allowed.includes(name);
+}
+
+/**
+ * Headers a reverse proxy adds (`tailscale serve` sets `X-Forwarded-For` and the
+ * `Tailscale-User-*` ones). A request carrying one came through a proxy, whatever its `Host`
+ * says: a proxy may pass on a `Host` its client chose, so `Host: 127.0.0.1` alone does not make a
+ * request one from this machine.
+ */
+const PROXY_HEADERS = [
+  "forwarded",
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-real-ip",
+  "tailscale-user-login",
+] as const;
+
+/**
+ * The request came from this machine: a loopback `Host` (not an `--allow-host` name) and no
+ * proxy's headers. What only this machine may do (open pairing, the local key's unsigned device,
+ * the full `/health`) checks this.
+ */
+export function fromThisMachine(headers: Headers): boolean {
+  return isLoopbackHost(headers.get("host")) && !PROXY_HEADERS.some((h) => headers.has(h));
 }
 
 /** No Origin (not a browser) or a page on a loopback (or allowed) host, e.g. the design lab's. */
@@ -414,7 +437,10 @@ export function serve(opts: ServeOptions): Serving {
     });
 
   const websocket: WebSocketHandler<SocketData> = {
-    maxPayloadLength: 4096,
+    // The largest frame a device sends: an audio frame (`MAX_AUDIO_FRAME`), on version 3 inside
+    // a transport message (its kind byte and the 16-byte tag). JSON stays at `MAX_DEVICE_MESSAGE`
+    // (hub.ts checks it); a larger frame closes the socket (Bun, code 1009).
+    maxPayloadLength: MAX_AUDIO_FRAME + 1 + 16,
     open(ws: ServerWebSocket<SocketData>) {
       // Version 3: the handshake first (secure-link.ts), which then connects to the hub.
       if (ws.data.v3) {
@@ -479,6 +505,11 @@ export function serve(opts: ServeOptions): Serving {
       const path = url.pathname;
 
       if (path === "/health" && req.method === "GET") {
+        // Behind an --allow-host name anyone on that network asks: only that this is a hub (the
+        // simulator's page checks it). The counts, the states, the secret store and the names
+        // of the connections are for this machine.
+        if (!fromThisMachine(req.headers))
+          return json({ ok: true, service: "openshrimp-hub", version: hub.version });
         const connected = hub.connectedDevices();
         const encrypted = connected.filter((d) => d.encrypted).length;
         return json({
@@ -525,8 +556,9 @@ export function serve(opts: ServeOptions): Serving {
 
       if (path === DEVICE_PATH) {
         const remote = srv.requestIP(req)?.address ?? "?";
-        // Under an --allow-host name it came through a proxy: someone on that network.
-        const proxied = !isLoopbackHost(req.headers.get("host"));
+        // Under an --allow-host name (or with a proxy's headers) it came through a proxy:
+        // someone on that network.
+        const proxied = !fromThisMachine(req.headers);
         const v3 = wantsV3(url) ? { v3: true } : {};
         // A tool on this machine that shows the local key (voice say) gets in unsigned.
         const token = bearerToken(req.headers);
@@ -553,7 +585,7 @@ export function serve(opts: ServeOptions): Serving {
       // Pairing (#125): the CLI's flow, on a loopback name with the local key only.
       if (path === PAIR_PATH || path.startsWith(`${PAIR_PATH}/`)) {
         const token = bearerToken(req.headers);
-        if (!isLoopbackHost(req.headers.get("host")) || token === null || !isSayKey(token)) {
+        if (!fromThisMachine(req.headers) || token === null || !isSayKey(token)) {
           log(`refused api pair: ${token ? "not the local key" : "no key"}`);
           return json(
             { error: "pairing is opened on the hub's machine: openshrimp device pair" },

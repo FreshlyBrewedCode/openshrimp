@@ -395,6 +395,34 @@ describe("without --dev every device pairs (the simulator too)", () => {
 });
 
 describe("the CLI's way in: /api/pair on loopback with the local key", () => {
+  test("/health behind an --allow-host name says only that this is a hub", async () => {
+    const h = hub({ allowHosts: ["shrimp.example.ts.net"] });
+    const far = await (
+      await fetch(`${h.serving.url}/health`, { headers: { Host: "shrimp.example.ts.net" } })
+    ).json();
+    expect(far).toEqual({ ok: true, service: "openshrimp-hub", version: "test" });
+    const near = (await (await fetch(`${h.serving.url}/health`)).json()) as Record<string, unknown>;
+    expect(near).toMatchObject({ service: "openshrimp-hub", connections: [], talk: "idle" });
+  });
+
+  test("a request through a proxy may not open the window, even with the local key and Host 127.0.0.1", async () => {
+    const h = hub({ allowHosts: ["shrimp.example.ts.net"] });
+    const proxies: Record<string, string>[] = [
+      { Host: "shrimp.example.ts.net" },
+      { "X-Forwarded-For": "100.64.0.9" },
+      { "Tailscale-User-Login": "someone@example.com" },
+    ];
+    for (const headers of proxies) {
+      const r = await fetch(`${h.serving.url}/api/pair`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${h.key}`, ...headers },
+        body: "{}",
+      });
+      expect(r.status).toBe(403);
+    }
+    expect(h.serving.pairing.isOpen).toBe(false);
+  });
+
   test("no key or a token: 403; one window at a time; codes are six digits; nobody asks yet: 409", async () => {
     const h = hub();
     expect((await h.api("", "POST", {}, null)).status).toBe(403);

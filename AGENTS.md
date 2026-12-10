@@ -29,7 +29,7 @@ main checkout. Never copy anything from it into the repo.
 - `packages/hub`: the controller as a Bun process: device link, MCP server, apps, the brain over ACP,
   voice, connections, the secret store, pairing
 - `packages/lab`: the React design lab and OS simulator
-- `packages/app`: the phone app (a PWA), served by the hub under `/app/`; on a mock of the hub for now
+- `packages/app`: the phone app (a PWA), served by the hub under `/app/`; on the real hub over the owner role (`packages/owner-client`), or a mock (`?fixture=`)
 - `integrations/`: harness integrations (`claude-code`: the plugin whose hooks report sessions to the hub)
 - `crates/`: `shrimp-core` (the Rust core: layout, collapse, display list, rasterizer, touch, overlay),
   `shrimp-link` and `shrimp-link-wasm` (the encrypted link), `shrimp-render` (host renders and

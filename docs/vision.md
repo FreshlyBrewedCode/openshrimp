@@ -64,8 +64,9 @@ The defaults serve the first group; the escape hatches serve the second.
    keeps running, with live data from the services you connected, no code from you. Over time
    you build up your own collection.
 4. **A companion app.** Setup over Bluetooth, handoff for anything fiddly, and a pocket mode in
-   which the phone is the hub. _(The phone app's shell exists, on a mock; how it reaches the hub:
-   [ADR 0014](https://github.com/FreshlyBrewedCode/openshrimp/pull/141), proposed.)_
+   which the phone is the hub. _(The phone app exists: it is enrolled at the hub and answers,
+   pairs and sets up over the owner role on the encrypted link;
+   [ADR 0014](adr/0014-the-phone-app-and-the-hub.md), proposed, partly decided.)_
 5. **The reef.** Give a shrimp to a friend or family member and let it join your reef, so they
    get the benefits without hosting anything.
 6. **Sharing.** Apps and plugins that people publish and others pick up, maybe a marketplace.

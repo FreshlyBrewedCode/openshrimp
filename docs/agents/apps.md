@@ -281,7 +281,14 @@ const mails = Array.isArray(r.data) ? r.data : [];
 - **A press is the consent for one call:** a run started by the user pressing a button of the
   app's **own** widget on a shrimp whose Yes counts (encrypted and paired) may make **one** call
   of a tool that asks without asking again (the audit line says "pressed on its widget").
-  Pressed on any other shrimp, the app's ask follows.
+  Pressed on any other shrimp, the app's ask follows. **Only on the widget as the app drew it**
+  (#140's review): an agent with the compose grant (the brain) may change any widget, so a press
+  on one changed since the app drew it is no consent (logged: "changed since the app drew it"),
+  and the app's ask follows.
+- **An approved app's results count as a connection's content for the brain:** while any app may
+  call a connection's tool (an approved `mcp:` grant), the brain's `WebFetch` asks in every
+  session, since the app's widgets (`list`), `app_call`, `app_test` and `app_list` can carry a
+  mail's text to it.
 - **Scheduled runs do not nag:** at most one open ask per app and tool (another run that hits
   it while it is open is "not allowed this time" at once); a No or a time-out from a run nobody
   started (a schedule, a load) keeps that tool quiet for such runs for 30 minutes. A held call
@@ -306,6 +313,7 @@ One place: `MCP_LIMITS` in `apps/mcp.ts`.
 | calls per hour, per app and connection   | 60     | held: "not allowed this time: the app called mail 60 times in the last hour … (next in N minutes)" |
 | calls per hour, per connection, all apps | 120    | held: the same, "for all apps together"                                                            |
 | one call                                 | 30 s   | the connection "did not answer in 30 s": a problem (below)                                         |
+| one result into the sandbox              | 512 k  | characters of text plus structured content; the call throws "its result is too large for an app"   |
 | a run that may call `tools.mcp`          | 60 s   | wall time, not counting the wait for an ask (at most 60 s more)                                    |
 | an ask                                   | 60 s   | no answer is a No                                                                                  |
 | quiet after a No from a scheduled run    | 30 min | that tool does not ask again from scheduled runs                                                   |

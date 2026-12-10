@@ -56,7 +56,9 @@ openshrimp connection add gmail --url https://gmailmcp.googleapis.com/mcp/v1 --o
 openshrimp connection add calendar --url https://calendarmcp.googleapis.com/mcp/v1 --oauth-client google
 ```
 
-Each prints its tools at once (they list without a sign-in): reading runs, changing asks.
+Each prints its tools at once (they list without a sign-in): reading runs, changing asks. The
+hub refuses a sign-in at Google's for an address that is not `https://….googleapis.com`, so a
+mistyped or look-alike address fails here instead of receiving a Google token.
 
 ## 4. Sign in, once per connection (2–3 minutes)
 
@@ -98,6 +100,31 @@ Ask the shrimp something that reads ("what's my next event?", "any mail from Rob
 Then something that sends: the hub asks first (the tool is set to ask), and Google asks again
 ("gmail asks: Allow … to send this email? …"); both need a **Yes from the shrimp on the
 encrypted link, or `openshrimp say --yes`**. Look at the audit lines in the hub's log.
+
+## Recommended settings before the first real mail (#140's review)
+
+- **Keep every tool that changes things on `asks`** (the default): sending, drafting, labels,
+  trash, events. Never `connection allow` a send or an invite: the hub's question shows the
+  recipient, and Google asks again for sends and outside invitations. Reading tools run.
+- **Apps:** approve an app's grants (`openshrimp app approve <id>`) only for read tools, or for
+  a write you expect it to make; `openshrimp app show <id>` names each tool in words. While an
+  approved app reads mail, the brain's web fetch asks in every session (its widgets can carry a
+  mail's text to it).
+- **The brain's shell:** each `Bash` call asks on the shrimp with the command's start and end; a
+  Yes runs it as your account. Say No to anything you don't recognise. To take the shell away
+  while real mail is connected, give the assistant's `acp` in `~/.config/openshrimp/brain.json`
+  a `deny` list (it replaces the default one, so repeat it; [hub.md](hub.md#roles-brainjson)),
+  then `systemctl --user restart openshrimp-hub`:
+
+  ```json
+  "deny": ["Bash", "Monitor", "RemoteTrigger", "PushNotification", "SendToProject",
+           "SendToProjectContext", "Artifact", "ArtifactComments", "ArtifactData",
+           "DesignSync", "ListAgents", "SendMessage"]
+  ```
+
+- **Paired browsers:** a paired simulator's Yes counts for one outside action (not for
+  loosening a setting). `openshrimp device list` shows them; `openshrimp device remove <name>`
+  for any you don't use.
 
 ## The refresh token's lifetime: find out at the first sign-in
 

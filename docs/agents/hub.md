@@ -519,7 +519,17 @@ The interface the talk flow uses (`Brain` in `brain/brain.ts`):
   everywhere). The harness's other tools only reach the table when Claude Code asks: what it
   runs without asking in its mode `default` (read-only commands, its task list, its own
   scheduling) runs. The hub writes the question from the tool and its input
-  (`May I run "git push"?`, `May I write ~/notes.md?`), cut to the bubble.
+  (`May I run "git push"?`, `May I write ~/notes.md?`), cut to the bubble; a command longer than
+  100 characters shows its start and its end, so a tail can't hide behind the cut.
+
+  **Refused without asking (#140's review):** a file tool on the hub's own files (its data,
+  config and state dirs outside the brain's folder: the app requests `openshrimp app approve |
+answer` drop, the local key, the secret store, the devices), and a shell command that names
+  those dirs, `say.key`, `requests/`, a secrets file, or the CLI's `openshrimp app | say | secret
+| connection | device | token | voice` (`bun run hub …`). Paths are compared with symbolic
+  links resolved (in the folder check too). Through them one habitual Yes would let the brain
+  approve its own app or answer its own outside action. The shell rule is a tripwire, not a
+  fence: a command's Yes is the user's account.
 
 - `onUnprompted(handler)`: **turns the brain starts by itself.** When Claude Code works with no
   prompt of ours open (a background task finished, its own scheduling fired), its session state
@@ -1217,8 +1227,11 @@ CLI) → accepted`.
 
 - **Content from outside is data:** the brain's instructions say so in one line, and once a
   connection's result reached a session, the harness's `WebFetch` asks for the rest of that
-  session (until the daily rotation): a mail cannot talk the brain into sending what it read out
-  in a URL without the person seeing it. A web search still runs. A changing tool the owner set
+  session: a mail cannot talk the brain into sending what it read out in a URL without the
+  person seeing it. The mark is kept in `<data dir>/brain/untrusted.json` (a restart resumes the
+  session), passes to the next session when the daily rotation hands a summary over, and holds
+  for every session while an app is approved to call a connection's tool (its widgets and
+  results reach the brain too; #140's review). A web search still runs. A changing tool the owner set
   to `runs` stays the owner's choice.
 - **Tests:** `connections/fake-server.ts` is a fake MCP server (stdio or `--http`; 16 mail and
   calendar tools, read and changing ones, one without an annotation, a tool error, a thrown
@@ -1243,9 +1256,19 @@ authorization spec (2026-07-28). The walkthrough for Google's servers, with the 
 - **What it asks for:** the connection's `--scope`; else, for a server the hub knows (Google's
   Gmail and Calendar servers, `oauth/scopes.ts`), the scopes Google's setup pages name; else the
   server's challenge or all its metadata's `scopes_supported` (the spec's order). Shown before
-  the browser opens, in plain words where the hub knows them. (Google's Gmail metadata lists
-  `https://mail.google.com/` too, deleting for good included: the hub does not ask for it unless
-  told.)
+  the browser opens, in plain words where the hub knows them. The known servers are matched in
+  any spelling of their address (case, a trailing slash, a query). **Never from a server's own
+  list:** `https://mail.google.com/` (everything, deleting for good included) and Google's full
+  `calendar` scope (sharing included) are dropped from a challenge or `scopes_supported`; only
+  `--scope` asks for them (#140's review).
+- **Where a sign-in may go (#140's review):** a connection whose sign-in is Google's
+  (`accounts.google.com`) must be on `https://….googleapis.com` (a Google token works for every
+  Google API its scopes allow, so it never goes to a look-alike address). A pre-registered
+  client's secret goes only to its own authorization server: a Google client (an id ending in
+  `.apps.googleusercontent.com`) only to Google's, and any client only to the issuer its other
+  connections signed in at. A token is sent only to the address it was issued for (its
+  resource): a connection whose address changed says "sign in again". Renewal and revocation
+  check the issuer again (the SDK refuses metadata whose issuer is not its address).
 - **`connection login <name>`** talks to the running hub with its local key (`brain/say.key`,
   like `device pair`; same `--port` and `--data-dir` as `serve`). The hub discovers the
   authorization server (the resource's metadata, RFC 9728, then RFC 8414 / OpenID), checks the

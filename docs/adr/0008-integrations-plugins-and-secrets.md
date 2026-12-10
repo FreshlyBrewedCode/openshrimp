@@ -202,3 +202,12 @@ on|off`, `mayConfirmLoosening`); one action's Yes stays as above.
 > mail server do not get the account throttled. Each app call gets an audit line like the
 > brain's (`app <id> (<why>)` in it). `connections/` gained one entry point for this
 > (`Connections.callForApp`, `for-apps.ts`); the decisions live in `apps/mcp.ts`.
+
+> **Amended 2026-12-10 (#140's review, before the first real account).** The brain's harness
+> tools never reach the hub's own files (the app requests, the local key, the secret store),
+> not even with a Yes; the "web fetch asks after a connection's content" mark survives a restart
+> and the daily rotation, and holds while an app is approved to call a connection's tool; a
+> press is an app's consent only on its widget as the app drew it; a Google sign-in only with
+> Google's servers, a pre-registered client's secret only to its own issuer, a token only to the
+> address it was issued for, and never `https://mail.google.com/` from a server's own list.
+> Details: [agents/hub.md](../agents/hub.md), [agents/apps.md](../agents/apps.md).

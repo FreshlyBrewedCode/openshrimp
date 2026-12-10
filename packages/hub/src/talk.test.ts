@@ -22,8 +22,13 @@ import {
   BUBBLES,
   ERROR_MS,
   handoverPrompt,
+  CHARS_PER_LINE,
   LISTEN_MS,
+  MESSAGE_LINE_MS,
+  MESSAGE_MS,
   messageMs,
+  PAGE_LINES,
+  pagesMs,
   REPLY_ENDS_MS,
   REPLY_AIM,
   REPLY_LIMIT,
@@ -36,6 +41,7 @@ import { memoryDirectory } from "./device-auth.ts";
 import { mayTalk, TALK_REFUSED } from "./hub.ts";
 import { deviceKey, FakeDevice, hello, ManualClock, signedHelloV3 } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
+import tokens from "@openshrimp/schema/tokens.json" with { type: "json" };
 
 // The talk flow end to end against the fake brain: a sentence in (the API, the CLI, a device),
 // the fake brain's tool calls through the hub's real MCP server with the brain's token, the
@@ -591,11 +597,75 @@ describe("the overlay's events (#118)", () => {
     await until(() => !env.serving.talk.busy);
   });
 
-  test("a reply that ends stays 4 s; a longer one than a bubble holds, a message's time", () => {
+  test("a reply that ends stays 4 s; a longer one than a bubble holds, all its pages' time", () => {
     expect(replyEndsMs("Done.")).toBe(REPLY_ENDS_MS);
     expect(replyEndsMs("x".repeat(60))).toBe(REPLY_ENDS_MS);
-    expect(replyEndsMs("x".repeat(140))).toBe(messageMs("x".repeat(140)));
-    expect(replyEndsMs("x".repeat(140))).toBe(4000 + 8 * 1500);
+    // Up to four lines (68 characters at 17): one page, a message's time.
+    expect(replyEndsMs("x".repeat(68))).toBe(messageMs("x".repeat(68)));
+    // 140 characters: nine lines at 17, pages of 4, 4 and 1 (8.5 + 8.5 + 4 s).
+    expect(replyEndsMs("x".repeat(140))).toBe(8500 + 8500 + 4000);
+    expect(pagesMs("x".repeat(140))).toBe(21_000);
+  });
+
+  test("a paged reply stays at least as long as the device's pages take (#118)", () => {
+    // The device: pages of four lines, each a message's time of its lines (shrimp_core::overlay);
+    // its lines hold more than 17 characters at its floor size, so it has at most the hub's lines.
+    const O = tokens.profiles["square-240"].metrics.Overlay;
+    expect([O.messageMs, O.lineMs, O.lines.at(-1)]).toEqual([
+      MESSAGE_MS,
+      MESSAGE_LINE_MS,
+      PAGE_LINES,
+    ]);
+    const device = (lines: number) => {
+      let ms = 0;
+      for (let left = lines; left > 0; left -= PAGE_LINES)
+        ms += O.messageMs + O.lineMs * (Math.min(PAGE_LINES, left) - 1);
+      return ms;
+    };
+    for (let n = 61; n <= REPLY_LIMIT; n++) {
+      const hubLines = Math.ceil(n / CHARS_PER_LINE);
+      for (let lines = 1; lines <= hubLines; lines++)
+        expect(replyEndsMs("x".repeat(n))).toBeGreaterThanOrEqual(device(lines));
+    }
+    // The case on the board: a reply in two pages (4 + 1 lines) needs 12.5 s; the previous hub
+    // closed it after 4 s, the first draft of this one after 11.5 s (mid second page).
+    expect(device(5)).toBe(12_500);
+    expect(replyEndsMs("x".repeat(90))).toBeGreaterThanOrEqual(12_500);
+  });
+
+  test("a long reply stays on the device until its last page has had its time", async () => {
+    // 118 characters: two pages on the device (it turns the first after 8.5 s).
+    const long =
+      "Your pasta timer runs twelve minutes. I will tell you when it is done, and then the sauce needs five minutes on low.";
+    const env = await start([[reply(long)], [reply(long, false)]]);
+    await env.api("", { text: "set a pasta timer" });
+    await until(() => !env.serving.talk.busy);
+    expect(env.last()).toMatchObject({ state: "reply", text: long });
+    env.clock.advance(pagesMs(long) - 1);
+    expect(env.last().state).toBe("reply");
+    env.clock.advance(1);
+    expect(env.last().state).toBe("idle");
+    // A long reply that awaits: the shrimp listens only after its pages.
+    await env.api("", { text: "and then?" });
+    await until(() => !env.serving.talk.busy);
+    env.clock.advance(pagesMs(long) - 1);
+    expect(env.last()).toMatchObject({ state: "reply", awaits: true });
+    env.clock.advance(1);
+    expect(env.last().state).toBe("listening");
+  });
+
+  test("a typed listen-start leaves a question on show alone (a turn the brain started itself)", async () => {
+    const env = await start([]);
+    const turn = env
+      .brain()
+      .startUnprompted([{ approval: "Bash", input: { command: "ls" } }, reply("ok")]);
+    await until(() => env.last().state === "approval");
+    expect(env.serving.talk.busy).toBe(false);
+    env.device.send({ t: "event", n: 1, kind: "listen-start" });
+    expect(env.last().state).toBe("approval");
+    expect(env.lines.some((l) => l.includes("a question waits for its answer"))).toBe(true);
+    await env.api("/answer", { yes: false });
+    await turn;
   });
 
   test("a device that may not talk gets a calm bubble of its own, not a hanging overlay", async () => {

@@ -95,12 +95,39 @@ export function messageMs(text: string): number {
 export const BUBBLE_CHARS = 60;
 
 /**
+ * Lines on one page of a long reply (the overlay's last `lines` in `tokens.json`): past them the
+ * device pages, each page staying a message's time of its own lines (`shrimp_core::overlay`).
+ */
+export const PAGE_LINES = 4;
+
+/**
+ * How long the device needs to show `text` once, page by page: the sum of each page's message
+ * time, as `shrimp_core::overlay::Fit::page_at` turns them. The lines are estimated at
+ * `CHARS_PER_LINE` (17), more than the device's real ~21 at its floor size, so the estimate errs
+ * long: the device then shows its first page again for a moment, never closes mid-page. One
+ * page (up to `PAGE_LINES` lines) is `messageMs`.
+ */
+export function pagesMs(text: string): number {
+  const lines = Math.max(1, Math.ceil(text.length / CHARS_PER_LINE));
+  const full = Math.floor((lines - 1) / PAGE_LINES);
+  const last = lines - full * PAGE_LINES;
+  const page = (n: number) => MESSAGE_MS + MESSAGE_LINE_MS * (n - 1);
+  return full * page(PAGE_LINES) + page(last);
+}
+
+/**
  * How long a reply that ends stays after the turn ends: `REPLY_ENDS_MS` when it fits one bubble;
  * a longer one, which the device shows smaller or in pages (`shrimp_core::overlay::fit`), stays
- * a message's time of its lines at 17 characters (#118), at least what its pages take.
+ * as long as all its pages take (`pagesMs`; #118). A two-page reply closed after its first page
+ * on the board before this (the device turns a page of four lines after 8.5 s).
  */
 export function replyEndsMs(text: string): number {
-  return text.length <= BUBBLE_CHARS ? REPLY_ENDS_MS : Math.max(REPLY_ENDS_MS, messageMs(text));
+  return text.length <= BUBBLE_CHARS ? REPLY_ENDS_MS : Math.max(REPLY_ENDS_MS, pagesMs(text));
+}
+
+/** How long a reply that awaits shows before the shrimp listens: all its pages, once. */
+export function replyAwaitsMs(text: string): number {
+  return pagesMs(text);
 }
 
 /** What the old session is asked at the daily rotation. */
@@ -507,6 +534,12 @@ export class TalkFlow {
   listenStart(by: string): TalkResult {
     if (this.busy || this.closed)
       return { ok: false, status: 409, error: "busy: the shrimp is still on the last sentence" };
+    // As for voice (`listenFor`): a question on show keeps the overlay (another device's
+    // double press must not hide it while it waits for its answer).
+    if (this.view().state === "approval")
+      return { ok: false, status: 409, error: "a question waits for its answer" };
+    // A turn the brain started by itself gives way, as to a typed sentence.
+    if (this.turn?.unprompted && !this.turn.dismissed) this.supersede(this.turn);
     this.log(`talk: ${by} listens`);
     this.show({ t: "talk", state: "listening" }, LISTEN_MS);
     return { ok: true, talk: this.view() };
@@ -903,8 +936,10 @@ export class TalkFlow {
       this.show({ t: "talk", state: "reply", text: b.text }, replyEndsMs(b.text));
       return;
     }
-    this.show({ t: "talk", state: "reply", text: b.text, awaits: true }, messageMs(b.text), () =>
-      this.show({ t: "talk", state: "listening" }, LISTEN_MS),
+    this.show(
+      { t: "talk", state: "reply", text: b.text, awaits: true },
+      replyAwaitsMs(b.text),
+      () => this.show({ t: "talk", state: "listening" }, LISTEN_MS),
     );
   }
 

@@ -54,6 +54,7 @@
 
 mod audio;
 mod bench;
+mod boot;
 mod buttons;
 mod clock;
 mod console;
@@ -80,6 +81,7 @@ use esp_idf_svc::{
     nvs::EspDefaultNvsPartition,
     sys,
 };
+use shrimp_core::boot::{Leave, Mode as BootMode, Stage};
 use shrimp_core::buttons::Button;
 use shrimp_core::control::{self, Control, Effect as CcEffect, Page};
 use shrimp_core::display::{compose_cached, Cmd, DisplayList, LayoutCache};
@@ -163,13 +165,15 @@ pub fn heap() -> (u32, u32) {
     }
 }
 
-/// The task watchdog over the main loop (the device review). Until now the watchdog watched
+/// The task watchdog over the main task (the device review). Until then the watchdog watched
 /// only the idle task and printed: a main loop that hung (a lock never let go, an I2C read that
 /// never returned) or was starved by a task above it left the board frozen on the desk until
-/// its power was cut. From the loop's start the main task is watched too, and a task that does
-/// not check in within [`WDT_MS`] (the loop checks in at least once a second) restarts the
-/// board. Set at run time, so the boot keeps ESP-IDF's settings.
-fn watch_main_loop() {
+/// its power was cut. The main task is watched too, and a task that does not check in within
+/// [`WDT_MS`] (the loop checks in at least once a second) restarts the board. Since safe mode
+/// (#105) from the first line of `main`: a boot that hangs in a stage restarts and the stage
+/// is blamed (`boot::enter` feeds it), and an idle task starved at boot (the bench's hung
+/// network task, which only printed every 10 s) restarts too.
+fn watch_main() {
     let cfg = sys::esp_task_wdt_config_t {
         timeout_ms: WDT_MS,
         // The C6's one core: its idle task stays watched, as before.
@@ -400,13 +404,15 @@ enum Showing {
     Handover,
     /// The hub's scene; with the "Reconnecting" strip while the link is down.
     Hub(Option<Why>),
+    /// Safe mode's card, for the whole boot (#105); `true`: the owner asked for it.
+    Safe(bool),
 }
 
 impl Showing {
     /// Drawn by the splash (an empty frame with the card under it), not by a widget.
     fn splash(&self) -> bool {
         match self {
-            Showing::Boot | Showing::Connected | Showing::Handover => true,
+            Showing::Boot | Showing::Connected | Showing::Handover | Showing::Safe(_) => true,
             Showing::NoHub(w) => !matches!(
                 w,
                 Why::Refused(_) | Why::NotPaired(_) | Why::SignInFailed(_) | Why::OtherHub
@@ -634,20 +640,36 @@ fn main() -> anyhow::Result<()> {
     });
     log_heap("boot");
     let t_boot = now_us();
+    // Safe mode (#105): the watchdog first, then the record of the boots before this one says
+    // how this one comes up (`boot`, `shrimp_core::boot`). From here on nothing ends `main`:
+    // a stage either fails soft (skipped, noted in `status`), or, for the power and the panel
+    // (nothing can be shown), halts with a slow retry.
+    watch_main();
+    let boot_rec = boot::start();
+    let mode = boot_rec.mode();
+    let (tx, rx) = mpsc::channel::<Event>();
+    // The console before any stage: it works in a halt and in safe mode (the boot's commands
+    // run on its own thread, `boot::command`).
+    if let Err(e) = console::start(tx.clone()) {
+        log::warn!("console: no serial commands ({e})");
+    }
+    if matches!(mode, BootMode::Halt { .. }) {
+        boot::halt();
+    }
 
-    let p = Peripherals::take()?;
-    let sysloop = EspSystemEventLoop::take()?;
-    let nvs = EspDefaultNvsPartition::take()?;
-
-    // Power and panel: the PMIC's rails on, the panel power-cycled (it has no reset line).
+    // Power: the PMIC's rails on.
+    boot::enter(Stage::Power);
+    let (p, sysloop) = match (Peripherals::take(), EspSystemEventLoop::take()) {
+        (Ok(p), Ok(s)) => (p, s),
+        (Err(e), _) | (_, Err(e)) => boot::failed(Stage::Power, &e),
+    };
     let i2c_cfg = i2c::I2cConfig::new().baudrate(Hertz(100_000));
-    let mut pmic = pmic::Pmic::new(i2c::I2cDriver::new(
-        p.i2c0,
-        p.pins.gpio8,
-        p.pins.gpio7,
-        &i2c_cfg,
-    )?);
-    pmic.init()?;
+    let i2c = i2c::I2cDriver::new(p.i2c0, p.pins.gpio8, p.pins.gpio7, &i2c_cfg)
+        .unwrap_or_else(|e| boot::failed(Stage::Power, &e));
+    let mut pmic = pmic::Pmic::new(i2c);
+    if let Err(e) = pmic.init() {
+        boot::failed(Stage::Power, &e);
+    }
     let boot_battery = match pmic.battery() {
         Ok(b) => {
             log::info!("NUM|battery|boot|{}", b.fields());
@@ -677,11 +699,20 @@ fn main() -> anyhow::Result<()> {
             6000
         }
     };
-    let mut panel = panel::Panel::new(PCLK_HZ, (screen::STRIP_MAX * panel::H * 2) as usize)?;
-    pmic.panel_power_cycle()?;
-    panel.init()?;
-    let mut screen = screen::Screen::new(panel)?;
+    // The panel: power-cycled (it has no reset line), initialised.
+    boot::enter(Stage::Panel);
+    let mut panel = panel::Panel::new(PCLK_HZ, (screen::STRIP_MAX * panel::H * 2) as usize)
+        .unwrap_or_else(|e| boot::failed(Stage::Panel, &e));
+    if let Err(e) = pmic.panel_power_cycle() {
+        boot::failed(Stage::Panel, &e);
+    }
+    if let Err(e) = panel.init() {
+        boot::failed(Stage::Panel, &e);
+    }
+    let mut screen =
+        screen::Screen::new(panel).unwrap_or_else(|e| boot::failed(Stage::Panel, &e));
     log_heap("screen");
+    boot::enter(Stage::Splash);
 
     let mut locals = Locals {
         no_hub: (Why::Wifi, screens::no_hub(&Why::Wifi)),
@@ -689,18 +720,34 @@ fn main() -> anyhow::Result<()> {
         confirm: control::confirm_widget(),
         forget: (String::new(), control::forget_widget("")),
     };
-    // The title card (#147): the orange shrimp and the word, before anything is connected.
+    // The title card (#147): the orange shrimp and the word, before anything is connected. In
+    // safe mode its safe state (#105), for the whole boot.
+    let safe_card = match mode {
+        BootMode::Safe { suspect } => Some(suspect.is_none()),
+        _ => None,
+    };
     let t = now_us();
-    let list = splash::card(&Card::Boot, &FontMeasure);
+    let list = splash::card(
+        &safe_card.map_or(Card::Boot, |asked| Card::Safe { asked }),
+        &FontMeasure,
+    );
     let compose_us = now_us() - t;
-    let d = screen.show(list, Filter::Bilinear, false, false)?;
+    let d = screen
+        .show(list, Filter::Bilinear, false, false)
+        .unwrap_or_else(|e| boot::failed(Stage::Splash, &e));
     log::info!(
         "NUM|boot_screen|compose_us={compose_us}|render_us={}|draw_us={}|strips={}",
         d.render_us,
         d.total_us,
         d.strips
     );
-    let mut showing = Showing::Boot;
+    let mut showing = safe_card.map_or(Showing::Boot, Showing::Safe);
+    if let Err(e) = buttons::start(tx.clone()) {
+        log::warn!("buttons: not read ({e})");
+        boot::soft("buttons");
+    }
+    // Safe mode's way out: left and right held together (`shrimp_core::boot::Leave`).
+    let mut leave = safe_card.map(|_| Leave::default());
     let mut tune = Tune {
         nearest: true,
         paced: true,
@@ -708,8 +755,31 @@ fn main() -> anyhow::Result<()> {
         slow_fps: 20,
         floor: true,
     };
-    let forget_at_boot = key_held_at_boot();
-    let mut store = store::Store::open(nvs.clone())?;
+    // Storage: KEY held at boot, NVS, the settings. A partition that does not open, or a
+    // namespace that does not, leaves the defaults (and no network: the key is there).
+    let (forget_at_boot, nvs) = if mode.on(Stage::Storage) {
+        boot::enter(Stage::Storage);
+        let forget = key_held_at_boot();
+        match EspDefaultNvsPartition::take() {
+            Ok(n) => (forget, Some(n)),
+            Err(e) => {
+                log::warn!("storage: NVS did not open ({e}); the defaults, no network");
+                boot::soft("storage");
+                (false, None)
+            }
+        }
+    } else {
+        (false, None)
+    };
+    let mut store = match nvs.clone().map(store::Store::open) {
+        Some(Ok(s)) => s,
+        Some(Err(e)) => {
+            log::warn!("settings: not readable ({e}); the defaults, not kept");
+            boot::soft("settings");
+            store::Store::none()
+        }
+        None => store::Store::none(),
+    };
     let mut settings = store.load();
     log::info!("settings: {}", settings.line());
     // Too low to start (#147): "Plug me in" for 3 s, then off. Only on the battery (no USB), and
@@ -719,12 +789,14 @@ fn main() -> anyhow::Result<()> {
         .filter(|b| !b.usb && b.present && b.percent.is_some_and(|p| p <= LOW_BATTERY_PERCENT))
     {
         log::warn!("NUM|battery|too_low_to_start|{}", b.fields());
-        screen.show(
+        if let Err(e) = screen.show(
             splash::card(&Card::LowBattery, &FontMeasure),
             Filter::Bilinear,
             false,
             false,
-        )?;
+        ) {
+            log::warn!("power: the low battery card was not drawn ({e})");
+        }
         std::thread::sleep(Duration::from_millis(splash::LOW_BATTERY_MS as u64));
         match pmic.power_off(settings.power_off_dry) {
             Ok(r) => log::info!("power: too low to start; off ({r:?})"),
@@ -789,40 +861,52 @@ fn main() -> anyhow::Result<()> {
     let mut battery: Option<(pmic::Battery, i64)> = None;
     let mut os_frames = 0u32;
 
-    let (tx, rx) = mpsc::channel::<Event>();
     // Voice capture (#123): the audio task, started at the first listen; and the main loop's own
     // way into its channel (the bench's scenes).
     let mut capture = audio::Capture::new(tx.clone());
     let tx_local = tx.clone();
     // The link thread's way back (#132).
     let tx_link = tx.clone();
-    if let Err(e) = console::start(tx.clone()) {
-        log::warn!("console: no serial commands ({e})");
+    // The network: Wi-Fi, the key, the link's plan. Off in safe mode when storage or the
+    // network is the suspect; a Wi-Fi driver that does not start leaves the device offline.
+    let net_on = mode.on(Stage::Network) && nvs.is_some();
+    if net_on {
+        boot::enter(Stage::Network);
+    } else if mode.on(Stage::Network) {
+        log::warn!("net: no storage, so no key and no network this boot");
     }
-    if let Err(e) = buttons::start(tx.clone()) {
-        log::warn!("buttons: not read ({e})");
-    }
-    // Touch (#145): the panel's controller on the interrupt; None if it could not start.
-    let touch_cmd = match touch::start(p.pins.gpio5, p.pins.gpio11, tx.clone()) {
-        Ok(c) => Some(c),
-        Err(e) => {
-            log::warn!("touch: not read ({e})");
+    // Setup over USB (ADR 0010 section 4): the Wi-Fi and the hub's address from NVS, or this
+    // build's values written there first (the migration); none: "Set me up over USB". Read
+    // whenever storage is up (also in safe mode, for `setup-status`). No record, a record that
+    // does not open, or a password that does not join is never a boot failure: the device shows
+    // "Set me up over USB" or "Joining Wi-Fi", and setup over USB stays possible.
+    let mut record = match nvs.clone().map(setup::Record::open) {
+        Some(Ok(r)) => Some(r),
+        Some(Err(e)) => {
+            log::warn!("setup: the record did not open ({e}); this build's values, this boot");
+            boot::soft("setup");
             None
         }
+        None => None,
     };
-    // Setup over USB (ADR 0010 section 4): the Wi-Fi and the hub's address from NVS, or this
-    // build's values written there first (the migration); none: "Set me up over USB".
-    let mut record = setup::Record::open(nvs.clone())?;
-    let (boot_values, baked) = record.boot();
+    let (boot_values, baked) = match record.as_mut() {
+        Some(r) => r.boot(),
+        None => setup::Record::boot_without(),
+    };
     let mut set_up = shrimp_core::setup::Setup::new(&boot_values, baked);
-    // The station starts either way (`wifi-scan` needs it, and the key's RNG the radio).
-    let mut net = Some(net::Net::start(
-        p.modem,
-        sysloop,
-        nvs.clone(),
-        tx,
-        boot_values.net.as_ref(),
-    )?);
+    // The station starts whenever the network is on, set up or not (`wifi-scan` needs it, and
+    // the key's RNG the radio).
+    let mut net = match nvs.clone().filter(|_| net_on) {
+        Some(n) => match net::Net::start(p.modem, sysloop, n, tx, boot_values.net.as_ref()) {
+            Ok(n) => Some(n),
+            Err(e) => {
+                log::warn!("net: Wi-Fi did not start ({e}); offline this boot");
+                boot::soft("wifi");
+                None
+            }
+        },
+        None => None,
+    };
     drop(boot_values);
     if set_up.not_set_up() {
         log::warn!("setup: no Wi-Fi set up: \"Set me up over USB\" (openshrimp device setup)");
@@ -835,14 +919,29 @@ fn main() -> anyhow::Result<()> {
     log_heap("wifi_started");
 
     // The key: drawn after Wi-Fi started, so the RNG has the radio's entropy (without Wi-Fi,
-    // `Keys::load` switches the ADC entropy source on for the draw).
-    let mut keys = keys::Keys::load(nvs, net.is_some())?;
+    // `Keys::load` switches the ADC entropy source on for the draw). Without storage, a key for
+    // this boot only (it connects to nothing).
+    let mut keys = match nvs.filter(|_| net_on).map(|n| keys::Keys::load(n, net.is_some())) {
+        Some(Ok(k)) => k,
+        other => {
+            if let Some(Err(e)) = other {
+                log::warn!("keys: not readable ({e}); offline this boot");
+                boot::soft("keys");
+                net = None;
+            }
+            keys::Keys::none().expect("keys: no seed from the RNG")
+        }
+    };
     let fingerprint = keys.identity.fingerprint();
     let public_key = keys.identity.public_base64url();
     log_key(&keys);
     if forget_at_boot {
-        keys.forget_hub()?;
-        log::info!("keys: hub forgotten (KEY held at boot); the next hub that lets us in is ours");
+        match keys.forget_hub() {
+            Ok(_) => log::info!(
+                "keys: hub forgotten (KEY held at boot); the next hub that lets us in is ours"
+            ),
+            Err(e) => log::warn!("keys: the hub was not forgotten ({e})"),
+        }
     }
     log::info!(
         "keys: fingerprint {fingerprint}, hub {}",
@@ -864,6 +963,37 @@ fn main() -> anyhow::Result<()> {
     if let Some(n) = net.as_mut() {
         n.set_next(plan.next(), None);
     }
+    // Touch (#145): the panel's controller on the interrupt; None if it could not start (a
+    // controller that does not answer is noted by the touch task).
+    let touch_cmd = if mode.on(Stage::Touch) {
+        boot::enter(Stage::Touch);
+        match touch::start(p.pins.gpio5, p.pins.gpio11, tx_local.clone()) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                log::warn!("touch: not read ({e})");
+                boot::soft("touch");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    // Audio: the microphone's codec must answer on I2C (the capture starts at the first
+    // listen). Without it no listen opens: the double press does nothing.
+    let audio_on = mode.on(Stage::Audio) && {
+        boot::enter(Stage::Audio);
+        audio::probe()
+    };
+    capture.off = !audio_on;
+    boot::enter(Stage::Up);
+    log::info!(
+        "boot: up in {} ms ({} mode; off: {})",
+        (now_us() - t_boot) / 1000,
+        mode.name(),
+        mode.off()
+    );
+    // Healthy once: the loop drew a frame and a minute has passed (`shrimp_core::boot`).
+    let mut healthy = false;
     // The link thread of the current version 3 connection, what the connection's end means
     // (set before the close when the device knows), and whether a code was shown on it.
     let mut link_thread: Option<link::Thread> = None;
@@ -882,6 +1012,8 @@ fn main() -> anyhow::Result<()> {
     // Event numbers start at a random point per boot, so a restart cannot repeat them.
     let mut outbox = Outbox::new(unsafe { sys::esp_random() } >> 1);
     let mut link = Link::Down;
+    // Nothing set up: "Set me up over USB". Values that are set but off this boot (safe mode, a
+    // driver that did not start) stay "Joining Wi-Fi".
     let mut why = if set_up.not_set_up() {
         Why::NotSetUp
     } else {
@@ -1354,10 +1486,15 @@ fn main() -> anyhow::Result<()> {
         }};
     }
 
-    watch_main_loop();
     loop {
         unsafe { sys::esp_task_wdt_reset() };
         let now = now_us();
+        if !healthy
+            && shrimp_core::boot::healthy(redraws + os_frames, (now - t_boot) / 1000)
+        {
+            healthy = true;
+            boot::mark_healthy(redraws + os_frames);
+        }
         // Sleep until something is due: a frame of a move, the next tick, a reconnect, …
         let mut wake = now + 1_000_000;
         if let Some(m) = &moving {
@@ -1489,6 +1626,8 @@ fn main() -> anyhow::Result<()> {
                 capture.ended(*id);
                 false
             }
+            // Safe mode: touch does nothing (#105).
+            Event::Touch(..) | Event::TouchSim(_) if leave.is_some() => false,
             // Touch is handled below, after the hub's messages; it is not news for the layouts.
             Event::Touch(t, at) => {
                 touches.push((*t, *at));
@@ -1686,6 +1825,26 @@ fn main() -> anyhow::Result<()> {
                         "NUM|status_touch|{}|asleep={touch_asleep}",
                         touch::counters()
                     );
+                    log::info!("NUM|status_boot|{}|audio={audio_on}", boot::fields());
+                    continue;
+                }
+                // Safe mode (#105): a press wakes the screen and does nothing else; left and
+                // right held together 3 s, then let go, restart for one normal try.
+                Event::Edge(b, down, t) if leave.is_some() => {
+                    let ms = t / 1000;
+                    if down && idle.press(ms) {
+                        dirty = true;
+                    }
+                    if let Some(l) = leave.as_mut() {
+                        log::info!(
+                            "button: {} {} (safe mode)",
+                            b.name(),
+                            if down { "down" } else { "up" }
+                        );
+                        if l.edge(b, down, ms) {
+                            boot::leave();
+                        }
+                    }
                     continue;
                 }
                 Event::Edge(b, down, t) => {
@@ -1712,7 +1871,7 @@ fn main() -> anyhow::Result<()> {
                         side_at = ms;
                         // The second press of a double press opens the overlay, listening, as
                         // it goes down; the rest of this press does nothing.
-                        if b == Button::Middle && !woke && double.second(ms) {
+                        if b == Button::Middle && !woke && audio_on && double.second(ms) {
                             let e = talk.begin(ms);
                             log::info!(
                                 "NUM|talk|open|double_press|uptime_ms={}",
@@ -2174,6 +2333,8 @@ fn main() -> anyhow::Result<()> {
                                 pending_rx.get_or_insert(t);
                             }
                         }
+                        // Safe mode shows its card only: no overlay (#105).
+                        Effect::Talk(_) if leave.is_some() => {}
                         Effect::Talk(said) => {
                             let ms = t / 1000;
                             let (was, state) = (talk.open(), said.state);
@@ -2353,14 +2514,20 @@ fn main() -> anyhow::Result<()> {
                     };
                     println!("{}", set_up.status(live));
                 }
-                SetupAction::Save(v) => match record.save(&v) {
+                SetupAction::Save(v) => match record
+                    .as_mut()
+                    .map_or(Err(anyhow::anyhow!("no storage this boot")), |r| r.save(&v))
+                {
                     Ok(()) => log::info!("NUM|setup|saved"),
                     Err(e) => {
                         log::warn!("setup: not saved ({e})");
                         println!("{}", shrimp_core::setup::reply(&["error", "not-saved"]));
                     }
                 },
-                SetupAction::Clear => match record.clear() {
+                SetupAction::Clear => match record
+                    .as_mut()
+                    .map_or(Err(anyhow::anyhow!("no storage this boot")), |r| r.clear())
+                {
                     Ok(()) => log::info!("NUM|setup|cleared"),
                     Err(e) => log::warn!("setup: not cleared ({e})"),
                 },
@@ -3120,7 +3287,9 @@ fn main() -> anyhow::Result<()> {
         // minutes.
         let live = link == Link::Live && hub.welcomed && hub.scene.is_some();
         let down_us = t_down.map_or(0, |d| now - d);
-        let want = if handover.is_some() {
+        let want = if let Some(asked) = safe_card {
+            Showing::Safe(asked)
+        } else if handover.is_some() {
             Showing::Handover
         } else if live {
             let from_card = matches!(showing, Showing::Boot | Showing::Connected)
@@ -3157,6 +3326,7 @@ fn main() -> anyhow::Result<()> {
         let pinned_name = keys.pin.as_ref().map(|p| screens::name_of(&p.name));
         let moment = match &showing {
             Showing::Boot => Some(Moment::Card(Card::Boot)),
+            Showing::Safe(asked) => Some(Moment::Card(Card::Safe { asked: *asked })),
             Showing::Connected => Some(Moment::Card(Card::Connected)),
             Showing::Handover => Some(Moment::Pair(splash::Pair::Paired(
                 pinned_name.clone().unwrap_or_else(|| "your hub".into()),

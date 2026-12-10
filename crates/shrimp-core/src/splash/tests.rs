@@ -44,6 +44,8 @@ fn the_title_card_stands_on_its_grid_in_every_state() {
     let mut all: Vec<Card> = CARDS.to_vec();
     all.push(Card::Connecting(Some("studio".into())));
     all.push(Card::Asleep(Some("14:32".into())));
+    all.push(Card::Safe { asked: false });
+    all.push(Card::Safe { asked: true });
     for c in &all {
         let l = card(c, &m);
         // The word at top 126, centred: nothing jumps between states.
@@ -401,5 +403,44 @@ mod pixels {
         }
         let (x, y) = (2 * 182, 2 * 32);
         assert_eq!(at(&buf, x, y), 0, "the corner of a square turned by 15°");
+    }
+}
+
+#[test]
+fn safe_mode_says_what_happened_and_what_to_do_within_the_line() {
+    let m = FontMeasure;
+    for asked in [false, true] {
+        let c = Card::Safe { asked };
+        let (a, b) = c.lines(&m);
+        assert_eq!(b, SAFE_LEAVE);
+        assert_eq!(
+            a,
+            if asked {
+                "Safe mode"
+            } else {
+                "Something failed"
+            }
+        );
+        // Both lines fit the card's width as measured (not only as boxed).
+        assert!(width(&m, &a, 17.0, 600) <= LINE_WIDTH, "{a:?}");
+        assert!(width(&m, &b, 14.0, 500) <= LINE_WIDTH, "{b:?}");
+        // Calm: black, the orange shrimp, the warning badge as on "Hub too old"; no dots.
+        let l = card(&c, &m);
+        assert!(!c.yours());
+        assert_eq!(c.dots(), 0);
+        assert!(l.cmds.iter().any(|c| matches!(
+            c,
+            Cmd::Glyph {
+                glyph: GlyphId::BadgeWarning,
+                ..
+            }
+        )));
+        assert!(!l.cmds.iter().any(|c| matches!(
+            c,
+            Cmd::Fill {
+                color: color::ORANGE,
+                ..
+            }
+        )));
     }
 }

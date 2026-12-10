@@ -544,7 +544,8 @@ and the gain come from there.
   (1.5 s once in seven listens, the hub had it 1.49 s after the board sent it: a TCP
   retransmission on Wi-Fi, lwIP's RTO starts at 1.5 s) then cost no speech. **The codec starts
   on the first middle press** (into the null sink, at most 2 s): a double press finds it settled
-  (one block dropped instead of the codec's start and 8 settle blocks, about 190 ms); a single
+  (the warm capture becomes the listen in place, `NUM|capture|switch`: its next block is the
+  listen's first, instead of the codec's start and 8 settle blocks, about 190 ms); a single
   press stops it, and it lingers 30 s as after any capture (15 KB of heap meanwhile; nothing
   leaves the board without the link sink).
 - **The audio task:** started at the first listen with a 6 KB stack, above the main loop's

@@ -137,8 +137,12 @@ impl Capture {
     /// Starts capturing into `sink` (the task starts if it is not running). False if no task
     /// could be started (then nothing is captured).
     pub fn start(&mut self, sink: Sink, secs: Option<u32>) -> bool {
-        if self.sink.is_some() {
-            self.stop("restart");
+        match self.sink {
+            // The warm capture of a first press becomes the listen in place (#102): no restart,
+            // no settle block.
+            Some((Sink::Null, _)) if matches!(sink, Sink::Link(_)) => self.sink = None,
+            Some(_) => self.stop("restart"),
+            None => {}
         }
         self.id = self.id.wrapping_add(1);
         let id = self.id;
@@ -236,7 +240,8 @@ fn task(rx: Receiver<Cmd>, events: Sender<Event>) {
             }
         }
         let d = dev.as_mut().unwrap();
-        next = run(d, sink, secs, fresh, &rx, &events);
+        let mut id = id;
+        next = run(d, sink, secs, fresh, &rx, &events, &mut id);
         let _ = events.send(Event::CaptureEnded(id));
     }
 }
@@ -343,7 +348,9 @@ fn run(
     fresh: bool,
     rx: &Receiver<Cmd>,
     events: &Sender<Event>,
+    id: &mut u32,
 ) -> Option<Cmd> {
+    let mut sink = sink;
     let heap0 = unsafe { sys::esp_get_free_heap_size() };
     let mut out = match sink {
         Sink::Link(g) => Out::Link(g),
@@ -393,9 +400,9 @@ fn run(
     );
     OVERRUNS.store(0, Ordering::Relaxed);
     unsafe { sys::heap_caps_monitor_local_minimum_free_size_start() };
-    let t0 = now_us();
+    let mut t0 = now_us();
     let mut last_read = t0;
-    let end = secs.map(|s| t0 + s as i64 * 1_000_000);
+    let mut end = secs.map(|s| t0 + s as i64 * 1_000_000);
     loop {
         match rx.try_recv() {
             Ok(Cmd::Go) if !going => {
@@ -418,6 +425,28 @@ fn run(
                 }
             }
             Ok(Cmd::Go) => {}
+            // A first press's warm capture (the null sink) becomes the listen: the codec is
+            // settled, so the next block is the listen's first (#102).
+            Ok(Cmd::Start {
+                id: nid,
+                sink: s @ Sink::Link(g),
+                secs: ns,
+            }) if matches!(out, Out::Null) => {
+                log::info!(
+                    "NUM|capture|switch|warm_ms={}|warm_blocks={blocks}",
+                    (now_us() - t0) / 1000
+                );
+                *id = nid;
+                sink = s;
+                out = Out::Link(g);
+                going = false;
+                kept.clear();
+                (blocks, sent, fails, short, dropped, seq) = (0, 0, 0, 0, 0, 0);
+                first_logged = false;
+                t0 = now_us();
+                end = ns.map(|x| t0 + x as i64 * 1_000_000);
+                continue;
+            }
             Ok(Cmd::Stop(w)) => {
                 why = w;
                 break;

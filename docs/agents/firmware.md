@@ -174,8 +174,11 @@ The screen's black fill is left out (the rasterizer clears to black). While movi
 the write never runs ahead of the panel's scan; a full-scene frame is render-bound and slower
 than the scan anyway.
 
-**Flash:** the image is about 4 MB, most of it the core's baked glyph bitmaps; `partitions.csv`
-gives the app 8 MB of the 16 MB.
+**Flash:** the app image is about 5.4 MB (5,342,784 B for the desk build's secret-free image,
+measured 2026-12-10), almost half of it the core's baked glyph bitmaps (2.6 MB: 20 font sizes and
+30 icons at about 15 sizes); `partitions.csv` gives the app 8 MB of the 16 MB. Where every byte
+goes, and the headroom of an update's 7 MB slot: [ADR 0015](../adr/0015-firmware-updates-over-the-air.md),
+section 7.
 
 **See what the board should show** without the board: record what the hub sends on its loopback
 `/device` (one JSON message per line) and draw it with the same core,

@@ -1,98 +1,126 @@
 # 0015: Firmware updates over the air
 
-- Status: **proposed (2026-12-10).** Nothing here is decided by the user yet. Each part ends in a
-  recommendation; the questions that are the user's call are listed at the end, each with one.
-  From spike [#155](https://github.com/FreshlyBrewedCode/openshrimp/issues/155), whose prototype
-  is on the branch `spike/155-ota` (never merged). Builds on
+- Status: **proposed (2026-12-10), reworked the same evening (phase 1b).** The user decided one
+  point: **signing is a must-have, designed in from the first version** ("once we have OTA updates,
+  auto updates from GitHub releases are not far off"); the rest waits for the user. Each part ends
+  in a recommendation; the open questions are at the end, each with one. From spike
+  [#155](https://github.com/FreshlyBrewedCode/openshrimp/issues/155); the prototype is on
+  `spike/155-ota-b` (on the desk build, never merged). Builds on
   [ADR 0005](0005-hardware-and-firmware-base.md) (the board, ESP-IDF under Rust),
   [ADR 0009](0009-device-identity-and-pairing.md) and
   [ADR 0010](0010-device-pairing-flow-and-link-encryption.md) (the device key, the pinned hub,
-  the encrypted link). The numbers from the board are still to come (the spike's night run);
-  where this ADR says "estimated", it means so.
+  the encrypted link, setup over USB), [ADR 0013](0013-the-secret-store.md) (the owner's key), and
+  on the desk build's safe mode (#169: `healthy`) and setup over USB (#168: secret-free images).
+  The numbers from the board come from the spike's night run; "estimated" means so.
 
 ## In short
 
-The hub sends a new firmware image to a shrimp **inside the encrypted link it already has**, in
-4 KB pieces the shrimp asks for. The shrimp writes them into **the second of two app slots**,
-checks the whole image, and restarts into it. The new firmware must **prove itself** (draw on the
-screen and reach its own hub over the encrypted link) within two minutes, or the shrimp **goes
-back to the firmware before** by itself. Getting the second slot needs **one flash over USB** with
-a new partition table; the shrimp keeps its key, its hub, Wi-Fi and settings through it.
+The hub sends a new firmware image to a shrimp **inside the encrypted link it already has**,
+together with a **signed manifest** (256 bytes: what the image is, which board and partition
+layout it is for, its SHA-256, an Ed25519 signature). The shrimp checks the manifest **before it
+writes a byte** (who signed it, among the keys it trusts; the board; the version), pulls the image
+in 4 KB pieces into **the second of two app slots**, checks that the bytes are the signed ones
+**before the slot can boot**, and restarts into it. The new firmware must **prove itself** (safe
+mode's "healthy": a frame drawn and 60 s up, **and** its own hub reached over the encrypted link)
+within two minutes, or the shrimp **goes back** by itself. Releases are signed by an offline
+project key; builds you make yourself by your own key, kept in your hub's secret store. The second
+slot needs **one flash over USB**; the shrimp keeps its key, its hub, Wi-Fi and settings.
 
 ## What you will do, and what it protects you from
 
-_For someone who has never heard of a partition table, OTA or rollback._
+_For someone who has never heard of a partition table, OTA, rollback or code signing._
 
-**Once, with the cable.** Your shrimp has room for one firmware today. To update without a cable
-it needs room for two: the one it runs and the one it receives. That change is a one-time flash
-over USB (a few minutes, done by whoever set the shrimp up). The shrimp stays paired, on your
-Wi-Fi, with your settings.
+**Once, with the cable.** Your shrimp has room for one firmware today. To update without a cable it
+needs room for two: the one it runs and the one it receives. That change is a one-time flash over
+USB (a few minutes). The shrimp stays paired, on your Wi-Fi, with your settings.
 
-**Every update after that.** On the computer that runs your hub you type
-`openshrimp device update desk shrimp-0.2.0.bin`. The shrimp's screen shows the title card with
-"Updating 42 %" and a small bar, then "Restarting". About a minute or two later it is back, and the
-command says "Done: desk runs 0.2.0". You keep using your shrimp meanwhile from the phone or the
-computer; the shrimp itself shows the update until it restarts.
+**Updates from us.** When a new ShrimpOS is released, your hub notices (once a day), checks that it
+really comes from the project, and your shrimp asks: "Update to 0.2.0? · Later / Update". You say
+Update when it suits you; the screen shows "Updating 42 %", then "Restarting", and a minute or two
+later it is back on the new version.
 
-**When something goes wrong.** If the new firmware does not start, crashes, or cannot reach your
-hub within two minutes, the shrimp restarts into the firmware it had before, and the command says
-"desk rolled back". If the power goes or the Wi-Fi drops in the middle of the transfer, nothing
-changes: the shrimp keeps running its firmware, and the update picks up where it stopped (or
-starts again, after a restart). An older firmware than the one it runs needs
-`--allow-downgrade`.
+**Your own builds.** If you build ShrimpOS yourself, `openshrimp device update desk shrimp.bin`
+signs it with **your** key (your hub keeps it safe) and sends it. The first time, you tell the
+shrimp to trust your key: over the USB cable, once.
+
+**When something goes wrong.** If the new firmware does not start, crashes, or cannot reach your hub
+within two minutes, the shrimp restarts into the firmware it had before, and says so. If the power
+or the Wi-Fi goes in the middle of a transfer, nothing changes: it keeps running its firmware, and
+the update picks up where it stopped (or starts again).
 
 **What this protects you from:**
 
-- **A broken update** never leaves you with a dead shrimp: it runs the new firmware only after
-  the new firmware showed that it draws and reaches your hub.
-- **Someone on your Wi-Fi** cannot send your shrimp firmware, or read the image: it travels inside
-  the same encrypted link as everything else, from the one hub your shrimp paired with.
-- **A wrong file** (the build's ELF, firmware for another chip, a damaged download, something
-  that is not ShrimpOS) is refused by the hub before it is sent, and again by the shrimp.
-- **Not covered (yet):** someone who controls your hub's computer can install any firmware on
-  your shrimp, as they can do anything else there (see 3: signed images close this before
-  anyone else's hub or a downloaded release is involved). Someone holding your shrimp with a USB
-  cable can always flash it: the board has no Secure Boot, on purpose.
+- **A broken update** never leaves you with a dead shrimp.
+- **A firmware nobody you trust signed** (a tampered download, a wrong file, someone on your Wi-Fi,
+  a friend's hub your shrimp visits): your shrimp refuses it before writing anything.
+- **Going back to an old firmware with a known hole:** a released firmware can raise a floor below
+  which your shrimp never goes back, not even when asked.
+- **Not covered:** someone holding your shrimp with a USB cable can always flash anything (the
+  board has no Secure Boot, on purpose: it would burn the chip's one-time fuses). Someone who
+  controls your hub's computer can use your key to sign firmware for your own shrimps (see
+  "Honest limits").
 
 ## Context
 
 The user asked for it on 2026-12-10: "over the air updates for the shrimp device so that we could
 … get another firmware update on there, even if it's sitting on my desk, not connected via USB …
-in general this would be a feature we would need."
+in general this would be a feature we would need." After phase 1 the user decided that signing is
+designed in from the start, because automatic updates from GitHub releases are the next step.
 
 What exists:
 
 - **The board:** ESP32-C6, 16 MB flash, no Secure Boot, no flash encryption, and eFuses are never
-  burnt (ADR 0005, the firmware guide's rules). The app image is about 5.2 MB, most of it the
-  core's baked glyph bitmaps.
+  burnt (ADR 0005, the firmware guide's rules). The app image is 5.4 MB (measured below), almost
+  half of it the core's baked glyph bitmaps.
 - **The partition table** has one factory app of 8 MB at 0x10000, NVS (24 KB at 0x9000) and
-  `phy_init` (4 KB at 0xF000). NVS holds the device key, the pinned hub (`h0_id`, `h0_key`,
-  `h0_name`), the settings and the Wi-Fi driver's own copy of the network.
+  `phy_init` (4 KB at 0xF000). NVS holds the device key, the pinned hub (`h0_*`), the settings,
+  the setup record (Wi-Fi and the hub's address, #168) and the Wi-Fi driver's own copy.
 - **The link** (protocol version 3, ADR 0010): Noise `NK` to the hub key pinned at pairing, with
-  two kinds inside, JSON and binary bytes. The binary kind carries audio (device → hub) today;
-  the hub sends no binary frames yet.
-- **Images contain secrets:** the Wi-Fi name and password and the hub's LAN address are baked in
-  at build time (ADR 0009, "Consequences"; `device setup` over USB, ADR 0010 section 4, is
-  designed and not built).
-- **The image's own description was wrong:** ESP-IDF's app description (`esp_app_desc_t`) in
-  today's images names the build's CMake project (`libespidf`) and a version that was stale by
-  one commit. Nothing read it until now. The spike's firmware defines its own: `shrimp-firmware`,
+  two kinds inside, JSON and binary bytes.
+- **Images are secret-free** since setup over USB (#168): Wi-Fi and the hub's address live in NVS;
+  a "migration" build writes baked values once. An image can be shared, kept as a CI artifact or
+  sent to someone else's board: the precondition for releases.
+- **Safe mode** (#169): the boot in stages, a fault counter in RTC memory, `shrimp_core::boot::healthy`
+  (a frame drawn and 60 s up) and `proven` (healthy and `welcome` over `NK` within 2 minutes),
+  written with this ADR in mind.
+- **The image's own description was wrong:** ESP-IDF's app description named the CMake project
+  (`libespidf`) and a stale version. The spike's firmware defines its own: `shrimp-firmware`,
   `<version>+<commit>`, the string `hello` already sends.
 
 ### What ESP-IDF v5.5 offers (its documentation for the ESP32-C6, checked 2026-12-10)
 
-| Fact                                                                                                                                                                                                                                                                                                                           | What it decides                                                                                                                    |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| An app update needs two OTA slots (`ota_0`, `ota_1`) and an `otadata` partition (two sectors, 0x2000). The OTA functions write the slot that is not selected; `otadata` is switched only after the image is verified ([OTA](https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32c6/api-reference/system/ota.html)).     | The "safe update mode": a power cut during the transfer leaves the running firmware as it was.                                     |
-| `otadata` keeps two sectors written in turn with a counter; if they disagree, the newer valid one wins. Erased (all 0xFF), the bootloader boots `factory`, or `ota_0` when there is none.                                                                                                                                      | A torn write of `otadata` falls back to the slot before. A blank `otadata` boots `ota_0`.                                          |
-| `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`: a new image boots once as `PENDING_VERIFY`; the app confirms it (`esp_ota_mark_app_valid_cancel_rollback`) or the next reset marks it `ABORTED` and boots the slot before. A crash, the watchdog or a power cut before the confirmation all roll back. It is a **bootloader** option. | The "prove itself" rule is ESP-IDF's, the rule of what counts as proof is ours. The bootloader must be flashed with it: USB, once. |
-| `esp_ota_begin` with `OTA_WITH_SEQUENTIAL_WRITES` erases each sector as the write reaches it; with the image size it erases that much at once (long, the watchdog). It refuses while the running image is still `PENDING_VERIFY`.                                                                                              | Sequential erase, no long pause at the start. No update on top of an unproven one.                                                 |
-| `esp_ota_resume` (new in 5.x) continues an interrupted write at an offset; `esp_https_ota` uses it with HTTP range requests and keeps the progress in NVS.                                                                                                                                                                     | Resuming after a restart is possible; the prototype resumes only within a boot (see 2).                                            |
-| Anti-rollback (`CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK`) keeps a security version in **eFuses** (16 steps at most).                                                                                                                                                                                                               | Ruled out: eFuses are never burnt. Version rules live in the firmware.                                                             |
-| The bootloader and the partition table can be updated too, but only in the "unsafe update mode": a power cut while the new one is copied in place can leave a board that does not boot. The recovery bootloader that guards against this needs an eFuse setting and newer chips.                                               | Changing the table over the air is possible and dangerous; see 1.                                                                  |
-| Signed apps without Secure Boot (`CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`, `…_ON_UPDATE_NO_SECURE_BOOT`) check an RSA-3072 or ECDSA signature block made by `espsecure` when an update is installed.                                                                                                                         | An option for 3; our own Ed25519 check is simpler and the same on the S3 (and `flash.sh` refuses the flag today).                  |
-| `esp-idf-svc` 0.54's `ota` module wraps `esp_ota_begin` (size unknown or known), `write`, `complete`, `mark_running_slot_valid` and the slot states; not sequential writes or resume.                                                                                                                                          | The firmware calls `esp_ota_*` through `esp-idf-sys` directly (a few lines; `ota.rs`).                                             |
-| espflash 4.2 (the dev shell's) writes the app into `factory`, else the first app partition, and **erases nothing it does not write**, unless `--erase-parts`.                                                                                                                                                                  | Every USB flash after this must erase `otadata`, or the bootloader keeps booting the slot an update chose.                         |
+| Fact                                                                                                                                                                                                                                                                                                                           | What it decides                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An app update needs two OTA slots (`ota_0`, `ota_1`) and an `otadata` partition (two sectors, 0x2000). The OTA functions write the slot that is not selected; `otadata` is switched only after the image is verified ([OTA](https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32c6/api-reference/system/ota.html)).     | The "safe update mode": a power cut during the transfer leaves the running firmware as it was.                                                                                                                                                                             |
+| `otadata` keeps two sectors written in turn with a counter; if they disagree, the newer valid one wins. Erased (all 0xFF), the bootloader boots `factory`, or `ota_0` when there is none.                                                                                                                                      | A torn write of `otadata` falls back to the slot before. A blank `otadata` boots `ota_0`.                                                                                                                                                                                  |
+| `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`: a new image boots once as `PENDING_VERIFY`; the app confirms it (`esp_ota_mark_app_valid_cancel_rollback`) or the next reset marks it `ABORTED` and boots the slot before. A crash, the watchdog or a power cut before the confirmation all roll back. It is a **bootloader** option. | The "prove itself" rule is ESP-IDF's, the rule of what counts as proof is ours. The bootloader must be flashed with it: USB, once.                                                                                                                                         |
+| `esp_ota_begin` with `OTA_WITH_SEQUENTIAL_WRITES` erases each sector as the write reaches it; with the image size it erases that much at once (long, the watchdog). It refuses while the running image is still `PENDING_VERIFY`.                                                                                              | Sequential erase, no long pause at the start. No update on top of an unproven one.                                                                                                                                                                                         |
+| `esp_ota_resume` (new in 5.x) continues an interrupted write at an offset; `esp_https_ota` uses it with HTTP range requests and keeps the progress in NVS.                                                                                                                                                                     | Resuming after a restart is possible; the prototype resumes only within a boot (see 2).                                                                                                                                                                                    |
+| Anti-rollback (`CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK`) keeps a security version in **eFuses** (16 steps at most).                                                                                                                                                                                                               | Ruled out: eFuses are never burnt. Version rules live in the firmware.                                                                                                                                                                                                     |
+| The bootloader and the partition table can be updated too, but only in the "unsafe update mode": a power cut while the new one is copied in place can leave a board that does not boot. The recovery bootloader that guards against this needs an eFuse setting and newer chips.                                               | Changing the table over the air is possible and dangerous; see 1.                                                                                                                                                                                                          |
+| Signed apps without Secure Boot (`CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`, `…_ON_UPDATE_NO_SECURE_BOOT`) check an RSA-3072 or ECDSA signature block made by `espsecure` when an update is installed.                                                                                                                         | Considered for 3 and not taken: RSA-3072 or ECDSA in ESP-IDF's own block and tool, checked only at install time; our manifest (Ed25519, the same on the S3, checked before a byte is written) also carries the board, layout and epoch. `flash.sh` refuses the flag today. |
+| `esp-idf-svc` 0.54's `ota` module wraps `esp_ota_begin` (size unknown or known), `write`, `complete`, `mark_running_slot_valid` and the slot states; not sequential writes or resume.                                                                                                                                          | The firmware calls `esp_ota_*` through `esp-idf-sys` directly (a few lines; `ota.rs`).                                                                                                                                                                                     |
+| espflash 4.2 (the dev shell's) writes the app into `factory`, else the first app partition, and **erases nothing it does not write**, unless `--erase-parts`.                                                                                                                                                                  | Every USB flash after this must erase `otadata`, or the bootloader keeps booting the slot an update chose.                                                                                                                                                                 |
+
+### How others do it
+
+- **ESPHome:** native OTA over its API with a password, two slots, rollback through ESP-IDF's.
+  Changing the partition table over the air exists (`allow_partition_access: true`, then
+  `esphome upload --partition-table`), with a warning that a power cut or reset during it bricks
+  the device until it is flashed over serial; migrations from Tasmota's newer layout went wrong
+  for people and needed serial ([ESPHome OTA](https://esphome.io/components/ota/esphome/),
+  [migrating from Tasmota](https://esphome.io/guides/migrate_sonoff_tasmota/)).
+- **Tasmota:** moved ESP32 boards from two equal slots to a small "safeboot" recovery slot and one
+  big app (v12), with a "Partition Wizard" that rewrites the table on a running device. Boards
+  whose flash was too small for the new layout could not take the next version over the air
+  ([Safeboot](https://tasmota.github.io/docs/Safeboot/),
+  [discussion #18983](https://github.com/arendst/Tasmota/discussions/18983)).
+- **WLED:** boards with an old table and grown images needed a community "repartition" firmware
+  (resize the slots over the air, "can brick your device and require a USB reinstall")
+  ([esp32repartition](https://github.com/softplus/esp32repartition)).
+
+What they learned: **pick the table once, with room to grow**, because every later change is
+either a cable or the dangerous window. And keep NVS where it is.
 
 ### How others do it
 
@@ -119,25 +147,29 @@ either a cable or the dangerous window. And keep NVS where it is.
 **Partitions.** (a) Two app slots of 7 MB, the rest small; (b) two slots of about 7.9 MB, nothing
 left; (c) a small recovery app plus one big app (Tasmota's safeboot); (d) the glyphs out of the
 app into an assets partition, small slots. (c) needs a second firmware to maintain and an update
-that is not atomic. (d) would make an image about a quarter of today's size, but the assets then
-need their own update and version, kept in step with the app; and assets of 4 MB do not fit next
-to two slots unless the slots shrink below today's image. **(a)**: today's image fills 71 % of a
-7 MB slot, and 1.8 MB stay free for later.
+that is not atomic. (d) would make the app about half its size, but the assets then need their own
+update and version, kept in step with the app, and today's 2.6 MB of glyphs do not fit next to two
+slots unless the slots shrink. **(a)**: the image fills 74 % of a 7 MB slot and has 1.93 MB of
+headroom (7), and 1.8 MB of the flash stay free.
 
 **Migration.** (a) USB once; (b) over the air, rewriting the bootloader and the table from the
 running firmware. (b) has a window where a power cut leaves a board only USB can bring back (not
-bricked for good: the ROM's download mode always works, as no eFuse is burnt). With one board on
-a desk next to its cable, (b) buys nothing and risks the night. **(a).**
+bricked for good: the ROM's download mode always works, as no eFuse is burnt). **(a).**
 
 **Transport.** (a) Inside the encrypted link, as the link's binary kind; (b) HTTPS from the hub;
-(c) plain HTTP from the hub with a hash in the offer. (b) needs a certificate the device trusts
-(another pin, a CA, or a self-signed key per hub), mbedTLS's heap on a board with 128 KB free,
-and a second port; (c) needs the hash to come over the link anyway and opens a port. (a) has
-nothing new to trust and works over Bluetooth later. **(a).**
+(c) plain HTTP with a hash in the offer. (b) needs another trust anchor, mbedTLS's heap and a port;
+(c) opens a port. (a) has nothing new to trust and works over Bluetooth later. **(a).**
 
-**Trust.** (a) The pinned hub is enough; (b) images signed by a release key the firmware pins;
-(c) both: the pinned hub now, signatures required before images come from anyone but the owner.
-**(c).**
+**Where the signature lives.** (a) A detached manifest next to the image; (b) a trailer appended to
+the app image; (c) ESP-IDF's own signature block (Secure Boot v2 format, "signed apps without
+Secure Boot"). (b) is one file for a release, and the bootloader ignores bytes after an image, but
+the device learns who signed it only at the end of the transfer, after writing 5 MB, and must strip
+or keep a trailer that `espflash` does not know. (c) uses RSA-3072 or ECDSA and `espsecure`, is
+checked only when the slot is installed, and carries no board, layout or floor. **(a)**: the
+manifest comes with the offer, so the signature, the board and the versions are checked before the
+first byte is written; a release hosts `shrimp-<version>-<board>.bin` and
+`shrimp-<version>-<board>.manifest`; the image stays a plain ESP-IDF image `espflash` flashes as it
+is.
 
 ## Decision (proposed)
 
@@ -174,8 +206,9 @@ coredump, data, coredump, 0xe20000, 0x10000     64 KB, for crash reports later
 
 - **Inside the encrypted link,** version 3 only. New messages, additive (a hub or device that
   does not know them is unaffected):
-  - `update` (hub → device): `id`, `firmware` (the image's version), `size`, `sha256`, `chunk`
-    (4096), `downgrade?`.
+  - `update` (hub → device): `id`, `manifest` (the image's signed manifest, 256 bytes, base64url;
+    see 3), `chunk` (4096), `origin` (`owner`: the owner's command; `auto`: the hub by itself),
+    `downgrade?`.
   - `update-state` (device → hub): `pull` (`offset`: the first byte it does not have; `credit`:
     how many chunks may come), `verifying`, `done`, `refused` or `failed` (`reason`), and after
     the restart `proven` or `rolled-back` (`firmware`, `reason`).
@@ -189,153 +222,275 @@ coredump, data, coredump, 0xe20000, 0x10000     64 KB, for crash reports later
   device pulls from what it has. After a restart the device has nothing and starts at 0; the hub
   allows three starts. Resuming across a restart (`esp_ota_resume`, the progress in NVS) is not
   built: a whole image is estimated at one to two minutes.
-- **Checks on the device:** before the first byte is written, the offer (the version rule below,
-  the size against the slot, a running image that is proven, the battery) and the image's header
-  (the magic, this chip, the app description's magic, `shrimp-firmware`, the offer's version).
-  While writing, the SHA-256 of every byte; at the end it must be the offer's, then ESP-IDF's own
-  check of the image (`esp_ota_end`), then the slot for the next boot. A failed check aborts:
-  `otadata` never points at a slot that did not pass.
+- **Checks on the device:** before the first byte is written, the manifest (3: who signed it,
+  the board, the chip, the layout, the floor, the versions, the policy), the size against the
+  slot, a running image that is proven, the battery; then the image's header (the magic, this
+  chip, `shrimp-firmware`, the manifest's version). While writing, the SHA-256 of every byte; at
+  the end it must be the manifest's, **then** ESP-IDF's own check of the image (`esp_ota_end`),
+  then the slot for the next boot. A failed check aborts: `otadata` never points at a slot whose
+  bytes are not the signed ones.
 - **What the screen shows:** design round 7's title card (the shrimp, "ShrimpOS") with
   "Updating 42 %" and a bar of the dots' width in their place, then "Restarting". The next boot
   is the ordinary splash.
 - **Estimated, to be measured:** the flash, not the link, sets the pace (erase and write about
-  50 ms per 4 KB sector: about 80 KB/s, 5.2 MB in about 65 s); the link carried 130 KB/s for the
+  50 ms per 4 KB sector: about 80 KB/s, 5.4 MB in about 70 s); the link carried 130 KB/s for the
   panel preview with a smaller window. Heap: about 33 KB at most in flight, from 128 KB free at
   rest.
 
-### 3. Who may offer an image (trust)
+### 3. Signed images, from the first version
 
-- **Now: the pinned hub, and the image's own checks.** Only the hub the device paired with
-  can reach it at all (Noise `NK` to the pinned key), and only a paired device on the encrypted
-  link is offered anything. That hub is the owner's, holds everything the device could leak
-  already (the brain, the secrets, the audio it is sent), and today is where the owner builds the
-  image. The hub checks the file first (`image.ts`), the device checks again.
-- **What a hub-only trust does not cover:** someone who owns the hub's machine can put any
-  firmware on the device: persistence, and a microphone that listens without a press. That is
-  more than the device link protects against today (ADR 0010's threat model leaves "a compromised
-  hub machine" out of scope), and it becomes a real gap the moment the hub is not the owner's.
-- **Signed images, required before either of these:** (1) images the hub did not build (release
-  artifacts it downloads), (2) **the reef**: a friend's shrimp on someone else's hub. There the
-  hub's owner is not the person with the shrimp, and must not be able to install code on it. The
-  design: an Ed25519 signature (the same `ed25519-dalek` the device signs in with) over the
-  image's SHA-256, its version and its project, carried in the offer; the public keys the device
-  accepts are compiled into the firmware (the project's release key) plus keys the owner adds over
-  USB (the cable is the proof of ownership). An unsigned image is taken only in **developer mode**,
-  switched on at the device by the person holding it, on for the desk board, off for a shrimp
-  that is given away.
-- **What a signature checked by the running firmware does without Secure Boot:** it protects the
-  update path. A hub, a file or a man in the middle cannot install code over the air on a device
-  that runs honest firmware. It does **not** protect against USB (anyone holding the board can
-  flash anything and read NVS), and once any malicious image runs, it decides about the next
-  update. Secure Boot would close that, and is ruled out: it burns eFuses.
-- **Version rules:** the semver core orders (`0.1.0+99cd132`: the build after `+` is a commit and
-  orders nothing). The same version is refused; an older core needs `--allow-downgrade`, and the
-  offer then says `downgrade: true` (the device checks too). Without eFuse anti-rollback, an old
-  version is kept out only by honest firmware.
+**The manifest** (`crates/shrimp-manifest`, Apache-2.0 like the protocol, so other firmware and
+hubs can make and check one; test vectors checked by Rust and by TypeScript with node:crypto):
+
+| Offset | Bytes | Field                                                                                            |
+| ------ | ----- | ------------------------------------------------------------------------------------------------ |
+| 0      | 16    | the context and format, ASCII `openshrimp/fw-v1`                                                 |
+| 16     | 32    | the firmware's name, `shrimp-firmware` (UTF-8, NUL-padded)                                       |
+| 48     | 32    | its version, `0.1.1+4792e6f`                                                                     |
+| 80     | 32    | the oldest running version it may replace (empty: any), for an image that needs a step before it |
+| 112    | 16    | the board, `c6-amoled-2.16`                                                                      |
+| 128    | 16    | the partition layout it expects, `ota-7m-v1`                                                     |
+| 144    | 2     | the chip (ESP-IDF's `esp_chip_id_t`: 13 the C6, 9 the S3)                                        |
+| 146    | 2     | the security epoch: the device's floor rises to it once the image proved itself                  |
+| 148    | 4     | the image's size                                                                                 |
+| 152    | 32    | the image's SHA-256 (the whole ESP-IDF app image, as written to the slot)                        |
+| 184    | 8     | the key id: the first 8 bytes of SHA-256(the public key); zeros: unsigned                        |
+| 192    | 64    | Ed25519 over bytes 0 to 191 (zeros: unsigned)                                                    |
+
+- **The signature covers bytes 0 to 191:** every field, the key id included, and through the
+  SHA-256 every byte of the image. The context makes the signed bytes unlike anything else the
+  project signs (the device's sign-in starts `openshrimp/device-`). Verification is strict
+  (`verify_strict`).
+- **On the device, in this order:** the manifest parses; its key id names a trusted key (not
+  revoked) whose signature verifies, or it is unsigned; then the name, board, chip, layout; the
+  running image is proven; the epoch is not below the floor; not the version it runs; the version
+  it may replace; a downgrade only as the policy allows; the size fits; the battery; the policy.
+  Only then the first byte. After the last: the SHA-256 against the manifest, before
+  `esp_ota_end` and the boot slot.
+
+**Keys: who signs, who is trusted.** Separate keys for separate purposes: the device's sign-in
+key (Ed25519, ADR 0009), the hub's link key (X25519, ADR 0010) and the firmware keys below are
+never the same key.
+
+- **Release keys** sign published builds. Their public halves are **compiled into the firmware**
+  (and listed in the hub); there are **two** (a primary and a spare kept apart), so losing one is
+  not the end. The private halves never touch a hub or CI (see 6).
+- **The owner's key** signs builds the owner makes. The hub makes it on request
+  (`openshrimp firmware key --create`) and keeps it in its **secret store** (ADR 0013); `device
+update` signs with it, `firmware sign` writes a manifest with it (or with an offline key file).
+- **Trusted on the device:** the compiled release keys, minus a compiled list of revoked ids,
+  plus **up to four owner keys in NVS** (`fw_keys`: a version byte, a count, the keys). An owner key
+  is added **over USB** (`firmware-key add <public key>` on the serial console: the cable is the
+  proof of ownership), later also **from the home hub with a Yes on the panel** ("Trust firmware
+  from Home hub?"). `firmware-key remove <id>` takes one away.
+- **Rotation:** a new release key ships inside a firmware signed by the old one; the old one is
+  then revoked by a later firmware (its id compiled into the revoked list). An owner key is
+  rotated by adding the new one, then removing the old.
+- **A lost key:** a lost owner key costs nothing but adding a new one (USB, or the panel). Lost
+  release keys (both) mean no more signed releases for boards in the field: they keep working,
+  and take a new release key over USB only. That is why there are two, kept in different places.
+
+**Developer mode.** Unsigned images are taken only in developer mode: an NVS flag (`fw_dev`) the
+person at the device switches on, **over USB** (`dev-mode on`) or later in "This shrimp" with a
+hold and a confirmation; never from the hub. Shown: "Developer mode" in "This shrimp" and a small
+"Developer build" line under "ShrimpOS" on the title card while an unsigned image runs. Off by
+default, off on every shrimp that is given away.
+
+**The policy** (`shrimp_core::update::decide`, a pure function with its table as a test):
+
+| Signed by, offered by   | the home hub, by the owner's command | the home hub, by itself (auto) | a hub it is a guest of (the reef) |
+| ----------------------- | ------------------------------------ | ------------------------------ | --------------------------------- |
+| a release key           | install (the card shows)             | ask on the panel               | ask on the panel                  |
+| one of the owner's keys | install                              | ask on the panel               | ask on the panel                  |
+| nobody (unsigned)       | developer mode: install; else refuse | refuse                         | refuse                            |
+
+- **Downgrades** (an older version): only by the owner's command on the home hub, with
+  `--allow-downgrade`; never by itself, never from a guest hub. **The floor** (the epoch) is
+  checked before the policy, for every image: below it, never.
+- "The home hub" is the hub the shrimp paired with (today its only one); a guest hub is the reef's
+  later case. A home hub's `origin` is believed (it holds everything else already); a guest hub's
+  offer is always treated as `auto` from a guest.
+
+**Honest limits** (without Secure Boot, a standing decision):
+
+- The signature protects **the over-the-air path only**: a running honest firmware refuses what is
+  not signed by a key it trusts. It does not protect **the USB cable** (anyone holding the board
+  flashes anything and reads NVS), nor **the flash at rest** (no flash encryption), nor anything
+  **after** a malicious image runs (it decides about the next update).
+- **Someone with the hub's machine** (the owner's key in its secret store, the link key): can sign
+  and offer firmware that the owner's shrimps install by command, as they could do much else there.
+  They cannot reach a shrimp that does not trust that owner key (a friend's, in the reef), and an
+  automatic offer still asks on the panel.
+- **Someone with a release key:** can sign firmware that every shrimp accepts, but still has to get
+  it offered: through a hub (its owner's command, or a release the hub fetches, which every shrimp
+  asks about on its panel). The answer is the revocation list in the next release; the spare key
+  signs it.
+- **Someone with the cable:** everything: flash, read the device key and Wi-Fi from NVS, add their
+  own key to the trusted list, switch developer mode on.
 
 ### 4. Proving itself, and rolling back
 
-- **The rule:** a new image boots once as pending. It is marked valid when it has **drawn a frame
-  while its hub is there** and **received `welcome` over `NK` from its pinned hub**, within
-  **2 minutes of its boot** (the device's own "No hub" time). The clear-text link proves nothing.
-  Then it tells the hub `proven`.
-- **Otherwise** it marks itself invalid and restarts into the slot before (reason `timeout`); a
-  crash, the watchdog, a reset or a power cut before the proof does the same in the bootloader
-  (reason `reset`). The firmware before tells the hub `rolled-back` after its next `welcome`
-  (the version tried is kept in NVS, `ota_try`, until it is reported).
+- **The rule:** a new image boots once as pending. It is marked valid when
+  `shrimp_core::boot::proven` holds: safe mode's **healthy** (a frame drawn and 60 s up, so a hang
+  in the boot's watchdog time shows first) **and** `welcome` over `NK` from its pinned hub; the
+  proof lands between 60 and 120 s after the boot. Then it tells the hub `proven`, and a signed
+  image's epoch becomes the floor.
+- **Otherwise,** at 120 s (`boot::PROOF_MS`), it marks itself invalid and restarts into the slot
+  before (reason `timeout`); a crash, the watchdog, a reset or a power cut before the proof does the
+  same in the bootloader (reason `reset`), at the **first** fault reset, long before safe mode's
+  three. The firmware before then reports `rolled-back` (the version tried is kept in NVS until
+  reported) and starts its safe-mode count from zero (another image).
+- **Safe mode never marks an image valid.** In safe mode the link stays up, so a fixing update can
+  arrive.
 - **Power at every step:**
 
-  | When                                                | What happens                                                                                            |
-  | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-  | during the transfer                                 | the running firmware is untouched; the half-written slot is never booted; the hub offers again (from 0) |
-  | while `otadata` is written                          | two sectors and a counter: the older valid one wins, the firmware before boots                          |
-  | between `done` and the restart                      | the next boot is the new image, pending: the rule applies                                               |
-  | during the new image's first boot, before the proof | the bootloader rolls back                                                                               |
-  | after the proof                                     | the new image stays                                                                                     |
+  | When                                     | What happens                                                                                   |
+  | ---------------------------------------- | ---------------------------------------------------------------------------------------------- |
+  | during the transfer                      | the running firmware is untouched; the half-written slot is never booted; the hub offers again |
+  | while `otadata` is written               | two sectors and a counter: the older valid one wins, the firmware before boots                 |
+  | between `done` and the restart           | the next boot is the new image, pending: the rule applies                                      |
+  | during the new image's first two minutes | the bootloader rolls back                                                                      |
+  | after the proof                          | the new image stays                                                                            |
 
-- **The battery:** on battery power an update starts only at 30 % or more; on USB always. A
-  battery that dies during the proof is a rollback, not a broken shrimp.
-- **What rollback does not cover:** an image that proves itself and breaks later (it is valid by
-  then: the way back is `device update` with the older image and `--allow-downgrade`, or USB), and
-  an image whose own update code is broken (the next update needs USB). The proof could later
-  include "takes an update", at the cost of a transfer per update.
-- **The hub away during the proof** (a hub restart takes 2 s; a hub down for minutes) means a
-  rollback after 2 minutes. Acceptable: the owner runs the command again.
+- **The battery:** on battery power an update starts only at 30 % or more (an automatic one only on
+  USB power, see 6).
+- **What rollback does not cover:** an image that proves itself and breaks later (the way back is an
+  older signed image with `--allow-downgrade`, above the floor, or USB), and an image whose own
+  update code is broken (the next update needs USB).
 
 ### 5. The owner's side
 
-- **Now:** `openshrimp device update <name> <image.bin> [--allow-downgrade] [--no-wait]` on the
-  hub's machine (the hub's local key over loopback, like `device pair`). It checks the file,
-  offers it, prints the progress and ends with "Done: desk runs 0.1.1+…" or why not, with the
-  reason in words. `<image.bin>` is the app image `espflash save-image` makes from the build.
-- **No question on the panel for the owner's own command:** the owner typed it, and the card shows
-  for the whole transfer (never silent, principle 5). The top button during "Updating" should
-  cancel before the restart (not in the prototype).
-- **Later:** the hub offers a newer release by itself (in the phone app: "desk can update to
-  0.2.0"), and then the shrimp **asks on its panel** ("Update to 0.2.0? · Later / Update"), as it
-  will for any update on a hub that is not its owner's.
+- `openshrimp device update <name> <image.bin> [--manifest <file>] [--key <hex>] [--unsigned]
+[--allow-downgrade]` on the hub's machine (the local key over loopback, like `device pair`): it
+  takes the manifest next to the image (`<image.bin>.manifest`), or signs one with the owner's key,
+  checks it against the image and the keys the hub knows, offers it, and follows the update to
+  "Done: desk runs 0.1.1+…" or the reason in words.
+- `openshrimp firmware key [--create]`, `firmware sign <image.bin> [--key-file <file>] [--epoch
+<n>] [--replaces <version>]`, `firmware verify <image.bin> [--manifest <file>] [--key <hex>]`.
+- On the shrimp's serial console (USB): `firmware-key [list|add <hex>|remove <id>]`, `dev-mode
+on|off`.
+- **What the device shows:** design round 7's title card with "Updating 42 %" and a bar in the
+  dots' place, then "Restarting"; the question "Update to 0.2.0?" (Later / Update) for an offer the
+  policy says to ask about (not built in the spike: such an offer is refused `approval` for now).
 
-### 6. Where images come from, and the baked-in Wi-Fi
+### 6. Automatic updates from GitHub releases
 
-- **Today they are built on the hub's machine** from the owner's checkout, with the owner's Wi-Fi
-  and hub address baked in. Sending such an image to the owner's own shrimp over the encrypted
-  link exposes nothing new: the shrimp's NVS holds the same (the Wi-Fi driver keeps its own copy).
-  The hub keeps the image in memory and writes it nowhere.
-- **Before an image is shared or kept anywhere else** (a release artifact, a CI build, a reef
-  hub, an image cache on the hub), Wi-Fi and the hub address must live in NVS only: ADR 0010's
-  `openshrimp device setup` over USB, and builds without secrets. So `device setup` is the task
-  after this one, before any release.
-- An image built without the hub's address would not reach the hub, and roll back by itself: the
-  rule catches that mistake too.
+- **The hub checks** the repository's latest release once a day (at a random minute, with
+  `If-None-Match`; no account, no token), takes the manifest for each paired shrimp's board first,
+  and **checks it itself** against the release keys before it downloads the image (about 5.4 MB),
+  then checks the image's size and SHA-256 against the manifest. Only a version newer than the
+  shrimp's, above its floor, for its board and layout, is offered, with `origin: "auto"`.
+- **The shrimp asks** on its panel, the next time it is awake and idle (not during a talk, not with
+  an ask on screen): "Update to 0.2.0? · Later / Update". Later asks again the next day. **Only on
+  USB power** (or above 50 % on the battery). No quiet hours are needed: nothing installs without
+  the Yes; a later setting "update by itself at night" can skip the question for release-signed
+  images only. No staged rollout (one hub, a few shrimps).
+- **The release pipeline:** a CI job (on a tag) builds the secret-free image in the Nix shell,
+  `espflash save-image`, makes the unsigned manifest, and attaches the image, the manifest's
+  signing input and the build's checksums to a **draft** release. The maintainer rebuilds the same
+  tag locally, compares the SHA-256 (a reproducible build: the app description has no date, the
+  paths are remapped; to be checked), signs on an **offline** machine or a hardware key
+  (`openshrimp firmware sign --key-file` or a YubiKey with Ed25519), uploads the `.manifest`, and
+  publishes. **Not a repository secret:** a key in GitHub's secrets can be used by any workflow a
+  maintainer (or a compromised token) changes, which is exactly the attacker the signature is
+  against; for a small project an offline key costs a few minutes per release, and releases are
+  rare. The spare release key lives somewhere else, offline too.
+
+### 7. How big the image is, and what grows
+
+Measured on the desk build with the OTA spike (secret-free, release, 2026-12-10): the app image is
+**5,406,464 B, 73.7 % of a 7 MB slot: 1.93 MB of headroom.** From the ELF's sections and symbols
+(ESP-IDF's mapped to their archives, Rust's by crate), the glyphs from the baked files:
+
+| What                                                                                                                               | Bytes     | Share      |
+| ---------------------------------------------------------------------------------------------------------------------------------- | --------- | ---------- |
+| Baked glyphs: 20 font sizes (Space Grotesk 500/600/700, 28–144 px) 1.88 MB; 30 icons at about 15 sizes 0.69 MB; their tables 60 KB | 2,622,000 | 48.5 %     |
+| Rust std, core, alloc (formatting, panics; panic backtraces alone about 72 KB)                                                     | 388,900   | 7.2 %      |
+| ESP-IDF Wi-Fi, PHY, WPA supplicant                                                                                                 | 386,000   | 7.1 %      |
+| Our firmware (the main loop, drivers, link, audio, setup, safe mode, OTA)                                                          | 369,700   | 6.8 %      |
+| Our core's code (layout, raster, morph, overlay, protocol, splash)                                                                 | 339,200   | 6.3 %      |
+| ESP-IDF system (FreeRTOS, drivers, NVS, WebSocket client, esp_system)                                                              | 304,900   | 5.6 %      |
+| Unnamed constants and padding (strings, tables, alignment)                                                                         | 303,800   | 5.6 %      |
+| Rust crypto (`sha2` twice 113 KB, `curve25519-dalek` twice 84 KB + a 30 KB table, `snow`, `ed25519-dalek`, `spake2`)               | 248,200   | 4.6 %      |
+| ESP-IDF mbedTLS (linked by the transport layer; the link uses Noise)                                                               | 144,000   | 2.7 %      |
+| ESP-IDF lwIP                                                                                                                       | 121,400   | 2.2 %      |
+| Rust `serde`, `serde_json`                                                                                                         | 66,800    | 1.2 %      |
+| Our link and manifest crates; esp-idf-svc/hal/sys; the QR encoder; the C runtime; other                                            | 111,900   | 2.1 %      |
+| Bluetooth                                                                                                                          | 0         | not linked |
+
+**In plain units** (the details in the firmware guide): a character in one font size costs 130 B
+(28 px) to 3.1 KB (144 px); one more character in all 20 sizes about 13 KB (the headroom: about
+150 characters). A new icon at all its sizes costs 16 KB typically, 63 KB for a large filled one:
+the headroom holds **about 120 more icons** (today 30). A new text size costs 60–110 KB (about 25
+more sizes). A new element in code costs 5–15 KB: 1.93 MB is more than five times all of the core's
+code. **Two 7 MB slots do not limit the growth in sight.**
+
+**Cheap ways to win space back** (none needed now): the two largest font sizes to digits only
+(about 500 KB); run-length coding of the 4-bit glyph bitmaps (about 1.2 MB, some cost per glyph
+drawn); panic backtraces off (72 KB); one copy each of `sha2` and `curve25519-dalek` (60–80 KB);
+mbedTLS out of the WebSocket transport (up to 144 KB); the glyphs in an assets partition of their
+own (the app to about 2.8 MB, a second thing to update in step). Bluetooth is not linked: nothing to
+win there.
 
 ## Consequences
 
-- The protocol gains three messages and one binary frame, version 3 only; the hub gains
-  `device update`; the core gains `update.rs`; the firmware `ota.rs` and its own app description.
+- The protocol gains three messages and one binary frame, version 3 only, with the manifest in
+  the offer from the first version; a new Apache-2.0 crate, `shrimp-manifest`; the hub gains
+  `device update` and `firmware key|sign|verify`; the core `update.rs`; the firmware `ota.rs`, its
+  own app description and the trust commands on the console.
 - The desk board needs one USB flash with the new table and bootloader. After that, **every USB
-  flash must erase `otadata`** (the firmware guide and `flash.sh` say so), or the board keeps
-  booting the slot an update chose.
-- A firmware from before this ADR cannot be updated over the air (no second slot, no
-  `update-state`): the hub says "the device did not answer the offer".
-- Images name themselves `shrimp-firmware` and carry the version `hello` sends.
-- No eFuse is burnt, so the board stays recoverable over USB from anything, and unprotected
-  against anyone with a cable.
-- Signed images and developer mode become a precondition for release artifacts and the reef.
+  flash must erase `otadata`** (the firmware guide and `flash.sh` say so).
+- Firmware from before this ADR cannot be updated over the air: the hub says "the device did not
+  answer the offer".
+- The project needs two release keys, offline, before its first release, and a short release
+  checklist (build, compare, sign, publish).
+- The hub holds a second secret of its own (the owner's firmware key), in its secret store.
+- No eFuse is burnt: the board stays recoverable over USB from anything, and unprotected against
+  anyone with a cable.
 
 ## Open questions (the user's), each with a recommendation
 
-1. **The partition table above** (two 7 MB slots, `coredump`, 1.8 MB free), kept for the S3 too?
-   _Recommendation: yes._
+1. **The partition table** (two 7 MB slots, `coredump`, 1.8 MB free), kept for the S3 too?
+   _Recommendation: yes; the size table shows the headroom._
 2. **The one-time USB flash of the desk board** in a night window (plan on issue #155)?
    _Recommendation: yes, with a full flash backup first._
-3. **Signing:** not now; required before release artifacts or the reef, with developer mode for
-   unsigned builds. _Recommendation: yes, as stated in 3._
-4. **The proof:** a frame drawn and `welcome` over `NK` from the pinned hub, within 2 minutes.
-   _Recommendation: yes; 2 minutes matches "No hub"._
-5. **A question on the panel:** not for the owner's own command; yes for updates the hub starts
-   by itself or a hub that is not the owner's. _Recommendation: yes._
-6. **Downgrades** with `--allow-downgrade` and no eFuse anti-rollback. _Recommendation: yes._
+3. **The release keys:** two Ed25519 keys, offline (one on a hardware key, a spare elsewhere), and
+   the signing step by hand per release, not a repository secret. _Recommendation: yes._
+4. **Developer mode** switched on at the device only (USB now, "This shrimp" later), on for the
+   desk board. _Recommendation: yes._
+5. **The owner's key added from the hub with a Yes on the panel**, besides USB. _Recommendation:
+   yes, with the task that builds the panel question._
+6. **Automatic updates ask on the panel** and run on USB power only; "update by itself at night"
+   is a later opt-in for release-signed images. _Recommendation: yes._
+7. **Downgrades** with `--allow-downgrade` above the floor, and the floor raised by a release's
+   epoch. _Recommendation: yes._
 
 ## What was verified and what was not
 
 - **Verified (2026-12-10):** ESP-IDF v5.5.2's OTA, rollback and partition-table documentation for
-  the C6; `esp-idf-svc` 0.54.2's `ota` module (source); espflash 4.2.0's choice of the app
-  partition and its erase flags (source); the stock firmware's backup at the new `otadata` offset
-  (not blank); the spike's firmware builds in release with clippy clean, with the new table and
-  rollback on, and its images carry the new app description (read back by the hub's checker);
-  the hub's side end to end over the real link with a fake board (a dropped link and a resume
-  included).
-- **Not yet:** anything on the board. The transfer time, the heap, a reset in the middle, a
-  rollback by the rule and by the bootloader, and the way back are measured in the spike's night
-  run and added here.
+  the C6; `esp-idf-svc` 0.54.2's `ota` module (source); espflash 4.2.0's app partition choice and
+  erase flags (source); the stock firmware's backup at the new `otadata` offset (not blank); the
+  spike on the desk build: the firmware builds in release with clippy clean, the new table and
+  rollback on, secret-free images carry none of the three setup values; the manifest's vectors in
+  Rust and TypeScript (node:crypto reproduces the signatures); the core's checks on the host
+  (wrong signature, revoked key, changed manifest, wrong hash, truncated image, another board,
+  chip or layout, a downgrade, the floor, the version it may replace, unsigned without developer
+  mode, the policy table, the proof on safe mode's functions); the hub's side end to end over the
+  real link with a fake board; the size breakdown from the ELF.
+- **Not yet:** anything on the board (the night run: the transfer time, the heap, the proof's
+  time, a reset in the middle, both rollbacks, a wrongly signed image refused); a reproducible
+  build compared across two machines; the panel question; the hub's release check.
 
 ## The tasks to ship it (after the user's decisions)
 
-1. Protocol and hub: the messages, `image.ts`, `updates.ts`, `device update` (from the spike,
-   reviewed).
-2. Firmware: `ota.rs`, the app description, the table and the bootloader; the desk board's USB
-   flash; `flash.sh` erases `otadata`; the panel wakes for an update; the top button cancels.
-3. The numbers from the board into this ADR; accept it.
-4. `device setup` (Wi-Fi and the hub address in NVS), builds without secrets.
-5. Signed images: the manifest, the pinned keys, developer mode.
-6. The hub offers releases; the question on the panel; the phone app's view.
+1. Protocol, manifest crate and hub: the messages, `image.ts`, `signing.ts`, `updates.ts`, `device
+update`, `firmware key|sign|verify` (from the spike, reviewed).
+2. Firmware: `ota.rs`, the app description, the table and the bootloader, the trust commands; the
+   desk board's USB flash; `flash.sh` erases `otadata`; the panel wakes for an update; the top button
+   cancels.
+3. The board's numbers into this ADR; accept it.
+4. The panel's questions: "Update to …?" and "Trust firmware from …?"; developer mode in "This
+   shrimp" and the "Developer build" line.
+5. The release keys (offline, two), the release workflow (CI builds, a person signs), a
+   reproducible-build check.
+6. The hub's release check and the offer with `origin: "auto"`; the phone app's view.

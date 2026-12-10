@@ -15,6 +15,6 @@
 | [0011](0011-widget-order-per-owner.md)                  | Widget order per owner; the agents ordered by attention by default                           | accepted                            |
 | [0012](0012-the-brain-over-acp.md)                      | The brain you bring, over ACP; a provider abstraction with two roles                         | accepted (login default proposed)   |
 | [0013](0013-the-secret-store.md)                        | The secret store: one interface, the strongest backend per platform                          | accepted                            |
-| [0015](0015-firmware-updates-over-the-air.md)           | Firmware updates over the air: two slots, the encrypted link, prove itself or roll back      | proposed                            |
+| [0015](0015-firmware-updates-over-the-air.md)           | Firmware updates over the air: two slots, signed manifests, prove itself or roll back        | proposed                            |
 
 New ADR: next number, `NNNN-short-title.md`, sections Context / Decision / Consequences.

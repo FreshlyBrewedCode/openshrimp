@@ -25,10 +25,14 @@
 //! - **A sideways flick** dismisses the widget under the finger (in full screen the one in
 //!   view, in a stack the pane it began on, a peek itself), if it is a notice; anything else:
 //!   nothing.
-//! - **In the tiles:** a tap on a tile rings and presses it; a tap on the battery's detail or
-//!   "This shrimp" goes back to the tiles (the middle press, which the page offers as "Back");
-//!   on "Power off?" a tap on Cancel or Turn off answers; a flick up closes the control centre
-//!   from any page; other gestures there do nothing.
+//! - **In the tiles:** a tap on a tile rings and presses it; a tap on the battery's detail goes
+//!   back to the tiles (the middle press, which the page offers as "Back"); on "This shrimp" a
+//!   tap on Back or Forget (each half of the screen's bottom 63 units) answers, as a hold of left
+//!   or right does; on "Power off?" and "Forget <hub>?" a tap on an option answers; a flick up
+//!   closes the control centre from any page; other gestures there do nothing.
+//! - **The device's own moments** (#147, [`splash`]): a tap on the QR code's pane shows the code
+//!   alone, larger, and any tap there goes back; on "Can't verify the hub" a tap opens "This
+//!   shrimp"; on "Pairing paused" a tap asks again; the splash and the empty state take none.
 
 use alloc::string::String;
 
@@ -136,10 +140,20 @@ pub fn control(c: &mut Control, g: &Gesture, now: Ms, st: &Status, m: &dyn Measu
             }
             None => Effect::None,
         },
-        Page::Battery | Page::Shrimp => c.press(Button::Middle, now, st),
-        Page::Confirm => {
-            let w = control::confirm_widget();
-            let frame = control::confirm_frame();
+        Page::Battery => c.press(Button::Middle, now, st),
+        Page::Shrimp => {
+            if y < control::SHRIMP_BUTTONS_TOP {
+                return Effect::None;
+            }
+            c.answer(u8::from(x >= 120.0), now, st)
+        }
+        Page::Confirm | Page::Forget => {
+            let w = if c.page == Page::Confirm {
+                control::confirm_widget()
+            } else {
+                control::forget_widget(st.hub.as_deref().unwrap_or(""))
+            };
+            let frame = control::confirm_frame_of(&w);
             match target::at(
                 &frame,
                 &|id| (id == w.id).then_some(&w),
@@ -149,10 +163,50 @@ pub fn control(c: &mut Control, g: &Gesture, now: Ms, st: &Status, m: &dyn Measu
                 x,
                 y,
             ) {
-                Target::Option { choice, index } => c.answer(choice.options[index].0, now),
+                Target::Option { choice, index } => c.answer(choice.options[index].0, now, st),
                 _ => Effect::None,
             }
         }
+    }
+}
+
+/// What a gesture does on the device's own moments (#147).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moment {
+    None,
+    /// The code screen: show the QR code alone, larger (or back from it).
+    Larger,
+    /// "Can't verify the hub": open "This shrimp".
+    ThisShrimp,
+    /// "Pairing paused": ask again.
+    Retry,
+}
+
+/// The screen a gesture lands on, for [`moment`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum On {
+    /// The code and the digits; `large`: the code alone.
+    Code {
+        large: bool,
+    },
+    CantVerify,
+    Paused,
+    /// The splash, checking, a wrong code, the celebration, the empty state: nothing to tap.
+    Other,
+}
+
+/// A gesture on the device's own moments: only taps act. The flick from the top edge opens the
+/// tiles everywhere ([`super::Gesture::from_top_edge`], the caller's).
+pub fn moment(g: &Gesture, on: On) -> Moment {
+    let Gesture::Tap { y, .. } = *g else {
+        return Moment::None;
+    };
+    match on {
+        On::Code { large: true } => Moment::Larger,
+        On::Code { large: false } if y < crate::splash::QR_PANE_H => Moment::Larger,
+        On::CantVerify => Moment::ThisShrimp,
+        On::Paused => Moment::Retry,
+        _ => Moment::None,
     }
 }
 

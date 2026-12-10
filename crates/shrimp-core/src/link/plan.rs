@@ -101,8 +101,10 @@ pub const CALM_AFTER: u32 = 30;
 pub const PLAIN_EVERY: u32 = 10;
 /// A pairing link that ended without an outcome: ask again this soon (a new code).
 pub const DROPPED_MS: i64 = 500;
-/// After a wrong code: "Pairing failed" this long, then a new code (ADR 0010).
-pub const FAILURE_PAUSE_MS: i64 = 10_000;
+/// After a wrong code: "Wrong code" this long (time to read it), then the new code at once
+/// (ADR 0010 as amended by design round 7, #147: 2 s, not 10). The security rests on one guess
+/// per code and the stop after [`MAX_FAILURES`], not on the pause.
+pub const FAILURE_PAUSE_MS: i64 = crate::splash::WRONG_MS;
 /// Wrong codes in a row before the device stops asking (ADR 0010: three per press).
 pub const MAX_FAILURES: u8 = 3;
 /// "Paired" shows this long before the first `NK` connection.
@@ -154,6 +156,11 @@ impl Plan {
 
     pub fn pinned(&self) -> bool {
         self.pinned
+    }
+
+    /// Wrong codes in a row so far (the code screen's byline counts the try under way: "2 of 3").
+    pub fn failures(&self) -> u8 {
+        self.failures
     }
 
     /// Asking to pair after a window notice (the device had version 2).
@@ -230,6 +237,19 @@ impl Plan {
         self.failures = 0;
         self.probes = 0;
         true
+    }
+
+    /// "Pair" in "This shrimp" on a shrimp that is not paired (#147): look for a pairing window
+    /// now (and keep trying version 2 now and then, as looking does). Nothing for a pinned one.
+    pub fn look(&mut self) {
+        if self.pinned {
+            return;
+        }
+        self.looking = true;
+        self.stopped = false;
+        self.failures = 0;
+        self.probes = 0;
+        self.since_plain = 0;
     }
 
     /// The person forgot the hub (serial `forget-hub`, KEY held at boot): no pin, version 2.
@@ -432,6 +452,27 @@ mod tests {
             p.ended(Attempt::Pair, Ending::Lost, 0);
         }
         assert_eq!(p.next(), Some(Attempt::Plain));
+    }
+
+    #[test]
+    fn pair_in_this_shrimp_looks_for_a_window() {
+        let mut p = Plan::new(false);
+        p.look();
+        assert!(p.pairing());
+        assert_eq!(p.next(), Some(Attempt::Pair));
+        // Stopped after three wrong codes: Pair asks again, like a press.
+        p.stopped = true;
+        p.look();
+        assert_eq!(p.next(), Some(Attempt::Pair));
+        let mut pinned = Plan::new(true);
+        pinned.look();
+        assert_eq!(pinned.next(), Some(Attempt::Connect));
+    }
+
+    #[test]
+    fn the_pause_after_a_wrong_code_is_about_two_seconds() {
+        // Design round 7: "Wrong code" stays 2 s, then the new code at once (ADR 0010 amended).
+        assert_eq!(FAILURE_PAUSE_MS, 2_000);
     }
 
     #[test]

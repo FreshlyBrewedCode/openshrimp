@@ -8,8 +8,14 @@
 //! | Battery    | battery, its level or bolt, percent | Battery · 83% / charging    | the detail                  |
 //! | Brightness | sun, four pips                      | Brightness · 75%            | one step on, round          |
 //! | Speed      | double chevron, three pips          | Speed · Normal              | one step on, round          |
-//! | Hub        | Wi-Fi bars, a cross without the hub | Hub · connected / No hub …  | "This shrimp"               |
+//! | Hub        | Wi-Fi bars, a cross without the hub | Hub · connected / No hub …  | "This shrimp" (Back, Forget) |
 //! | Power off  | power                               | Power off · asks first      | the confirm                 |
+//!
+//! "This shrimp" (design round 7, #147) names the device (the name the hub gave it), its hub, key
+//! and version, with two buttons answered like an ask's: Back and **Forget** (on a shrimp that
+//! is not paired: **Pair**). Forget asks first, the OS's own question "Forget <hub>?" on orange,
+//! and then forgets the pinned hub (the serial `forget-hub`'s work); the hub's side stays as it
+//! is (`device remove` there).
 //!
 //! It opens with the ring on Sleep and closes on the middle hold, after [`CLOSE_AFTER_MS`]
 //! without a press and with Sleep. Besides the tiles it draws the OS's full screens of the hold
@@ -20,7 +26,6 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use crate::buttons::Button;
 use crate::display::{
@@ -46,6 +51,8 @@ pub const SPEED_NAMES: [&str; 3] = ["Calm", "Normal", "Snappy"];
 pub const SPEED_FACTOR: [f32; 3] = [1.25, 2.0, 3.0];
 /// The id of the OS's own question "Power off?".
 pub const CONFIRM: &str = "~power-off";
+/// The id of the OS's own question "Forget <hub>?".
+pub const FORGET: &str = "~forget";
 
 const W: Color = Color(0xF4EFE8);
 const K: Color = Color(0x000000);
@@ -87,6 +94,8 @@ pub enum Page {
     Shrimp,
     /// "Power off?", the OS's own question.
     Confirm,
+    /// "Forget <hub>?", the OS's own question behind "This shrimp".
+    Forget,
 }
 
 /// How the hub link stands, for the hub tile and "This shrimp".
@@ -121,6 +130,10 @@ pub struct Status {
     pub version: String,
     /// The local time, `HH:MM` (None while the device does not know its zone: an older hub).
     pub time: Option<String>,
+    /// The device's name as its hub knows it (`welcome`; None from an older hub or before one).
+    pub name: Option<String>,
+    /// The hub this device is paired with (its name), None while not paired.
+    pub hub: Option<String>,
 }
 
 /// What pressing the ringed tile asks the firmware to do.
@@ -134,6 +147,10 @@ pub enum Effect {
     Speed(u8),
     /// "Power off?" answered "Turn off".
     PowerOff,
+    /// "Forget <hub>?" answered "Forget": forget the pinned hub (#147).
+    Forget,
+    /// "Pair" on a shrimp that is not paired: look for a pairing window again.
+    Pair,
     /// Left the control centre.
     Close,
 }
@@ -249,21 +266,47 @@ impl Control {
                 }
                 Effect::None
             }
+            // A short middle on "Forget <hub>?" is Cancel: back to "This shrimp".
+            Page::Forget => {
+                if b == Button::Middle {
+                    self.page = Page::Shrimp;
+                }
+                Effect::None
+            }
         }
     }
 
-    /// The confirm answered by a hold: option 0 Cancel, 1 Turn off.
-    pub fn answer(&mut self, option: u8, now: Ms) -> Effect {
+    /// An answer by a hold (or a tap): on "Power off?" option 0 Cancel, 1 Turn off; on "This
+    /// shrimp" 0 Back, 1 Forget (asks first) or, not paired, Pair; on "Forget <hub>?" 0 Cancel
+    /// (back to "This shrimp"), 1 Forget.
+    pub fn answer(&mut self, option: u8, now: Ms, st: &Status) -> Effect {
         self.since = now;
-        if self.page != Page::Confirm {
-            return Effect::None;
-        }
-        self.page = Page::Tiles;
-        if option == 1 {
-            self.close();
-            Effect::PowerOff
-        } else {
-            Effect::None
+        match (self.page, option) {
+            (Page::Confirm, 1) => {
+                self.close();
+                Effect::PowerOff
+            }
+            (Page::Confirm, _) | (Page::Shrimp, 0) => {
+                self.page = Page::Tiles;
+                Effect::None
+            }
+            (Page::Shrimp, _) if st.hub.is_some() => {
+                self.page = Page::Forget;
+                Effect::None
+            }
+            (Page::Shrimp, _) => {
+                self.close();
+                Effect::Pair
+            }
+            (Page::Forget, 1) => {
+                self.close();
+                Effect::Forget
+            }
+            (Page::Forget, _) => {
+                self.page = Page::Shrimp;
+                Effect::None
+            }
+            _ => Effect::None,
         }
     }
 }
@@ -290,6 +333,36 @@ pub fn confirm_widget() -> Widget {
 /// The confirm full screen.
 pub fn confirm_frame() -> Frame {
     full_frame(CONFIRM, "orange")
+}
+
+/// "Forget <hub>?": the OS's own question on orange (as "Power off?"), Cancel and Forget,
+/// answered like every ask. `hub`: its name, kept to plain characters.
+pub fn forget_widget(hub: &str) -> Widget {
+    let hub: String = hub
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | ' ' | '.' | '_'))
+        .take(24)
+        .collect();
+    let hub = if hub.trim().is_empty() {
+        "your hub"
+    } else {
+        hub.trim()
+    };
+    let define = format!(
+        r#"{{"t":"define","id":"{FORGET}","rev":1,"status":"needs-you","kind":"device","surface":"orange","elements":[
+            {{"key":"name","type":"Label","props":{{"text":"ShrimpOS"}}}},
+            {{"key":"state","type":"Headline","props":{{"text":"Forget {hub}?"}}}},
+            {{"key":"pick","type":"Choice","props":{{"options":[{{"label":"Cancel","value":"cancel"}},{{"label":"Forget","value":"forget"}}]}}}}]}}"#
+    );
+    match HubMessage::parse(&define) {
+        Ok(HubMessage::Define(w)) => w,
+        _ => panic!("control: the forget question does not parse"),
+    }
+}
+
+/// A question of the OS's (a widget of [`confirm_widget`]'s form) full screen on orange.
+pub fn confirm_frame_of(w: &Widget) -> Frame {
+    full_frame(&w.id, "orange")
 }
 
 fn full_frame(id: &str, surface: &str) -> Frame {
@@ -521,7 +594,8 @@ pub fn tiles(c: &Control, st: &Status, m: &dyn Measure) -> DisplayList {
     if let Some(t) = &st.time {
         text(&mut l, m, t, 30.0, 23.0, 17.0, 700, W, false);
     }
-    text(&mut l, m, "ShrimpOS", 210.0, 26.0, 14.0, 600, DIM, true);
+    let name = st.name.as_deref().unwrap_or("ShrimpOS");
+    text(&mut l, m, name, 210.0, 26.0, 14.0, 600, DIM, true);
     for (i, t) in TILES.iter().enumerate() {
         let x = 30.0 + (i % 3) as f32 * 63.0;
         let y = 54.0 + (i / 3) as f32 * 63.0;
@@ -597,62 +671,77 @@ pub fn battery_page(st: &Status, m: &dyn Measure) -> DisplayList {
     l
 }
 
-/// "This shrimp": the OS, its rows (Hub, Wi-Fi, Key, version), "Back".
+/// "This shrimp"'s two buttons (Back; Forget or Pair), 85 × 40, and their hit areas: each half
+/// of the screen from [`SHRIMP_BUTTONS_TOP`] to the bottom edge (120 × 63).
+pub const SHRIMP_BUTTONS_TOP: f32 = 177.0;
+
+/// The second button's word: Forget on a paired shrimp, else Pair.
+pub fn shrimp_second(st: &Status) -> &'static str {
+    if st.hub.is_some() {
+        "Forget"
+    } else {
+        "Pair"
+    }
+}
+
+/// "This shrimp" (`R7Pair`): the shrimp and "This shrimp", the device's name as the headline,
+/// its rows (Hub, Key, ShrimpOS), the buttons Back and Forget (or Pair).
 pub fn shrimp_page(st: &Status, m: &dyn Measure) -> DisplayList {
     let mut l = DisplayList::default();
     begin(&mut l);
     let y0 = 34.0;
-    glyph(&mut l, GlyphId::Shrimp, 30.0, y0, 20.0, [W, W]);
-    glyph(&mut l, GlyphId::ShrimpEyeOpen, 30.0, y0, 20.0, [K, K]);
+    glyph(&mut l, GlyphId::Shrimp, 30.0, y0, 22.0, [W, W]);
+    glyph(&mut l, GlyphId::ShrimpEyeOpen, 30.0, y0, 22.0, [K, K]);
     text(
         &mut l,
         m,
         "This shrimp",
-        56.0,
-        y0 + 1.0,
+        58.0,
+        y0 + 1.5,
         15.0,
         600,
         W,
         false,
     );
-    text(&mut l, m, "ShrimpOS", 28.0, y0 + 24.0, 44.0, 700, W, false);
+    let name = st
+        .name
+        .as_deref()
+        .filter(|n| width(m, n, 36.0, 700) <= 180.0)
+        .unwrap_or("ShrimpOS");
+    text(&mut l, m, name, 28.0, y0 + 24.0, 36.0, 700, W, false);
     let hub = match &st.link {
         Link::Hub => "connected".into(),
         Link::NoWifi | Link::Looking => String::from("not reachable"),
         Link::NotPaired => "not paired".into(),
         Link::Refused(why) => why.clone(),
     };
-    let wifi = match (&st.link, st.bars) {
-        (Link::NoWifi, _) => "none",
-        (_, 4) => "very good",
-        (_, 3) => "good",
-        (_, 2) => "fair",
-        _ => "weak",
-    };
-    let mut rows: Vec<(&str, String)> = alloc::vec![("Hub", hub), ("Wi-Fi", wifi.into())];
-    rows.push(("Key", st.key.clone()));
-    rows.push(("Version", st.version.clone()));
-    let mut y = y0 + 80.0;
+    let rows: [(&str, String); 3] = [
+        ("Hub", hub),
+        ("Key", st.key.clone()),
+        ("ShrimpOS", st.version.clone()),
+    ];
+    let mut y = y0 + 70.0;
     for (k, v) in &rows {
         text(&mut l, m, k, 30.0, y, 15.0, 500, DIM, false);
         text(&mut l, m, v, 210.0, y, 15.0, 600, W, true);
-        y += 19.0;
+        y += 20.0;
     }
-    if st.link == Link::NotPaired {
+    for (i, word) in ["Back", shrimp_second(st)].iter().enumerate() {
+        let x = 30.0 + i as f32 * 95.0;
+        stroke(&mut l, x, SHRIMP_BUTTONS_TOP, 85.0, 40.0, 20.0, 2.0, W);
+        let w = width(m, word, 17.0, 600);
         text(
             &mut l,
             m,
-            "Compare on the hub",
-            30.0,
-            y,
-            15.0,
-            500,
-            DIM,
+            word,
+            x + 42.5 - w / 2.0,
+            SHRIMP_BUTTONS_TOP + 9.5,
+            17.0,
+            600,
+            W,
             false,
         );
-        y += 19.0;
     }
-    back(&mut l, m, 30.0, y + 6.0);
     l
 }
 
@@ -1016,6 +1105,8 @@ mod tests {
             key: "21fe-31df-a154".into(),
             version: "0.1.0".into(),
             time: Some("14:05".into()),
+            name: None,
+            hub: Some("OpenShrimp hub".into()),
         }
     }
 
@@ -1076,11 +1167,102 @@ mod tests {
         c.press(Button::Middle, 11, &s);
         assert_eq!(c.page, Page::Tiles);
         c.press(Button::Middle, 12, &s);
-        assert_eq!(c.answer(0, 13), Effect::None);
+        assert_eq!(c.answer(0, 13, &s), Effect::None);
         assert_eq!((c.page, c.open), (Page::Tiles, true));
         c.press(Button::Middle, 14, &s);
-        assert_eq!(c.answer(1, 15), Effect::PowerOff);
+        assert_eq!(c.answer(1, 15, &s), Effect::PowerOff);
         assert!(!c.open);
+    }
+
+    #[test]
+    fn forget_lives_behind_the_hub_tile_and_asks_first() {
+        let s = st();
+        let mut c = Control::default();
+        c.open(0);
+        c.ring = 4;
+        c.press(Button::Middle, 1, &s);
+        assert_eq!(c.page, Page::Shrimp);
+        // Back (a hold of left, a tap on it): the tiles.
+        assert_eq!(c.answer(0, 2, &s), Effect::None);
+        assert_eq!(c.page, Page::Tiles);
+        c.press(Button::Middle, 3, &s);
+        // Forget asks first; Cancel (or a short middle) goes back to "This shrimp".
+        assert_eq!(c.answer(1, 4, &s), Effect::None);
+        assert_eq!(c.page, Page::Forget);
+        c.press(Button::Middle, 5, &s);
+        assert_eq!(c.page, Page::Shrimp);
+        c.answer(1, 6, &s);
+        assert_eq!(c.answer(0, 7, &s), Effect::None);
+        assert_eq!(c.page, Page::Shrimp);
+        c.answer(1, 8, &s);
+        assert_eq!(c.answer(1, 9, &s), Effect::Forget);
+        assert!(!c.open);
+        // Not paired: the second button is Pair, and looks for a window.
+        let unpaired = Status { hub: None, ..s };
+        c.open(10);
+        c.page = Page::Shrimp;
+        assert_eq!(shrimp_second(&unpaired), "Pair");
+        assert_eq!(c.answer(1, 11, &unpaired), Effect::Pair);
+        assert!(!c.open);
+    }
+
+    #[test]
+    fn the_forget_question_names_the_hub() {
+        let w = forget_widget("studio");
+        assert_eq!(w.id, FORGET);
+        let l = crate::display::compose(
+            &confirm_frame_of(&w),
+            &|id| (id == w.id).then_some(&w),
+            0,
+            &FontMeasure,
+        );
+        let t: alloc::vec::Vec<String> = l
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Text(t) => Some(t.text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(t.iter().any(|s| s.contains("Forget")), "{t:?}");
+        assert!(t.iter().any(|s| s.contains("studio")), "{t:?}");
+        assert!(t.contains(&"Cancel".into()));
+        // A name with odd characters is kept plain.
+        assert!(forget_widget("{\"x\"}").id == FORGET);
+    }
+
+    #[test]
+    fn the_tiles_and_this_shrimp_name_the_device() {
+        let m = FontMeasure;
+        let s = Status {
+            name: Some("kitchen".into()),
+            ..st()
+        };
+        let mut c = Control::default();
+        c.open(0);
+        let words = |l: &DisplayList| -> alloc::vec::Vec<String> {
+            l.cmds
+                .iter()
+                .filter_map(|c| match c {
+                    Cmd::Text(t) => Some(t.text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(words(&tiles(&c, &s, &m)).contains(&"kitchen".into()));
+        assert!(words(&tiles(&c, &st(), &m)).contains(&"ShrimpOS".into()));
+        let p = words(&shrimp_page(&s, &m));
+        for w in [
+            "This shrimp",
+            "kitchen",
+            "Hub",
+            "Key",
+            "ShrimpOS",
+            "Back",
+            "Forget",
+        ] {
+            assert!(p.contains(&w.into()), "{w}: {p:?}");
+        }
     }
 
     #[test]
@@ -1166,7 +1348,7 @@ mod tests {
         let mut l = crate::display::compose(&f, &|id| (id == w.id).then_some(&w), now, &m);
         let before = l.cmds.len();
         push_hold_word(&mut l, &f, &w, now, &m, &mut cache);
-        let words: Vec<_> = l.cmds[before..]
+        let words: alloc::vec::Vec<_> = l.cmds[before..]
             .iter()
             .filter_map(|c| match c {
                 Cmd::Text(t) => Some(t.text.clone()),

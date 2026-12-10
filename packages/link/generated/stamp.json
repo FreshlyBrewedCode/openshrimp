@@ -1,9 +1,9 @@
 {
-  "sources": "5fb64a196a9b468018abdcb5e8edffe38a460efff5865b231a9d90a7ae5a6d6c",
+  "sources": "ef442502dbd1dda1d6cd3904f2640094b09e5a045278ae835df2d56824504675",
   "sizes": {
-    "cargo": 349725,
-    "wasm-bindgen": 323476,
-    "wasm-opt -Oz": 177053,
-    "gzip": 71625
+    "cargo": 353833,
+    "wasm-bindgen": 326622,
+    "wasm-opt -Oz": 178629,
+    "gzip": 72337
   }
 }

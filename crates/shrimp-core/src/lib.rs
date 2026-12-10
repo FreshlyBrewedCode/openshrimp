@@ -65,6 +65,7 @@ pub mod protocol;
 pub mod raster;
 pub mod settings;
 pub mod sign_in;
+pub mod splash;
 pub mod time;
 pub mod tokens;
 pub mod touch;

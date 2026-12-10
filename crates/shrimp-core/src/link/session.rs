@@ -81,8 +81,13 @@ impl Connect {
 /// What the pairing screen shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PairShow {
-    /// The code (six ASCII digits) and the hub's name: "type this on your hub".
-    Code { code: [u8; CODE_LEN], hub: String },
+    /// The code (six ASCII digits), the hub's name and the QR secret of this session (the
+    /// pairing address next to the code carries it, `shrimp_link::address`; #147).
+    Code {
+        code: [u8; CODE_LEN],
+        hub: String,
+        secret: [u8; QR_SECRET_LEN],
+    },
     /// The code was typed, the PAKE runs: "Checking…".
     Checking { hub: String },
 }
@@ -117,7 +122,11 @@ struct Session {
     hub_key: [u8; 32],
     hub: String,
     code: [u8; CODE_LEN],
+    secret: [u8; QR_SECRET_LEN],
 }
+
+/// The QR secret's length (`shrimp_link::address::SECRET_LEN`).
+pub const QR_SECRET_LEN: usize = shrimp_link::address::SECRET_LEN;
 
 /// One pairing attempt: one pair-mode link, one code.
 pub struct Pair {
@@ -165,12 +174,18 @@ impl Pair {
             State::Hello(hs) => self.frame2(*hs, frame),
             State::Done => PairStep::default(),
             State::Code(mut s) => match open(&mut s, frame) {
-                Some(PairHubMessage::PakeStart { via, m }) if via == "code" => {
+                // The typed code, or (ADR 0010, the phone app's flow) the scanned QR code's secret:
+                // the same PAKE with the other password.
+                Some(PairHubMessage::PakeStart { via, m }) if via == "code" || via == "qr" => {
                     let Some(m) = from_base64url(&m) else {
                         return failed();
                     };
-                    let Ok((pake, reply)) = DevicePake::reply(Secret::Code(&s.code), &s.hash, &m)
-                    else {
+                    let secret = if via == "qr" {
+                        Secret::Qr(&s.secret)
+                    } else {
+                        Secret::Code(&s.code)
+                    };
+                    let Ok((pake, reply)) = DevicePake::reply(secret, &s.hash, &m) else {
                         return failed();
                     };
                     let json =
@@ -243,8 +258,9 @@ impl Pair {
         let Some(hub_id) = decode_exact::<16>(&intro.hub_id) else {
             return no();
         };
-        // A fresh code for this link; it dies with it.
+        // A fresh code and QR secret for this link; they die with it.
         let code = pake::draw_code_system();
+        let secret = shrimp_link::address::draw_secret_system();
         let hub = intro.name;
         self.state = State::Code(Session {
             link: done.link,
@@ -253,9 +269,10 @@ impl Pair {
             hub_key: done.hub_key,
             hub: hub.clone(),
             code,
+            secret,
         });
         PairStep {
-            show: Some(PairShow::Code { code, hub }),
+            show: Some(PairShow::Code { code, hub, secret }),
             ..PairStep::default()
         }
     }
@@ -352,7 +369,10 @@ mod tests {
         let (mut dev, f1) = Pair::start("shrimp-c6", "0.1.0+test").unwrap();
         let (f2, mut est) = hub.accept(&f1);
         let step = dev.frame(&f2, &SEED);
-        let Some(PairShow::Code { code, hub: name }) = step.show else {
+        let Some(PairShow::Code {
+            code, hub: name, ..
+        }) = step.show
+        else {
             panic!("no code shown")
         };
         assert_eq!(name, "Den");
@@ -430,6 +450,50 @@ mod tests {
         let mut link = done.link;
         let up = seal_text(&mut est.link, r#"{"t":"ack","n":1}"#);
         assert_eq!(open_text(&mut link, &up), r#"{"t":"ack","n":1}"#);
+    }
+
+    #[test]
+    fn a_scanned_qr_code_pairs_with_its_secret_and_only_with_it() {
+        // ADR 0010's QR path (the phone app, ADR 0014): `pake-start` `via: "qr"` with the
+        // secret the pairing address carried; the typed code does not work as a QR secret.
+        let hub = Hub::new();
+        for right in [true, false] {
+            let (mut dev, f1) = Pair::start("shrimp-c6", "x").unwrap();
+            let (f2, mut est) = hub.accept(&f1);
+            let Some(PairShow::Code { secret, .. }) = dev.frame(&f2, &SEED).show else {
+                panic!("no code shown")
+            };
+            let other = [secret[0] ^ 1; 16];
+            let (pake, m) =
+                HubPake::start(Secret::Qr(if right { &secret } else { &other }), &est.hash)
+                    .unwrap();
+            let start = seal_text(
+                &mut est.link,
+                &format!(
+                    r#"{{"t":"pake-start","via":"qr","m":"{}"}}"#,
+                    to_base64url(&m)
+                ),
+            );
+            let step = dev.frame(&start, &SEED);
+            let reply = json(&open_text(&mut est.link, &step.send.unwrap()));
+            let mac = from_base64url(reply["mac"].as_str().unwrap()).unwrap();
+            let dm = from_base64url(reply["m"].as_str().unwrap()).unwrap();
+            assert_eq!(pake.finish(&dm, &mac).is_ok(), right);
+        }
+        // Two sessions, two secrets.
+        let (mut a, f1) = Pair::start("shrimp-c6", "x").unwrap();
+        let (f2, _) = hub.accept(&f1);
+        let (mut b, g1) = Pair::start("shrimp-c6", "x").unwrap();
+        let (g2, _) = hub.accept(&g1);
+        let sa = match a.frame(&f2, &SEED).show {
+            Some(PairShow::Code { secret, .. }) => secret,
+            _ => panic!(),
+        };
+        let sb = match b.frame(&g2, &SEED).show {
+            Some(PairShow::Code { secret, .. }) => secret,
+            _ => panic!(),
+        };
+        assert_ne!(sa, sb);
     }
 
     #[test]

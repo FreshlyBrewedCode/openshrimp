@@ -513,6 +513,17 @@ export function drawCode() {
 }
 
 /**
+ * A new QR secret (16 bytes) from the system's randomness, one per pairing session.
+ * @returns {Uint8Array}
+ */
+export function drawQrSecret() {
+    const ret = wasm.drawQrSecret();
+    var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v1;
+}
+
+/**
  * A new hub link key pair: 32 bytes private ‖ 32 bytes public.
  * @returns {Uint8Array}
  */
@@ -573,6 +584,43 @@ export function linkVersion() {
 export function maxBody() {
     const ret = wasm.maxBody();
     return ret >>> 0;
+}
+
+/**
+ * The pairing address the shrimp's QR code carries: `openshrimp:pair?v=1&k=…&s=…` for the
+ * device's public key (32 bytes) and the QR secret (16 bytes).
+ * @param {Uint8Array | number[]} key
+ * @param {Uint8Array | number[]} secret
+ * @returns {string}
+ */
+export function pairingAddress(key, secret) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(key, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(secret, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.pairingAddress(ptr0, len0, ptr1, len1);
+        var ptr3 = ret[0];
+        var len3 = ret[1];
+        if (ret[3]) {
+            ptr3 = 0; len3 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+    }
 }
 
 /**

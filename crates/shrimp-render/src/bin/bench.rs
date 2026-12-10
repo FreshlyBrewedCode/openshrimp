@@ -518,6 +518,8 @@ fn label(c: &Cmd) -> String {
         }
         Cmd::Glyph { glyph, alpha, .. } => format!("glyph {glyph:?}, alpha {alpha}"),
         Cmd::Arc { alpha, .. } => format!("arc, alpha {alpha}"),
+        Cmd::Bits { n, alpha, .. } => format!("bits {n}×{n}, alpha {alpha}"),
+        Cmd::Quad { alpha, .. } => format!("quad, alpha {alpha}"),
         Cmd::Clip { .. } | Cmd::Unclip => "clip".into(),
     }
 }

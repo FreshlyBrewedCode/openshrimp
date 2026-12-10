@@ -160,7 +160,7 @@ fn pair(peer: &mut Peer, typed: Option<&str>) -> (Ending, Option<Pin>) {
         return (dev.closed(), None);
     };
     let step = dev.frame(&f2, &SEED);
-    let Some(PairShow::Code { code, hub }) = step.show else {
+    let Some(PairShow::Code { code, hub, .. }) = step.show else {
         panic!("no code: {step:?}")
     };
     assert_eq!(hub, "Test hub");

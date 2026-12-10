@@ -489,6 +489,8 @@ fn status() -> Status {
         key: "7c2e".into(),
         version: "0.1.0".into(),
         time: None,
+        name: None,
+        hub: Some("OpenShrimp hub".into()),
     }
 }
 
@@ -569,6 +571,78 @@ fn power_off_asks_and_a_tap_answers_and_a_flick_up_closes() {
             rules::control(&mut c, &flick(d, 120.0, 100.0), 60, &st, &M),
             Effect::None
         );
+    }
+}
+
+#[test]
+fn this_shrimp_answers_back_and_forget_by_a_tap_and_forget_asks_first() {
+    let st = status();
+    let mut c = Control::default();
+    c.open(0);
+    // The hub tile (the fifth): "This shrimp".
+    rules::control(&mut c, &tap(120.0, 144.0), 10, &st, &M);
+    assert_eq!(c.page, Page::Shrimp);
+    // Above the buttons: nothing (no tap goes back by accident any more).
+    assert_eq!(
+        rules::control(&mut c, &tap(120.0, 100.0), 20, &st, &M),
+        Effect::None
+    );
+    assert_eq!(c.page, Page::Shrimp);
+    // Back: the left half of the bottom band (120 × 63).
+    rules::control(&mut c, &tap(30.0, 230.0), 30, &st, &M);
+    assert_eq!(c.page, Page::Tiles);
+    rules::control(&mut c, &tap(120.0, 144.0), 40, &st, &M);
+    // Forget: the right half; it asks first, "Forget <hub>?" on orange.
+    assert_eq!(
+        rules::control(&mut c, &tap(200.0, 190.0), 50, &st, &M),
+        Effect::None
+    );
+    assert_eq!(c.page, Page::Forget);
+    let w = crate::control::forget_widget(st.hub.as_deref().unwrap());
+    let f = crate::control::confirm_frame_of(&w);
+    let (_, [cancel, forget]) = target::options(&f.panes[0], &w, 0, &M).unwrap();
+    rules::control(&mut c, &tap(cancel.x + 10.0, cancel.y + 10.0), 60, &st, &M);
+    assert_eq!(c.page, Page::Shrimp);
+    rules::control(&mut c, &tap(200.0, 190.0), 70, &st, &M);
+    assert_eq!(
+        rules::control(&mut c, &tap(forget.x + 10.0, forget.y + 10.0), 80, &st, &M),
+        Effect::Forget
+    );
+    assert!(!c.open);
+}
+
+#[test]
+fn the_devices_own_moments_take_only_their_taps() {
+    use rules::{moment, Moment, On};
+    // The code: a tap on its pane shows it larger, a tap on the digits does nothing; larger,
+    // any tap goes back.
+    assert_eq!(
+        moment(&tap(120.0, 60.0), On::Code { large: false }),
+        Moment::Larger
+    );
+    assert_eq!(
+        moment(&tap(120.0, 200.0), On::Code { large: false }),
+        Moment::None
+    );
+    assert_eq!(
+        moment(&tap(120.0, 200.0), On::Code { large: true }),
+        Moment::Larger
+    );
+    assert_eq!(
+        moment(&tap(120.0, 120.0), On::CantVerify),
+        Moment::ThisShrimp
+    );
+    assert_eq!(moment(&tap(120.0, 120.0), On::Paused), Moment::Retry);
+    // The splash, a wrong code, the celebration, the empty state: no tap does anything, and
+    // a flick does nothing on any of them.
+    assert_eq!(moment(&tap(120.0, 120.0), On::Other), Moment::None);
+    for on in [
+        On::Code { large: false },
+        On::CantVerify,
+        On::Paused,
+        On::Other,
+    ] {
+        assert_eq!(moment(&flick(Dir::Up, 120.0, 120.0), on), Moment::None);
     }
 }
 

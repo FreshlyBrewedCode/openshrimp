@@ -11,6 +11,7 @@
 //! - [`transport`]: the [`Link`]: one Noise transport message per frame, a kind byte inside.
 //! - [`sign`]: the 110-byte payload the device signs over `h`, and the signature.
 //! - [`pake`]: the typed code's PAKE (SPAKE2 bound to `h`) and its key confirmation.
+//! - [`address`]: the pairing address the shrimp's QR code carries (the key and the QR secret).
 //! - [`rng`]: the system's randomness as `rand_core` wants it.
 //!
 //! **No cryptography of our own.** `snow` does Noise, `spake2` the PAKE, `hkdf` and `hmac` the
@@ -26,6 +27,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod address;
 pub mod frame;
 pub mod handshake;
 pub mod pake;

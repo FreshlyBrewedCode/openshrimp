@@ -144,6 +144,11 @@ export function devicePublicKey(seed: Uint8Array | number[]): Uint8Array;
 export function drawCode(): string;
 
 /**
+ * A new QR secret (16 bytes) from the system's randomness, one per pairing session.
+ */
+export function drawQrSecret(): Uint8Array;
+
+/**
  * A new hub link key pair: 32 bytes private ‖ 32 bytes public.
  */
 export function generateHubKey(): Uint8Array;
@@ -167,6 +172,12 @@ export function linkVersion(): number;
  * The longest body one frame carries.
  */
 export function maxBody(): number;
+
+/**
+ * The pairing address the shrimp's QR code carries: `openshrimp:pair?v=1&k=…&s=…` for the
+ * device's public key (32 bytes) and the QR secret (16 bytes).
+ */
+export function pairingAddress(key: Uint8Array | number[], secret: Uint8Array | number[]): string;
 
 /**
  * The device's signature (64 bytes) over this connection's payload.
@@ -204,6 +215,7 @@ export interface InitOutput {
     readonly devicepake_message: (a: number) => [number, number];
     readonly devicepake_reply: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly drawCode: () => [number, number];
+    readonly drawQrSecret: () => [number, number];
     readonly established_frame: (a: number) => [number, number];
     readonly established_hash: (a: number) => [number, number];
     readonly established_hubKey: (a: number) => [number, number];
@@ -223,6 +235,7 @@ export interface InitOutput {
     readonly link_open: (a: number, b: number, c: number) => [number, number, number, number];
     readonly link_seal: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly maxBody: () => number;
+    readonly pairingAddress: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly sign: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly signedPayload: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly testVectors: () => [number, number, number, number];

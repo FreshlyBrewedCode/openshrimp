@@ -1,0 +1,229 @@
+//! `splash <out-dir> [name]`: the device's own moments of design round 7 (#147) as the device
+//! draws them, against `R7Splash`, `R7Pair`, `R7Empty` and `R7Build`: the title card in its nine
+//! states, the way into the scene, the pairing screens (P2 with a real QR code of the pairing
+//! address, larger, checking, a wrong code, paused, the celebration, the hand-over, "Can't verify
+//! the hub"), the empty state, and the control centre's "This shrimp", "Forget studio?" and the
+//! tiles with the device's name. One PNG per screen (`<name>.png`) and `board.png` (four
+//! across), drawn in 48-column strips as the firmware does.
+
+use shrimp_core::control::{self, Control, Link, Page, Status};
+use shrimp_core::display::{compose, DisplayList, LayoutCache};
+use shrimp_core::font::FontMeasure;
+use shrimp_core::frame::{frame_of, interpolate, transition_ms, Frame, FrameLayout};
+use shrimp_core::overlay::{self, Overlay};
+use shrimp_core::protocol::{HubMessage, Scene};
+use shrimp_core::raster::{Area, Options};
+use shrimp_core::splash::{self, Card, Handover, Pair, Qr};
+use shrimp_core::widget::Widget;
+use shrimp_render::{render, rgb, write_png, Cut};
+
+/// The boards' sample: the hub "studio", the device "kitchen", the codes 481 516 and 730 284;
+/// the QR code carries the link crate's vector address (made-up key and secret).
+const HUB: &str = "studio";
+const ADDRESS: &str =
+    "openshrimp:pair?v=1&k=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&s=AAECAwQFBgcICQoLDA0ODw";
+
+fn api() -> Widget {
+    let d = r#"{"t":"define","id":"api","rev":0,"status":"calm","kind":"agent","since":{"$elapsed":"2026-12-04T17:57:46Z"},"elements":[
+        {"key":"name","type":"Label","props":{"text":"api"}},
+        {"key":"headline","type":"Headline","props":{"text":"Fixing the login redirect"}}]}"#;
+    match HubMessage::parse(d) {
+        Ok(HubMessage::Define(w)) => w,
+        e => panic!("{e:?}"),
+    }
+}
+
+fn scene_api() -> Frame {
+    frame_of(
+        &Scene::parse(r#"{"profile":"square-240","layout":"focus","panes":[{"widget":"api","size":"full","length":240,"surface":"calm2"}]}"#)
+            .unwrap(),
+    )
+}
+
+fn empty() -> Frame {
+    Frame {
+        layout: FrameLayout::Empty,
+        direction: None,
+        panes: Vec::new(),
+        overflow: 0,
+    }
+}
+
+fn status(link: Link) -> Status {
+    Status {
+        percent: Some(83),
+        charging: false,
+        bright: 3,
+        speed: 2,
+        link,
+        bars: 3,
+        key: "7c2e-91ab-40d3".into(),
+        version: "0.1.0".into(),
+        time: Some("14:32".into()),
+        name: Some("kitchen".into()),
+        hub: Some(HUB.into()),
+    }
+}
+
+/// The first pane growing over `under` at `t` (0…1 of the move).
+fn arriving(under: &DisplayList, t: f32) -> DisplayList {
+    let w = api();
+    let to = scene_api();
+    let mid = interpolate(&empty(), &to, t, transition_ms(&empty(), &to));
+    let mut l = compose(
+        &mid,
+        &|id| (id == "api").then_some(&w),
+        1_765_000_000_000,
+        &FontMeasure,
+    );
+    splash::insert_under(&mut l, &under.cmds[2..under.cmds.len() - 1]);
+    l
+}
+
+fn main() {
+    let out = std::path::PathBuf::from(std::env::args().nth(1).expect("splash <out-dir> [name]"));
+    let only = std::env::args().nth(2);
+    std::fs::create_dir_all(&out).unwrap();
+    let m = FontMeasure;
+    let qr = Qr::encode(ADDRESS).expect("the address fits version 6");
+    let card = |c: Card| splash::card(&c, &m);
+    let pair = |p: Pair| splash::pair(&p, &m);
+    let paired = pair(Pair::Paired(HUB.into()));
+    let handover = |at: i64| {
+        let h = Handover { at: 0 };
+        let mut l = paired.clone();
+        let mut o = Overlay::default();
+        o.hub(h.talk(h.rises()), h.rises(), &m);
+        if at >= h.sinks() {
+            o.hub(h.talk(h.sinks()), h.sinks(), &m);
+        }
+        if o.shows(at) {
+            overlay::dim(&mut l);
+            o.push(&mut l, at);
+        }
+        l
+    };
+    let h = Handover { at: 0 };
+    let empty_at = |step: u64| {
+        let mut l = splash::screen(|_| {});
+        let under = splash::screen(|u| splash::push_empty(u, step));
+        splash::insert_under(&mut l, &under.cmds[2..under.cmds.len() - 1]);
+        l
+    };
+    let mut cc = Control::default();
+    cc.open(0);
+    let tiles = control::compose(
+        &cc,
+        &status(Link::Hub),
+        None,
+        0,
+        &m,
+        &mut LayoutCache::default(),
+    );
+    cc.page = Page::Shrimp;
+    let shrimp = control::compose(
+        &cc,
+        &status(Link::Hub),
+        None,
+        0,
+        &m,
+        &mut LayoutCache::default(),
+    );
+    let shrimp_cant = control::compose(
+        &cc,
+        &status(Link::Refused("can't verify".into())),
+        None,
+        0,
+        &m,
+        &mut LayoutCache::default(),
+    );
+    let forget = {
+        let w = control::forget_widget(HUB);
+        let f = control::confirm_frame_of(&w);
+        compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
+    };
+
+    let cases: Vec<(&str, DisplayList)> = vec![
+        ("1-boot", card(Card::Boot)),
+        ("2-wifi", card(Card::Wifi)),
+        ("3-connecting", card(Card::Connecting(Some(HUB.into())))),
+        (
+            "3-connecting-long-name",
+            card(Card::Connecting(Some("OpenShrimp hub on the desk".into()))),
+        ),
+        ("4-connected", card(Card::Connected)),
+        ("5-not-set-up", card(Card::NotSetUp)),
+        ("6-ready-to-pair", card(Card::ReadyToPair)),
+        ("7-hub-away", card(Card::Asleep(Some("14:32".into())))),
+        ("7-hub-away-no-time", card(Card::Asleep(None))),
+        ("8-hub-too-old", card(Card::TooOld)),
+        ("9-low-battery", card(Card::LowBattery)),
+        ("arrival-half", arriving(&card(Card::Connected), 0.5)),
+        ("arrival-end", arriving(&card(Card::Connected), 1.0)),
+        (
+            "pair-code",
+            pair(Pair::Code {
+                code: *b"481516",
+                right: HUB.into(),
+                qr: qr.clone(),
+            }),
+        ),
+        ("pair-large", pair(Pair::Large(qr.clone()))),
+        ("pair-checking", pair(Pair::Checking(HUB.into()))),
+        ("pair-wrong-1", pair(Pair::Wrong(1))),
+        (
+            "pair-code-2-of-3",
+            pair(Pair::Code {
+                code: *b"730284",
+                right: splash::code_right(HUB, 1),
+                qr: qr.clone(),
+            }),
+        ),
+        ("pair-wrong-3", pair(Pair::Wrong(3))),
+        ("pair-paused", pair(Pair::Paused)),
+        ("pair-paired", paired.clone()),
+        (
+            "pair-here-i-am-rising",
+            handover(h.rises() + splash::RISE_MS / 2),
+        ),
+        ("pair-here-i-am", handover(h.rises() + splash::RISE_MS)),
+        ("pair-sinking", handover(h.sinks() + splash::RISE_MS / 2)),
+        ("pair-scene-arrives", arriving(&paired, 0.5)),
+        ("pair-cant-verify", pair(Pair::CantVerify(HUB.into()))),
+        ("cc-this-shrimp", shrimp),
+        ("cc-this-shrimp-cant-verify", shrimp_cant),
+        ("cc-forget-confirm", forget),
+        ("cc-tiles-name", tiles),
+        ("empty-0", empty_at(0)),
+        ("empty-48", empty_at(48)),
+        ("empty-100", empty_at(100)),
+        ("empty-arrival", arriving(&empty_at(100), 0.5)),
+    ];
+    let lists: Vec<(&str, DisplayList)> = cases
+        .into_iter()
+        .filter(|(n, _)| only.as_deref().is_none_or(|o| o == *n))
+        .collect();
+    let s = Area::screen();
+    let (sw, sh) = (s.w as usize, s.h as usize);
+    let (across, gap) = (4usize.min(lists.len()), 16usize);
+    let rows = lists.len().div_ceil(across);
+    let (bw, bh) = (across * (sw + gap) + gap, rows * (sh + gap) + gap);
+    let mut board = vec![0x44u8; bw * bh * 3];
+    for (i, (name, l)) in lists.iter().enumerate() {
+        let px = rgb(&render(l, Cut::Columns(48), &Options::default()));
+        let path = out.join(format!("{name}.png"));
+        write_png(&path, &px, sw as u32, sh as u32);
+        println!("{}", path.display());
+        let (ox, oy) = (
+            gap + (i % across) * (sw + gap),
+            gap + (i / across) * (sh + gap),
+        );
+        for y in 0..sh {
+            let at = ((oy + y) * bw + ox) * 3;
+            board[at..at + sw * 3].copy_from_slice(&px[y * sw * 3..(y + 1) * sw * 3]);
+        }
+    }
+    let path = out.join("board.png");
+    write_png(&path, &board, bw as u32, bh as u32);
+    println!("{} screens -> {}", lists.len(), path.display());
+}

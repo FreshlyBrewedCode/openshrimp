@@ -821,9 +821,11 @@ pub fn dim(l: &mut DisplayList) {
     let keep = O.dim;
     for c in &mut l.cmds {
         match c {
-            Cmd::Fill { color, .. } | Cmd::Stroke { color, .. } | Cmd::Arc { color, .. } => {
-                *color = dim_color(*color, keep)
-            }
+            Cmd::Fill { color, .. }
+            | Cmd::Stroke { color, .. }
+            | Cmd::Arc { color, .. }
+            | Cmd::Bits { color, .. }
+            | Cmd::Quad { color, .. } => *color = dim_color(*color, keep),
             Cmd::Text(t) => t.color = dim_color(t.color, keep),
             Cmd::Glyph { colors, .. } => {
                 for c in colors.iter_mut() {

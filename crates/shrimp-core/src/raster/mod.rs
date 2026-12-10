@@ -459,6 +459,8 @@ impl<const COUNT: bool> Canvas<'_, COUNT> {
             | Cmd::Stroke { alpha, .. }
             | Cmd::Arc { alpha, .. }
             | Cmd::Glyph { alpha, .. }
+            | Cmd::Bits { alpha, .. }
+            | Cmd::Quad { alpha, .. }
                 if *alpha < self.floor => {}
             Cmd::Text(t) if t.alpha < self.floor => {}
             Cmd::Fill {
@@ -510,6 +512,30 @@ impl<const COUNT: bool> Canvas<'_, COUNT> {
                 if self.area.touches(rect, 2) {
                     self.count(|w| w.cmds += 1);
                     self.glyph(*glyph, rect, colors, cov8(*alpha));
+                }
+            }
+            Cmd::Bits {
+                x,
+                y,
+                module,
+                n,
+                bits,
+                color,
+                alpha,
+            } => {
+                if let Some(b) = cmd.bounds() {
+                    if self.area.touches(&b, 1) {
+                        self.count(|w| w.cmds += 1);
+                        self.bits(*x, *y, *module, *n, bits, *color, cov8(*alpha));
+                    }
+                }
+            }
+            Cmd::Quad { pts, color, alpha } => {
+                if let Some(b) = cmd.bounds() {
+                    if self.area.touches(&b, 1) {
+                        self.count(|w| w.cmds += 1);
+                        self.quad(pts, *color, cov8(*alpha));
+                    }
                 }
             }
         }
@@ -761,6 +787,103 @@ impl<const COUNT: bool> Canvas<'_, COUNT> {
                 }
                 let a = (((co * ci) as u32) * self.clip_cov(x, y, false)) >> 8;
                 self.put((base + x as isize) as usize, src, (a * alpha) >> 8);
+            }
+        }
+    }
+
+    /// `Cmd::Bits`: a pixel is set when its centre lies in a set module (crisp; with modules of
+    /// whole pixels at a whole-pixel origin every module is exactly its pixels).
+    #[allow(clippy::too_many_arguments)]
+    fn bits(&mut self, x: Fx, y: Fx, module: Fx, n: u16, bits: &[u8], color: Color, alpha: u32) {
+        if alpha < 8 || module <= 0 {
+            return;
+        }
+        let src = u16::from_be(rgb565(color)) as u32;
+        let side = module * n as Fx;
+        let (y0, y1) = (
+            floor16(y).max(self.area.y),
+            ceil16(y + side).min(self.area.y1()),
+        );
+        let (x0, x1) = (
+            floor16(x).max(self.area.x),
+            ceil16(x + side).min(self.area.x1()),
+        );
+        let n = n as i32;
+        for py in y0..y1 {
+            let my = (py * 16 + 8 - y).div_euclid(module);
+            if !(0..n).contains(&my) {
+                continue;
+            }
+            self.count(|w| w.rows += 1);
+            let clip = self.clip_row(py, false);
+            let base = self.row_base(py);
+            for px in x0.max(clip.o0)..x1.min(clip.o1) {
+                let mx = (px * 16 + 8 - x).div_euclid(module);
+                if !(0..n).contains(&mx) {
+                    continue;
+                }
+                let i = (my * n + mx) as usize;
+                if bits.get(i / 8).is_none_or(|b| b & (0x80 >> (i % 8)) == 0) {
+                    continue;
+                }
+                let a = if px >= clip.s0 && px < clip.s1 {
+                    256
+                } else {
+                    self.clip_cov(px, py, false)
+                };
+                self.put((base + px as isize) as usize, src, (a * alpha) >> 8);
+            }
+        }
+    }
+
+    /// `Cmd::Quad`: a convex quadrilateral, clockwise, its coverage from 4 × 4 samples a pixel.
+    fn quad(&mut self, pts: &[(Fx, Fx); 4], color: Color, alpha: u32) {
+        if alpha < 8 {
+            return;
+        }
+        let src = u16::from_be(rgb565(color)) as u32;
+        let (mut bx0, mut by0, mut bx1, mut by1) = (Fx::MAX, Fx::MAX, Fx::MIN, Fx::MIN);
+        for (x, y) in pts {
+            (bx0, by0, bx1, by1) = (bx0.min(*x), by0.min(*y), bx1.max(*x), by1.max(*y));
+        }
+        let (y0, y1) = (
+            floor16(by0).max(self.area.y),
+            ceil16(by1).min(self.area.y1()),
+        );
+        let (x0, x1) = (
+            floor16(bx0).max(self.area.x),
+            ceil16(bx1).min(self.area.x1()),
+        );
+        // Inside every edge: the cross product of the edge and the point, ≥ 0 clockwise (y down).
+        let inside = |sx: i32, sy: i32| {
+            (0..4).all(|i| {
+                let (ax, ay) = pts[i];
+                let (bx, by) = pts[(i + 1) % 4];
+                (bx - ax) as i64 * (sy - ay) as i64 - (by - ay) as i64 * (sx - ax) as i64 >= 0
+            })
+        };
+        for py in y0..y1 {
+            self.count(|w| w.rows += 1);
+            let clip = self.clip_row(py, false);
+            let base = self.row_base(py);
+            for px in x0.max(clip.o0)..x1.min(clip.o1) {
+                self.count(|w| w.edges += 1);
+                let mut hits = 0u32;
+                for j in 0..4 {
+                    for i in 0..4 {
+                        hits += inside(px * 16 + 2 + 4 * i, py * 16 + 2 + 4 * j) as u32;
+                    }
+                }
+                if hits == 0 {
+                    continue;
+                }
+                let c = if px >= clip.s0 && px < clip.s1 {
+                    256
+                } else {
+                    self.clip_cov(px, py, false)
+                };
+                let a = (hits * 16 * c) >> 8;
+                self.put((base + px as isize) as usize, src, (a * alpha) >> 8);
             }
         }
     }

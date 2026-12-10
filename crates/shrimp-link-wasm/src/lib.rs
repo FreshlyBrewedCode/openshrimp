@@ -92,6 +92,24 @@ pub fn sign(seed: &[u8], mode_byte: u8, hub_id: &[u8], hash: &[u8]) -> Result<Ve
     Ok(sig.to_vec())
 }
 
+// ---------- the pairing address (#147) ----------
+
+/// The pairing address the shrimp's QR code carries: `openshrimp:pair?v=1&k=…&s=…` for the
+/// device's public key (32 bytes) and the QR secret (16 bytes).
+#[wasm_bindgen(js_name = pairingAddress)]
+pub fn pairing_address(key: &[u8], secret: &[u8]) -> Result<String, JsError> {
+    let secret: [u8; 16] = secret
+        .try_into()
+        .map_err(|_| JsError::new("the QR secret is 16 bytes"))?;
+    Ok(link::address::address(&key32(key)?, &secret))
+}
+
+/// A new QR secret (16 bytes) from the system's randomness, one per pairing session.
+#[wasm_bindgen(js_name = drawQrSecret)]
+pub fn draw_qr_secret() -> Vec<u8> {
+    link::address::draw_secret_system().to_vec()
+}
+
 // ---------- the link ----------
 
 /// An established link: seal and open frames 3 and after.

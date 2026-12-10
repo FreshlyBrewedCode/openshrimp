@@ -153,6 +153,8 @@ enum Raw {
         now: i64,
         #[serde(default, rename = "utcOffset")]
         utc_offset: Option<i32>,
+        #[serde(default)]
+        name: Option<String>,
     },
     Define {
         id: String,
@@ -332,6 +334,8 @@ pub enum HubMessage {
         now: i64,
         /// The hub's time zone at `now`, minutes east of UTC (#94); None from an older hub.
         utc_offset: Option<i32>,
+        /// The device's name in the hub's device list (#147); None from an older hub.
+        name: Option<String>,
     },
     Define(Widget),
     Patch {
@@ -377,12 +381,15 @@ impl HubMessage {
                 hub,
                 now,
                 utc_offset,
+                name,
             } => HubMessage::Welcome {
                 v,
                 hub,
                 now,
                 // Out of the zones there are: as if none were sent.
                 utc_offset: utc_offset.filter(|m| (-720..=840).contains(m)),
+                // A name the screens can carry: at most 64 characters, none empty.
+                name: name.filter(|n| !n.trim().is_empty() && n.chars().count() <= 64),
             },
             Raw::Define {
                 id,
@@ -934,7 +941,8 @@ mod tests {
                 v: 1,
                 hub: "0.1".into(),
                 now: 5,
-                utc_offset: None
+                utc_offset: None,
+                name: None,
             }
         );
         // #94: the hub's time zone; one out of range counts as none.
@@ -945,9 +953,19 @@ mod tests {
                 v: 2,
                 hub: "0.1".into(),
                 now: 5,
-                utc_offset: Some(60)
+                utc_offset: Some(60),
+                name: None,
             }
         );
+        // #147: the device's name in the hub's list, for its own screens; an empty one is none.
+        assert!(matches!(
+            HubMessage::parse(r#"{"t":"welcome","v":3,"hub":"0.1","now":5,"name":"kitchen"}"#),
+            Ok(HubMessage::Welcome { name: Some(n), .. }) if n == "kitchen"
+        ));
+        assert!(matches!(
+            HubMessage::parse(r#"{"t":"welcome","v":3,"hub":"0.1","now":5,"name":" "}"#),
+            Ok(HubMessage::Welcome { name: None, .. })
+        ));
         assert!(matches!(
             HubMessage::parse(r#"{"t":"welcome","v":2,"hub":"0.1","now":5,"utcOffset":9999}"#),
             Ok(HubMessage::Welcome {

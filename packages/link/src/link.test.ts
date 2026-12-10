@@ -23,6 +23,19 @@ describe("the checked-in WebAssembly build", () => {
     expect(JSON.parse(link.testVectors())).toEqual(vectors);
   });
 
+  test("the pairing address (#147): the crate's vector, and a fresh secret per session", () => {
+    const key = hex(vectors["device public key"]!);
+    const counting = Uint8Array.from({ length: 16 }, (_, i) => i);
+    expect(link.pairingAddress(key, counting)).toBe(
+      "openshrimp:pair?v=1&k=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&s=AAECAwQFBgcICQoLDA0ODw",
+    );
+    const a = link.drawQrSecret();
+    expect(a.length).toBe(16);
+    expect(toHex(a)).not.toBe(toHex(link.drawQrSecret()));
+    expect(() => link.pairingAddress(key, new Uint8Array(15))).toThrow();
+    expect(link.pairingAddress(key, a).length).toBe(90);
+  });
+
   test("the vector's values through the public functions", () => {
     expect(toHex(link.hubPublicKey(hex(vectors["hub static private"]!)))).toBe(
       vectors["hub static public"]!,

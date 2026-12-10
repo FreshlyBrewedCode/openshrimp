@@ -207,7 +207,8 @@ mod tests {
         // The shrimp's two cuts, each at its size; glyphs nothing draws: none; the device's own
         // (the control centre, its screens) on the whole ladder, 192 px down by 2^(1/4) (17 the last).
         let at = |g| icons_of(g, 0).map(|i| i.px).collect::<alloc::vec::Vec<_>>();
-        assert_eq!(at(GlyphId::KindAgent), [icon]);
+        // The heavy cut also at 36 units, the empty state's (#147).
+        assert_eq!(at(GlyphId::KindAgent), [icon, 72]);
         assert_eq!(at(GlyphId::KindAgentLarge), [large]);
         assert!(at(GlyphId::Handoff).is_empty() && at(GlyphId::Phone).is_empty());
         for g in [

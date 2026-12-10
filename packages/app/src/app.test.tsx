@@ -7,7 +7,6 @@ import { NEXT_CODE, type Fixture } from "./hub/fixtures.ts";
 import { MockHubClient, type MockOptions } from "./hub/mock.ts";
 import { HubProvider } from "./hub/react.tsx";
 import { Router } from "./nav/router.tsx";
-import { BEAT_MS, PAIRED_MS } from "./screens/pair.tsx";
 
 // The screens, rendered in a DOM (happy-dom, only for these tests) on the mock with no latency:
 // what they say, what their buttons do, where back goes. The pictures are in the PR; these pin
@@ -25,6 +24,18 @@ afterEach(async () => {
 });
 
 const settle = (ms = 0) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+/**
+ * Let timers and React run until `what` holds. Not a fixed wait: the screens' and the mock's
+ * timers run later on a loaded machine (a chain of them drifts further each step), the test's
+ * own wait does not.
+ */
+async function until(what: () => boolean, label: string, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (!what()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${label}`);
+    await settle(5);
+  }
+}
 
 async function open(fixture: Fixture, hash: string, o: MockOptions = {}) {
   history.replaceState(null, "", `/app/#${hash}`);
@@ -96,13 +107,13 @@ describe("the home stack", () => {
     expect(h1()).toBe("Send mail to Robin?");
     // The browser's back.
     await act(async () => history.back());
-    await settle(20);
+    await until(() => hash() === "#/", "home");
     expect(hash()).toBe("#/");
     // The strip's back after a push.
     await click(/^Apps/);
     expect(h1()).toBe("Apps");
     await click("Back");
-    await settle(20);
+    await until(() => h1() === "Needs you", "back on the ask list");
     expect(h1()).toBe("Needs you");
   });
 
@@ -136,11 +147,12 @@ describe("an ask", () => {
     expect(button("Yes, chosen")).toBeTruthy();
     expect(button("No").disabled).toBe(true);
     expect(text()).toContain("Answered here. Desk shows your Yes too");
-    await settle(1100);
+    await until(() => hash() === "#/", "back where you were");
     expect(hash()).toBe("#/");
-    await settle(1000);
+    await until(() => h1() === "All calm", "the ask gone");
     expect(h1()).toBe("All calm");
-  });
+    // Honestly slow by design: the answer shows a second, then the ask settles (real timers).
+  }, 20_000);
 
   test("the shrimp's answer came first: the phone says so and shows it", async () => {
     const m = await open("ask", "/asks/ask-send");
@@ -190,14 +202,17 @@ describe("approvals", () => {
     await act(async () =>
       (document.querySelector('[aria-label="Archive or move"] input') as HTMLButtonElement).click(),
     );
-    await settle(10);
+    await until(
+      () => archive().mode === "runs" && text().includes("runs without asking now"),
+      "the loosening",
+    );
     expect(archive().mode).toBe("runs");
     expect(text()).toContain("“Archive or move” runs without asking now.");
     const order = () =>
       [...document.querySelectorAll("fieldset.seg")].map((g) => g.getAttribute("aria-label"));
     expect(order()[6]).toBe("Archive or move");
     await click("Undo");
-    await settle(10);
+    await until(() => archive().mode === "asks", "the undo");
     expect(archive().mode).toBe("asks");
   });
 
@@ -205,7 +220,7 @@ describe("approvals", () => {
     const m = await open("ask", "/connections/mail");
     const radios = document.querySelectorAll('[aria-label="Search mail"] input');
     await act(async () => (radios[1] as HTMLInputElement).click());
-    await settle(10);
+    await until(() => m.connections.get()[0]!.tools[0]!.mode === "asks", "the tightening");
     expect(m.connections.get()[0]!.tools[0]!.mode).toBe("asks");
     expect(text()).not.toContain("Undo");
   });
@@ -227,7 +242,7 @@ describe("connections", () => {
     expect(text()).toContain("You sign in on mail.example.com. Your password never comes here.");
     expect(text()).toContain("The key stays in your hub: systemd-creds, host key.");
     await click("Sign in");
-    await settle(20);
+    await until(() => hash() === "#/connections/mail", "back from the sign-in");
     expect(hash()).toBe("#/connections/mail");
     expect(h1()).toBe("Approvals");
   });
@@ -249,35 +264,36 @@ describe("pairing", () => {
     expect(input.autocomplete).toBe("one-time-code");
     // What typing on the number pad ends in: the input's change handler with the new value
     // (happy-dom's input events do not reach React's change tracking).
-    const type = async (v: string) => {
+    const type = async (v: string, then: () => boolean) => {
       const props = Object.entries(input).find(([k]) => k.startsWith("__reactProps$"))![1] as {
         onChange: (e: { target: { value: string } }) => void;
       };
       await act(async () => props.onChange({ target: { value: v } }));
-      await settle(10);
+      await until(then, `the answer to ${v}`);
     };
-    await type("123456");
+    await type("123456", () => text().includes("Wrong code"));
     expect(text()).toContain("Wrong code. Your shrimp shows a new one");
-    await type(NEXT_CODE);
+    await type(NEXT_CODE, () => /^#\/pair\/done\/new-1/.test(hash()));
     expect(hash()).toMatch(/^#\/pair\/done\/new-1/);
     expect(h1()).toBe("Paired");
     // No copy of the shrimp's screen after pairing.
     expect(document.querySelector("figure")).toBeNull();
     expect(text()).toContain("Found it. See you");
-    await settle(PAIRED_MS + 640 + BEAT_MS + 100);
+    await until(() => h1() === "Continue on your shrimp's screen", "the hand-over");
     expect(h1()).toBe("Continue on your shrimp's screen");
     expect(m.shrimps.get().map((s) => s.name)).toEqual(["Desk", "Shrimp 2"]);
     await click("Done");
-    await settle(20);
+    await until(() => hash() === "#/", "home");
     expect(hash()).toBe("#/");
-  });
+    // Honestly slow by design: Paired, then the hand-over, on the screen's real timers.
+  }, 20_000);
 
   test("forget a shrimp: a sheet that says what happens", async () => {
     const m = await open("two", "/shrimps/sim");
     await click("Forget");
     expect(h1()).toBe("Forget Simulator?");
     await click("Forget");
-    await settle(20);
+    await until(() => hash() === "#/shrimps", "the list");
     expect(m.shrimps.get().map((s) => s.id)).toEqual(["desk"]);
     expect(hash()).toBe("#/shrimps");
   });
@@ -286,7 +302,7 @@ describe("pairing", () => {
 describe("the first run", () => {
   test("a hub with no shrimp opens on the three bubbles, then the pairing with the hint", async () => {
     await open("first-run", "/");
-    await settle(10);
+    await until(() => hash() === "#/welcome/1", "the first bubble");
     expect(hash()).toBe("#/welcome/1");
     expect(h1()).toContain("Hi, I'm your shrimp.");
     expect(document.querySelector(".strip button[aria-label='Back']")).toBeNull();
@@ -327,7 +343,7 @@ describe("settings", () => {
         l.textContent?.startsWith("Opus"),
       )!;
     await act(async () => opus().querySelector("input")!.click());
-    await settle(10);
+    await until(() => m.settings.get().roles[0]!.model === "Opus", "the model");
     expect(m.settings.get().roles[0]!.model).toBe("Opus");
     expect(opus().querySelector("input")!.checked).toBe(true);
   });

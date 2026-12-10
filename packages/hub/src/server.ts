@@ -36,7 +36,7 @@ import { memoryDirectory } from "./device-auth.ts";
 import { handlePair, PAIR_PATH, type LoopbackFlow } from "./pair-api.ts";
 import { Pairing } from "./pairing.ts";
 import { RefusalLog } from "./refusal-log.ts";
-import { hasApp, hasLab, overHttps, serveApp, serveStatic } from "./static.ts";
+import { hasApp, hasLab, LAB_HEADERS, overHttps, serveApp, serveStatic } from "./static.ts";
 import { DeviceStore } from "./devices.ts";
 import { OwnerService } from "./owner/service.ts";
 import { handlePhone, PHONE_PATH, type JoinFlow } from "./phone-api.ts";
@@ -854,7 +854,7 @@ export function serve(opts: ServeOptions): Serving {
       });
       if (app) return app;
       if (labDir) {
-        const file = serveStatic(labDir, req, path);
+        const file = serveStatic(labDir, req, path, LAB_HEADERS);
         if (file) return file;
       }
       return json({ error: "not found" }, 404);

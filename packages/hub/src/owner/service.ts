@@ -55,6 +55,21 @@ import { OwnerState } from "./state.ts";
 export const OWNER_TICK_MS = 250;
 /** A link must say `owner-hello` within this (the link session routes on the first message). */
 export const OWNER_HELLO_MS = 5000;
+/**
+ * The limits on one phone (or whatever holds its key), so it cannot wear the hub down: the
+ * topics a link listens to (the six and a few shrimps' screens: every one is looked at every
+ * `OWNER_TICK_MS`), the requests it may have open at once, its request rate (a bucket of
+ * `OWNER_BURST`, refilled at `OWNER_RATE` a second), and the links one phone holds at once (a
+ * newer one closes the oldest: a phone that reconnects never piles up links).
+ */
+export const MAX_OWNER_TOPICS = 16;
+export const MAX_OWNER_INFLIGHT = 8;
+export const OWNER_BURST = 40;
+export const OWNER_RATE = 10;
+export const MAX_PHONE_LINKS = 3;
+
+/** One line for the log: what a phone sent can't start a line of its own. */
+const oneLine = (line: string) => line.replace(/\p{Cc}|[\u2028\u2029]/gu, "?");
 
 export interface OwnerServiceOptions {
   hub: Hub;
@@ -81,10 +96,13 @@ export interface OwnerServiceOptions {
 export class OwnerService implements OwnerRole {
   readonly asks: OwnerAsks;
   readonly state: OwnerState;
+  readonly o: OwnerServiceOptions;
   private readonly sessions = new Set<OwnerSession>();
   private cancelTick: (() => void) | null = null;
 
-  constructor(readonly o: OwnerServiceOptions) {
+  constructor(opts: OwnerServiceOptions) {
+    const o = { ...opts, log: (line: string) => opts.log(oneLine(line)) };
+    this.o = o;
     const shrimps = () => this.state.onlineShrimps();
     this.asks = new OwnerAsks({
       hub: o.hub,
@@ -140,6 +158,13 @@ export class OwnerService implements OwnerRole {
     this.sessions.delete(s);
   }
 
+  /** @internal A phone signed in on `s`: its oldest links go beyond `MAX_PHONE_LINKS`. */
+  signedIn(s: OwnerSession, key: string) {
+    const same = [...this.sessions].filter((x) => x !== s && x.key === key);
+    for (const old of same.slice(0, Math.max(0, same.length - (MAX_PHONE_LINKS - 1))))
+      old.close("a newer link of the same phone");
+  }
+
   /** Close every phone's link (they reconnect by themselves). */
   disconnectAll(why = "the hub closed it") {
     for (const s of [...this.sessions]) s.close(why);
@@ -182,11 +207,18 @@ class OwnerSession {
     { items: Map<string, string>; order: string[] } | { json: string }
   >();
   private readonly flows = new Map<string, OwnerPairFlow>();
+  /** Requests running now, and the rate bucket (`OWNER_BURST`, `OWNER_RATE`). */
+  private inflight = 0;
+  private tokens = OWNER_BURST;
+  private filled: number;
+  /** Whether this phone's record trusts it (read at each request: `device trust` applies at once). */
+  private trusted = true;
 
   constructor(
     private readonly svc: OwnerService,
     private readonly io: OwnerLinkIo,
   ) {
+    this.filled = svc.o.clock.now();
     this.cancelHello = svc.o.clock.later(OWNER_HELLO_MS, () => {
       if (!this.phone) this.close(`no owner-hello within ${OWNER_HELLO_MS / 1000} s`);
     });
@@ -194,6 +226,11 @@ class OwnerSession {
 
   private get o() {
     return this.svc.o;
+  }
+
+  /** The phone's key once signed in. */
+  get key(): string | null {
+    return this.phone?.key ?? null;
   }
 
   private send(m: OwnerHubMessage) {
@@ -274,6 +311,25 @@ class OwnerSession {
     if (m.t === "owner-hello") return this.hello(m);
     if (!this.phone)
       return this.refuse("invalid", "say owner-hello first", "a request before owner-hello");
+    // The limits (`MAX_OWNER_INFLIGHT`, `OWNER_BURST`/`OWNER_RATE`): refused, not queued.
+    const now = this.o.clock.now();
+    this.tokens = Math.min(OWNER_BURST, this.tokens + ((now - this.filled) / 1000) * OWNER_RATE);
+    this.filled = now;
+    if (this.inflight >= MAX_OWNER_INFLIGHT || this.tokens < 1) {
+      this.o.log(`owner: phone ${this.phone.name}: ${m.op} refused (too many requests)`);
+      this.send({
+        t: "res",
+        id: m.id,
+        ok: false,
+        error: {
+          code: "unavailable",
+          message: "too many requests",
+          fix: "The hub is busy with this phone's requests. Try again in a moment.",
+        },
+      });
+      return;
+    }
+    this.tokens -= 1;
     void this.request(m);
   }
 
@@ -308,8 +364,9 @@ class OwnerSession {
     this.phone = { name: rec.name, key: rec.key, fingerprint: rec.fingerprint };
     this.o.directory.seen?.(rec.key, this.o.clock.now());
     this.o.log(
-      `owner: phone ${rec.name} (${rec.fingerprint}) connected (${this.io.where}, ${m.app}, owner ${m.owner})`,
+      `owner: phone ${rec.name} (${rec.fingerprint}) connected (${this.io.where}, ${JSON.stringify(m.app)}, owner ${m.owner})`,
     );
+    this.svc.signedIn(this, rec.key);
     this.send({
       t: "owner-welcome",
       owner: OWNER_VERSION,
@@ -394,12 +451,21 @@ class OwnerSession {
   // ---------- requests ----------
 
   private async request(m: OwnerRequest) {
+    // Still a phone? `device remove` closes the link when the hub sees the file change; this
+    // check holds in between, and reads the trust (`device trust <name> off`) for this request.
+    const rec = this.o.directory.lookup(this.phone!.key);
+    if (!rec?.phone) return this.recheck();
+    this.trusted = rec.trusted !== false;
+    this.inflight++;
     let r: Res;
     try {
       r = await this.handle(m);
     } catch (e) {
       r = fail("unavailable", (e as Error).message, "Something went wrong at the hub. Try again.");
+    } finally {
+      this.inflight--;
     }
+    if (this.ended) return;
     if (!r.ok)
       this.o.log(`owner: phone ${this.phone!.name}: ${m.op} refused (${r.code}: ${r.message})`);
     this.send(
@@ -430,6 +496,13 @@ class OwnerSession {
     const ok = (result: Record<string, unknown> = {}): Res => ({ ok: true, result });
     switch (m.op) {
       case "subscribe": {
+        const fresh = new Set(m.topics.filter((t) => !this.sent.has(t)));
+        if (this.sent.size + fresh.size > MAX_OWNER_TOPICS)
+          return fail(
+            "conflict",
+            `at most ${MAX_OWNER_TOPICS} topics at once`,
+            "Too many screens are open at once. Close one and try again.",
+          );
         for (const t of m.topics) {
           if (!(OWNER_TOPICS as readonly string[]).includes(t) && !t.startsWith("screen:"))
             return fail("invalid", `no topic ${t}`, "The app and the hub don't match.");
@@ -445,7 +518,7 @@ class OwnerSession {
         const r = this.svc.asks.answer(m.ask, m.value, {
           name: phone.name,
           fingerprint: phone.fingerprint,
-          trusted: o.directory.lookup(phone.key)?.trusted ?? true,
+          trusted: this.trusted,
         });
         if (!r.ok) return fail(r.code, r.message, r.fix);
         this.say(
@@ -454,6 +527,14 @@ class OwnerSession {
         return ok(r.result);
       }
       case "set-approval": {
+        // A phone set to not trusted (`device trust <name> off`) can't confirm the agent's
+        // request to loosen, so it can't loosen by itself either; tightening stays open to it.
+        if (m.mode === "runs" && !this.trusted)
+          return fail(
+            "refused",
+            `${phone.name} is not trusted for loosening`,
+            `This phone is set to not trusted for loosening (openshrimp device trust ${phone.name} on).`,
+          );
         try {
           const r = await o.connections.setByOwner(
             m.connection,

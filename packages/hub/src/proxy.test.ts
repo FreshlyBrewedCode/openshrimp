@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { allowedHosts } from "./config.ts";
 import { isLoopbackHost, isLoopbackOrigin, serve, type Serving } from "./server.ts";
+import { LAB_CSP } from "./static.ts";
 import { TokenStore } from "./tokens.ts";
 
 // Opting in to a reverse proxy's host name (`--allow-host`), and serving the built lab. Real
@@ -176,6 +177,18 @@ describe("serving the lab", () => {
     expect(start().serving.labServed).toBe(false);
   });
 
+  test("the lab carries a policy that runs its own scripts only (it shares the app's origin)", async () => {
+    const { serving } = start({ labDir: lab().dir });
+    const page = await fetch(`${serving.url}/`);
+    expect(page.status).toBe(200);
+    const csp = page.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("base-uri 'none'");
+    expect(csp).not.toContain("unsafe-inline");
+    expect(page.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+
   test("a page served from the lab is subject to the same host checks", async () => {
     const { serving } = start({ labDir: lab().dir });
     expect(status(await raw(serving.port, "/", { Host: "attacker.example" }))).toContain("403");
@@ -229,13 +242,13 @@ describe("serving the phone app", () => {
     expect(sw.headers.get("content-type")).toContain("javascript");
     expect(sw.headers.get("cache-control")).toBe("no-cache");
     expect(sw.headers.get("service-worker-allowed")).toBeNull();
-    // /app is sent to /app/; the lab is untouched.
+    // /app is sent to /app/; the lab keeps its own, looser policy (scripts only: LAB_CSP).
     const bare = await fetch(`${serving.url}/app`, { redirect: "manual" });
     expect(bare.status).toBe(308);
     expect(bare.headers.get("location")).toBe("/app/");
     const root = await fetch(`${serving.url}/`);
     expect(await root.text()).toContain("<title>lab</title>");
-    expect(root.headers.get("content-security-policy")).toBeNull();
+    expect(root.headers.get("content-security-policy")).toBe(LAB_CSP);
   });
 
   test("nothing outside its directory; unknown files are a 404 under the same policy", async () => {

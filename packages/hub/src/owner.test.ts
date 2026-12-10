@@ -39,6 +39,7 @@ import { deviceKey, SecureDevice, type DeviceKey } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 import { writeTools } from "./connections/tools.ts";
 import { JoinFlow, PHONE_WINDOW_MS } from "./phone-api.ts";
+import { storeWords } from "./owner/state.ts";
 import { ManualClock } from "./test-kit.ts";
 
 /**
@@ -811,6 +812,171 @@ describe("the owner role: asks, the first answer wins", () => {
       .request("answer", { ask: `widget:${id}`, value: "maybe" })
       .catch((e) => e);
     expect((bad as OwnerRequestError).code).toBe("invalid");
+  });
+});
+
+describe("the owner role: limits and trust (the review of #161)", () => {
+  function mail(h: TestHub) {
+    writeFileSync(
+      join(h.config, "connections.json"),
+      JSON.stringify({
+        version: 1,
+        connections: {
+          mail: {
+            transport: "http",
+            url: "https://mail.example.com/mcp",
+            headers: {},
+            auth: "none",
+            tools: { send_mail: "asks" },
+            added: "2026-12-10T00:00:00Z",
+          },
+        },
+      }),
+    );
+    writeTools(h.data, "mail", {
+      fetched: Date.now(),
+      tools: [{ name: "send_mail", readOnly: false, inputSchema: {} }],
+    });
+  }
+
+  test("a phone set to not trusted can tighten a tool but not loosen it", async () => {
+    const h = await hub();
+    mail(h);
+    const p = await phone(h);
+    expect(deviceCommand(h.store, "trust", "pixel", ["off"], () => {})).toBe(0);
+    const loosen = await p.link
+      .request("set-approval", {
+        connection: "mail",
+        tool: "send_mail",
+        mode: "runs",
+      })
+      .catch((e) => e);
+    expect((loosen as OwnerRequestError).code).toBe("refused");
+    const file = () => JSON.parse(readFileSync(join(h.config, "connections.json"), "utf8"));
+    expect(file().connections.mail.tools.send_mail).toBe("asks");
+    expect(
+      await p.link.request("set-approval", {
+        connection: "mail",
+        tool: "send_mail",
+        mode: "asks",
+      }),
+    ).toEqual({ before: "asks", after: "asks" });
+    // Trusted again: it applies at once.
+    expect(deviceCommand(h.store, "trust", "pixel", ["on"], () => {})).toBe(0);
+    expect(
+      await p.link.request("set-approval", {
+        connection: "mail",
+        tool: "send_mail",
+        mode: "runs",
+      }),
+    ).toEqual({ before: "asks", after: "runs" });
+  });
+
+  test("at most 16 topics on one link", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const topics = Array.from({ length: 16 }, (_, i) => `screen:s${i}` as const);
+    await p.link.request("subscribe", { topics });
+    // The same topics again are no new ones.
+    await p.link.request("subscribe", { topics: topics.slice(0, 4) });
+    const more = await p.link.request("subscribe", { topics: ["hub"] }).catch((e) => e);
+    expect((more as OwnerRequestError).code).toBe("conflict");
+    await p.link.request("unsubscribe", { topics: ["screen:s0"] });
+    await p.link.request("subscribe", { topics: ["hub"] });
+  });
+
+  test("a burst of requests beyond the bucket is refused, not queued; it refills", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const all = await Promise.allSettled(
+      Array.from({ length: 80 }, () => p.link.request("unsubscribe", { topics: ["hub"] })),
+    );
+    const refused = all.filter(
+      (r) => r.status === "rejected" && (r.reason as OwnerRequestError).code === "unavailable",
+    );
+    expect(refused.length).toBeGreaterThan(0);
+    expect(all.filter((r) => r.status === "fulfilled").length).toBeGreaterThanOrEqual(40);
+    expect(h.lines.some((l) => l.includes("refused (too many requests)"))).toBe(true);
+    await Bun.sleep(300);
+    expect(await p.link.request("unsubscribe", { topics: ["hub"] })).toEqual({});
+  });
+
+  test("one phone holds at most three links: a newer one closes the oldest", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const more = Array.from({ length: 3 }, () => {
+      const l = new OwnerLink({
+        url: linkUrl(h.origin),
+        link: linkSync,
+        identity: p.identity,
+        pin: p.pin,
+        app: "openshrimp-app/test",
+        backoff: [60_000],
+      });
+      cleanups.push(() => l.stop());
+      return l;
+    });
+    for (const l of more) {
+      l.start();
+      await until(() => l.state.get().kind === "connected");
+    }
+    await until(() => p.link.state.get().kind !== "connected");
+    expect(more.every((l) => l.state.get().kind === "connected")).toBe(true);
+    expect(h.lines.some((l) => l.includes("closed: a newer link of the same phone"))).toBe(true);
+  });
+
+  test("what a phone sends can't start a line of its own in the hub's log", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    await p.link
+      .request("set-app", { app: "x\nowner: phone pixel: forged", on: true })
+      .catch(() => {});
+    expect(h.lines.some((l) => l.includes("\n"))).toBe(false);
+    expect(h.lines.some((l) => l.startsWith("owner: phone pixel: forged"))).toBe(false);
+  });
+
+  test("the secret store's words for the phone leave out where its key file is", () => {
+    const words = storeWords({
+      id: "file",
+      key: "key file",
+      summary: "encrypted file, key in ~/.local/state/openshrimp/secrets.key",
+      protects: "",
+    });
+    expect(words).toBe("encrypted file, key: key file");
+    expect(words).not.toContain("/");
+  });
+
+  test("set-role keeps a fence set at the hub: no other provider for a role with its own tools", async () => {
+    const h = await hub();
+    writeFileSync(
+      join(h.config, "brain.json"),
+      JSON.stringify({
+        assistant: { acp: { agent: "claude-code", model: "sonnet", deny: [] } },
+        cheap: { api: { baseUrl: "http://127.0.0.1:1/v1", model: "small" } },
+      }),
+    );
+    const p = await phone(h);
+    const r = await p.link
+      .request("set-role", {
+        role: "assistant",
+        provider: "api",
+        model: "small",
+      })
+      .catch((e) => e);
+    expect((r as OwnerRequestError).code).toBe("refused");
+    expect(JSON.parse(readFileSync(join(h.config, "brain.json"), "utf8")).assistant.acp).toEqual({
+      agent: "claude-code",
+      model: "sonnet",
+      deny: [],
+    });
+    // Its model is still the phone's to pick.
+    expect(
+      await p.link.request("set-role", {
+        role: "assistant",
+        provider: "claude-code",
+        model: "opus",
+      }),
+    ).toEqual({ provider: "claude-code", model: "opus" });
   });
 });
 

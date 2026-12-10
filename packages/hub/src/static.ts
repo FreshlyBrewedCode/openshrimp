@@ -43,6 +43,18 @@ export const APP_CSP = [
   "object-src 'none'",
 ].join("; ");
 
+/**
+ * The design lab's policy (ADR 0014, section 5: the lab shares the app's origin, so its scripts
+ * could use the phone's key, never read it): scripts only from the hub's own files (and the
+ * WebAssembly they compile), no plug-ins, no `<base>`. Nothing else is fenced, so the lab works as
+ * before; what this rules out is a script that is not one of the lab's own files.
+ */
+export const LAB_CSP = "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'";
+export const LAB_HEADERS: Record<string, string> = {
+  "Content-Security-Policy": LAB_CSP,
+  "X-Content-Type-Options": "nosniff",
+};
+
 /** The policy for a page served under this `Host` (already checked against the allowed names). */
 export function appCsp(host: string | null, https: boolean): string {
   if (!host || !/^[A-Za-z0-9.:[\]-]+$/.test(host)) return APP_CSP;

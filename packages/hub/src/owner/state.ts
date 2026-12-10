@@ -18,6 +18,7 @@ import type { DeviceIdentity } from "../device-auth.ts";
 import { isPhone, isSimulator, type DeviceStore } from "../devices.ts";
 import type { Hub } from "../hub.ts";
 import type { SecretStore } from "../secrets/index.ts";
+import type { BackendInfo } from "../secrets/store.ts";
 import type { OwnerAsks } from "./asks.ts";
 
 /**
@@ -230,7 +231,7 @@ export class OwnerState {
     return {
       roles: items,
       secrets: {
-        store: info?.summary ?? "none (the hub has no secret store)",
+        store: info ? storeWords(info) : "none (the hub has no secret store)",
         bound: info?.key ?? "",
         strongest: info?.id === "systemd-creds",
         others: (["systemd-creds", "file"] as const).filter((x) => x !== info?.id),
@@ -268,6 +269,14 @@ export function roleChoices(
     }
   }
   return [...out.values()].map((c) => ({ ...c, models: [...c.models] }));
+}
+
+/**
+ * The secret store in words for the phone, without where its key is: the file backend's summary
+ * names the key file's path (`encrypted file, key in ~/…`), which stays at the hub.
+ */
+export function storeWords(info: BackendInfo): string {
+  return info.id === "file" ? `encrypted file, key: ${info.key}` : info.summary;
 }
 
 function appKind(widgets: Record<string, WidgetSpec> | undefined): string {

@@ -14,7 +14,12 @@ import { roleChoices } from "./state.ts";
  */
 export type SetRoleResult =
   | { ok: true; provider: string; model: string }
-  | { ok: false; code: "invalid" | "conflict" | "unavailable"; message: string; fix: string };
+  | {
+      ok: false;
+      code: "invalid" | "conflict" | "unavailable" | "refused";
+      message: string;
+      fix: string;
+    };
 
 export async function setRole(
   configDir: string,
@@ -47,6 +52,16 @@ export async function setRole(
   const base = same(own) ? own! : same(other) ? other! : null;
   if (!base)
     return { ok: false, code: "invalid", message: "unknown provider", fix: "Pick one shown." };
+  // Another provider for a role whose fence was set at the hub (its own `tools` or `deny`):
+  // switching would drop that fence from brain.json for good. That change stays at the shell.
+  const fenced = own && "acp" in own && (own.acp.tools !== undefined || own.acp.deny !== undefined);
+  if (!same(own) && fenced)
+    return {
+      ok: false,
+      code: "refused",
+      message: `the ${role} has its own tools or deny list in brain.json`,
+      fix: "This role's tools were set at the hub; change its provider there (brain.json).",
+    };
   let next: ProviderConfig;
   if ("acp" in base) {
     // A role keeps its own tools and deny lists; a provider taken from the other role brings

@@ -316,7 +316,18 @@ nix develop -c bun run hub device remove pixel                    # its link clo
   lock), open a pairing window and relay a shrimp's QR address or typed code (the hub stores and
   names it), hand over, start a sign-in and take the address the browser ended on, set a role's
   provider and model among those in `brain.json` (the hub writes it and swaps that brain; refused
-  while it works). Every request is logged `owner: phone <name>: …`.
+  while it works, and for a role whose `tools` or `deny` were set at the hub: another provider
+  would drop them). Every request is logged `owner: phone <name>: …` (one line: control
+  characters a phone sent become `?`).
+- **Limits per phone** (`owner/service.ts`): at most 16 topics on a link (`MAX_OWNER_TOPICS`), 8
+  requests open at once (`MAX_OWNER_INFLIGHT`), a bucket of 40 requests refilled at 10 a second
+  (`OWNER_BURST`, `OWNER_RATE`; beyond it `unavailable`, never queued), 3 links per phone (a
+  newer one closes the oldest, `MAX_PHONE_LINKS`). Each request first looks the phone up again:
+  a removed phone is closed even before the file watch sees it, and `device trust <name> off`
+  applies to the next request (such a phone may tighten a tool, not loosen one).
+- **The lab's policy:** the lab shares the app's origin (the phone's key is in that origin's
+  IndexedDB), so it is served with `LAB_CSP` (`static.ts`: scripts only from the hub's files and
+  their WebAssembly, no plug-ins, no `<base>`); nothing else of the lab is fenced.
 - **Asks, three kinds** (`owner/asks.ts`): the talk flow's approval (`talk:<id>`), an app's ask
   and an agent's widget ask (`widget:<id>`, a needs-you widget with a Choice). The phone's answer
   goes through the same paths as a shrimp's (`TalkFlow.answer` with the source `phone`;

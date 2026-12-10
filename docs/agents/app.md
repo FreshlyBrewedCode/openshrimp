@@ -4,8 +4,8 @@
 [design README, "Phone"](../design/README.md#phone)), built with React and Vite like the lab, with
 no UI framework. **It runs on a mock of the hub:** everything goes through one typed
 `HubClient` (`src/hub/types.ts`) and today a `MockHubClient` (`src/hub/mock.ts`) holds the
-fixtures behind it. The real link to the hub (ADR 0014, proposed) is the next task and plugs in
-behind the same interface.
+fixtures behind it. The real link to the hub (ADR 0014) is the next task and plugs in behind the
+same interface; the hub's side and the client it is built on are done (below, "The real link").
 
 ## Run it
 
@@ -79,6 +79,49 @@ code})` → paired, wrong code with tries left, paused, no shrimp), `handOver(id
 - `asks`, `answer(id, value)` (the first answer counts: `{counted: false, by}` when a shrimp's
   came first); `settings`, `setRole`; `on(listener)` for transient events (announced to screen
   readers).
+
+## The real link (ADR 0014; the hub's side is built, #156)
+
+The app's real `HubClient` is the next task. Everything on the hub's side is there, and the
+transport-independent client is **`@openshrimp/owner-client`** (`packages/owner-client`,
+browser-safe; the hub's tests drive it over real sockets): build the `HubClient` on it.
+
+- **Enrolment** (first run): read `#join=…&hub=…` from the address the app was opened on
+  (`parseJoin(location.href)`, then `history.replaceState` it away), or from a pasted link or a
+  typed code (`parseJoin(text)`: the code is the same secret; it uses the app's own origin).
+  Make the key with `newPhoneKey()` (WebCrypto Ed25519, not extractable; store the
+  `CryptoKeyPair` in an IndexedDB database of the app's own), then
+  `enrol({url: enrolUrl(origin), link: loadLink, identity: await identityOf(pair), secret,
+hubId, app: "openshrimp-app/<version>"})` → `{pin, name}`; keep the pin (hub id, link key,
+  name) next to the key. Failures: `EnrolError.reason` `closed` (ran out or used: "Run
+  openshrimp phone again"), `wrong-secret`, `wrong-hub`, `unreachable`, `timeout`. On iOS enrol
+  inside the installed app only (`display-mode: standalone`): a key made in a Safari tab stays
+  there.
+- **The link:** `new OwnerLink({url: linkUrl(location.origin), link: loadLink, identity, pin,
+app})`, `start()`. `state` is the `LinkState` (`connecting`, `connected`, `lost` with the
+  retry, `refused` with `fix`: `not-paired` means "This phone isn't paired" and the first run).
+- **`Live` values:** `topic("hub" | "shrimps" | "apps" | "connections" | "asks" | "settings")`,
+  and `topic("screen:<shrimp>")` for `screen(id)` (subscribe only while the shrimp's page is
+  open). The items are `ShrimpItem`, `AppItem`, `ConnectionItem` (tools with `mode`),
+  `AskItem` (`options` is a list: the app keeps its pair), `SettingsState`, `ScreenState`
+  (`{scene, widgets}`: each widget its spec with its `state`) in `@openshrimp/protocol`; map
+  them to the interface's shapes (`brief`, `where`, `on`, `answered.by` are there).
+- **Requests:** `request("answer", {ask, value})` → `AnswerOutcome` as is; `set-approval` →
+  `{before}` is the undo; `set-app`; `forget-shrimp`; `pair-open` → `{session}`, then
+  `pair-submit {session, proof: {kind: "qr", address} | {kind: "code", code}}` → the
+  `PairOutcome`s (`closed` too), `pair-close` when the screens are left; `hand-over`;
+  `set-role`. Errors are `OwnerRequestError` with `code` (map to `HubErrorCode`) and `fix`.
+- **Signing in:** `request("sign-in-start", {connection})` → `{attempt, url, site, scopes,
+redirect}`; open `url`. The provider sends the browser to the hub's **loopback** callback
+  (`redirect`), which the phone cannot reach, so the app must hand the final address back:
+  catch it when the redirect lands on an address of the app's, else show "Your browser
+  couldn't open the last page. Copy its address and paste it here", then
+  `request("sign-in-finish", {attempt, address})` → `{ok, text}`. `on()` hears
+  `{kind: "sign-in", attempt, ok, text}` however it ended (also on the hub's machine); resolve
+  `SignInStart.finished` from it. Replace the mock's "signs in by itself" note.
+- **The policy** (`static.ts`): `script-src 'self' 'wasm-unsafe-eval'` (the link's WebAssembly)
+  and `connect-src 'self' wss://<host>` are in place; the hub refuses `/app/` on plain HTTP away
+  from its machine.
 
 ## The service worker and the policy
 

@@ -229,6 +229,18 @@ sections below keep the original text; where they disagree, this list wins.
     (`0.1.0+2b708e1` and older speak only version 2) gets in again after `device remove <name>`
     and `device add <name> <key>` on the hub, which makes it a hand-added record; no flag needed.
 
+**From the phone's side of the PWA flows (#156, ADR 0014).**
+
+- **The hub's side of the QR path and of the code typed on the phone is built:** the phone (the
+  owner role, ADR 0014) opens the shrimps' window (`pair-open`) and relays the scanned pairing
+  address or the typed six digits (`pair-submit`); a flow of its own (`OwnerPairFlow`) hands
+  them to the core, and **the hub writes `devices.json` for this flow** (under the file's lock,
+  which the CLI takes too), naming the shrimp `shrimp`, `shrimp-2`, … (a key paired before keeps
+  its name). The QR path checks that the key in `pair` is the one the QR code named.
+- **A third password in the PAKE seam:** `join:` · 16 bytes, a phone's enrolment secret drawn by
+  the hub (`openshrimp phone`). It runs only on the phone's own window (a second core, reached by
+  `/device?v=3&join`), so a shrimp asking to pair never meets it, and the reverse.
+
 _For someone who has never heard of Noise or a PAKE._
 
 **Setting up a new shrimp.** Plug it into your computer with the USB cable and run

@@ -15,5 +15,6 @@
 | [0011](0011-widget-order-per-owner.md)                  | Widget order per owner; the agents ordered by attention by default                           | accepted                            |
 | [0012](0012-the-brain-over-acp.md)                      | The brain you bring, over ACP; a provider abstraction with two roles                         | accepted (login default proposed)   |
 | [0013](0013-the-secret-store.md)                        | The secret store: one interface, the strongest backend per platform                          | accepted                            |
+| [0014](0014-the-phone-app-and-the-hub.md)               | The phone app: a paired, trusted peer in the owner role on the encrypted link, over HTTPS    | proposed (partly decided, built)    |
 
 New ADR: next number, `NNNN-short-title.md`, sections Context / Decision / Consequences.

@@ -240,9 +240,10 @@ transport). Tests: `pairing.test.ts` and, end to end with the simulator's client
 `packages/lab/src/device/pair.test.ts`.
 
 - They live in `devices.json` next to `tokens.json` (mode 0600, written atomically): public keys
-  only, nothing secret. **Only the CLI writes it** (`pair`, `add`, `remove`); a running hub only
-  reads it on every sign-in and watches it (once a second), so changes work without a restart,
-  and the hub can never put a removed device back or lose an added one.
+  only, nothing secret. The CLI writes it (`pair`, `add`, `remove`, `phone`) and, since the phone
+  pairs and forgets shrimps, the hub does too; both read, change and replace it under
+  `devices.json.lock`, so neither puts back a removed device or loses an added one. A running hub
+  reads it on every sign-in and watches it (once a second), so changes work without a restart.
 - **Both kinds in one file, readable by an earlier hub:** a device paired by code gets optional
   fields (`via: "code"`, `pairedAt`, `device`, `profile`, `firmware`) that an earlier hub's
   schema skips; a device added by hand keeps exactly its old record. A rollback to the previous
@@ -252,7 +253,7 @@ transport). Tests: `pairing.test.ts` and, end to end with the simulator's client
 - **Trust: whose Yes is "a Yes on a shrimp"** (`trusted`, optional, an earlier hub skips it):
   loosening a connection's tool from asks to runs needs it (below). Absent, **every paired
   device is trusted**: a board, the simulator (it pairs with a firmware starting with `lab`) and
-  later the phone (the user's decision of 2026-12-10 on epic #104: a paired phone or browser is a
+  the phone (the user's decision of 2026-12-10 on epic #104: a paired phone or browser is a
   trusted device; the guard is against the agent loosening its own rules, which stays an ask).
   `device trust <name> off` takes it back for one device (`on` again); a re-pairing keeps it; the
   hub reads it at each answer, so a change applies without a reconnect. `device list` shows
@@ -272,6 +273,73 @@ transport). Tests: `pairing.test.ts` and, end to end with the simulator's client
 - The hub logs which device did what: who connected, who chose an answer
   (`w-1a2b: "yes" chosen on device desk (21fe-31df-a154)`), dismissed or toggled; an `ask`'s
   answer keeps the device that gave it (`Outcome.by`).
+
+## Phones: enrolment and the owner role (ADR 0014)
+
+A phone is **a paired peer of kind `phone`**: its own Ed25519 key (WebCrypto, not extractable),
+enrolled by `openshrimp phone`, speaking the **owner role** inside the same encrypted link a
+shrimp uses ([ADR 0014](../adr/0014-the-phone-app-and-the-hub.md); messages:
+[packages/protocol/README.md, "The owner role"](../../packages/protocol/README.md#the-owner-role)).
+A paired phone is a trusted device (the user's decision, #104).
+
+```sh
+nix develop -c bun run hub phone                                  # link, QR code, code to type; once, 10 minutes
+nix develop -c bun run hub phone --url https://hub.example.ts.net # the address the phone should use
+nix develop -c bun run hub serve --public-url https://hub.example.ts.net   # … set once (env OPENSHRIMP_PUBLIC_URL)
+nix develop -c bun run hub device list                            # phones show as `phone`
+nix develop -c bun run hub device remove pixel                    # its link closes at once (not-paired)
+```
+
+- **`openshrimp phone`** reaches the running hub like `device pair` (loopback, the local key;
+  `POST /api/phone`, `GET /api/phone/events`, `POST /api/phone/name`, `DELETE /api/phone`;
+  `phone-api.ts`, `cli-phone.ts`). The hub opens the **phone window** (its own pairing core,
+  `accepts: ["join"]`: a shrimp asking to pair never takes it) and draws a 128-bit secret; the
+  command prints the link `<origin>/app/#join=<secret>&hub=<hub id>`, its QR code and the secret
+  as a typed code (Crockford base32, `XXXX-XXXX-…`), with "Open this on the phone, inside the
+  installed OpenShrimp app" and the iOS order. The phone enrols over `/device?v=3&join` (`NX`,
+  SPAKE2 with the password `join:`·secret); the CLI asks for a name (`--name`), writes the phone
+  into `devices.json` with `kind: "phone"` (no `via`), and the hub tells the phone. One use; the
+  window closes after a pairing, ten minutes, three wrong attempts or when the command ends. The
+  hub logs the window (`phone: window open for 10 min`), never the secret.
+- **The address in the link** (`origin`): `--url`, else `serve --public-url`, else
+  `https://<the one --allow-host>`, else `http://127.0.0.1:<port>` (this computer only; the
+  command says so). `--public-url` adds its name to the allowed hosts.
+- **The owner role** (`owner/`): a link whose first message is `owner-hello` goes to it; the key
+  must be a `phone` record (a shrimp's or simulator's key: `owner-error not-a-phone`; unknown:
+  `not-paired`; a bad signature: `sign-in`); a phone's key in the device role is refused like an
+  unknown key. State is pushed per topic while subscribed (`hub`, `shrimps`, `apps`,
+  `connections`, `asks`, `settings`, `screen:<shrimp>`), looked at every 250 ms
+  (`OWNER_TICK_MS`) and sent only when changed; never a secret, token, credential or the brain
+  log. Requests: answer an ask (the first answer wins; a late one hears who won), set a tool's
+  approval (both ways at once; the reply has `before` for the undo; an audit line with the
+  phone's name), an app on or off, forget a shrimp (the hub writes `devices.json` under its
+  lock), open a pairing window and relay a shrimp's QR address or typed code (the hub stores and
+  names it), hand over, start a sign-in and take the address the browser ended on, set a role's
+  provider and model among those in `brain.json` (the hub writes it and swaps that brain; refused
+  while it works). Every request is logged `owner: phone <name>: …`.
+- **Asks, three kinds** (`owner/asks.ts`): the talk flow's approval (`talk:<id>`), an app's ask
+  and an agent's widget ask (`widget:<id>`, a needs-you widget with a Choice). The phone's answer
+  goes through the same paths as a shrimp's (`TalkFlow.answer` with the source `phone`;
+  `Hub.chooseAsOwner`), so the one rule of who may approve decides (`connections/approver.ts`:
+  `phone` counts for an outside action and, unless `device trust <name> off`, for the agent's
+  loosening).
+- **The app over plain HTTP** away from this machine is refused with a page that says why
+  (`/app/` only; `X-Forwarded-Proto: https` or `Forwarded: proto=https` from the proxy, or a
+  request from this machine, pass); `serve --app-plain-http` allows it.
+- **Trying it by hand** (temp dirs, a free port):
+
+  ```sh
+  export OPENSHRIMP_CONFIG_DIR=$(mktemp -d) OPENSHRIMP_DATA_DIR=$(mktemp -d) OPENSHRIMP_STATE_DIR=$(mktemp -d)
+  nix develop -c bun run hub serve --port 7976 --dev &        # stop it by its PID afterwards
+  nix develop -c bun run hub phone --port 7976 --name my-phone &
+  nix develop -c bun packages/owner-client/scripts/try.ts '<the link it printed>'   # enrols, prints the state
+  nix develop -c bun run hub device list
+  ```
+
+- Tests: `owner.test.ts` (enrolment end to end with the CLI's code; the secret used twice,
+  expired, wrong; who may speak the role; every request and topic; the race on an ask),
+  `packages/lab/src/device/owner-pair.test.ts` (a shrimp paired from the phone by its QR code and
+  by its code, the simulator's client as the shrimp), `proxy.test.ts` (HTTPS only, the policy).
 
 ## The encrypted link (protocol version 3)
 

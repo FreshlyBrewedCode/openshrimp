@@ -533,8 +533,8 @@ export class TalkFlow {
     const x = this.turn;
     const a = x && !x.dismissed ? x.approval : null;
     if (!x || !a) return { ok: false, status: 409, error: "there is no question to answer" };
-    // A question about an outside action: a Yes counts only from this machine's CLI key (and,
-    // once links are encrypted, a paired shrimp). The question stays for an answer that counts.
+    // A question about an outside action: a Yes counts only from this machine's CLI key or a
+    // paired shrimp on an encrypted link (`mayApproveOutside`). The question stays open.
     if (yes && a.settle && !(this.opts.mayApproveOutside ?? mayApproveOutside)(source)) {
       this.log(`talk: a yes from ${by} to ${a.tool} does not count (an outside action)`);
       return { ok: false, status: 403, error: OUTSIDE_YES_ONLY };

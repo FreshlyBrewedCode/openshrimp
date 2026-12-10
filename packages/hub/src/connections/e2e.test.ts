@@ -9,9 +9,20 @@ import { FakeBrain, type FakeTurn } from "../brain/fake.ts";
 import { readBrainLog } from "../brain/log.ts";
 import { MemorySecretStore } from "../secrets/index.ts";
 import { serve, type ServeOptions } from "../server.ts";
-import { FakeDevice, hello, ManualClock } from "../test-kit.ts";
+import { DeviceStore } from "../devices.ts";
+import { OUTSIDE_YES_REFUSED, TALK_REFUSED } from "../hub.ts";
+import { loadLinkKey } from "../link-key.ts";
+import type { HubMessage } from "@openshrimp/protocol";
+import {
+  deviceKey,
+  FakeDevice,
+  hello,
+  ManualClock,
+  SecureDevice,
+  type DeviceKey,
+} from "../test-kit.ts";
 import { TokenStore } from "../tokens.ts";
-import { OUTSIDE_YES_ONLY, type AnswerSource } from "./approver.ts";
+import { mayApproveOutside, OUTSIDE_YES_ONLY, type AnswerSource } from "./approver.ts";
 import { serveFakeHttp } from "./fake-server.ts";
 import { readConnections, updateConnections, type Connection } from "./store.ts";
 
@@ -78,8 +89,14 @@ async function start(
   let brain: FakeBrain | null = null;
   let client: Promise<Client> | null = null;
   let url = "";
+  const devices = new DeviceStore(config);
   const serving = serve({
     port: 0,
+    // The in-process device below is the unsigned simulator, which gets in under --dev only.
+    dev: true,
+    devices,
+    linkKey: loadLinkKey(config),
+    lan: { hostname: "127.0.0.1", port: 0 },
     tokens: new TokenStore(config),
     log: (l) => lines.push(l),
     version: "test",
@@ -127,6 +144,9 @@ async function start(
   return {
     serving,
     url,
+    devices,
+    loopUrl: `ws://127.0.0.1:${serving.port}/device`,
+    lanUrl: serving.lanUrl!,
     config,
     data,
     clock,
@@ -178,6 +198,20 @@ const tmpFile = () => {
   return join(d, "outbox.jsonl");
 };
 const SEND = { to: "robin@example.com", body: "I'm running late" };
+
+/** A version 3 device (the paired simulator, a board with the new firmware) over a WebSocket. */
+async function secure(url: string, hubKey: Uint8Array, key: DeviceKey, device: string) {
+  // Its own device id: the hub keeps event numbers per id.
+  const r = await SecureDevice.connect(url, hubKey, key, { extra: { device } });
+  cleanups.push(() => r.device.close());
+  expect(r.verdict).toMatchObject({ t: "welcome", v: 3 });
+  return r.device;
+}
+/** The talk messages a device got with this text (the calm error bubbles). */
+const bubbles = (messages: HubMessage[], text: string) =>
+  messages.filter((m) => m.t === "talk" && m.state === "error" && m.text === text);
+const yesTo = (approval: string | undefined, n = 1) =>
+  ({ t: "event", n, kind: "talk", answer: "yes", approval }) as const;
 
 describe("the proxy for the brain", () => {
   test("a read tool runs without asking; the result reaches the brain; one audit line", async () => {
@@ -250,64 +284,132 @@ describe("the proxy for the brain", () => {
     ]);
   });
 
-  test("a device's Yes does not count for an outside action (loopback, LAN, --remote-talk); a No does", async () => {
+  test("a Yes that does not count: version 2 (signed or not), unpaired, --dev, --remote-talk; a calm bubble, the question stays", async () => {
     const outbox = tmpFile();
     const env = await start(
       [
         [call("mail", "send_mail", SEND), reply("ok")],
         [call("mail", "send_mail", SEND), reply("ok")],
       ],
-      { connections: { mail: stdio(outbox) }, serve: { remoteTalk: true, lanAllowUnsigned: true } },
+      { connections: { mail: stdio(outbox) }, serve: { remoteTalk: true } },
     );
+    const desk = deviceKey();
+    const board = deviceKey();
+    env.devices.add("desk", desk.key);
+    env.devices.add("board", board.key);
+    // A signed, paired device on the clear-text version 2 link: on loopback, and on the LAN
+    // (where only --remote-talk lets it talk at all).
+    const v2 = new FakeDevice(env.serving.hub);
+    v2.signIn(desk, { device: "desk" });
+    const lan = new FakeDevice(env.serving.hub, { lan: true });
+    lan.signIn(board, { device: "board" });
+    // An unpaired version 3 key on loopback (in under --dev only), encrypted but not paired.
+    const unpaired = await secure(env.loopUrl, env.serving.linkKey.public, deviceKey(), "stranger");
     await env.api("", { text: "send it" });
     await until(() => env.last().state === "approval");
     const id = env.last().approval!;
-    const lan = new FakeDevice(env.serving.hub, { lan: true });
-    lan.send(hello({ device: "lan-board" }));
-    env.device.send({ t: "event", n: 1, kind: "talk", answer: "yes", approval: id });
-    lan.send({ t: "event", n: 1, kind: "talk", answer: "yes", approval: id });
-    await Bun.sleep(30);
+    env.device.send(yesTo(id)); // the unsigned simulator under --dev
+    v2.send(yesTo(id));
+    lan.send(yesTo(id));
+    unpaired.send(yesTo(id));
+    await until(() => env.lines.filter((l) => l.includes("does not count")).length === 4);
+    await unpaired.until((m) => m.t === "talk" && m.state === "error");
+    // Not run; the question stays open on the hub.
     expect(env.last()).toMatchObject({ state: "approval", approval: id });
     expect(outboxOf(outbox)).toHaveLength(0);
-    expect(env.lines.filter((l) => l.includes("does not count (an outside action)"))).toHaveLength(
-      2,
-    );
-    // A token may not say yes at all; the API says why for the local key's other kin.
-    // A device's No counts.
-    env.device.send({ t: "event", n: 2, kind: "talk", answer: "no", approval: id });
+    // Each of them got the calm bubble, to it alone; nobody got the talk refusal.
+    for (const d of [env.device, v2, lan])
+      expect(bubbles(d.received, OUTSIDE_YES_REFUSED)).toHaveLength(1);
+    expect(bubbles(unpaired.messages, OUTSIDE_YES_REFUSED)).toHaveLength(1);
+    expect(bubbles(v2.received, TALK_REFUSED)).toHaveLength(0);
+    // The CLI's Yes still counts afterwards: the question was open for it.
+    await env.api("/answer", { yes: true, approval: id });
     await until(() => env.last().state === "reply");
-    expect(outboxOf(outbox)).toHaveLength(0);
-    expect(env.audit().at(-1)).toBe(
-      "audit: connection mail/send_mail: asked, no (device test-device (unsigned)) → not run",
+    expect(outboxOf(outbox)).toHaveLength(1);
+    // A device's No counts.
+    env.clock.advance(60_000);
+    await env.api("", { text: "send it again" });
+    await until(() => env.last().state === "approval");
+    v2.send({ t: "event", n: 2, kind: "talk", answer: "no", approval: env.last().approval });
+    await until(() => env.last().state === "reply");
+    expect(outboxOf(outbox)).toHaveLength(1);
+    expect(env.audit().at(-1)).toMatch(
+      /^audit: connection mail\/send_mail: asked, no \(device desk \([0-9a-f-]+\)\) → not run$/,
     );
   });
 
-  test("with the encrypted, paired link stubbed, a device's Yes counts (the seam)", async () => {
+  test("a paired version 3 device's Yes runs the tool: on loopback and on the LAN, without --remote-talk", async () => {
     const outbox = tmpFile();
     const seen: (AnswerSource | undefined)[] = [];
-    const env = await start([[call("mail", "send_mail", SEND), reply("Sent.")]], {
-      connections: { mail: stdio(outbox) },
-      serve: {
-        approveOutside: (s) => {
-          seen.push(s);
-          return s?.kind === "device";
+    const env = await start(
+      [
+        [call("mail", "send_mail", SEND), reply("Sent.")],
+        [call("mail", "send_mail", SEND), reply("Sent.")],
+      ],
+      {
+        connections: { mail: stdio(outbox) },
+        // The real predicate, watched.
+        serve: {
+          approveOutside: (s) => {
+            seen.push(s);
+            return mayApproveOutside(s);
+          },
         },
       },
-    });
+    );
+    const sim = deviceKey();
+    const board = deviceKey();
+    env.devices.add("simulator", sim.key);
+    env.devices.add("board", board.key);
+    const loop = await secure(env.loopUrl, env.serving.linkKey.public, sim, "sim");
     await env.api("", { text: "send it" });
     await until(() => env.last().state === "approval");
-    env.device.send({
-      t: "event",
-      n: 1,
-      kind: "talk",
-      answer: "yes",
-      approval: env.last().approval,
-    });
+    loop.send(yesTo(env.last().approval));
     await until(() => env.last().state === "reply");
     expect(outboxOf(outbox)).toHaveLength(1);
-    expect(seen).toEqual([
-      { kind: "device", device: "test-device (unsigned)", lan: false, proxied: false },
+    expect(seen.at(-1)).toEqual({
+      kind: "device",
+      device: expect.stringMatching(/^simulator \(/),
+      lan: false,
+      proxied: false,
+      encryptedAndPaired: true,
+    });
+    expect(bubbles(loop.messages, OUTSIDE_YES_REFUSED)).toHaveLength(0);
+    // The board on the LAN listener, version 3, paired: no --remote-talk needed.
+    const lan = await secure(env.lanUrl, env.serving.linkKey.public, board, "board");
+    env.clock.advance(60_000);
+    await env.api("", { text: "send it again" });
+    await until(() => env.last().state === "approval");
+    lan.send(yesTo(env.last().approval));
+    await until(() => env.last().state === "reply");
+    expect(outboxOf(outbox)).toHaveLength(2);
+    expect(seen.at(-1)).toMatchObject({ lan: true, encryptedAndPaired: true });
+    expect(env.audit()).toEqual([
+      expect.stringMatching(
+        /^audit: connection mail\/send_mail: asked, yes \(device simulator \([0-9a-f-]+\)\) → done in \d+ ms$/,
+      ),
+      expect.stringMatching(
+        /^audit: connection mail\/send_mail: asked, yes \(device board \([0-9a-f-]+\)\) → done in \d+ ms$/,
+      ),
     ]);
+  });
+
+  test("a device removed from the paired list is closed, so its Yes can never count", async () => {
+    const outbox = tmpFile();
+    const env = await start([[call("mail", "send_mail", SEND), reply("ok")]], {
+      connections: { mail: stdio(outbox) },
+    });
+    const sim = deviceKey();
+    env.devices.add("simulator", sim.key);
+    const d = await secure(env.loopUrl, env.serving.linkKey.public, sim, "sim");
+    env.devices.remove("simulator");
+    env.serving.hub.recheckDevices();
+    expect(await d.untilClosed()).toBe(true);
+    await env.api("", { text: "send it" });
+    await until(() => env.last().state === "approval");
+    await env.api("/answer", { yes: false });
+    await until(() => env.last().state === "reply");
+    expect(outboxOf(outbox)).toHaveLength(0);
   });
 
   test("the API refuses the CLI-less yes with the reason, and a token's yes as before", async () => {
@@ -325,7 +427,7 @@ describe("the proxy for the brain", () => {
     await until(() => env.last().state === "reply");
   });
 
-  test("tightening applies at once; loosening asks, and runs after the CLI's Yes", async () => {
+  test("tightening applies at once; loosening asks, a version 2 Yes does not count, the CLI's does", async () => {
     const outbox = tmpFile();
     const env = await start(
       [
@@ -372,6 +474,15 @@ describe("the proxy for the brain", () => {
     env.clock.advance(60_000);
     await env.api("", { text: "really, without asking" });
     await until(() => env.last().state === "approval");
+    // A version 2 device's Yes (signed, paired, on loopback) does not loosen it: the same rule.
+    const desk = deviceKey();
+    env.devices.add("desk", desk.key);
+    const v2 = new FakeDevice(env.serving.hub);
+    v2.signIn(desk, { device: "desk" });
+    v2.send(yesTo(env.last().approval));
+    await until(() => bubbles(v2.received, OUTSIDE_YES_REFUSED).length === 1);
+    expect(env.last().state).toBe("approval");
+    expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("asks");
     await env.api("/answer", { yes: true, approval: env.last().approval });
     await until(() => env.last().state === "reply");
     expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("runs");
@@ -381,6 +492,33 @@ describe("the proxy for the brain", () => {
       "audit: connection mail/send_mail: set to runs by the brain, after a yes (the CLI)",
       expect.stringMatching(/^audit: connection mail\/send_mail: runs → done/),
     ]);
+  });
+
+  test("loosening by a paired version 3 device's Yes (a Yes on a shrimp)", async () => {
+    const outbox = tmpFile();
+    const env = await start(
+      [
+        [
+          {
+            tool: "connection_set",
+            input: { connection: "mail", tool: "send_mail", setting: "runs" },
+          },
+          reply("Done."),
+        ],
+      ],
+      { connections: { mail: stdio(outbox) } },
+    );
+    const sim = deviceKey();
+    env.devices.add("simulator", sim.key);
+    const d = await secure(env.loopUrl, env.serving.linkKey.public, sim, "sim");
+    await env.api("", { text: "send mail without asking me" });
+    await until(() => env.last().state === "approval");
+    d.send(yesTo(env.last().approval));
+    await until(() => env.last().state === "reply");
+    expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("runs");
+    expect(env.audit().at(-1)).toMatch(
+      /^audit: connection mail\/send_mail: set to runs by the brain, after a yes \(device simulator \([0-9a-f-]+\)\)$/,
+    );
   });
 
   test("a change at the hub's shell (the file) reaches the hub before the next call", async () => {

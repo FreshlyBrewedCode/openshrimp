@@ -33,30 +33,27 @@ export type AnswerSource =
 export type DeviceSource = Extract<AnswerSource, { kind: "device" }>;
 
 /**
- * THE SEAM for link encryption and pairing (#121, #125; not on this branch yet). Today no device
- * link is encrypted, so no device may approve an outside action: false, always, whatever the
- * source claims. When the encrypted link lands (the restack), this becomes
- * `s.encryptedAndPaired === true`, and hub.ts sets that field on a device's answer from
- * `link.secure !== undefined && paired` (the same test as `mayTalk` there).
+ * A device on an encrypted, paired link: hub.ts sets `encryptedAndPaired` on a device's answer
+ * from `link.secure !== undefined && paired` (protocol version 3, Noise, #121; a key in the
+ * paired devices, #125): the same test as `mayTalk`'s clause, never widened by `--remote-talk`.
+ * An unencrypted (version 2) device, an unpaired version 3 key and an unsigned simulator under
+ * `--dev` all answer with it false.
  */
-export function deviceIsEncryptedAndPaired(_s: DeviceSource): boolean {
-  return false;
+export function deviceIsEncryptedAndPaired(s: DeviceSource): boolean {
+  return s.encryptedAndPaired === true;
 }
 
 /** Whether a Yes from this source approves a connection's tool (or loosening a setting). */
-export function mayApproveOutside(
-  s: AnswerSource | undefined,
-  encryptedAndPaired: (s: DeviceSource) => boolean = deviceIsEncryptedAndPaired,
-): boolean {
+export function mayApproveOutside(s: AnswerSource | undefined): boolean {
   if (!s) return false;
   if (s.kind === "cli") return true;
-  if (s.kind === "device") return encryptedAndPaired(s);
+  if (s.kind === "device") return deviceIsEncryptedAndPaired(s);
   return false;
 }
 
 /** Why a Yes did not count, for the answerer (the API's error, the log). */
 export const OUTSIDE_YES_ONLY =
-  "this question is about an outside service: a yes counts only from openshrimp say --yes on the hub's machine (or, once its link is encrypted and paired, the shrimp)";
+  "this question is about an outside service: a yes counts only from openshrimp say --yes on the hub's machine or a paired shrimp on an encrypted link";
 
 /** An approval the hub asks itself (a connection's tool, loosening a setting): talk.ts shows it. */
 export interface OutsideAsk {

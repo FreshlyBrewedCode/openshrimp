@@ -492,9 +492,11 @@ agents domain is the first built-in one.
 - **Connections** (outside services, #129): only the hub's own brain reaches them so far, through
   the hub's MCP server. A tool that changes things asks by default; the setting is enforced at
   the hub, not by the harness. **A Yes for an outside action** (a connection's tool, loosening a
-  setting) **counts only from `openshrimp say --yes` on the hub's machine**, and from a device
-  only once its link is encrypted and paired (one predicate, `mayApproveOutside`): never from a
-  token, an unencrypted device or `--remote-talk`. Tightening applies at once; loosening needs
+  setting) **counts only from `openshrimp say --yes` on the hub's machine and from a device on
+  an encrypted (version 3), paired link** (one predicate, `mayApproveOutside`): never from a
+  token, an unencrypted (version 2) device, an unpaired or `--dev` simulator, or because of
+  `--remote-talk`; such a device gets a calm "I can't take a Yes over this link." and the
+  question stays open. Tightening applies at once; loosening needs
   that Yes (from the brain) or the owner at the hub's shell (`connection allow`). An audit line
   per call. A stdio server runs without a shell, with `PATH` and its declared environment only
   (secrets from the store), in its own process group. Content from a connection is data: once a

@@ -115,9 +115,10 @@ agents API keeps working as it is. The MCP client, gateway and secrets come afte
 > - **Approvals are enforced at the hub,** not by the harness: for a tool set to ask, the hub
 >   shows the overlay's approval itself and waits (no answer in 120 s is a No). **A Yes for an
 >   outside action** (a connection's tool, loosening a setting) **counts only from the hub's
->   CLI key** (`openshrimp say --yes`) until the device link is encrypted and paired (ADR 0010,
->   #121, #125); then from such a device too. One predicate decides (`mayApproveOutside`);
->   `--remote-talk` does not open it. Tightening applies at once; loosening by the brain needs
+>   CLI key** (`openshrimp say --yes`) **and from a device on an encrypted (version 3), paired
+>   link** (ADR 0010, #121, #125). One predicate decides (`mayApproveOutside`); `--remote-talk`
+>   does not open it, nor does `--dev`. A device whose Yes does not count gets a calm bubble
+>   ("I can't take a Yes over this link.") and the question stays open. Tightening applies at once; loosening by the brain needs
 >   that Yes. The phone app will not be able to confirm loosening instead.
 > - **An audit line per proxied call** in the hub log (connection and tool, runs or asked and the
 >   answer, the outcome and its time); arguments and results only in the brain log. Errors a

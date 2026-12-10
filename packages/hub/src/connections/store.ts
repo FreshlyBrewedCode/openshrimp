@@ -125,10 +125,17 @@ export function readConnections(configDir: string): ConnectionsFile {
   }
 }
 
-/** When the file last changed (0: there is none), for a hub that picks up the CLI's changes. */
-export function connectionsStamp(configDir: string): number {
+/**
+ * Which version of the file is there ("none": no file), for a hub that picks up the CLI's
+ * changes. Not the modification time alone: it moves in the kernel's coarse ticks (1 to 10 ms),
+ * so two writes within one tick share it; the size and the inode (the CLI replaces the file)
+ * tell those apart too (as the device file's watch does).
+ */
+export function connectionsStamp(configDir: string): string {
   const file = connectionsFile(configDir);
-  return existsSync(file) ? statSync(file).mtimeMs : 0;
+  if (!existsSync(file)) return "none";
+  const s = statSync(file);
+  return `${s.mtimeMs}:${s.size}:${s.ino}`;
 }
 
 /** Read, change and replace the file under its lock (mode 0600). `fn` may throw to change nothing. */

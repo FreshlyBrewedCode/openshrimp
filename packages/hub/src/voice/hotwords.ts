@@ -193,24 +193,32 @@ export function collectHotwords(s: HotwordSources): string[] {
 
 /** At most this many app titles in the brain's context line. */
 export const CONTEXT_APPS = 12;
+/** A title in the context line is a name: at most this many characters and words. */
+export const CONTEXT_TITLE_CHARS = 24;
+export const CONTEXT_TITLE_WORDS = 3;
+
+/**
+ * A title as a name for the context line, or null. App titles are written by whoever composes
+ * (the brain, any assistant token), and the line goes to the brain as part of the user's own
+ * sentence: only a short name passes (letters, digits, a few joining marks; at most three words),
+ * never a phrase that could read as an instruction.
+ */
+export function contextName(title: string): string | null {
+  // Spaces only between the words: a line break or a tab is no name.
+  const t = title.trim().replace(/ +/g, " ");
+  if (!t || t.length > CONTEXT_TITLE_CHARS) return null;
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} '’&+.-]*$/u.test(t)) return null;
+  return t.split(" ").length <= CONTEXT_TITLE_WORDS ? t : null;
+}
 
 /**
  * The line the brain gets after a spoken sentence: that it was spoken (so a misheard word may
  * be a name), and which apps the hub runs (`(spoken; apps: Pomodoro, Reminders)`). A dozen
- * titles at most; about 10–30 tokens.
+ * titles at most, each a short name (`contextName`; others are left out); about 10–30 tokens.
  */
 export function spokenContext(appTitles: readonly string[]): string {
   const titles = [
-    ...new Set(
-      appTitles.map((t) =>
-        t
-          .replace(/[;,()]+/g, " ")
-          .replace(/\s+/g, " ")
-          .trim(),
-      ),
-    ),
-  ]
-    .filter(Boolean)
-    .slice(0, CONTEXT_APPS);
+    ...new Set(appTitles.map(contextName).filter((t): t is string => t !== null)),
+  ].slice(0, CONTEXT_APPS);
   return titles.length ? `(spoken; apps: ${titles.join(", ")})` : "(spoken)";
 }

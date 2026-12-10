@@ -396,6 +396,53 @@ describe("the client without a hub", () => {
     c.stop();
   });
 
+  test("an answer names the ask's revision, and only when the hub sent one (an older hub refuses the field)", async () => {
+    const port = fakePort();
+    const sent: unknown[] = [];
+    port.request = (async (op: string, args: unknown) => {
+      sent.push({ op, ...(args as object) });
+      return { counted: true };
+    }) as never;
+    const c = new RealHubClient({ link: port, hubName: "Home hub", signInChannel: null });
+    port.setState({
+      kind: "connected",
+      welcome: {
+        t: "owner-welcome",
+        owner: 1,
+        hub: { id: "x", name: "Home hub", version: "1" },
+        phone: { name: "pixel", fingerprint: "f" },
+        now: 0,
+        ops: ["answer"],
+      },
+    });
+    port.set("shrimps", []);
+    const ask = (rev?: number) => ({
+      id: "talk:a1",
+      source: "talk" as const,
+      from: "Mail",
+      kind: "plug",
+      question: "Send the mail?",
+      on: ["desk"],
+      at: 0,
+      options: [
+        { label: "No", value: "no" },
+        { label: "Yes", value: "yes" },
+      ],
+      ...(rev !== undefined ? { rev } : {}),
+    });
+    // This hub names its asks' revisions: the app keeps it and sends it back.
+    expect(toAsk(ask(41)).rev).toBe(41);
+    await c.answer("talk:a1", "yes", toAsk(ask(41)).rev);
+    // An older hub sends none: the app sends none either (its strict schema refuses the field).
+    expect("rev" in toAsk(ask())).toBe(false);
+    await c.answer("talk:a1", "yes", toAsk(ask()).rev);
+    expect(sent).toEqual([
+      { op: "answer", ask: "talk:a1", value: "yes", rev: 41 },
+      { op: "answer", ask: "talk:a1", value: "yes" },
+    ]);
+    c.stop();
+  });
+
   test("a hub of another owner vocabulary is refused as too old or too new", () => {
     const port = fakePort();
     const c = new RealHubClient({ link: port, hubName: "Home hub", signInChannel: null });

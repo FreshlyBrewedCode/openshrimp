@@ -697,7 +697,7 @@ role. Error codes of a request: `unknown` (the hub does not know the op: hide th
 spec with its state; only while subscribed). Names and states only: never a secret, a token, a
 credential, an address beyond its host, or the brain log.
 
-**Requests:** `answer {ask, value}` (the first answer counts: `{counted: false, by, value,
+**Requests:** `answer {ask, value, rev?}` (the first answer counts: `{counted: false, by, value,
 label}` when another came first), `set-approval {connection, tool, mode}` (`{before, after}`:
 the undo is the same request with `before`), `set-app {app, on}`, `forget-shrimp {shrimp}`,
 `pair-open` → `{session, until}`, `pair-submit {session, proof: {kind: "qr", address} |
@@ -707,6 +707,16 @@ the undo is the same request with `before`), `set-app {app, on}`, `forget-shrimp
 `sign-in-finish {attempt, address}` → `{ok, text}`, `sign-in-cancel {attempt}`,
 `set-role {role, provider, model}`. Asks are `talk:<id>` (the talk flow's approval) and
 `widget:<id>` (an app's or an agent's question on the screen).
+
+**An answer names the ask's revision** (talk ownership × the phone): each ask in `asks` carries
+`rev`, the revision the shrimps show it at (the talk state's `rev` for `talk:`, the widget's
+`rev` for `widget:`), and `answer {ask, value, rev?}` sends it back. A `rev` that is not the
+ask's now is refused with `conflict` ("That changed. Look again.") and the ask stays open. A
+Yes **without** `rev` (an app from before it) never approves an outside action: a talk approval
+about one is refused with `refused`; an app's connection call shows its card again with the next
+revision, which is a new, open ask. The app sends `rev` only when the ask carried one, since an
+older hub's strict schema refuses the field. The phone answers what it sees but never owns an
+exchange: it holds no microphone, and an exchange's owner stays the shrimp that opened it.
 
 The client side, without a page: `@openshrimp/owner-client` (Apache-2.0).
 

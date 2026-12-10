@@ -108,6 +108,7 @@ describe("owner messages", () => {
       { op: "subscribe", topics: ["hub", "asks", "screen:desk"] },
       { op: "unsubscribe", topics: ["screen:desk"] },
       { op: "answer", ask: "widget:w-1", value: "yes" },
+      { op: "answer", ask: "talk:a1", value: "yes", rev: 41 },
       { op: "set-approval", connection: "mail", tool: "send", mode: "runs" },
       { op: "set-app", app: "reminders", on: false },
       { op: "forget-shrimp", shrimp: "desk" },
@@ -131,6 +132,8 @@ describe("owner messages", () => {
     expect(new Set(ok.map((r) => r.op))).toEqual(new Set(OWNER_OPS));
     for (const bad of [
       { op: "answer", ask: "a", value: "yes", extra: 1 },
+      { op: "answer", ask: "a", value: "yes", rev: -1 },
+      { op: "answer", ask: "a", value: "yes", rev: 1.5 },
       { op: "subscribe", topics: ["secrets"] },
       { op: "pair-submit", session: "p", proof: { kind: "code", code: "12345" } },
       { op: "connection-add", url: "https://x" },

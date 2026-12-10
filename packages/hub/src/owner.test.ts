@@ -799,6 +799,46 @@ describe("the owner role: asks, the first answer wins", () => {
     expect(o).toMatchObject({ kind: "chosen", phone: true, encryptedAndPaired: true });
   });
 
+  test("an answer names the ask's revision: a stale one is refused; a card shown again under the same id is open again (#163)", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const asks = await topic<AskItem[]>(p.link, "asks");
+    const id = "mail-count._ask.mail.send";
+    const card = (text: string) => ({
+      ...ASK,
+      elements: { ...ASK.elements, q: { type: "Headline", props: { text } } },
+    });
+    expect(h.serving.hub.show(card("Send it?"), { owner: "app:mail-count", id }).ok).toBe(true);
+    await until(() => asks.get()!.some((a) => a.id === `widget:${id}`));
+    const first = asks.get()!.find((a) => a.id === `widget:${id}`)!;
+    expect(first.rev).toBe(h.serving.hub.get(id)!.rev);
+    const stale = await p.link
+      .request("answer", { ask: first.id, value: "yes", rev: first.rev! + 1 })
+      .catch((e) => e);
+    expect((stale as OwnerRequestError).code).toBe("conflict");
+    // Answered without a revision (as an app before talk ownership): it settles in the list ...
+    expect(await p.link.request("answer", { ask: first.id, value: "yes" })).toEqual({
+      counted: true,
+    });
+    await until(() => asks.get()!.find((a) => a.id === first.id)?.answered !== undefined);
+    // ... and the app, for which it did not count, asks again under the same id: a new revision,
+    // open again on the phone (not "answered" for half a minute).
+    expect(h.serving.hub.show(card("Send it? (again)"), { owner: "app:mail-count", id }).ok).toBe(
+      true,
+    );
+    await until(() => {
+      const a = asks.get()!.find((x) => x.id === first.id);
+      return a !== undefined && a.answered === undefined && a.rev !== first.rev;
+    });
+    const again = asks.get()!.find((a) => a.id === first.id)!;
+    expect(again.question).toBe("Send it? (again)");
+    const waiting = h.serving.hub.waitForChoice(id, 10_000);
+    expect(
+      await p.link.request("answer", { ask: again.id, value: "yes", rev: again.rev! }),
+    ).toEqual({ counted: true });
+    expect(await waiting).toMatchObject({ kind: "chosen", phone: true, rev: again.rev });
+  });
+
   test("answering an ask that is not there, or with a value that is no option", async () => {
     const h = await hub();
     const p = await phone(h);

@@ -80,3 +80,47 @@ describe("openshrimp firmware", () => {
     expect(await run("verify", [image], { keys: [pub] })).toBe(0);
   });
 });
+
+describe("the CLI's arguments", () => {
+  test("device update takes --key, --manifest, --unsigned and --allow-downgrade as options", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "openshrimp-cli-"));
+    try {
+      const r = spawnSync(
+        "bun",
+        [
+          join(import.meta.dir, "../cli.ts"),
+          "device",
+          "update",
+          "desk",
+          join(dir, "missing.bin"),
+          "--key",
+          "ab".repeat(32),
+          "--manifest",
+          join(dir, "m"),
+          "--unsigned",
+          "--allow-downgrade",
+          "--port",
+          "7976",
+        ],
+        {
+          env: {
+            ...process.env,
+            OPENSHRIMP_CONFIG_DIR: join(dir, "c"),
+            OPENSHRIMP_DATA_DIR: join(dir, "d"),
+            OPENSHRIMP_STATE_DIR: join(dir, "s"),
+          },
+          encoding: "utf8",
+        },
+      );
+      // Parsed as the update command (it then finds no file), not the usage.
+      expect(r.stderr).toContain("no such file");
+      expect(r.stderr).not.toContain("usage:");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

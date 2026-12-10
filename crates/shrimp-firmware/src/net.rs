@@ -9,9 +9,21 @@
 //! **Version 3** (#132, ADR 0010): the same URL with `?v=3` ([`Net::set_next`] says which the
 //! next client asks for). The socket's handle, its generation and, once `NK` is done, the
 //! encrypted link live in one lock ([`SOCKET`]): every sender (the main loop's messages, the
-//! audio task's frames, the link thread's handshake frames) seals and sends under it, so the
+//! audio task's frames, the link thread's handshake frames) seals **and sends** under it, so the
 //! order of Noise's nonces is the order on the wire. Sealing and opening use buffers kept here
 //! (no allocation per message once they have grown).
+//!
+//! **A send that fails** (the playtest's dropped links, #102): ESP-IDF's WebSocket client
+//! aborts the connection itself when a write does not finish within the send's timeout (the
+//! socket's buffer stayed full: a Wi-Fi stall, a TCP retransmission), and returns without
+//! writing anything when it cannot take its lock in time. A sealed frame that never went out
+//! leaves a hole in the nonces the hub can never open past, so: a frame the client did not
+//! write while it is still connected is sent once more (it is still the next in nonce order:
+//! nothing else seals while we hold the lock); if that fails too, the socket is marked
+//! broken, nothing more is sealed on it, and the main loop closes it ([`broken`]) and says
+//! why. Every send waits up to [`SEND_MS`] (above lwIP's first retransmission, 1.5 s); while
+//! the microphone streams, Wi-Fi power save is off ([`power_save`]) so the hub's ACKs are not
+//! held back to the next beacon.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
@@ -48,6 +60,19 @@ const BACKOFF_MS: [i64; 4] = [250, 500, 1000, 2000];
 /// milliseconds, and a hub that is down may not answer at all (the connect then waits for this).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long one message or audio frame may wait for room in the socket's buffer (ms). A write
+/// that does not finish in time makes ESP-IDF's client abort the connection, so this is longer
+/// than lwIP's first retransmission timeout (`CONFIG_LWIP_TCP_RTO_TIME`, 1.5 s): a lost segment
+/// costs a pause, not the link.
+pub const SEND_MS: u32 = 2000;
+
+/// The socket of this generation was found broken by a sender (a frame sealed and not sent):
+/// the main loop closes it ([`broken`]). 0: none.
+static BROKEN: AtomicU32 = AtomicU32::new(0);
+/// Why, for the log (an index into [`BROKEN_WHY`]).
+static BROKEN_WHO: AtomicU32 = AtomicU32::new(0);
+const BROKEN_WHY: [&str; 3] = ["?", "message", "audio"];
+
 /// While the serial command `wifi-drop` holds the station down: until this time (whole seconds
 /// since boot; the C6 has no 64-bit atomics), the station does not rejoin (0: not held).
 static HOLD_UNTIL_S: AtomicU32 = AtomicU32::new(0);
@@ -63,9 +88,81 @@ struct Socket {
     sealed: Vec<u8>,
     /// Audio may go out (between `listen-start` and the `listen-end` or answer that ends it).
     audio: bool,
+    /// A sealed frame did not go out: the nonces have a hole, nothing more is sealed here.
+    broken: bool,
+}
+
+/// What did not go out, for the log.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Who {
+    Message,
+    Audio,
+}
+
+impl Who {
+    fn name(self) -> &'static str {
+        BROKEN_WHY[self as usize + 1]
+    }
 }
 
 static SOCKET: Mutex<Option<Socket>> = Mutex::new(None);
+
+fn connected(handle: usize) -> bool {
+    unsafe { sys::esp_websocket_client_is_connected(handle as sys::esp_websocket_client_handle_t) }
+}
+
+/// Sends `s.sealed[..n]` (a frame sealed under the lock we hold). A frame the client did not
+/// write while it is still connected (its lock was busy) goes once more: it is still the next
+/// in nonce order. If it cannot go, the socket is broken (see the module's note): marked, logged,
+/// left to the main loop to close.
+fn deliver(s: &mut Socket, n: usize, timeout_ms: u32, who: Who) -> bool {
+    let t0 = now_us();
+    if send_bin(s.handle, &s.sealed[..n], timeout_ms) {
+        return true;
+    }
+    let first_ms = (now_us() - t0) / 1000;
+    let still = connected(s.handle);
+    if still && send_bin(s.handle, &s.sealed[..n], timeout_ms) {
+        log::warn!(
+            "NUM|link|send_retry|who={}|bytes={n}|first_ms={first_ms}|ok=true",
+            who.name()
+        );
+        return true;
+    }
+    s.broken = true;
+    BROKEN.store(s.generation, Ordering::Relaxed);
+    BROKEN_WHO.store(who as u32 + 1, Ordering::Relaxed);
+    log::warn!(
+        "NUM|link|send_fail|who={}|bytes={n}|first_ms={first_ms}|total_ms={}|connected={still}|retried={still}|heap={}; a sealed frame did not go out: the link is broken",
+        who.name(),
+        (now_us() - t0) / 1000,
+        unsafe { sys::esp_get_free_heap_size() }
+    );
+    false
+}
+
+/// The current socket of generation `g` was found broken by a sender: why (once; the main loop
+/// then closes it).
+pub fn broken(g: u32) -> Option<&'static str> {
+    if g == 0 || BROKEN.load(Ordering::Relaxed) != g {
+        return None;
+    }
+    BROKEN.store(0, Ordering::Relaxed);
+    Some(BROKEN_WHY[(BROKEN_WHO.load(Ordering::Relaxed) as usize).min(2)])
+}
+
+/// Wi-Fi power save on (the default, minimum modem sleep: the radio sleeps between beacons and
+/// what comes for the board waits for the next one) or off (while the microphone streams: the
+/// hub's ACKs come at once, so the socket's buffer drains and a send does not stall).
+pub fn power_save(on: bool) {
+    let mode = if on {
+        sys::wifi_ps_type_t_WIFI_PS_MIN_MODEM
+    } else {
+        sys::wifi_ps_type_t_WIFI_PS_NONE
+    };
+    let r = unsafe { sys::esp_wifi_set_ps(mode) };
+    log::info!("NUM|wifi|power_save={on}|ok={}", r == sys::ESP_OK);
+}
 
 fn send_bin(handle: usize, frame: &[u8], timeout_ms: u32) -> bool {
     let r = unsafe {
@@ -94,15 +191,23 @@ pub fn send_raw(g: u32, frame: &[u8], timeout_ms: u32) -> bool {
 /// link for good (the caller's next receive or the hub's close ends the connection).
 fn send_sealed(g: Option<u32>, kind: Kind, body: &[u8], timeout_ms: u32) -> Option<bool> {
     let mut sock = SOCKET.lock().unwrap();
-    let s = sock.as_mut().filter(|s| g.is_none_or(|g| s.generation == g))?;
-    let Some(link) = s.link.as_mut() else {
-        return None; // clear text: the caller sends it as before
-    };
+    let s = sock
+        .as_mut()
+        .filter(|s| g.is_none_or(|g| s.generation == g))?;
+    // Clear text (no link): None, and the caller sends it as before.
+    s.link.as_ref()?;
+    if s.broken {
+        return Some(false);
+    }
+    let link = s.link.as_mut()?;
     s.sealed.resize(Link::sealed_len(body.len()), 0);
     let ok = match link.seal_into(kind, body, &mut s.sealed) {
-        Ok(n) => send_bin(s.handle, &s.sealed[..n], timeout_ms),
+        Ok(n) => deliver(s, n, timeout_ms, Who::Message),
         Err(e) => {
-            log::warn!("link: seal failed ({e}); the link is closed");
+            log::warn!("NUM|link|seal_fail|who=message|{e}; the link is closed");
+            s.broken = true;
+            BROKEN.store(s.generation, Ordering::Relaxed);
+            BROKEN_WHO.store(Who::Message as u32 + 1, Ordering::Relaxed);
             false
         }
     };
@@ -133,14 +238,20 @@ pub fn send_audio(g: u32, frame: &[u8], timeout_ms: u32) -> bool {
     if !s.audio {
         return true;
     }
+    if s.broken {
+        return false;
+    }
     let Some(link) = s.link.as_mut() else {
         return send_bin(s.handle, frame, timeout_ms);
     };
     s.sealed.resize(Link::sealed_len(frame.len()), 0);
     match link.seal_into(Kind::Binary, frame, &mut s.sealed) {
-        Ok(n) => send_bin(s.handle, &s.sealed[..n], timeout_ms),
+        Ok(n) => deliver(s, n, timeout_ms, Who::Audio),
         Err(e) => {
-            log::warn!("link: seal failed ({e}); the link is closed");
+            log::warn!("NUM|link|seal_fail|who=audio|{e}; the link is closed");
+            s.broken = true;
+            BROKEN.store(s.generation, Ordering::Relaxed);
+            BROKEN_WHO.store(Who::Audio as u32 + 1, Ordering::Relaxed);
             false
         }
     }
@@ -278,6 +389,9 @@ impl Net {
                 self.attempt = 0;
             } else {
                 // The socket is dead with the link; drop it now rather than wait for its timeout.
+                if self.ws.is_some() {
+                    log::info!("NUM|link|close|by=wifi|g={}", self.generation);
+                }
                 self.drop_client(now);
             }
         }
@@ -330,6 +444,10 @@ impl Net {
             let t = now_us();
             match ev.as_ref().map(|e| &e.event_type) {
                 Ok(WebSocketEventType::Connected) => drop(tx.send(Event::Open(g, t))),
+                // The hub's close frame (its reason, when it gave one): the board did not close.
+                Ok(WebSocketEventType::Close(why)) => {
+                    log::info!("NUM|ws|close_frame|g={g}|from=hub|code={why:?}")
+                }
                 Ok(WebSocketEventType::Disconnected) | Ok(WebSocketEventType::Closed) => {
                     drop(tx.send(Event::Closed(g, t)))
                 }
@@ -356,8 +474,10 @@ impl Net {
                 Ok(_) => {}
                 // esp-idf-svc reports the component's newer events (begin, finish, headers) and
                 // its error event as errors; a failed connect or a lost link always ends in
-                // `Disconnected`, so these are only worth a debug line.
-                Err(e) => log::debug!("ws: event {e}"),
+                // `Disconnected`. The client's own error line (tag `websocket_client`: a write
+                // that timed out, a read that failed) comes just before; ours says which
+                // connection it was.
+                Err(e) => log::info!("NUM|ws|event_error|g={g}|{e}"),
             }
         };
         match EspWebSocketClient::new(url, &cfg, Duration::from_secs(5), cb) {
@@ -369,9 +489,15 @@ impl Net {
         }
     }
 
-    /// Closes the current connection on our side (we will not sign in on it) and tries again
-    /// after the backoff.
-    pub fn abandon(&mut self, now: i64) {
+    /// Closes the current connection on our side and tries again after the backoff. `why` goes
+    /// to the log: every close the board makes says why (`NUM|link|close|by=board|…`).
+    pub fn abandon(&mut self, now: i64, why: &str) {
+        log::info!(
+            "NUM|link|close|by=board|reason={why}|g={}|open={}|asks={:?}",
+            self.generation,
+            self.open,
+            self.asks
+        );
         self.drop_client(now);
     }
 
@@ -400,6 +526,7 @@ impl Net {
                 link: None,
                 sealed: Vec::new(),
                 audio: false,
+                broken: false,
             });
         }
         self.open
@@ -491,7 +618,10 @@ impl Net {
                 Some(kind)
             }
             Err(e) => {
-                log::warn!("link: a frame did not open ({e}); closing");
+                log::warn!(
+                    "NUM|link|open_fail|bytes={}|{e}; closing (a frame out of order or damaged)",
+                    frame.len()
+                );
                 None
             }
         }
@@ -503,7 +633,7 @@ impl Net {
         if !self.open {
             return false;
         }
-        if let Some(ok) = send_sealed(Some(self.generation), Kind::Text, text.as_bytes(), 1000) {
+        if let Some(ok) = send_sealed(Some(self.generation), Kind::Text, text.as_bytes(), SEND_MS) {
             return ok;
         }
         let Some(ws) = self.ws.as_mut() else {

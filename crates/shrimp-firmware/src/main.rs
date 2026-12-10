@@ -123,6 +123,9 @@ const PCLK_HZ: u32 = 40_000_000;
 /// Keep the hub's last picture this long after the link drops before the "No hub" strip (a
 /// hub restart takes about a second).
 const GRACE_US: i64 = 3_000_000;
+/// Scene changes while the overlay shows are cut in together when they come within this long
+/// of each other (ms): the brain often puts up a widget and changes it again at once.
+const CUT_COALESCE_MS: i64 = 120;
 /// After the socket opens, say in the log once if no `challenge` came within this long (no
 /// challenge, no `hello`: the hub closes the connection after its own 5 s).
 const CHALLENGE_WAIT_US: i64 = 3_000_000;
@@ -833,10 +836,21 @@ fn main() -> anyhow::Result<()> {
     // its `ack`), the hub's `stop` holding the capture until the next listen, and a level the
     // overlay draws next.
     let mut listen_n: Option<u32> = None;
-    // The hub's scene holds under the overlay (see `hold` in the loop).
-    let mut scene_held = false;
+    // While the overlay shows, the hub's scene underneath changes as a cut (see `under_overlay`
+    // in the loop): whether it does now (for the log), when the coalesced cut is due (ms), and
+    // that the next draw is that cut (for its log line).
+    let mut cuts_under = false;
+    let mut cut_at: Option<i64> = None;
+    let mut cut_due_log = false;
     let mut capture_held = false;
     let mut level_due = false;
+    // When this device last sent `listen-start` (µs; the close log says how long before it).
+    let mut t_listen: Option<i64> = None;
+    // Overlay events made while the hub's messages are handled (the hub turned this device's
+    // exchange to listening): sent after them, like a press's.
+    let mut talk_out: Vec<HubEvent> = Vec::new();
+    // Wi-Fi power save is off while the microphone streams to the hub.
+    let mut ps_off = false;
     // The splash and the pairing moment (#147): when the current run of title cards went up
     // (µs; "Connected" is held until it has been up `MIN_MS`), the hand-over after a pairing and
     // its own overlay (the shrimp that says "Here I am."), the pairing session's QR code (and
@@ -897,9 +911,14 @@ fn main() -> anyhow::Result<()> {
             }
             link = Link::Down;
             hub.reset();
-            // Nobody to talk to: the overlay closes (the hub sends it again after the next
-            // `welcome` if it is still open there).
-            talk.hub(Talk::idle(), t / 1000, &FontMeasure);
+            // Nobody to talk to. Listening or thinking, the overlay says so calmly and closes by
+            // itself (the playtest: a listen that just stopped); anything else closes (the hub
+            // sends it again after the next `welcome` if it is still open there).
+            let was = talk.talk().state;
+            talk.lost(t / 1000, &FontMeasure);
+            if talk.open() {
+                log::info!("NUM|talk|link_lost|was={}", was.name());
+            }
             double.cancel();
             let next = plan.ended(attempt, e, t / 1000);
             log::info!(
@@ -971,7 +990,7 @@ fn main() -> anyhow::Result<()> {
             dirty = true;
             if let Some(n) = net.as_mut() {
                 if n.asks != Attempt::Plain || pinned {
-                    n.abandon(now_us());
+                    n.abandon(now_us(), "forget-hub");
                     link_ended!(n, now_us(), Ending::Lost);
                     n.set_next(plan.next(), Some(0));
                 } else {
@@ -1025,12 +1044,14 @@ fn main() -> anyhow::Result<()> {
         ($e:expr, $ms:expr) => {{
             let mut e: HubEvent = $e;
             let live = link == Link::Live;
+            let mut go_now = false;
             if let (HubEvent::ListenStart { .. }, true) = (&e, live) {
                 // Voice (#123): the capture starts now; its frames wait for the hub's `ack`.
                 if let Some(old) = listen_n.take() {
                     outbox.ack(old);
                 }
                 capture_held = false;
+                t_listen = Some(now_us());
                 let g = net.as_ref().map(|n| n.generation());
                 if let Some(g) = g {
                     if capture.start(audio::Sink::Link(g), None) {
@@ -1043,23 +1064,30 @@ fn main() -> anyhow::Result<()> {
                         // before any `ack` and closes the gate, and the hub drops audio from
                         // a device that may not talk. On version 2 an older hub may not know
                         // voice at all: the frames wait for the `ack` (500 ms kept).
-                        if net.as_ref().is_some_and(|n| n.encrypted()) {
-                            capture.go();
-                            log::info!("NUM|talk|stream_at_once");
-                        }
+                        // (`go` once the `listen-start` is out, below.)
+                        go_now = net.as_ref().is_some_and(|n| n.encrypted());
                     }
                 }
             }
-            // The audio of a listen goes out before what ends it, or not at all.
-            match &e {
-                HubEvent::ListenStart { .. } => net::audio_gate(true),
-                HubEvent::ListenEnd { .. } | HubEvent::Talk { .. } => net::audio_gate(false),
-                _ => {}
+            // The audio of a listen goes out after what starts it and before what ends it, or
+            // not at all: the gate closes before an ending is sent and opens only once the
+            // `listen-start` is out (a frame the task had ready meanwhile is dropped, not sent
+            // ahead of it: the hub drops audio with no listen open).
+            let starts = matches!(e, HubEvent::ListenStart { .. });
+            if matches!(e, HubEvent::ListenEnd { .. } | HubEvent::Talk { .. }) {
+                net::audio_gate(false);
             }
             let what = format!("{e:?}");
             let json = outbox.push(e, $ms, live);
             if live && net.as_mut().is_some_and(|n| n.send(&json)) {
                 sent_events += 1;
+            }
+            if starts {
+                net::audio_gate(true);
+            }
+            if go_now {
+                capture.go();
+                log::info!("NUM|talk|stream_at_once");
             }
             log::info!(
                 "talk: {what} to the hub{}",
@@ -1248,9 +1276,9 @@ fn main() -> anyhow::Result<()> {
         for t in [talk_at, double.next_at()].into_iter().flatten() {
             wake = wake.min(t * 1000);
         }
-        // A held scene moves in as soon as the shrimp has sunk.
-        if scene_held {
-            wake = wake.min(now + 50_000);
+        // A scene change under the overlay is cut in once the coalescing window has passed.
+        if let Some(t) = cut_at {
+            wake = wake.min(t * 1000);
         }
         // The press clock's next step or frame, the OS's "Off", the tiles closing by themselves.
         // An option filling (a full row of the ask redrawn, 30 to 50 ms) runs at 20 fps, the
@@ -1333,7 +1361,14 @@ fn main() -> anyhow::Result<()> {
             Event::Level(rms, _peak) => {
                 if talk.talk().state == TalkState::Listening {
                     let ms = now_us() / 1000;
-                    talk.hear(shrimp_core::audio::speech(*rms), ms);
+                    // The first speech turns the microphone into the waves.
+                    if talk.hear(shrimp_core::audio::speech(*rms), ms) {
+                        level_due = true;
+                        log::info!(
+                            "NUM|talk|first_speech|rms_dbfs={rms:.0}|since_listen_start_ms={}",
+                            t_listen.map_or(-1, |l| (now_us() - l) / 1000)
+                        );
+                    }
                     if talk.level(shrimp_core::audio::level(*rms)) {
                         level_due = true;
                     }
@@ -1640,8 +1675,7 @@ fn main() -> anyhow::Result<()> {
                                     Some(Side::Notice(w)) => format!(" (a hold marks {w} seen)"),
                                     Some(Side::Confirm(_)) =>
                                         " (a hold answers the confirm)".into(),
-                                    Some(Side::Shrimp) =>
-                                        " (a hold answers This shrimp)".into(),
+                                    Some(Side::Shrimp) => " (a hold answers This shrimp)".into(),
                                     None => String::new(),
                                 }
                             );
@@ -1726,7 +1760,7 @@ fn main() -> anyhow::Result<()> {
                             Some(_) => continue,
                             None => {
                                 // A frame that does not verify closes the link for good.
-                                n.abandon(now_us());
+                                n.abandon(now_us(), "open-failed");
                                 link_ended!(n, t, Ending::Lost);
                                 continue;
                             }
@@ -1810,7 +1844,7 @@ fn main() -> anyhow::Result<()> {
                             }
                         }
                     }
-                    n.abandon(now_us());
+                    n.abandon(now_us(), &format!("link-thread-ended-{e:?}"));
                     link_ended!(n, now_us(), e);
                     continue;
                 }
@@ -1873,7 +1907,7 @@ fn main() -> anyhow::Result<()> {
                     link = Link::Handshake;
                     link_thread = job.and_then(|j| link::start(g, j, setup, tx_link.clone()));
                     if link_thread.is_none() {
-                        n.abandon(now_us());
+                        n.abandon(now_us(), "no-link-thread");
                         link_ended!(n, t, Ending::Lost);
                     }
                 }
@@ -1881,6 +1915,16 @@ fn main() -> anyhow::Result<()> {
                     if !n.closed(g, t) {
                         continue;
                     }
+                    // Not the board's own close (those say `by=board`): the hub closed it, or
+                    // the WebSocket client gave up on the socket (its `websocket_client` /
+                    // `transport_base` error line just before says which: a write that timed
+                    // out, a read that failed).
+                    log::info!(
+                        "NUM|link|close|by=socket|g={g}|link={link:?}|talk={}|capture={}|since_listen_start_ms={}",
+                        talk.talk().state.name(),
+                        capture.sink().map_or("off", |k| k.name()),
+                        t_listen.map_or(-1, |l| (t - l) / 1000)
+                    );
                     if link == Link::Live {
                         log::info!("ws: closed, reconnecting");
                     }
@@ -1904,7 +1948,7 @@ fn main() -> anyhow::Result<()> {
                     // pinned device never answers it (no fallback to clear text).
                     if g != LOCAL && n.asks != Attempt::Plain && !n.encrypted() {
                         log::warn!("hub: clear text on a version 3 link: the hub is too old");
-                        n.abandon(now_us());
+                        n.abandon(now_us(), "clear-text-on-v3");
                         link_ended!(n, t, Ending::TooOld);
                         continue;
                     }
@@ -1942,7 +1986,7 @@ fn main() -> anyhow::Result<()> {
                             if g != LOCAL && n.asks == Attempt::Plain && plan.notice(open, t / 1000)
                             {
                                 log::info!("link: leaving version 2 to ask the hub to pair");
-                                n.abandon(now_us());
+                                n.abandon(now_us(), "leave-v2-to-pair");
                                 link_ended!(n, t, Ending::Lost);
                             }
                         }
@@ -1963,7 +2007,12 @@ fn main() -> anyhow::Result<()> {
                         Effect::Talk(said) => {
                             let ms = t / 1000;
                             let (was, state) = (talk.open(), said.state);
-                            talk.hub(said, ms, &FontMeasure);
+                            // The hub turned this device's exchange to listening (a reply that
+                            // awaits, after its time): the device listens again by itself.
+                            if let Some(e) = talk.hub(said, ms, &FontMeasure) {
+                                log::info!("NUM|talk|listen_again|by=hub");
+                                talk_out.push(e);
+                            }
                             log::info!(
                                 "NUM|talk|hub|state={}|pages={}|size={}",
                                 state.name(),
@@ -1982,9 +2031,14 @@ fn main() -> anyhow::Result<()> {
                             // Capturing stops (until the next listen); a refused or unavailable
                             // listen shows the overlay's calm bubble.
                             let ms = t / 1000;
-                            log::info!("NUM|talk|stop|reason={reason:?}");
+                            log::info!(
+                                "NUM|talk|stop|reason={reason:?}|talk={}|since_listen_start_ms={}",
+                                talk.talk().state.name(),
+                                t_listen.map_or(-1, |l| (t - l) / 1000)
+                            );
                             capture_held = true;
                             net::audio_gate(false);
+                            // `cap`: the dots at once, as after the press (the hub transcribes).
                             talk.stop(reason, ms, &FontMeasure);
                             dirty = true;
                             pending_rx.get_or_insert(t);
@@ -1998,7 +2052,7 @@ fn main() -> anyhow::Result<()> {
                             log::info!("NUM|challenge_ms|{since_open}");
                             let Some((hub_id, nonce)) = decode_challenge(&hub_id, &nonce) else {
                                 log::warn!("hub: challenge not understood (v {v}); not signing");
-                                n.abandon(now_us());
+                                n.abandon(now_us(), "challenge-not-understood");
                                 link_ended!(n, t, Ending::Lost);
                                 continue;
                             };
@@ -2008,7 +2062,7 @@ fn main() -> anyhow::Result<()> {
                                     keys::hub_name(&hub_id),
                                     keys::hub_name(&ours)
                                 );
-                                n.abandon(now_us());
+                                n.abandon(now_us(), "other-hub");
                                 why = Why::OtherHub;
                                 link_ended!(n, t, Ending::Lost);
                                 continue;
@@ -2077,8 +2131,11 @@ fn main() -> anyhow::Result<()> {
                             link = Link::Live;
                             n.welcomed();
                             why = Why::Hub;
-                            // The hub sends its talk state after `welcome` when it is not idle.
-                            talk.hub(Talk::idle(), t / 1000, &FontMeasure);
+                            // The hub sends its talk state after `welcome` when it is not idle; an
+                            // error bubble (the link lost) stays its 5 s.
+                            if talk.talk().state != TalkState::Error {
+                                let _ = talk.hub(Talk::idle(), t / 1000, &FontMeasure);
+                            }
                             // What the hub never acknowledged, if it is still fresh: once more.
                             let again = outbox.resend(t / 1000);
                             if !again.is_empty() {
@@ -2468,7 +2525,14 @@ fn main() -> anyhow::Result<()> {
                     {
                         // The QR code alone, larger, on the middle; any button goes back.
                         qr_large = !qr_large;
-                        log::info!("pair: the QR code {}", if qr_large { "larger" } else { "with the digits" });
+                        log::info!(
+                            "pair: the QR code {}",
+                            if qr_large {
+                                "larger"
+                            } else {
+                                "with the digits"
+                            }
+                        );
                         dirty = true;
                     } else if matches!(showing, Showing::NoHub(Why::CantVerify(_)))
                         && b == Button::Middle
@@ -2572,6 +2636,17 @@ fn main() -> anyhow::Result<()> {
                 to_hub!(Button::Middle, false, now_ms);
             }
         }
+        // What the overlay said while the hub's messages were handled (listening again).
+        for e in std::mem::take(&mut talk_out) {
+            // Only while it still listens on a live link (a listen-start must never wait in
+            // the outbox for a reconnect: nothing would capture it).
+            if link == Link::Live && talk.talk().state == TalkState::Listening && talk.mine() {
+                to_talk!(e, now_ms);
+                dirty = true;
+            } else {
+                log::info!("NUM|talk|listen_again|dropped|link={link:?}");
+            }
+        }
         // The overlay's own timers: listening without speech closes, an error bubble closes.
         let was_open = talk.open();
         if let Some(e) = talk.poll(now_ms) {
@@ -2603,6 +2678,21 @@ fn main() -> anyhow::Result<()> {
                 if let Some(k) = listen_n.take() {
                     outbox.ack(k);
                 }
+            }
+        }
+        // While the microphone streams, Wi-Fi power save is off: the hub's ACKs come at once and
+        // the socket's buffer drains (a stalled send ended the link in the playtest).
+        let streaming = matches!(capture.sink(), Some(audio::Sink::Link(_)));
+        if streaming != ps_off {
+            ps_off = streaming;
+            net::power_save(!streaming);
+        }
+        // A sender found the socket broken (a sealed frame that did not go out): close it.
+        if let Some(n) = net.as_mut() {
+            let g = n.generation();
+            if let Some(who) = net::broken(g).filter(|_| n.current(g)) {
+                n.abandon(now_us(), &format!("send-failed-{who}"));
+                link_ended!(n, now_us(), Ending::Lost);
             }
         }
 
@@ -2660,7 +2750,7 @@ fn main() -> anyhow::Result<()> {
                 dirty = true;
                 if let Some(n) = net.as_mut() {
                     if n.asks == Attempt::Plain && link != Link::Down {
-                        n.abandon(now_us());
+                        n.abandon(now_us(), "pair-asked");
                         link_ended!(n, now_us(), Ending::Lost);
                     }
                     n.set_next(plan.next(), Some(0));
@@ -2703,7 +2793,14 @@ fn main() -> anyhow::Result<()> {
         if let Some(h) = handover {
             let t = h.talk(now_ms);
             if t != *hello.talk() {
-                log::info!("pair: the hand-over: the shrimp {}", if t.state == TalkState::Idle { "sinks" } else { "rises: Here I am." });
+                log::info!(
+                    "pair: the hand-over: the shrimp {}",
+                    if t.state == TalkState::Idle {
+                        "sinks"
+                    } else {
+                        "rises: Here I am."
+                    }
+                );
                 hello.hub(t, now_ms, &FontMeasure);
                 hello_at = Some(now_ms);
                 dirty = true;
@@ -2764,13 +2861,14 @@ fn main() -> anyhow::Result<()> {
             Showing::NoHub(w) => {
                 // Two minutes without the hub: the sleeping card, "No hub since HH:MM" when the
                 // device knows its zone; while a connection is under way, the splash connects.
-                let asleep = (down_us >= splash::ASLEEP_MS * 1000 && link == Link::Down).then(|| {
-                    utc_offset.and_then(|z| {
-                        clock
-                            .now()
-                            .map(|t| shrimp_core::time::clock_text(t - down_us / 1000, z))
-                    })
-                });
+                let asleep =
+                    (down_us >= splash::ASLEEP_MS * 1000 && link == Link::Down).then(|| {
+                        utc_offset.and_then(|z| {
+                            clock
+                                .now()
+                                .map(|t| shrimp_core::time::clock_text(t - down_us / 1000, z))
+                        })
+                    });
                 let ctx = Ctx {
                     hub: pinned_name.as_deref(),
                     failures: plan.failures(),
@@ -2806,14 +2904,27 @@ fn main() -> anyhow::Result<()> {
         }
 
         let hub_shown = !target.panes.iter().any(|p| p.widget.starts_with('~'));
-        // While the shrimp overlay shows, the hub's scene underneath holds (#123: a move under
-        // the overlay ran about 10 ms a frame slower on the board and fell back to crisp): a
-        // newer scene moves in once the shrimp has sunk; a widget that changes meanwhile is
-        // redrawn as it is (under the dim), not morphed.
-        let hold = talk.shows(now_ms) && showing == Showing::Hub(None) && hub_shown;
+        // While the shrimp overlay shows, the hub's scene underneath changes as a cut (the
+        // playtest: the brain replies, then puts a widget up: it must appear behind the bubble).
+        // A move under the overlay ran about 10 ms a frame slower on the board and fell back to
+        // crisp (#123), so no move: the new scene is drawn at rest under the dim, one redraw,
+        // changes within `CUT_COALESCE_MS` of each other in one; a widget that changes in place
+        // is redrawn as it is. Moves start again once the shrimp has sunk.
+        let under_overlay = talk.shows(now_ms) && showing == Showing::Hub(None) && hub_shown;
         // The frame at rest for what should be on screen.
         let next = match &showing {
-            Showing::Hub(None) if hold => target.clone(),
+            Showing::Hub(None) if under_overlay => {
+                let newest = hub.frame.clone().unwrap_or_else(empty_frame);
+                if newest == target {
+                    cut_at = None;
+                    target.clone()
+                } else if now_ms >= *cut_at.get_or_insert(now_ms + CUT_COALESCE_MS) {
+                    cut_at = None;
+                    newest
+                } else {
+                    target.clone()
+                }
+            }
             // The splash's moments: no panes; the card is drawn under them.
             _ if moment_now.is_some() => empty_frame(),
             Showing::NoHub(w) => locals.no_hub(w).frame.clone(),
@@ -2837,11 +2948,18 @@ fn main() -> anyhow::Result<()> {
             budget_us: settings.budget as i64 * 1000,
             clock: clock.now().unwrap_or(0),
         };
-        if hold != scene_held {
-            scene_held = hold;
+        if !under_overlay {
+            cut_at = None;
+        }
+        if under_overlay != cuts_under {
+            cuts_under = under_overlay;
             log::info!(
                 "talk: the scene {} under the overlay",
-                if hold { "holds" } else { "moves again" }
+                if under_overlay {
+                    "changes as a cut"
+                } else {
+                    "moves again"
+                }
             );
         }
         if next != target {
@@ -2861,7 +2979,15 @@ fn main() -> anyhow::Result<()> {
             drop(old);
             // From the splash or the empty state to nothing: a cut (no move of no panes).
             let to_nothing = on_screen.panes.is_empty() && next.panes.is_empty();
-            if hub_to_hub && can_move && !os_now && !os_shown && !to_nothing {
+            if under_overlay {
+                log::info!(
+                    "NUM|talk|scene_cut|panes={}|talk={}",
+                    next.panes.len(),
+                    talk.talk().state.name()
+                );
+                cut_due_log = true;
+            }
+            if hub_to_hub && can_move && !os_now && !os_shown && !to_nothing && !under_overlay {
                 let kept = hub.take_kept();
                 let shown = Shown {
                     hub: &hub,
@@ -2894,7 +3020,7 @@ fn main() -> anyhow::Result<()> {
             dirty = true;
         } else if hub.changed()
             && can_move
-            && !hold
+            && !under_overlay
             && !os_now
             && !os_shown
             && settings.morph.scope().is_some()
@@ -3307,6 +3433,18 @@ fn main() -> anyhow::Result<()> {
                 dots_at = dots_on
                     .as_ref()
                     .and_then(|_| dots.next_change(settings.dots, t0 / 1000));
+            }
+            if std::mem::take(&mut cut_due_log) {
+                // A scene change under the overlay (compare #138's overlay frames and the
+                // full-scene redraw of the dim, 42 ms).
+                log::info!(
+                    "NUM|talk_frame|scene_cut|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}",
+                    t1 - t0,
+                    d.render_us,
+                    d.total_us,
+                    d.strips,
+                    d.rows
+                );
             }
             if let Some(rx_t) = pending_rx.take() {
                 log::info!(

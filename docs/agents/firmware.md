@@ -562,13 +562,18 @@ buttons, the link and the frame loop. Flashed and measured on the board in #123 
   `talk` `dismiss` / `no` / `yes`), never to the hub's OS; left and right holds answer nothing
   (no option fills under it). The middle hold still opens the control centre and powers off.
   The screen stays lit (`idle.hold`); a `talk` that opens the overlay wakes a dimmed or dark
-  screen. The link going down closes it (the hub resends its state after `welcome`).
+  screen. The link going down while it listens or thinks shows "I lost the connection. Try
+  again." for 5 s (`Overlay::lost`, `NUM|talk|link_lost|was=…`); anything else closes (the hub
+  resends its state after `welcome`, which leaves that error bubble its 5 s).
 - **Drawing:** after the scene's compose (and the dots) the list is dimmed (`overlay::dim`) and
-  the overlay pushed. **The scene holds while the overlay shows** (#123): a move under the
-  overlay ran about 10 ms a frame slower on the board (below), so a new scene from the hub does
-  not move in until the shrimp has sunk, and a widget that changes meanwhile is redrawn as it is
-  (under the dim), not morphed (`talk: the scene holds under the overlay` / `moves again`). A move
-  already under way when the overlay opens plays to its end.
+  the overlay pushed. **The scene changes as a cut while the overlay shows** (the first spoken
+  playtest; #123 held it): a move under the overlay ran about 10 ms a frame slower on the board
+  (below) and every one fell back to crisp, so a new scene from the hub is drawn at rest under
+  the dim, one redraw, scenes within `CUT_COALESCE_MS` (120 ms) of the first in one
+  (`NUM|talk|scene_cut|panes=…`, then `NUM|talk_frame|scene_cut|…|draw_us=…|strips=…|rows=…`);
+  a widget that changes in place is redrawn as it is, not morphed (`talk: the scene changes as
+a cut under the overlay` / `moves again`). Moves come back once the shrimp has sunk. A move
+  already under way when the overlay opens plays to its end; a cut interrupts it.
   `Overlay::next_at` schedules its own frames: 30 fps while the shrimp rises or sinks, then a
   dot step every 300 ms, a page turn, or nothing.
 - **The log:** `NUM|talk|open|double_press|…`, `NUM|talk|hub|state=…|pages=…|size=…` for each
@@ -614,22 +619,19 @@ and the gain come from there.
   left and MIC2 right; MIC1 is sent. The codec's gain is **37.5 dB** (the maximum, the spoken
   test's choice), set while the codec is set up, before the stream starts (a gain change in a
   stream clicks).
-- **When:** the double press (or the middle press on a reply that awaits) opens the overlay
-  listening; the firmware starts the capture and sends
+- **When:** the double press (or the middle press on a reply that awaits, or the hub turning
+  this device's exchange to listening: `Overlay::hub` returns `listen-start`,
+  `NUM|talk|listen_again|by=hub`) opens the overlay listening; the firmware starts the capture
+  and sends
   `{"t":"event","kind":"listen-start","format":"pcm16","rate":16000,"n":…}`. The capture runs
   while the overlay listens, this device opened it and the link is live; it stops on the middle
   press (`listen-end`), left (`talk` `dismiss`), 8 s without speech, the hub's `stop` (any reason;
-  `cap` keeps the overlay listening so the press still sends), a `talk` that changes the state,
-  and the link going down. With no link the double press does not open the overlay.
-- **Due (the first spoken playtest, 2026-12-10; the hub's side is in):** (1) the hub's own
-  `listening` after a reply that awaits starts capture on the device that holds the
-  conversation (`listen-start` with the format, streaming, the press sends `listen-end`, 8 s of
-  silence dismisses): firmware `ba9a536` only shows it, so the press sent `listen-end` alone and
-  nothing was heard; (2) at `stop` `cap` the hub now hears the 30 s at once and sends
-  `thinking`: the bars stop at once and no silence timer runs after a `stop`; (3) the link must
-  survive a Wi-Fi stall while audio streams (below, "The frames"). The protocol README
-  ("Listening the hub opens", "The cap", "A sealed frame is sent, or the link ends") has the
-  contract.
+  `cap` turns the overlay to the dots at once and sends nothing: the hub transcribes what it
+  has), a `talk` that changes the state, and the link going down. Only the device the exchange
+  belongs to listens again (`Overlay::mine`: it opened the exchange or sent the sentence the reply
+  answers; the protocol README's "Listening the hub opens"); a `listen-start` made while the hub's messages are
+  handled goes out after them, and only while the link is live (never from the outbox after a
+  reconnect). With no link the double press does not open the overlay.
 - **Nothing goes out before the hub takes the listen:** the frames wait for the hub's `ack` of
   that `listen-start`. A hub that refuses answers `stop` (and its calm bubble) before the `ack`; a
   hub that does not know voice (the brain stack before #119) answers `error`: the firmware then
@@ -639,25 +641,15 @@ and the gain come from there.
 - **The frames:** `01`, the sequence number (u32 LE, from 0 per listen), 640 bytes of s16le mono:
   645 bytes every 20 ms, one WebSocket binary frame each, sent from the audio task
   (`net::send_audio`: ESP-IDF's client locks per send, so they go beside the main loop's text
-  frames; a send waits at most 50 ms for room in the socket). On version 3 (#132) each is sealed
+  frames; a send waits up to `net::SEND_MS`, 2 s, for room in the socket: see "When a send
+  stalls" below). On version 3 (#132) each is sealed
   as the link's binary kind (`0x02`, 662 bytes on the wire) under the socket's lock, so the
-  nonces stay in the order the frames go out. The socket's audio gate opens with `listen-start` and closes,
+  nonces stay in the order the frames go out. The socket's audio gate opens once the `listen-start` is out (`capture.go()` too, so no frame
+  precedes it on the wire) and closes,
   under the same lock, just before the `listen-end` (or the answer) that ends the listen: a
   frame still in flight is dropped on the board, not after `listen-end` on the wire (the board
   showed the last frame arriving after it every time, and the hub dropping it).
-  **The link dropped three times in ten minutes of the first spoken playtest** while audio
-  streamed (0.14 s, 1.1 s and 3.6 s into a listen; the hub opened every frame and logged no link
-  error, so the board closed). ESP-IDF's WebSocket client (`esp_websocket_client` 1.8.0,
-  `esp_websocket_client_send_with_exact_opcode`) **aborts the connection when a write times
-  out**, and the audio's write may wait only 50 ms: lwIP's default send buffer holds about
-  170 ms of PCM, and in Wi-Fi modem sleep (the station's default) the hub's ACKs can wait for
-  the next DTIM beacon (100–300 ms), so one stall turns into a reconnect. Due: Wi-Fi power save
-  off while a listen streams (`esp_wifi_set_ps(WIFI_PS_NONE)`, back to `WIFI_PS_MIN_MODEM`
-  after), a larger send buffer (`CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384`), the audio's write
-  timeout as long as the main loop's (1000 ms; a stall then costs DMA overruns, which the hub
-  counts as gaps, not the link), and a sealed frame that did not go out ends the link at once
-  on the board (a failed lock in `esp_websocket_client_send_bin` returns -1 without aborting,
-  after the nonce is spent: the hub would refuse the next frame).
+  The playtest's dropped links and what the board does about them: "When a send stalls" below.
 - **When the audio starts** (#102, after #134): on the encrypted link the frames stream as soon
   as `listen-start` is out, not after the hub's `ack`. Every version 3 hub knows voice, and a
   refusal answers `stop` (or `error`) before any `ack` and closes the gate. On version 2 they
@@ -680,6 +672,40 @@ and the gain come from there.
   only when the step changes (`NUM|talk_frame|listening|…|level=true`); above −52 dBFS counts as
   speech (it holds the 8 s silence close). The night room is −62 at this gain, speech −42.
 - **`hello`** says `"audio": true`.
+
+**When a send stalls** (the first spoken playtest: the board closed the link three times
+0.14 to 3.6 s after a `listen-start`; the hub logged nothing of its own). ESP-IDF's WebSocket
+client (`esp_websocket_client` 1.8.0) **aborts the connection itself when a write does not finish
+within the send's timeout** (`esp_transport_write() returned 0`, then `Disconnected`: the board
+closes), and returns without writing when it cannot take its lock in time (the receive path holds
+that lock while it reads a whole frame from the hub). The audio's timeout was 50 ms against a
+socket buffer of 5760 bytes (174 ms of audio) and Wi-Fi power save (the hub's ACKs wait for the
+next beacon): one stall of a few hundred ms ended the link. And a frame sealed but never written
+left a hole in the nonces that the hub can never open past. Now:
+
+- every send waits up to 2 s (`net::SEND_MS`, above lwIP's first retransmission, 1.5 s); a stall
+  costs audio (the I2S ring overruns; `NUM|capture|send_slow|seq=…|ms=…|overruns=…` for a send
+  over 200 ms), not the link;
+- the client sends with its own lock (`CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK`), so a large frame
+  from the hub no longer holds up the microphone; the socket holds 11,520 bytes
+  (`CONFIG_LWIP_TCP_SND_BUF_DEFAULT`, 8 segments, ~350 ms of audio). Not 16,384, as the hub's
+  side first asked: lwIP takes that memory from the heap only while a stall fills it, and the
+  lowest free heap while streaming with moves is 77 KB; the 2 s wait, not the buffer, is what
+  keeps the link through a stall, and a larger buffer only delays the overruns a little;
+- Wi-Fi power save is off while the microphone streams (`NUM|wifi|power_save=false`, back on
+  after);
+- a sealed frame the client did not write while still connected is sent once more (it is still
+  the next in nonce order: nothing else seals under the lock); if it cannot go, the socket is
+  marked broken, nothing more is sealed on it, and the main loop closes it
+  (`NUM|link|send_fail|who=audio|…`, then `NUM|link|close|by=board|reason=send-failed-audio`).
+
+**Why a connection closed** is always in the log now: `NUM|link|close|by=board|reason=…` for the
+board's own closes (`open-failed` after `NUM|link|open_fail|…`: a frame from the hub did not open,
+out of order or damaged; `send-failed-…`; `link-thread-ended-…`; `clear-text-on-v3`; `forget-hub`;
+`pair-asked`; …), `NUM|link|close|by=wifi` (the station dropped), and
+`NUM|link|close|by=socket|…|talk=…|capture=…|since_listen_start_ms=…` when the hub closed it or the
+client gave up (the `websocket_client` / `transport_base` error line and `NUM|ws|event_error|…`
+just before say which; `NUM|ws|close_frame|…|code=…` when the hub sent a close frame).
 
 **Measured on the board** (#123, `0.1.0+2b708e1`, the night room):
 
@@ -1075,34 +1101,35 @@ curl -s -X PUT http://127.0.0.1:7978/api/agents/demo -H "Authorization: Bearer $
 
 Lines starting with `NUM|` carry the numbers (grep them out of the redacted log):
 
-| Line                                                                    | Says                                                                                                                                                                                                                                                                                                                 |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NUM\|heap\|<when>\|free=…\|min_free=…`                                 | free heap at boot, after the screen, Wi-Fi up, socket open                                                                                                                                                                                                                                                           |
-| `NUM\|boot_screen\|…`                                                   | compose, render and draw time of the boot screen                                                                                                                                                                                                                                                                     |
-| `NUM\|wifi_up_ms\|since_boot=…`                                         | Wi-Fi joined (and `wifi_up_again` after a drop); `wifi_disconnected` with the reason code                                                                                                                                                                                                                            |
-| `NUM\|ws_open\|…`, `NUM\|challenge_ms\|…`                               | socket open, and how long the hub's challenge took to arrive                                                                                                                                                                                                                                                         |
-| `NUM\|signed_hello\|…`                                                  | the challenge signed and `hello` sent: `sign_us` (Ed25519), `total_us` (with encoding and send)                                                                                                                                                                                                                      |
-| `NUM\|first_welcome\|…`, `NUM\|reconnect_ms\|…`                         | in at the hub; after a drop, from the drop to `welcome`                                                                                                                                                                                                                                                              |
-| `NUM\|msg_to_flush_us\|…`                                               | from a hub message's arrival to the last strip on the wire, with compose / render / draw time and strips drawn                                                                                                                                                                                                       |
-| `NUM\|dots_frame\|…`                                                    | a redraw for the position dots alone (their brief ending, a frame of the shrink): compose, render, draw, strips, rows                                                                                                                                                                                                |
-| `NUM\|redraw\|…`                                                        | a redraw without a message (screen change)                                                                                                                                                                                                                                                                           |
-| `NUM\|steady\|…`                                                        | every minute: uptime, heap, link, clock, widgets, messages, redraws, ticks, moves (`morphs`, `in_place`, `crisp_fallbacks`, `moving_fallbacks`), presses, events sent/acked                                                                                                                                          |
-| `NUM\|move\|<from>-><to>\|…`                                            | a move (`<frame>:in-place`: content in place): `done` or `interrupted`, `morph`, `floor`, `budget`, `moving_at`, `crisp_at`, frames, `late`, `slowed`, compose/render averages, `prepare_us`, `morph_heap`, `free`, `iv`, `busy`                                                                                     |
-| `morph: frames over …`                                                  | a move fell back to crisp                                                                                                                                                                                                                                                                                            |
-| `NUM\|clock\|…`                                                         | SNTP took over (`step_ms`: how far the hub's clock was off), or how far a later `welcome` is off                                                                                                                                                                                                                     |
-| `NUM\|resend\|events=…`                                                 | events sent again after a `welcome`                                                                                                                                                                                                                                                                                  |
-| `NUM\|wifi_drop\|…`, `NUM\|status\|…`                                   | the serial commands `wifi-drop` and `status`                                                                                                                                                                                                                                                                         |
-| `NUM\|bench\|…`, `NUM\|tune\|…`                                         | the serial commands `bench` and `tune`                                                                                                                                                                                                                                                                               |
-| `button: <boot\|pwr\|key> (<left\|middle\|right>) down\|up`, `input: …` | a button edge; what a press did (woke the screen, answered a Choice, went to the hub, as which name, waits for the link, ignored)                                                                                                                                                                                    |
-| `NUM\|idle\|…`, `idle: …`                                               | the screen dims, goes off, wakes (sleep-out time, the first draw)                                                                                                                                                                                                                                                    |
-| `NUM\|battery\|…`                                                       | at boot and every 5 minutes: USB, battery, charger phase, percent, mV                                                                                                                                                                                                                                                |
-| `NUM\|press\|<act>`, `NUM\|hold_frame\|…`, `NUM\|os_frame\|…`           | what a press did (`Short`, `Long`, `Tiles`, `KeepHolding`, `StayOn`, `Off`, `PowerOff`); a frame of a hold over the hub's scene; a frame of the control centre or the hold's screens                                                                                                                                 |
-| `NUM\|pmic\|power_key\|…`, `NUM\|power_off\|…`, `control: …`            | REG 27H / 22H at boot and T; the power-off (`dry` or `real`, the register read and written); what the tiles did and show                                                                                                                                                                                             |
-| `NUM\|talk\|…`, `NUM\|talk_frame\|…`                                    | the overlay: opened by a double press, each `talk` from the hub, `stop`, `listen_taken` (the hub's `ack`: audio goes out), `listen_refused` (an `error` before it); a redraw only the overlay asked for (`level=true`: the level's step changed)                                                                     |
-| `NUM\|capture\|…`                                                       | voice capture: `open` (the I2S channel's heap, the codec's set-up), `settle` (the first blocks' RMS), `go`, `first_frame` (its header in hex), `end` (sink, why, blocks, frames sent, last sequence number, failed sends, overruns, read gaps and send times, level, stack used, lowest free heap), `close`, `stack` |
-| `settings: …`                                                           | the kept `tune` settings loaded at boot                                                                                                                                                                                                                                                                              |
-| `KEY\|<key>\|fingerprint=…`, `keys: …`                                  | the public key (redacted to `<key>` by `flash.sh`), the fingerprint, the hub the board is bound to                                                                                                                                                                                                                   |
-| `hub: NOT PAIRED`, `SIGN-IN FAILED`, `OTHER HUB`                        | why the board is not in, with the fingerprint or the two hub ids                                                                                                                                                                                                                                                     |
+| Line                                                                    | Says                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NUM\|heap\|<when>\|free=…\|min_free=…`                                 | free heap at boot, after the screen, Wi-Fi up, socket open                                                                                                                                                                                                                                                                                                                   |
+| `NUM\|boot_screen\|…`                                                   | compose, render and draw time of the boot screen                                                                                                                                                                                                                                                                                                                             |
+| `NUM\|wifi_up_ms\|since_boot=…`                                         | Wi-Fi joined (and `wifi_up_again` after a drop); `wifi_disconnected` with the reason code                                                                                                                                                                                                                                                                                    |
+| `NUM\|ws_open\|…`, `NUM\|challenge_ms\|…`                               | socket open, and how long the hub's challenge took to arrive                                                                                                                                                                                                                                                                                                                 |
+| `NUM\|signed_hello\|…`                                                  | the challenge signed and `hello` sent: `sign_us` (Ed25519), `total_us` (with encoding and send)                                                                                                                                                                                                                                                                              |
+| `NUM\|first_welcome\|…`, `NUM\|reconnect_ms\|…`                         | in at the hub; after a drop, from the drop to `welcome`                                                                                                                                                                                                                                                                                                                      |
+| `NUM\|msg_to_flush_us\|…`                                               | from a hub message's arrival to the last strip on the wire, with compose / render / draw time and strips drawn                                                                                                                                                                                                                                                               |
+| `NUM\|dots_frame\|…`                                                    | a redraw for the position dots alone (their brief ending, a frame of the shrink): compose, render, draw, strips, rows                                                                                                                                                                                                                                                        |
+| `NUM\|redraw\|…`                                                        | a redraw without a message (screen change)                                                                                                                                                                                                                                                                                                                                   |
+| `NUM\|steady\|…`                                                        | every minute: uptime, heap, link, clock, widgets, messages, redraws, ticks, moves (`morphs`, `in_place`, `crisp_fallbacks`, `moving_fallbacks`), presses, events sent/acked                                                                                                                                                                                                  |
+| `NUM\|move\|<from>-><to>\|…`                                            | a move (`<frame>:in-place`: content in place): `done` or `interrupted`, `morph`, `floor`, `budget`, `moving_at`, `crisp_at`, frames, `late`, `slowed`, compose/render averages, `prepare_us`, `morph_heap`, `free`, `iv`, `busy`                                                                                                                                             |
+| `morph: frames over …`                                                  | a move fell back to crisp                                                                                                                                                                                                                                                                                                                                                    |
+| `NUM\|clock\|…`                                                         | SNTP took over (`step_ms`: how far the hub's clock was off), or how far a later `welcome` is off                                                                                                                                                                                                                                                                             |
+| `NUM\|resend\|events=…`                                                 | events sent again after a `welcome`                                                                                                                                                                                                                                                                                                                                          |
+| `NUM\|wifi_drop\|…`, `NUM\|status\|…`                                   | the serial commands `wifi-drop` and `status`                                                                                                                                                                                                                                                                                                                                 |
+| `NUM\|bench\|…`, `NUM\|tune\|…`                                         | the serial commands `bench` and `tune`                                                                                                                                                                                                                                                                                                                                       |
+| `button: <boot\|pwr\|key> (<left\|middle\|right>) down\|up`, `input: …` | a button edge; what a press did (woke the screen, answered a Choice, went to the hub, as which name, waits for the link, ignored)                                                                                                                                                                                                                                            |
+| `NUM\|idle\|…`, `idle: …`                                               | the screen dims, goes off, wakes (sleep-out time, the first draw)                                                                                                                                                                                                                                                                                                            |
+| `NUM\|battery\|…`                                                       | at boot and every 5 minutes: USB, battery, charger phase, percent, mV                                                                                                                                                                                                                                                                                                        |
+| `NUM\|press\|<act>`, `NUM\|hold_frame\|…`, `NUM\|os_frame\|…`           | what a press did (`Short`, `Long`, `Tiles`, `KeepHolding`, `StayOn`, `Off`, `PowerOff`); a frame of a hold over the hub's scene; a frame of the control centre or the hold's screens                                                                                                                                                                                         |
+| `NUM\|pmic\|power_key\|…`, `NUM\|power_off\|…`, `control: …`            | REG 27H / 22H at boot and T; the power-off (`dry` or `real`, the register read and written); what the tiles did and show                                                                                                                                                                                                                                                     |
+| `NUM\|talk\|…`, `NUM\|talk_frame\|…`                                    | the overlay: opened by a double press, each `talk` from the hub, `stop`, `listen_taken` (the hub's `ack`: audio goes out), `listen_refused` (an `error` before it), `listen_again` (the hub turned it to listening), `first_speech`, `link_lost`, `scene_cut`; a redraw only the overlay asked for (`level=true`: the level's step changed; `scene_cut`: the scene under it) |
+| `NUM\|link\|close\|by=…`, `NUM\|link\|send_fail\|…`, `NUM\|ws\|…`       | why a connection closed (the board's reason, Wi-Fi, or the socket), a sealed frame that did not go out, the client's error event and the hub's close frame ([Voice capture](#voice-capture-123), "When a send stalls")                                                                                                                                                       |
+| `NUM\|capture\|…`                                                       | voice capture: `open` (the I2S channel's heap, the codec's set-up), `settle` (the first blocks' RMS), `go`, `first_frame` (its header in hex), `end` (sink, why, blocks, frames sent, last sequence number, failed sends, overruns, read gaps and send times, level, stack used, lowest free heap), `close`, `stack`                                                         |
+| `settings: …`                                                           | the kept `tune` settings loaded at boot                                                                                                                                                                                                                                                                                                                                      |
+| `KEY\|<key>\|fingerprint=…`, `keys: …`                                  | the public key (redacted to `<key>` by `flash.sh`), the fingerprint, the hub the board is bound to                                                                                                                                                                                                                                                                           |
+| `hub: NOT PAIRED`, `SIGN-IN FAILED`, `OTHER HUB`                        | why the board is not in, with the fingerprint or the two hub ids                                                                                                                                                                                                                                                                                                             |
 
 ## Board facts (ESP32-C6-Touch-AMOLED-2.16)
 

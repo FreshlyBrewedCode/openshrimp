@@ -66,8 +66,11 @@ pub const LINGER_MS: u64 = 30_000;
 pub const STACK: usize = 6 * 1024;
 /// The bench's TCP listener (the host connects to the board).
 pub const TCP_PORT: u16 = 7971;
-/// A send on the link may block this long (ms) when the socket's buffer is full.
-const SEND_TIMEOUT_MS: u32 = 50;
+/// A send on the link may block this long (ms) when the socket's buffer is full: as long as a
+/// message's (`net::SEND_MS`). It was 50 ms until the playtest: ESP-IDF's client aborts the
+/// connection when a write times out, so every Wi-Fi stall of a few hundred ms during a listen
+/// ended the link. A stall now costs audio (the I2S ring overruns, counted), not the link.
+const SEND_TIMEOUT_MS: u32 = crate::net::SEND_MS;
 /// One block: 320 frames of two 16-bit slots.
 const BLOCK_BYTES: usize = BLOCK_SAMPLES * 4;
 
@@ -506,8 +509,23 @@ fn run(
             sent += 1;
         } else {
             fails += 1;
+            if fails == 1 {
+                log::warn!(
+                    "NUM|capture|send_fail|seq={seq}|us={}|sent_before={sent}",
+                    now_us() - t
+                );
+            }
         }
-        send_us.push(now_us() - t);
+        let took = now_us() - t;
+        send_us.push(took);
+        // A send that waited for the socket (a stall): worth a line of its own.
+        if took > 200_000 {
+            log::warn!(
+                "NUM|capture|send_slow|seq={seq}|ms={}|overruns={}",
+                took / 1000,
+                OVERRUNS.load(Ordering::Relaxed)
+            );
+        }
         seq = seq.wrapping_add(1);
         work.push(now_us() - t_read);
     }

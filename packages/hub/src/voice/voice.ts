@@ -13,7 +13,8 @@ import type { SpeechToText } from "./speech.ts";
  *                          the ack, so nothing here may wait for the model. A load that fails
  *                          is said at `listen-end` (`voiceFailed`), not here.
  *   audio frames           into the intake (intake.ts), in order, nothing cut
- *   listen-end             `thinking`; the audio goes through the voice detector and Parakeet;
+ *   listen-end             `thinking`; the audio goes through the voice detector and the
+ *                          recognizer the language setting picks (language.ts);
  *                          the text is a sentence like a typed one (`source: voice`); no speech
  *                          (silence, noise, an empty transcript) closes the overlay quietly
  *   talk dismiss           the audio is thrown away (and a transcription under way is ignored)
@@ -205,7 +206,7 @@ export class Voice {
       const t = await speech.transcribe(utt.samples);
       text = t.text.replace(/\s+/g, " ").trim();
       this.log(
-        `voice: ${t.speech ? `speech ${(t.speechMs / 1000).toFixed(1)} s` : "no speech"}, ${t.decodeMs} ms to text, ${this.opts.clock.now() - t0} ms after the press; ${text.length} characters`,
+        `voice: ${t.speech ? `speech ${(t.speechMs / 1000).toFixed(1)} s` : "no speech"}, ${t.decodeMs} ms to text, ${this.opts.clock.now() - t0} ms after the press; ${text.length} characters${t.recognizer ? ` (${t.recognizer}${t.detected ? `, heard ${t.detected}` : ""})` : ""}`,
       );
     } catch (e) {
       if (this.hearing.get(i.connection) !== ticket || this.closed) return;

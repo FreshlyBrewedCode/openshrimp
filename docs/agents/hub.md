@@ -77,9 +77,11 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   brain/assistant/        the brain's working directory (empty: it has no file tools)
   brain/log.jsonl         the brain log: what was sent to the brain and what came back (log.1.jsonl: the one before)
   brain/say.key           the local key openshrimp say uses (new at every start, removed at stop)
-  voice/                  speech to text, fetched by openshrimp voice setup (~670 MB; never by the hub itself):
-    parakeet-tdt-0.6b-v3-int8/  the recognizer (CC-BY-4.0: NOTICE), silero_vad.onnx the voice
-    detector (MIT), ready.json  written once every file matched its checksum
+  voice/                  speech to text, fetched by openshrimp voice setup for the language setting (never by the hub itself):
+    parakeet-tdt-0.6b-v3-int8/  the multilingual recognizer (CC-BY-4.0: NOTICE; auto, en, de,en; 671 MB),
+    fastconformer-de-int8/      the German one (CC-BY-4.0; de, de,en; 137 MB), whisper-tiny-int8/ the
+    language detector (MIT; de,en; 104 MB), silero_vad.onnx the voice detector (MIT),
+    ready.json                  the parts set up, written once every file matched its checksum
 ```
 
 - **Writes are atomic** (temp file, fsync, rename): a crash leaves the old document or the new
@@ -766,16 +768,36 @@ PR). A device that listens streams the person's voice; on the press that sends i
 it into a sentence for the talk flow, which goes on as for a typed one.
 
 ```sh
-nix develop -c bun run hub voice setup                  # once: ~670 MB into <data dir>/voice/, checksummed
-nix develop -c bun run hub voice status                 # set up? and the running hub's speech state
-nix develop -c bun run hub voice transcribe clip.wav    # here, no hub: the text, the load and decode times
+nix develop -c bun run hub voice language de,en         # which language you speak: auto (default), de, en, de,en
+nix develop -c bun run hub voice setup                  # once per setting: its models into <data dir>/voice/, checksummed
+nix develop -c bun run hub voice status                 # the setting, set up? and the running hub's speech state
+nix develop -c bun run hub voice transcribe clip.wav    # here, no hub: the text, the times (--language de to try another)
 nix develop -c bun run hub voice say clip.wav           # to the running hub as a device would send it
 ```
 
-- **Setup:** `voice setup` fetches Parakeet TDT 0.6B v3 (int8; NVIDIA's weights, CC-BY-4.0,
-  exported by sherpa-onnx's authors, from their Hugging Face repository at a fixed revision) and
-  Silero VAD (MIT, from sherpa-onnx's releases) into `<data dir>/voice/`. Every file is checked
-  against its SHA-256 (`voice/model.ts`); a mismatch keeps nothing and says so. It checks for
+- **The language setting** (`voice/language.ts`, `<config dir>/voice.json`, written by `voice
+language`, read by the hub at start; a bad file is logged and counts as `auto`):
+
+  | Setting          | Recognizer                                                                                 | Disk   | Memory loaded | Cold load |
+  | ---------------- | ------------------------------------------------------------------------------------------ | ------ | ------------- | --------- |
+  | `auto` (default) | Parakeet TDT 0.6B v3: 25 languages, found per sentence                                     | 671 MB | ~1.1 GB       | ~2.5 s    |
+  | `en`             | Parakeet                                                                                   | 671 MB | ~1.1 GB       | ~2.5 s    |
+  | `de`             | NVIDIA's German FastConformer (hybrid large, transducer; CC-BY-4.0)                        | 137 MB | ~0.3 GB       | ~0.9 s    |
+  | `de,en`          | Whisper tiny (MIT) hears the language; German → the German model, anything else → Parakeet | 911 MB | ~1.2–1.7 GB   | ~3.8 s    |
+
+  Why (packages/hub/eval/voice/README.md, 345 clips: Common Voice and piper): German alone halves
+  the flips and cuts German word errors (Common Voice 6.3 → 5.7 %, the synthetic commands 26 →
+  16 %), but English comes out as German words; `de,en` keeps English as good as Parakeet and
+  gains about half of that on German. Whisper large-v3-turbo was slower (1.5–3 s) **and** worse.
+  `voice status` shows the setting and what the running hub started with (`/health`
+  `voiceLanguage`); a change takes effect at the hub's next start.
+
+- **Setup:** `voice setup` fetches the setting's models (above; each exported by sherpa-onnx's
+  authors, from their Hugging Face repository at a fixed revision) and Silero VAD (MIT, from
+  sherpa-onnx's releases) into `<data dir>/voice/`. Every file is checked against its SHA-256
+  (`voice/model.ts`); a mismatch keeps nothing and says so. `ready.json` lists the parts set up;
+  parts from an earlier setting stay (switching back needs no setup), and a marker from before
+  the setting counts as Parakeet's. Nothing is deleted when the setting changes. It checks for
   disk space first (the download plus 1 GB), checks files already there instead of fetching them
   again, and writes `ready.json` last. The hub never fetches anything itself: without the files
   it starts as before, a device that wants to talk gets `stop` `unavailable` and the bubble
@@ -788,7 +810,8 @@ nix develop -c bun run hub voice say clip.wav           # to the running hub as 
   intake (`intake.ts`: in order, gaps and repeats counted, nothing cut from the start: the board
   drops its codec's settling itself, at most 30 s); `listen-end` shows `thinking`, the voice
   detector finds the speech (none: the overlay closes quietly, nothing goes to the brain),
-  Parakeet turns the span of speech, with 0.5 s before and 0.35 s after, into text, and the text goes to `talk.say` with `source: voice`. A press under 0.3 s is no
+  the recognizer turns the span of speech, with 0.5 s before and 0.35 s after and a second of
+  silence after that (without it short sentences came out empty: 12 of 345 test clips), into text, and the text goes to `talk.say` with `source: voice`. A press under 0.3 s is no
   sentence. Left (dismiss) throws the audio away, also while it is being heard. **At the 30 s
   cap** the hub says `stop` `cap` and hears the 30 s at once (`thinking`), without the press
   (the board's microphone is off by then; the playtest's user talked on into nothing); the
@@ -803,7 +826,7 @@ nix develop -c bun run hub voice say clip.wav           # to the running hub as 
 - **Only on the press:** no end-of-speech detection, no auto-send after a pause (the user's
   decision for now). Everything said goes to the brain: no phrase grammar. No hosted speech to
   text.
-- **The worker** (`speech.ts`, `worker.ts`): a Bun process of its own (the native addon cannot
+- **The worker** (`speech.ts`, `worker.ts`): a Bun process of its own holding what the setting needs (the native addon cannot
   take the hub down, and stopping it gives the memory back), NDJSON on stdin and stdout, audio
   as base64 in memory. It **starts on the first `listen-start`** and loads while the person
   speaks (~2.2 s on this machine), stays while used, and **stops after 10 idle minutes**
@@ -821,18 +844,22 @@ nix develop -c bun run hub voice say clip.wav           # to the running hub as 
   gone: never on disk, never in a log. The hub log has sizes, counts and times ("sent 4.1 s of
   audio (208 chunks, pcm16)", "speech 3.1 s, 167 ms to text"); the transcript goes to the brain
   log like a typed sentence (`say`, `source: voice`) and to the brain.
-- **Languages:** Parakeet v3 knows 25 European languages (bg, cs, da, de, el, en, es, et, fi, fr,
-  hr, hu, it, lt, lv, mt, nl, pl, pt, ro, ru, sk, sl, sv, uk) and finds the language by itself,
-  per sentence. Short German sentences can come out as English words (measured in #119's PR on
-  synthetic speech; natural German speech came out right); subtask 4 of epic #102 measures the
-  gate sentences spoken.
+- **Languages:** with `auto`, Parakeet v3 knows 25 European languages (bg, cs, da, de, el, en,
+  es, et, fi, fr, hr, hu, it, lt, lv, mt, nl, pl, pt, ro, ru, sk, sl, sv, uk) and finds the
+  language by itself, per sentence; short German sentences can come out as English words (7 of
+  80 short synthetic ones). `de` or `de,en` fix most of that (the table above). English app names
+  in German sentences stay the hardest part ("Pomodoro-App" → "Pomodoro ab"); a hot-word list
+  helped in a first try (eval README) and is not built yet. The hub log names the recognizer and
+  what the detector heard (`(german, heard de)`), never the words.
 - **Who may send audio:** as for talking (above): devices on this machine; the LAN listener and
   `--allow-host` only with `--remote-talk` (one switch; no second one for audio).
 - **Tests:** `FakeSpeech` (`fake.ts`) stands in everywhere (CI never fetches the model); the
   worker's life cycle runs against a stand-in process (`fake-worker.ts`). One opt-in test runs
   the real model: `OPENSHRIMP_VOICE_TEST_DATA=<a data dir after voice setup>` (and, to check a
-  clip, `OPENSHRIMP_VOICE_TEST_WAV=<file>` with `OPENSHRIMP_VOICE_TEST_TEXT=<its words>`)
-  `bun test packages/hub/src/voice/speech.test.ts`.
+  clip, `OPENSHRIMP_VOICE_TEST_WAV=<file>` with `OPENSHRIMP_VOICE_TEST_TEXT=<its words>`;
+  `OPENSHRIMP_VOICE_TEST_LANGUAGE=de,en` for another setting than `auto`)
+  `bun test packages/hub/src/voice/speech.test.ts`. The language comparison's scripts (test set,
+  scoring, the table): `packages/hub/eval/voice/` (by hand, never in the gate).
 
 **Try it without a board** (temp dirs and a free port; never the real config or data dir):
 

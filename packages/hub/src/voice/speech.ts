@@ -1,11 +1,13 @@
 import { cpus } from "node:os";
 import { join } from "node:path";
 import type { Clock, Log } from "../hub.ts";
+import { describeLanguage } from "./language.ts";
 import type { VoiceModel } from "./model.ts";
 
 /**
  * Speech to text behind one small interface (epic #102): the real one is a warm worker process
- * (Parakeet through sherpa-onnx, `worker.ts`), the fake (`fake.ts`) stands in for tests and CI.
+ * (sherpa-onnx with the recognizers the language setting needs, `worker.ts`), the fake
+ * (`fake.ts`) stands in for tests and CI.
  *
  * **The life cycle** (the user's: "load on the first double press, unload after idle minutes"):
  * `warm()` starts the worker when the overlay opens listening (`listen-start`), so the model
@@ -23,6 +25,9 @@ export interface Transcript {
   speechMs: number;
   /** The detector and the recognizer, without waiting for a load (ms). */
   decodeMs: number;
+  /** Which recognizer heard it (`parakeet`, `german`) and what the language detector heard. */
+  recognizer?: string;
+  detected?: string;
 }
 
 /** `not-set-up`: no model in the data dir. `off`: set up, not loaded. */
@@ -128,6 +133,8 @@ export class WorkerSpeech implements SpeechToText {
         speech: r.speech === true,
         speechMs: Number(r.speechMs ?? 0),
         decodeMs: Number(r.decodeMs ?? 0),
+        ...(typeof r.recognizer === "string" ? { recognizer: r.recognizer } : {}),
+        ...(typeof r.detected === "string" ? { detected: r.detected } : {}),
       };
     } finally {
       this.busy--;
@@ -168,7 +175,8 @@ export class WorkerSpeech implements SpeechToText {
     const p: Proc = { child, pending: new Map(), loaded: Promise.resolve(), gone: false };
     this.proc = p;
     this.status = "loading";
-    this.log(`voice: loading speech to text (Parakeet, ${threads} threads)`);
+    const m = this.opts.model;
+    this.log(`voice: loading speech to text (${describeLanguage(m.language)}; ${threads} threads)`);
     void this.readLines(p, child.stdout, (line) => this.onLine(p, line));
     void this.readLines(p, child.stderr, (line) => {
       if (line.trim()) this.log(`voice worker: ${line.slice(0, 300)}`);
@@ -193,8 +201,11 @@ export class WorkerSpeech implements SpeechToText {
       p,
       {
         op: "load",
-        model: this.opts.model.recognizerDir,
-        vad: this.opts.model.vadFile,
+        language: m.language,
+        vad: m.vadFile,
+        ...(m.parakeetDir ? { parakeet: m.parakeetDir } : {}),
+        ...(m.germanDir ? { german: m.germanDir } : {}),
+        ...(m.detectorDir ? { detector: m.detectorDir } : {}),
         threads,
       },
       LOAD_TIMEOUT_MS,

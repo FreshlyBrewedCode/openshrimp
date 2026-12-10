@@ -103,6 +103,7 @@ async function start<S extends SpeechToText = FakeSpeech>(
   return {
     serving,
     data,
+    config,
     clock,
     lines,
     speech: speech!,
@@ -358,6 +359,7 @@ describe("openshrimp voice say: a WAV file over a real WebSocket, as a device se
     const out: string[] = [];
     const code = await voiceCommand("say", wav, {
       dataDir: env.data,
+      configDir: env.config,
       port: env.serving.port,
       format: "ima-adpcm",
       out: (l) => out.push(l),
@@ -380,6 +382,7 @@ describe("openshrimp voice say: a WAV file over a real WebSocket, as a device se
     const out: string[] = [];
     const code = await voiceCommand("say", wav, {
       dataDir: env.data,
+      configDir: env.config,
       port: env.serving.port,
       out: (l) => out.push(l),
     });

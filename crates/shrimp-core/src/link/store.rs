@@ -25,8 +25,11 @@ pub const PIN_ID: &str = "h0_id";
 pub const PIN_KEY: &str = "h0_key";
 pub const PIN_NAME: &str = "h0_name";
 
+/// The Wi-Fi network and the hub's address, set over USB (`crate::setup`).
+pub const SETUP: &str = "setup";
+
 /// Every key this firmware writes or reads in the namespace (NVS keys are at most 15 bytes).
-pub const KEYS: [&str; 6] = [SEED, HUB_ID, SETTINGS, PIN_ID, PIN_KEY, PIN_NAME];
+pub const KEYS: [&str; 7] = [SEED, HUB_ID, SETTINGS, PIN_ID, PIN_KEY, PIN_NAME, SETUP];
 
 /// The hub's name is kept to this many bytes (the protocol allows 64).
 pub const NAME_MAX: usize = 64;

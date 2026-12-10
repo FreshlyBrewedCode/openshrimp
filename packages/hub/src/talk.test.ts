@@ -844,6 +844,10 @@ describe("the tool table", () => {
       "dismiss",
       "ask",
       "app_call",
+      // The hub asks inside these itself, per connection and tool (#129).
+      "connection_tools",
+      "connection_call",
+      "connection_set",
     ]);
     for (const t of ["app_define", "app_test", "app_keep", "app_edit", "app_pause", "app_remove"])
       expect(TOOL_POLICY[t]).toBe("asks");
@@ -854,9 +858,10 @@ describe("the tool table", () => {
   });
 
   test("the harness's own tools: looking up runs; reading and writing run in its folder; the rest asks", () => {
-    // Only looking things up goes to Claude Code as always allowed: a read anywhere would pair
+    // Only a web search goes to Claude Code as always allowed: a read anywhere would pair
     // with a fetch that runs without asking (a page could talk the brain into sending files out).
-    expect(HARNESS_RUNS).toEqual(["WebSearch", "WebFetch"]);
+    // A fetch runs too, but through the table: it asks once the session read a connection (#129).
+    expect(HARNESS_RUNS).toEqual(["WebSearch"]);
     const ctx = { folder: "/data/brain/assistant" };
     for (const t of ["WebSearch", "WebFetch"]) expect(policyFor(t, {}, ctx)).toBe("runs");
     expect(policyFor("Read", { file_path: "/data/brain/assistant/notes.md" }, ctx)).toBe("runs");

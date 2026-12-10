@@ -4,6 +4,13 @@ import { APPROVAL_TIMEOUT_MS, type Brain, type BrainEvent } from "./brain/brain.
 import { toolName } from "./brain/claude-code.ts";
 import { cut, LOG_CUT, writeHandover, type BrainLog } from "./brain/log.ts";
 import { approvalQuestion, policyFor, TOOL_POLICY } from "./brain/policy.ts";
+import {
+  mayApproveOutside,
+  OUTSIDE_YES_ONLY,
+  type AnswerSource,
+  type OutsideAnswer,
+  type OutsideAsk,
+} from "./connections/approver.ts";
 import type { Clock, Hub, Log } from "./hub.ts";
 import { localTimeZone, wallTime } from "./wallclock.ts";
 
@@ -29,6 +36,12 @@ import { localTimeZone, wallTime } from "./wallclock.ts";
  * only when it speaks (`say`, or `reply`) or needs an approval. While the user is in an exchange
  * (anything on the overlay), its bubble waits its turn and shows once the overlay is idle; its
  * approvals are refused then. The user's next sentence takes over from it.
+ *
+ * **Approvals the hub asks itself** (#129, `askOutside`): a connection's tool set to ask, and
+ * loosening such a setting. The same overlay and the same rules for when it may ask, but a Yes
+ * counts only from a source that may approve an outside action (connections/approver.ts: this
+ * machine's CLI key, later a shrimp on an encrypted, paired link); any other Yes is refused and
+ * the question stays. Hub-internal approvals (apps, the harness's tools) keep #117's rule.
  *
  * **The daily rotation** (#115): the first sentence after the hub's local day changed (never
  * mid-exchange) first asks the old session for a short summary, then opens a new session and
@@ -130,6 +143,8 @@ export interface TalkFlowOptions {
   selfStartsPerHour?: number;
   /** The zone the daily rotation counts days in (default: the hub's, `TZ`). */
   timeZone?: string;
+  /** Who may approve an outside action (default `mayApproveOutside`; tests stub the link). */
+  mayApproveOutside?: (source: AnswerSource | undefined) => boolean;
 }
 
 interface Bubble {
@@ -149,7 +164,13 @@ interface Exchange {
   reply: Bubble | null;
   /** Plain model text, the fallback. */
   text: string;
-  approval: { id: string; tool: string; cancelTimer: () => void } | null;
+  approval: {
+    id: string;
+    tool: string;
+    cancelTimer: () => void;
+    /** Asked by the hub itself (`askOutside`): settles here, not with the brain. */
+    settle?: (yes: boolean, by: string, why?: "no" | "time-out" | "dismissed") => void;
+  } | null;
   /** Closed by the user (or taken over by the user's sentence): its events are ignored. */
   dismissed: boolean;
   /** The harness's own tool calls seen, for the log (their input comes with the first event). */
@@ -171,6 +192,10 @@ export class TalkFlow {
   private selfStarts: number[] = [];
   /** The cap's calm line was logged for this stretch at the cap. */
   private capNoted = false;
+  /** The brain session that has read content from a connection (`markUntrusted`). */
+  private untrustedSession: string | null = null;
+  private outsideIds = 0;
+  private readonly outsideRun = Math.random().toString(36).slice(2, 8);
 
   constructor(private readonly opts: TalkFlowOptions) {
     this.log = opts.log ?? (() => {});
@@ -389,7 +414,8 @@ export class TalkFlow {
     if (a) {
       a.cancelTimer();
       x.approval = null;
-      x.brain.answerApproval(a.id, false);
+      if (a.settle) a.settle(false, "the user's sentence", "dismissed");
+      else x.brain.answerApproval(a.id, false);
       this.opts.brainLog?.append({
         kind: "answer",
         tool: a.tool,
@@ -503,10 +529,16 @@ export class TalkFlow {
    * Yes or No to the approval on show. `approval` is the id the answerer saw: a Yes must name it
    * (a late or blind Yes must never answer a newer question); a No may leave it out.
    */
-  answer(yes: boolean, by: string, approval?: string): TalkResult {
+  answer(yes: boolean, by: string, approval?: string, source?: AnswerSource): TalkResult {
     const x = this.turn;
     const a = x && !x.dismissed ? x.approval : null;
     if (!x || !a) return { ok: false, status: 409, error: "there is no question to answer" };
+    // A question about an outside action: a Yes counts only from this machine's CLI key (and,
+    // once links are encrypted, a paired shrimp). The question stays for an answer that counts.
+    if (yes && a.settle && !(this.opts.mayApproveOutside ?? mayApproveOutside)(source)) {
+      this.log(`talk: a yes from ${by} to ${a.tool} does not count (an outside action)`);
+      return { ok: false, status: 403, error: OUTSIDE_YES_ONLY };
+    }
     if (yes && approval === undefined)
       return {
         ok: false,
@@ -529,6 +561,7 @@ export class TalkFlow {
     if (x && !x.dismissed && (!x.unprompted || x.shown)) {
       x.dismissed = true;
       x.approval?.cancelTimer();
+      x.approval?.settle?.(false, by, "dismissed");
       x.approval = null;
       void x.brain.cancel();
       this.opts.brainLog?.append({ kind: "dismiss", by });
@@ -642,6 +675,7 @@ export class TalkFlow {
     this.closed = true;
     this.clearTimer();
     this.turn?.approval?.cancelTimer();
+    this.turn?.approval?.settle?.(false, "the hub stops", "dismissed");
   }
 
   // ---------- the turn ----------
@@ -666,6 +700,7 @@ export class TalkFlow {
       end = { type: "end", reason: "error", message: (e as Error).message };
     }
     x.approval?.cancelTimer();
+    x.approval?.settle?.(false, "the turn's end", "dismissed");
     x.approval = null;
     this.opts.brainLog?.append({
       kind: "end",
@@ -728,6 +763,7 @@ export class TalkFlow {
     const policy = policyFor(tool, e.input, {
       isAppAction: this.opts.isAppAction,
       folder: this.opts.brainFolder,
+      untrusted: this.untrusted,
     });
     if (policy === "runs") {
       x.brain.answerApproval(e.id, true);
@@ -771,7 +807,8 @@ export class TalkFlow {
     if (!a) return;
     a.cancelTimer();
     x.approval = null;
-    x.brain.answerApproval(a.id, yes);
+    if (a.settle) a.settle(yes, by, by === "time-out" ? "time-out" : "no");
+    else x.brain.answerApproval(a.id, yes);
     this.opts.brainLog?.append({ kind: "answer", tool: a.tool, answer: yes ? "yes" : "no", by });
     this.log(`talk: ${a.tool} ${yes ? "allowed" : "refused"} (${by})`);
     this.show(
@@ -784,6 +821,75 @@ export class TalkFlow {
           }
         : { t: "talk", state: "thinking" },
     );
+  }
+
+  // ---------- approvals the hub asks itself (#129) ----------
+
+  /**
+   * Ask the person on the overlay, for the hub itself (a connection's tool set to ask, loosening
+   * a setting): Yes / No, as an approval of the brain's; no answer is a No. Only inside an open
+   * exchange, and by the same rules as the brain's approvals (one question at a time; a turn the
+   * brain started by itself does not interrupt the user's exchange).
+   */
+  askOutside(ask: OutsideAsk): Promise<OutsideAnswer> {
+    const x = this.turn && !this.turn.dismissed ? this.turn : null;
+    if (!x || this.closed) return Promise.resolve({ yes: false, why: "nobody" });
+    if (
+      x.approval ||
+      x.phase === "summary" ||
+      (x.unprompted && !x.shown && this.view().state !== "idle")
+    ) {
+      this.log(`talk: ${ask.tool} could not ask: another question is open or the user is busy`);
+      return Promise.resolve({ yes: false, why: "busy" });
+    }
+    return new Promise((resolve) => {
+      const id = `hub-${this.outsideRun}-${++this.outsideIds}`;
+      x.shown = true;
+      const question = cut(ask.question, REPLY_LIMIT);
+      const cancelTimer = this.opts.clock.later(
+        this.opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS,
+        () => {
+          if (this.turn === x && x.approval?.id === id) this.settleApproval(x, false, "time-out");
+        },
+      );
+      x.approval = {
+        id,
+        tool: ask.tool,
+        cancelTimer,
+        settle: (yes, by, why = "no") => resolve(yes ? { yes: true, by } : { yes: false, why, by }),
+      };
+      this.opts.brainLog?.append({ kind: "approval", tool: ask.tool, question });
+      this.log(`talk: the hub asks before ${ask.tool}`);
+      this.show({
+        t: "talk",
+        state: "approval",
+        text: question,
+        approval: id,
+        no: "No",
+        yes: "Yes",
+      });
+    });
+  }
+
+  /**
+   * A connection's result reached the brain: its session holds content from outside (a mail
+   * can say anything). Until the session rotates, the harness's outbound tools ask (policy.ts).
+   */
+  markUntrusted() {
+    const s = this.opts.brain()?.session();
+    const id = s?.id ?? "no-session";
+    if (this.untrustedSession !== id) {
+      this.untrustedSession = id;
+      this.log(
+        "talk: the brain's session has read content from a connection; web fetching asks from now on in it",
+      );
+    }
+  }
+
+  /** The brain's current session has read content from a connection. */
+  get untrusted(): boolean {
+    if (this.untrustedSession === null) return false;
+    return (this.opts.brain()?.session()?.id ?? "no-session") === this.untrustedSession;
   }
 
   // ---------- the state ----------

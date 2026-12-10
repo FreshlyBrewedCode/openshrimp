@@ -15,7 +15,12 @@ import { isAbsolute, relative, resolve } from "node:path";
  * **The harness's own tools** (its names, `WebSearch`; on when `brain.json` says so, ADR 0012).
  * The hub does not second-guess the harness: Claude Code runs in mode `default` and decides
  * itself what it asks for; only what it asks for reaches this table.
- * - `runs`: looking things up (web search, fetching a page).
+ * - `runs`: looking things up (web search).
+ * - `outbound`: fetching a page runs, until the session has read content from a connection (a
+ *   mail can say anything, #129): from then on it asks, so what the brain read cannot be sent
+ *   out in a URL without the user seeing it (ADR 0012: a brain that reads untrusted content must
+ *   not hold an outbound tool that runs without approval). Not on the harness's allowed list, so
+ *   each fetch reaches this table.
  * - `inside`: reading, searching and writing files run inside the brain's own folder, and ask
  *   outside it (#115: "reading files in its own folder" runs). Reading the user's files without
  *   asking, next to a web fetch that runs without asking, would let any page the brain reads
@@ -23,6 +28,10 @@ import { isAbsolute, relative, resolve } from "node:path";
  * - everything else asks (a shell command, any tool not in the table).
  *
  * An approval nobody answers is a No (the brain's `APPROVAL_TIMEOUT_MS`).
+ *
+ * **The connections' tools** (#129, connections/proxy.ts) run at this level: the hub enforces
+ * each upstream tool's own setting inside `connection_call` and `connection_set`, and asks the
+ * person itself (a Yes there counts only from a source that may approve an outside action).
  */
 export type ToolPolicy = "runs" | "asks";
 
@@ -43,12 +52,16 @@ export const TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   app_edit: "asks",
   app_pause: "asks",
   app_remove: "asks",
+  // The hub asks inside these itself, per connection and tool (connections/proxy.ts).
+  connection_tools: "runs",
+  connection_call: "runs",
+  connection_set: "runs",
 };
 
 /** The harness's own tools (Claude Code's names) the table knows; the rest asks. */
-export const HARNESS_POLICY: Readonly<Record<string, ToolPolicy | "inside">> = {
+export const HARNESS_POLICY: Readonly<Record<string, ToolPolicy | "inside" | "outbound">> = {
   WebSearch: "runs",
-  WebFetch: "runs",
+  WebFetch: "outbound",
   Read: "inside",
   Glob: "inside",
   Grep: "inside",
@@ -77,6 +90,8 @@ export interface PolicyContext {
   isAppAction?: (tool: string) => boolean;
   /** The brain's own folder (its working directory): file writes inside it run. */
   folder?: string;
+  /** The session has read content from a connection: outbound tools ask. */
+  untrusted?: boolean;
 }
 
 /**
@@ -88,6 +103,7 @@ export function policyFor(tool: string, input: unknown = {}, ctx: PolicyContext 
   if (hub) return hub;
   if (ctx.isAppAction?.(tool)) return "runs";
   const harness = HARNESS_POLICY[tool];
+  if (harness === "outbound") return ctx.untrusted ? "asks" : "runs";
   if (harness === "inside") {
     // A search with no path searches the working directory: the brain's folder.
     const path = filePath(input) ?? (SEARCHES.has(tool) ? ctx.folder : undefined);

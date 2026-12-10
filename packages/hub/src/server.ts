@@ -12,11 +12,11 @@ import { redactSecrets, type SecretStore } from "./secrets/index.ts";
 import { openData, type Data } from "./data.ts";
 import type { WidgetOrder } from "./order.ts";
 import type { DeviceDirectory } from "./device-auth.ts";
-import { Hub, systemClock, tokenOwner, type Clock, type Log } from "./hub.ts";
+import { Hub, OUTSIDE_YES_REFUSED, systemClock, tokenOwner, type Clock, type Log } from "./hub.ts";
 import { handleMcp } from "./mcp.ts";
 import { AppTools } from "./mcp-apps.ts";
 import { Connections } from "./connections/proxy.ts";
-import type { AnswerSource } from "./connections/approver.ts";
+import { OUTSIDE_YES_ONLY, type AnswerSource } from "./connections/approver.ts";
 import { listenLan, wantsV3, type DeviceSocketData } from "./lan.ts";
 import { type LinkKey, memoryLinkKey } from "./link-key.ts";
 import { HubLinkSession } from "./secure-link.ts";
@@ -324,9 +324,14 @@ export function serve(opts: ServeOptions): Serving {
         device: input.device,
         lan: input.link.lan,
         proxied: input.link.proxied,
-        // SEAM (#121, #125): `encryptedAndPaired` comes with the encrypted link.
+        encryptedAndPaired: input.link.encryptedAndPaired,
       });
-      if (!r.ok) log(`talk: an answer from ${by} was refused: ${r.error}`);
+      if (!r.ok) {
+        log(`talk: an answer from ${by} was refused: ${r.error}`);
+        // A Yes to an outside action from a link that may not give it: tell that device, calmly;
+        // the question stays open on the hub (and on the other devices) for one that may.
+        if (r.error === OUTSIDE_YES_ONLY) hub.talkErrorTo(input.connection, OUTSIDE_YES_REFUSED);
+      }
     }
   });
   // Voice: a device's audio becomes a sentence for the talk flow. The model is the data dir's.

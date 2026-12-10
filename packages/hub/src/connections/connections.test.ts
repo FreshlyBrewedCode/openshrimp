@@ -35,26 +35,22 @@ describe("who may approve an outside action", () => {
     device: "desk",
     ...o,
   });
-  test("today: only this machine's CLI key", () => {
+  test("this machine's CLI key, and a device on an encrypted, paired link; nothing else", () => {
     expect(mayApproveOutside({ kind: "cli" })).toBe(true);
     expect(mayApproveOutside({ kind: "token", name: "claude-code" })).toBe(false);
     expect(mayApproveOutside(undefined)).toBe(false);
-    // Every device: on loopback (any local process can be the simulator), on the LAN, behind
-    // a proxy; and even one that claims to be encrypted and paired: the seam is closed today.
+    // A device on loopback (any local process can be the simulator), on the LAN, behind a
+    // proxy: not without the encrypted, paired link (hub.ts sets the field from the link).
     expect(mayApproveOutside(device())).toBe(false);
     expect(mayApproveOutside(device({ lan: true }))).toBe(false);
     expect(mayApproveOutside(device({ proxied: true }))).toBe(false);
-    expect(mayApproveOutside(device({ encryptedAndPaired: true }))).toBe(false);
-    expect(deviceIsEncryptedAndPaired(device({ encryptedAndPaired: true }) as never)).toBe(false);
-  });
-  test("with the encrypted, paired link (a stub for the seam): that device, and only that", () => {
-    const stub = (s: { encryptedAndPaired?: boolean }) => s.encryptedAndPaired === true;
-    expect(mayApproveOutside(device({ lan: true, encryptedAndPaired: true }), stub)).toBe(true);
-    expect(mayApproveOutside(device({ lan: true }), stub)).toBe(false);
-    expect(mayApproveOutside(device({ proxied: true }), stub)).toBe(false);
-    expect(mayApproveOutside(device(), stub)).toBe(false);
-    expect(mayApproveOutside({ kind: "token", name: "x" }, stub)).toBe(false);
-    expect(mayApproveOutside({ kind: "cli" }, stub)).toBe(true);
+    expect(mayApproveOutside(device({ encryptedAndPaired: false, lan: true }))).toBe(false);
+    // Encrypted and paired: wherever it is.
+    expect(mayApproveOutside(device({ encryptedAndPaired: true }))).toBe(true);
+    expect(mayApproveOutside(device({ lan: true, encryptedAndPaired: true }))).toBe(true);
+    expect(mayApproveOutside(device({ proxied: true, encryptedAndPaired: true }))).toBe(true);
+    expect(deviceIsEncryptedAndPaired(device({ encryptedAndPaired: true }) as never)).toBe(true);
+    expect(deviceIsEncryptedAndPaired(device() as never)).toBe(false);
   });
 });
 
@@ -167,8 +163,16 @@ setInterval(() => {}, 1000);`,
     const stat = readFileSync(`/proc/${me}/stat`, "utf8");
     expect(Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2])).toBe(me);
     await t.close();
-    const gone = (pid: number) =>
-      !existsSync(`/proc/${pid}`) || readFileSync(`/proc/${pid}/stat`, "utf8").includes(") Z ");
+    // It may exit between the two reads (ESRCH): that is gone too.
+    const gone = (pid: number) => {
+      try {
+        return (
+          !existsSync(`/proc/${pid}`) || readFileSync(`/proc/${pid}/stat`, "utf8").includes(") Z ")
+        );
+      } catch {
+        return true;
+      }
+    };
     const until = Date.now() + 5000;
     while (!(gone(me) && gone(child)) && Date.now() < until) await Bun.sleep(20);
     expect(gone(me)).toBe(true);

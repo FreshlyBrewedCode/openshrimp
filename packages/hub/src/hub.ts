@@ -88,8 +88,14 @@ export type TalkInput =
       answer: "yes" | "no" | "dismiss";
       approval?: string;
       device: string;
-      /** How it is linked: who may approve an outside action (connections/approver.ts). */
-      link: { lan: boolean; proxied: boolean };
+      /** The connection it came over (`Hub.talkErrorTo`). */
+      connection: number;
+      /**
+       * How it is linked: who may approve an outside action (connections/approver.ts).
+       * `encryptedAndPaired`: a version 3 (Noise) link and a key in the paired devices; never
+       * from `--remote-talk`, `--dev`, an unsigned or an unpaired device.
+       */
+      link: { lan: boolean; proxied: boolean; encryptedAndPaired: boolean };
     }
   /** The overlay opened listening on the device (#118). */
   | { kind: "listen-start"; device: string }
@@ -98,6 +104,13 @@ export type TalkInput =
 
 /** The calm bubble a device gets when it may not talk (`mayTalk`): the overlay closes after it. */
 export const TALK_REFUSED = "I can't talk over this link yet.";
+
+/**
+ * The calm bubble a device gets when its Yes to an outside action (a connection's tool,
+ * loosening its setting) does not count (`mayApproveOutside`): the question stays open on the
+ * hub for an answer that counts (`openshrimp say --yes`, a paired shrimp on an encrypted link).
+ */
+export const OUTSIDE_YES_REFUSED = "I can't take a Yes over this link.";
 
 /** One connection to a device (a WebSocket now, a GATT link later). */
 export interface DeviceLink {
@@ -685,6 +698,12 @@ export class Hub {
   }
 
   /** Tell one device connection to stop streaming audio (`stop`). */
+  /** A calm error bubble to one device only (its overlay closes by itself after it). */
+  talkErrorTo(connection: number, text: string) {
+    for (const d of this.devices)
+      if (d.id === connection && d.hello) return this.send(d, { t: "talk", state: "error", text });
+  }
+
   stopAudio(connection: number, reason: StopMessage["reason"]) {
     for (const d of this.devices)
       if (d.id === connection && d.hello) return this.send(d, { t: "stop", reason });
@@ -1086,7 +1105,13 @@ export class Hub {
                   answer: e.answer,
                   ...(e.approval ? { approval: e.approval } : {}),
                   device,
-                  link: { lan: Boolean(d.link.lan), proxied: Boolean(d.link.proxied) },
+                  connection: d.id,
+                  link: {
+                    lan: Boolean(d.link.lan),
+                    proxied: Boolean(d.link.proxied),
+                    // The same test as `mayTalk`'s own clause, without `--remote-talk`.
+                    encryptedAndPaired: d.link.secure !== undefined && d.who!.name !== null,
+                  },
                 },
       );
     }

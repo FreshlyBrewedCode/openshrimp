@@ -1129,14 +1129,16 @@ nix develop -c bun run hub connection remove mail        # its secrets stay (sec
   tool and its arguments, `mail: may I send mail (robin@example.com, I'm late)?`, cut to the
   bubble) and waits; no answer in 120 s is a No. One question at a time; a turn the brain
   started by itself does not interrupt the user's exchange (the call is refused as busy).
-- **Who may say Yes to an outside action** (a connection's tool, loosening a setting): **only
-  this machine's CLI key** (`openshrimp say --yes`) today, and a shrimp on an **encrypted,
-  paired link** once that link exists (one predicate, `mayApproveOutside` in
-  `connections/approver.ts`; the seam is `deviceIsEncryptedAndPaired`, false until the restack
-  on #121/#125). Not a device on loopback (any local process can be the simulator), not one on
-  the LAN, not with `--remote-talk`, never a token. Such a Yes is refused (the API answers 403
-  with the reason; a device's is logged) and the question stays; a No counts from anyone who may
-  answer. The hub's own approvals (apps, the harness's tools) keep their rule.
+- **Who may say Yes to an outside action** (a connection's tool, loosening a setting): **this
+  machine's CLI key** (`openshrimp say --yes`) and a shrimp on an **encrypted (version 3),
+  paired link**, on loopback or the LAN (one predicate, `mayApproveOutside` in
+  `connections/approver.ts`; hub.ts gives a device's answer `encryptedAndPaired` from
+  `link.secure !== undefined && paired`). Not a version 2 device, signed and paired or not (its
+  link is clear text), not an unpaired version 3 key or the unsigned simulator under `--dev`,
+  never because of `--remote-talk`, never a token. Such a Yes is refused (the API answers 403
+  with the reason; a device's is logged and gets the calm bubble "I can't take a Yes over this
+  link.", to it alone) and the question stays open for an answer that counts; a No counts from
+  anyone who may answer. The hub's own approvals (apps, the harness's tools) keep their rule.
 - **Errors:** one a person fixes at the hub (a missing secret, a refused credential, a server
   that is down, a program that is not there, OAuth not built) comes back to the brain as "_name_
   can't be used right now: _problem_. The user fixes this at the hub (_how_). Tell them in a few
@@ -1264,8 +1266,8 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   argument, a log line or an error.
 - **Connections** ([Connections](#connections-openshrimp-connection)): only the brain's token
   reaches them; a tool that changes things asks by default, enforced at the hub; a Yes for an
-  outside action counts only from `openshrimp say --yes` on this machine (later a shrimp on an
-  encrypted, paired link); an audit line per call; a stdio server runs without a shell, with a
+  outside action counts only from `openshrimp say --yes` on this machine or a shrimp on an
+  encrypted (version 3), paired link; an audit line per call; a stdio server runs without a shell, with a
   minimal environment, in its own process group. After a connection's content the brain's web
   fetch asks.
 - One scene for all: every connected device (several simulator tabs, a board) sees the same

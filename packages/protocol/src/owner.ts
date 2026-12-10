@@ -1,0 +1,556 @@
+import { z } from "zod";
+import type { Parsed } from "./messages.ts";
+import type { Scene } from "./scene.ts";
+import { Base64url, fromBase64url, HUB_ID_BYTES, KEY_BYTES, SIGNATURE_BYTES } from "./sign-in.ts";
+
+/**
+ * The owner role (ADR 0014, section 4): what the phone app and the hub say to each other. It
+ * travels inside the same encrypted link (protocol version 3, `/device?v=3`) a shrimp uses, one
+ * JSON message per text frame, after the Noise handshake. The hub speaks it only to a key whose
+ * entry in `devices.json` is of kind `phone` (the stored record decides, never a claim); a shrimp's
+ * or a simulator's key is refused in this role, and a phone's key is refused in the device role.
+ *
+ *   phone → hub   owner-hello   {v, owner, app, key, sig}    the first message; `sig` over the
+ *                                                            version 3 payload with this link's `h`
+ *   hub → phone   owner-welcome {owner, hub, phone, now, ops} or owner-error (fatal, then closed)
+ *   phone → hub   req           {id, op, …}                  one request; exactly one `res`
+ *   hub → phone   res           {id, ok, result | error}
+ *   hub → phone   snapshot      {topic, data}                after `subscribe`, and after a reconnect
+ *   hub → phone   change        {topic, …}                   what changed since the last one
+ *   hub → phone   event         {event}                      a sign-in or a pairing session moved on
+ *
+ * **State is pushed per topic, as a snapshot and then changes**, so a phone on a slow link gets
+ * what changed and nothing else: list topics (`shrimps`, `apps`, `connections`, `asks`) send the
+ * items that changed (`set`), the ids that went (`del`) and the order when it moved (`order`);
+ * object topics (`hub`, `settings`) and a shrimp's screen send their whole (small) value. A
+ * shrimp's live screen (`screen:<shrimp>`) is sent only while the app subscribes to it. Nothing
+ * secret is ever in this state: no token, no credential, no secret's value, no brain log; names
+ * and states only.
+ *
+ * **Versioning:** `owner-hello` carries `owner: 1`; the hub answers with the version it speaks
+ * and the requests it knows (`ops`). Additions (a new request, a new optional field, a new
+ * topic) keep the number; a request the hub does not know gets the error `unknown`, and the app
+ * hides that feature. The link's own version (3) is the device protocol's.
+ */
+export const OWNER_VERSION = 1;
+
+/** The longest message the phone may send (a pasted address is at most 8 KB). */
+export const MAX_OWNER_MESSAGE = 16 * 1024;
+
+// ---------- enrolment: the one-time secret ----------
+
+/** The enrolment secret's length: 128 bits the hub draws, one use, ten minutes (ADR 0014). */
+export const JOIN_SECRET_BYTES = 16;
+
+/** Crockford's base32: no I, L, O or U, so a typed code survives handwriting and fonts. */
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/**
+ * The secret as a code a person can type: 26 characters of Crockford base32 in groups of four
+ * (`7K2M-9QXD-…-4F`). The 130 bits carry the 128 and two zero bits.
+ */
+export function encodeJoinCode(secret: Uint8Array): string {
+  if (secret.length !== JOIN_SECRET_BYTES) throw new Error("the secret is 16 bytes");
+  let bits = 0;
+  let acc = 0;
+  let out = "";
+  for (const b of secret) {
+    acc = (acc << 8) | b;
+    bits += 8;
+    while (bits >= 5) {
+      bits -= 5;
+      out += CROCKFORD[(acc >> bits) & 31];
+    }
+  }
+  out += CROCKFORD[(acc << (5 - bits)) & 31];
+  return out.match(/.{1,4}/g)!.join("-");
+}
+
+/**
+ * The secret of a typed code, or null. Forgiving the way Crockford's alphabet is meant to be:
+ * case, dashes and spaces do not matter; I and L read as 1, O as 0.
+ */
+export function decodeJoinCode(text: string): Uint8Array | null {
+  const s = text.toUpperCase().replace(/[\s-]/g, "").replace(/[IL]/g, "1").replace(/O/g, "0");
+  if (s.length !== 26) return null;
+  const out = new Uint8Array(JOIN_SECRET_BYTES);
+  let acc = 0;
+  let bits = 0;
+  let i = 0;
+  for (const c of s) {
+    const v = CROCKFORD.indexOf(c);
+    if (v < 0) return null;
+    acc = ((acc << 5) | v) & 0xffff;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      if (i < JOIN_SECRET_BYTES) out[i++] = (acc >> bits) & 0xff;
+    }
+  }
+  // The two bits past the 128 are zero: one spelling per secret.
+  return i === JOIN_SECRET_BYTES && (acc & ((1 << bits) - 1)) === 0 ? out : null;
+}
+
+/** Where the app lives on the hub (`static.ts`). */
+export const APP_PATH = "/app/";
+
+/**
+ * The enrolment link `openshrimp phone` prints and draws as a QR code:
+ * `<origin>/app/#join=<secret, base64url>&hub=<hub id, base64url>`. `origin` is the address the
+ * phone should use for the hub (the tailnet name over HTTPS, or loopback on the hub's own
+ * computer). The secret is in the **fragment**: a browser never sends it in a request, so it is
+ * in no proxy's log and no `Referer`; the app reads it and removes it from the address bar.
+ * Nothing in it is secret but the one-time secret; the hub's key is never in it (the phone pins
+ * the key from the pairing).
+ */
+export function joinLink(origin: string, secret: Uint8Array, hubId?: Uint8Array): string {
+  const base = origin.replace(/\/+$/, "");
+  const hub = hubId ? `&hub=${toB64(hubId)}` : "";
+  return `${base}${APP_PATH}#join=${toB64(secret)}${hub}`;
+}
+
+const toB64 = (b: Uint8Array) =>
+  btoa(String.fromCharCode(...b))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+
+/** What the app reads from a scanned, pasted or typed enrolment. */
+export interface JoinInput {
+  secret: Uint8Array;
+  /** The origin of a whole link (absent for a typed code: the app uses its own). */
+  origin?: string;
+  /** The hub's id, when the link carried it: the app checks the hub it pairs with against it. */
+  hubId?: Uint8Array;
+}
+
+/**
+ * Read an enrolment: a whole link (`https://…/app/#join=…&hub=…`), its fragment alone
+ * (`#join=…`), or the typed code (`7K2M-9QXD-…`). Null when it is none of them.
+ */
+export function parseJoin(text: string): JoinInput | null {
+  const t = text.trim();
+  const code = decodeJoinCode(t);
+  if (code) return { secret: code };
+  const hashAt = t.indexOf("#");
+  if (hashAt < 0) return null;
+  const params = new URLSearchParams(t.slice(hashAt + 1));
+  const secret = fromBase64url(params.get("join") ?? "", JOIN_SECRET_BYTES);
+  if (!secret) return null;
+  const hubText = params.get("hub");
+  const hubId = hubText === null ? null : fromBase64url(hubText, HUB_ID_BYTES);
+  if (hubText !== null && !hubId) return null;
+  let origin: string | undefined;
+  if (hashAt > 0) {
+    try {
+      const u = new URL(t.slice(0, hashAt));
+      if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+      origin = u.origin;
+    } catch {
+      return null;
+    }
+  }
+  return { secret, ...(origin ? { origin } : {}), ...(hubId ? { hubId } : {}) };
+}
+
+/** Where a phone connects for this origin: `wss://name/device?v=3` (`ws://` on loopback). */
+export function linkUrl(origin: string): string {
+  const u = new URL(origin);
+  return `${u.protocol === "https:" ? "wss:" : "ws:"}//${u.host}/device?v=3`;
+}
+
+/** The query that sends a pair-mode link to the phone's enrolment window, not a shrimp's. */
+export const JOIN_QUERY = "join";
+
+/** `wss://name/device?v=3&join`: where a phone enrols. */
+export const enrolUrl = (origin: string) => `${linkUrl(origin)}&${JOIN_QUERY}`;
+
+/** What a phone says about itself in `pair` (the window decides its kind, not this). */
+export const PHONE_PAIR = { device: "phone", profile: "phone" } as const;
+
+// ---------- the pairing address (a shrimp's QR code) ----------
+
+/**
+ * The pairing address a shrimp's QR code carries (#147, `shrimp_link::address`):
+ * `openshrimp:pair?v=1&k=<the device's public key>&s=<the QR secret>`, exactly so (90
+ * characters). Null when it is anything else.
+ */
+export function parsePairingAddress(a: string): { key: Uint8Array; secret: Uint8Array } | null {
+  const m = /^openshrimp:pair\?v=1&k=([A-Za-z0-9_-]{43})&s=([A-Za-z0-9_-]{22})$/.exec(a);
+  if (!m) return null;
+  const key = fromBase64url(m[1]!, KEY_BYTES);
+  const secret = fromBase64url(m[2]!, 16);
+  return key && secret ? { key, secret } : null;
+}
+
+// ---------- phone → hub ----------
+
+export const OwnerHello = z.strictObject({
+  t: z.literal("owner-hello"),
+  /** The link's protocol version (3). */
+  v: z.number().int().positive(),
+  /** The owner vocabulary's version the app speaks (`OWNER_VERSION`). */
+  owner: z.number().int().positive(),
+  /** The app and its version, for the log ("openshrimp-app/0.4.0"). */
+  app: z.string().min(1).max(64),
+  /** The phone's Ed25519 public key. */
+  key: Base64url(KEY_BYTES),
+  /** Its signature over the version 3 sign-in payload with this link's `h` (`signInPayload`). */
+  sig: Base64url(SIGNATURE_BYTES),
+});
+export type OwnerHello = z.infer<typeof OwnerHello>;
+
+/** The topics state is pushed in. `screen:<shrimp>`: that shrimp's live screen. */
+export const OWNER_TOPICS = ["hub", "shrimps", "apps", "connections", "asks", "settings"] as const;
+export type ListTopic = "shrimps" | "apps" | "connections" | "asks";
+export type ObjectTopic = "hub" | "settings";
+export type Topic = (typeof OWNER_TOPICS)[number] | `screen:${string}`;
+const TopicName = z.union([
+  z.enum(OWNER_TOPICS),
+  z.string().regex(/^screen:[A-Za-z0-9._-]{1,40}$/) as z.ZodType<`screen:${string}`>,
+]);
+
+const Name = z.string().min(1).max(64);
+const ToolMode = z.enum(["runs", "asks"]);
+
+/** What proves the shrimp in front of you: its scanned QR code, or the six digits it shows. */
+export const PairProof = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("code"), code: z.string().regex(/^\d{6}$/) }),
+  z.strictObject({ kind: z.literal("qr"), address: z.string().min(1).max(200) }),
+]);
+export type PairProof = z.infer<typeof PairProof>;
+
+const req = <Op extends string, S extends z.ZodRawShape>(op: Op, shape: S) =>
+  z.strictObject({
+    t: z.literal("req"),
+    id: z.number().int().min(0).max(0xffff_ffff),
+    op: z.literal(op),
+    ...shape,
+  });
+
+/**
+ * The requests. **Not for the phone** (they stay at the hub's shell, ADR 0014 section 3): adding
+ * a stdio connection (it runs a program on the hub), enrolling another phone, creating a token,
+ * reading a secret. There is no request for them.
+ */
+export const OwnerRequest = z.discriminatedUnion("op", [
+  /** Start (or keep) getting these topics: a `snapshot` each, then `change`s. */
+  req("subscribe", { topics: z.array(TopicName).min(1).max(16) }),
+  req("unsubscribe", { topics: z.array(TopicName).min(1).max(16) }),
+  /** Answer an ask by its id; the first answer counts, phone or shrimp. */
+  req("answer", { ask: z.string().min(1).max(128), value: z.string().min(1).max(32) }),
+  /** A tool runs or asks; both apply at once (a paired phone is trusted, #104). */
+  req("set-approval", { connection: Name, tool: z.string().min(1).max(128), mode: ToolMode }),
+  /** An app on (resumed) or off (paused). */
+  req("set-app", { app: Name, on: z.boolean() }),
+  /** Unpair a shrimp: it is removed from `devices.json` and its link is closed. */
+  req("forget-shrimp", { shrimp: Name }),
+  /** Open a pairing window for a shrimp (ADR 0010's PWA flow): `{session, until}`. */
+  req("pair-open", {}),
+  /** The proof for the shrimp asking now: the QR code's address, or the typed six digits. */
+  req("pair-submit", { session: z.string().min(1).max(64), proof: PairProof }),
+  req("pair-close", { session: z.string().min(1).max(64) }),
+  /** After "Paired": the shrimp takes over on its own screen. */
+  req("hand-over", { shrimp: Name }),
+  /** Start signing in to a connection: the provider's address to open (`sign-in-start`). */
+  req("sign-in-start", { connection: Name }),
+  /** The address the browser ended on (pasted, or caught by the app). */
+  req("sign-in-finish", {
+    attempt: z.string().min(1).max(64),
+    address: z.string().min(1).max(8192),
+  }),
+  req("sign-in-cancel", { attempt: z.string().min(1).max(64) }),
+  /** A role's provider and model, among those set up at the hub. */
+  req("set-role", {
+    role: z.enum(["assistant", "cheap"]),
+    provider: z.string().min(1).max(64),
+    model: z.string().min(1).max(100),
+  }),
+]);
+export type OwnerRequest = z.infer<typeof OwnerRequest>;
+export type OwnerOp = OwnerRequest["op"];
+export const OWNER_OPS = OwnerRequest.options.map((o) => o.shape.op.value) as OwnerOp[];
+
+export const OwnerPhoneMessage = z.union([OwnerHello, OwnerRequest]);
+export type OwnerPhoneMessage = z.infer<typeof OwnerPhoneMessage>;
+
+// ---------- hub → phone: the state ----------
+
+/** The kind icons (the device's kinds and the phone's own). */
+export type IconKind = string;
+
+export interface HubState {
+  id: string;
+  name: string;
+  version: string;
+  /** This phone's name on the hub. */
+  phone: string;
+}
+
+export interface ShrimpItem {
+  /** Its name on the hub (unique): the id requests use. */
+  id: string;
+  name: string;
+  /** "A shrimp" or "A simulator in a browser", and where it connects from. */
+  where: string;
+  online: boolean;
+  /** One line for its screen ("Pasta timer, 12:40 left"); empty when nothing is on it. */
+  showing: string;
+  /** The same in a few words, for two side by side. */
+  brief: string;
+  /** Something on its screen waits for an answer. */
+  asks: boolean;
+  battery?: number;
+  /** When it was last connected (ms), when it is not now. */
+  lastSeen?: number;
+}
+
+export interface AppItem {
+  id: string;
+  name: string;
+  kind: IconKind;
+  on: boolean;
+  /** "Running", "Paused", "Waits for your yes", "Broken". */
+  state: string;
+  next: string;
+  /** "Built in", "Made by your assistant". */
+  by: string;
+}
+
+export interface ToolItem {
+  id: string;
+  title: string;
+  changes: boolean;
+  mode: "runs" | "asks";
+  /** The agent asked to let it run without asking: that ask's id. */
+  request?: string;
+}
+
+export interface ConnectionItem {
+  id: string;
+  name: string;
+  kind: IconKind;
+  /** What it is for, from the server or the hub ("Read, search and send"). */
+  what: string;
+  /** `available`: set up, not signed in yet; `signed-out`: needs signing in again. */
+  state: "available" | "connected" | "signed-out";
+  /** How it signs in: `oauth` (`sign-in-start`), `secret` or `none` (nothing to do here). */
+  auth: "none" | "secret" | "oauth";
+  /** In the server's own order; empty until the hub has listed them. */
+  tools: ToolItem[];
+  signIn: { site: string; defaults: string };
+  /** Why it cannot be used now, for people ("the server did not answer"). */
+  problem?: string;
+}
+
+export interface AskItem {
+  id: string;
+  /** Where it comes from: the talk flow (the brain, an outside action), an app, an agent. */
+  source: "talk" | "app" | "agent";
+  from: string;
+  kind: IconKind;
+  question: string;
+  /** The shrimps that show it too, by name. */
+  on: string[];
+  at: number;
+  /** No-side first, yes-side last. */
+  options: { label: string; value: string }[];
+  /** Text only (ADR 0014: no markup, no links that act). */
+  detail?: { fields?: { label: string; value: string }[]; body?: string; note?: string };
+  /** The agent asked to loosen a tool: this ask is that request. */
+  loosening?: { connection: string; tool: string };
+  /** Settled: by whom and how. It stays a moment, then leaves. */
+  answered?: { value: string; label: string; by: "phone" | "shrimp" | "hub"; name?: string };
+}
+
+export interface RoleItem {
+  id: "assistant" | "cheap";
+  title: string;
+  what: string;
+  /** `claude-code`, `api`, or `none` when the role is off. */
+  provider: string;
+  via: string;
+  model: string;
+  /** Where an API provider is (its host); never a key. */
+  address?: string;
+  /** What the hub is set up with: the phone picks among these, nothing new. */
+  choices: { provider: string; via: string; models: string[] }[];
+  /** `off`, `stopped`, `ready`, `busy`, `failed`. */
+  state: string;
+}
+
+export interface SettingsState {
+  roles: RoleItem[];
+  secrets: { store: string; bound: string; strongest: boolean; others: string[] };
+  leaves: string;
+}
+
+/** A shrimp's screen: the scene and the widgets it names (each its spec with its state). */
+export interface ScreenState {
+  scene: Scene;
+  widgets: Record<string, unknown>;
+}
+
+export interface TopicData {
+  hub: HubState;
+  shrimps: ShrimpItem[];
+  apps: AppItem[];
+  connections: ConnectionItem[];
+  asks: AskItem[];
+  settings: SettingsState;
+}
+
+// ---------- hub → phone: the messages ----------
+
+export interface OwnerWelcome {
+  t: "owner-welcome";
+  owner: number;
+  hub: { id: string; name: string; version: string };
+  phone: { name: string; fingerprint: string };
+  now: number;
+  /** The requests this hub knows. */
+  ops: string[];
+}
+
+/** Why the hub ends the owner role: the phone is not (or no longer) paired, or not a phone. */
+export const OWNER_REFUSALS = [
+  "not-paired",
+  "not-a-phone",
+  "sign-in",
+  "version",
+  "invalid",
+] as const;
+export interface OwnerError {
+  t: "owner-error";
+  code: (typeof OWNER_REFUSALS)[number];
+  message: string;
+}
+
+/** A request's failure: `fix` is a sentence for the person. */
+export const OWNER_ERROR_CODES = [
+  "unknown",
+  "invalid",
+  "not-found",
+  "conflict",
+  "refused",
+  "timeout",
+  "unavailable",
+] as const;
+export type OwnerErrorCode = (typeof OWNER_ERROR_CODES)[number];
+
+export type OwnerResponse =
+  | { t: "res"; id: number; ok: true; result: Record<string, unknown> }
+  | {
+      t: "res";
+      id: number;
+      ok: false;
+      error: { code: OwnerErrorCode; message: string; fix: string };
+    };
+
+export interface OwnerSnapshot {
+  t: "snapshot";
+  topic: Topic;
+  data: unknown;
+}
+
+export interface OwnerChange {
+  t: "change";
+  topic: Topic;
+  /** List topics: the items that are new or changed. */
+  set?: { id: string }[];
+  /** List topics: the ids that went. */
+  del?: string[];
+  /** List topics: every id in order, when the order or the membership moved. */
+  order?: string[];
+  /** Object topics and screens: the whole new value. */
+  data?: unknown;
+}
+
+/** Results of requests, by op (what `res.result` holds). */
+export interface OwnerResults {
+  subscribe: Record<string, never>;
+  unsubscribe: Record<string, never>;
+  answer: { counted: true } | { counted: false; by: string; value: string; label: string };
+  "set-approval": { before: "runs" | "asks"; after: "runs" | "asks" };
+  "set-app": { on: boolean };
+  "forget-shrimp": Record<string, never>;
+  "pair-open": { session: string; until: number };
+  "pair-submit":
+    | { ok: true; shrimp: string }
+    | { ok: false; reason: "wrong-code"; triesLeft: number }
+    | { ok: false; reason: "paused" | "no-shrimp" | "closed" };
+  "pair-close": Record<string, never>;
+  "hand-over": Record<string, never>;
+  "sign-in-start": {
+    attempt: string;
+    url: string;
+    site: string;
+    scopes: { scope: string; words: string }[];
+    expiresAt: number;
+    /** Where the provider sends the browser back (the hub's; the app catches or the user pastes). */
+    redirect: string;
+  };
+  "sign-in-finish": { ok: boolean; text: string };
+  "sign-in-cancel": Record<string, never>;
+  "set-role": { provider: string; model: string };
+}
+
+export type OwnerEvent =
+  /** A sign-in ended (here, by a paste, on the hub's machine, or ran out). */
+  | { kind: "sign-in"; attempt: string; connection: string; ok: boolean; text: string }
+  /** A pairing session moved on: a shrimp asks, checking, a wrong code, paired, closed. */
+  | {
+      kind: "pairing";
+      session: string;
+      step: "asking" | "checking" | "wrong-code" | "dropped" | "paired" | "closed";
+      shrimp?: string;
+      triesLeft?: number;
+      reason?: string;
+    };
+
+export type OwnerHubMessage =
+  | OwnerWelcome
+  | OwnerError
+  | OwnerResponse
+  | OwnerSnapshot
+  | OwnerChange
+  | { t: "event"; event: OwnerEvent };
+
+// ---------- parsing ----------
+
+function parse<T>(schema: z.ZodType<T>, text: string): Parsed<T> {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return { ok: false, error: "not JSON" };
+  }
+  const r = schema.safeParse(json);
+  if (r.success) return { ok: true, message: r.data };
+  const first = r.error.issues[0]!;
+  const at = first.path.length ? first.path.join(".") : "message";
+  return { ok: false, error: `${at}: ${first.message}`.slice(0, 200) };
+}
+
+/** What the hub reads from a phone. */
+export const parseOwnerMessage = (text: string): Parsed<OwnerPhoneMessage> =>
+  text.length > MAX_OWNER_MESSAGE
+    ? { ok: false, error: "message too large" }
+    : parse(OwnerPhoneMessage, text);
+
+/** What the phone reads from the hub: JSON with a known `t` (the hub is trusted for shapes). */
+export function parseOwnerHubMessage(text: string): Parsed<OwnerHubMessage> {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return { ok: false, error: "not JSON" };
+  }
+  const t = (json as { t?: unknown } | null)?.t;
+  if (
+    typeof t === "string" &&
+    ["owner-welcome", "owner-error", "res", "snapshot", "change", "event"].includes(t)
+  )
+    return { ok: true, message: json as OwnerHubMessage };
+  return { ok: false, error: `not an owner message (t: ${String(t)})` };
+}

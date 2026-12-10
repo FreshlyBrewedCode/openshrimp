@@ -23,8 +23,11 @@ export const PAKE_MAC_BYTES = 32;
 
 export const PakeStart = z.strictObject({
   t: z.literal("pake-start"),
-  /** Where the secret came from: the typed code, or (with the PWA) the QR code. */
-  via: z.enum(["code", "qr"]),
+  /**
+   * Where the secret came from: the typed code, the QR code (scanned by the phone app), or a
+   * phone's own enrolment secret (`join`, ADR 0014: only on the phone's window).
+   */
+  via: z.enum(["code", "qr", "join"]),
   m: Base64url(PAKE_MESSAGE_BYTES),
 });
 export const PakeConfirm = z.strictObject({

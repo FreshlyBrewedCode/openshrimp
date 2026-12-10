@@ -284,8 +284,13 @@ ${q('Open:', 'the right button while it listens or thinks; sending after a pause
 const HEIGHTS = { R5dGridOverflow: 2638, R5dStageHeights: 1460, R5dStage: 2454, R5dStageAsk: 1296, R5dArrivals: 1696, R5dTalk: 2402, R5dTalkFlow: 1579 };
 if (process.env.R5D_HEIGHTS) Object.assign(HEIGHTS, JSON.parse(process.env.R5D_HEIGHTS));
 const all = [overflow, heights, revised, askWaits, vs, talk, flow];
-for (const b of all) {
-  const html = board(b.title, b.w, HEIGHTS[b.file], b.over, b.h1, b.sub, b.body).replace(B.CSS0, B.CSS);
-  fs.writeFileSync(path.join(OUT, `${b.file}.dc.html`), html);
+if (require.main === module) {
+  for (const b of all) {
+    const html = board(b.title, b.w, HEIGHTS[b.file], b.over, b.h1, b.sub, b.body).replace(B.CSS0, B.CSS);
+    fs.writeFileSync(path.join(OUT, `${b.file}.dc.html`), html);
+  }
+  console.log(all.length, 'boards written:', all.map((b) => b.file).join(' '));
 }
-console.log(all.length, 'boards written:', all.map((b) => b.file).join(' '));
+
+// The pieces round 7 builds on (r7-boards.cjs).
+module.exports = { bub, dotsAt, stage, pop, pill, approve, sorted, wayA, gFull };

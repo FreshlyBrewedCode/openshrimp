@@ -11,7 +11,8 @@
   [ADR 0010](0010-device-pairing-flow-and-link-encryption.md) (the device key, the pinned hub,
   the encrypted link, setup over USB), [ADR 0013](0013-the-secret-store.md) (the owner's key), and
   on the desk build's safe mode (#169: `healthy`) and setup over USB (#168: secret-free images).
-  The numbers from the board come from the spike's night run; "estimated" means so.
+  **Measured on the board on 2026-12-10 (phase 2):** see "Measured on the board"; it found one
+  blocker in ESP-IDF's own image check, which the tasks below now start with.
 
 ## In short
 
@@ -432,6 +433,57 @@ mbedTLS out of the WebSocket transport (up to 144 KB); the glyphs in an assets p
 own (the app to about 2.8 MB, a second thing to update in step). Bluetooth is not linked: nothing to
 win there.
 
+## Measured on the board (2026-12-10, spike #155 phase 2)
+
+The desk board (ESP32-C6, 16 MB), the user's hub on the LAN, the desk build plus the spike
+(`spike/155-ota-b`), secret-free images signed with a throwaway test key.
+
+| What                                 | Measured                                                                                                                                                                                                                                                                          |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The one-time USB flash               | bootloader, the new table, image A, `otadata` erased: 38 s; the MD5 of 0x9000–0xFFFF (NVS, `phy_init`) the same before and after, with the chip held in its ROM loader throughout; the board came up paired, encrypted, settings identical, its Wi-Fi from NVS, healthy at 60.5 s |
+| A full image over the encrypted link | 5,406,464 B in 115–120 s (45–47 KB/s); 5,292,912 B in 94 s (56 KB/s). The estimate (65 s) was too hopeful: the link and the flash together, not the flash alone                                                                                                                   |
+| Heap while receiving                 | free 78–115 KB; the lowest point 43.8 KB (8 chunks of 4 KB in flight); 38.5 KB free at `esp_ota_begin` on one run                                                                                                                                                                 |
+| The signature checks                 | a manifest signed by a key the board does not trust: refused `signature` 6 ms after the offer, nothing written; an unsigned image with developer mode off: refused `unsigned`                                                                                                     |
+| A reset at 40 %                      | the board came back on the image it ran (`ota_0`, not pending); the hub offered again 11 ms after `welcome` and the transfer started at 0                                                                                                                                         |
+| Proving itself                       | `welcome` 10.8 s after boot (the first Wi-Fi join after a USB reset is dropped), healthy at 60.97 s, marked valid at 60.99 s                                                                                                                                                      |
+| The bootloader's rollback            | a new image reset 7.6 s into its first boot: the next boot loaded the slot before (VALID)                                                                                                                                                                                         |
+| The 2-minute rule                    | an image that never reaches its hub: healthy at 60.6 s, marked invalid at 120.09 s, the bootloader then loaded the slot before; back on the hub 6.5 s later                                                                                                                       |
+| Writing the slot                     | the slot's bytes were the image's, every time (MD5 over the whole slot)                                                                                                                                                                                                           |
+
+**The blocker: ESP-IDF's image check fails on this board at this size.** `esp_ota_end` (and
+`esp_ota_set_boot_partition`, which runs the same check) reads the new image's first segment
+through `spi_flash_mmap` and found nonsense in its app description ("Image requires efuse blk rev
+
+> = v294.77" one time, "v149.48" from the other slot; the bytes are `%s` and the like, the running
+> image's data), although the slot's bytes were right. Deterministic, both slots, three images.
+> The likely cause: the running image maps about 5.3 MB of the C6's flash window, and mapping the
+> new image's 3 MB read-only segment in the app gives back the wrong pages. Not root-caused yet.
+> **The pending boots in the run were therefore set up by writing `otadata` by hand over USB** (the
+> entry ESP-IDF would have written: the next sequence number, state NEW), and **ESP-IDF's bootloader
+> verified each image fully and booted it**; the proof, the bootloader's rollback and the 2-minute
+> rule then ran as designed. The way forward, in order:
+
+1. Root-cause it (an ESP-IDF issue to search or file: the C6's MMU pages left to an app of this
+   size; ESP-IDF 5.5.3 and later; a test with a small image proves the path).
+2. If ESP-IDF cannot verify in the app: the firmware writes the `otadata` entry itself after **our**
+   checks (the signed manifest, the SHA-256 of every byte), and leaves the full image check to the
+   bootloader at the next boot, which a bad image fails before it runs (then the slot before boots).
+   Small, and no weaker: the bootloader's check is the same code, run where the mapping is free.
+3. Or a smaller app: the glyphs in their own partition (section 7) halve the mapped size.
+
+**Also found:**
+
+- Safe mode's boot record names an image by its ELF SHA-256, which is all zeros (the app
+  description the spike defines leaves it zero, and `espflash` does not fill it), so "another image
+  starts the count from zero" never fires. An update must not inherit the image before's failures:
+  the record should name an image by its app description's version and the image's appended
+  SHA-256 (`esp_partition_get_sha256` of the running slot).
+- The report after a restart (`proven`, `rolled-back`) was not exercised on the board: it needs
+  `ota_try`, which only a successful `esp_ota_end` path writes.
+- Tooling: `espflash read-flash` of 16 MB hit "corrupt data" over the VM's USB passthrough every
+  time (1 MB pieces with retries work); an `espflash reset` while another program holds the port
+  put the chip into download mode.
+
 ## Consequences
 
 - The protocol gains three messages and one binary frame, version 3 only, with the manifest in
@@ -477,12 +529,17 @@ win there.
   chip or layout, a downgrade, the floor, the version it may replace, unsigned without developer
   mode, the policy table, the proof on safe mode's functions); the hub's side end to end over the
   real link with a fake board; the size breakdown from the ELF.
-- **Not yet:** anything on the board (the night run: the transfer time, the heap, the proof's
-  time, a reset in the middle, both rollbacks, a wrongly signed image refused); a reproducible
-  build compared across two machines; the panel question; the hub's release check.
+- **On the board (2026-12-10):** the layout flash with NVS proven untouched, the transfer, the
+  refusals, a reset mid-transfer, the proof, the bootloader's rollback and the 2-minute rule
+  ("Measured on the board"); ESP-IDF's in-app image check failed (the blocker above).
+- **Not yet:** the switch to the new slot by the firmware itself; the report after the restart; a
+  reproducible build compared across two machines; the panel question; the hub's release check.
 
 ## The tasks to ship it (after the user's decisions)
 
+0. The blocker: ESP-IDF's in-app image check on the C6 at this size (root cause, or the firmware
+   writes `otadata` after its own checks and leaves the full check to the bootloader); safe mode's
+   image id from the version and the image's SHA-256.
 1. Protocol, manifest crate and hub: the messages, `image.ts`, `signing.ts`, `updates.ts`, `device
 update`, `firmware key|sign|verify` (from the spike, reviewed).
 2. Firmware: `ota.rs`, the app description, the table and the bootloader, the trust commands; the

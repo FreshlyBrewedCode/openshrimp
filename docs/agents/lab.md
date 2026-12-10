@@ -173,14 +173,21 @@ overrides it. `?bare` shows just the screen.
   key, every message sealed. **Its key** is a seed in this browser's `localStorage`
   (`openshrimp.simulator.seed`: one identity per browser profile; a private window gets a new one
   per load). **The hub's key** is pinned at pairing (#125): the simulator **pairs like a
-  board**. Not paired, it shows "Looking for a hub · On your hub, run openshrimp device pair";
-  once someone runs that on the hub's machine, it shows six digits under the hub's name ("Type
-  this on your hub"), and after the code is typed "Checking…", then "Paired · as <name>", and it
-  connects over `NK` to the key it pinned (`openshrimp.simulator.hubs` in `localStorage`, per hub
-  URL). A wrong code: "Pairing failed · A new code in 10 s"; three in a row: "Press to try
-  again" (any button). A hub that cannot prove the pinned key: "Can't verify the hub"; the
-  panel's **Forget hub** unpins it and pairs again. The screens are `sim/PairingScreen.tsx`
-  (plain, the device's language; the real look comes with the splash-screen round). **Under
+  board**. Not paired, it shows "Ready to pair · openshrimp device pair" (full orange); once
+  someone runs that on the hub's machine, it shows the QR code and six digits, the hub's name in
+  the byline, and after the code is typed "Checking the code", then the celebration and "Here I
+  am.", and it connects over `NK` to the key it pinned (`openshrimp.simulator.hubs` in
+  `localStorage`, per hub URL). A wrong code: "Wrong code" for 2 s, then the new code ("2 of
+  3"); three in a row: "Pairing paused · Press or tap to retry" (any button or a tap). A hub that
+  cannot prove the pinned key: "Can't verify the hub"; the panel's **Forget hub** unpins it and
+  pairs again. The screens are design round 7's as the board draws them (#147, `sim/splash.ts`
+  and `sim/Splash.tsx`, the core's numbers): the title card while it connects ("Connected" held
+  1.2 s, then the first pane grows over it), P2 with the QR code of the pairing address
+  (`pairingAddress` from the link's WebAssembly, encoded by `uqr` at version 6, level M: the
+  same modules as the core, tested against `crates/shrimp-core/tests/pairing-qr.json`; a tap on
+  it or the middle button shows it larger), the "Reconnecting" strip and the sleeping card after
+  two minutes. `#/splash` draws every state (`?bare#/splash?state=<name>`: one at 480 × 480, the
+  names of `shrimp-render --bin splash`). **Under
   `serve --dev`** (the lab's dev flow, `bun run demo`) the hub gives its key at `GET /link-key`
   and lets the unpaired key in: no pairing. The page closes its link on `pagehide`.
 - **Status line** (right side): _Connected to the hub · encrypted · n widgets_ (or _not
@@ -188,9 +195,9 @@ overrides it. `?bare` shows just the screen.
   reconnecting …_ (the last screen stays, time values keep ticking, retries every 0.5–4 s) or _Hub
   not running at … Start it with: openshrimp serve_. A hub that refuses the device (version,
   catalog) ends the retries and says why.
-- **Empty screen:** black. The shrimp fills empty states in the design language, but principle 9
-  says black when calm and the OS's empty scene is exactly that; a drawn "All clear" can come with
-  the device's own idle state.
+- **Empty screen:** the empty state (#147, E1): black but for a shrimp of 36 in the orange at
+  half strength, stepping 2 units round a square every 15 s (the scenario simulator draws it
+  too, on the scenario's clock). Never beside a widget, never while the hub is away.
 - **Clock:** time values (`$elapsed`, `$countdown`, `$progress`) tick on the browser's clock,
   corrected by the hub's clock from `welcome`.
 

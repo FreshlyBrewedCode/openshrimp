@@ -28,23 +28,23 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 
 ## What it does
 
-| Module                | What                                                                                                                                                                                                    |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`             | The loop: network, button and serial events over one channel; at rest a redraw per batch and per tick, a move's frames on their schedule                                                                |
-| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout); `/device` or `/device?v=3`, sealing and opening (#132)              |
-| `link.rs`             | The link thread (#132): the version 3 handshakes (`NK`; pairing inside `NX`) on a 12 KB thread, frames in over a channel                                                                                |
-| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device                                                                                                    |
-| `buttons.rs`          | BOOT, PWR, KEY (left to right) polled and debounced; their edges run the core's one clock for presses (`press`), the table is `buttons::TABLE`                                                          |
-| `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                                                                                 |
-| `motion.rs`           | A move between two frames: the core's content morph on an absolute frame schedule, the crisp fallback, and its numbers                                                                                  |
-| `keys.rs`             | The device key (Ed25519 seed in NVS), the hub it is bound to (version 2) and the hub it pinned at pairing (version 3)                                                                                   |
-| `console.rs`          | Serial commands from the USB port: `forget-hub`, `pair-code`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then); `talk`, `talk-stop`, `scene`, `mic` for measuring |
-| `audio.rs`            | Voice capture (#123): the ES7210 on the PMIC's I2C bus, I2S at 16 kHz, the audio task, the binary audio frames to the link (or a bench sink), the level                                                 |
-| `bench.rs`            | Hub messages made on the board for measuring (`talk`, `talk-stop`, `scene`): the overlay in any state, widgets and scenes for moves                                                                     |
-| `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                                                                                              |
-| `screens.rs`          | The device's own screens, made of the same widgets: boot, "no hub", "not paired", "sign-in failed", "other hub", the "No hub" strip; pairing's (the code, "Can't verify", …)                            |
-| `screen.rs`           | Draws a display list in column strips, right to left; skips strips (and rows) whose commands did not change                                                                                             |
-| `panel.rs`, `pmic.rs` | The CO5300 over QSPI (brightness, sleep, wake), the AXP2101's rails, the panel's power-cycle reset, the battery and the power key (read), the power-off                                                 |
+| Module                | What                                                                                                                                                                                                     |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`             | The loop: network, button and serial events over one channel; at rest a redraw per batch and per tick, a move's frames on their schedule                                                                 |
+| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout); `/device` or `/device?v=3`, sealing and opening (#132)               |
+| `link.rs`             | The link thread (#132): the version 3 handshakes (`NK`; pairing inside `NX`) on a 12 KB thread, frames in over a channel                                                                                 |
+| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device                                                                                                     |
+| `buttons.rs`          | BOOT, PWR, KEY (left to right) polled and debounced; their edges run the core's one clock for presses (`press`), the table is `buttons::TABLE`                                                           |
+| `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                                                                                  |
+| `motion.rs`           | A move between two frames: the core's content morph on an absolute frame schedule, the crisp fallback, and its numbers                                                                                   |
+| `keys.rs`             | The device key (Ed25519 seed in NVS), the hub it is bound to (version 2) and the hub it pinned at pairing (version 3)                                                                                    |
+| `console.rs`          | Serial commands from the USB port: `forget-hub`, `pair-code`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then); `talk`, `talk-stop`, `scene`, `mic` for measuring  |
+| `audio.rs`            | Voice capture (#123): the ES7210 on the PMIC's I2C bus, I2S at 16 kHz, the audio task, the binary audio frames to the link (or a bench sink), the level                                                  |
+| `bench.rs`            | Hub messages made on the board for measuring (`talk`, `talk-stop`, `scene`): the overlay in any state, widgets and scenes for moves                                                                      |
+| `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                                                                                               |
+| `screens.rs`          | What shows without the hub's scene (#147): `moment` maps a `Why` to the splash's title card or a pairing screen (`shrimp_core::splash`), the version 2 refusals' plain widgets, the "Reconnecting" strip |
+| `screen.rs`           | Draws a display list in column strips, right to left; skips strips (and rows) whose commands did not change                                                                                              |
+| `panel.rs`, `pmic.rs` | The CO5300 over QSPI (brightness, sleep, wake), the AXP2101's rails, the panel's power-cycle reset, the battery and the power key (read), the power-off                                                  |
 
 **The connection** (protocol version 2, `packages/protocol/README.md`, "Sign-in"): the hub
 sends `challenge` when the socket opens; the board signs it and answers `hello` (profile
@@ -61,23 +61,26 @@ hub sends right after the upgrade (the `challenge`) waits until more data comes 
 with the client's own ping (spike #9 saw this as "the first message is 10 s late"). The firmware
 sends a WebSocket ping as soon as the socket opens; the hub's pong releases the challenge (it arrives 5 to 410 ms after the socket opens).
 
-**Screens:** the device's own screens are catalog-2 widgets (`screens.rs`, #68): the byline's
-kind icon and name, a headline, a detail; `cargo run --release -p shrimp-render --bin control --
-out.png` draws them after the control centre's (the same display lists the board draws).
+**Screens:** design round 7's splash (#147, [The splash, the pairing moment and the empty
+state](#the-splash-the-pairing-moment-and-the-empty-state-147)); `cargo run --release -p
+shrimp-render --bin pairing <out-dir>` draws what the board shows for each case through the
+firmware's own `screens::moment` (the same display lists).
 
-- **Boot:** orange from edge to edge, the shrimp (the `agent` icon) and "ShrimpOS" in the byline,
-  the version (`v0.1.0`) as the headline, the commit and "starting". It stays until Wi-Fi is up
-  (at least 1.5 s).
-- **No hub:** black, the device's icon and "ShrimpOS", "No hub" and why in the detail:
-  "joining Wi-Fi", "hub not answering", "refused: <code>" (a fatal `error`), or "Not set up / no
-  Wi-Fi in this build". Shown until the hub's first scene.
+- **The title card** from the first frame (before Wi-Fi starts: the orange shrimp and the word),
+  "Joining Wi-Fi", "Connecting to <the pinned hub>" ("the hub" when it has no name or the name
+  does not fit), "Connected" held until the splash has been up 1.2 s; then the hub's first pane
+  grows over it (a move from the empty frame with the card drawn under the panes). "Set me up over
+  USB" (no Wi-Fi baked in) and "Ready to pair" (looking for a window, or asking after the hub's
+  notice) are full orange. "Hub too old" carries the warning badge.
 - **The hub away** (the link dropped after the hub was there): the hub's last scene stays, its
-  time values keep ticking, and after 3 s (so a quick hub restart does not flash it) a strip
-  rises over the bottom edge: the device's icon, "No hub" and "hub away" (or "joining Wi-Fi"),
-  black, or grey over a black pane. It sinks again when the hub is back. Buttons still work:
-  presses wait for the link (below).
-- **The sign-in's screens**, black like "no hub", shown at once (no grace) and kept while the
-  hub keeps answering the same way. The plain column, no mark: the full-screen outcome a mark
+  time values keep ticking, and after 3 s (so a quick hub restart does not flash it) the strip
+  rises over the bottom edge: the device's icon, "Reconnecting" and the hub's name (or "hub
+  away" / "joining Wi-Fi"). After two minutes without the hub (from boot too) the sleeping
+  card: "No hub since HH:MM" when the device knows its zone (`utcOffset`), else "No hub"; when a
+  connection gets under way the splash connects again. Buttons still work: presses wait for the
+  link (below).
+- **The sign-in's screens** (version 2's refusals; plain catalog-2 widgets, not redesigned),
+  black, shown at once (no grace) and kept while the hub keeps answering the same way. The plain column, no mark: the full-screen outcome a mark
   makes drops the detail under a two-line headline, and the detail says what to do.
   - **Not paired** (the hub's `not-paired`): "key 21fe-31df-a154" (the key's fingerprint) in the
     byline, "Not paired", "add it on the hub".
@@ -88,6 +91,41 @@ out.png` draws them after the control centre's (the same display lists the board
 - **The hub's scene**, redrawn when a message changes something on screen and when a time value
   on it ticks; a new scene moves there (Motion, below).
 - **Dimmed, then dark** after a while without a press or news (Dim and screen off, below).
+
+## The splash, the pairing moment and the empty state (#147)
+
+Design round 7 ([design README](../design/README.md#the-splash-the-pairing-moment-the-empty-state-round-7),
+`R7Build`). The main loop keeps the decision (`Showing`: `NoHub(Why)` mapped by
+`screens::moment`, `Connected`, `Handover`, `Hub`), the core draws (`shrimp_core::splash`).
+
+- **Drawing:** a splash moment is its own display list (cached until the moment changes); its
+  frame has no panes. When the hub's scene arrives, the move from that empty frame takes what
+  the splash drew last as an **underlay** (`splash::insert_under`: after the screen clip and the
+  black fill, before the panes), so the first pane grows over the card or the celebration. The
+  empty state's shrimp is the same kind of underlay under an empty scene.
+- **The hand-over:** `Paired` starts `Handover`; a second `Overlay` (not the hub's talk) is fed
+  `Handover::talk`: idle for 3 s (the celebration), then "Here I am." (rise 640 ms, 4 s), then
+  idle (it sinks); the celebration is dimmed under it with the overlay's `dim`. The `NK`
+  connection and the hub's scene come meanwhile; the scene waits until the hand-over ends.
+- **The QR code:** at the code, `shrimp_link::address` (the device key, the session's QR
+  secret) encoded by `Qr::encode` once per code (`NUM|pair|qr_us=…|modules=41`). The middle
+  button or a tap on the white pane shows it alone; any button or tap goes back.
+- **The empty state:** drawn while the hub's scene has no pane at all and the link is there;
+  its step from the clock since boot (`splash::empty_step`), a wake-up at the next step, which
+  redraws its two boxes (the strip cache skips the rest): `NUM|empty_frame|…`. No wake-up while
+  the panel is dark, a preview or the tiles show: the empty state never holds the screen on.
+- **Too low to start:** at boot on the battery (no USB) at or under 2 % the card shows 3 s,
+  then the power goes (`tune poweroff=dry` boots on).
+- **The control centre:** the tiles' corner shows the device's name (`welcome`'s `name`);
+  "This shrimp" has Back and Forget (Pair when not paired), answered by a tap or a hold of left
+  or right; Forget asks "Forget <hub>?" (the OS's question, like "Power off?") and then does
+  what the serial `forget-hub` does. "Can't verify the hub": the middle button or a tap opens
+  "This shrimp".
+- **To measure on the board** (night window): the title card's and the pairing screens' frames
+  against the budget (`NUM|redraw`, `NUM|msg_to_flush_us`), the arrival over the card, the
+  hand-over's frames (`NUM|talk_frame` does not count them: the hand-over's overlay is its own),
+  `NUM|empty_frame` and that the panel still dims and goes off with an empty scene, free heap,
+  flash.
 
 ## Keys and pairing by hand
 
@@ -154,12 +192,13 @@ the sessions are host-tested in `shrimp_core::link` (feature `link`, the firmwar
 
 **Pairing on the board:** frame 1 (`NX`), the hub's frame 2 (its key and name), then a fresh
 code from the hardware RNG (radio on) on the panel: black, the hub's name in the byline, the six
-digits as the hero (`481 516`), "type it on your hub". `openshrimp device pair` asks for them;
-"Checking", then `pake-confirm` is checked before the board sends `pair` (signed over `h`);
-`paired` pins the hub (NVS) and the board reconnects with `NK` after 1.5 s ("Paired"). A wrong
-code: "Pairing failed", a new code after 10 s; three in a row: a board that has version 2 goes
-back to it (notices ignored for a minute), a board that looks stops ("press to try again": any
-button). The serial command `pair-code` prints the code while it is on screen (for setup at the
+digits (P2, with the QR code of the pairing address; #147). `openshrimp device pair` asks for
+them; "Checking the code", then `pake-confirm` is checked before the board sends `pair` (signed
+over `h`); `paired` pins the hub (NVS) and the board reconnects with `NK` after 1.5 s while the
+celebration and the hand-over play (8.3 s in all). A wrong code: "Wrong code" for 2 s, then the
+new code ("2 of 3"); three in a row: a board that has version 2 goes back to it (notices ignored
+for a minute), a board that looks stops ("Pairing paused · Press or tap to retry": any button or
+a tap). The serial command `pair-code` prints the code while it is on screen (for setup at the
 cable without eyes on the panel); nothing else prints it.
 
 **Pinned:** `NK` to the pinned key; frame 2 must verify and name the pinned hub id, then `hello`
@@ -168,8 +207,8 @@ replaced, or someone in the middle), or frame 2 does not verify: **"Can't verify
 boot"**, tried again every 2 s, never in clear text. A hub that answers `?v=3` in clear text:
 "Hub too old" (every 5 s). `not-paired` over a verified `NK` link (`device remove`): the pin is
 forgotten and the board looks for a window. **The way back** from either: forget the hub (the
-serial `forget-hub`, or KEY held 3 s at boot: back to version 2). A long press in the control
-centre's hub tile comes with design round 7.
+serial `forget-hub`, KEY held 3 s at boot, or **Forget** in "This shrimp" behind the control
+centre's hub tile, after "Forget <hub>?"; #147): back to version 2.
 
 **NVS** (namespace `shrimp`, `shrimp_core::link::store`, host-tested against the desk board's
 keys): pairing **adds** `h0_id` (16 bytes), `h0_key` (32), `h0_name` and never writes `seed`,

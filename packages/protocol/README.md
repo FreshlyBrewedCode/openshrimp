@@ -13,24 +13,24 @@ Version 3 carries the same messages, and the audio chunks, inside an encrypted l
 Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in (`challenge`,
 `key` and `sig` in `hello`, error codes `sign-in` and `not-paired`); version 1 was wave 1.
 
-| `t`         | Direction    | Says                                                                                                                                                                        |
-| ----------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig`                        |
-| `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose`, `toggle`, `dismiss`; optional `n`                                                                     |
-| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`)                                   |
-| `event`     | device → hub | voice: `listen-start` (the overlay listens; `format`, `rate` when audio follows), `listen-end` (send what was said; `text?` ≤ 500: the typed stand-in); see [Voice](#voice) |
-| (binary)    | device → hub | an audio chunk: kind `0x01`, a sequence number, the audio (see [Voice](#voice))                                                                                             |
-| `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                                                      |
-| `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms), its time zone (`utcOffset`, minutes east of UTC; optional). Drop every widget you hold.                                |
-| `define`    | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                                                                              |
-| `patch`     | hub → device | `id`, `rev`, `set[elementKey][prop]` = new whole value                                                                                                                      |
-| `scene`     | hub → device | `scene`: what is on screen (`Scene`, below)                                                                                                                                 |
-| `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                                           |
-| `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                                                      |
-| `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection)                                                                                                            |
-| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, for an approval `approval` (its id), `no` and `yes` (see [Talk](#talk))                                         |
-| `stop`      | hub → device | stop streaming audio: `reason` `cap`, `refused`, `unavailable` or `busy` (see [Voice](#voice))                                                                              |
-| `pairing`   | hub → device | `open`: a pairing window opened (`true`) or closed; to signed version 2 devices only (see [Pairing](#pairing-version-3), "Migrating a device paired the old way")           |
+| `t`         | Direction    | Says                                                                                                                                                                                                       |
+| ----------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig`                                                       |
+| `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose`, `toggle`, `dismiss`; optional `n`                                                                                                    |
+| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`)                                                                  |
+| `event`     | device → hub | voice: `listen-start` (the overlay listens; `format`, `rate` when audio follows), `listen-end` (send what was said; `text?` ≤ 500: the typed stand-in); see [Voice](#voice)                                |
+| (binary)    | device → hub | an audio chunk: kind `0x01`, a sequence number, the audio (see [Voice](#voice))                                                                                                                            |
+| `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                                                                                     |
+| `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms), its time zone (`utcOffset`, minutes east of UTC; optional), the device's name in the hub's list (`name`; optional, #147). Drop every widget you hold. |
+| `define`    | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                                                                                                             |
+| `patch`     | hub → device | `id`, `rev`, `set[elementKey][prop]` = new whole value                                                                                                                                                     |
+| `scene`     | hub → device | `scene`: what is on screen (`Scene`, below)                                                                                                                                                                |
+| `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                                                                          |
+| `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                                                                                     |
+| `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection)                                                                                                                                           |
+| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, for an approval `approval` (its id), `no` and `yes` (see [Talk](#talk))                                                                        |
+| `stop`      | hub → device | stop streaming audio: `reason` `cap`, `refused`, `unavailable` or `busy` (see [Voice](#voice))                                                                                                             |
+| `pairing`   | hub → device | `open`: a pairing window opened (`true`) or closed; to signed version 2 devices only (see [Pairing](#pairing-version-3), "Migrating a device paired the old way")                                          |
 
 A connection: the hub sends `challenge` as soon as the link is open; the device's first message is
 `hello` (signed with the challenge, if the device has a key); the hub answers `welcome`, then a
@@ -444,18 +444,20 @@ fresh code and shows it.
 **Messages** (JSON inside the channel, binary fields unpadded base64url; only on a pair-mode
 link: on a connect link any of them is fatal):
 
-| `t`            | Direction    | Fields                                                 | Says                                                                                                         |
-| -------------- | ------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `pake-start`   | hub → device | `via` (`code`, later `qr`), `m` (33 bytes)             | the user typed the code: SPAKE2 side A                                                                       |
-| `pake-reply`   | device → hub | `m` (33 bytes), `mac` (32 bytes)                       | side B and the device's confirmation                                                                         |
-| `pake-confirm` | hub → device | `mac` (32 bytes)                                       | the hub checked the device's mac; the device checks the hub's                                                |
-| `pake-fail`    | hub → device | none                                                   | the device's mac did not check out: a wrong code. The hub closes; the device counts it, waits 10 s, new code |
-| `pair`         | device → hub | `v` (3), `device`, `profile`, `firmware`, `key`, `sig` | the identity, only after `pake-confirm` checked out: `sig` over the payload with `openshrimp/device-pairing` |
-| `paired`       | hub → device | `name`                                                 | stored on the hub: pin the hub's id, key and name, close, reconnect with `NK`                                |
+| `t`            | Direction    | Fields                                                     | Says                                                                                                                            |
+| -------------- | ------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `pake-start`   | hub → device | `via` (`code`, or `qr` from the phone app), `m` (33 bytes) | the user typed the code (or scanned the QR code): SPAKE2 side A                                                                 |
+| `pake-reply`   | device → hub | `m` (33 bytes), `mac` (32 bytes)                           | side B and the device's confirmation                                                                                            |
+| `pake-confirm` | hub → device | `mac` (32 bytes)                                           | the hub checked the device's mac; the device checks the hub's                                                                   |
+| `pake-fail`    | hub → device | none                                                       | the device's mac did not check out: a wrong code. The hub closes; the device counts it, shows "Wrong code" 2 s, new code (#147) |
+| `pair`         | device → hub | `v` (3), `device`, `profile`, `firmware`, `key`, `sig`     | the identity, only after `pake-confirm` checked out: `sig` over the payload with `openshrimp/device-pairing`                    |
+| `paired`       | hub → device | `name`                                                     | stored on the hub: pin the hub's id, key and name, close, reconnect with `NK`                                                   |
 
 - **One attempt per code:** a code typed runs one PAKE. A wrong one gets `pake-fail`; three per
-  window close the window on the hub. The shrimp stops after three failures in a row and waits
-  for a press ("Pairing failed · press to try again").
+  window close the window on the hub. The shrimp shows "Wrong code" for about 2 s, then its new
+  code (the byline counts the try: "2 of 3"); after three failures in a row it stops and waits
+  for a press or a tap ("Pairing paused · Press or tap to retry"). The limits are one guess per
+  code and three tries, not the pause (design round 7, #147; it was 10 s).
 - **Time:** the device answers each step within 15 s, or the hub ends the attempt (not counted).
   A link that drops or a message out of order ends it too, not counted.
 - A good code with a `pair` whose signature does not hold (another `h`, the sign-in separator)
@@ -495,6 +497,25 @@ seam):
   `openshrimp/device-pairing`.
 - **The code** is drawn by the device, uniform over 000000 to 999999 (rejection sampling on
   32-bit draws), new for every pair-mode connection, shown as `ddd ddd`.
+
+**The pairing address** (#147, `shrimp_link::address`): what the QR code next to the digits
+carries, for the phone app's flow (ADR 0010; the hub's side comes with the app, ADR 0014; today
+the typed digits are the way):
+
+```text
+openshrimp:pair?v=1&k=<the device's Ed25519 public key, 43 characters>&s=<the QR secret, 22 characters>
+```
+
+Both unpadded base64url, exactly in this order and nothing else: 90 ASCII characters, a QR code
+of version 6 at level M in byte mode (41 modules; the device draws 3 units, 6 px, a module).
+The QR secret is 16 bytes from the system's randomness, new for every pair-mode connection like
+the code; scanned, it is the PAKE's password (`qr:` · the 16 bytes) and `pake-start` says
+`via: "qr"`. The device answers either kind. Vector (the vectors' device key, the secret
+`000102…0f`):
+
+```text
+openshrimp:pair?v=1&k=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&s=AAECAwQFBgcICQoLDA0ODw
+```
 
 **Test vectors** (the `NX` session above; the scalars are drawn from fixed bytes):
 

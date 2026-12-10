@@ -28,6 +28,10 @@ and the lab's simulator (the browser), both as WebAssembly. Apache-2.0, like the
   mac; `DevicePake::reply` → `confirm(hub_mac)`; `draw_code`. Today SPAKE2 (`spake2 =0.4.0`) with
   an HKDF/HMAC confirmation bound to `h`, as ADR 0010 proposes, **waiting for spike #110's
   verdict** on the board; CPace would replace the inside of this module only.
+- `address` (#147): the pairing address the QR code carries, `openshrimp:pair?v=1&k=…&s=…`
+  (the device key and a 16-byte QR secret, 90 characters), `parse`, `draw_secret`; a vector in
+  its tests, in the WebAssembly build's (`pairingAddress`, `drawQrSecret`) and in the protocol
+  README.
 - `rng`: `getrandom` as `rand_core` wants it (`esp_fill_random` on the board,
   `crypto.getRandomValues` in WebAssembly).
 - `vectors` (feature `test-vectors`): the fixed-key vectors.
@@ -93,8 +97,9 @@ Built as this section's plan said; the details are in [firmware.md](firmware.md#
   notice (README, "Pairing"), then asks to pair; pinned, it never falls back to clear text
   ("Can't verify the hub", "Hub too old"); `forget-hub` or KEY at boot is the way back.
 - Still open: mDNS browse (the configured address stays), setup over USB for a factory-new
-  board, the QR code, refusing version 2 on the hub, "Forget hub" in the control centre (design
-  round 7). One snow resolver over `curve25519-dalek` 4 would drop the second copy of dalek and
+  board, the hub's side of the QR code (the phone app, ADR 0014; the device shows it and answers
+  `via: "qr"` since #147), refusing version 2 on the hub. "Forget" in the control centre is
+  built (#147). One snow resolver over `curve25519-dalek` 4 would drop the second copy of dalek and
   `sha2` from the image (not done: it changes `shrimp-link` and its WebAssembly build).
 
 ## Pairing on the hub (#125)

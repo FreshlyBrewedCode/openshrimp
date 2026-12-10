@@ -42,6 +42,7 @@ The machine-readable source is [`packages/schema/tokens.json`](../../packages/sc
 | track on orange | `#C9502C` | bar and gauge tracks on the orange surface; the dimmed button on orange |
 | off on grey     | `#6E6964` | the dimmed button on the working surface                                |
 | off on white    | `#B4AEA6` | the dimmed button on the white surface; quiet dots on white             |
+| orange half     | `#80351F` | the empty state's shrimp: the orange at half, as the overlay's dim      |
 
 Every fill is opaque: nothing on the device blends a translucent layer (no blur, no dimming
 overlay). Where something is "dimmed" (the button not chosen) it takes an opaque muted colour of
@@ -376,8 +377,15 @@ power chip would. Where a hold means nothing (left or right on a calm or working
 tiles, right on a notice) nothing shows and the release is a short press however long it took. The middle hold's mark shows the app icon when it opens the control centre and a back
 arrow (`holdBack`) when it began in the control centre and so closes it (#94: "maybe there we
 could have a different icon then. Like a back icon"). The tiles show the time at the top left
-(`HH:MM`, from the hub's `utcOffset` in `welcome`) and "ShrimpOS" dim at the right; the control
-centre's rules and boards: [control-centre.md](rounds/control-centre.md#decided-and-built).
+(`HH:MM`, from the hub's `utcOffset` in `welcome`) and **the device's name** dim at the right (as
+the hub knows it, `welcome`'s `name`; "ShrimpOS" before a hub has named it; round 7). **"This
+shrimp"**, behind the hub tile, names the device as its headline, its hub, key and version, with
+two buttons answered like an ask's: **Back** and **Forget** (a tap, or a hold of left or right;
+a short middle is Back). Forget asks first, the OS's own question on orange, "Forget <hub>?"
+(Cancel, Forget), and forgets only the device's side; on a shrimp that is not paired the second
+button reads **Pair**. The control centre's rules and boards:
+[control-centre.md](rounds/control-centre.md#decided-and-built), round 7's
+[`R7Pair`](rounds/png/R7Pair.png).
 
 **Short presses always navigate. Answering is a long press** on the widget you look at: the
 focused widget, the open pane of a stack, or the peek; in an even split (nothing open) the only
@@ -737,17 +745,64 @@ The hero icon (`kind: "agent"`) and a component of the kit, not the theme (`R2Sh
 celebrating shrimp with confetti ends a flow; the assistant's orange shrimp (`assistant`) is kept
 for elevated moments: the celebration and the [shrimp overlay](#the-shrimp-overlay-talking) (the
 toast of round 5 is dropped); playful state shrimps are for the multi-entity grid of a later
-round.
+round. **The splash's shrimp** (round 7) is the mark at 88: orange on black while the device gets
+on by itself, black on full orange when it is your turn, asleep in the dim grey when the hub is
+away; the overlay's shrimp is unchanged. (Round 7's first pass, "white is the OS, orange is the
+assistant", is dropped.)
 
-## Pairing and handoff
+## The splash, the pairing moment, the empty state (round 7)
 
-QR code as the entry point for pairing, ending in the celebration (`R4Handoff.png`; the device's
-own widgets take `kind: "device"`). Pair 2's code to compare is superseded by
-[ADR 0010](../adr/0010-device-pairing-flow-and-link-encryption.md): the shrimp shows a QR code
-and six digits that the user types on the hub's side, with no Yes on the shrimp. That screen
-belongs to the splash screen and gets its own design round. A step that moves to the phone
-shows the handoff glyph and stays calm while you are away; the answer comes back as a notice
-with a check.
+Chosen on 2026-12-10 ([round-7-touch-splash-pairing.md](rounds/round-7-touch-splash-pairing.md),
+boards `R7Splash`, `R7Pair`, `R7Empty`; **`R7Build`** is the builders' sheet: positions, sizes,
+type, tokens, times). Built in the core (`shrimp_core::splash`), the firmware and the simulator
+(#147).
+
+**The splash, A · the title card.** The mark (88) at (76, 32), "ShrimpOS" (36 / 38, 700) at top
+126, a line at 168, then three dots of 8 at 200 or a second line at 190: a fixed grid, so nothing
+jumps between states. Black with the orange shrimp while it gets on by itself (cold boot, "Joining
+Wi-Fi" with the first dot, "Connecting to <hub>" with the second, "Connected" in warm white with
+all three; "Hub too old" with a warning badge); **full orange with a black shrimp when it is your
+turn** ("Set me up over USB", "Ready to pair" with the command); the sleeping shrimp in the dim
+grey for "No hub since 14:32"; the battery for "Plug me in · Too low to start" (3 s, then off).
+The lit dots are warm white: the shrimp is the only orange. Nothing on the splash takes a tap.
+
+- **Into the scene:** "Connected" is held until the splash has been up 1.2 s; then the scene
+  arrives as on any empty screen, its first pane growing from the bottom edge over the card
+  (960 ms). With no widget at all the card gives way to the empty state, a cut.
+- **The link drops:** the last scene stays; after 3 s the strip rises at the bottom edge,
+  "Reconnecting" and the hub's name; after two minutes without the hub the sleeping card takes
+  the screen (back again, the splash connects: dots two and three).
+
+**The pairing moment, P2 · two panes.** The QR code of the pairing address
+([ADR 0010](../adr/0010-device-pairing-flow-and-link-encryption.md)) in a warm white pane of
+148: **version 6, level M, 41 modules of 3 units** (6 px, whole pixels), 123 at (58.5, 12.5);
+under a gap of 2 a black pane with the byline (the device's icon, "Pair", the hub's name) and
+the six digits at 40 / 42 (`481 516`). A tap on the code or the middle button shows it alone at
+4 units a module (164); a tap or any button goes back. The typed digits are the way today; the
+phone app scans the code later (ADR 0014). Then:
+
+- "Checking the code", three dots, under a second;
+- **the celebration:** seven still confetti, a warm white disc with a check, "Paired · with
+  <hub>", 3 s, **no shrimp** (on the phone it is still saying goodbye); **the hand-over:** the
+  overlay's shrimp rises over it, dimmed, and says "Here I am." (4 s), sinks, and the hub's first
+  pane grows over the celebration;
+- **a wrong code** is no alarm and short: "Wrong code" with the cross badge, "A new code follows",
+  **2 s**, then the new code at once, its byline counting "2 of 3"; after the third "That was the
+  third", then "Pairing paused · Press or tap to retry";
+- **"Can't verify the hub"** (a paired shrimp whose hub answers with another key): the warning
+  badge, the hub's name and "retrying"; no button that pairs again: the way out is "This shrimp"
+  (the middle button or a tap), Forget, and the confirm.
+
+**The empty state, E1 · the shrimp alone** (the screen must not look switched off): with no widget
+at all, one shrimp of 36 (the heavy cut) in the **orange at half** (`orangeHalf`), its eye black,
+nothing to read. Its centre steps 2 units round the square (72, 72)–(168, 168) every 15 s, its
+position taken from the clock (nothing stored; a lap in 48 minutes); a step redraws its box of 40. It follows the screen's dim and off timers and never holds the screen on, is no touch target,
+never shows beside a widget nor while the hub is away or before the first `welcome` (those are
+the splash's); the first widget's pane grows over it.
+
+**Handoff:** a step that moves to the phone shows the handoff glyph and stays calm while you are
+away; the answer comes back as a notice with a check (`R4Handoff.png`; Pair 2's code to compare
+is superseded by ADR 0010).
 
 ## Proposed, not yet confirmed by the user
 
@@ -767,7 +822,10 @@ with a check.
   - count" at a third, "Packing 2/4" at strip).
 - Touch on the panel (#145): the top edge's band of 4 mm, the roster by touch, touch latency
   (the pressed option within two frames), false touches; built, to be tried on the board.
-- The QR codes in the boards encode placeholders (`OPENSHRIMP://PAIR/7K2-94Q`, `OPENSHRIMP://PR/482`).
+- The QR codes in the round 4 boards encode placeholders (`OPENSHRIMP://PAIR/7K2-94Q`,
+  `OPENSHRIMP://PR/482`); round 7's encode a real pairing address with made-up values.
+- Round 7 on the panel: the QR code with two or three phones (an AMOLED flickers and reflects),
+  the splash's frames and the empty state's redraw against the frame budget.
 - Bar tracks on the white and orange surfaces appear on no board; the lab picked track on white
   and track on orange (above). Check them on the device.
 - The value weight: round 3's ladder uses 600 at full and half, every later board 700;
@@ -801,7 +859,8 @@ with a check.
 
 ## Board index
 
-Most relevant first: round 5 refined (`R5bSizes`, `R5bLen*`, `R5bCompare`, `R5bOutcomes`,
+Most relevant first: round 7 (`R7Build`, `R7Splash`, `R7Pair`, `R7Empty`, `R7TouchRules`,
+`R7TouchTargets`, `R7TouchOptions`; [round-7-touch-splash-pairing.md](rounds/round-7-touch-splash-pairing.md)), round 5 refined (`R5bSizes`, `R5bLen*`, `R5bCompare`, `R5bOutcomes`,
 `R5bMixed`, `R5bIcons`, `R5bMoments`; [round-5.md](rounds/round-5.md)), round 4 (`R4Outcome`, `R4Handoff`, `R4Elements`, `R4Motion-frame1..4`),
 round 3 (`R3Stack`, `R3Ladder`, `R3Elements`, `R3Motion-frame1..5`), round 2 (`R2Split`,
 `R2Motion-frame1..5`, `R2Status` (palette A chosen), `R2Shrimp`), round 1 (`Main`,

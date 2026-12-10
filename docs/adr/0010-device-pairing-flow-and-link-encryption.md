@@ -51,7 +51,9 @@ Each with the recommendation.
 
 What the build ([#121](https://github.com/FreshlyBrewedCode/openshrimp/issues/121), PR #124;
 [#125](https://github.com/FreshlyBrewedCode/openshrimp/issues/125);
-[#132](https://github.com/FreshlyBrewedCode/openshrimp/issues/132)) and spike #110 changed. The
+[#132](https://github.com/FreshlyBrewedCode/openshrimp/issues/132);
+[#147](https://github.com/FreshlyBrewedCode/openshrimp/issues/147), the pairing moment of
+design round 7) and spike #110 changed. The
 sections below keep the original text; where they disagree, this list wins.
 
 **From spike #110 (SPAKE2 on the C6).**
@@ -167,6 +169,47 @@ sections below keep the original text; where they disagree, this list wins.
     the line that says what to do. The serial `pair-code` prints the code only while it is on
     screen (for setup at the cable).
 27. **The audio settle** drops 8 blocks after a fresh start (160 ms), not 15.
+
+**From the splash and the pairing moment (#147, design round 7).**
+
+28. **A wrong code shows for about 2 s, not 10** (the user: "Why do we wait 10s in between, it
+    seems quite long."): "Wrong code" with the cross badge and "A new code follows" ("That was
+    the third"), then the new code at once, its byline counting the try ("2 of 3"). The board's
+    plan (`FAILURE_PAUSE_MS`, `shrimp_core::splash::WRONG_MS`) and the simulator's client
+    (`failurePauseMs`) wait 2 s; the hub never enforced a pause. **The security is unchanged:**
+    it rests on one guess per code (a fresh code per pair-mode connection, one PAKE per typed
+    code) and the stop after three (the hub closes the window, the shrimp waits for a press or
+    a tap: "Pairing paused · Press or tap to retry"), not on the time between guesses. A wrong
+    code still costs the person a new pairing connection, which the hub limits to one session
+    per window.
+29. **The pairing address is fixed** (section 4's proposal, now built: `shrimp_link::address`,
+    a test vector in the crate, the WebAssembly build and the protocol README):
+    `openshrimp:pair?v=1&k=<device key>&s=<QR secret>`, the Ed25519 public key (32 bytes) and a
+    16-byte secret, both unpadded base64url, in exactly this order: 90 characters, a QR code of
+    version 6 at level M (41 modules) in byte mode. The device draws the secret per pair-mode
+    connection, like the code, and answers `pake-start` with `via: "qr"` with it as the
+    password (`qr:` · 16 bytes); the hub's side of the scan comes with the phone app (ADR 0014),
+    so today the typed six digits are the way, and the screen says so by showing them. Encoded
+    on the device by Nayuki's QR Code generator (`qrcodegen-no-heap =1.8.1`, MIT, no heap) and in
+    the simulator by `uqr` (the same generator in TypeScript): the same modules, tested.
+30. **The screens** are design round 7's (`R7Build`), replacing amendment 26's plain ones: the
+    title card on orange ("Ready to pair", `openshrimp device pair`) while it waits for a window;
+    P2, the QR code in a white pane of 148 over the six digits at 40 in a black one, the hub's
+    name in the byline (a tap or the middle button shows the code alone, 164 units); "Checking
+    the code"; the celebration (confetti, a check, "Paired · with <hub>", 3 s, **no shrimp**),
+    then the overlay's shrimp rises over it, dimmed, and says "Here I am." (4 s), sinks, and the
+    hub's first pane grows over it. "Can't verify the hub" keeps no button that pairs again: the
+    way out is "This shrimp" (the middle button or a tap), **Forget**, and the OS's own question
+    "Forget <hub>?".
+31. **"Forget" in the control centre** (amendment 23's "waits for design round 7"): behind the
+    hub tile, on "This shrimp" (Back and Forget, answered like an ask: a tap, or a hold of left or
+    right), then the confirm. It does what the serial `forget-hub` does (the pinned hub's
+    `h0_*` keys and the version 2 binding go, the device key stays) and never touches the hub's
+    side (`device remove` there). On a shrimp that is not paired the second button is **Pair**:
+    it looks for a window, as the press after three wrong codes does.
+32. **`welcome` names the device** (`name`, optional, additive): the name in the hub's device
+    list, for the control centre's corner and "This shrimp". An older hub sends none, an older
+    device ignores it.
 
 _For someone who has never heard of Noise or a PAKE._
 
@@ -601,13 +644,13 @@ guarantee), and the code is thrown away anyway. In detail:
 
 **What limits the attempts** (proposed numbers):
 
-| Limit                                | Where      | Effect                                                                                                                    |
-| ------------------------------------ | ---------- | ------------------------------------------------------------------------------------------------------------------------- |
-| A fresh code per attempt             | the shrimp | a code is drawn per pair-mode connection and dies with it; a guess that failed is worth nothing later                     |
-| One attempt per code                 | the hub    | a typed code is used for one SPAKE2 run; after a failure the CLI asks for the shrimp's next code                          |
-| Three failed attempts                | the hub    | the window closes ("something else may be answering"); the user opens a new one                                           |
-| Three failed attempts, then a press  | the shrimp | after a failure it waits 10 s before it tries again; after three it stops and shows "Pairing failed · press to try again" |
-| The window: 5 minutes, one at a time | the hub    | pairing exists only while the user asks for it, for one session at a time; other attempts get no reply                    |
+| Limit                                | Where      | Effect                                                                                                                                              |
+| ------------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A fresh code per attempt             | the shrimp | a code is drawn per pair-mode connection and dies with it; a guess that failed is worth nothing later                                               |
+| One attempt per code                 | the hub    | a typed code is used for one SPAKE2 run; after a failure the CLI asks for the shrimp's next code                                                    |
+| Three failed attempts                | the hub    | the window closes ("something else may be answering"); the user opens a new one                                                                     |
+| Three failed attempts, then a press  | the shrimp | after a failure it shows "Wrong code" 2 s, then a new code (amendment 28; was 10 s); after three it stops: "Pairing paused · Press or tap to retry" |
+| The window: 5 minutes, one at a time | the hub    | pairing exists only while the user asks for it, for one session at a time; other attempts get no reply                                              |
 
 So an attacker's chance is at most **3 × 10⁻⁶ per window the user opens** against the hub, and at
 most 3 × 10⁻⁶ per press of a button against a shrimp, and every guess costs it a code the user
@@ -730,8 +773,8 @@ on your phone?", four digits, No / Yes) show the comparison that is dropped.
 | In a pairing session         | the QR code and the code, `481 516`; small: the hub's name | `A shrimp is asking to pair. Type the six digits it shows (Ctrl-C if it shows none):`                                           |
 | Code typed, PAKE running     | "Checking…"                                                | `Checking…`                                                                                                                     |
 | The code matched             | **Pair 3:** celebration, "Paired", the hub's name          | `Name it [shrimp]:` then `Paired: desk (21fe-31df-a154)`                                                                        |
-| The code did not match       | "Pairing failed", then a new code after 10 s               | `That code did not match. Type the new code your shrimp shows.` After three: `Pairing closed: something else may be answering.` |
-| Three failures on the shrimp | "Pairing failed" · "press to try again"                    |                                                                                                                                 |
+| The code did not match       | "Wrong code" for 2 s, then the new code (amendment 28)     | `That code did not match. Type the new code your shrimp shows.` After three: `Pairing closed: something else may be answering.` |
+| Three failures on the shrimp | "Pairing paused" · "Press or tap to retry"                 |                                                                                                                                 |
 | Window closed meanwhile      | back to "Looking for a hub"                                | (the command has ended)                                                                                                         |
 
 If the shrimp in front of the user shows no code while the CLI asks for one, another device holds

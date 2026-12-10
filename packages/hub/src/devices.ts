@@ -47,6 +47,12 @@ const DeviceRecord = z.object({
   device: z.string().optional(),
   profile: z.string().optional(),
   firmware: z.string().optional(),
+  /**
+   * Whether its Yes counts where the hub needs "a Yes on a shrimp" (loosening a connection's
+   * tool from asks to runs). Absent: the default by what it is (`defaultTrust`). Set only by
+   * `openshrimp device trust <name> on|off`; an earlier hub skips it.
+   */
+  trusted: z.boolean().optional(),
 });
 /** A device as `list` shows it: `lastSeen` merged from `devices-seen.json`. */
 export type DeviceRecord = Omit<z.infer<typeof DeviceRecord>, "lastSeen"> & {
@@ -56,6 +62,27 @@ const DeviceFile = z.object({ version: z.literal(1), devices: z.array(DeviceReco
 /** `devices-seen.json`: public key to the ISO time it was last connected. */
 const SeenFile = z.object({ version: z.literal(1), seen: z.record(z.string(), z.string()) });
 const HubFile = z.object({ version: z.literal(1), id: z.string() });
+
+/**
+ * A simulator (the lab's client pairs with a firmware starting with `lab`, as `device list`
+ * shows it): a browser page, not a board on the desk.
+ */
+export function isSimulator(d: { firmware?: string }): boolean {
+  return d.firmware?.startsWith("lab") ?? false;
+}
+
+/**
+ * Whether a device's Yes counts as "a Yes on a shrimp" when its record says nothing: a board
+ * does (paired by the code it shows, or added by hand from the hub's shell), a simulator does not.
+ */
+export function defaultTrust(d: { firmware?: string }): boolean {
+  return !isSimulator(d);
+}
+
+/** What `trusted` is in effect: the record's, else the default. */
+export function trustOf(d: { firmware?: string; trusted?: boolean }): boolean {
+  return d.trusted ?? defaultTrust(d);
+}
 
 const NAME = /^[A-Za-z0-9._-]{1,40}$/;
 
@@ -197,6 +224,19 @@ export class DeviceStore implements DeviceDirectory {
     return gone && { ...gone, lastSeen: null };
   }
 
+  /**
+   * Whether this device's Yes counts as "a Yes on a shrimp" (`device trust <name> on|off`).
+   * Returns the record, or null when no device has that name.
+   */
+  trust(name: string, on: boolean): DeviceRecord | null {
+    const all = this.readDevices();
+    const it = all.find((d) => d.name === name);
+    if (!it) return null;
+    const record = { ...it, trusted: on };
+    this.write(all.map((d) => (d === it ? record : d)));
+    return { ...record, lastSeen: null };
+  }
+
   // ---------- DeviceDirectory (what the hub uses) ----------
 
   get hubId(): Uint8Array {
@@ -208,7 +248,9 @@ export class DeviceStore implements DeviceDirectory {
   lookup(key: string): Paired | null {
     try {
       const d = this.readDevices().find((x) => x.key === key);
-      return d ? { name: d.name, key: d.key, fingerprint: d.fingerprint } : null;
+      return d
+        ? { name: d.name, key: d.key, fingerprint: d.fingerprint, trusted: trustOf(d) }
+        : null;
     } catch {
       return null;
     }

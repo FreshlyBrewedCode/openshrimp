@@ -40,6 +40,11 @@ export interface Paired {
   name: string;
   key: string;
   fingerprint: string;
+  /**
+   * Its Yes counts as "a Yes on a shrimp" (loosening a setting): a board, not a simulator, unless
+   * `device trust` says otherwise (devices.ts `trustOf`). Absent: false (fails closed).
+   */
+  trusted?: boolean;
 }
 
 /** Where the hub looks up keys (the `DeviceStore`, or an in-memory one in tests). */
@@ -52,9 +57,12 @@ export interface DeviceDirectory {
 }
 
 /** Nobody paired, a random hub id: the hub's default when no store is given (tests, embedding). */
-export function memoryDirectory(paired: { name: string; key: string }[] = []): DeviceDirectory {
+export function memoryDirectory(
+  paired: { name: string; key: string; trusted?: boolean }[] = [],
+): DeviceDirectory {
   const hubId = new Uint8Array(randomBytes(HUB_ID_BYTES));
-  const list = paired.map((p) => ({ ...p, fingerprint: fingerprint(p.key) }));
+  // A device given without `trusted` is a board here (the tests' devices are boards).
+  const list = paired.map((p) => ({ trusted: true, ...p, fingerprint: fingerprint(p.key) }));
   return { hubId, lookup: (key) => list.find((p) => p.key === key) ?? null };
 }
 

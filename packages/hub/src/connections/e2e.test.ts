@@ -10,7 +10,7 @@ import { readBrainLog } from "../brain/log.ts";
 import { MemorySecretStore } from "../secrets/index.ts";
 import { serve, type ServeOptions } from "../server.ts";
 import { DeviceStore } from "../devices.ts";
-import { OUTSIDE_YES_REFUSED, TALK_REFUSED } from "../hub.ts";
+import { OUTSIDE_YES_REFUSED, SHRIMP_YES_REFUSED, TALK_REFUSED } from "../hub.ts";
 import { loadLinkKey } from "../link-key.ts";
 import type { HubMessage } from "@openshrimp/protocol";
 import {
@@ -373,6 +373,7 @@ describe("the proxy for the brain", () => {
       lan: false,
       proxied: false,
       encryptedAndPaired: true,
+      shrimp: true,
     });
     expect(bubbles(loop.messages, OUTSIDE_YES_REFUSED)).toHaveLength(0);
     // The board on the LAN listener, version 3, paired: no --remote-talk needed.
@@ -518,6 +519,63 @@ describe("the proxy for the brain", () => {
     expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("runs");
     expect(env.audit().at(-1)).toMatch(
       /^audit: connection mail\/send_mail: set to runs by the brain, after a yes \(device simulator \([0-9a-f-]+\)\)$/,
+    );
+  });
+
+  test("loosening needs a Yes on a shrimp: a paired simulator's does not count until device trust on; its Yes to one action still does", async () => {
+    const outbox = tmpFile();
+    const loosen = {
+      tool: "connection_set",
+      input: { connection: "mail", tool: "send_mail", setting: "runs" },
+    };
+    const env = await start(
+      [
+        [call("mail", "send_mail", SEND), reply("Sent.")],
+        [loosen, reply("Done.")],
+        [loosen, reply("Done.")],
+      ],
+      { connections: { mail: stdio(outbox) } },
+    );
+    // Paired by its code, as the lab's client pairs (its firmware says `lab-sim`).
+    const sim = deviceKey();
+    env.devices.pair("lab", sim.key, {
+      via: "code",
+      device: "lab-sim-1",
+      profile: "square-240",
+      firmware: "lab-sim",
+    });
+    const d = await secure(env.loopUrl, env.serving.linkKey.public, sim, "sim");
+
+    // One outside action: the simulator's Yes counts, as before (any paired, encrypted device).
+    await env.api("", { text: "send it" });
+    await until(() => env.last().state === "approval");
+    d.send(yesTo(env.last().approval));
+    await until(() => env.last().state === "reply");
+    expect(outboxOf(outbox)).toHaveLength(1);
+
+    // Loosening: its Yes does not count; a calm bubble, the question stays open.
+    env.clock.advance(60_000);
+    await env.api("", { text: "send mail without asking me" });
+    await until(() => env.last().state === "approval");
+    d.send(yesTo(env.last().approval, 2));
+    await until(() => bubbles(d.messages, SHRIMP_YES_REFUSED).length === 1);
+    expect(env.last().state).toBe("approval");
+    expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("asks");
+    expect(bubbles(d.messages, OUTSIDE_YES_REFUSED)).toHaveLength(0);
+    // A No from anyone ends it (the CLI here).
+    await env.api("/answer", { yes: false });
+    await until(() => env.last().state === "reply");
+
+    // `device trust lab on` at the hub's shell: the same simulator's Yes now counts, no reconnect.
+    env.devices.trust("lab", true);
+    env.clock.advance(60_000);
+    await env.api("", { text: "really, without asking" });
+    await until(() => env.last().state === "approval");
+    d.send(yesTo(env.last().approval, 3));
+    await until(() => env.last().state === "reply");
+    expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("runs");
+    expect(env.audit().at(-1)).toMatch(
+      /^audit: connection mail\/send_mail: set to runs by the brain, after a yes \(device lab \([0-9a-f-]+\)\)$/,
     );
   });
 

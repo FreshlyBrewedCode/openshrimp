@@ -12,13 +12,21 @@ import { redactSecrets, type SecretStore } from "./secrets/index.ts";
 import { openData, type Data } from "./data.ts";
 import type { WidgetOrder } from "./order.ts";
 import type { DeviceDirectory } from "./device-auth.ts";
-import { Hub, OUTSIDE_YES_REFUSED, systemClock, tokenOwner, type Clock, type Log } from "./hub.ts";
+import {
+  Hub,
+  OUTSIDE_YES_REFUSED,
+  SHRIMP_YES_REFUSED,
+  systemClock,
+  tokenOwner,
+  type Clock,
+  type Log,
+} from "./hub.ts";
 import { handleMcp } from "./mcp.ts";
 import { AppTools } from "./mcp-apps.ts";
 import { Connections } from "./connections/proxy.ts";
 import { connectionsForApps } from "./connections/for-apps.ts";
 import type { AppConnections } from "./apps/mcp.ts";
-import { OUTSIDE_YES_ONLY, type AnswerSource } from "./connections/approver.ts";
+import { OUTSIDE_YES_ONLY, SHRIMP_YES_ONLY, type AnswerSource } from "./connections/approver.ts";
 import { CONNECTIONS_API, handleCallback, handleConnectionsApi } from "./connections/oauth/api.ts";
 import { CALLBACK_PATH, STATE_WORDS } from "./connections/oauth/index.ts";
 import { listenLan, wantsV3, type DeviceSocketData } from "./lan.ts";
@@ -363,12 +371,15 @@ export function serve(opts: ServeOptions): Serving {
         lan: input.link.lan,
         proxied: input.link.proxied,
         encryptedAndPaired: input.link.encryptedAndPaired,
+        shrimp: input.link.shrimp,
       });
       if (!r.ok) {
         log(`talk: an answer from ${by} was refused: ${r.error}`);
         // A Yes to an outside action from a link that may not give it: tell that device, calmly;
         // the question stays open on the hub (and on the other devices) for one that may.
         if (r.error === OUTSIDE_YES_ONLY) hub.talkErrorTo(input.connection, OUTSIDE_YES_REFUSED);
+        // A Yes to loosening a setting from a paired device that is not a shrimp (a simulator).
+        if (r.error === SHRIMP_YES_ONLY) hub.talkErrorTo(input.connection, SHRIMP_YES_REFUSED);
       }
     }
   });

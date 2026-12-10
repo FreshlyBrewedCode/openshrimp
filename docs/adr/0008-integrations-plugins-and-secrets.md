@@ -119,7 +119,10 @@ agents API keeps working as it is. The MCP client, gateway and secrets come afte
 >   link** (ADR 0010, #121, #125). One predicate decides (`mayApproveOutside`); `--remote-talk`
 >   does not open it, nor does `--dev`. A device whose Yes does not count gets a calm bubble
 >   ("I can't take a Yes over this link.") and the question stays open. Tightening applies at once; loosening by the brain needs
->   that Yes. The phone app will not be able to confirm loosening instead.
+>   that Yes. The phone app will not be able to confirm loosening instead. _Amended 2026-12-10:_
+>   loosening needs **a Yes on a shrimp**: a paired device on the encrypted link counts only if
+>   its record trusts it (a board by default, a paired simulator not; `device trust <name>
+on|off`, `mayConfirmLoosening`); one action's Yes stays as above.
 > - **An audit line per proxied call** in the hub log (connection and tool, runs or asked and the
 >   answer, the outcome and its time); arguments and results only in the brain log. Errors a
 >   person fixes (a missing secret, a refused credential, a server down) are told apart from a

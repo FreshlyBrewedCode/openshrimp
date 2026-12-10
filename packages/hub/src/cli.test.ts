@@ -123,6 +123,39 @@ test("device add, list, remove (keys only, fingerprints shown)", () => {
   expect(run("device", "frob", "--config-dir", dir).code).toBe(1);
 });
 
+test("device trust: list shows it, a board on by default, a simulator off, flipped from the shell", () => {
+  const dir = tempDir();
+  const board = deviceKey();
+  const sim = deviceKey();
+  const store = new DeviceStore(dir);
+  store.pair("desk", board.key, {
+    via: "code",
+    device: "c6",
+    profile: "square-240",
+    firmware: "0.1.0",
+  });
+  store.pair("lab", sim.key, {
+    via: "code",
+    device: "lab-sim-1",
+    profile: "square-240",
+    firmware: "lab-sim",
+  });
+  const listed = run("device", "list", "--config-dir", dir).out;
+  expect(listed).toMatch(/^desk .* trusted {2}key /m);
+  expect(listed).toMatch(/^lab .* simulator .* not trusted {2}key /m);
+  const on = run("device", "trust", "lab", "on", "--config-dir", dir);
+  expect(on.code).toBe(0);
+  expect(on.out).toContain('"lab" is trusted');
+  expect(run("device", "trust", "desk", "off", "--config-dir", dir).code).toBe(0);
+  const after = run("device", "list", "--config-dir", dir).out;
+  expect(after).toMatch(/^lab .* trusted {2}key /m);
+  expect(after).toMatch(/^desk .* not trusted {2}key /m);
+  expect(run("device", "trust", "nobody", "on", "--config-dir", dir).err).toContain(
+    'no paired device named "nobody"',
+  );
+  expect(run("device", "trust", "lab", "maybe", "--config-dir", dir).code).toBe(1);
+});
+
 test("device add/remove accept a key or name that starts with a dash (and -- still works)", () => {
   const dir = tempDir();
   let k = deviceKey();

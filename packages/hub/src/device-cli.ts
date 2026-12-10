@@ -1,4 +1,4 @@
-import type { DeviceStore } from "./devices.ts";
+import { isSimulator, trustOf, type DeviceStore } from "./devices.ts";
 
 /**
  * `openshrimp device …`: pairing by hand (ADR 0009, step 1), the list and removal. `device pair`
@@ -9,11 +9,14 @@ export const DEVICE_HELP = `  device pair [--name <name>] [--keep-open]
                                  Pair a shrimp (or the simulator) by the six digits it shows:
                                  opens the running hub's pairing window for 5 minutes
   device add <name> <key>        Pair a device by hand: its Ed25519 public key (base64url)
-  device list                    List paired devices (name, fingerprint, how, last seen)
+  device list                    List paired devices (name, fingerprint, how, last seen, trust)
+  device trust <name> on|off     Whether its Yes counts as "a Yes on a shrimp" (loosening a
+                                 tool from asks to runs); default on for a board, off for a
+                                 simulator
   device remove <name>           Unpair a device; a running hub closes its connection
 `;
 export const DEVICE_USAGE =
-  "usage: openshrimp device pair [--name <name>] [--keep-open] | add <name> <public key> | list | remove <name>";
+  "usage: openshrimp device pair [--name <name>] [--keep-open] | add <name> <public key> | list | trust <name> on|off | remove <name>";
 
 /** Runs a device command; null when the arguments don't make one (print the usage). */
 export function deviceCommand(
@@ -35,18 +38,29 @@ export function deviceCommand(
       const how = d.via
         ? `paired by ${d.via} ${d.pairedAt ?? d.added}`
         : `added by hand ${d.added}`;
-      const what = d.firmware?.startsWith("lab") ? "  simulator" : "";
+      const what = isSimulator(d) ? "  simulator" : "";
+      const trust = trustOf(d) ? "trusted" : "not trusted";
       say(
-        `${d.name}  ${d.fingerprint}${what}  ${how}  last seen ${d.lastSeen ?? "never"}  key ${d.key}`,
+        `${d.name}  ${d.fingerprint}${what}  ${how}  last seen ${d.lastSeen ?? "never"}  ${trust}  key ${d.key}`,
       );
     }
     // A simulator whose browser storage was cleared paired again under a new key; its old entry
     // stays until it is removed.
-    const sims = all.filter((d) => d.firmware?.startsWith("lab"));
+    const sims = all.filter(isSimulator);
     if (sims.length > 1)
       say(
         `${sims.length} simulators: a browser that lost its storage pairs again with a new key. Remove the ones not seen lately: openshrimp device remove <name>`,
       );
+    return 0;
+  }
+  if (action === "trust" && arg && rest.length === 1 && (rest[0] === "on" || rest[0] === "off")) {
+    const d = store.trust(arg, rest[0] === "on");
+    if (!d) throw new Error(`no paired device named "${arg}"`);
+    say(
+      d.trusted
+        ? `"${d.name}" is trusted: its Yes counts as a Yes on a shrimp (loosening a tool from asks to runs).`
+        : `"${d.name}" is not trusted: its Yes does not loosen a tool from asks to runs (one outside action's Yes still counts).`,
+    );
     return 0;
   }
   if (action === "remove" && arg && rest.length === 0) {

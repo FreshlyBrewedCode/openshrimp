@@ -12,6 +12,11 @@
  * Never from an unencrypted device, whatever the flags: `--remote-talk` opens talking, not this.
  * Not from a device on loopback either: any process on the machine can be the unsigned simulator.
  * A No counts from anyone who may answer at all.
+ *
+ * **Loosening a setting (asks → runs) needs a Yes on a shrimp** (`mayConfirmLoosening`): the
+ * CLI key, or an encrypted, paired device whose record trusts it (a board by default; a paired
+ * simulator, a browser page, not unless `device trust <name> on`). The phone may not confirm it.
+ * One outside action's Yes stays with `mayApproveOutside`.
  */
 export type AnswerSource =
   /** `openshrimp say --yes | --no` with the local key. */
@@ -28,6 +33,11 @@ export type AnswerSource =
       lan?: boolean;
       proxied?: boolean;
       encryptedAndPaired?: boolean;
+      /**
+       * Encrypted, paired, and its record trusts it: its Yes counts as "a Yes on a shrimp"
+       * (devices.ts `trustOf`: a board by default, a simulator not). Absent: false.
+       */
+      shrimp?: boolean;
     };
 
 export type DeviceSource = Extract<AnswerSource, { kind: "device" }>;
@@ -43,13 +53,26 @@ export function deviceIsEncryptedAndPaired(s: DeviceSource): boolean {
   return s.encryptedAndPaired === true;
 }
 
-/** Whether a Yes from this source approves a connection's tool (or loosening a setting). */
+/** Whether a Yes from this source approves one call of a connection's tool. */
 export function mayApproveOutside(s: AnswerSource | undefined): boolean {
   if (!s) return false;
   if (s.kind === "cli") return true;
   if (s.kind === "device") return deviceIsEncryptedAndPaired(s);
   return false;
 }
+
+/**
+ * Whether a Yes from this source may loosen a setting (a tool from asks to runs): a Yes on a
+ * shrimp. Stricter than `mayApproveOutside`: an encrypted, paired simulator does not count.
+ */
+export function mayConfirmLoosening(s: AnswerSource | undefined): boolean {
+  if (!mayApproveOutside(s)) return false;
+  return s!.kind === "cli" || (s!.kind === "device" && s!.shrimp === true);
+}
+
+/** Why a Yes to a loosening did not count, for the answerer (the API's error, the log). */
+export const SHRIMP_YES_ONLY =
+  "loosening a setting needs a yes on a shrimp (a paired board, or openshrimp say --yes on the hub's machine); this device may not confirm it (openshrimp device trust <name> on)";
 
 /** Why a Yes did not count, for the answerer (the API's error, the log). */
 export const OUTSIDE_YES_ONLY =
@@ -59,6 +82,8 @@ export const OUTSIDE_YES_ONLY =
 export interface OutsideAsk {
   /** For the log: `mail/send_mail`. */
   tool: string;
+  /** Loosening a setting (asks → runs): only a Yes on a shrimp counts (`mayConfirmLoosening`). */
+  loosening?: boolean;
   /** The bubble's question (short). */
   question: string;
 }

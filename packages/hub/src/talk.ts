@@ -6,6 +6,8 @@ import { cut, LOG_CUT, writeHandover, type BrainLog } from "./brain/log.ts";
 import { approvalQuestion, policyFor, TOOL_POLICY } from "./brain/policy.ts";
 import {
   mayApproveOutside,
+  mayConfirmLoosening,
+  SHRIMP_YES_ONLY,
   OUTSIDE_YES_ONLY,
   type AnswerSource,
   type OutsideAnswer,
@@ -197,6 +199,8 @@ interface Exchange {
     cancelTimer: () => void;
     /** Asked by the hub itself (`askOutside`): settles here, not with the brain. */
     settle?: (yes: boolean, by: string, why?: "no" | "time-out" | "dismissed") => void;
+    /** Loosening a setting: only a Yes on a shrimp counts (`mayConfirmLoosening`). */
+    loosening?: boolean;
   } | null;
   /** Closed by the user (or taken over by the user's sentence): its events are ignored. */
   dismissed: boolean;
@@ -572,6 +576,11 @@ export class TalkFlow {
       this.log(`talk: a yes from ${by} to ${a.tool} does not count (an outside action)`);
       return { ok: false, status: 403, error: OUTSIDE_YES_ONLY };
     }
+    // Loosening a setting: a Yes on a shrimp, not from a paired simulator (or the phone).
+    if (yes && a.settle && a.loosening && !mayConfirmLoosening(source)) {
+      this.log(`talk: a yes from ${by} to ${a.tool} does not count (needs a yes on a shrimp)`);
+      return { ok: false, status: 403, error: SHRIMP_YES_ONLY };
+    }
     if (yes && approval === undefined)
       return {
         ok: false,
@@ -888,6 +897,7 @@ export class TalkFlow {
       x.approval = {
         id,
         tool: ask.tool,
+        ...(ask.loosening ? { loosening: true } : {}),
         cancelTimer,
         settle: (yes, by, why = "no") => resolve(yes ? { yes: true, by } : { yes: false, why, by }),
       };

@@ -403,6 +403,7 @@ export class Connections {
       const answer: OutsideAnswer = this.o.asker
         ? await this.o.asker.askOutside({
             tool: `${label} (setting)`,
+            loosening: true,
             question: cut(`Let ${c} ${toolWords(tool)} without asking from now on?`, REPLY_LIMIT),
           })
         : { yes: false, why: "nobody" };

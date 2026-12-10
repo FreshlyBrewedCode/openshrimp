@@ -95,7 +95,7 @@ export type TalkInput =
        * `encryptedAndPaired`: a version 3 (Noise) link and a key in the paired devices; never
        * from `--remote-talk`, `--dev`, an unsigned or an unpaired device.
        */
-      link: { lan: boolean; proxied: boolean; encryptedAndPaired: boolean };
+      link: { lan: boolean; proxied: boolean; encryptedAndPaired: boolean; shrimp: boolean };
     }
   /** The overlay opened listening on the device (#118). */
   | { kind: "listen-start"; device: string }
@@ -111,6 +111,12 @@ export const TALK_REFUSED = "I can't talk over this link yet.";
  * hub for an answer that counts (`openshrimp say --yes`, a paired shrimp on an encrypted link).
  */
 export const OUTSIDE_YES_REFUSED = "I can't take a Yes over this link.";
+
+/**
+ * The calm bubble a paired device gets when its Yes to loosening a setting does not count: it is
+ * not a shrimp (a simulator, the phone) unless `device trust` says so. The question stays open.
+ */
+export const SHRIMP_YES_REFUSED = "Say Yes on your shrimp.";
 
 /** One connection to a device (a WebSocket now, a GATT link later). */
 export interface DeviceLink {
@@ -1164,6 +1170,13 @@ export class Hub {
                     proxied: Boolean(d.link.proxied),
                     // The same test as `mayTalk`'s own clause, without `--remote-talk`.
                     encryptedAndPaired: d.link.secure !== undefined && d.who!.name !== null,
+                    // Its Yes counts as "a Yes on a shrimp" (loosening a setting): looked up
+                    // now, so `device trust` applies without a reconnect.
+                    shrimp:
+                      d.link.secure !== undefined &&
+                      d.who!.key !== null &&
+                      d.who!.name !== null &&
+                      this.signIn.directory.lookup(d.who!.key)?.trusted === true,
                   },
                 },
       );

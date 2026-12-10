@@ -193,7 +193,8 @@ version 3), or **by hand** (the key from the flash script; the desk board on ver
 nix develop -c bun run hub device pair                    # opens the running hub's window; type the digits, name it
 nix develop -c bun run hub device pair --keep-open        # … for several shrimps, one after the other (Ctrl-C ends)
 nix develop -c bun run hub device add desk <public key>   # by hand: 43 characters of base64url
-nix develop -c bun run hub device list                    # name, fingerprint, how, last seen, key
+nix develop -c bun run hub device list                    # name, fingerprint, how, last seen, trust, key
+nix develop -c bun run hub device trust lab on            # its Yes counts as "a Yes on a shrimp" (or off)
 nix develop -c bun run hub device remove desk             # a running hub closes its connection at once
 ```
 
@@ -234,6 +235,12 @@ transport). Tests: `pairing.test.ts` and, end to end with the simulator's client
   schema skips; a device added by hand keeps exactly its old record. A rollback to the previous
   hub reads the file and lets both keys sign in (tested with the earlier schema). An earlier CLI
   that rewrites the file drops the new fields, nothing else.
+- **Trust: whose Yes is "a Yes on a shrimp"** (`trusted`, optional, an earlier hub skips it):
+  loosening a connection's tool from asks to runs needs it (below). Absent, it follows what the
+  device is: **a board is trusted** (paired by its code, or added by hand at the hub's shell),
+  **a simulator is not** (it pairs with a firmware starting with `lab`; it is a browser page).
+  `device trust <name> on|off` writes it; a re-pairing keeps it; the hub reads it at each answer,
+  so a change applies without a reconnect. `device list` shows `trusted` or `not trusted`.
 - **Simulators** are listed as such (`simulator`). A browser whose storage was cleared has a new
   key and pairs again; the old entry stays with its last-seen time: remove it with
   `device remove <name>`.
@@ -1154,7 +1161,7 @@ nix develop -c bun run hub connection logout gmail       # revoke at the server,
   tool and its arguments, `mail: may I send mail (robin@example.com, I'm late)?`, cut to the
   bubble) and waits; no answer in 120 s is a No. One question at a time; a turn the brain
   started by itself does not interrupt the user's exchange (the call is refused as busy).
-- **Who may say Yes to an outside action** (a connection's tool, loosening a setting): **this
+- **Who may say Yes to an outside action** (one call of a connection's tool): **this
   machine's CLI key** (`openshrimp say --yes`) and a shrimp on an **encrypted (version 3),
   paired link**, on loopback or the LAN (one predicate, `mayApproveOutside` in
   `connections/approver.ts`; hub.ts gives a device's answer `encryptedAndPaired` from
@@ -1164,6 +1171,14 @@ nix develop -c bun run hub connection logout gmail       # revoke at the server,
   with the reason; a device's is logged and gets the calm bubble "I can't take a Yes over this
   link.", to it alone) and the question stays open for an answer that counts; a No counts from
   anyone who may answer. The hub's own approvals (apps, the harness's tools) keep their rule.
+- **Loosening a setting (asks → runs) needs a Yes on a shrimp,** stricter still (the user's
+  decision; `mayConfirmLoosening`): this machine's CLI key, or an encrypted, paired device whose
+  record trusts it (a board by default; see "Trust" under pairing). **A paired simulator does
+  not count by default**, nor will the phone: a browser must not confirm a loosening by itself.
+  Its Yes is refused (the API's 403 names the reason), it alone gets the calm bubble "Say Yes on
+  your shrimp.", and the question stays open; `device trust <name> on` at the hub's shell lets a
+  simulator count (for the lab). One action's Yes is unaffected: any paired device on an
+  encrypted link, simulator included.
 - **A server's own question mid-call** (MCP form elicitation, #137; `connections/elicit.ts`):
   the client offers it when the hub can ask (the hub's own process, not a CLI command). Google's
   servers confirm sensitive calls this way (an `approval_choice` of `ALLOW_ONCE`, "always"

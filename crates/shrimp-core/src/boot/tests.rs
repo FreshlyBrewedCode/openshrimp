@@ -525,3 +525,57 @@ fn leave_needs_both_sides_for_three_seconds_and_fires_on_release() {
     assert!(!l.edge(Top, false, 3200));
     assert!(l.edge(Bottom, false, 3200));
 }
+
+/// Setup over USB × safe mode (#168 × #169): a shrimp with no setup record, or whose stored
+/// Wi-Fi password no longer joins, comes up normally. The network stage completes (the screen says
+/// "Set me up over USB" or "Joining Wi-Fi"), the main loop draws, and the boot is healthy at 60 s
+/// without the hub, so the counter clears. Restarts in that state never lead to safe mode.
+#[test]
+fn no_setup_record_and_a_wrong_password_are_not_boot_failures() {
+    use crate::setup::{self, Loaded, Setup};
+    let net = setup::Net::new("Home 5G", "correct horse", "ws://192.0.2.10:7979/device").unwrap();
+    // A secret-free build and an empty record: not set up, nothing to fail on.
+    let empty = setup::boot(Loaded::None, None);
+    assert!(empty.net.is_none() && !empty.write);
+    assert!(Setup::new(&empty, false).not_set_up());
+    // A record whose password the router no longer takes: set up, it just does not join (the
+    // station's disconnects outside a trial are nobody's business: no action, no panic).
+    let stale = setup::boot(Loaded::Some(net), None);
+    let mut s = Setup::new(&stale, false);
+    assert!(!s.not_set_up());
+    for _ in 0..10 {
+        assert!(s.disconnected(15).is_empty());
+    }
+    // A wrong password typed over USB on a device with nothing set: back to "Set me up".
+    let mut fresh = Setup::new(&empty, false);
+    fresh.command(
+        setup::Command::Wifi {
+            ssid: "Home 5G".into(),
+            pass: "wrong password".into(),
+            hub: Some("ws://192.0.2.10:7979/device".into()),
+        },
+        0,
+    );
+    for _ in 0..3 {
+        fresh.disconnected(204);
+    }
+    assert!(fresh.not_set_up());
+    // The boot: none of that is a fault. Every boot runs all its stages, is healthy without the
+    // hub, and stays in normal mode, also over restarts (clean ones, or the owner's power cycle).
+    assert!(healthy(HEALTHY_FRAMES, HEALTHY_MS));
+    let mut b = decide(None, Reset::PowerOn, IMG);
+    for reset in [
+        Reset::Software,
+        Reset::Software,
+        Reset::PowerOn,
+        Reset::Software,
+    ] {
+        assert_eq!(b.mode(), Mode::Normal);
+        assert!(Stage::ALL.iter().all(|s| b.mode().on(*s)));
+        let left = run(&b, Stage::Healthy);
+        assert_eq!(left.fails, 0);
+        b = decide(Some(left), reset, IMG);
+    }
+    assert_eq!(b.mode(), Mode::Normal);
+    assert_eq!(b.record.fails, 0);
+}

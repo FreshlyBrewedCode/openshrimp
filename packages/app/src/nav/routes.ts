@@ -1,0 +1,143 @@
+/**
+ * The app's places, as hash routes (`#/connections/mail`): the home stack, the screens pushed
+ * on it and the sheets over them. Pure: `parse`, `format`, `parentOf` (where back goes when
+ * there is no earlier entry: a link opened cold), `under` (what a sheet sits on).
+ */
+export type Route =
+  | { name: "home" }
+  | { name: "shrimps" }
+  | { name: "shrimp"; id: string }
+  | { name: "forget"; id: string }
+  | { name: "pair"; first: boolean }
+  | { name: "pair-code"; first: boolean }
+  | { name: "paired"; id: string; first: boolean }
+  | { name: "apps" }
+  | { name: "connections" }
+  | { name: "connection"; id: string }
+  | { name: "sign-in"; id: string }
+  | { name: "other" }
+  | { name: "ask"; id: string }
+  | { name: "settings" }
+  | { name: "role"; id: "assistant" | "cheap" }
+  | { name: "secrets" }
+  | { name: "welcome"; step: 1 | 2 | 3 }
+  | { name: "missing"; path: string };
+
+export const HOME: Route = { name: "home" };
+
+export function parse(hash: string): Route {
+  const raw = hash.replace(/^#/, "") || "/";
+  const [path = "/", query = ""] = raw.split("?");
+  const first = new URLSearchParams(query).has("first");
+  const p = path.split("/").filter(Boolean).map(decodeURIComponent);
+  const [a, b, c] = p;
+  if (p.length === 0) return HOME;
+  if (a === "shrimps") {
+    if (!b) return { name: "shrimps" };
+    if (c === "forget" && p.length === 3) return { name: "forget", id: b };
+    if (p.length === 2) return { name: "shrimp", id: b };
+  }
+  if (a === "pair") {
+    if (!b) return { name: "pair", first };
+    if (b === "code" && p.length === 2) return { name: "pair-code", first };
+    if (b === "done" && c && p.length === 3) return { name: "paired", id: c, first };
+  }
+  if (a === "apps" && p.length === 1) return { name: "apps" };
+  if (a === "connections") {
+    if (!b) return { name: "connections" };
+    if (b === "other" && p.length === 2) return { name: "other" };
+    if (c === "sign-in" && p.length === 3) return { name: "sign-in", id: b };
+    if (p.length === 2) return { name: "connection", id: b };
+  }
+  if (a === "asks" && b && p.length === 2) return { name: "ask", id: b };
+  if (a === "settings") {
+    if (!b) return { name: "settings" };
+    if (b === "secrets" && p.length === 2) return { name: "secrets" };
+    if ((b === "assistant" || b === "cheap") && p.length === 2) return { name: "role", id: b };
+  }
+  if (a === "welcome" && p.length === 2 && (b === "1" || b === "2" || b === "3"))
+    return { name: "welcome", step: Number(b) as 1 | 2 | 3 };
+  return { name: "missing", path };
+}
+
+const enc = encodeURIComponent;
+
+export function format(r: Route): string {
+  const q = "first" in r && r.first ? "?first" : "";
+  switch (r.name) {
+    case "home":
+      return "/";
+    case "shrimps":
+      return "/shrimps";
+    case "shrimp":
+      return `/shrimps/${enc(r.id)}`;
+    case "forget":
+      return `/shrimps/${enc(r.id)}/forget`;
+    case "pair":
+      return `/pair${q}`;
+    case "pair-code":
+      return `/pair/code${q}`;
+    case "paired":
+      return `/pair/done/${enc(r.id)}${q}`;
+    case "apps":
+      return "/apps";
+    case "connections":
+      return "/connections";
+    case "connection":
+      return `/connections/${enc(r.id)}`;
+    case "sign-in":
+      return `/connections/${enc(r.id)}/sign-in`;
+    case "other":
+      return "/connections/other";
+    case "ask":
+      return `/asks/${enc(r.id)}`;
+    case "settings":
+      return "/settings";
+    case "role":
+      return `/settings/${r.id}`;
+    case "secrets":
+      return "/settings/secrets";
+    case "welcome":
+      return `/welcome/${r.step}`;
+    case "missing":
+      return r.path;
+  }
+}
+
+/** Where back goes when the history has nothing of ours before this entry. */
+export function parentOf(r: Route): Route {
+  switch (r.name) {
+    case "shrimp":
+      return { name: "shrimps" };
+    case "forget":
+      return { name: "shrimp", id: r.id };
+    case "pair":
+      return r.first ? { name: "welcome", step: 3 } : { name: "shrimps" };
+    case "pair-code":
+      return { name: "pair", first: r.first };
+    case "connection":
+    case "sign-in":
+    case "other":
+      return { name: "connections" };
+    case "role":
+    case "secrets":
+      return { name: "settings" };
+    case "welcome":
+      return r.step === 1 ? HOME : { name: "welcome", step: (r.step - 1) as 1 | 2 };
+    default:
+      return HOME;
+  }
+}
+
+/** The screen a sheet sits on; null for a screen of its own. */
+export function under(r: Route): Route | null {
+  switch (r.name) {
+    case "sign-in":
+    case "other":
+      return { name: "connections" };
+    case "forget":
+      return { name: "shrimp", id: r.id };
+    default:
+      return null;
+  }
+}

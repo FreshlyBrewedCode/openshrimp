@@ -1,0 +1,30 @@
+{
+  "name": "@openshrimp/app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "OpenShrimp phone app: the PWA shell in round 6's language, on a mock of the hub for now",
+  "license": "FSL-1.1-ALv2",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@openshrimp/lab": "workspace:*",
+    "@openshrimp/os": "workspace:*",
+    "@openshrimp/protocol": "workspace:*",
+    "@openshrimp/schema": "workspace:*",
+    "jsqr": "1.4.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "20.14.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "uqr": "0.1.3",
+    "vite": "8.4.1"
+  }
+}

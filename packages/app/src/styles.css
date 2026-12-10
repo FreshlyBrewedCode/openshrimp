@@ -1,0 +1,651 @@
+/*
+ * The phone app in round 6's language (A · Ember refined). Every number is the boards' (the
+ * generator `r6r-ember.cjs`), type in rem so the phone's larger-text setting grows it (16 px is
+ * 1rem); colours are only variables: `theme.ts` sets `--light-*`, `--dark-*` and `--need-*` from
+ * the shared tokens (`packages/schema`, `phone.ts`), and this file picks one set per surface.
+ */
+
+:root {
+  --bg: var(--light-bg);
+  --bg2: var(--light-bg2);
+  --fg: var(--light-fg);
+  --dim: var(--light-dim);
+  --off: var(--light-off);
+  --inv: var(--light-inv);
+  --onInv: var(--light-onInv);
+  color-scheme: light;
+  /* The safe areas; `?inset=` overrides them for screenshots. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --font: "Space Grotesk", system-ui, sans-serif;
+  /* Round 6's fallback, if a real phone says Space Grotesk does not hold small: system-ui. */
+  --detail-font: var(--font);
+}
+
+:root[data-theme="dark"] {
+  --bg: var(--dark-bg);
+  --bg2: var(--dark-bg2);
+  --fg: var(--dark-fg);
+  --dim: var(--dark-dim);
+  --off: var(--dark-off);
+  --inv: var(--dark-inv);
+  --onInv: var(--dark-onInv);
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: var(--dark-bg);
+    --bg2: var(--dark-bg2);
+    --fg: var(--dark-fg);
+    --dim: var(--dark-dim);
+    --off: var(--dark-off);
+    --inv: var(--dark-inv);
+    --onInv: var(--dark-onInv);
+    color-scheme: dark;
+  }
+}
+
+/* The orange surface: something waits for you. The same in light and dark. */
+.need {
+  --bg: var(--need-bg);
+  --bg2: var(--need-bg2);
+  --fg: var(--need-fg);
+  --dim: var(--need-dim);
+  --off: var(--need-off);
+  --inv: var(--need-inv);
+  --onInv: var(--need-onInv);
+}
+
+/* The calm surface inside an orange screen (an ask's detail): back to light or dark. */
+.calm {
+  --bg: var(--light-bg);
+  --bg2: var(--light-bg2);
+  --fg: var(--light-fg);
+  --dim: var(--light-dim);
+  --off: var(--light-off);
+  --inv: var(--light-inv);
+  --onInv: var(--light-onInv);
+}
+:root[data-theme="dark"] .calm {
+  --bg: var(--dark-bg);
+  --bg2: var(--dark-bg2);
+  --fg: var(--dark-fg);
+  --dim: var(--dark-dim);
+  --off: var(--dark-off);
+  --inv: var(--dark-inv);
+  --onInv: var(--dark-onInv);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .calm {
+    --bg: var(--dark-bg);
+    --bg2: var(--dark-bg2);
+    --fg: var(--dark-fg);
+    --dim: var(--dark-dim);
+    --off: var(--dark-off);
+    --inv: var(--dark-inv);
+    --onInv: var(--dark-onInv);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  background: var(--bg);
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: hidden;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+:focus-visible {
+  outline: 3px solid var(--fg);
+  outline-offset: 2px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- a screen: the byline, one headline, panes, the strip ------------------------------------ */
+
+.screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  /* Room for the strip the panes scroll under: 12 + 56 + its bottom padding, and a little. */
+  padding-bottom: calc(100px + var(--safe-bottom));
+}
+.screen.bare {
+  padding-bottom: calc(24px + var(--safe-bottom));
+}
+.top {
+  padding: calc(var(--safe-top) + 12px) 28px 0;
+  flex: none;
+}
+.by {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 26px;
+}
+.by b {
+  font-size: 1.0625rem;
+  line-height: 1.375rem;
+  font-weight: 600;
+  flex: 1;
+  min-width: 0;
+}
+.by span {
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+  font-weight: 500;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.h {
+  font-size: 2.75rem;
+  line-height: 2.875rem;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  margin-top: 14px;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.h:focus {
+  outline: none;
+}
+.sub {
+  font-size: 1.0625rem;
+  line-height: 1.4375rem;
+  font-weight: 500;
+  color: var(--dim);
+  margin-top: 8px;
+}
+.body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  margin-top: 22px;
+}
+
+/* ---- panes ------------------------------------------------------------------------------------ */
+
+.pane {
+  padding: 0 28px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: var(--bg);
+  color: var(--fg);
+  width: 100%;
+  text-align: left;
+  flex: none;
+}
+.pane.alt {
+  background: var(--bg2);
+}
+/* Two orange panes in a row keep apart, as panes on the device do. */
+.pane.need + .pane.need {
+  box-shadow: inset 0 2px 0 var(--bg2);
+}
+button.pane:focus-visible {
+  outline-offset: -5px;
+}
+label.pane:has(input:focus-visible) {
+  outline: 3px solid var(--fg);
+  outline-offset: -5px;
+}
+.col {
+  flex: 1;
+  min-width: 0;
+}
+.n {
+  font-size: 1.625rem;
+  line-height: 1.875rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+.n.big {
+  font-size: 1.875rem;
+  line-height: 2.125rem;
+}
+.d {
+  font-family: var(--detail-font);
+  font-size: 1rem;
+  line-height: 1.3125rem;
+  font-weight: 500;
+  color: var(--dim);
+}
+.d.ink {
+  color: var(--fg);
+}
+.d.big {
+  font-size: 1.0625rem;
+  line-height: 1.4375rem;
+}
+.lab {
+  font-family: var(--detail-font);
+  font-size: 0.75rem;
+  line-height: 0.9375rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.t {
+  font-size: 1.125rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* ---- the strip: back on the left, the screen's one action on the right ----------------------- */
+
+.strip {
+  position: fixed;
+  left: 0;
+  right: 0;
+  /* Over the system's number pad while it is up (App.tsx sets --kb). */
+  bottom: var(--kb, 0px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 24px max(calc(var(--safe-bottom) - 4px), 16px);
+  pointer-events: none;
+  z-index: 10;
+}
+.strip > * {
+  pointer-events: auto;
+}
+.strip.inline {
+  position: static;
+  padding-bottom: 12px;
+}
+.sp {
+  flex: 1;
+}
+.key {
+  min-height: 56px;
+  min-width: 56px;
+  border-radius: 28px;
+  border: 2px solid var(--fg);
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 1.125rem;
+  line-height: 1.375rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+  padding: 0 22px;
+}
+.key.round {
+  padding: 0;
+  width: 56px;
+}
+.key.fill {
+  background: var(--inv);
+  color: var(--onInv);
+  border-color: var(--inv);
+  padding: 0 26px;
+}
+.key.dim,
+.key:disabled {
+  border-color: var(--off);
+  color: var(--off);
+  cursor: default;
+}
+.key.fill:disabled {
+  background: var(--bg);
+}
+
+/* ---- the two-way control (Runs | Asks, On | Off) and the filter chips ------------------------ */
+
+.seg {
+  display: flex;
+  flex-direction: row;
+  min-height: 34px;
+  border-radius: 17px;
+  border: 2px solid var(--fg);
+  padding: 2px;
+  flex: none;
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  position: relative;
+}
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+output {
+  display: block;
+}
+figure {
+  margin: 0;
+}
+.seg label {
+  min-width: 52px;
+  cursor: pointer;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 13px;
+  position: relative;
+}
+/* 44 pt to touch, 34 to see. */
+.seg label::before,
+.chip::before {
+  content: "";
+  position: absolute;
+  inset: -7px 0;
+}
+.seg label.on {
+  background: var(--inv);
+  color: var(--onInv);
+}
+.seg label:has(input:focus-visible) {
+  outline: 3px solid var(--fg);
+  outline-offset: 2px;
+}
+.chips {
+  display: flex;
+  gap: 8px;
+  padding: 0 28px;
+  margin: 0 0 12px;
+  flex-wrap: wrap;
+}
+.chip {
+  min-height: 36px;
+  border-radius: 18px;
+  border: 2px solid var(--fg);
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+  position: relative;
+}
+.chip[aria-pressed="true"] {
+  background: var(--inv);
+  color: var(--onInv);
+  border-color: var(--inv);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  gap: 12px;
+}
+.disc {
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+  border: 2px solid var(--fg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.disc.fill {
+  background: var(--inv);
+  color: var(--onInv);
+  border-color: var(--inv);
+}
+.disc.big {
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+}
+
+/* ---- sheets ----------------------------------------------------------------------------------- */
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 0.45);
+  z-index: 20;
+}
+.sheet {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  color: var(--fg);
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: calc(var(--safe-top) + 10px);
+  z-index: 21;
+  border-radius: 28px 28px 0 0;
+  overflow: auto;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  padding-bottom: calc(100px + var(--safe-bottom));
+}
+.sheet.short {
+  top: auto;
+  max-height: calc(100dvh - var(--safe-top) - 10px);
+  padding-bottom: max(calc(var(--safe-bottom) - 4px), 16px);
+}
+.sheet > .screen {
+  min-height: 100%;
+  padding-bottom: 0;
+}
+.sheet .top {
+  padding-top: 22px;
+}
+.sheet .strip {
+  z-index: 22;
+}
+
+/* ---- the undo bar and the ask's answer note --------------------------------------------------- */
+
+.undo {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: calc(max(calc(var(--safe-bottom) - 4px), 16px) + 80px);
+  z-index: 15;
+  background: var(--inv);
+  color: var(--onInv);
+  border-radius: 24px;
+  padding: 6px 6px 6px 22px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 1rem;
+  line-height: 1.3125rem;
+  font-weight: 600;
+}
+.undo button {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 22px;
+  border: 2px solid var(--onInv);
+  font-weight: 600;
+  flex: none;
+}
+
+/* ---- the code's digits ------------------------------------------------------------------------ */
+
+.digits {
+  display: flex;
+  gap: 8px;
+  padding: 14px 28px 0;
+  justify-content: center;
+  position: relative;
+}
+.digit {
+  width: 44px;
+}
+.digit:nth-child(4) {
+  margin-left: 14px;
+}
+.digit b {
+  display: block;
+  height: 3.75rem;
+  font-size: 3.375rem;
+  line-height: 3.75rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  text-align: center;
+}
+.digit i {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--off);
+}
+.digit i.on {
+  background: var(--fg);
+}
+.digit i.next {
+  background: var(--need-bg);
+}
+.code-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  font-size: 16px;
+  caret-color: transparent;
+}
+
+/* ---- the scan ----------------------------------------------------------------------------------- */
+
+.viewfinder {
+  margin: 14px auto 0;
+  width: min(292px, calc(100vw - 72px));
+  aspect-ratio: 1;
+  border-radius: 56px;
+  overflow: hidden;
+  position: relative;
+  flex: none;
+  background: var(--dark-bg);
+  box-shadow:
+    0 0 0 10px #0a0a0b,
+    0 0 0 14px #fbfbfb,
+    0 0 0 15px #bdbdbd;
+}
+.viewfinder video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.viewfinder .inside {
+  position: absolute;
+  inset: 0;
+  padding: 34px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  color: var(--dark-fg);
+  text-align: center;
+}
+
+/* ---- the shrimp: only the first run and the hand-over ---------------------------------------- */
+
+.stage {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+  z-index: 9;
+}
+.rise {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  overflow: hidden;
+}
+
+.bubble {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(326px, calc(100vw - 48px));
+  background: var(--inv);
+  color: var(--onInv);
+  border-radius: 30px;
+  padding: 17px 24px 19px;
+  font-size: 1.5rem;
+  line-height: 1.8125rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-align: left;
+  z-index: 11;
+}
+.bubble.small {
+  border-radius: 24px;
+  padding: 13px 20px;
+  font-size: 1.0625rem;
+  line-height: 1.375rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.bubble::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  margin-left: -11px;
+  border: 11px solid transparent;
+  border-top-color: var(--inv);
+  border-bottom: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise .glyph {
+    transition: none !important;
+  }
+}

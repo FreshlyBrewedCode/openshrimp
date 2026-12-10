@@ -40,6 +40,9 @@ function os(init: Parameters<typeof createState>[0] = {}) {
     press(button: "top" | "middle" | "bottom", press: "short" | "long" = "short") {
       return api.do({ type: "button", button, press });
     },
+    tap(widget: string) {
+      return api.do({ type: "tap", widget });
+    },
     tick(t: number) {
       now = t;
       return api.do({ type: "tick" });
@@ -562,6 +565,104 @@ describe("position dots (#81)", () => {
     const o = many(7).press("middle");
     expect(o.scene.overflow).toBe(1);
     expect(o.scene.dots?.statuses).toHaveLength(6);
+  });
+});
+
+describe("touch (#145): a tap is the middle button on the thing touched", () => {
+  const open = (o: ReturnType<typeof many>) => o.scene.panes.findIndex((p) => p.open);
+
+  test("a tap opens a pane, a tap on the open pane focuses it, a tap at full screen goes back", () => {
+    const o = many(3);
+    o.tap("w2");
+    expect(open(o)).toBe(1);
+    o.tap("w3");
+    expect(open(o)).toBe(2);
+    o.tap("w3");
+    expect(o.panes).toEqual(["w3:full:black"]);
+    o.tap("w3");
+    expect(o.scene.layout).not.toBe("focus");
+    expect(open(o)).toBe(2);
+    // A split of two: the tapped half opens, then it goes full screen.
+    const two = many(2).tap("w1");
+    expect(open(two)).toBe(0);
+    two.tap("w1");
+    expect(two.panes).toEqual(["w1:full:black"]);
+  });
+
+  test("a tap in an accordion opens the strip touched", () => {
+    const o = many(6).tap("w2");
+    expect(o.scene.panes[1]!.open).toBe(true);
+    expect(o.state.open).toEqual({ widget: "w2", by: "user" });
+  });
+
+  test("a tap on a rising peek looks at it; a tap on the pane under it settles it", () => {
+    const o = os().add("timer", "working").add("ask", "needs-you");
+    expect(o.scene.peek?.widget).toBe("ask");
+    o.tap("ask");
+    expect(o.panes).toEqual(["ask:full:orange"]);
+    const p = os().add("timer", "working").add("ask", "needs-you").tap("timer");
+    expect(p.scene.peek).toBeUndefined();
+    expect(p.scene.layout).toBe("stack");
+  });
+
+  test("a tap does nothing with one widget, on a widget off screen or unknown", () => {
+    const one = os().add("pasta");
+    const before = one.state;
+    expect(one.tap("pasta").state).toBe(before);
+    expect(one.tap("nobody").state).toBe(before);
+    const full = many(7);
+    const parked = full.state.widgets.find((w) => w.parked)!.id;
+    const was = full.state;
+    expect(full.tap(parked).state).toBe(was);
+  });
+
+  test("at full screen a tap on another widget's id does nothing (it is not on screen)", () => {
+    const o = many(3).press("middle");
+    const before = o.state;
+    expect(o.tap("w2").state).toBe(before);
+  });
+
+  test("a tap counts as the user's press for the calm period", () => {
+    const o = many(3).at(5000).tap("w1");
+    expect(o.state.touched).toBe(5000);
+  });
+});
+
+describe("seeing and dismissing (round 7)", () => {
+  test("a notice opened and then left goes quiet and keeps its place; its mark stays its own", () => {
+    const o = many(3).status("w2", "notice");
+    expect(o.panes[1]).toBe("w2:third:white");
+    o.tap("w2").tap("w2");
+    expect(o.panes).toEqual(["w2:full:white"]);
+    // Paging on leaves it: seen.
+    o.press("bottom");
+    expect(o.panes).toEqual(["w3:full:black"]);
+    const w2 = o.state.widgets.find((w) => w.id === "w2")!;
+    expect(w2.quiet).toBe(true);
+    expect(w2.status).toBe("notice");
+    expect(o.state.widgets.map((w) => w.id)).toEqual(["w1", "w2", "w3"]);
+    o.press("middle");
+    expect(o.panes.map((p) => p.split(":")[2])).not.toContain("white");
+  });
+
+  test("going back to the stack with it open is not leaving it; opening another pane is", () => {
+    const o = many(3).status("w2", "notice").tap("w2").tap("w2").tap("w2");
+    expect(o.state.open).toEqual({ widget: "w2", by: "user" });
+    expect(o.state.widgets.find((w) => w.id === "w2")!.quiet).toBe(false);
+    o.tap("w1");
+    expect(o.state.widgets.find((w) => w.id === "w2")!.quiet).toBe(true);
+  });
+
+  test("a notice the user never opened stays news when the user moves elsewhere", () => {
+    const o = many(3).status("w3", "notice").tap("w1").tap("w2");
+    expect(o.state.widgets.find((w) => w.id === "w3")!.quiet).toBe(false);
+  });
+
+  test("the buttons see the same way: a notice focused with middle and left is seen", () => {
+    const o = many(2).status("w2", "notice").press("middle");
+    expect(o.panes).toEqual(["w2:full:white"]);
+    o.press("bottom");
+    expect(o.state.widgets.find((w) => w.id === "w2")!.quiet).toBe(true);
   });
 });
 

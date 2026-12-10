@@ -262,6 +262,35 @@
             },
             "kind": {
               "type": "string",
+              "const": "tap"
+            },
+            "widget": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "t",
+            "kind",
+            "widget"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "event"
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "kind": {
+              "type": "string",
               "const": "say"
             },
             "text": {

@@ -45,6 +45,7 @@ const deviceMessages: DeviceMessage[] = [
   { t: "event", n: 7, kind: "choose", widget: "w-1", element: "choice", value: "yes" },
   { t: "event", kind: "toggle", widget: "w-1", element: "lamp", value: true },
   { t: "event", kind: "dismiss", widget: "w-1" },
+  { t: "event", kind: "tap", widget: "w-1" },
   { t: "event", n: 8, kind: "say", text: "Remind me to call the dentist at five" },
   { t: "event", kind: "talk", answer: "yes", approval: "ap-1" },
   { t: "event", kind: "talk", answer: "dismiss" },

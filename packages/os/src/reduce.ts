@@ -53,6 +53,7 @@ export type OsInput =
   | { type: "status"; widget: string; status: Status }
   | { type: "dismiss"; widget: string }
   | { type: "button"; button: "top" | "middle" | "bottom"; press?: "short" | "long" }
+  | { type: "tap"; widget: string }
   | {
       type: "input";
       widget: string;
@@ -102,9 +103,14 @@ export function reduce(state: OsState, input: OsInput, now: number): OsState {
     case "dismiss":
       dismiss(s, input.widget);
       break;
-    case "button": {
+    case "button":
+    case "tap": {
       const before = JSON.stringify(s);
-      button(s, input.button, input.press ?? "short");
+      const looked = lookedAt(s);
+      if (input.type === "tap") tap(s, input.widget);
+      else button(s, input.button, input.press ?? "short");
+      // A notice the user opened goes quiet when they leave it (it was seen); it keeps its place.
+      if (looked && looked !== lookedAt(s)) seen(s, looked);
       if (JSON.stringify(s) !== before) s.touched = now;
       break;
     }
@@ -402,7 +408,8 @@ function arrange(s: Work, ids: string[]) {
  *   first pane and bottom the last; moving past the end closes it again, except in an accordion,
  *   which always has an open pane). In focus, page to the previous / next widget.
  * - middle: focus the open pane (or the most urgent one) full screen; again: back to the stack.
- * - long top (the left button held 0.8 s, #69): dismiss the notice you look at ("seen"); never
+ * - long top (the left button held 0.8 s, #69): dismiss the notice you look at (the hold's word
+ *   is "Dismiss"; a flick to the side sends `dismiss` for the same notices); never
  *   an ask, never a calm or working widget. A long press acts on the widget you look at: the
  *   peek, the focused widget or the open pane. Long top / bottom on an ask pick its first /
  *   second option on the device itself, which sends `choose`; long middle belongs to the
@@ -452,6 +459,58 @@ function button(s: Work, b: "top" | "middle" | "bottom", press: "short" | "long"
   const j = s.open ? vis.findIndex((w) => w.id === s.open!.widget) + step : step < 0 ? 0 : n - 1;
   if (j >= 0 && j < n) s.open = { widget: vis[j]!.id, by: "user" };
   else if (n <= limits(s).maxEqualPanes) s.open = null;
+}
+
+/**
+ * A tap on a pane, a strip or a peek (touch, #145; design README, "Touch"): the middle button on
+ * the thing touched. On a rising peek it looks at it (focus); a tap on the pane under a rising
+ * peek settles it, as left and right do. Full screen: a tap on the widget goes back to the stack.
+ * In a stack: a tap on a pane opens it, a tap on the open pane focuses it. One widget alone, a
+ * widget off screen or unknown: nothing.
+ */
+function tap(s: Work, id: string) {
+  const w = find(s, id);
+  if (!w || w.parked) return;
+  if (s.peek) {
+    if (s.peek.widget === id) button(s, "middle", "short");
+    else settlePeek(s);
+    return;
+  }
+  if (visible(s).length < 2) return;
+  const target = focusTarget(s);
+  if (target) {
+    if (target === id) button(s, "middle", "short");
+    return;
+  }
+  if (s.open?.widget === id) {
+    s.focus = { widget: id, by: "user" };
+    s.restoreFocus = null;
+    return;
+  }
+  s.open = { widget: id, by: "user" };
+}
+
+/**
+ * The widget the user put in front of them: focused or opened by a button or a tap (not by the
+ * OS for attention, not a widget that is simply alone).
+ */
+function lookedAt(s: OsState): string | null {
+  if (s.focus?.by === "user") return s.focus.widget;
+  if (s.open?.by === "user") return s.open.widget;
+  return null;
+}
+
+/**
+ * Seeing is quiet and by itself (round 7): a notice the user opened and left goes quiet: the
+ * calm surface and rank, its mark stays, it keeps its place. Dismissing stays on purpose (a
+ * flick to the side, the hold on left).
+ */
+function seen(s: Work, id: string) {
+  const w = find(s, id);
+  if (!w || w.status !== "notice" || w.quiet) return;
+  w.quiet = true;
+  normalize(s);
+  reconsider(s);
 }
 
 // --- invariants ---------------------------------------------------------------------------

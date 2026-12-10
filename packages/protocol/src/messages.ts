@@ -137,10 +137,23 @@ export const ToggleEvent = z.strictObject({
   element: ElementKey,
   value: z.boolean(),
 });
-/** The user dismissed a widget on the device (only a notice can be: "seen"). */
+/**
+ * The user dismissed a widget on the device (only a notice can be: a flick to the side, or the
+ * hold on left whose word is "Dismiss").
+ */
 export const DismissEvent = z.strictObject({
   ...eventBase,
   kind: z.literal("dismiss"),
+  widget: WidgetId,
+});
+/**
+ * A tap on a pane, a strip or a peek (touch, #145): the middle button on the thing touched. In a
+ * stack it opens that pane, on the open pane it goes full screen, full screen it goes back to the
+ * stack; on a rising peek it looks at it. Flicks up and down are `button` presses (bottom, top).
+ */
+export const TapEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("tap"),
   widget: WidgetId,
 });
 /** The longest sentence a device (or the hub's API) may say: what a short spoken request needs. */
@@ -199,6 +212,7 @@ export const Event = z.discriminatedUnion("kind", [
   ChooseEvent,
   ToggleEvent,
   DismissEvent,
+  TapEvent,
   SayEvent,
   TalkEvent,
   ListenStartEvent,

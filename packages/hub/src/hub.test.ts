@@ -339,6 +339,27 @@ describe("events", () => {
     expect(msgs.map((m) => m.t)).toEqual(["scene", "forget"]);
     expect(hub.has(n)).toBe(false);
   });
+
+  test("a tap on a pane opens it, then focuses it; a tap on an unknown widget is an error", () => {
+    const { hub } = setup();
+    const d = ready(hub);
+    const ids = [0, 1, 2].map(() => ok(hub.show(agentSpec())).id);
+    d.take();
+    d.send({ t: "event", kind: "tap", widget: ids[1]! });
+    const open = d
+      .of("scene")
+      .at(-1)!
+      .scene.panes.find((p) => p.open);
+    expect(open?.widget).toBe(ids[1]);
+    d.send({ t: "event", kind: "tap", widget: ids[1]! });
+    expect(d.of("scene").at(-1)!.scene).toMatchObject({
+      layout: "focus",
+      panes: [{ widget: ids[1], size: "full" }],
+    });
+    d.take();
+    d.send({ t: "event", kind: "tap", widget: "nobody" });
+    expect(d.take()).toEqual([expect.objectContaining({ t: "error", code: "unknown-widget" })]);
+  });
 });
 
 describe("the scene policy runs in the hub", () => {

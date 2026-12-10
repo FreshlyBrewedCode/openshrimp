@@ -1190,6 +1190,8 @@ export class Hub {
       this.emit({ kind: "dismiss", id: w.id, owner: w.owner });
       return this.input({ type: "dismiss", widget: w.id });
     }
+    // A tap on a pane (touch, #145): the middle button on that pane; the OS decides what opens.
+    if (e.kind === "tap") return this.input({ type: "tap", widget: w.id });
     const el = w.spec.elements[e.element];
     if (e.kind === "choose") {
       if (!el || (el.type !== "Choice" && el.type !== "PhoneOption"))

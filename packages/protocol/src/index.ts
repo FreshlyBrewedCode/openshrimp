@@ -28,6 +28,7 @@ export {
   DeviceId,
   DeviceMessage,
   DismissEvent,
+  TapEvent,
   encode,
   ERROR_CODES,
   ErrorMessage,

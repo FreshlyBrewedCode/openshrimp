@@ -121,3 +121,11 @@ export {
   type WidgetElement,
   type WidgetSpec,
 } from "./widget.ts";
+export {
+  PHONE_ROLES,
+  PHONE_THEMES,
+  phoneTheme,
+  type PhoneRole,
+  type PhoneTheme,
+  type PhoneThemeName,
+} from "./phone.ts";

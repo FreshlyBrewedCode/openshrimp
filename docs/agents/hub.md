@@ -1163,6 +1163,7 @@ nix develop -c bun run hub connection remove mail        # its secrets stay (sec
   ```
 
   Arguments and results only in the brain log.
+
 - **Content from outside is data:** the brain's instructions say so in one line, and once a
   connection's result reached a session, the harness's `WebFetch` asks for the rest of that
   session (until the daily rotation): a mail cannot talk the brain into sending what it read out

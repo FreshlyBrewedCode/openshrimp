@@ -399,6 +399,20 @@ export const StopMessage = z.strictObject({
 });
 export type StopMessage = z.infer<typeof StopMessage>;
 
+/**
+ * A pairing window opened (`open: true`) or closed on the hub (#132, ADR 0010). Sent on the
+ * clear-text version 2 link only, to signed devices: a board paired the old way (its key in
+ * `devices.json`, no pinned hub key) leaves version 2 when a window opens and asks to pair, so
+ * it is migrated to the encrypted link by the six digits without a cable. Additive: a device
+ * that does not know it ignores it (the Rust core reads it as an unknown message). Nothing
+ * secret: whether a window is open is no more than a pair-mode connection would learn.
+ */
+export const PairingNotice = z.strictObject({
+  t: z.literal("pairing"),
+  open: z.boolean(),
+});
+export type PairingNotice = z.infer<typeof PairingNotice>;
+
 export const ERROR_CODES = [
   /** The device speaks another protocol version. Fatal. */
   "version",
@@ -444,10 +458,12 @@ export const HubMessage = z.discriminatedUnion("t", [
   ErrorMessage,
   Talk,
   StopMessage,
+  PairingNotice,
 ]);
 export type HubMessage =
   | Talk
   | StopMessage
+  | PairingNotice
   | Challenge
   | Welcome
   | Define

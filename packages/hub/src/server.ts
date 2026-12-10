@@ -250,6 +250,8 @@ export function serve(opts: ServeOptions): Serving {
     lookup: (key) => directory.lookup(key),
     clock,
     log,
+    // A board paired the old way (version 2) learns that a window is open and asks to pair.
+    onWindow: (open) => hub.pairingWindow(open),
   });
   const pairFlow: { current: LoopbackFlow | null } = { current: null };
   // An unpaired simulator or board asks every few seconds: one line, then a summary a minute.

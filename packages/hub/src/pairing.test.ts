@@ -394,6 +394,53 @@ describe("without --dev every device pairs (the simulator too)", () => {
   });
 });
 
+describe("the window notice (#132): a board paired the old way learns that it may pair", () => {
+  test("signed version 2 devices hear the window open and close, also after a welcome; encrypted ones do not", async () => {
+    const h = hub();
+    const desk = deviceKey();
+    const sim = deviceKey();
+    h.devices.add("desk", desk.key);
+    h.devices.add("simulator", sim.key);
+    const v2 = await ReferenceDevice.connect(h.url, desk);
+    cleanups.push(() => v2.device.close());
+    expect(v2.verdict).toMatchObject({ t: "welcome", v: 2 });
+    const v3 = await SecureDevice.connect(h.url, h.serving.linkKey.public, sim);
+    cleanups.push(() => v3.device.close());
+    expect(v3.verdict).toMatchObject({ t: "welcome", v: 3 });
+    expect(v2.device.messages.some((m) => m.t === "pairing")).toBe(false);
+
+    expect((await h.api("", "POST", {})).status).toBe(200);
+    expect(await v2.device.until((m) => m.t === "pairing")).toEqual({ t: "pairing", open: true });
+    // A version 2 board that connects while the window is open hears it after its welcome.
+    await v2.device.close();
+    const again = await ReferenceDevice.connect(h.url, desk);
+    cleanups.push(() => again.device.close());
+    const after = await again.device.until((m) => m.t === "pairing");
+    expect(after).toEqual({ t: "pairing", open: true });
+    const order = again.device.messages.map((m) => m.t);
+    expect(order.indexOf("welcome")).toBeLessThan(order.indexOf("pairing"));
+
+    expect((await h.api("", "DELETE")).status).toBe(200);
+    expect(await again.device.until((m) => m.t === "pairing" && !m.open, 2000)).toEqual({
+      t: "pairing",
+      open: false,
+    });
+    // The encrypted device is paired already: nothing to hear.
+    await Bun.sleep(20);
+    expect(v3.device.messages.some((m) => m.t === "pairing")).toBe(false);
+  });
+
+  test("an unsigned version 2 device (the dev simulator) hears nothing", async () => {
+    const h = hub({ dev: true });
+    const r = await ReferenceDevice.connect(h.url, null);
+    cleanups.push(() => r.device.close());
+    expect(r.verdict).toMatchObject({ t: "welcome" });
+    expect((await h.api("", "POST", {})).status).toBe(200);
+    await Bun.sleep(30);
+    expect(r.device.messages.some((m) => m.t === "pairing")).toBe(false);
+  });
+});
+
 describe("the CLI's way in: /api/pair on loopback with the local key", () => {
   test("no key or a token: 403; one window at a time; codes are six digits; nobody asks yet: 409", async () => {
     const h = hub();

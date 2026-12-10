@@ -30,6 +30,7 @@ Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in
 | `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection)                                                                                                            |
 | `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, for an approval `approval` (its id), `no` and `yes` (see [Talk](#talk))                                         |
 | `stop`      | hub → device | stop streaming audio: `reason` `cap`, `refused`, `unavailable` or `busy` (see [Voice](#voice))                                                                              |
+| `pairing`   | hub → device | `open`: a pairing window opened (`true`) or closed; to signed version 2 devices only (see [Pairing](#pairing-version-3), "Migrating a device paired the old way")           |
 
 A connection: the hub sends `challenge` as soon as the link is open; the device's first message is
 `hello` (signed with the challenge, if the device has a key); the hub answers `welcome`, then a
@@ -454,6 +455,22 @@ link: on a connect link any of them is fatal):
   A link that drops or a message out of order ends it too, not counted.
 - A good code with a `pair` whose signature does not hold (another `h`, the sign-in separator)
   counts as a failed attempt.
+
+**Migrating a device paired the old way** (#132). A board paired by hand (its key in
+`devices.json`, signed in over version 2) has no hub key to pin, so it cannot connect with `NK`.
+It keeps speaking version 2 until the hub tells it that a window is open:
+
+- When a window opens, the hub sends `{"t":"pairing","open":true}` to every **signed** device on
+  a **version 2** link, and again right after the `welcome` of one that connects while the window
+  is open; `{"t":"pairing","open":false}` when it closes. Encrypted devices and unsigned ones get
+  nothing. Additive: a device that does not know `pairing` ignores it (the Rust core reads it as
+  an unknown message), so released firmware is unaffected.
+- The device then leaves version 2 and asks to pair (`NX`, above); the person types its code into
+  `openshrimp device pair`, and a key that was paired before keeps its name. After `paired` it
+  pins the hub and connects with `NK` only.
+- Nothing secret: the message says only what a pair-mode connection would find out. A forged one
+  on the clear-text link can only make the device ask a hub to pair, which still needs the code
+  typed on the hub.
 
 **The construction** (the PAKE seam: SPAKE2 through RustCrypto's `spake2 =0.4.0` on its
 `Ed25519Group`, the python-spake2 / Magic Wormhole variant (not RFC 9382's transcript), measured

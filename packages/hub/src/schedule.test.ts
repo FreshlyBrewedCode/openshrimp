@@ -196,6 +196,8 @@ test("ids are the owner's: the same id replaces, cancel removes, other owners ar
   expect(r.fired).toHaveLength(0);
 });
 
+// Honestly slow by design: fills an owner's entries to the cap, each add saved to disk (about
+// 1.5 s on an idle machine); bun's default 5 s is too close for a loaded CI runner.
 test("a cap on entries per owner", () => {
   const r = scheduler();
   for (let i = 0; i < MAX_ENTRIES_PER_OWNER; i++)
@@ -203,8 +205,10 @@ test("a cap on entries per owner", () => {
   expect(() => r.s.add({ owner: OWNER, target: "f", at: "+1h" })).toThrow(/the most allowed/);
   // Replacing one is fine.
   r.s.add({ owner: OWNER, id: "r0", target: "f", at: "+2h" });
-});
+}, 20_000);
 
+// Honestly slow by design: three days of firings every 10 minutes, each one saved to disk
+// (about 2.5 s on an idle machine); bun's default 5 s is too close for a loaded CI runner.
 test("every repeats from its last time; daily keeps its wall time; weekdays skip the weekend", async () => {
   const r = scheduler();
   r.s.add({ owner: OWNER, id: "poll", target: "load", every: "10m" });
@@ -220,7 +224,7 @@ test("every repeats from its last time; daily keeps its wall time; weekdays skip
   ]);
   expect(by("work")).toEqual([utc("2026-12-07T08:00:00Z")]);
   expect(r.fired.every((f) => !f.fire.late)).toBe(true);
-});
+}, 20_000);
 
 test("restart: missed entries fire once, late; repeating ones go on from now; cancelled ones never", async () => {
   const a = scheduler();

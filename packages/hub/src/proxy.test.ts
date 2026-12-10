@@ -21,7 +21,7 @@ function tempDir() {
   return dir;
 }
 
-function start(opts: { allowHosts?: string[]; labDir?: string } = {}) {
+function start(opts: { allowHosts?: string[]; labDir?: string; appDir?: string } = {}) {
   const lines: string[] = [];
   const serving: Serving = serve({
     dev: true,
@@ -177,6 +177,82 @@ describe("serving the lab", () => {
   test("a page served from the lab is subject to the same host checks", async () => {
     const { serving } = start({ labDir: lab().dir });
     expect(status(await raw(serving.port, "/", { Host: "attacker.example" }))).toContain("403");
+  });
+});
+
+describe("serving the phone app", () => {
+  function app() {
+    const dir = tempDir();
+    mkdirSync(join(dir, "assets"));
+    mkdirSync(join(dir, "icons"));
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>app</title>");
+    writeFileSync(join(dir, "assets", "index-abc123.js"), "console.log(1)");
+    writeFileSync(join(dir, "sw.js"), "self.x = 1");
+    writeFileSync(join(dir, "manifest.webmanifest"), "{}");
+    return dir;
+  }
+
+  test("under /app/ with the strict policy; the lab stays at /", async () => {
+    const lab = tempDir();
+    writeFileSync(join(lab, "index.html"), "<!doctype html><title>lab</title>");
+    const { serving } = start({ appDir: app(), labDir: lab });
+    expect(serving.appServed).toBe(true);
+    const page = await fetch(`${serving.url}/app/`);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("<title>app</title>");
+    const csp = page.headers.get("content-security-policy")!;
+    for (const d of [
+      "default-src 'none'",
+      "script-src 'self'",
+      "style-src 'self'",
+      "connect-src 'self'",
+      "frame-ancestors 'none'",
+      "base-uri 'none'",
+    ])
+      expect(csp).toContain(d);
+    expect(csp).not.toContain("unsafe-inline");
+    expect(csp).not.toContain("unsafe-eval");
+    expect(page.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(page.headers.get("cache-control")).toBe("no-cache");
+    const js = await fetch(`${serving.url}/app/assets/index-abc123.js`);
+    expect(js.headers.get("cache-control")).toContain("immutable");
+    expect(js.headers.get("content-security-policy")).toBe(csp);
+    // The service worker: no-cache, and never a wider scope than /app/.
+    const sw = await fetch(`${serving.url}/app/sw.js`);
+    expect(sw.status).toBe(200);
+    expect(sw.headers.get("content-type")).toContain("javascript");
+    expect(sw.headers.get("cache-control")).toBe("no-cache");
+    expect(sw.headers.get("service-worker-allowed")).toBeNull();
+    // /app is sent to /app/; the lab is untouched.
+    const bare = await fetch(`${serving.url}/app`, { redirect: "manual" });
+    expect(bare.status).toBe(308);
+    expect(bare.headers.get("location")).toBe("/app/");
+    const root = await fetch(`${serving.url}/`);
+    expect(await root.text()).toContain("<title>lab</title>");
+    expect(root.headers.get("content-security-policy")).toBeNull();
+  });
+
+  test("nothing outside its directory; unknown files are a 404 under the same policy", async () => {
+    const dir = app();
+    const { serving } = start({ appDir: dir });
+    const missing = await fetch(`${serving.url}/app/nope.js`);
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(
+      status(await raw(serving.port, "/app/%2e%2e/%2e%2e/package.json", { Host: "localhost" })),
+    ).toContain("404");
+    expect(
+      status(await raw(serving.port, "/app/../app/index.html", { Host: "attacker.example" })),
+    ).toContain("403");
+  });
+
+  test("without a build /app/ says how to build it, and the API still answers", async () => {
+    const { serving } = start({ appDir: join(tempDir(), "missing") });
+    expect(serving.appServed).toBe(false);
+    const r = await fetch(`${serving.url}/app/`);
+    expect(r.status).toBe(404);
+    expect(((await r.json()) as { error: string }).error).toContain("bun run app:build");
+    expect((await fetch(`${serving.url}/health`)).status).toBe(200);
   });
 });
 

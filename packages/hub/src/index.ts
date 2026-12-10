@@ -4,6 +4,7 @@ export {
   allowedHosts,
   configDir,
   dataDir,
+  DEFAULT_APP_DIR,
   DEFAULT_LAB_DIR,
   DEFAULT_PORT,
   HOST,
@@ -60,7 +61,7 @@ export {
 } from "./schedule.ts";
 export { DocStore, TooLargeError, VersionedStore } from "./store.ts";
 export { callTool, handleMcp, MCP_SERVER_NAME, toolList } from "./mcp.ts";
-export { hasLab, serveStatic } from "./static.ts";
+export { APP_CSP, APP_PATH, hasApp, hasLab, serveApp, serveStatic } from "./static.ts";
 export {
   AGENTS_PATH,
   DEVICE_PATH,

@@ -36,9 +36,9 @@ export const MIN_UTTERANCE_MS = 300;
 
 /** What the hub hands to voice (hub.ts `onVoiceInput`), per device connection. */
 export type VoiceInput =
-  | { kind: "start"; connection: number; device: string; format?: AudioFormat }
+  | { kind: "start"; connection: number; device: string; who?: string; format?: AudioFormat }
   | { kind: "chunk"; connection: number; device: string; seq: number; audio: Uint8Array }
-  | { kind: "end"; connection: number; device: string }
+  | { kind: "end"; connection: number; device: string; who?: string }
   | { kind: "dismiss"; connection: number; device: string }
   | { kind: "gone"; connection: number; device: string };
 
@@ -55,6 +55,8 @@ export interface VoiceOptions {
 
 interface Open {
   device: string;
+  /** Who the device is to the talk flow (`TalkParty.who`), for the sentence it becomes. */
+  who?: string;
   assembly: Assembly;
   cancelTimeout: () => void;
   /** When the listen started and when its last chunk came (the hub's clock, ms); chunks seen. */
@@ -111,6 +113,15 @@ export class Voice {
       this.opts.talk.quiet(`device ${i.device}`, "the device went away");
   }
 
+  /**
+   * Throw every open utterance and transcription away: the exchange was closed (also from
+   * another device than the one that listens: its listen ends with the overlay, #100).
+   */
+  dropAll(why: string) {
+    this.hearing.clear();
+    for (const c of [...this.open.keys()]) this.drop(c, why);
+  }
+
   async close() {
     this.closed = true;
     for (const c of [...this.open.keys()]) this.drop(c, "the hub stops");
@@ -129,10 +140,13 @@ export class Voice {
       this.opts.talk.voiceUnavailable();
       return;
     }
-    const r = this.opts.talk.listenFor(by, UTTERANCE_TIMEOUT_MS + 1000);
+    const party = i.who ? { device: i.device, who: i.who, connection: i.connection } : undefined;
+    const r = this.opts.talk.listenFor(by, UTTERANCE_TIMEOUT_MS + 1000, party);
     if (!r.ok) {
       this.log(`voice: ${by} wants to talk, refused: ${r.error}`);
+      // The device ends its listen at once on `stop`, then sees what is on show (#100).
       this.opts.stopAudio(i.connection, "busy");
+      this.opts.talk.tellRefused(party, r, "listen");
       return;
     }
     if (this.open.has(i.connection)) this.drop(i.connection, "a new listen-start");
@@ -143,6 +157,7 @@ export class Voice {
     });
     this.open.set(i.connection, {
       device: i.device,
+      ...(i.who ? { who: i.who } : {}),
       assembly: new Assembly(i.format),
       cancelTimeout,
       since: this.opts.clock.now(),
@@ -216,7 +231,9 @@ export class Voice {
     if (this.hearing.get(i.connection) !== ticket || this.closed) return; // dismissed meanwhile
     this.hearing.delete(i.connection);
     if (!text) return this.opts.talk.quiet(by, "no speech");
-    const r = await this.opts.talk.say(text, by, { source: "voice" });
+    const who = i.who ?? u.who;
+    const party = who ? { device: i.device, who, connection: i.connection } : undefined;
+    const r = await this.opts.talk.say(text, by, { source: "voice", party });
     if (!r.ok) this.log(`voice: the sentence from ${by} was refused: ${r.error}`);
   }
 

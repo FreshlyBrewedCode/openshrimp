@@ -576,8 +576,19 @@ buttons, the link and the frame loop. Flashed and measured on the board in #123 
   microphone closes (`NUM|talk|hidden|listen_ends|…`).
   The screen stays lit (`idle.hold`); a `talk` that opens the overlay wakes a dimmed or dark
   screen. The link going down while it listens or thinks shows "I lost the connection. Try
-  again." for 5 s (`Overlay::lost`, `NUM|talk|link_lost|was=…`); anything else closes (the hub
-  resends its state after `welcome`, which leaves that error bubble its 5 s).
+  again." for 5 s (`Overlay::lost`, `NUM|talk|link_lost|was=…`); anything else closes. On
+  `welcome` the overlay takes the talk state it carries (`Overlay::welcome`, #100: the truth at
+  once, also after a hub restart mid-exchange; the link-lost bubble stays its 5 s when the hub
+  says idle); from an older hub it closes and the hub's `talk` follows when not idle.
+- **Whose exchange, and revisions** (#100, the protocol README's "Who owns the exchange"): the
+  hub's `mine` decides whose exchange it is (the capture runs only while the overlay listens and
+  is `mine`, so a listen the hub gives to another device stops at once); on `stop` with any
+  reason the capture stops and the gate closes, and `busy` shows the dots (never a listening
+  whose silence would dismiss). A hub whose `welcome` carried `talk` reads revisions
+  (`answers_named`): a `choose` then names the widget's rev the choice was picked at
+  (`ButtonChoice::rev`: the down edge of a hold, the finger landing), and the overlay's
+  `talk` events name the hub's talk `rev`. An older hub gets neither (its strict schema would
+  refuse the event). `hub: welcome (…, talk Some("idle"))` in the log says which hub it is.
 - **Drawing:** after the scene's compose (and the dots) the list is dimmed (`overlay::dim`) and
   the overlay pushed. **The scene changes as a cut while the overlay shows** (the first spoken
   playtest; #123 held it): a move under the overlay ran about 10 ms a frame slower on the board

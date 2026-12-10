@@ -96,7 +96,7 @@ use shrimp_core::press::{Act, Presses, View};
 use shrimp_core::preview::{Fault, Header, Reply};
 use shrimp_core::protocol::{
     AudioFormat, Edge, Event as HubEvent, Hello, HubMessage, SceneDots, ScenePeek, StopReason,
-    Talk, TalkState, PROTOCOL_VERSION,
+    TalkState, PROTOCOL_VERSION,
 };
 use shrimp_core::raster::Filter;
 use shrimp_core::settings::{SetError, Settings};
@@ -918,6 +918,9 @@ fn main() -> anyhow::Result<()> {
     let mut pair_qr: Option<Qr> = None;
     let mut qr_large = false;
     let mut device_name: Option<String> = None;
+    // The hub reads revisions on answers (its `welcome` carried `talk`, #100): a `choose` names
+    // the widget's `rev` then. An older hub's strict schema would refuse the field.
+    let mut answers_named = false;
     let mut moment_now: Option<Moment> = None;
     let mut splash_drawn: Option<DisplayList> = None;
     let mut under: Option<Vec<Cmd>> = None;
@@ -1182,6 +1185,9 @@ fn main() -> anyhow::Result<()> {
                     widget: c.widget,
                     element: c.key,
                     value,
+                    // The widget's revision when the finger landed or the button went down
+                    // (#100), to a hub that reads it (its `welcome` carried `talk`).
+                    rev: answers_named.then_some(c.rev),
                 },
                 $ms,
                 live,
@@ -2202,7 +2208,7 @@ fn main() -> anyhow::Result<()> {
                             };
                             dirty = true;
                         }
-                        Effect::Welcome(hub_now, zone, name) => {
+                        Effect::Welcome(hub_now, zone, name, said) => {
                             plan.welcomed();
                             clock.hub_says(hub_now, t / 1000);
                             utc_offset = zone;
@@ -2223,11 +2229,13 @@ fn main() -> anyhow::Result<()> {
                             link = Link::Live;
                             n.welcomed();
                             why = Why::Hub;
-                            // The hub sends its talk state after `welcome` when it is not idle; an
-                            // error bubble (the link lost) stays its 5 s.
-                            if talk.talk().state != TalkState::Error {
-                                let _ = talk.hub(Talk::idle(), t / 1000, &FontMeasure);
-                            }
+                            // The talk state as it is now (#100): the truth at once, also over a
+                            // bubble from before a hub restart; an error bubble (the link lost)
+                            // stays its 5 s when the hub says idle. An older hub sends none (it
+                            // sends its state after `welcome` when it is not idle) and reads no
+                            // revisions on answers.
+                            answers_named = said.is_some();
+                            talk.welcome(said, t / 1000, &FontMeasure);
                             // What the hub never acknowledged, if it is still fresh: once more.
                             let again = outbox.resend(t / 1000);
                             if !again.is_empty() {

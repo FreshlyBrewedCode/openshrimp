@@ -1,0 +1,548 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  AUDIO_RATE,
+  encodeAudioFrame,
+  pcm16Bytes,
+  type HubMessage,
+  type Talk,
+} from "@openshrimp/protocol";
+import { SCHEMA_VERSION } from "@openshrimp/schema";
+import type { OutsideAnswer } from "./connections/approver.ts";
+import { FakeBrain, type FakeTurn } from "./brain/fake.ts";
+import { DeviceStore } from "./devices.ts";
+import { NOTE_MS, STALE_REFUSED, UNNAMED_YES_REFUSED } from "./hub.ts";
+import { loadLinkKey } from "./link-key.ts";
+import { serve, type Serving } from "./server.ts";
+import { BUBBLES, OWNER_RECENT_MS, replyAwaitsMs } from "./talk.ts";
+import { deviceKey, ManualClock, SecureDevice } from "./test-kit.ts";
+import { TokenStore } from "./tokens.ts";
+import { FakeSpeech } from "./voice/fake.ts";
+
+// Talk ownership (#100, the review's finding 12 and #150's open notes): with two devices the hub
+// says whose exchange it is (`mine`, per recipient), takes listens, audio and answers only from
+// the owner, names every talk state (`rev`) so a late answer or a dismiss of something gone is
+// told apart, and carries the talk state in `welcome`. Two paired version 3 clients (the
+// reference client, real WebSockets and the WebAssembly link) against a real hub; the protocol
+// README's "Who owns the exchange" is the contract.
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) await fn();
+});
+
+const deskKey = deviceKey();
+const sideKey = deviceKey();
+
+/** 20 ms of a 300 Hz tone: speech to the fake speech to text. */
+const BLOCK = pcm16Bytes(
+  Int16Array.from({ length: 320 }, (_, i) =>
+    Math.round(8000 * Math.sin((2 * Math.PI * 300 * i) / AUDIO_RATE)),
+  ),
+);
+
+interface Env {
+  serving: Serving;
+  dir: string;
+  lines: string[];
+  clock: ManualClock;
+  brain: () => FakeBrain;
+  hear: { text: string };
+  devices: DeviceStore;
+}
+
+function start(dir?: string): Env {
+  if (!dir) {
+    dir = mkdtempSync(join(tmpdir(), "openshrimp-owner-"));
+    const d = dir;
+    cleanups.push(() => rmSync(d, { recursive: true, force: true }));
+    writeFileSync(
+      join(dir, "brain.json"),
+      JSON.stringify({ assistant: { acp: { agent: "claude-code" } } }),
+    );
+  }
+  const devices = new DeviceStore(dir);
+  if (!devices.lookup(deskKey.key)) devices.add("desk", deskKey.key);
+  if (!devices.lookup(sideKey.key)) devices.add("side", sideKey.key);
+  const lines: string[] = [];
+  const clock = new ManualClock(Date.now());
+  const hear = { text: "hello" };
+  let brain: FakeBrain | null = null;
+  // `ask …` replies and awaits; `approve …` asks to run a tool, then replies; `slow …` replies
+  // at once and works on (a running turn); `wait …` thinks for a while (an outside ask fits in).
+  const script = (text: string): FakeTurn => {
+    if (text.startsWith("ask"))
+      return [{ tool: "reply", input: { text: "Which one?", done: false } }];
+    if (text.startsWith("approve"))
+      return [{ approval: "frobnicate" }, { tool: "reply", input: { text: "Done.", done: true } }];
+    if (text.startsWith("slow"))
+      return [{ tool: "reply", input: { text: "On it.", done: true } }, { wait: 20_000 }];
+    if (text.startsWith("wait")) return [{ wait: 20_000 }];
+    return [{ tool: "reply", input: { text: `Heard: ${text}.`, done: true } }];
+  };
+  const serving: Serving = serve({
+    dev: true,
+    port: 0,
+    tokens: new TokenStore(dir),
+    devices,
+    linkKey: loadLinkKey(dir),
+    log: (l) => lines.push(l),
+    version: "test",
+    dataDir: dir,
+    clock,
+    lan: { hostname: "127.0.0.1", port: 0 },
+    speech: new FakeSpeech({ text: () => hear.text }),
+    makeBrain: () => {
+      brain = new FakeBrain((text) => script(text), {
+        call: async (tool, input) => {
+          if (tool !== "reply") return {};
+          const i = input as { text: string; done: boolean };
+          return serving.talk.reply(i.text, i.done);
+        },
+      });
+      return brain;
+    },
+  });
+  cleanups.push(() => serving.stop());
+  return { serving, dir, lines, clock, brain: () => brain!, hear, devices };
+}
+
+/** A paired version 3 device; `firmware` starting with `lab` is a simulator. */
+async function connect(
+  env: Env,
+  key: ReturnType<typeof deviceKey>,
+  device: string,
+  firmware = "0.1.0+test",
+): Promise<SecureDevice> {
+  const { device: d, verdict } = await SecureDevice.connect(
+    env.serving.lanUrl!,
+    env.serving.linkKey.public,
+    key,
+    { extra: { device, audio: true, firmware } },
+  );
+  cleanups.push(() => d.close());
+  expect(verdict).toMatchObject({ t: "welcome", v: 3 });
+  return d;
+}
+
+let n = 1000;
+const event = (d: SecureDevice, e: Record<string, unknown>) =>
+  d.send({ t: "event", n: n++, ...e } as never);
+const talks = (d: SecureDevice) =>
+  d.messages.filter((m): m is Extract<HubMessage, { t: "talk" }> => m.t === "talk");
+const last = (d: SecureDevice): Talk | undefined => talks(d).at(-1);
+const stops = (d: SecureDevice) => d.messages.filter((m) => m.t === "stop");
+
+async function until(what: string, pred: () => boolean, ms = 4000) {
+  const end = Date.now() + ms;
+  while (!pred()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await Bun.sleep(5);
+  }
+}
+
+/** `frames` of audio, sealed, numbered from 0 (the board's stream after its `listen-start`). */
+function stream(d: SecureDevice, frames: number) {
+  for (let i = 0; i < frames; i++) d.sendFrame(d.link!.sealBinary(encodeAudioFrame(i, BLOCK)));
+}
+
+/** A double press on a board: `listen-start` with audio, then `frames` of it. */
+function listen(d: SecureDevice, frames = 30) {
+  event(d, { kind: "listen-start", format: "pcm16", rate: 16000 });
+  stream(d, frames);
+}
+
+describe("whose exchange it is (gap 1)", () => {
+  test("a listen is its device's: mine there, not on the other; the other's double press gets stop busy and a calm bubble, its audio goes nowhere", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    const b = await connect(env, sideKey, "side");
+    env.hear.text = "what time is it";
+    listen(a);
+    await until(
+      "listening on both",
+      () => last(a)?.state === "listening" && last(b)?.state === "listening",
+    );
+    expect(last(a)).toMatchObject({ state: "listening", mine: true });
+    expect(last(b)).toMatchObject({ state: "listening", mine: false });
+    expect(last(a)!.rev).toBe(last(b)!.rev);
+
+    // The other device's double press while it listens: refused, calmly, and it sees the
+    // exchange again a moment later; nothing it streams counts.
+    listen(b);
+    await until("stop busy on side", () => stops(b).length === 1);
+    expect(stops(b)).toEqual([{ t: "stop", reason: "busy" }]);
+    await until("the calm bubble", () => last(b)?.state === "error");
+    expect(last(b)).toMatchObject({ state: "error", text: BUBBLES.elsewhere, mine: false });
+    expect(stops(a)).toEqual([]);
+    env.clock.advance(NOTE_MS);
+    await until("the truth again", () => last(b)?.state === "listening");
+    expect(last(b)).toMatchObject({ state: "listening", mine: false });
+    expect(env.lines).toContain(
+      "voice: device side (" + fp(env, "side") + ") sends audio with no listen-start: dropped",
+    );
+
+    // The owner sends: one sentence, the owner's.
+    event(a, { kind: "listen-end" });
+    await until("the reply", () => last(a)?.state === "reply" && last(b)?.state === "reply");
+    expect(env.brain().sent).toEqual(["what time is it"]);
+    expect(last(a)).toMatchObject({ mine: true, text: "Heard: what time is it." });
+    expect(last(b)).toMatchObject({ mine: false });
+    for (const d of [a, b]) expect(d.oddities).toEqual([]);
+  });
+
+  test("another device may close what it sees: the owner's listen ends there with the overlay, its audio is thrown away", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    const b = await connect(env, sideKey, "side");
+    listen(a);
+    await until("listening", () => last(b)?.state === "listening");
+    event(b, { kind: "talk", answer: "dismiss", rev: last(b)!.rev });
+    await until("idle on both", () => last(a)?.state === "idle" && last(b)?.state === "idle");
+    expect(env.lines.some((l) => /closes an exchange another device holds/.test(l))).toBe(true);
+    expect(
+      env.lines.some((l) => /desk .*audio thrown away \(the exchange was closed/.test(l)),
+    ).toBe(true);
+    // What the owner still had in flight, and its late press, reach nothing.
+    stream(a, 5);
+    event(a, { kind: "listen-end" });
+    await Bun.sleep(50);
+    expect(env.brain()?.sent ?? []).toEqual([]);
+    expect(env.serving.hub.talkState().state).toBe("idle");
+  });
+});
+
+describe("a refused listen (gap 2)", () => {
+  test("stop busy ends it on the device; the dismiss its silence sends never cancels the running turn", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    const b = await connect(env, sideKey, "side");
+    event(a, { kind: "listen-start" });
+    event(a, { kind: "listen-end", text: "slow job please" });
+    await until("the reply", () => last(a)?.state === "reply");
+    expect(env.serving.talk.busy).toBe(true);
+    // The other device double-presses while the turn runs: refused (the owner's exchange).
+    listen(b);
+    await until("stop busy", () => stops(b).length === 1);
+    // Firmware before talk ownership keeps listening on screen and closes it after 8 s of
+    // silence with a dismiss (no `rev`): it closes only its own view.
+    event(b, { kind: "talk", answer: "dismiss" });
+    await until("the log", () => env.lines.some((l) => /after its refused listen/.test(l)));
+    expect(env.serving.talk.busy).toBe(true);
+    expect(env.lines.some((l) => /the turn is cancelled/.test(l))).toBe(false);
+    expect(last(a)).toMatchObject({ state: "reply", text: "On it.", mine: true });
+    // The owner itself, busy (its own turn runs): stop busy and the exchange as it is, at once;
+    // its dismiss that follows (older firmware) is its own view's too.
+    const before = talks(a).length;
+    listen(a, 3);
+    await until("stop busy on the owner", () => stops(a).length === 1);
+    await until("the truth", () => talks(a).length > before);
+    expect(last(a)).toMatchObject({ state: "reply", text: "On it.", mine: true });
+    event(a, { kind: "talk", answer: "dismiss" });
+    await until(
+      "the log",
+      () => env.lines.filter((l) => /after its refused listen/.test(l)).length === 2,
+    );
+    expect(env.serving.talk.busy).toBe(true);
+    // Newer firmware sends nothing for a refused listen; a dismiss that names the revision on
+    // show is the person's own, deliberate: it closes the bubble (the turn works on, done).
+    listen(b, 3);
+    await until("stop busy again", () => stops(b).length === 2);
+    env.clock.advance(NOTE_MS);
+    await until("the truth", () => last(b)?.state === "reply");
+    event(b, { kind: "talk", answer: "dismiss", rev: last(b)!.rev });
+    await until("closed", () => last(a)?.state === "idle");
+    expect(env.lines.some((l) => /the bubble closed by device side/.test(l))).toBe(true);
+  });
+
+  test("a dismiss naming an exchange that is over closes only that device's view", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    const b = await connect(env, sideKey, "side");
+    event(a, { kind: "listen-start" });
+    event(a, { kind: "listen-end", text: "hello there" });
+    await until("the reply", () => last(b)?.state === "reply");
+    const old = last(b)!.rev!;
+    env.clock.advance(10_000);
+    await until("idle", () => last(b)?.state === "idle");
+    event(a, { kind: "listen-start" });
+    event(a, { kind: "listen-end", text: "slow work" });
+    await until("the next reply", () => last(b)?.state === "reply" && last(b)!.text === "On it.");
+    const count = talks(b).length;
+    event(b, { kind: "talk", answer: "dismiss", rev: old });
+    await until("the truth", () => talks(b).length > count);
+    expect(last(b)).toMatchObject({ state: "reply", text: "On it." });
+    expect(env.serving.talk.busy).toBe(true);
+    expect(env.lines).toContain(
+      `talk: device side (${fp(env, "side")}) dismissed an exchange that is over: its view only`,
+    );
+  });
+});
+
+describe("an answer names what it answers (gap 3)", () => {
+  test("the owner's Yes with the shown revision counts; another device's, or a stale one, is refused calmly and the question stays", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    const b = await connect(env, sideKey, "side");
+    event(a, { kind: "listen-start" });
+    event(a, { kind: "listen-end", text: "approve it" });
+    await until(
+      "the question",
+      () => last(a)?.state === "approval" && last(b)?.state === "approval",
+    );
+    const q = last(a)!;
+    expect(q).toMatchObject({ mine: true });
+    expect(last(b)).toMatchObject({ mine: false });
+    // Another device's Yes: not its exchange.
+    event(b, { kind: "talk", answer: "yes", approval: q.approval, rev: q.rev });
+    await until("its note", () => last(b)?.state === "error");
+    expect(last(b)!.text).toBe(BUBBLES.elsewhere);
+    // A stale revision (a held button, a late frame).
+    event(a, { kind: "talk", answer: "yes", approval: q.approval, rev: q.rev! - 1 });
+    await until("the stale note", () => last(a)?.state === "error");
+    expect(last(a)!.text).toBe(STALE_REFUSED);
+    expect(env.serving.hub.talkState().state).toBe("approval");
+    expect(env.brain().approvals).toEqual([]);
+    env.clock.advance(NOTE_MS);
+    await until(
+      "the question again",
+      () => last(a)?.state === "approval" && last(b)?.state === "approval",
+    );
+    // The owner's, naming it.
+    event(a, { kind: "talk", answer: "yes", approval: q.approval, rev: q.rev });
+    await until("the reply", () => last(a)?.state === "reply");
+    expect(env.brain().approvals).toMatchObject([{ tool: "frobnicate", allowed: true }]);
+  });
+
+  test("a Yes to an outside action needs the id and the revision; without them (older firmware) it never counts", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    event(a, { kind: "listen-start" });
+    event(a, { kind: "listen-end", text: "wait for it" });
+    await until("thinking", () => last(a)?.state === "thinking");
+    let answer: OutsideAnswer | null = null;
+    void env.serving.talk
+      .askOutside({ tool: "mail/send", question: "Send the mail?" })
+      .then((r) => (answer = r));
+    await until("the question", () => last(a)?.state === "approval");
+    const q = last(a)!;
+    event(a, { kind: "talk", answer: "yes", approval: q.approval });
+    await until("the note", () => last(a)?.state === "error");
+    expect(last(a)!.text).toBe(UNNAMED_YES_REFUSED);
+    expect(answer).toBeNull();
+    event(a, { kind: "talk", answer: "yes", approval: q.approval, rev: q.rev });
+    await until("the answer", () => answer !== null);
+    expect(answer).toMatchObject({ yes: true });
+  });
+
+  test("a choice names the widget's revision: one from before the question changed is refused, the ask stays", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    const ask = (question: string) => ({
+      schemaVersion: SCHEMA_VERSION,
+      root: "widget",
+      elements: {
+        widget: { type: "Widget", props: { status: "needs-you" }, children: ["q", "choice"] },
+        q: { type: "Headline", props: { text: question } },
+        choice: {
+          type: "Choice",
+          props: {
+            options: [
+              { label: "No", value: "no" },
+              { label: "Yes", value: "yes" },
+            ],
+          },
+        },
+      },
+    });
+    const shown = env.serving.hub.show(ask("Delete the old branch?"));
+    expect(shown.ok).toBe(true);
+    const id = shown.ok ? shown.id : "";
+    await until("define", () => a.messages.some((m) => m.t === "define" && m.id === id));
+    const first = (a.messages.find((m) => m.t === "define" && m.id === id) as { rev: number }).rev;
+    const outcome = env.serving.hub.waitForChoice(id, 60_000);
+    // The question is replaced in the same widget (only its text): a new rev, a define.
+    env.serving.hub.show(ask("Delete every branch?"), { id });
+    await until("the new define", () =>
+      a.messages.some((m) => m.t === "define" && m.id === id && m.rev !== first),
+    );
+    // A press that landed on the old question (a held button, a late frame).
+    event(a, { kind: "choose", widget: id, element: "choice", value: "yes", rev: first });
+    await until("the note", () => last(a)?.state === "error");
+    expect(last(a)!.text).toBe(STALE_REFUSED);
+    expect(env.serving.hub.has(id)).toBe(true);
+    const now = (
+      a.messages.filter((m) => m.t === "define" && m.id === id).at(-1) as { rev: number }
+    ).rev;
+    event(a, { kind: "choose", widget: id, element: "choice", value: "no", rev: now });
+    expect(await outcome).toMatchObject({ kind: "chosen", value: "no", rev: now });
+  });
+});
+
+describe("the follow-up and a double press in the same moment (gap 4)", () => {
+  for (const first of ["the other", "the owner"] as const)
+    test(`only the owner streams (${first} first)`, async () => {
+      const env = start();
+      const a = await connect(env, deskKey, "desk");
+      const b = await connect(env, sideKey, "side");
+      event(a, { kind: "listen-start" });
+      event(a, { kind: "listen-end", text: "ask me something" });
+      await until("the reply that awaits", () => last(a)?.state === "reply" && !!last(a)!.awaits);
+      env.clock.advance(replyAwaitsMs("Which one?"));
+      await until(
+        "listening",
+        () => last(a)?.state === "listening" && last(b)?.state === "listening",
+      );
+      expect(last(a)).toMatchObject({ mine: true });
+      expect(last(b)).toMatchObject({ mine: false });
+      env.hear.text = "the blue one";
+      // The owner's device follows the hub's listening; the other device's double press lands
+      // in the same moment. Both stream.
+      if (first === "the other") {
+        listen(b);
+        listen(a);
+      } else {
+        listen(a);
+        listen(b);
+      }
+      await until("stop busy", () => stops(b).length === 1);
+      await Bun.sleep(50);
+      expect(stops(a)).toEqual([]);
+      event(a, { kind: "listen-end" });
+      await until("the answer", () => env.brain().sent.length === 2);
+      expect(env.brain().sent).toEqual(["ask me something", "the blue one"]);
+      expect(env.lines.filter((l) => /voice: device side .* listens/.test(l))).toEqual([]);
+    });
+});
+
+describe("a reconnect shows the truth (gap 5)", () => {
+  test("a device that comes back mid-exchange gets the talk state in welcome, with whose it is", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    const b = await connect(env, sideKey, "side");
+    event(a, { kind: "listen-start" });
+    event(a, { kind: "listen-end", text: "slow please" });
+    await until("the reply", () => last(b)?.state === "reply");
+    await a.close();
+    await b.close();
+    const a2 = await connect(env, deskKey, "desk");
+    const b2 = await connect(env, sideKey, "side");
+    expect(a2.messages[0]).toMatchObject({
+      t: "welcome",
+      talk: { state: "reply", text: "On it.", mine: true },
+    });
+    expect(b2.messages[0]).toMatchObject({ t: "welcome", talk: { state: "reply", mine: false } });
+    // Again on its own after the full state, for firmware that does not read it in welcome.
+    expect(last(a2)).toMatchObject({ state: "reply", mine: true });
+  });
+
+  test("after a hub restart mid-exchange the welcome says idle: no stale bubble", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    event(a, { kind: "listen-start" });
+    event(a, { kind: "listen-end", text: "slow please" });
+    await until("the reply", () => last(a)?.state === "reply");
+    const before = last(a)!.rev!;
+    await env.serving.stop();
+    await a.untilClosed();
+    const again = start(env.dir);
+    const a2 = await connect(again, deskKey, "desk");
+    const welcome = a2.messages[0] as Extract<HubMessage, { t: "welcome" }>;
+    expect(welcome.talk).toMatchObject({ t: "talk", state: "idle", mine: false });
+    expect(welcome.talk!.rev).not.toBe(before);
+    expect(talks(a2)).toEqual([]);
+    // A late answer from before the restart names a revision this hub never showed: nothing.
+    event(a2, { kind: "talk", answer: "dismiss", rev: before });
+    await Bun.sleep(30);
+    expect(again.serving.hub.talkState().state).toBe("idle");
+  });
+});
+
+describe("who owns what the brain says by itself", () => {
+  test("the device that spoke last within a while", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    const b = await connect(env, sideKey, "side");
+    event(b, { kind: "listen-start" });
+    event(b, { kind: "listen-end", text: "hello" });
+    await until("the reply", () => last(b)?.state === "reply");
+    env.clock.advance(10_000);
+    await until("idle", () => last(b)?.state === "idle");
+    expect(env.serving.talk.speakUp("Your timer is up. Another?", false).isError).toBeFalsy();
+    await until("the bubble", () => last(a)?.state === "reply" && last(b)?.state === "reply");
+    expect(last(b)).toMatchObject({ mine: true });
+    expect(last(a)).toMatchObject({ mine: false });
+    env.clock.advance(replyAwaitsMs("Your timer is up. Another?"));
+    await until("listening", () => last(b)?.state === "listening");
+    expect(last(b)).toMatchObject({ mine: true });
+    expect(last(a)).toMatchObject({ mine: false });
+  });
+
+  test("else the first trusted board (not a simulator, not one set to untrusted)", async () => {
+    const env = start();
+    const sim = await connect(env, sideKey, "lab-sim", "lab-0.1");
+    const a = await connect(env, deskKey, "desk");
+    event(sim, { kind: "listen-start" });
+    event(sim, { kind: "listen-end", text: "hello" });
+    await until("the reply", () => last(sim)?.state === "reply");
+    env.clock.advance(OWNER_RECENT_MS + 1000);
+    await until("idle", () => last(sim)?.state === "idle");
+    env.serving.talk.speakUp("Lunch is ready.", true);
+    await until("the bubble", () => last(a)?.state === "reply");
+    expect(last(a)).toMatchObject({ mine: true });
+    expect(last(sim)).toMatchObject({ mine: false });
+  });
+
+  test("else nobody: shown everywhere, no microphone opens by itself, the first device to answer takes it", async () => {
+    const env = start();
+    env.devices.trust("desk", false);
+    const a = await connect(env, deskKey, "desk");
+    const sim = await connect(env, sideKey, "lab-sim", "lab-0.1");
+    env.serving.talk.speakUp("Shall I water the plants?", false);
+    await until("the bubble", () => last(a)?.state === "reply" && last(sim)?.state === "reply");
+    expect(last(a)).toMatchObject({ mine: false });
+    expect(last(sim)).toMatchObject({ mine: false });
+    env.clock.advance(replyAwaitsMs("Shall I water the plants?"));
+    await until("listening", () => last(a)?.state === "listening");
+    expect(last(a)).toMatchObject({ mine: false });
+    expect(last(sim)).toMatchObject({ mine: false });
+    // The simulator answers first: it takes the exchange; the board's listen is refused.
+    event(sim, { kind: "listen-start" });
+    await until("its", () => last(sim)?.mine === true);
+    listen(a, 3);
+    await until("stop busy", () => stops(a).length === 1);
+    event(sim, { kind: "listen-end", text: "yes please" });
+    await until("the answer", () => env.brain().sent.includes("yes please"));
+  });
+});
+
+describe("compatibility: firmware that sends no revision and ignores mine", () => {
+  test("talks, answers the hub's own questions and dismisses as before", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    // Its double press, its sentence, a question of the brain's: Yes with only the id.
+    event(a, { kind: "listen-start" });
+    event(a, { kind: "listen-end", text: "approve that" });
+    await until("the question", () => last(a)?.state === "approval");
+    event(a, { kind: "talk", answer: "yes", approval: last(a)!.approval });
+    await until("the reply", () => last(a)?.state === "reply");
+    expect(env.brain().approvals).toMatchObject([{ allowed: true }]);
+    env.clock.advance(10_000);
+    // A dismiss without a revision on its own running turn cancels it, as before.
+    event(a, { kind: "listen-start" });
+    event(a, { kind: "listen-end", text: "wait a bit" });
+    await until("thinking", () => last(a)?.state === "thinking");
+    event(a, { kind: "talk", answer: "dismiss" });
+    await until("idle", () => last(a)?.state === "idle");
+    expect(env.lines.some((l) => /dismissed by device desk .*the turn is cancelled/.test(l))).toBe(
+      true,
+    );
+  });
+});
+
+/** A paired device's fingerprint, as the hub's log shows it. */
+function fp(env: Env, name: string): string {
+  return env.devices.list().find((d) => d.name === name)!.fingerprint;
+}

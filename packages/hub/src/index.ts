@@ -35,6 +35,7 @@ export { FRAME1_TIMEOUT_MS, HubLinkSession } from "./secure-link.ts";
 export {
   Hub,
   mayTalk,
+  NOTE_MS,
   PATCH_INTERVAL_MS,
   systemClock,
   type Clock,
@@ -75,7 +76,7 @@ export { FakeBrain, type FakeTurn } from "./brain/index.ts";
 /** For the lab's end-to-end runs of talking: speech to text without a model, and the timings. */
 export { FakeSpeech } from "./voice/fake.ts";
 export { MAX_UTTERANCE_MS } from "./voice/intake.ts";
-export { replyAwaitsMs } from "./talk.ts";
+export { BUBBLES, replyAwaitsMs } from "./talk.ts";
 export {
   MAX_FAILURES,
   Pairing,

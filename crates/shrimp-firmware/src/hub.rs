@@ -39,7 +39,9 @@ pub enum Effect {
     /// The hub let us in; its clock (epoch ms).
     /// The hub's clock and its time zone (minutes east of UTC; None from an older hub).
     /// The hub's clock, its time zone, the name it knows this device by.
-    Welcome(Ms, Option<i32>, Option<String>),
+    /// The hub's clock, its zone, this device's name and the talk state now (#100; None from an
+    /// older hub, which reads no revisions on answers either).
+    Welcome(Ms, Option<i32>, Option<String>, Option<Talk>),
     /// The hub handled event `n`.
     Ack(u32),
     /// The hub refused us and closes the link (`error` with `fatal`): show the code.
@@ -157,12 +159,16 @@ impl Hub {
                 now,
                 utc_offset,
                 name,
+                talk,
             } => {
-                log::info!("hub: welcome (protocol {v}, hub {hub}, utc offset {utc_offset:?} min, name {name:?})");
+                log::info!(
+                    "hub: welcome (protocol {v}, hub {hub}, utc offset {utc_offset:?} min, name {name:?}, talk {:?})",
+                    talk.as_ref().map(|t| t.state.name())
+                );
                 self.stale = std::mem::take(&mut self.widgets);
                 self.welcomed = true;
                 self.fresh_scene = false;
-                Effect::Welcome(now, utc_offset, name)
+                Effect::Welcome(now, utc_offset, name, talk)
             }
             HubMessage::Define(w) => {
                 if self.widgets.get(&w.id).is_some_and(|old| old.rev == w.rev) {

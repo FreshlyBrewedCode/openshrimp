@@ -170,6 +170,11 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 32
+            },
+            "rev": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
             }
           },
           "required": [
@@ -334,6 +339,11 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 32
+            },
+            "rev": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
             }
           },
           "required": [

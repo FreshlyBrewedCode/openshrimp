@@ -155,6 +155,8 @@ enum Raw {
         utc_offset: Option<i32>,
         #[serde(default)]
         name: Option<String>,
+        #[serde(default, deserialize_with = "lenient_talk")]
+        talk: Option<Talk>,
     },
     Define {
         id: String,
@@ -190,19 +192,7 @@ enum Raw {
         #[serde(default)]
         fatal: bool,
     },
-    Talk {
-        state: String,
-        #[serde(default)]
-        text: Option<String>,
-        #[serde(default)]
-        awaits: bool,
-        #[serde(default)]
-        approval: Option<String>,
-        #[serde(default)]
-        no: Option<String>,
-        #[serde(default)]
-        yes: Option<String>,
-    },
+    Talk(RawTalk),
     Stop {
         reason: String,
     },
@@ -295,6 +285,56 @@ pub struct Talk {
     /// The approval's two labels (No / Yes when absent).
     pub no: Option<String>,
     pub yes: Option<String>,
+    /// Whether this device owns the exchange (talk ownership, #100): the hub says so per
+    /// device. None from a hub before that (the overlay then guesses from what it sent last).
+    pub mine: Option<bool>,
+    /// The talk state's revision (#100): answers name it. None from a hub before that.
+    pub rev: Option<u32>,
+}
+
+/// A `talk` as it comes (also inside `welcome`).
+#[derive(Deserialize)]
+struct RawTalk {
+    state: String,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    awaits: bool,
+    #[serde(default)]
+    approval: Option<String>,
+    #[serde(default)]
+    no: Option<String>,
+    #[serde(default)]
+    yes: Option<String>,
+    #[serde(default)]
+    mine: Option<bool>,
+    #[serde(default)]
+    rev: Option<u32>,
+}
+
+impl RawTalk {
+    /// The talk state, or None in a state this core does not know.
+    fn talk(self) -> Option<Talk> {
+        Some(Talk {
+            state: TalkState::from_name(&self.state)?,
+            text: self.text,
+            awaits: self.awaits,
+            approval: self.approval,
+            no: self.no,
+            yes: self.yes,
+            mine: self.mine,
+            rev: self.rev,
+        })
+    }
+}
+
+/// `welcome`'s talk state, or None when it does not read (a newer hub's state, a broken field):
+/// the welcome itself still counts.
+fn lenient_talk<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Talk>, D::Error> {
+    let v = Value::deserialize(d)?;
+    Ok(serde_json::from_value::<RawTalk>(v)
+        .ok()
+        .and_then(RawTalk::talk))
 }
 
 impl Talk {
@@ -336,6 +376,10 @@ pub enum HubMessage {
         utc_offset: Option<i32>,
         /// The device's name in the hub's device list (#147); None from an older hub.
         name: Option<String>,
+        /// The talk state now, for this device (#100), also when idle: a device that comes back
+        /// shows the truth at once. Its presence says the hub reads `rev` on answers. None from
+        /// an older hub.
+        talk: Option<Talk>,
     },
     Define(Widget),
     Patch {
@@ -382,6 +426,7 @@ impl HubMessage {
                 now,
                 utc_offset,
                 name,
+                talk,
             } => HubMessage::Welcome {
                 v,
                 hub,
@@ -390,6 +435,7 @@ impl HubMessage {
                 utc_offset: utc_offset.filter(|m| (-720..=840).contains(m)),
                 // A name the screens can carry: at most 64 characters, none empty.
                 name: name.filter(|n| !n.trim().is_empty() && n.chars().count() <= 64),
+                talk,
             },
             Raw::Define {
                 id,
@@ -433,24 +479,7 @@ impl HubMessage {
                 message,
                 fatal,
             },
-            Raw::Talk {
-                state,
-                text,
-                awaits,
-                approval,
-                no,
-                yes,
-            } => match TalkState::from_name(&state) {
-                Some(state) => HubMessage::Talk(Talk {
-                    state,
-                    text,
-                    awaits,
-                    approval,
-                    no,
-                    yes,
-                }),
-                None => HubMessage::Unknown,
-            },
+            Raw::Talk(t) => t.talk().map_or(HubMessage::Unknown, HubMessage::Talk),
             Raw::Stop { reason } => StopReason::from_name(&reason)
                 .map(HubMessage::Stop)
                 .unwrap_or(HubMessage::Unknown),
@@ -531,10 +560,14 @@ pub enum Event {
         button: &'static str,
         long: bool,
     },
+    /// An ask answered. `rev`: the widget's revision the device showed when the finger landed
+    /// or the button went down (#100); sent only to a hub that reads it (its `welcome` carried
+    /// `talk`): an older hub refuses an event with a field it does not know.
     Choose {
         widget: String,
         element: String,
         value: String,
+        rev: Option<u32>,
     },
     Toggle {
         widget: String,
@@ -562,10 +595,12 @@ pub enum Event {
         text: Option<String>,
     },
     /// The overlay was answered: `dismiss` closes it (and cancels the shrimp's work), `yes` /
-    /// `no` answer the approval `approval` names.
+    /// `no` answer the approval `approval` names. `rev`: the hub's talk state the device showed
+    /// (#100; None when the hub sent none).
     Talk {
         answer: &'static str,
         approval: Option<String>,
+        rev: Option<u32>,
     },
 }
 
@@ -590,11 +625,15 @@ impl Event {
                 widget,
                 element,
                 value,
+                rev,
             } => {
                 put("kind", "choose".into());
                 put("widget", widget.as_str().into());
                 put("element", element.as_str().into());
                 put("value", value.as_str().into());
+                if let Some(r) = rev {
+                    put("rev", (*r).into());
+                }
             }
             Event::Toggle {
                 widget,
@@ -627,11 +666,18 @@ impl Event {
                     put("text", t.as_str().into());
                 }
             }
-            Event::Talk { answer, approval } => {
+            Event::Talk {
+                answer,
+                approval,
+                rev,
+            } => {
                 put("kind", "talk".into());
                 put("answer", (*answer).into());
                 if let Some(a) = approval {
                     put("approval", a.as_str().into());
+                }
+                if let Some(r) = rev {
+                    put("rev", (*r).into());
                 }
             }
         }
@@ -771,6 +817,18 @@ mod tests {
                 approval: Some("a1".into()),
                 no: Some("No".into()),
                 yes: Some("Yes".into()),
+                mine: None,
+                rev: None,
+            })
+        );
+        // Talk ownership (#100): whose exchange it is, and the revision answers name.
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"talk","state":"listening","mine":true,"rev":4000000000}"#)
+                .unwrap(),
+            HubMessage::Talk(Talk {
+                mine: Some(true),
+                rev: Some(4_000_000_000),
+                ..Talk::of(TalkState::Listening)
             })
         );
         let m = HubMessage::parse(r#"{"t":"talk","state":"reply","text":"Hm?","awaits":true}"#);
@@ -831,10 +889,20 @@ mod tests {
         assert_eq!(
             Event::Talk {
                 answer: "yes",
-                approval: Some("a1".into())
+                approval: Some("a1".into()),
+                rev: None,
             }
             .to_json(None),
             r#"{"answer":"yes","approval":"a1","kind":"talk","t":"event"}"#
+        );
+        assert_eq!(
+            Event::Talk {
+                answer: "dismiss",
+                approval: None,
+                rev: Some(12),
+            }
+            .to_json(None),
+            r#"{"answer":"dismiss","kind":"talk","rev":12,"t":"event"}"#
         );
     }
 
@@ -943,8 +1011,33 @@ mod tests {
                 now: 5,
                 utc_offset: None,
                 name: None,
+                talk: None,
             }
         );
+        // #100: the talk state now, for this device; one that does not read is none (the
+        // welcome still counts).
+        assert!(matches!(
+            HubMessage::parse(
+                r#"{"t":"welcome","v":3,"hub":"0.1","now":5,"talk":{"t":"talk","state":"reply","text":"Hi","mine":true,"rev":9}}"#
+            ),
+            Ok(HubMessage::Welcome { talk: Some(t), .. })
+                if t.state == TalkState::Reply && t.mine == Some(true) && t.rev == Some(9)
+        ));
+        for odd in [
+            r#""thinking""#,
+            r#"{"t":"talk","state":"singing"}"#,
+            r#"{"t":"talk","state":"idle","rev":-1}"#,
+        ] {
+            let json =
+                alloc::format!(r#"{{"t":"welcome","v":3,"hub":"0.1","now":5,"talk":{odd}}}"#);
+            assert!(
+                matches!(
+                    HubMessage::parse(&json),
+                    Ok(HubMessage::Welcome { talk: None, .. })
+                ),
+                "{odd}"
+            );
+        }
         // #94: the hub's time zone; one out of range counts as none.
         assert_eq!(
             HubMessage::parse(r#"{"t":"welcome","v":2,"hub":"0.1","now":5,"utcOffset":60}"#)
@@ -955,6 +1048,7 @@ mod tests {
                 now: 5,
                 utc_offset: Some(60),
                 name: None,
+                talk: None,
             }
         );
         // #147: the device's name in the hub's list, for its own screens; an empty one is none.
@@ -1014,10 +1108,22 @@ mod tests {
             widget: "w".into(),
             element: "choice".into(),
             value: "yes".into(),
+            rev: None,
         };
         assert_eq!(
             e.to_json(Some(7)),
             r#"{"element":"choice","kind":"choose","n":7,"t":"event","value":"yes","widget":"w"}"#
+        );
+        // #100: the widget's revision the device answered, to a hub that reads it.
+        let e = Event::Choose {
+            widget: "w".into(),
+            element: "choice".into(),
+            value: "yes".into(),
+            rev: Some(3),
+        };
+        assert_eq!(
+            e.to_json(None),
+            r#"{"element":"choice","kind":"choose","rev":3,"t":"event","value":"yes","widget":"w"}"#
         );
     }
 }

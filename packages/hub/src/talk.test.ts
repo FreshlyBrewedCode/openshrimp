@@ -280,7 +280,9 @@ describe("the talk flow", () => {
     expect(env.brain().approvals).toEqual([
       { tool: "app_define", input: { manifest: { title: "Pomodoro" } }, allowed: true },
     ]);
-    expect(states(env)).toEqual(["thinking", "approval", "thinking", "reply"]);
+    // The late answer got the calm "that changed" note on its device (#100), then the right one
+    // was taken.
+    expect(states(env)).toEqual(["thinking", "approval", "error", "thinking", "reply"]);
     expect(log(env).map((e) => e.kind)).toEqual([
       "say",
       "approval",
@@ -400,7 +402,9 @@ describe("the talk flow", () => {
     const late = new FakeDevice(env.serving.hub);
     late.send(hello({ device: "late" }));
     const got = late.take();
-    expect(got.at(-1)).toEqual({ t: "talk", state: "thinking" });
+    expect(got.at(-1)).toMatchObject({ t: "talk", state: "thinking", mine: false });
+    // `welcome` carries it too (#100), for firmware that reads it there.
+    expect(got[0]).toMatchObject({ t: "welcome", talk: { state: "thinking", mine: false } });
     expect(got.findIndex((m) => m.t === "scene")).toBeLessThan(got.length - 1);
     await until(() => !env.serving.talk.busy);
     expect(late.of("talk").at(-1)).toMatchObject({ state: "reply", text: "Hi from the fake." });

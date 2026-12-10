@@ -182,15 +182,22 @@ boards `R5dStage`, `R5dTalkFlow`, `R5dTalk`), **built basic in #118**; a design 
 after a few days of use. Its own category: not a widget and not a way for one to arrive, but a
 layer the OS draws over everything in the widget UI (asks included) from the hub's `talk` state.
 The core (`shrimp_core::overlay`) and the simulator (`sim/overlay.ts`, `Overlay.tsx`) draw it
-from the same numbers (`metrics.Overlay`, the glyphs `assistant` and `talkTail`).
+from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and `mic`).
 
 - **The stage:** the scene underneath keeps playing, **dimmed to half** (every colour at 0.5: a
-  second palette, opaque, no blending; arrivals still peek, then split, under the dim). The
+  second palette, opaque, no blending). While the overlay shows, a change of the scene underneath
+  is a **cut** (no move: the C6 cannot afford one under the overlay), changes close together in
+  one; moves come back once the shrimp has sunk. So a widget the shrimp puts up while it answers
+  appears behind the bubble at once (the first spoken playtest asked for this: it confirms what
+  the reply says). The
   assistant's orange shrimp (112) rises from the bottom edge in 640 ms and sits 36 below it (47
   of it above the edge: 12 lower than first drawn); its eye is wider while it listens.
 - **The bubble:** warm white with a 3-unit black ring, centred, its bottom edge 72 above the
   screen's, so a conversation is one bubble whose content changes; it shows once the shrimp is
-  up. Listening: the level of the voice (flat dots in silence); thinking: three dots, one lifting
+  up. Listening: a **microphone** (the glyph `mic`, 30, black, in the middle) until the first
+  speech, then the level of the voice (the waves; flat dots in a pause, never the microphone
+  again in that listen; the playtest: "a microphone first that transitions to the waves when you
+  start speaking"); thinking: three dots, one lifting
   2 and turning black every 300 ms, then a beat with none; a reply, an approval's question or an
   error: the text, with a **tail** down to the shrimp (only when the shrimp speaks).
 - **Text:** 17 / 600 (line 21), up to three lines in 176 units; longer, **15 (the floor, line
@@ -214,12 +221,19 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant` and `talkTail`)
   one's release) opens it listening as the second press goes down; every single middle press
   acts 250 ms later where a double press means something (the hub's scene on screen, the link
   up). In the tiles, on a dark screen and while the overlay is open a press acts at once.
+- **Listening again:** when a reply that awaits turns to listening (the hub's, after its
+  message's time), the device the exchange belongs to (it opened it or sent the last sentence)
+  opens its microphone by itself, as after the double press (the microphone again, the same 8 s).
+- **The microphone closes:** after 30 s of listening (the hub's cap) the overlay shows the dots
+  at once, as after the middle press, so nobody talks on into a closed microphone. When the link
+  drops while it listens or thinks, the error bubble says "I lost the connection. Try again."
+  and closes after 5 s; anything else just closes.
 - **Timing:** a listening overlay closes after 8 s without speech (on the device that opened it);
   an error bubble after 5 s; a reply that ends after 4 s (a longer one: a message's time); a reply
   that awaits turns to listening after a message's time.
 - **Open, for the design round:** the right button while it listens or thinks; sending after a
-  pause; the level without a microphone; the dim at half on the AMOLED; whether the scene can
-  keep playing under the overlay on the C6 (the fallback holds it).
+  pause; the level without a microphone; the dim at half on the AMOLED; moves under the overlay
+  on a faster board (the S3; the C6 cuts).
 
 ### Motion
 

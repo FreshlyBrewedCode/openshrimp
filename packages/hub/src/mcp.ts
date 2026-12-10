@@ -11,6 +11,7 @@ import { compile } from "./compile.ts";
 import type { Actor, Hub, Snapshot } from "./hub.ts";
 import { APP_GUIDE } from "./apps/guide.ts";
 import { APPS_INSTRUCTIONS, type AppTools } from "./mcp-apps.ts";
+import { CONNECTION_TOOLS } from "./connections/proxy.ts";
 import { REPLY_AIM, REPLY_LIMIT } from "./talk.ts";
 
 /** Claude Code shows the tools as `mcp__openshrimp__<tool>`. */
@@ -41,6 +42,8 @@ export const WATCHED_INSTRUCTIONS = `OpenShrimp is a small square screen on the 
 
 /** The screen tools. Every tool needs the compose grant (these and the app tools, mcp-apps.ts). */
 export const COMPOSE_TOOLS = ["show", "update", "ask", "dismiss", "list", "guide"] as const;
+/** Names no app action may take: the screen tools and the connections' (connections/proxy.ts). */
+const RESERVED = [...COMPOSE_TOOLS, ...CONNECTION_TOOLS] as const;
 
 /**
  * The manuals `guide` returns, by topic. They cost nothing until a model asks; the tool list
@@ -174,7 +177,7 @@ export function toolList(compose = true, apps?: AppTools | null, opts: ToolListO
   return [
     ...(opts.talk ? [REPLY_TOOL, SAY_TOOL] : []),
     ...composeTools(Boolean(apps), opts),
-    ...(apps?.tools(COMPOSE_TOOLS) ?? []),
+    ...(apps?.tools(RESERVED) ?? []),
     ...(opts.talk ? (opts.connections?.brainTools() ?? []) : []),
   ];
 }
@@ -482,7 +485,7 @@ export async function callTool(
     if (r) return r;
   }
   if (ctx.apps) {
-    const r = await ctx.apps.call(name, args, { owner: ctx.owner, reserved: COMPOSE_TOOLS });
+    const r = await ctx.apps.call(name, args, { owner: ctx.owner, reserved: RESERVED });
     if (r) return r;
   }
   return text(

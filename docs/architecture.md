@@ -452,10 +452,20 @@ leaves the hub and is never written to disk.
 ## Integrations and plugins
 
 [ADR 0008](adr/0008-integrations-plugins-and-secrets.md). The hub is an **MCP client** of the
-servers the user connects (in the companion app), used by apps and the brain; our MCP server is
-a **gateway** to them for an external assistant, with two tools (`search`, `call`) limited to
-the caller's grant. Credentials live in the hub's secret store: one interface, the strongest
-backend the platform offers ([ADR 0013](adr/0013-the-secret-store.md)). **Plugins** are hub
+outside services the owner connects (**connections**, `packages/hub/src/connections/`, #129;
+`openshrimp connection …` now, the companion app later): Streamable HTTP or a program over
+stdio, through the official SDK's client (the 2026-07-28 revision, falling back to older
+servers). The hub's own brain reaches them through **three tools** of the hub's MCP server
+(`connection_tools` to find a tool, `connection_call` to call one, `connection_set` to change
+whether one asks), not one tool per upstream tool: they cost the same whatever is connected.
+Each tool is **read** or **changes things** (the server's `readOnlyHint`; unknown changes
+things) and set to **runs** or **asks** (reading runs, changing asks, fixed at first sight);
+the hub enforces it, asks on the overlay itself, and writes an audit line per call. A Yes for
+an outside action counts only from the hub's CLI key until the device link is encrypted and
+paired. Apps (`tools.mcp`) and other clients (the gateway, per-token grants) come next.
+Credentials live in the hub's secret store: one interface, the strongest backend the platform
+offers ([ADR 0013](adr/0013-the-secret-store.md)); a connection names its secrets, never holds
+them. **Plugins** are hub
 modules behind one interface (intake APIs, entity kinds, widget templates, MCP tools, OS behaviour), in three trust
 tiers: built-in, official from a curated marketplace, anything a technical user installs. The
 agents domain is the first built-in one.
@@ -479,6 +489,16 @@ agents domain is the first built-in one.
   which protects a copy of the config dir but not someone who can read the whole home). Values
   arrive on stdin or a prompt without echo (never an argument), and the hub log, the brain log
   and an agent's stderr redact every value the process has read or written.
+- **Connections** (outside services, #129): only the hub's own brain reaches them so far, through
+  the hub's MCP server. A tool that changes things asks by default; the setting is enforced at
+  the hub, not by the harness. **A Yes for an outside action** (a connection's tool, loosening a
+  setting) **counts only from `openshrimp say --yes` on the hub's machine**, and from a device
+  only once its link is encrypted and paired (one predicate, `mayApproveOutside`): never from a
+  token, an unencrypted device or `--remote-talk`. Tightening applies at once; loosening needs
+  that Yes (from the brain) or the owner at the hub's shell (`connection allow`). An audit line
+  per call. A stdio server runs without a shell, with `PATH` and its declared environment only
+  (secrets from the store), in its own process group. Content from a connection is data: once a
+  session has read some, the brain's web fetch asks for the rest of it.
 - Composing the screen is a grant on the token (`compose`: the assistant role,
   [ADR 0006](adr/0006-assistant-and-agent-roles.md)). A token without it (a watched agent; also
   every token from before grants) sees no MCP tools and reports through the agents API only.

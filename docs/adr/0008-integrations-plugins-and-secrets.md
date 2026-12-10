@@ -85,3 +85,51 @@ agents API keeps working as it is. The MCP client, gateway and secrets come afte
 > Yes approves an outside write only once the link is encrypted (ADR 0010). Secrets: see
 > [ADR 0013](0013-the-secret-store.md), which replaces "the OS keychain or a key file" with one
 > interface and the strongest backend per platform.
+
+> **Amended 2026-12-10 (#129, the MCP client and the proxy for the brain, as built).** Where
+> the build differs from the decision above, this wins. Guide:
+> [agents/hub.md](../agents/hub.md#connections-openshrimp-connection).
+>
+> - **Connections, set up at the hub's shell first:** `openshrimp connection …` (add, list,
+>   tools, allow, ask, remove) writes `connections.json` in the config dir (secret _names_ only;
+>   the values in the secret store). "Configured in the companion app, never by editing files"
+>   stands for people; until the PWA exists the CLI is that place. A change from the hub's shell
+>   needs no second approval: whoever is at the hub's shell is the owner.
+> - **Transports:** Streamable HTTP (a bearer or other headers from secrets) and stdio. A stdio
+>   server is a program the owner names, run **without a shell**, with **`PATH` plus the
+>   environment it declares** only (secrets injected from the store), in **its own process
+>   group**, stopped with the hub. The client is the official TypeScript SDK's v2 client,
+>   following the 2026-07-28 revision with the fallback to older servers. **OAuth is the next
+>   subtask:** a connection carries an auth kind (`none`, `secret`, `oauth`) as the seam.
+> - **Read or changes things** by the server's `readOnlyHint`, unknown as changes things;
+>   **reading runs, changing asks**, written down the first time the hub sees a tool and frozen
+>   (a server that later calls a tool read-only does not loosen it).
+> - **The brain's proxy is three tools, not two:** `connection_tools` (search, with the input
+>   schemas and each tool's setting: also "what may you do?"), `connection_call` (its
+>   description names every connection's tools) and `connection_set` (the setting as a tool).
+>   Measured with a 16-tool fake server: one namespaced tool per upstream tool ~990 tokens per
+>   server, the three ~400 and ~4 more per tool name. Claude Code hides most of the difference
+>   behind its tool search, a direct-API brain would not. Only the hub's own brain sees them;
+>   **the gateway for other tokens and grants per token are not built** (a compose token sees
+>   none of them), nor `tools.mcp` for apps (subtask 4).
+> - **Approvals are enforced at the hub,** not by the harness: for a tool set to ask, the hub
+>   shows the overlay's approval itself and waits (no answer in 120 s is a No). **A Yes for an
+>   outside action** (a connection's tool, loosening a setting) **counts only from the hub's
+>   CLI key** (`openshrimp say --yes`) until the device link is encrypted and paired (ADR 0010,
+>   #121, #125); then from such a device too. One predicate decides (`mayApproveOutside`);
+>   `--remote-talk` does not open it. Tightening applies at once; loosening by the brain needs
+>   that Yes. The phone app will not be able to confirm loosening instead.
+> - **An audit line per proxied call** in the hub log (connection and tool, runs or asked and the
+>   answer, the outcome and its time); arguments and results only in the brain log. Errors a
+>   person fixes (a missing secret, a refused credential, a server down) are told apart from a
+>   tool's own error.
+> - **Untrusted content:** a connection's result is data (one line in the brain's
+>   instructions), and once a session has read one, the harness's web fetch asks for the rest
+>   of that session (ADR 0012: a brain that reads untrusted content must not hold an outbound
+>   tool that runs without approval). A changing tool the owner set to run is the owner's call.
+> - **Gmail and Google Calendar** (research for the next subtask,
+>   [the note](../research/gmail-and-calendar-for-a-hub.md)): Google's own remote MCP servers,
+>   signed in with a pre-registered "Personal mode" OAuth client of the user's (no dynamic
+>   registration there), are the recommended first real connection. They ask for
+>   human-in-the-loop confirmation of sensitive calls through MCP form elicitation, which the
+>   hub's client must map to the overlay.

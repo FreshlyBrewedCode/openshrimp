@@ -77,5 +77,15 @@ Third-party notices (the sandbox's engine): [NOTICE.md](NOTICE.md).
   comes from), `systemd-creds.ts` (user scope, host key; the probe), `index.ts` (choosing a
   backend), `redact.ts` (values kept out of logs), `memory.ts` (`MemorySecretStore` for tests),
   `fake-creds.ts` (a stand-in `systemd-creds`), `cli.ts` (`openshrimp secret …`).
+- `connections/`: the hub as an MCP client and the brain's proxy (#129, guide:
+  [docs/agents/hub.md](../../docs/agents/hub.md#connections-openshrimp-connection)). `store.ts`
+  (`connections.json`: how to reach each, its secrets by name, each tool's setting),
+  `tools.ts` (the kept tool lists, read or changes things, the defaults), `client.ts`
+  (`Upstream`: one connection's SDK client, `ConnectionProblem` for what a person fixes),
+  `transport.ts` (stdio: no shell, a minimal environment, its own process group),
+  `proxy.ts` (`Connections`: the brain's three tools, approvals, the audit line),
+  `approver.ts` (who may approve an outside action: `mayApproveOutside`, the seam for the
+  encrypted link), `cli.ts` (`openshrimp connection …`), `fake-server.ts` (the fake MCP server
+  for tests and runs).
 - `tokens.ts`, `config.ts`, `cli.ts`, `cli-apps.ts`: tokens (hashed, in the config dir, with
   their grants and roles), paths, the CLI (`openshrimp app …` in `cli-apps.ts`).

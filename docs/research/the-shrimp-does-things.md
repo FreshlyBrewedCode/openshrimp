@@ -155,7 +155,8 @@ not confirmed yet; everything else is the user's decision.
   designed in the overlay round), and a cap on the turns the brain starts by itself per hour.
 - **ADR 0010's six answers** (recommended, not confirmed).
 - Spike #93's last question: which `claude` runs (the adapter's bundled one, recommended).
-- **Which Gmail and calendar integrations**, and how they sign in from a hub on a server.
+- **Which Gmail and calendar integrations**, and how they sign in from a hub on a server
+  (researched with #129: [gmail-and-calendar-for-a-hub.md](gmail-and-calendar-for-a-hub.md)).
 - **The provider interface itself** (spike #93 sketched one) and the phone settings for it.
 
 ---

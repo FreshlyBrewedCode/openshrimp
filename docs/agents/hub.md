@@ -1098,13 +1098,19 @@ nix develop -c bun run hub connection list               # target, secrets (set 
 nix develop -c bun run hub connection tools mail         # fetch now: each tool read or changes things, runs or asks
 nix develop -c bun run hub connection allow mail send_mail   # runs without asking
 nix develop -c bun run hub connection ask mail list_unread   # asks on the shrimp first
-nix develop -c bun run hub connection remove mail        # its secrets stay (secret remove)
+nix develop -c bun run hub connection remove mail        # signs out first; its other secrets stay (secret remove)
+# A server that signs in with OAuth (#137, below): your registered client's id and secret, then login:
+nix develop -c bun run hub secret set mcp/google/client-id
+nix develop -c bun run hub secret set mcp/google/client-secret
+nix develop -c bun run hub connection add gmail --url https://gmailmcp.googleapis.com/mcp/v1 --oauth-client google
+nix develop -c bun run hub connection login gmail        # scopes first, then the browser (or paste the address back)
+nix develop -c bun run hub connection logout gmail       # revoke at the server, remove here
 ```
 
 - **The file:** `connections.json` in the config dir (0600, replaced atomically under a lock, so
   the hub and the CLI can both write it): how to reach each connection, the **names** of its
-  secrets (never a value), its auth kind (`none`, `secret`, `oauth`: the seam for the OAuth
-  subtask; an OAuth connection is refused with "not built yet"), and each tool's setting. A
+  secrets (never a value), its auth kind (`none`, `secret`, `oauth`; an `oauth` one also names
+  its client and scopes: [Signing in](#signing-in-oauth)), and each tool's setting. A
   running hub reads it again before each use when it changed. A change at the hub's shell needs
   no second approval: the person at the hub's shell is the owner.
 - **The tool list** is kept in the data dir (`connections/<name>.json`) and fetched again when
@@ -1115,9 +1121,11 @@ nix develop -c bun run hub connection remove mail        # its secrets stay (sec
   loosen it (annotations are hints). New tools get the default when they appear.
 - **The client:** the official TypeScript SDK's v2 client (`@modelcontextprotocol/client`,
   pinned), which speaks the current revision (2026-07-28: stateless, `server/discover`) and
-  falls back to the `initialize` handshake for an older server. Opened on first use, closed
-  after 10 minutes unused, when the connection changes, and when the hub stops. Calls time out
-  after 60 s, connecting after 20 s.
+  falls back to the `initialize` handshake for an older server. The negotiation is set in the
+  client's options (#137: #129 passed it to `connect`, which ignores it, so every connection
+  spoke 2025-11-25). Opened on first use, closed after 10 minutes unused, when the connection
+  changes, and when the hub stops. Calls time out after 60 s (plus the approval's 120 s when a
+  server may ask the person), connecting after 20 s.
 - **A stdio connection** runs the program the owner named (resolved to a full path when added),
   with its arguments as a list (no shell), an environment of exactly `PATH` plus what it
   declares (secrets injected from the store at start, never in an argument or the file), in its
@@ -1156,8 +1164,24 @@ nix develop -c bun run hub connection remove mail        # its secrets stay (sec
   with the reason; a device's is logged and gets the calm bubble "I can't take a Yes over this
   link.", to it alone) and the question stays open for an answer that counts; a No counts from
   anyone who may answer. The hub's own approvals (apps, the harness's tools) keep their rule.
+- **A server's own question mid-call** (MCP form elicitation, #137; `connections/elicit.ts`):
+  the client offers it when the hub can ask (the hub's own process, not a CLI command). Google's
+  servers confirm sensitive calls this way (an `approval_choice` of `ALLOW_ONCE`, "always"
+  choices, `DENY_ONCE`, the 2026-07-28 stateless way). **A yes/no** (one boolean, one choice
+  with a yes and only no or "always" others, or an empty form) **becomes an approval on the
+  overlay by the same rule as a tool set to ask:** only a Yes from a source that may approve an
+  outside action accepts; No, no answer in 120 s, a busy overlay or nobody to ask declines. The
+  question is the server's words **as data in the hub's frame**, Markdown and control and
+  direction characters out, cut to the bubble: `gmail asks: Allow … to send this email? — To:
+robin@example.com …`. **A Yes picks the "once" choice**, never a standing "always" at the
+  server (whether a tool runs unasked is the hub's setting). **Anything richer** (text, several
+  fields, an address to open) is declined, and the call's result tells the brain: "(The hub:
+  gmail asked the user for more than a yes or no (name); the hub can't ask that yet, so it
+  declined.)". A tool set to ask on a server that also confirms asks twice (the hub's question,
+  then the server's). Audit: `audit: connection gmail/send_message (the server asks): yes (the
+CLI) → accepted`.
 - **Errors:** one a person fixes at the hub (a missing secret, a refused credential, a server
-  that is down, a program that is not there, OAuth not built) comes back to the brain as "_name_
+  that is down, a program that is not there, not signed in, sign in again) comes back to the brain as "_name_
   can't be used right now: _problem_. The user fixes this at the hub (_how_). Tell them in a few
   words; do not retry now.", and into `connection list` as the last problem. A tool's own error
   passes through as its answer. A tool call is never repeated by the hub.
@@ -1183,14 +1207,91 @@ nix develop -c bun run hub connection remove mail        # its secrets stay (sec
   calendar tools, read and changing ones, one without an annotation, a tool error, a thrown
   error, one that needs `FAKE_MCP_KEY`, a bearer check with `FAKE_MCP_TOKEN`, an outbox file).
   `connections/e2e.test.ts` drives it through the hub with the fake brain.
+  `connections/oauth/fake-oauth.ts` is a fake authorization server and a protected MCP server
+  shaped like Google's (below); `oauth/oauth.test.ts` and `oauth/login.test.ts` run the whole
+  sign-in against it.
+
+### Signing in (OAuth)
+
+An `oauth` connection (#137, `packages/hub/src/connections/oauth/`) signs in following the MCP
+authorization spec (2026-07-28). The walkthrough for Google's servers, with the user:
+[connect-gmail-and-calendar.md](connect-gmail-and-calendar.md).
+
+- **Adding one:** `--oauth-client <client>` (a client registered with the provider: its id and
+  secret in the store as `mcp/<client>/client-id` and `mcp/<client>/client-secret`, shared by
+  every connection that names it), or `--oauth` (the registration the server offers: a client
+  ID metadata document with `--oauth-client-metadata <https address>` where the server supports
+  them, else dynamic registration). `--scope` (repeatable) fixes what it asks for. `--bearer`
+  and `--secret-header` don't go with it, nor `--command`.
+- **What it asks for:** the connection's `--scope`; else, for a server the hub knows (Google's
+  Gmail and Calendar servers, `oauth/scopes.ts`), the scopes Google's setup pages name; else the
+  server's challenge or all its metadata's `scopes_supported` (the spec's order). Shown before
+  the browser opens, in plain words where the hub knows them. (Google's Gmail metadata lists
+  `https://mail.google.com/` too, deleting for good included: the hub does not ask for it unless
+  told.)
+- **`connection login <name>`** talks to the running hub with its local key (`brain/say.key`,
+  like `device pair`; same `--port` and `--data-dir` as `serve`). The hub discovers the
+  authorization server (the resource's metadata, RFC 9728, then RFC 8414 / OpenID), checks the
+  resource belongs to the address, refuses a server without PKCE `S256`, picks the client,
+  makes the PKCE pair and a state (32 random bytes), and returns the address. For
+  `accounts.google.com` it adds `access_type=offline` and `prompt=consent` (a refresh token
+  every time). **Two ways back, whichever comes first:**
+  - the CLI opens the browser where there is a desktop (`xdg-open`, `open`); the provider
+    redirects to **`http://127.0.0.1:<port>/oauth/callback`**, a route of the hub's own
+    loopback listener, **from this machine only** (`fromThisMachine`: a loopback `Host` and no
+    proxy's headers; through `tailscale serve`: 403);
+  - on a hub reached over SSH (`--no-browser`, or no `DISPLAY`): open the printed address
+    anywhere; the browser ends on that loopback address, which does not load there; paste the
+    whole address into the CLI's prompt (read without echo, sent in a request body: never an
+    argument, the shell's history or a log).
+- **The state binds the redirect to one waiting sign-in, once, for 10 minutes;** one sign-in
+  per connection at a time, at most 8 waiting. The response's `iss` is checked against the
+  issuer recorded at the start (RFC 9207) before the code is used or an error is shown. The
+  code is exchanged with the PKCE verifier and the resource (RFC 8707). A callback nobody waits
+  for answers a page that says so (and how to paste it into a hub on another machine).
+- **The tokens:** one value per connection in the secret store, **`mcp/<name>/oauth`** (JSON:
+  the access and refresh token, expiry, issuer, authorization server, resource, which client,
+  the scopes asked and granted; a pre-registered client's secret is not copied, it is read by
+  name). Every change replaces the whole value in one write. Tokens are redacted from the logs
+  from the moment the process sees them.
+- **Renewal:** the transport takes the token before every request; one within a minute of its
+  expiry (or half its lifetime, if shorter) is renewed first; **a 401 renews once** and the
+  request is retried once. **One renewal at a time per connection:** shared in the process,
+  and a lock file (`connections/<name>.oauth.lock` in the data dir) across the hub and a CLI
+  command; under it the stored value is read again first, and a newer one is taken as it is.
+  A refresh token the server does not send again is kept.
+- **"Sign in again":** a renewal the server refuses (an OAuth error: `invalid_grant` when the
+  refresh token expired or was revoked) removes the tokens and marks the connection; the brain
+  gets "_the sign-in to gmail stopped working (…): it has to be done again (openshrimp
+  connection login gmail)_" and its `connection_call` description says "must be signed in again
+  at the hub"; `connection list` shows `SIGN IN AGAIN: …`; `/health` (this machine) has
+  `signIns: {"gmail": "sign in again"}`. No retry loop: the next call fails at once without
+  asking the server. A sign-in server that can't be reached is "try again later" and keeps the
+  sign-in. Not signed in yet: "_gmail is not signed in yet_" (a tool list that needs no token
+  still reads, as Google's does).
+- **`connection logout <name>`** revokes the refresh token (else the access token) where the
+  server has a revocation endpoint (RFC 7009), then removes `mcp/<name>/oauth`; a revocation
+  that fails still removes it and says so. Through the running hub (it drops its copy);
+  `connection remove` of a signed-in connection signs out first (through the hub, else
+  locally).
+- **Insufficient scope** (a 403 `insufficient_scope`): "the sign-in to gmail does not cover
+  this (it needs …)"; sign in again with `--scope`.
+- **The fakes** (`oauth/fake-oauth.ts`): the MCP server speaks 2026-07-28 and the `initialize`
+  handshake, lists tools without a token, needs one for a call (401 with
+  `resource_metadata`), names its authorization server with a trailing slash while the issuer
+  has none (as Google's do), confirms `send_mail` the stateless way (`input_required` with
+  `approval_choice`, refusing a client without elicitation with -32021), asks for text in
+  `ask_name`; the authorization server consents at once, checks the client, PKCE, redirect and
+  resource, renews, revokes, registers. Knobs: `expireAccess()`, `revokeRefresh()`,
+  `refreshFails500`, `deny`.
 
 ## Other endpoints
 
-- `GET /health`: `{ok, service: "openshrimp-hub", version, devices, link, widgets, brain, talk, secrets, connections}`, no token
+- `GET /health`: `{ok, service: "openshrimp-hub", version, devices, link, widgets, brain, talk, secrets, connections, signIns}`, no token
   needed (`link`: `{encrypted, plain}`, how many connected devices are on each version) (nothing secret in it; `brain` is each role's state, e.g. `{"assistant": "off", "cheap": "off"}`;
   `talk` the talk state's name; `secrets` the store's backend and where its key is, e.g.
   `{"backend": "systemd-creds", "key": "host"}`, null when it could not open; `connections` their
-  names). **Behind an `--allow-host` name** (or with a proxy's headers) only
+  names; `signIns` each OAuth connection's `signed in`, `not signed in` or `sign in again`). **Behind an `--allow-host` name** (or with a proxy's headers) only
   `{ok, service, version}`: anyone on that network may ask, and an unpaired page learns no more
   than that this is a hub.
 - **"From this machine"** (`fromThisMachine`, server.ts) is a loopback `Host` **and** none of a
@@ -1204,6 +1305,10 @@ nix develop -c bun run hub connection remove mail        # its secrets stay (sec
 - `GET /` and `/assets/…`: the built design lab (read-only files, nothing outside its directory).
 - `GET /link-key`: under `--dev` the hub's public link key, for the simulator's development path
   (above); without it `{v: 3, dev: false}`.
+- `POST /api/connections/<name>/login`, `GET|POST|DELETE /api/connections/<name>/login/<id>`,
+  `POST /api/connections/<name>/logout`: `connection login | logout`, from this machine with the
+  local key only; `GET /oauth/callback`: the browser's redirect, from this machine only
+  (`connections/oauth/api.ts`, [Signing in](#signing-in-oauth)).
 - `POST /api/pair`, `GET /api/pair/events`, `POST /api/pair/code`, `POST /api/pair/name`,
   `DELETE /api/pair`: the CLI's pairing flow (`device pair`), on a loopback name with the local
   key only (`pair-api.ts`).
@@ -1293,7 +1398,9 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   outside action counts only from `openshrimp say --yes` on this machine or a shrimp on an
   encrypted (version 3), paired link; an audit line per call; a stdio server runs without a shell, with a
   minimal environment, in its own process group. After a connection's content the brain's web
-  fetch asks.
+  fetch asks. An OAuth sign-in's redirect is accepted from this machine only, bound to one
+  waiting sign-in by its state, once; its tokens live in the secret store only; a server's
+  own confirmation needs the same Yes as an outside action.
 - One scene for all: every connected device (several simulator tabs, a board) sees the same
   screen, and a button on one changes it for all. The profile is `square-240`.
 - Widgets shown over MCP live in memory: a restart starts without them. Reported agents and

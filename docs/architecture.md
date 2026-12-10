@@ -464,7 +464,16 @@ Each tool is **read** or **changes things** (the server's `readOnlyHint`; unknow
 things) and set to **runs** or **asks** (reading runs, changing asks, fixed at first sight);
 the hub enforces it, asks on the overlay itself, and writes an audit line per call. A Yes for
 an outside action counts only from the hub's CLI key until the device link is encrypted and
-paired. Apps (`tools.mcp`) and other clients (the gateway, per-token grants) come next.
+paired. A connection may **sign in with OAuth** (#137, `connections/oauth/`): the MCP
+authorization spec's discovery, PKCE, a client the owner registered (its id and secret in the
+secret store) or the registration the server offers; `openshrimp connection login` opens the
+browser, which comes back to the hub's own loopback listener (or, for a hub reached over SSH,
+the person pastes the address it ended on); the tokens are one value in the secret store,
+renewed before expiry and once on a 401, and a renewal the server refuses shows as "sign in
+again", never a retry loop. **A server's own confirmation mid-call** (MCP form elicitation, how
+Google's servers confirm sending) becomes an approval on the overlay by the same rule, in the
+hub's frame; anything richer than a yes or no is declined. Apps (`tools.mcp`) and other clients
+(the gateway, per-token grants) come next.
 Credentials live in the hub's secret store: one interface, the strongest backend the platform
 offers ([ADR 0013](adr/0013-the-secret-store.md)); a connection names its secrets, never holds
 them. **Plugins** are hub
@@ -503,6 +512,14 @@ agents domain is the first built-in one.
   per call. A stdio server runs without a shell, with `PATH` and its declared environment only
   (secrets from the store), in its own process group. Content from a connection is data: once a
   session has read some, the brain's web fetch asks for the rest of it.
+- **Signing in to a connection** (OAuth, #137): the redirect lands on the hub's loopback listener
+  and is accepted from this machine only (no proxy's headers), bound by an unguessable state to
+  one waiting sign-in, once, for 10 minutes; the authorization server's `iss` is checked before
+  the code is used; PKCE `S256` is required. Tokens live only in the secret store (one value per
+  connection) and are redacted from every log; a pasted address is read without echo and sent
+  in a request body. A server's own confirmation is shown as its words inside the hub's frame
+  ("mail asks: …") and accepted only by a Yes that may approve an outside action; a Yes picks
+  the server's "once" choice, never a standing permission there.
 - Composing the screen is a grant on the token (`compose`: the assistant role,
   [ADR 0006](adr/0006-assistant-and-agent-roles.md)). A token without it (a watched agent; also
   every token from before grants) sees no MCP tools and reports through the agents API only.

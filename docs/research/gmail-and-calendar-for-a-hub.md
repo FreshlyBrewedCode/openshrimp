@@ -4,6 +4,11 @@
 > with #129 on 2026-12-10 from the sources below. Not a decision:** the recommendation needs
 > the user's yes, and connecting a real account needs a separate one. Where this note conflicts
 > with `docs/architecture.md` or `docs/adr/`, those win.
+>
+> **Update (#137, 2026-12-10):** signing in with OAuth, renewal and Google's confirmations are
+> built; the steps for the first real connection, with what Google's endpoints advertise today,
+> are in [agents/connect-gmail-and-calendar.md](../agents/connect-gmail-and-calendar.md). The flag
+> in step 3 below is `--oauth-client google`.
 
 The question (epic #104, "Open"): which concrete servers can serve Gmail and Google Calendar to
 a hub that runs on a laptop or a home server, and how each signs in from there.

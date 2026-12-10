@@ -134,3 +134,55 @@ agents API keeps working as it is. The MCP client, gateway and secrets come afte
 >   registration there), are the recommended first real connection. They ask for
 >   human-in-the-loop confirmation of sensitive calls through MCP form elicitation, which the
 >   hub's client must map to the overlay.
+
+> **Amended 2026-12-10 (#137, signing in with OAuth, token renewal, a server's confirmations, as
+> built).** Guides: [agents/hub.md](../agents/hub.md#signing-in-oauth) and the walkthrough
+> [agents/connect-gmail-and-calendar.md](../agents/connect-gmail-and-calendar.md).
+>
+> - **The sign-in follows the MCP authorization spec (2026-07-28):** the resource's metadata
+>   (RFC 9728) names the authorization server (RFC 8414 / OpenID discovery); the resource
+>   indicator (RFC 8707) in both requests; PKCE `S256` required (a server that does not list it
+>   is refused); the response's `iss` checked (RFC 9207). The SDK's building blocks
+>   (`discoverOAuthServerInfo`, `startAuthorization`, `exchangeAuthorization`,
+>   `refreshAuthorization`, `registerClient`), not its `auth()` orchestrator: the hub needs its
+>   own pending-sign-in store, one value per connection and a cross-process renewal lock.
+> - **Which client, behind one seam:** a client the owner registered with the provider
+>   (`--oauth-client <client>`: its id and secret in the secret store by name, shared by
+>   connections), else a client ID metadata document (where the server supports them and the
+>   owner gives its HTTPS address), else dynamic registration. Google's servers offer neither
+>   of the last two (checked 2026-12-10), so a registered client it is.
+> - **The redirect, without a reachable address:** "the companion app does the sign-in" above is
+>   not needed for one owner. The redirect lands on the hub's **own loopback listener**
+>   (`/oauth/callback`), accepted from this machine only, bound to one waiting sign-in by its
+>   state, once, for 10 minutes. A hub reached over SSH: the person opens the address anywhere
+>   and pastes the address the browser ended on into `openshrimp connection login` (no echo,
+>   in a request body). A provider's "desktop app" client takes a loopback redirect on any port
+>   (Google's does); a web client needs `http://127.0.0.1:<port>/oauth/callback` registered.
+>   The PWA may still do sign-ins for people later.
+> - **Tokens:** one value per connection in the secret store (`mcp/<name>/oauth`), replaced
+>   whole; renewed before expiry and once on a 401, one renewal at a time per connection (in
+>   process, and a lock file across the hub and the CLI; a newer stored set wins). **A renewal
+>   the server refuses marks the connection "sign in again"** (the tokens removed; shown in
+>   `connection list`, `/health` on this machine, and to the brain as a problem the person
+>   fixes); never a retry loop. An unreachable sign-in server is "try again later". Logout
+>   revokes where the server offers revocation.
+> - **Scopes:** the connection's, else the hub's defaults for servers it knows (Google's Gmail
+>   and Calendar: the scopes Google's setup pages name, not the metadata's whole list, which
+>   includes `https://mail.google.com/`), else the spec's order; shown in plain words before
+>   the browser opens.
+> - **A server's confirmation mid-call** (MCP form elicitation; Google's servers confirm
+>   sensitive calls this way, in the 2026-07-28 stateless form): a yes/no is an approval on the
+>   overlay by `mayApproveOutside`, its text the server's words as data in the hub's frame,
+>   cut to the bubble; only a counted Yes accepts, and it picks the server's "once" choice,
+>   never a standing "always" there. Anything richer is declined, and the brain is told why.
+>   A tool set to ask on such a server asks twice for now (the hub's question, then the
+>   server's); whether to merge them is decided after the first real use.
+> - **A fix to #129:** the client's protocol negotiation was passed to `connect`, which ignores
+>   it: every connection spoke 2025-11-25. It is now in the client's options; Google's servers
+>   answer 2026-07-28, which their confirmations need (a client that declares no elicitation
+>   gets -32021 for a sensitive call).
+> - **Open until the first real sign-in:** whether a Personal-mode client's refresh token
+>   expires after 7 days (Google Auth Platform → Audience: "Testing" and "External" means it
+>   does); either way an expiry shows as "sign in again". Whether Google's authorization server
+>   accepts the `resource` parameter the spec requires (Claude and Antigravity connect, so it is
+>   expected to).

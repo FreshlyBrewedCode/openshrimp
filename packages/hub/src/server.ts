@@ -347,6 +347,8 @@ export function serve(opts: ServeOptions): Serving {
   });
   const phoneFlow: { current: JoinFlow | null } = { current: null };
   const store = directory instanceof DeviceStore ? directory : null;
+  // The LAN listener's device URL once it listens (`device setup` proposes it to the shrimp).
+  let lanDeviceUrl: string | null = null;
   // An unpaired simulator or board asks every few seconds: one line, then a summary a minute.
   const pairRefusals = new RefusalLog((line) => log(`pairing: ${line}`), clock, 1);
   const hubName = opts.name ?? "OpenShrimp hub";
@@ -735,6 +737,7 @@ export function serve(opts: ServeOptions): Serving {
           pairing,
           clock,
           hubId: toBase64url(hub.hubId),
+          lanUrl: lanDeviceUrl,
           flow: pairFlow,
         });
       }
@@ -919,6 +922,7 @@ export function serve(opts: ServeOptions): Serving {
       owner.recheck();
     }) ?? (() => {});
   const lanHost = opts.lan?.hostname.includes(":") ? `[${opts.lan.hostname}]` : opts.lan?.hostname;
+  lanDeviceUrl = lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null;
   return {
     hub,
     port,
@@ -928,7 +932,7 @@ export function serve(opts: ServeOptions): Serving {
     data,
     apps,
     ready,
-    lanUrl: lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null,
+    lanUrl: lanDeviceUrl,
     linkKey,
     pairing,
     phonePairing,

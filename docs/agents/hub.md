@@ -951,6 +951,22 @@ language`, read by the hub at start; a bad file is logged and counts as `auto`):
   `voice status` shows the setting and what the running hub started with (`/health`
   `voiceLanguage`); a change takes effect at the hub's next start.
 
+- **Hot words** (`voice/hotwords.ts`, #102): at each sentence the hub collects the names it
+  knows: the person's own list (`"hotwords": ["Wasserzähler"]` in `voice.json`, at most 50; kept
+  when `voice language` rewrites the file), the apps' titles and "<title> App", the desk words
+  (Pomodoro, Timer, Reminder, Erinnerung, Wetter), the connections' names, the paired devices'
+  names, then app ids and action names that are words (60 at most). **The German model** is
+  biased to them: sherpa-onnx's beam search (2 paths) with the names as per-sentence hot words
+  (bonus 3 per token), each spelt in the model's own tokens from its `tokens.txt` (no extra
+  files). It hears more names (43 → 67 of 142 on the test set) with fewer word errors and no
+  name made up in an ordinary sentence; it costs ~0.1 s more on 3 s of speech, ~0.25 s on 8 s
+  (more on a busy machine).
+  **Parakeet gets none:** beam search alone drops words from ordinary English sentences there.
+  Numbers: `packages/hub/eval/voice/README.md`.
+- **The context line:** a spoken sentence reaches the brain with one more line,
+  `(spoken; apps: Pomodoro, Reminders)` (a dozen titles at most, ~10–20 tokens), so it can read
+  through a name the recognizer missed ("Starte meine Pomodoro ab"); the brain's instructions say
+  what it means. Typed sentences never get it. The brain log keeps it as `context`.
 - **Setup:** `voice setup` fetches the setting's models (above; each exported by sherpa-onnx's
   authors, from their Hugging Face repository at a fixed revision) and Silero VAD (MIT, from
   sherpa-onnx's releases) into `<data dir>/voice/`. Every file is checked against its SHA-256
@@ -968,7 +984,9 @@ language`, read by the hub at start; a bad file is logged and counts as `auto`):
   to load is said at `listen-end` ("Sorry, I couldn't listen just now."). The frames go into the
   intake (`intake.ts`: in order, gaps and repeats counted, nothing cut from the start: the board
   drops its codec's settling itself, at most 30 s); `listen-end` shows `thinking`, the voice
-  detector finds the speech (none: the overlay closes quietly, nothing goes to the brain),
+  detector finds the speech (none: the overlay closes quietly, nothing goes to the brain; when
+  its first pass finds none, a second, more sensitive one looks for a single short word, "Ja" or
+  "Stopp", which the first drops; typing, clicks and taps still give none),
   the recognizer turns the span of speech, with 0.5 s before and 0.35 s after and a second of
   silence after that (without it short sentences came out empty: 12 of 345 test clips), into text, and the text goes to `talk.say` with `source: voice`. A press under 0.3 s is no
   sentence. Left (dismiss) throws the audio away, also while it is being heard. **At the 30 s

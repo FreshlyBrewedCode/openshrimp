@@ -1,4 +1,4 @@
-import type { SpeechState, SpeechToText, Transcript } from "./speech.ts";
+import type { SpeechState, SpeechToText, TranscribeOptions, Transcript } from "./speech.ts";
 
 /**
  * A speech to text for tests and CI (no model, no native code): "speech" is any audio louder
@@ -9,6 +9,8 @@ export class FakeSpeech implements SpeechToText {
   private status: SpeechState = "off";
   /** Every transcription asked for, with the samples it got. */
   readonly calls: Int16Array[] = [];
+  /** The hot words each transcription got. */
+  readonly hotwords: (readonly string[] | undefined)[] = [];
   warms = 0;
   loads = 0;
   stops = 0;
@@ -37,8 +39,9 @@ export class FakeSpeech implements SpeechToText {
     this.ensure().catch(() => {});
   }
 
-  async transcribe(samples: Int16Array): Promise<Transcript> {
+  async transcribe(samples: Int16Array, opts: TranscribeOptions = {}): Promise<Transcript> {
     this.calls.push(samples);
+    this.hotwords.push(opts.hotwords);
     await this.ensure();
     if (this.opts.fail?.()) throw new Error("the fake failed");
     let peak = 0;

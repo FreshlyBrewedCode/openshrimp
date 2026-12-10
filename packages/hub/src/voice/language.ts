@@ -16,6 +16,9 @@ import { z } from "zod";
  *                                   between the two per sentence, then the German model or
  *                                   Parakeet hears it; when it hears neither, Parakeet decides
  *
+ * An optional `"hotwords": ["Wasserzähler", "Mail count"]` adds the person's own words to the
+ * names the recognizer is biased to (hotwords.ts): at most 50, each a word or two.
+ *
  * The measurements behind it: `packages/hub/eval/voice/README.md`.
  */
 
@@ -33,7 +36,12 @@ const Language = z.union([
     .max(SPOKEN_LANGUAGES.length)
     .refine((l) => new Set(l).size === l.length, "a language twice"),
 ]);
-const VoiceFile = z.strictObject({ language: Language });
+/** The person's own hot words, at most this many. */
+export const MAX_USER_HOTWORDS = 50;
+const VoiceFile = z.strictObject({
+  language: Language,
+  hotwords: z.array(z.string().trim().min(1).max(32)).max(MAX_USER_HOTWORDS).optional(),
+});
 
 export const DEFAULT_VOICE_LANGUAGE: VoiceLanguage = "auto";
 
@@ -50,8 +58,8 @@ export function parseLanguage(raw: string): VoiceLanguage | null {
 export const formatLanguage = (l: VoiceLanguage) => (l === "auto" ? "auto" : l.join(","));
 
 export type LoadedVoiceConfig =
-  | { ok: true; file: string; exists: boolean; language: VoiceLanguage }
-  | { ok: false; file: string; error: string; language: VoiceLanguage };
+  | { ok: true; file: string; exists: boolean; language: VoiceLanguage; hotwords: string[] }
+  | { ok: false; file: string; error: string; language: VoiceLanguage; hotwords: string[] };
 
 /**
  * The setting from the config dir. Never throws: no file is the default; a bad file is
@@ -59,7 +67,8 @@ export type LoadedVoiceConfig =
  */
 export function loadVoiceConfig(configDir: string): LoadedVoiceConfig {
   const file = join(configDir, VOICE_FILE);
-  if (!existsSync(file)) return { ok: true, file, exists: false, language: DEFAULT_VOICE_LANGUAGE };
+  if (!existsSync(file))
+    return { ok: true, file, exists: false, language: DEFAULT_VOICE_LANGUAGE, hotwords: [] };
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(file, "utf8"));
@@ -69,6 +78,7 @@ export function loadVoiceConfig(configDir: string): LoadedVoiceConfig {
       file,
       error: `${VOICE_FILE} is not JSON: ${(e as Error).message}`,
       language: DEFAULT_VOICE_LANGUAGE,
+      hotwords: [],
     };
   }
   const r = VoiceFile.safeParse(raw);
@@ -78,16 +88,25 @@ export function loadVoiceConfig(configDir: string): LoadedVoiceConfig {
       file,
       error: `${VOICE_FILE}: ${r.error.issues.map((i) => `${i.path.join(".") || "(top)"}: ${i.message}`).join("; ")}`,
       language: DEFAULT_VOICE_LANGUAGE,
+      hotwords: [],
     };
-  return { ok: true, file, exists: true, language: r.data.language };
+  return {
+    ok: true,
+    file,
+    exists: true,
+    language: r.data.language,
+    hotwords: r.data.hotwords ?? [],
+  };
 }
 
-/** Write the setting (atomic, 0600). */
+/** Write the setting (atomic, 0600); the person's hot words in the file stay. */
 export function saveVoiceConfig(configDir: string, language: VoiceLanguage) {
+  const before = loadVoiceConfig(configDir);
+  const hotwords = before.ok && before.hotwords.length ? { hotwords: before.hotwords } : {};
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
   const file = join(configDir, VOICE_FILE);
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify({ language }, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(tmp, `${JSON.stringify({ language, ...hotwords }, null, 2)}\n`, { mode: 0o600 });
   chmodSync(tmp, 0o600);
   renameSync(tmp, file);
 }

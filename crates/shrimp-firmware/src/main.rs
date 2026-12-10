@@ -127,8 +127,6 @@ const GRACE_US: i64 = 3_000_000;
 /// Scene changes while the overlay shows are cut in together when they come within this long
 /// of each other (ms): the brain often puts up a widget and changes it again at once.
 const CUT_COALESCE_MS: i64 = 120;
-/// A listen's first readings never count as speech (µs): the codec may still be settling.
-const SETTLING_US: i64 = 500_000;
 /// After the socket opens, say in the log once if no `challenge` came within this long (no
 /// challenge, no `hello`: the hub closes the connection after its own 5 s).
 const CHALLENGE_WAIT_US: i64 = 3_000_000;
@@ -899,6 +897,9 @@ fn main() -> anyhow::Result<()> {
     let mut level_due = false;
     // When this device last sent `listen-start` (µs; the close log says how long before it).
     let mut t_listen: Option<i64> = None;
+    // Whether this device's listen hears speech: the room measured, speech above it
+    // (`shrimp_core::audio::SpeechGate`); a new one for every listen.
+    let mut gate: Option<shrimp_core::audio::SpeechGate> = None;
     // Overlay events made while the hub's messages are handled (the hub turned this device's
     // exchange to listening): sent after them, like a press's.
     let mut talk_out: Vec<HubEvent> = Vec::new();
@@ -1111,6 +1112,7 @@ fn main() -> anyhow::Result<()> {
                 }
                 capture_held = false;
                 t_listen = Some(now_us());
+                gate = Some(shrimp_core::audio::SpeechGate::new(now_us() / 1000));
                 let g = net.as_ref().map(|n| n.generation());
                 if let Some(g) = g {
                     if capture.start(audio::Sink::Link(g), None) {
@@ -1436,16 +1438,26 @@ fn main() -> anyhow::Result<()> {
             Event::Level(rms, _peak) => {
                 if talk.talk().state == TalkState::Listening {
                     let ms = now_us() / 1000;
-                    // The first speech turns the microphone into the waves. The first 500 ms
-                    // of a listen never count as speech: a codec that has just started is
-                    // still settling (the board read −50 dBFS at ~220 ms in a quiet room, and
-                    // the microphone turned to waves at once).
-                    let settling = t_listen.is_some_and(|l| now_us() - l < SETTLING_US);
-                    let speech = shrimp_core::audio::speech(*rms) && !settling;
-                    if talk.hear(speech, ms) {
+                    // The first speech turns the microphone into the waves; speech holds the
+                    // 8 s silence close, which runs from the last reading that counted. The gate
+                    // measures the room (playtest 1: a fixed −52 dBFS took the desk's −50 for
+                    // speech at 515 ms, and the listen never closed by itself); the codec's
+                    // first 500 ms never count.
+                    let g = gate.get_or_insert_with(|| shrimp_core::audio::SpeechGate::new(ms));
+                    let was = g.speaking();
+                    let speech = g.reading(*rms, ms);
+                    let at = if speech { ms } else { g.last_speech().unwrap_or(ms) };
+                    if talk.hear(speech, at) {
                         level_due = true;
                         log::info!(
-                            "NUM|talk|first_speech|rms_dbfs={rms:.0}|since_listen_start_ms={}",
+                            "NUM|talk|first_speech|rms_dbfs={rms:.0}|floor_dbfs={:.0}|since_listen_start_ms={}",
+                            g.floor(ms).unwrap_or(f32::NAN),
+                            t_listen.map_or(-1, |l| (now_us() - l) / 1000)
+                        );
+                    } else if was && !speech {
+                        log::info!(
+                            "NUM|talk|speech_ends|rms_dbfs={rms:.0}|floor_dbfs={:.0}|since_listen_start_ms={}",
+                            g.floor(ms).unwrap_or(f32::NAN),
                             t_listen.map_or(-1, |l| (now_us() - l) / 1000)
                         );
                     }
@@ -1457,6 +1469,20 @@ fn main() -> anyhow::Result<()> {
             }
             Event::CaptureEnded(id) => {
                 capture.ended(*id);
+                // What this listen read (1 dB bins) and the room it measured: the numbers the
+                // speech gate's constants are set from (firmware.md, "Speech: what a board run
+                // should measure").
+                if let Some(g) = gate.take() {
+                    let ms = now_us() / 1000;
+                    let bins: Vec<String> =
+                        g.levels().map(|(db, n)| format!("{db}:{n}")).collect();
+                    log::info!(
+                        "NUM|talk|levels|floor_dbfs={:.0}|speech_heard={}|hist={}",
+                        g.floor(ms).unwrap_or(f32::NAN),
+                        g.last_speech().is_some(),
+                        bins.join(",")
+                    );
+                }
                 false
             }
             // Touch is handled below, after the hub's messages; it is not news for the layouts.

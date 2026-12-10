@@ -29,7 +29,7 @@ the pin in NVS) is `shrimp_core::link` behind the feature `link`, which the firm
 | `splash`                                       | The device's own moments (#147, design round 7, `R7Build`): the title card (`Card`, `card`), the pairing screens (`Pair`: P2 with the QR code, larger, checking, wrong, paused, the celebration, can't verify), `Qr` (version 6 at M, `qrcodegen-no-heap`), `Handover` (3 s, then "Here I am."), the empty state (`empty_step`, `push_empty`), `insert_under` | `sim/splash.ts`, `Splash.tsx`         |
 | `overlay`                                      | The shrimp overlay (#118): the hub's `talk` state as a state machine (`Overlay`: buttons, the device's timers), `DoublePress`, `fit` (17, the floor of 15, pages), `push` over the scene, `dim`                                                                                                                                                               | `sim/overlay.ts`, `Overlay.tsx`       |
 | `touch`                                        | Touch (#145): `Recogniser` (a tap, a flick in four directions, the top edge; no hold, the grip and palm rules), `target` (hit areas: options grown to 44, panes, the roster), `rules` (the scene, the tiles), `cst92xx` (the C6's touch controller's report and axes)                                                                                         | `sim/touch.ts`                        |
-| `audio`                                        | Voice on the link (#123): the binary audio frame (`encode_frame`), the level of the voice in dBFS (`Meter`), `speech` and the overlay's `level` steps                                                                                                                                                                                                         | `packages/protocol` `audio.ts`        |
+| `audio`                                        | Voice on the link (#123): the binary audio frame (`encode_frame`), the level of the voice in dBFS (`Meter`), whether a listen hears speech (`SpeechGate`) and the overlay's `level` steps                                                                                                                                                                     | `packages/protocol` `audio.ts`        |
 | `settings`                                     | The `tune` settings a device keeps: parsed, clamped, written back as one `key=value` line                                                                                                                                                                                                                                                                     | (device only)                         |
 | `link` (feature `link`)                        | The encrypted link's device side (#132): the pinned hub in NVS behind a trait (`store`), which connection next and the migration from version 2 (`plan`), the `NK` and pairing sessions (`session`)                                                                                                                                                           | `device/client.ts`                    |
 | `raster` (feature `raster`)                    | `draw(list, area, buf, opts)`: any rectangle of a display list into RGB565; `raster::baked` data                                                                                                                                                                                                                                                              | the browser's canvas                  |
@@ -441,7 +441,43 @@ overlay.next_at(now)                                     // the next frame: rise
   `audio::LEVEL_STEPS` = 8, from −60 to −30 dBFS RMS) and says whether the picture changed (only
   while listening, only on a new step); each bar stands at `levelBar` plus its share of the
   design's height. Without a reading (the simulator) the bars are flat in silence and full while
-  speech is heard, as before. `hear(audio::speech(rms))` holds the silence close above −52 dBFS. `push` draws the same commands in the same order while nothing changes (tested).
+  speech is heard, as before. `push` draws the same commands in the same order while nothing
+  changes (tested).
+- **Speech** (`audio::SpeechGate`, one per listen; playtest 1 on the desk: room sound at −50 dBFS
+  counted as speech at 515 ms against the old fixed −52, so the 8 s silence close never ran).
+  No model: the gate measures the room. Its readings (the firmware's, every 100 ms) during the
+  codec's first `SETTLE_MS` (500) are ignored. The **floor** is the 10th percentile of the last
+  `FLOOR_READINGS` (40: 4 s) readings: a quiet moment lowers it at once; a noise that goes on
+  fills the window and becomes the floor, so steady noise stops counting. For the first
+  `EARLY_MS` (1.5 s) after the settling the floor is at most −45 dBFS (a person who speaks from
+  the first moment is not taken for the room). **Speech starts** after `SPEECH_ON_READINGS` (2)
+  readings in a row above floor + `SPEECH_ON_DB` (6 dB), never below `SPEECH_MIN_DBFS` (−55: a
+  silent room does not make a breath speech), and **ends** after `SPEECH_OFF_READINGS` (3) in a
+  row at or below floor + `SPEECH_OFF_DB` (3 dB, the hysteresis). A loud reading is judged
+  against the floor before it. `hear(speech, at)` gets the gate's answer, and when it ends `at`
+  is `last_speech()`: the 8 s close runs from the last reading that counted as speech. The
+  constants are first guesses from spike #88 (night room −62, speech −42 RMS, peaks −28) and
+  the desk's −50: the board run in firmware.md ("Speech: what a board run should measure") sets
+  them. Host tests (`audio.rs`) play synthetic traces through the gate and the overlay's
+  silence rule:
+
+  | Trace (a reading every 100 ms)                                                              | First speech | Last speech                  | The listen closes |
+  | ------------------------------------------------------------------------------------------- | ------------ | ---------------------------- | ----------------- |
+  | a quiet room, −62 ± 1                                                                       | never        | —                            | 8.0 s             |
+  | the desk: a steady hum at −50 (also after a loud settling)                                  | never        | —                            | 8.0 s             |
+  | a fan, −45 ± 2                                                                              | never        | —                            | 8.0 s             |
+  | a click (one reading at −20) in −60                                                         | never        | —                            | 8.0 s             |
+  | a keyboard burst, 2–3 s, −38/−48                                                            | 2.1 s        | 2.9 s                        | 10.9 s            |
+  | a voice 1.5–5.5 s (syllables, dips, pauses) at −45, −38, −28 in −62; −40 in −50; −36 in −45 | 1.6 s        | 5.4 s                        | 13.4 s            |
+  | a voice 4 dB over a fan                                                                     | never        | —                            | 8.0 s             |
+  | a voice from the first moment (−36 in −60)                                                  | 0.7 s        | 4.9 s                        | 12.9 s            |
+  | a noise from 3 s on that never ends (−42)                                                   | 3.1 s        | 6.6 s (then it is the floor) | 14.6 s            |
+  | a noise as loud as a voice from the start (−38)                                             | 0.7 s        | 1.9 s                        | 9.9 s             |
+  | a television (loud and quiet in turns, all along)                                           | 0.7 s        | 34.9 s                       | the 35 s cap      |
+
+  The simulator needs no gate: it hears the typed sentence (`hear(sentence !== "")`, the same
+  `hear` contract).
+
 - **The shrimp** is the glyph `assistant` baked at its one size (112 units, 224 px, 25 KB at
   4 bits), placed at whole pixels while it rises, so it is blitted crisp; its eye is a filled
   circle. The tail is the glyph `talkTail` (30 units) between the bubble's black ring and its

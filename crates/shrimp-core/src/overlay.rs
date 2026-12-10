@@ -552,9 +552,11 @@ impl Overlay {
         }
     }
 
-    /// Whether speech is heard now (the simulator: a sentence is typed). Speech holds the
-    /// silence's close; when it stops, the count starts again. The first speech of a listen
-    /// turns the microphone into the level: true if the picture changes so.
+    /// Whether speech is heard now (the simulator: a sentence is typed; the board:
+    /// [`crate::audio::SpeechGate`]). Speech holds the silence's close; when it stops, the count
+    /// starts again from `now` (the board passes the last reading that counted as speech). The
+    /// first speech of a listen turns the microphone into the level: true if the picture changes
+    /// so.
     pub fn hear(&mut self, speech: bool, now: Ms) -> bool {
         let listening = self.talk.state == TalkState::Listening;
         if self.speech && !speech && listening {

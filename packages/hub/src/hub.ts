@@ -113,8 +113,9 @@ export const TALK_REFUSED = "I can't talk over this link yet.";
 export const OUTSIDE_YES_REFUSED = "I can't take a Yes over this link.";
 
 /**
- * The calm bubble a paired device gets when its Yes to loosening a setting does not count: it is
- * not a shrimp (a simulator, the phone) unless `device trust` says so. The question stays open.
+ * The calm bubble a paired device gets when its Yes to loosening a setting does not count: the
+ * owner set it to `device trust <name> off` (every paired device is trusted by default). The
+ * question stays open.
  */
 export const SHRIMP_YES_REFUSED = "Say Yes on your shrimp.";
 

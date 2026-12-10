@@ -14,8 +14,9 @@
  * A No counts from anyone who may answer at all.
  *
  * **Loosening a setting (asks → runs) needs a Yes on a shrimp** (`mayConfirmLoosening`): the
- * CLI key, or an encrypted, paired device whose record trusts it (a board by default; a paired
- * simulator, a browser page, not unless `device trust <name> on`). The phone may not confirm it.
+ * CLI key, or an encrypted, paired device whose record trusts it (every paired device by default
+ * since the user's decision of 2026-12-10 on #104; `device trust <name> off` takes it back for
+ * one). The guard is against the agent loosening its own rules: its request is an ordinary ask.
  * One outside action's Yes stays with `mayApproveOutside`.
  */
 export type AnswerSource =
@@ -35,7 +36,8 @@ export type AnswerSource =
       encryptedAndPaired?: boolean;
       /**
        * Encrypted, paired, and its record trusts it: its Yes counts as "a Yes on a shrimp"
-       * (devices.ts `trustOf`: a board by default, a simulator not). Absent: false.
+       * (devices.ts `trustOf`: every paired device unless `device trust <name> off`). Absent:
+       * false.
        */
       shrimp?: boolean;
     };
@@ -63,7 +65,8 @@ export function mayApproveOutside(s: AnswerSource | undefined): boolean {
 
 /**
  * Whether a Yes from this source may loosen a setting (a tool from asks to runs): a Yes on a
- * shrimp. Stricter than `mayApproveOutside`: an encrypted, paired simulator does not count.
+ * shrimp. Stricter than `mayApproveOutside`: a paired device set to `device trust <name> off`
+ * does not count.
  */
 export function mayConfirmLoosening(s: AnswerSource | undefined): boolean {
   if (!mayApproveOutside(s)) return false;
@@ -72,7 +75,7 @@ export function mayConfirmLoosening(s: AnswerSource | undefined): boolean {
 
 /** Why a Yes to a loosening did not count, for the answerer (the API's error, the log). */
 export const SHRIMP_YES_ONLY =
-  "loosening a setting needs a yes on a shrimp (a paired board, or openshrimp say --yes on the hub's machine); this device may not confirm it (openshrimp device trust <name> on)";
+  "loosening a setting needs a yes on a shrimp (a trusted paired device, or openshrimp say --yes on the hub's machine); this device is set to not trusted (openshrimp device trust <name> on)";
 
 /** Why a Yes did not count, for the answerer (the API's error, the log). */
 export const OUTSIDE_YES_ONLY =

@@ -256,6 +256,12 @@ export const Welcome = z.strictObject({
    * none (the device then shows no time), an older device ignores it.
    */
   utcOffset: z.number().int().min(-720).max(840).optional(),
+  /**
+   * The name the hub knows this device by (its record in `devices.json`), for the device's own
+   * screens (#147: the control centre's corner and "This shrimp"). Optional: an unpaired
+   * development device has none, an older hub sends none, an older device ignores it.
+   */
+  name: z.string().min(1).max(64).optional(),
 });
 export type Welcome = z.infer<typeof Welcome>;
 

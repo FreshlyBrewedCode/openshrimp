@@ -106,7 +106,8 @@ describe("the LAN listener", () => {
     // Record a good hello and send it again on a new connection.
     let recorded: unknown;
     const good = await connect(lanUrl, desk, { tamper: (h) => (recorded = h) as typeof h });
-    expect(good.verdict).toMatchObject({ t: "welcome" });
+    // #147: the welcome names the device as the hub knows it (its corner of the control centre).
+    expect(good.verdict).toMatchObject({ t: "welcome", name: "desk" });
     const ws = new WebSocket(lanUrl);
     const replay = await new Promise<string[]>((resolve) => {
       const got: string[] = [];

@@ -1058,6 +1058,7 @@ export class Hub {
       hub: this.version,
       now,
       utcOffset: this.utcOffset(now),
+      ...(d.who?.name ? { name: d.who.name } : {}),
     });
     for (const id of this.ids()) {
       const w = this.widgets.get(id);

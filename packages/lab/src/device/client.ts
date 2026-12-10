@@ -26,6 +26,7 @@ import {
   type PairingView,
 } from "./state.ts";
 import type { Pin, PinStore } from "./secure.ts";
+import { WRONG_MS } from "../sim/splash.ts";
 
 /**
  * The simulator as a device: a small client of `@openshrimp/protocol`. It sends `hello`, keeps
@@ -80,7 +81,10 @@ export interface SecureOptions {
    * null when the hub gives none, and then the simulator pairs. Absent: always pair.
    */
   devKey?: (url: string) => Promise<Uint8Array | null>;
-  /** The pause after a wrong code before it asks with a new one (default 10 s, ADR 0010). */
+  /**
+   * How long "Wrong code" shows before it asks with a new one (default 2 s: design round 7,
+   * ADR 0010 as amended by #147; one guess per code and three tries are the limits).
+   */
   failurePauseMs?: number;
   /** How often it asks while no pairing window is open (default 2 s). */
   lookingMs?: number;
@@ -379,6 +383,8 @@ export class DeviceClient {
       hubKey: Uint8Array;
       hub: string;
       code: string;
+      /** This session's QR secret (the pairing address carries it; ADR 0010, #147). */
+      secret: Uint8Array;
       pake: ReturnType<LinkModule["DevicePake"]["reply"]> | null;
     } | null = null;
     const show = (pairing: PairingView) => this.set({ ...this.state, pairing });
@@ -395,6 +401,7 @@ export class DeviceClient {
           const hubId = intro.ok ? fromBase64url(intro.message.hubId, 16) : null;
           if (!intro.ok || !hubId) throw new Error("no hub message in frame 2");
           const code = mod.drawCode();
+          const secret = mod.drawQrSecret();
           session = {
             link: new SecureLink(done.takeLink()),
             hash: done.hash,
@@ -402,13 +409,20 @@ export class DeviceClient {
             hubKey: done.hubKey,
             hub: intro.message.name,
             code,
+            secret,
             pake: null,
           };
           done.free();
           // The code lives as long as this link: a link that ends without pairing ends it.
           this.lookingTries = 0;
           this.ending = { ...looking, retryMs: 500 };
-          return show({ step: "code", code, hub: session.hub });
+          return show({
+            step: "code",
+            code,
+            hub: session.hub,
+            address: mod.pairingAddress(mod.devicePublicKey(seed), secret),
+            failures: this.pairFailures,
+          });
         }
         const opened = session.link.open(frame);
         if (opened.kind !== "text") return;
@@ -416,9 +430,10 @@ export class DeviceClient {
         if (!r.ok) throw new Error(r.error);
         const m = r.message;
         if (m.t === "pake-start" && !session.pake) {
+          // The typed code, or (the phone app's flow) the scanned QR code's secret.
           const pake = mod.DevicePake.reply(
-            "code",
-            new TextEncoder().encode(session.code),
+            m.via === "qr" ? "qr" : "code",
+            m.via === "qr" ? session.secret : new TextEncoder().encode(session.code),
             session.hash,
             fromBase64url(m.m)!,
           );
@@ -474,7 +489,7 @@ export class DeviceClient {
     if (this.pairFailures >= MAX_PAIR_FAILURES)
       this.ending = { stop: true, pairing: { step: "stopped" }, quiet: true };
     else {
-      const pause = secure.failurePauseMs ?? 10_000;
+      const pause = secure.failurePauseMs ?? WRONG_MS;
       this.ending = {
         retryMs: pause,
         pairing: { step: "failed", failures: this.pairFailures, until: this.opts.clock() + pause },

@@ -1,6 +1,6 @@
 import type { Scene } from "@openshrimp/os";
 import { color, tokens, type SurfaceName, type WidgetSpec } from "@openshrimp/schema";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { FONT_FAMILY } from "../render/fonts.ts";
 import type { ContentMotion, Item } from "../render/interpolate.ts";
 import type { Hit, Size } from "../render/layout.ts";
@@ -103,6 +103,7 @@ export function FrameView({
   scale = P.canvas.pixelScale,
   contentMotion = "morph",
   onInput,
+  under,
 }: {
   frame: Frame;
   dots?: DotDraw[];
@@ -111,6 +112,11 @@ export function FrameView({
   scale?: number;
   contentMotion?: ContentMotion;
   onInput?: (input: WidgetInput) => void;
+  /**
+   * Drawn under the panes, in design units (#147): the splash the first pane grows over, or the
+   * empty state's shrimp.
+   */
+  under?: ReactNode;
 }) {
   const { width, height, cornerRadius } = P.canvas;
   const gapColor = color(P.paneGapColor);
@@ -129,6 +135,7 @@ export function FrameView({
           transformOrigin: "0 0",
         }}
       >
+        {under}
         {separatorsOf(frame).map((r, i) => (
           <div
             key={`sep${i}`}

@@ -19,7 +19,9 @@ import {
 import { dotsAt } from "../sim/dots.ts";
 import { useMotion, type WidgetInput } from "../sim/SceneView.tsx";
 import { Overlay } from "../sim/Overlay.tsx";
-import { PairingScreen } from "../sim/PairingScreen.tsx";
+import { CardView, EmptyMark, PairView, Strip } from "../sim/Splash.tsx";
+import { emptyStep, handing, splashStart, stepSplash, type SplashView } from "../sim/splash.ts";
+import { EMPTY_SCENE } from "../device/state.ts";
 import {
   begin,
   createOverlay,
@@ -41,8 +43,11 @@ import { LIVE_MS, sceneAction, type Touch } from "../sim/touch.ts";
 /**
  * The simulator as a real device: scenes and widgets come from the hub (`../device/`), the
  * three buttons and touches go to it as events, and nothing is played locally. The hub decides
- * everything the person sees, so there are no playback controls here; an empty screen is simply
- * black (principle 9: black when calm; the shrimp is for endings and for asking).
+ * everything the person sees, so there are no playback controls here. Before and between the
+ * hub's scenes it shows the device's own moments as the board does (#147, `sim/splash.ts`): the
+ * title card while it connects ("Connected" held 1.2 s, then the first pane grows over it), the
+ * pairing screens, the celebration and "Here I am.", the "Reconnecting" strip, the sleeping card,
+ * and with no widget at all the empty state's small shrimp.
  */
 export function HubSimulator({ onSource }: { onSource: (source: Source) => void }) {
   const url = useMemo(
@@ -85,7 +90,16 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       ),
     [state.widgets],
   );
-  const motion = useMotion(state.scene, widgets, anim, reduced);
+  // The device's own moments (#147), stepped by the page's timer (`sim/splash.ts`
+  // `stepSplash`): the view, the card the first pane grows over, the hand-over and its shrimp.
+  const [sp, setSp] = useState(() => splashStart(0));
+  const [large, setLarge] = useState(false);
+  const view: SplashView = sp.view;
+  const devNow = sp.now;
+  const handingNow = handing(sp, devNow);
+  // The hub's scene only once the splash gives way (so its first pane grows over the card).
+  const shownScene = view.kind === "scene" && !handingNow ? state.scene : EMPTY_SCENE;
+  const motion = useMotion(shownScene, widgets, anim, reduced);
   const [sentence, setSentenceState] = useState("");
   const sentenceRef = useRef("");
   const setSentence = (v: string) => {
@@ -134,6 +148,27 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
         d.first = null;
         if (!isOpen(ovRef.current)) client.press("middle", "short");
       }
+      // The device's own moments: one step on the device's clock (#147).
+      const tr = motion.transition;
+      setSp((m) => {
+        const devNow = client.deviceNow();
+        const start = m.start === 0 ? splashStart(devNow) : m;
+        const n = stepSplash(start, {
+          link: state.link,
+          pairing: state.pairing,
+          hub: client.pinned?.hub ?? null,
+          clockOffset: state.clockOffset,
+          large,
+          moving: anim < tr.start + tr.ms,
+          now: devNow,
+          wall: now,
+          measure: canvasMeasure,
+        });
+        return { ...n, now: devNow };
+      });
+      if (large && !(sp.view.kind === "pair" && sp.view.screen.kind === "large")) {
+        if (!(sp.view.kind === "pair" && sp.view.screen.kind === "code")) setLarge(false);
+      }
       const [next, e] = poll(ovRef.current, now);
       if (next !== ovRef.current) {
         ovRef.current = next;
@@ -167,6 +202,11 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       if (button !== "middle" || kind === "short") step((o) => press(o, button, performance.now()));
       return;
     }
+    // The code screen: middle shows the QR code alone, larger; any button goes back.
+    if (view.kind === "pair" && (view.screen.kind === "large" || view.screen.kind === "code")) {
+      if (view.screen.kind === "large" || (button === "middle" && kind === "short"))
+        return setLarge(!large);
+    }
     if (button === "middle" && kind === "short" && state.link === "connected") {
       // A double press means something here: the single press waits for the window.
       d.first = performance.now();
@@ -188,6 +228,18 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       setTouchNote(`${what}: asks to pair again`);
       return client.press("middle", "short");
     }
+    // The device's own moments (#147): a tap on the code shows it larger and back.
+    if (view.kind === "pair") {
+      const s = view.screen;
+      if (t.kind === "tap" && (s.kind === "large" || (s.kind === "code" && t.y < 148))) {
+        setLarge(!large);
+        return setTouchNote(`${what}: the QR code ${large ? "with the digits" : "larger"}`);
+      }
+      if (t.kind === "tap" && s.kind === "cant-verify")
+        return setTouchNote(`${what}: This shrimp (the control centre, on the device)`);
+      return setTouchNote(`${what}: nothing`);
+    }
+    if (view.kind === "card") return setTouchNote(`${what}: nothing (the splash takes no tap)`);
     if (isOpen(ovRef.current)) {
       setTouchNote(`${what}: the overlay's`);
       return step((o) => touchOverlay(o, t, performance.now()));
@@ -216,17 +268,36 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   };
   const pressed = useButtonKeys(onButton, undefined, onButtonDown);
   const talk = state.talk;
-  // Not paired yet (or the hub it pinned can't be verified): the simulator's own pairing
-  // screens instead of the hub's scene (#125).
-  const overlay =
-    state.pairing && state.link !== "connected" ? (
-      <PairingScreen pairing={state.pairing} now={client.deviceNow()} />
-    ) : (
-      <Overlay overlay={ov} now={wall} />
-    );
-
   const bare = new URLSearchParams(location.search).has("bare");
   const frame = frameAt(motion.transition, anim);
+  const moving = anim < motion.transition.start + motion.transition.ms;
+  // A move that began on an empty screen: the empty state's shrimp stays under the first pane.
+  const fromEmpty =
+    moving && frameAt(motion.transition, motion.transition.start).panes.length === 0;
+  // Over the screen: a pairing screen, the hand-over, the strip, or the hub's overlay.
+  const overlay = handingNow ? (
+    <>
+      <PairView screen={{ kind: "paired", hub: sp.pairedWith }} />
+      <Overlay overlay={sp.hello} now={wall} />
+    </>
+  ) : view.kind === "pair" ? (
+    <PairView screen={view.screen} />
+  ) : (
+    <>
+      {view.kind === "scene" && view.strip && <Strip hub={client.pinned?.hub ?? null} />}
+      <Overlay overlay={ov} now={wall} />
+    </>
+  );
+  // Under the panes: the card (the first pane grows over it), or with no widget at all the
+  // empty state's shrimp, stepping by the device's clock.
+  const under =
+    view.kind === "card" ? (
+      <CardView card={view.card} />
+    ) : view.kind === "scene" && moving && sp.lastCard && frame.panes.length > 0 ? (
+      <CardView card={sp.lastCard} />
+    ) : view.kind === "scene" && !view.strip && (frame.panes.length === 0 || fromEmpty) ? (
+      <EmptyMark step={emptyStep(devNow - sp.start)} />
+    ) : null;
   const screens = (
     <Screens
       frame={frame}
@@ -241,6 +312,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       contentMotion={contentMotion}
       bare={bare}
       overlay={overlay}
+      under={under}
     />
   );
   if (bare) return <div className="sim-bare">{screens}</div>;

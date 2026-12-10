@@ -60,8 +60,9 @@ export function describeLink(s: DeviceState, url: string): { ok: boolean; text: 
       case "paired":
         return { ok: true, text: `Paired with ${s.pairing.hub} as ${s.pairing.name}` };
       case "failed":
+        return { ok: false, text: "Wrong code: a new code follows" };
       case "stopped":
-        return { ok: false, text: "Pairing failed: the code did not match" };
+        return { ok: false, text: "Pairing paused after three wrong codes: press or tap to retry" };
       case "cant-verify":
         return {
           ok: false,

@@ -15,6 +15,7 @@ import { Scenarios } from "./pages/Scenarios.tsx";
 import { Simulator } from "./pages/Simulator.tsx";
 import { Sizes } from "./pages/Sizes.tsx";
 import { Talk } from "./pages/Talk.tsx";
+import { Splash } from "./pages/Splash.tsx";
 
 /**
  * Pages by hash route; the first is the landing page. `?bare` hides the navigation, `?freeze`
@@ -30,6 +31,7 @@ export const PAGES: { path: string; title: string; Page: ComponentType }[] = [
   { path: "r5-moments", title: "R5 Moments", Page: R5Moments },
   { path: "r5-icons", title: "R5 Icons", Page: R5Icons },
   { path: "talk", title: "Talk", Page: Talk },
+  { path: "splash", title: "Splash", Page: Splash },
   { path: "r3-elements", title: "R3 Elements", Page: R3Elements },
   { path: "r4-elements", title: "R4 Elements", Page: R4Elements },
   { path: "r3-ladder", title: "R3 Ladder", Page: R3Ladder },

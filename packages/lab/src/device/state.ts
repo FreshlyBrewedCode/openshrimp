@@ -37,13 +37,16 @@ export type Link = "connecting" | "connected" | "reconnecting" | "unreachable" |
 export type PairingView =
   /** Not paired, no window open: it keeps asking. */
   | { step: "looking" }
-  /** In a pairing session: the code to type on the hub. */
-  | { step: "code"; code: string; hub: string }
+  /**
+   * In a pairing session: the code to type on the hub, the pairing address its QR code carries,
+   * and the wrong codes so far (the byline counts the try under way: "2 of 3").
+   */
+  | { step: "code"; code: string; hub: string; address: string; failures: number }
   /** The code was typed: the PAKE runs. */
   | { step: "checking"; hub: string }
   /** Paired: the celebration, then it connects. */
   | { step: "paired"; hub: string; name: string }
-  /** The code did not match: a new one after the pause. */
+  /** The code did not match ("Wrong code", 2 s): a new one after the pause. */
   | { step: "failed"; failures: number; until: number }
   /** Three failures: it waits for a press. */
   | { step: "stopped" }

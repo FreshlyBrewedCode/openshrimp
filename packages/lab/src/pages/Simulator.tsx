@@ -37,6 +37,8 @@ import { canvasMeasure } from "../render/measure.ts";
 import { servedByHub } from "../device/served.ts";
 import { HubSimulator } from "./HubSimulator.tsx";
 import { scenario } from "./common.tsx";
+import { EmptyMark } from "../sim/Splash.tsx";
+import { emptyStep } from "../sim/splash.ts";
 import { describe } from "./Scenarios.tsx";
 
 /**
@@ -351,6 +353,11 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
       onGesture={onGesture}
       contentMotion={contentMotion}
       bare={bare}
+      under={
+        // The empty state (#147): with no widget at all, the small shrimp, its step from the
+        // scenario's clock.
+        frame.panes.length === 0 ? <EmptyMark step={emptyStep(sim.anim)} /> : undefined
+      }
     />
   );
   if (bare) return <div className="sim-bare">{screens}</div>;

@@ -131,6 +131,7 @@ export function Screens({
   captions = true,
   bare = false,
   overlay,
+  under,
   children,
 }: {
   frame: Frame;
@@ -155,6 +156,8 @@ export function Screens({
   bare?: boolean;
   /** Drawn over the screen, in design units (the shrimp overlay). */
   overlay?: ReactNode;
+  /** Drawn under the panes, in design units (the splash, the empty state; #147). */
+  under?: ReactNode;
   children?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -172,6 +175,7 @@ export function Screens({
         scale={1}
         contentMotion={contentMotion}
         onInput={onTouch}
+        under={under}
       />
       {overlay}
       {onGesture && <TouchSurface onTouch={onGesture} />}

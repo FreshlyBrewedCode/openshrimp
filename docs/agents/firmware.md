@@ -1300,9 +1300,13 @@ second one (a new key is drawn, unlogged, on the first). Agent shells are not in
 USB-serial port re-enumerates on reset: if it is briefly missing, wait a few seconds and retry
 before concluding the passthrough is down.
 
-**Not in CI:** a CI job would need the ESP-IDF download and a nightly std build (many minutes per
-run). Until that is worth it, build and clippy the crate in its shell before every commit that
-touches it or `shrimp-core`.
+**In CI, apart from the gate:** `.github/workflows/firmware.yml` builds the crate in release and
+runs clippy with `-D warnings` for `riscv32imac-esp-espidf` in the crate's own dev shell, on
+every pull request or push to main that touches `crates/` (the firmware's inputs: itself and
+`shrimp-core`). It sets obvious dummy values for the three build-time secrets and uploads
+nothing. The Nix store and the cargo registry plus `target` (ESP-IDF's build included) are
+cached; a cold run takes about 8 minutes, a warm one less. Still build and clippy the crate
+yourself before a commit that touches it: the job only tells you afterwards.
 
 ## Run a hub for the board
 

@@ -8,7 +8,7 @@ import {
   decodeImaAdpcm,
   parseHubMessage,
   pcm16Bytes,
-  PROTOCOL_VERSION,
+  PLAIN_PROTOCOL_VERSION,
   type AudioFormat,
   type HubMessage,
 } from "@openshrimp/protocol";
@@ -194,7 +194,7 @@ async function sayFile(
   try {
     send({
       t: "hello",
-      v: PROTOCOL_VERSION,
+      v: PLAIN_PROTOCOL_VERSION,
       device: "voice-cli",
       profile: "square-240",
       catalog: SCHEMA_VERSION,

@@ -3,7 +3,16 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { linkSync } from "@openshrimp/link/bun";
-import { fromBase64url, toBase64url } from "@openshrimp/protocol";
+import {
+  AUDIO_RATE,
+  encode,
+  encodeAudioFrame,
+  fromBase64url,
+  pcm16Bytes,
+  toBase64url,
+} from "@openshrimp/protocol";
+import { FakeBrain } from "./brain/fake.ts";
+import { FakeSpeech } from "./voice/fake.ts";
 import { DeviceStore, loadHubId } from "./devices.ts";
 import { LINK_KEY_FILE, loadLinkKey } from "./link-key.ts";
 import { serve, type ServeOptions, type Serving } from "./server.ts";
@@ -18,9 +27,10 @@ afterEach(async () => {
   for (const fn of cleanups.splice(0).reverse()) await fn();
 });
 
-function start(opts: Partial<ServeOptions> = {}) {
+function start(opts: Partial<ServeOptions> = {}, prepare?: (dir: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), "openshrimp-v3-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  prepare?.(dir);
   const tokens = new TokenStore(dir);
   const devices = new DeviceStore(dir);
   const lines: string[] = [];
@@ -299,5 +309,67 @@ describe("version 2 next to it: today's firmware, byte for byte", () => {
     expect(serving.hub.connectedDevices()).toMatchObject([{ name: "desk", encrypted: true }]);
     expect(readFileSync(devices.file, "utf8")).toBe(before);
     expect(fromBase64url(desk.key)).not.toBeNull();
+  });
+});
+
+describe("voice over the link: audio and talk follow one rule", () => {
+  /** A hub with the fake brain and the fake speech to text, the LAN listener on 127.0.0.1. */
+  function withVoice() {
+    const data = mkdtempSync(join(tmpdir(), "openshrimp-v3-data-"));
+    cleanups.push(() => rmSync(data, { recursive: true, force: true }));
+    return start(
+      {
+        speech: new FakeSpeech(),
+        dataDir: data,
+        makeBrain: () => new FakeBrain((text) => [{ text: `You said: ${text}`.slice(0, 140) }]),
+      },
+      (dir) =>
+        writeFileSync(
+          join(dir, "brain.json"),
+          JSON.stringify({ assistant: { acp: { agent: "claude-code" } } }),
+        ),
+    );
+  }
+  /** One second of a 300 Hz tone as 20 ms pcm16 frames (speech, to the fake). */
+  const utterance = () => {
+    const samples = Int16Array.from({ length: AUDIO_RATE }, (_, i) =>
+      Math.round(8000 * Math.sin((2 * Math.PI * 300 * i) / AUDIO_RATE)),
+    );
+    const out: Uint8Array[] = [];
+    for (let seq = 0, i = 0; i < samples.length; seq++, i += 320)
+      out.push(encodeAudioFrame(seq, pcm16Bytes(samples.subarray(i, i + 320))));
+    return out;
+  };
+
+  test("a paired version 3 device on the LAN: its audio (binary kind 0x02) reaches the talk flow without --remote-talk", async () => {
+    const { serving, devices, hubKey, lanUrl } = withVoice();
+    devices.add("desk", desk.key);
+    const { device, verdict } = await secure(lanUrl, hubKey, desk, { extra: { audio: true } });
+    expect(verdict).toMatchObject({ t: "welcome", v: 3 });
+    device.send({ t: "event", n: 1, kind: "listen-start", format: "pcm16", rate: 16000 });
+    for (const f of utterance()) device.sendFrame(device.link!.sealBinary(f));
+    device.send({ t: "event", n: 2, kind: "listen-end" });
+    const reply = await device.until((m) => m.t === "talk" && m.state === "reply");
+    expect(reply).toMatchObject({ text: "You said: remind me to call the dentist at three" });
+    expect(device.messages.some((m) => m.t === "stop")).toBe(false);
+    expect(serving.hub.talkState().state).toBe("reply");
+  });
+
+  test("the same board on version 2 (not encrypted) is refused: stop refused, no sentence", async () => {
+    const { serving, devices, lanUrl, lines } = withVoice();
+    devices.add("desk", desk.key);
+    const { device, verdict } = await plain(lanUrl, desk, { extra: { audio: true } });
+    expect(verdict).toMatchObject({ t: "welcome", v: 2 });
+    device.ws.send(
+      encode({ t: "event", n: 1, kind: "listen-start", format: "pcm16", rate: 16000 }),
+    );
+    for (const f of utterance()) device.ws.send(f as Uint8Array<ArrayBuffer>);
+    device.ws.send(encode({ t: "event", n: 2, kind: "listen-end" }));
+    expect(await device.until((m) => m.t === "stop")).toEqual({ t: "stop", reason: "refused" });
+    await Bun.sleep(100);
+    expect(serving.hub.talkState().state).toBe("idle");
+    expect(
+      lines.some((l) => /talk: refused a listen-start from device desk.*not encrypted/.test(l)),
+    ).toBe(true);
   });
 });

@@ -260,6 +260,8 @@ interface Exchange {
    * brain started by itself decides when it first shows).
    */
   owner: string | null | undefined;
+  /** `owner` was picked by the hub (`pickOwner`), not given by a device that acted in it. */
+  ownerPicked?: boolean;
   /** The brain started this turn by itself. */
   unprompted: boolean;
   /** An unprompted turn that has the overlay (it spoke, or asked). */
@@ -324,6 +326,11 @@ export class TalkFlow {
   private readonly settledListeners = new Set<(s: SettledApproval) => void>();
   /** Who owns what shows on the overlay now (`Hub.setTalk`'s owner). */
   private viewOwner: string | null = null;
+  /**
+   * The hub picked `viewOwner` for what the brain says by itself (`pickOwner`): no device acted
+   * in it yet. Its listening follow-up then belongs to nobody, so no microphone opens by itself.
+   */
+  private viewPicked = false;
   /** The device that spoke last (a listen, a sentence, an answer), and when. */
   private lastSpoke: { who: string; at: number } | null = null;
 
@@ -394,7 +401,11 @@ export class TalkFlow {
     if (!p) return;
     this.lastSpoke = { who: p.who, at: this.opts.clock.now() };
     this.viewOwner = p.who;
-    if (x) x.owner = p.who;
+    this.viewPicked = false;
+    if (x) {
+      x.owner = p.who;
+      x.ownerPicked = false;
+    }
   }
 
   /**
@@ -414,8 +425,23 @@ export class TalkFlow {
 
   /** The owner of a turn's exchange, decided when it first shows. */
   private ownerOf(x: Exchange): string | null {
-    if (x.owner === undefined) x.owner = this.pickOwner();
+    if (x.owner === undefined) {
+      x.owner = this.pickOwner();
+      x.ownerPicked = true;
+    }
     return x.owner;
+  }
+
+  /** What shows belongs to the owner of `x` (picked by the hub, or the device that acted). */
+  private viewOf(x: Exchange) {
+    this.viewOwner = this.ownerOf(x);
+    this.viewPicked = x.ownerPicked === true;
+  }
+
+  /** What the brain says by itself with no exchange: the owner the hub picks (`pickOwner`). */
+  private viewPick() {
+    this.viewOwner = this.pickOwner();
+    this.viewPicked = true;
   }
 
   /**
@@ -505,7 +531,10 @@ export class TalkFlow {
       const why = this.opts.offReason?.() ?? "not configured";
       this.log(`talk: a sentence from ${from}, but there is no brain (${why})`);
       this.spoke(opts.party);
-      if (!opts.party) this.viewOwner = null;
+      if (!opts.party) {
+        this.viewOwner = null;
+        this.viewPicked = false;
+      }
       this.show({ t: "talk", state: "error", text: BUBBLES.noBrain }, ERROR_MS);
       return {
         ok: false,
@@ -542,6 +571,7 @@ export class TalkFlow {
     x.owner = opts.party?.who ?? null;
     this.spoke(opts.party);
     this.viewOwner = x.owner;
+    this.viewPicked = false;
     const context =
       opts.source === "voice" && opts.context
         ? opts.context.replace(/\s+/g, " ").trim().slice(0, CONTEXT_MAX)
@@ -949,7 +979,7 @@ export class TalkFlow {
     x.shown = true;
     x.closed = false;
     x.reply = bubble;
-    this.viewOwner = this.ownerOf(x);
+    this.viewOf(x);
     this.opts.brainLog?.append({ kind: "reply", text, done, ...(via === "say" ? { via } : {}) });
     if (!x.approval)
       this.show({ t: "talk", state: "reply", text, ...(done ? {} : { awaits: true }) });
@@ -969,7 +999,7 @@ export class TalkFlow {
       );
     if (this.view().state !== "idle") return this.enqueue(b, "say");
     this.opts.brainLog?.append({ kind: "reply", text: b.text, done: b.done, via: "say" });
-    this.viewOwner = this.pickOwner();
+    this.viewPick();
     this.log(
       `talk: the brain speaks up by itself${this.viewOwner ? "" : " (nobody owns it: no device spoke lately, no trusted board)"}`,
     );
@@ -1050,7 +1080,7 @@ export class TalkFlow {
     if (x.dismissed || this.closed) return;
     // Its bubble was closed and it said nothing since: nothing to show again.
     if (x.closed) return;
-    if (x.reply || !x.unprompted) this.viewOwner = this.ownerOf(x);
+    if (x.reply || !x.unprompted) this.viewOf(x);
     if (x.unprompted) {
       // Its plain text is not for the user (it speaks with say or reply); only what it showed.
       if (x.reply) this.showSettled(x.reply);
@@ -1134,7 +1164,7 @@ export class TalkFlow {
     }
     x.shown = true;
     x.closed = false;
-    this.viewOwner = this.ownerOf(x);
+    this.viewOf(x);
     const question = cut(approvalQuestion(tool, e.input), REPLY_LIMIT);
     const cancelTimer = this.opts.clock.later(
       this.opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS,
@@ -1201,7 +1231,7 @@ export class TalkFlow {
       const id = `hub-${this.outsideRun}-${++this.outsideIds}`;
       x.shown = true;
       x.closed = false;
-      this.viewOwner = this.ownerOf(x);
+      this.viewOf(x);
       const question = cut(ask.question, REPLY_LIMIT);
       const cancelTimer = this.opts.clock.later(
         this.opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS,
@@ -1282,7 +1312,16 @@ export class TalkFlow {
     this.show(
       { t: "talk", state: "reply", text: b.text, awaits: true },
       replyAwaitsMs(b.text),
-      () => this.show({ t: "talk", state: "listening" }, LISTEN_MS),
+      () => {
+        // What the brain said by itself, with no device acting on it since: its listening is
+        // nobody's, so no microphone opens by itself; the first device to press takes it.
+        if (this.viewPicked && this.viewOwner !== null) {
+          this.log("talk: the brain asked by itself: nobody's microphone opens for the answer");
+          this.viewOwner = null;
+        }
+        this.viewPicked = false;
+        this.show({ t: "talk", state: "listening" }, LISTEN_MS);
+      },
     );
   }
 
@@ -1306,11 +1345,12 @@ export class TalkFlow {
   private toIdle() {
     this.clearTimer();
     this.viewOwner = null;
+    this.viewPicked = false;
     this.opts.hub.setTalk({ t: "talk", state: "idle" });
     const next = this.closed || this.busy ? undefined : this.waiting.shift();
     if (next) {
       this.log("talk: a bubble that waited shows now");
-      this.viewOwner = this.pickOwner();
+      this.viewPick();
       this.showSettled(next);
     }
   }

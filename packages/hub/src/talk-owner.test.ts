@@ -469,7 +469,7 @@ describe("a reconnect shows the truth (gap 5)", () => {
 });
 
 describe("who owns what the brain says by itself", () => {
-  test("the device that spoke last within a while", async () => {
+  test("the device that spoke last within a while; its listening follow-up opens no microphone by itself", async () => {
     const env = start();
     const a = await connect(env, deskKey, "desk");
     const b = await connect(env, sideKey, "side");
@@ -483,6 +483,30 @@ describe("who owns what the brain says by itself", () => {
     expect(last(b)).toMatchObject({ mine: true });
     expect(last(a)).toMatchObject({ mine: false });
     env.clock.advance(replyAwaitsMs("Your timer is up. Another?"));
+    await until("listening", () => last(b)?.state === "listening");
+    // The brain asked by itself: nobody pressed for this, so nobody's microphone opens by itself
+    // (mine is false everywhere); the person presses to answer, and that device takes it.
+    expect(last(b)).toMatchObject({ mine: false });
+    expect(last(a)).toMatchObject({ mine: false });
+    event(b, { kind: "listen-start" });
+    await until("its", () => last(b)?.mine === true);
+    expect(last(a)).toMatchObject({ mine: false });
+  });
+
+  test("the user's own exchange keeps its listening follow-up on the device that spoke", async () => {
+    const env = start();
+    const a = await connect(env, deskKey, "desk");
+    const b = await connect(env, sideKey, "side");
+    event(b, { kind: "listen-start" });
+    event(b, { kind: "listen-end", text: "hello" });
+    await until("the reply", () => last(b)?.state === "reply");
+    env.clock.advance(10_000);
+    await until("idle", () => last(b)?.state === "idle");
+    // The user's own exchange: its follow-up listening is the device's that spoke.
+    event(b, { kind: "listen-start" });
+    event(b, { kind: "listen-end", text: "ask me something" });
+    await until("the question", () => last(b)?.state === "reply" && last(b)?.text === "Which one?");
+    env.clock.advance(replyAwaitsMs("Which one?"));
     await until("listening", () => last(b)?.state === "listening");
     expect(last(b)).toMatchObject({ mine: true });
     expect(last(a)).toMatchObject({ mine: false });

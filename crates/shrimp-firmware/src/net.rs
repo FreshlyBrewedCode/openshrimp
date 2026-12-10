@@ -2,9 +2,12 @@
 //! that is created when Wi-Fi is up and re-created with a backoff after it drops. Everything the
 //! network does reaches the main loop as an [`Event`] over one channel, stamped on arrival.
 //!
-//! Credentials and the hub URL are baked in at build time (`OPENSHRIMP_WIFI_SSID`,
-//! `OPENSHRIMP_WIFI_PASS`, `OPENSHRIMP_WS_URL`, from `.local/` and never committed); none of them
-//! is ever logged.
+//! The Wi-Fi network, its password and the hub's URL come from NVS (set over USB, `crate::setup`
+//! and `shrimp_core::setup`); none of them is ever logged. The station starts at boot whether or
+//! not there is anything to join (the serial `wifi-scan` needs it, and the RNG wants the radio);
+//! [`Net::join`] (re)configures it and starts the hub's link over, [`Net::leave`] stops joining.
+//! Every disconnect's reason code goes to the main loop ([`Event::WifiReason`]): a setup that
+//! tries new values tells a wrong password from a network that is not there by them.
 //!
 //! **Version 3** (#132, ADR 0010): the same URL with `?v=3` ([`Net::set_next`] says which the
 //! next client asks for). The socket's handle, its generation and, once `NK` is done, the
@@ -25,7 +28,7 @@
 //! the microphone streams, Wi-Fi power save is off ([`power_save`]) so the hub's ACKs are not
 //! held back to the next beacon.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -37,7 +40,9 @@ use esp_idf_svc::{
     io::EspIOError,
     nvs::EspDefaultNvsPartition,
     sys,
-    wifi::{ClientConfiguration, Configuration, EspWifi, WifiEvent},
+    wifi::{
+        config::ScanConfig, AuthMethod, ClientConfiguration, Configuration, EspWifi, WifiEvent,
+    },
     ws::client::{
         EspWebSocketClient, EspWebSocketClientConfig, FrameType, WebSocketEvent, WebSocketEventType,
     },
@@ -48,9 +53,7 @@ use shrimp_core::link::Attempt;
 
 use crate::{now_us, Event};
 
-pub const SSID: Option<&str> = option_env!("OPENSHRIMP_WIFI_SSID");
-const PASS: Option<&str> = option_env!("OPENSHRIMP_WIFI_PASS");
-const URL: Option<&str> = option_env!("OPENSHRIMP_WS_URL");
+use shrimp_core::setup::Net as Values;
 
 /// Reconnect backoff after the link drops or a connect fails: doubles from the first to the last.
 /// It stops at 2 s: with the 2 s connect timeout below, a hub that comes back is found within
@@ -65,6 +68,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// than lwIP's first retransmission timeout (`CONFIG_LWIP_TCP_RTO_TIME`, 1.5 s): a lost segment
 /// costs a pause, not the link.
 pub const SEND_MS: u32 = 2000;
+
+/// How long the station stops retrying so a `wifi-scan` can run (s).
+const SCAN_HOLD_S: u32 = 6;
+/// The most networks a `wifi-scan` reports.
+pub const SCAN_MAX: usize = 20;
 
 /// The largest frame from the hub the board takes (bytes): the link's largest frame (Noise's
 /// 65,535). Anything larger is no frame of the hub's: the link closes (the device review: the
@@ -82,6 +90,10 @@ const BROKEN_WHY: [&str; 3] = ["?", "message", "audio"];
 /// While the serial command `wifi-drop` holds the station down: until this time (whole seconds
 /// since boot; the C6 has no 64-bit atomics), the station does not rejoin (0: not held).
 static HOLD_UNTIL_S: AtomicU32 = AtomicU32::new(0);
+/// The station has something to join: a disconnect asks again (false: not set up, or left).
+static JOINING: AtomicBool = AtomicBool::new(false);
+/// Disconnects seen, so a join can tell the old association's end from the new one's start.
+static DISCONNECTS: AtomicU32 = AtomicU32::new(0);
 
 /// The open socket, for every sender: the client's handle (as an address), its generation, the
 /// encrypted link once `NK` is done (version 3), and the buffer frames are sealed into. Set
@@ -277,13 +289,23 @@ fn held(now: i64) -> bool {
     now < hold_until_us()
 }
 
-/// Whether this build can connect at all.
-pub fn configured() -> bool {
-    SSID.is_some_and(|s| !s.is_empty()) && URL.is_some_and(|u| !u.is_empty())
+/// A scanned network, for the serial `wifi-scan`.
+pub struct Seen {
+    pub ssid: String,
+    pub rssi: i8,
+    pub open: bool,
 }
 
 pub struct Net {
     wifi: EspWifi<'static>,
+    /// The hub's device URL (None: nothing to connect to).
+    url: Option<String>,
+    /// After a join that replaced a live association: the old one must be seen gone (a
+    /// disconnect, or the station down) before "up" counts, so the new values are not taken
+    /// for joined while the old address lingers. The disconnect count at the join.
+    awaiting_down: Option<u32>,
+    /// A `wifi-scan` waits for the station to stop retrying (µs).
+    scan_at: Option<i64>,
     /// What the next client asks for, and what the current one asked for.
     next: Option<Attempt>,
     pub asks: Attempt,
@@ -305,43 +327,40 @@ pub struct Net {
 }
 
 impl Net {
-    /// Starts the station and asks to join; returns at once (the join takes seconds).
+    /// Starts the station and, with values, asks to join; returns at once (the join takes
+    /// seconds).
     pub fn start(
         modem: Modem<'static>,
         sysloop: EspSystemEventLoop,
         nvs: EspDefaultNvsPartition,
         tx: Sender<Event>,
+        values: Option<&Values>,
     ) -> anyhow::Result<Self> {
-        let mut wifi = EspWifi::new(modem, sysloop.clone(), Some(nvs))?;
-        let cc = ClientConfiguration {
-            ssid: SSID
-                .unwrap_or_default()
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("SSID too long"))?,
-            password: PASS
-                .unwrap_or_default()
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("password too long"))?,
-            ..Default::default()
-        };
-        wifi.set_configuration(&Configuration::Client(cc))?;
-        // The station does not rejoin by itself: ask again whenever it drops (or a join fails).
-        let wifi_events = sysloop.subscribe::<WifiEvent, _>(|e| {
-            if let WifiEvent::StaDisconnected(d) = e {
+        let wifi = EspWifi::new(modem, sysloop.clone(), Some(nvs))?;
+        // The station does not rejoin by itself: ask again whenever it drops (or a join fails),
+        // while there is something to join. Each reason goes to the main loop (a setup's trial).
+        let events = tx.clone();
+        let wifi_events = sysloop.subscribe::<WifiEvent, _>(move |e| match e {
+            WifiEvent::StaDisconnected(d) => {
+                DISCONNECTS.fetch_add(1, Ordering::Relaxed);
                 log::info!(
                     "NUM|wifi_disconnected|reason={}|rssi={}",
                     d.reason(),
                     d.rssi()
                 );
-                if !held(now_us()) {
+                drop(events.send(Event::WifiReason(d.reason())));
+                if JOINING.load(Ordering::Relaxed) && !held(now_us()) {
                     unsafe { sys::esp_wifi_connect() };
                 }
             }
+            WifiEvent::ScanDone(_) => drop(events.send(Event::ScanDone)),
+            _ => {}
         })?;
-        wifi.start()?;
-        wifi.connect()?;
-        Ok(Self {
+        let mut net = Self {
             wifi,
+            url: None,
+            awaiting_down: None,
+            scan_at: None,
             next: Some(Attempt::Plain),
             asks: Attempt::Plain,
             opened: Vec::new(),
@@ -354,7 +373,130 @@ impl Net {
             attempt: 0,
             generation: 0,
             holding: false,
-        })
+        };
+        net.wifi.start()?;
+        if let Some(v) = values {
+            net.join(v)?;
+        }
+        Ok(net)
+    }
+
+    /// Joins with these values (the serial `setup`, or the values at boot): the station is
+    /// reconfigured and asked to join, and the hub's link starts over with the new URL. The
+    /// caller has ended the current connection (`link_ended`).
+    pub fn join(&mut self, v: &Values) -> anyhow::Result<()> {
+        let now = now_us();
+        let cc = ClientConfiguration {
+            ssid: v
+                .ssid
+                .as_str()
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("SSID too long"))?,
+            password: v
+                .pass
+                .as_str()
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("password too long"))?,
+            // An open network needs the threshold lowered; otherwise the default (WPA2 and up),
+            // as the build-time values always had.
+            auth_method: if v.pass.is_empty() {
+                AuthMethod::None
+            } else {
+                ClientConfiguration::default().auth_method
+            },
+            ..Default::default()
+        };
+        if self.wifi_up {
+            self.awaiting_down = Some(DISCONNECTS.load(Ordering::Relaxed));
+        }
+        self.drop_client(now);
+        self.url = Some(v.hub.clone());
+        JOINING.store(true, Ordering::Relaxed);
+        // Disconnect first (a join under way or an association with the old values); the
+        // disconnect handler may ask to join again at once, which now uses the new values.
+        let _ = self.wifi.disconnect();
+        self.wifi.set_configuration(&Configuration::Client(cc))?;
+        self.wifi.connect()?;
+        self.attempt = 0;
+        self.retry_at = Some(now);
+        log::info!(
+            "NUM|wifi|join|ssid_bytes={}|open={}|awaiting_down={}",
+            v.ssid.len(),
+            v.pass.is_empty(),
+            self.awaiting_down.is_some()
+        );
+        Ok(())
+    }
+
+    /// Stops joining (nothing set up any more): the station leaves and the hub's link ends.
+    pub fn leave(&mut self) {
+        JOINING.store(false, Ordering::Relaxed);
+        self.url = None;
+        self.drop_client(now_us());
+        self.retry_at = None;
+        let _ = self.wifi.disconnect();
+        log::info!("NUM|wifi|leave");
+    }
+
+    /// Whether there is anything to join and connect to.
+    pub fn configured(&self) -> bool {
+        self.url.is_some()
+    }
+
+    /// Starts a scan for networks (the serial `wifi-scan`); [`Event::ScanDone`] says it ended.
+    /// A station that keeps failing to join cannot scan: it is held off for a few seconds first.
+    pub fn scan(&mut self) -> bool {
+        match self
+            .wifi
+            .driver_mut()
+            .start_scan(&ScanConfig::default(), false)
+        {
+            Ok(()) => true,
+            Err(e) if !self.wifi_up && self.scan_at.is_none() => {
+                log::info!("wifi: scan not possible while joining ({e}); holding the join for it");
+                self.drop_wifi(SCAN_HOLD_S);
+                self.scan_at = Some(now_us() + 500_000);
+                true
+            }
+            Err(e) => {
+                log::warn!("wifi: scan failed: {e}");
+                false
+            }
+        }
+    }
+
+    /// The networks the last scan found: one per name (the strongest), named ones only,
+    /// strongest first, at most [`SCAN_MAX`].
+    pub fn scanned(&mut self) -> Vec<Seen> {
+        let all = match self.wifi.driver_mut().get_scan_result() {
+            Ok(a) => a,
+            Err(e) => {
+                log::warn!("wifi: scan results not readable: {e}");
+                return Vec::new();
+            }
+        };
+        let mut seen: Vec<Seen> = Vec::new();
+        for ap in all {
+            if ap.ssid.is_empty() {
+                continue;
+            }
+            let open = matches!(ap.auth_method, None | Some(AuthMethod::None));
+            match seen.iter_mut().find(|s| s.ssid == ap.ssid.as_str()) {
+                Some(s) if s.rssi >= ap.signal_strength => {}
+                Some(s) => {
+                    s.rssi = ap.signal_strength;
+                    s.open = open;
+                }
+                None => seen.push(Seen {
+                    ssid: ap.ssid.as_str().into(),
+                    rssi: ap.signal_strength,
+                    open,
+                }),
+            }
+        }
+        seen.sort_by_key(|s| std::cmp::Reverse(s.rssi));
+        seen.truncate(SCAN_MAX);
+        seen
     }
 
     pub fn wifi_up(&self) -> bool {
@@ -387,12 +529,34 @@ impl Net {
     /// Returns when it next needs to run (µs), if sooner than the main loop's own tick.
     pub fn poll(&mut self) -> Option<i64> {
         let now = now_us();
+        if let Some(at) = self.scan_at {
+            if now >= at {
+                self.scan_at = None;
+                if let Err(e) = self
+                    .wifi
+                    .driver_mut()
+                    .start_scan(&ScanConfig::default(), false)
+                {
+                    log::warn!("wifi: scan failed: {e}");
+                    let _ = self.tx.send(Event::ScanDone);
+                }
+            }
+        }
         if self.holding && !held(now) {
             self.holding = false;
-            log::info!("wifi: the drop is over, rejoining");
-            unsafe { sys::esp_wifi_connect() };
+            if JOINING.load(Ordering::Relaxed) {
+                log::info!("wifi: the drop is over, rejoining");
+                unsafe { sys::esp_wifi_connect() };
+            }
         }
-        let up = self.wifi.is_up().unwrap_or(false);
+        let mut up = self.wifi.is_up().unwrap_or(false);
+        if let Some(at) = self.awaiting_down {
+            if !up || DISCONNECTS.load(Ordering::Relaxed) != at {
+                self.awaiting_down = None;
+            } else {
+                up = false; // the old association's address, not the new one's
+            }
+        }
         if up != self.wifi_up {
             self.wifi_up = up;
             let _ = self.tx.send(Event::Wifi(up, now));
@@ -408,7 +572,11 @@ impl Net {
             }
         }
         if !self.wifi_up {
-            return self.holding.then(hold_until_us);
+            let held = self.holding.then(hold_until_us);
+            return match (held, self.scan_at) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
         }
         // Nothing to try (pairing stopped until a press).
         self.next?;
@@ -431,7 +599,8 @@ impl Net {
     }
 
     fn connect(&mut self) {
-        let Some(url) = URL else { return };
+        let Some(url) = self.url.clone() else { return };
+        let url = url.as_str();
         let Some(attempt) = self.next else { return };
         self.asks = attempt;
         // Version 3 asks for itself in the URL; plain `/device` stays version 2 byte for byte.

@@ -22,7 +22,7 @@ const SEED: &str = store::SEED;
 const HUB: &str = store::HUB_ID;
 
 /// `EspNvs` as the core's [`Store`] (blobs by key).
-struct Nvs<'a>(&'a EspNvs<NvsDefault>);
+pub(crate) struct Nvs<'a>(pub(crate) &'a EspNvs<NvsDefault>);
 
 impl Store for Nvs<'_> {
     type Error = sys::EspError;

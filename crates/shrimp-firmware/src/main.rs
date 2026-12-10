@@ -66,6 +66,7 @@ mod panel;
 mod pmic;
 mod screen;
 mod screens;
+mod setup;
 mod store;
 mod touch;
 
@@ -220,6 +221,13 @@ pub enum Event {
     Press(Button, u32),
     /// Serial command `wifi-drop <seconds>`.
     WifiDrop(u32),
+    /// A setup line from the serial console (`setup`, `setup-status`, `wifi-scan`,
+    /// `setup-clear`), or why it was refused.
+    Setup(Result<shrimp_core::setup::Command, shrimp_core::setup::ParseError>),
+    /// The Wi-Fi station dropped, or a join failed: ESP-IDF's reason code.
+    WifiReason(u16),
+    /// A `wifi-scan`'s results are in (or it failed).
+    ScanDone,
     /// Serial command `forget-hub`.
     ForgetHub,
     /// Serial command `key`: print the key line again.
@@ -802,12 +810,28 @@ fn main() -> anyhow::Result<()> {
             None
         }
     };
-    let mut net = if net::configured() {
-        Some(net::Net::start(p.modem, sysloop, nvs.clone(), tx)?)
-    } else {
-        log::warn!("net: no Wi-Fi credentials or hub URL baked in; nothing to connect to");
-        None
-    };
+    // Setup over USB (ADR 0010 section 4): the Wi-Fi and the hub's address from NVS, or this
+    // build's values written there first (the migration); none: "Set me up over USB".
+    let mut record = setup::Record::open(nvs.clone())?;
+    let (boot_values, baked) = record.boot();
+    let mut set_up = shrimp_core::setup::Setup::new(&boot_values, baked);
+    // The station starts either way (`wifi-scan` needs it, and the key's RNG the radio).
+    let mut net = Some(net::Net::start(
+        p.modem,
+        sysloop,
+        nvs.clone(),
+        tx,
+        boot_values.net.as_ref(),
+    )?);
+    drop(boot_values);
+    if set_up.not_set_up() {
+        log::warn!("setup: no Wi-Fi set up: \"Set me up over USB\" (openshrimp device setup)");
+    }
+    // Setup's actions, carried out after each batch of events; a `wifi-scan` asked for; the
+    // next connection that opens is reported to the host (`SETUP|hub|reached`).
+    let mut setup_acts: Vec<shrimp_core::setup::Action> = Vec::new();
+    let mut scan_wanted = false;
+    let mut watch_hub = false;
     log_heap("wifi_started");
 
     // The key: drawn after Wi-Fi started, so the RNG has the radio's entropy (without Wi-Fi,
@@ -858,10 +882,10 @@ fn main() -> anyhow::Result<()> {
     // Event numbers start at a random point per boot, so a restart cannot repeat them.
     let mut outbox = Outbox::new(unsafe { sys::esp_random() } >> 1);
     let mut link = Link::Down;
-    let mut why = if net.is_some() {
-        Why::Wifi
-    } else {
+    let mut why = if set_up.not_set_up() {
         Why::NotSetUp
+    } else {
+        Why::Wifi
     };
     let mut t_wifi_up: Option<i64> = None;
     let mut t_down: Option<i64> = Some(t_boot);
@@ -998,7 +1022,9 @@ fn main() -> anyhow::Result<()> {
                     why.clone()
                 }
                 Shows::Nothing => {
-                    if $n.wifi_up() {
+                    if set_up.not_set_up() {
+                        Why::NotSetUp
+                    } else if $n.wifi_up() {
                         Why::Hub
                     } else {
                         Why::Wifi
@@ -1407,6 +1433,10 @@ fn main() -> anyhow::Result<()> {
         if let Some(t) = net.as_mut().and_then(|n| n.poll()) {
             wake = wake.min(t);
         }
+        // A setup trial gives up at its deadline.
+        if let Some(d) = set_up.deadline() {
+            wake = wake.min(d * 1000);
+        }
         for (_, _, t) in &sim_up {
             wake = wake.min(*t);
         }
@@ -1813,8 +1843,41 @@ fn main() -> anyhow::Result<()> {
                 Event::Level(..) | Event::CaptureEnded(_) => continue,
                 Event::WifiDrop(s) => {
                     match net.as_mut() {
-                        Some(n) => n.drop_wifi(s),
-                        None => log::info!("wifi: not configured; nothing to drop"),
+                        Some(n) if n.configured() => n.drop_wifi(s),
+                        _ => log::info!("wifi: not configured; nothing to drop"),
+                    }
+                    continue;
+                }
+                // Setup over USB: the line is never logged (it may carry the password).
+                Event::Setup(Err(e)) => {
+                    log::info!("NUM|setup|refused|{}", e.code());
+                    println!("{}", shrimp_core::setup::reply(&["error", e.code()]));
+                    continue;
+                }
+                Event::Setup(Ok(cmd)) => {
+                    log::info!("NUM|setup|command|{cmd:?}");
+                    setup_acts.extend(set_up.command(cmd, now_us() / 1000));
+                    continue;
+                }
+                Event::WifiReason(code) => {
+                    setup_acts.extend(set_up.disconnected(code));
+                    continue;
+                }
+                Event::ScanDone => {
+                    if std::mem::take(&mut scan_wanted) {
+                        let seen = net.as_mut().map(|n| n.scanned()).unwrap_or_default();
+                        for s in &seen {
+                            println!("{}", shrimp_core::setup::ap_line(&s.ssid, s.rssi, s.open));
+                        }
+                        println!(
+                            "{}",
+                            shrimp_core::setup::reply(&[
+                                "scan",
+                                "done",
+                                &format!("n={}", seen.len())
+                            ])
+                        );
+                        log::info!("NUM|setup|scan|networks={}", seen.len());
                     }
                     continue;
                 }
@@ -1966,12 +2029,16 @@ fn main() -> anyhow::Result<()> {
                         t_wifi_up = Some(t);
                         log_heap("wifi_up");
                         why = Why::Hub;
+                        // New values being tried have joined: they are kept now.
+                        setup_acts.extend(set_up.wifi_up());
                         clock.start_sntp();
                     } else {
                         log::warn!("wifi: link down");
                         if link != Link::Down || link_thread.is_some() {
                             // Wi-Fi is down already: the screen says so (or the plan's own).
                             link_ended!(n, t, Ending::Lost);
+                        } else if set_up.not_set_up() {
+                            why = Why::NotSetUp;
                         } else {
                             why = Why::Wifi;
                         }
@@ -1983,6 +2050,11 @@ fn main() -> anyhow::Result<()> {
                         continue;
                     }
                     t_open = Some(t);
+                    if std::mem::take(&mut watch_hub) {
+                        // The device reached the hub with the values just set (a socket open:
+                        // the hub answered, paired or not).
+                        println!("{}", shrimp_core::setup::reply(&["hub", "reached"]));
+                    }
                     log::info!(
                         "NUM|ws_open|since_wifi_up_ms={}|down_ms={}",
                         t_wifi_up.map_or(-1, |u| (t - u) / 1000),
@@ -2263,6 +2335,70 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 _ => {}
+            }
+        }
+
+        // Setup over USB: a trial that has not joined in time gives up; then what the setup
+        // asked for (`shrimp_core::setup::Action`).
+        setup_acts.extend(set_up.tick(now_us() / 1000));
+        for a in std::mem::take(&mut setup_acts) {
+            use shrimp_core::setup::Action as SetupAction;
+            match a {
+                SetupAction::Reply(r) => println!("{r}"),
+                SetupAction::Status => {
+                    let live = shrimp_core::setup::Live {
+                        wifi_up: net.as_ref().is_some_and(|n| n.wifi_up()),
+                        link_open: net.as_ref().is_some_and(|n| n.open),
+                        paired: keys.pin.is_some(),
+                    };
+                    println!("{}", set_up.status(live));
+                }
+                SetupAction::Save(v) => match record.save(&v) {
+                    Ok(()) => log::info!("NUM|setup|saved"),
+                    Err(e) => {
+                        log::warn!("setup: not saved ({e})");
+                        println!("{}", shrimp_core::setup::reply(&["error", "not-saved"]));
+                    }
+                },
+                SetupAction::Clear => match record.clear() {
+                    Ok(()) => log::info!("NUM|setup|cleared"),
+                    Err(e) => log::warn!("setup: not cleared ({e})"),
+                },
+                SetupAction::WatchHub => watch_hub = true,
+                SetupAction::Scan => {
+                    let started = net.as_mut().is_some_and(|n| n.scan());
+                    scan_wanted = started;
+                    if !started {
+                        println!("{}", shrimp_core::setup::reply(&["scan", "failed"]));
+                    }
+                }
+                SetupAction::Join(v) => {
+                    let Some(n) = net.as_mut() else { continue };
+                    dirty = true;
+                    // The connection on the old values ends here; the plan picks it up again
+                    // once the new ones have joined.
+                    if link != Link::Down || link_thread.is_some() {
+                        n.abandon(now_us(), "setup");
+                        link_ended!(n, now_us(), Ending::Lost);
+                    }
+                    if let Err(e) = n.join(&v) {
+                        log::warn!("setup: join failed to start ({e})");
+                    }
+                    n.set_next(plan.next(), Some(0));
+                    if !why.refused() {
+                        why = Why::Wifi;
+                    }
+                }
+                SetupAction::Leave => {
+                    let Some(n) = net.as_mut() else { continue };
+                    dirty = true;
+                    if link != Link::Down || link_thread.is_some() {
+                        n.abandon(now_us(), "setup-cleared");
+                        link_ended!(n, now_us(), Ending::Lost);
+                    }
+                    n.leave();
+                    why = Why::NotSetUp;
+                }
             }
         }
 

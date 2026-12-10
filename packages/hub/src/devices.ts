@@ -72,11 +72,14 @@ export function isSimulator(d: { firmware?: string }): boolean {
 }
 
 /**
- * Whether a device's Yes counts as "a Yes on a shrimp" when its record says nothing: a board
- * does (paired by the code it shows, or added by hand from the hub's shell), a simulator does not.
+ * Whether a device's Yes counts as "a Yes on a shrimp" when its record says nothing: **every
+ * paired device does**, a board, the simulator and (later) the phone (the user's decision of
+ * 2026-12-10 on epic #104: a paired phone or browser is a trusted device; the guard is against
+ * the agent loosening its own rules, which stays an ordinary ask answerable on any paired
+ * device). `device trust <name> off` is the owner's way to take it back for one device.
  */
-export function defaultTrust(d: { firmware?: string }): boolean {
-  return !isSimulator(d);
+export function defaultTrust(_d: { firmware?: string }): boolean {
+  return true;
 }
 
 /** What `trusted` is in effect: the record's, else the default. */

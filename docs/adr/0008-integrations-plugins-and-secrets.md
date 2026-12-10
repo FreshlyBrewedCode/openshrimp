@@ -121,8 +121,14 @@ agents API keeps working as it is. The MCP client, gateway and secrets come afte
 >   ("I can't take a Yes over this link.") and the question stays open. Tightening applies at once; loosening by the brain needs
 >   that Yes. The phone app will not be able to confirm loosening instead. _Amended 2026-12-10:_
 >   loosening needs **a Yes on a shrimp**: a paired device on the encrypted link counts only if
->   its record trusts it (a board by default, a paired simulator not; `device trust <name>
-on|off`, `mayConfirmLoosening`); one action's Yes stays as above.
+>   its record trusts it (`device trust <name> on|off`, `mayConfirmLoosening`); one action's Yes
+>   stays as above. _Amended again 2026-12-10 (the user's decision on epic #104, built in #147):_
+>   **a paired device is a trusted device**, the board, the simulator and later the phone, so
+>   `trusted` is on by default for every paired device and `device trust <name> off` is the
+>   owner's way to take it back for one. The guard is against the **agent** loosening its own
+>   rules through the hub's MCP server (for example after a prompt injection): a loosening the
+>   agent requests stays an ordinary ask, answerable on any paired device; a device the owner
+>   set to off gets "Say Yes on your shrimp.".
 > - **An audit line per proxied call** in the hub log (connection and tool, runs or asked and the
 >   answer, the outcome and its time); arguments and results only in the brain log. Errors a
 >   person fixes (a missing secret, a refused credential, a server down) are told apart from a

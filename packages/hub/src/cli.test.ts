@@ -123,7 +123,7 @@ test("device add, list, remove (keys only, fingerprints shown)", () => {
   expect(run("device", "frob", "--config-dir", dir).code).toBe(1);
 });
 
-test("device trust: list shows it, a board on by default, a simulator off, flipped from the shell", () => {
+test("device trust: list shows it, on by default for every paired device, flipped from the shell", () => {
   const dir = tempDir();
   const board = deviceKey();
   const sim = deviceKey();
@@ -142,11 +142,15 @@ test("device trust: list shows it, a board on by default, a simulator off, flipp
   });
   const listed = run("device", "list", "--config-dir", dir).out;
   expect(listed).toMatch(/^desk .* trusted {2}key /m);
-  expect(listed).toMatch(/^lab .* simulator .* not trusted {2}key /m);
-  const on = run("device", "trust", "lab", "on", "--config-dir", dir);
-  expect(on.code).toBe(0);
-  expect(on.out).toContain('"lab" is trusted');
+  expect(listed).toMatch(/^lab .* simulator .* trusted {2}key /m);
+  expect(listed).not.toContain("not trusted");
+  const off = run("device", "trust", "lab", "off", "--config-dir", dir);
+  expect(off.code).toBe(0);
+  expect(off.out).toContain('"lab" is not trusted');
   expect(run("device", "trust", "desk", "off", "--config-dir", dir).code).toBe(0);
+  expect(run("device", "trust", "lab", "on", "--config-dir", dir).out).toContain(
+    '"lab" is trusted',
+  );
   const after = run("device", "list", "--config-dir", dir).out;
   expect(after).toMatch(/^lab .* trusted {2}key /m);
   expect(after).toMatch(/^desk .* not trusted {2}key /m);

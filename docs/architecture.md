@@ -527,8 +527,9 @@ agents domain is the first built-in one.
   token, an unencrypted (version 2) device, an unpaired or `--dev` simulator, or because of
   `--remote-talk`; such a device gets a calm "I can't take a Yes over this link." and the
   question stays open. Tightening applies at once; loosening needs **a Yes on a shrimp** (from
-  the brain's request: the CLI key or a paired board; a paired simulator only after
-  `device trust <name> on`, the phone never; others get "Say Yes on your shrimp.") or the owner
+  the brain's request: the CLI key or any paired device its record trusts, every paired device
+  by default since 2026-12-10; one the owner set to `device trust <name> off` gets "Say Yes on
+  your shrimp.") or the owner
   at the hub's shell (`connection allow`). An audit line
   per call. A stdio server runs without a shell, with `PATH` and its declared environment only
   (secrets from the store), in its own process group. Content from a connection is data: once a

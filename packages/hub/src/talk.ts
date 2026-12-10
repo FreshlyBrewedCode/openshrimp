@@ -598,7 +598,8 @@ export class TalkFlow {
       this.log(`talk: a yes from ${by} to ${a.tool} does not count (an outside action)`);
       return { ok: false, status: 403, error: OUTSIDE_YES_ONLY };
     }
-    // Loosening a setting: a Yes on a shrimp, not from a paired simulator (or the phone).
+    // Loosening a setting: a Yes on a shrimp, i.e. a paired device its record trusts (every one
+    // unless `device trust <name> off`), or this machine's CLI key.
     if (yes && a.settle && a.loosening && !mayConfirmLoosening(source)) {
       this.log(`talk: a yes from ${by} to ${a.tool} does not count (needs a yes on a shrimp)`);
       return { ok: false, status: 403, error: SHRIMP_YES_ONLY };

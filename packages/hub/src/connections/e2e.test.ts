@@ -522,7 +522,7 @@ describe("the proxy for the brain", () => {
     );
   });
 
-  test("loosening needs a Yes on a shrimp: a paired simulator's does not count until device trust on; its Yes to one action still does", async () => {
+  test("loosening needs a Yes on a shrimp: a paired simulator counts by default (2026-12-10); device trust off takes it back; its Yes to one action still does", async () => {
     const outbox = tmpFile();
     const loosen = {
       tool: "connection_set",
@@ -553,7 +553,9 @@ describe("the proxy for the brain", () => {
     await until(() => env.last().state === "reply");
     expect(outboxOf(outbox)).toHaveLength(1);
 
-    // Loosening: its Yes does not count; a calm bubble, the question stays open.
+    // The owner took it back (`device trust lab off`): loosening by its Yes does not count; a
+    // calm bubble, the question stays open.
+    env.devices.trust("lab", false);
     env.clock.advance(60_000);
     await env.api("", { text: "send mail without asking me" });
     await until(() => env.last().state === "approval");
@@ -566,7 +568,7 @@ describe("the proxy for the brain", () => {
     await env.api("/answer", { yes: false });
     await until(() => env.last().state === "reply");
 
-    // `device trust lab on` at the hub's shell: the same simulator's Yes now counts, no reconnect.
+    // `device trust lab on` (the default again): the same simulator's Yes counts, no reconnect.
     env.devices.trust("lab", true);
     env.clock.advance(60_000);
     await env.api("", { text: "really, without asking" });

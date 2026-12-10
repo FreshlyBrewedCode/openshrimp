@@ -122,9 +122,10 @@ encrypted link, or `openshrimp say --yes`**. Look at the audit lines in the hub'
            "DesignSync", "ListAgents", "SendMessage"]
   ```
 
-- **Paired browsers:** a paired simulator's Yes counts for one outside action (not for
-  loosening a setting). `openshrimp device list` shows them; `openshrimp device remove <name>`
-  for any you don't use.
+- **Paired browsers:** a paired simulator's Yes counts like a shrimp's, for one outside action
+  and for loosening a setting (every paired device is trusted by default; `openshrimp device
+trust <name> off` takes that back for one). `openshrimp device list` shows them; `openshrimp
+device remove <name>` for any you don't use.
 
 ## The refresh token's lifetime: find out at the first sign-in
 

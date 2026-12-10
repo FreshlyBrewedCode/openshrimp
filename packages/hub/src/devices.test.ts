@@ -181,16 +181,20 @@ describe("trust: whose Yes counts as a Yes on a shrimp (loosening a setting)", (
     expect(read(cli.file)).not.toContain("trusted");
   });
 
-  test("a simulator is not trusted by default", () => {
+  test("a paired simulator is trusted by default too (the user's decision, 2026-12-10)", () => {
     const { cli, hub } = setup();
     cli.pair("lab", desk.key, lab);
-    expect(hub.lookup(desk.key)?.trusted).toBe(false);
+    expect(hub.lookup(desk.key)?.trusted).toBe(true);
+    // Still nothing written: an earlier hub reads the file as before.
+    expect(read(cli.file)).not.toContain("trusted");
   });
 
   test("device trust flips it, both ways; a re-pairing keeps the choice", () => {
     const { cli, hub } = setup();
     cli.pair("lab", desk.key, lab);
     cli.pair("desk", lamp.key, board);
+    expect(cli.trust("lab", false)?.trusted).toBe(false);
+    expect(hub.lookup(desk.key)?.trusted).toBe(false);
     expect(cli.trust("lab", true)?.trusted).toBe(true);
     expect(hub.lookup(desk.key)?.trusted).toBe(true);
     expect(cli.trust("desk", false)?.trusted).toBe(false);

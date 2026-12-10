@@ -41,8 +41,8 @@ export interface Paired {
   key: string;
   fingerprint: string;
   /**
-   * Its Yes counts as "a Yes on a shrimp" (loosening a setting): a board, not a simulator, unless
-   * `device trust` says otherwise (devices.ts `trustOf`). Absent: false (fails closed).
+   * Its Yes counts as "a Yes on a shrimp" (loosening a setting): every paired device unless
+   * `device trust <name> off` says otherwise (devices.ts `trustOf`). Absent: false (fails closed).
    */
   trusted?: boolean;
 }

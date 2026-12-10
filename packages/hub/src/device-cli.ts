@@ -11,8 +11,7 @@ export const DEVICE_HELP = `  device pair [--name <name>] [--keep-open]
   device add <name> <key>        Pair a device by hand: its Ed25519 public key (base64url)
   device list                    List paired devices (name, fingerprint, how, last seen, trust)
   device trust <name> on|off     Whether its Yes counts as "a Yes on a shrimp" (loosening a
-                                 tool from asks to runs); default on for a board, off for a
-                                 simulator
+                                 tool from asks to runs); on by default for every paired device
   device remove <name>           Unpair a device; a running hub closes its connection
 `;
 export const DEVICE_USAGE =

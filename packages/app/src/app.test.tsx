@@ -1,0 +1,359 @@
+import { unregisterDom } from "./test-dom.ts";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { App } from "./App.tsx";
+import { NEXT_CODE, type Fixture } from "./hub/fixtures.ts";
+import { MockHubClient, type MockOptions } from "./hub/mock.ts";
+import { HubProvider } from "./hub/react.tsx";
+import { Router } from "./nav/router.tsx";
+import { BEAT_MS, PAIRED_MS } from "./screens/pair.tsx";
+
+// The screens, rendered in a DOM (happy-dom, only for these tests) on the mock with no latency:
+// what they say, what their buttons do, where back goes. The pictures are in the PR; these pin
+// the behaviour.
+
+afterAll(unregisterDom);
+
+let root: Root | null = null;
+let mock: MockHubClient | null = null;
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  mock?.dispose();
+  root = mock = null;
+  document.body.innerHTML = "";
+});
+
+const settle = (ms = 0) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+
+async function open(fixture: Fixture, hash: string, o: MockOptions = {}) {
+  history.replaceState(null, "", `/app/#${hash}`);
+  mock = new MockHubClient({ latencyMs: 0, signInMs: 0, fixture, ...o });
+  const el = document.createElement("div");
+  document.body.append(el);
+  root = createRoot(el);
+  await act(async () =>
+    root!.render(
+      <HubProvider client={mock!}>
+        <Router>
+          <App />
+        </Router>
+      </HubProvider>,
+    ),
+  );
+  await settle();
+  return mock;
+}
+
+/** The top layer: a sheet when one is open, else the page. */
+const top = (): ParentNode => document.querySelector("dialog") ?? document;
+const h1 = () => top().querySelector("h1")?.textContent ?? "";
+const nameOf = (b: Element) => (b.getAttribute("aria-label") ?? b.textContent ?? "").trim();
+const button = (name: string | RegExp) => {
+  const all = [...top().querySelectorAll("button")];
+  const b = all.find((x) => (typeof name === "string" ? nameOf(x) === name : name.test(nameOf(x))));
+  if (!b) throw new Error(`no button "${name}" among: ${all.map(nameOf).join(" | ")}`);
+  return b;
+};
+const click = async (name: string | RegExp) => {
+  await act(async () => button(name).click());
+  await settle();
+};
+const text = () => document.body.textContent ?? "";
+const hash = () => location.hash;
+
+describe("the home stack", () => {
+  test("the state is the headline; the sections in their fixed order", async () => {
+    await open("one", "/");
+    expect(h1()).toBe("All calm");
+    const panes = [...document.querySelectorAll("main > .pane")].map(
+      (p) => nameOf(p).split(":")[0],
+    );
+    expect(panes).toEqual(["Shrimps", "Apps", "Connections", "Settings"]);
+    // No strip on the home stack.
+    expect(document.querySelector(".strip")).toBeNull();
+  });
+
+  test("asks on top, in orange; an arriving ask goes first; nothing else moves", async () => {
+    const m = await open("two-ask", "/");
+    expect(h1()).toBe("Needs you");
+    await act(async () => void m.arriveAsk("send"));
+    const panes = [...document.querySelectorAll("main > .pane")];
+    expect(panes.slice(0, 2).every((p) => p.classList.contains("need"))).toBe(true);
+    expect(nameOf(panes[0]!)).toStartWith("Mail asks: Send mail to Robin?");
+    expect(panes.slice(2).map((p) => nameOf(p).split(":")[0])).toEqual([
+      "Shrimps",
+      "Apps",
+      "Connections",
+      "Settings",
+    ]);
+  });
+
+  test("a pane that needs you opens the ask; the strip's back and the browser's back agree", async () => {
+    await open("ask", "/");
+    await click(/^Mail asks/);
+    expect(hash()).toBe("#/asks/ask-send");
+    expect(h1()).toBe("Send mail to Robin?");
+    // The browser's back.
+    await act(async () => history.back());
+    await settle(20);
+    expect(hash()).toBe("#/");
+    // The strip's back after a push.
+    await click(/^Apps/);
+    expect(h1()).toBe("Apps");
+    await click("Back");
+    await settle(20);
+    expect(h1()).toBe("Needs you");
+  });
+
+  test("back on a place opened cold goes one place up", async () => {
+    await open("ask", "/connections/mail");
+    expect(h1()).toBe("Approvals");
+    await click("Back");
+    expect(hash()).toBe("#/connections");
+    await click("Back");
+    expect(hash()).toBe("#/");
+  });
+
+  test("a sign-in that needs doing again shows on the Connections section, in orange", async () => {
+    const m = await open("one", "/");
+    await act(async () => m.signOut("calendar"));
+    const conn = [...document.querySelectorAll("main > .pane")].find((p) =>
+      nameOf(p).startsWith("Connections"),
+    )!;
+    expect(conn.classList.contains("need")).toBe(true);
+    expect(nameOf(conn)).toContain("Calendar: sign in again");
+  });
+});
+
+describe("an ask", () => {
+  test("Yes on the phone counts: the answer shows a second, then back where you were", async () => {
+    await open("ask", "/");
+    await click(/^Mail asks/);
+    expect(text()).toContain("robin@example.com");
+    expect(text()).toContain("Desk asks the same. Whichever answers first counts.");
+    await click("Yes");
+    expect(button("Yes, chosen")).toBeTruthy();
+    expect(button("No").disabled).toBe(true);
+    expect(text()).toContain("Answered here. Desk shows your Yes too");
+    await settle(1100);
+    expect(hash()).toBe("#/");
+    await settle(1000);
+    expect(h1()).toBe("All calm");
+  });
+
+  test("the shrimp's answer came first: the phone says so and shows it", async () => {
+    const m = await open("ask", "/asks/ask-send");
+    await act(async () => m.shrimpAnswers("ask-send", "no"));
+    expect(text()).toContain("Desk answered first: No.");
+    expect(button("No, chosen")).toBeTruthy();
+    // It stays readable after the hub lets the ask go.
+    await settle(1100);
+    expect(h1()).toBe("Send mail to Robin?");
+  });
+
+  test("the agent's loosening is an ordinary ask the phone answers", async () => {
+    const m = await open("busy", "/asks/ask-archive");
+    await click("Yes");
+    expect(m.connections.get()[0]!.tools.find((t) => t.id === "archive")!.mode).toBe("runs");
+  });
+});
+
+describe("approvals", () => {
+  test("two panes in a fixed order; a control per row; chips filter", async () => {
+    await open("ask", "/connections/mail");
+    expect([...document.querySelectorAll("main h2")].map((h) => h.textContent)).toEqual([
+      "Only reads · 4",
+      "Changes things · 4",
+    ]);
+    const groups = [...document.querySelectorAll("fieldset.seg")];
+    expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([
+      "Search mail",
+      "Read a message",
+      "List folders",
+      "Read attachments",
+      "Create a draft",
+      "Send mail",
+      "Archive or move",
+      "Delete mail",
+    ]);
+    await click("Asks 3");
+    expect(
+      [...document.querySelectorAll("fieldset.seg")].map((g) => g.getAttribute("aria-label")),
+    ).toEqual(["Send mail", "Archive or move", "Delete mail"]);
+    expect(document.querySelectorAll("main h2")).toHaveLength(1);
+  });
+
+  test("a loosening applies at once, with an undo; the row stays where it is", async () => {
+    const m = await open("ask", "/connections/mail");
+    const archive = () => m.connections.get()[0]!.tools.find((t) => t.id === "archive")!;
+    await act(async () =>
+      (document.querySelector('[aria-label="Archive or move"] input') as HTMLButtonElement).click(),
+    );
+    await settle(10);
+    expect(archive().mode).toBe("runs");
+    expect(text()).toContain("“Archive or move” runs without asking now.");
+    const order = () =>
+      [...document.querySelectorAll("fieldset.seg")].map((g) => g.getAttribute("aria-label"));
+    expect(order()[6]).toBe("Archive or move");
+    await click("Undo");
+    await settle(10);
+    expect(archive().mode).toBe("asks");
+  });
+
+  test("tightening applies at once, without an undo", async () => {
+    const m = await open("ask", "/connections/mail");
+    const radios = document.querySelectorAll('[aria-label="Search mail"] input');
+    await act(async () => (radios[1] as HTMLInputElement).click());
+    await settle(10);
+    expect(m.connections.get()[0]!.tools[0]!.mode).toBe("asks");
+    expect(text()).not.toContain("Undo");
+  });
+
+  test("the agent's request is orange where the tool stands and opens the ask", async () => {
+    await open("busy", "/connections/mail");
+    expect(text()).toContain("Your assistant asks to let it run without asking.");
+    await click(/Your assistant asks/);
+    expect(hash()).toBe("#/asks/ask-archive");
+  });
+});
+
+describe("connections", () => {
+  test("adding one: the sheet explains, the sign-in leaves and comes back on its approvals", async () => {
+    await open("one", "/connections");
+    await click(/^Mail:/);
+    expect(hash()).toBe("#/connections/mail/sign-in");
+    expect(document.querySelector("dialog")).not.toBeNull();
+    expect(text()).toContain("You sign in on mail.example.com. Your password never comes here.");
+    expect(text()).toContain("The key stays in your hub: systemd-creds, host key.");
+    await click("Sign in");
+    await settle(20);
+    expect(hash()).toBe("#/connections/mail");
+    expect(h1()).toBe("Approvals");
+  });
+});
+
+describe("pairing", () => {
+  test("no secure context, no camera: the scan says so and leads to the typed code", async () => {
+    await open("one", "/pair");
+    expect(h1()).toBe("Scan the code");
+    expect(text()).toMatch(/Type the code instead/);
+    expect(button("Type it").className).toContain("fill");
+  });
+
+  test("a wrong code, the new code, Paired, the hand-over, then continue on the shrimp", async () => {
+    const m = await open("one", "/pair/code");
+    expect(h1()).toBe("Type the code");
+    const input = document.querySelector<HTMLInputElement>(".code-input")!;
+    expect(input.inputMode).toBe("numeric");
+    expect(input.autocomplete).toBe("one-time-code");
+    // What typing on the number pad ends in: the input's change handler with the new value
+    // (happy-dom's input events do not reach React's change tracking).
+    const type = async (v: string) => {
+      const props = Object.entries(input).find(([k]) => k.startsWith("__reactProps$"))![1] as {
+        onChange: (e: { target: { value: string } }) => void;
+      };
+      await act(async () => props.onChange({ target: { value: v } }));
+      await settle(10);
+    };
+    await type("123456");
+    expect(text()).toContain("Wrong code. Your shrimp shows a new one");
+    await type(NEXT_CODE);
+    expect(hash()).toMatch(/^#\/pair\/done\/new-1/);
+    expect(h1()).toBe("Paired");
+    // No copy of the shrimp's screen after pairing.
+    expect(document.querySelector("figure")).toBeNull();
+    expect(text()).toContain("Found it. See you");
+    await settle(PAIRED_MS + 640 + BEAT_MS + 100);
+    expect(h1()).toBe("Continue on your shrimp's screen");
+    expect(m.shrimps.get().map((s) => s.name)).toEqual(["Desk", "Shrimp 2"]);
+    await click("Done");
+    await settle(20);
+    expect(hash()).toBe("#/");
+  });
+
+  test("forget a shrimp: a sheet that says what happens", async () => {
+    const m = await open("two", "/shrimps/sim");
+    await click("Forget");
+    expect(h1()).toBe("Forget Simulator?");
+    await click("Forget");
+    await settle(20);
+    expect(m.shrimps.get().map((s) => s.id)).toEqual(["desk"]);
+    expect(hash()).toBe("#/shrimps");
+  });
+});
+
+describe("the first run", () => {
+  test("a hub with no shrimp opens on the three bubbles, then the pairing with the hint", async () => {
+    await open("first-run", "/");
+    await settle(10);
+    expect(hash()).toBe("#/welcome/1");
+    expect(h1()).toContain("Hi, I'm your shrimp.");
+    expect(document.querySelector(".strip button[aria-label='Back']")).toBeNull();
+    await click("Next");
+    expect(h1()).toContain("Orange");
+    await click("Next");
+    expect(h1()).toContain("small");
+    await click("Pair");
+    expect(hash()).toBe("#/pair?first");
+    expect(text()).toContain("Show me the code.");
+  });
+
+  test("the shrimp is on the phone only in the first run and the hand-over", async () => {
+    for (const [f, route] of [
+      ["two-ask", "/"],
+      ["busy", "/connections/mail"],
+      ["ask", "/asks/ask-send"],
+      ["one", "/settings"],
+      ["one", "/pair"],
+    ] as const) {
+      await open(f, route);
+      expect({ route, stage: document.querySelector(".stage") }).toEqual({ route, stage: null });
+      await act(async () => root!.unmount());
+      mock!.dispose();
+    }
+    root = null;
+  });
+});
+
+describe("settings", () => {
+  test("a role's model, among those set up at the hub", async () => {
+    const m = await open("one", "/settings");
+    expect(text()).toContain("over ACP · model Sonnet");
+    await click(/^The assistant/);
+    expect(h1()).toBe("Assistant");
+    const opus = () =>
+      [...document.querySelectorAll<HTMLLabelElement>("fieldset label")].find((l) =>
+        l.textContent?.startsWith("Opus"),
+      )!;
+    await act(async () => opus().querySelector("input")!.click());
+    await settle(10);
+    expect(m.settings.get().roles[0]!.model).toBe("Opus");
+    expect(opus().querySelector("input")!.checked).toBe(true);
+  });
+});
+
+describe("accessibility basics", () => {
+  test("every button has a name; every screen one headline", async () => {
+    for (const [f, route] of [
+      ["busy", "/"],
+      ["busy", "/connections/mail"],
+      ["ask", "/asks/ask-send"],
+      ["one", "/apps"],
+      ["one", "/connections/mail/sign-in"],
+      ["one", "/pair/code"],
+      ["two", "/shrimps"],
+      ["one", "/settings/cheap"],
+    ] as const) {
+      await open(f, route);
+      for (const b of document.querySelectorAll("button"))
+        expect({ route, name: nameOf(b) }).not.toEqual({ route, name: "" });
+      // A sheet's place stays drawn under it (inert): one headline per layer.
+      const layers = document.querySelectorAll("dialog").length + 1;
+      expect(document.querySelectorAll("h1").length).toBe(layers);
+      await act(async () => root!.unmount());
+      mock!.dispose();
+    }
+    root = null;
+  });
+});

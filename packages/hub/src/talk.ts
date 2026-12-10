@@ -26,7 +26,9 @@ import { localTimeZone, wallTime } from "./wallclock.ts";
  *                 │     ─reply(awaits)→ reply (awaits) ─a message's time→ listening ─30 s→ idle
  *                 ├─ approval (No / Yes) ─answer or 120 s (No)→ thinking
  *                 └─ error (no brain, resting, failed) ─5 s→ idle
- *   dismiss: cancels the running turn, idle at once.
+ *   dismiss: cancels the running turn, idle at once. After a reply that ends (done) it only
+ *   closes the bubble: the brain works on unseen (it answered first, the work follows: a
+ *   widget, a timer); the user's next sentence ends that work.
  *   The next sentence continues the session from any state but a running turn.
  *
  * One exchange at a time, one talk state per hub: a sentence while the user's turn runs is
@@ -215,6 +217,11 @@ interface Exchange {
   } | null;
   /** Closed by the user (or taken over by the user's sentence): its events are ignored. */
   dismissed: boolean;
+  /**
+   * The user closed its bubble after a reply that ends (done): the turn works on unseen, like
+   * one the brain started by itself, until it speaks again or the user's next sentence comes.
+   */
+  closed: boolean;
   /** The harness's own tool calls seen, for the log (their input comes with the first event). */
   harness: Map<string, { name: string; input: unknown }>;
   /** Resolves when the brain's turn has ended. */
@@ -255,9 +262,17 @@ export class TalkFlow {
     return this.opts.hub.talkState();
   }
 
-  /** The user's turn is running (a sentence is with the brain, or finishing after a reply). */
+  /**
+   * The user's turn is running (a sentence is with the brain, or finishing after a reply), and
+   * its bubble is not closed.
+   */
   get busy(): boolean {
-    return this.turn !== null && !this.turn.dismissed && !this.turn.unprompted;
+    return this.turn !== null && !this.turn.dismissed && !this.turn.unprompted && !this.turn.closed;
+  }
+
+  /** A turn that may not take the overlay now: unseen (by itself, or closed) while it is taken. */
+  private unseen(x: Exchange): boolean {
+    return ((x.unprompted && !x.shown) || x.closed) && this.view().state !== "idle";
   }
 
   /** Turns the brain started by itself in the last hour, and the cap. */
@@ -329,6 +344,12 @@ export class TalkFlow {
     // The user's sentence takes over from a turn the brain started by itself (the brain ends
     // it on send); its open question is refused.
     if (this.turn?.unprompted && !this.turn.dismissed) this.supersede(this.turn);
+    // A turn whose bubble the user closed and that still works: the new sentence ends it.
+    if (this.turn?.closed && !this.turn.dismissed) {
+      this.turn.dismissed = true;
+      void this.turn.brain.cancel();
+      this.log("talk: the user's next sentence ends the turn that worked on");
+    }
     // A dismissed turn may still be finishing its cancel: let it end first (briefly).
     const previous = this.turn;
     if (previous?.dismissed && !previous.unprompted)
@@ -450,6 +471,7 @@ export class TalkFlow {
       text: "",
       approval: null,
       dismissed: false,
+      closed: false,
       harness: new Map(),
       ended: new Promise<void>((r) => (resolveEnded = r)),
       resolveEnded: () => resolveEnded(),
@@ -623,6 +645,13 @@ export class TalkFlow {
   dismiss(by: string): TalkResult {
     this.clearTimer();
     const x = this.turn;
+    // The brain answered (done) and works on: closing the bubble does not stop the work.
+    if (x && !x.dismissed && !x.unprompted && !x.approval && x.reply?.done) {
+      if (!x.closed) this.log(`talk: the bubble closed by ${by}; the brain works on`);
+      x.closed = true;
+      this.toIdle();
+      return { ok: true, talk: this.view() };
+    }
     if (x && !x.dismissed && (!x.unprompted || x.shown)) {
       x.dismissed = true;
       x.approval?.cancelTimer();
@@ -677,8 +706,9 @@ export class TalkFlow {
         );
       return this.sayByItself(bubble);
     }
-    if (x.unprompted && !x.shown && this.view().state !== "idle") return this.enqueue(bubble, via);
+    if (this.unseen(x)) return this.enqueue(bubble, via);
     x.shown = true;
+    x.closed = false;
     x.reply = bubble;
     this.opts.brainLog?.append({ kind: "reply", text, done, ...(via === "say" ? { via } : {}) });
     if (!x.approval)
@@ -775,6 +805,8 @@ export class TalkFlow {
     if (end.message) this.log(`talk: the turn ended (${end.reason}): ${end.message}`);
     this.endExchange(x);
     if (x.dismissed || this.closed) return;
+    // Its bubble was closed and it said nothing since: nothing to show again.
+    if (x.closed) return;
     if (x.unprompted) {
       // Its plain text is not for the user (it speaks with say or reply); only what it showed.
       if (x.reply) this.showSettled(x.reply);
@@ -850,17 +882,14 @@ export class TalkFlow {
     }
     // One question at a time: a second while one is open is refused (the brain hears No).
     // A turn the brain started by itself does not interrupt the user's exchange to ask.
-    if (
-      x.approval ||
-      x.phase === "summary" ||
-      (x.unprompted && !x.shown && this.view().state !== "idle")
-    ) {
-      if (x.unprompted && !x.approval)
+    if (x.approval || x.phase === "summary" || this.unseen(x)) {
+      if ((x.unprompted || x.closed) && !x.approval)
         this.log(`talk: ${tool} refused: the user is in an exchange`);
       x.brain.answerApproval(e.id, false);
       return;
     }
     x.shown = true;
+    x.closed = false;
     const question = cut(approvalQuestion(tool, e.input), REPLY_LIMIT);
     const cancelTimer = this.opts.clock.later(
       this.opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS,
@@ -913,17 +942,14 @@ export class TalkFlow {
   askOutside(ask: OutsideAsk): Promise<OutsideAnswer> {
     const x = this.turn && !this.turn.dismissed ? this.turn : null;
     if (!x || this.closed) return Promise.resolve({ yes: false, why: "nobody" });
-    if (
-      x.approval ||
-      x.phase === "summary" ||
-      (x.unprompted && !x.shown && this.view().state !== "idle")
-    ) {
+    if (x.approval || x.phase === "summary" || this.unseen(x)) {
       this.log(`talk: ${ask.tool} could not ask: another question is open or the user is busy`);
       return Promise.resolve({ yes: false, why: "busy" });
     }
     return new Promise((resolve) => {
       const id = `hub-${this.outsideRun}-${++this.outsideIds}`;
       x.shown = true;
+      x.closed = false;
       const question = cut(ask.question, REPLY_LIMIT);
       const cancelTimer = this.opts.clock.later(
         this.opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS,

@@ -122,16 +122,10 @@ describe("the roles config", () => {
     expect(denyFor({ agent: "claude-code" })).toEqual(DEFAULT_DENY);
     for (const t of ["RemoteTrigger", "PushNotification", "SendToProject", "SendMessage"])
       expect(DEFAULT_DENY).toContain(t);
-    // Not looking things up, files, the shell, subagents or its own scheduling in the session.
-    for (const t of [
-      "WebSearch",
-      "WebFetch",
-      "Read",
-      "Bash",
-      "Task",
-      "CronCreate",
-      "ScheduleWakeup",
-    ])
+    // Subagents too (slow, no use on the desk: the first spoken playtest).
+    for (const t of ["Agent", "Task"]) expect(DEFAULT_DENY).toContain(t);
+    // Not looking things up, files, the shell or its own scheduling in the session.
+    for (const t of ["WebSearch", "WebFetch", "Read", "Bash", "CronCreate", "ScheduleWakeup"])
       expect(DEFAULT_DENY).not.toContain(t);
     const r = parseRoles({ assistant: { acp: { agent: "claude-code", deny: ["Bash"] } } });
     expect(r.ok).toBe(true);

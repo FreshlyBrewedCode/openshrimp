@@ -397,7 +397,7 @@ comes back as the **talk state**, one per hub, which every device gets as the `t
                │       ─reply(awaits)▶ reply (awaits) ─a message's time─▶ listening ─30 s─▶ idle
                ├─ approval (No / Yes) ─answer, or 120 s = No─▶ thinking
                └─ error (no brain, resting, failed) ──5 s──▶ idle
- dismiss: cancels the running turn, idle at once
+ dismiss: cancels the running turn, idle at once (after reply(done): closes the bubble, the turn works on)
  the brain by itself: say ─▶ reply (from idle; else it waits for idle)
 ```
 

@@ -71,9 +71,9 @@ export type AcpProviderConfig = z.infer<typeof AcpProvider>;
 /**
  * The harness's tools a role never gets by default (Claude Code's names): the ones that **act
  * through the user's account** or **outlive the session**, which the fence keeps out like the
- * account's connectors (ADR 0012). Not web search or fetch, files, the shell, subagents or the
- * harness's own scheduling inside the session (`CronCreate`, `ScheduleWakeup`): those stay the
- * user's choice through `tools`.
+ * account's connectors (ADR 0012), and **subagents**. Not web search or fetch, files, the shell
+ * or the harness's own scheduling inside the session (`CronCreate`, `ScheduleWakeup`): those
+ * stay the user's choice through `tools`.
  *
  * - `RemoteTrigger`: cloud routines on the account, which run after the session is gone;
  * - `PushNotification`: a push to the user's phone and computers through the account;
@@ -81,8 +81,10 @@ export type AcpProviderConfig = z.infer<typeof AcpProvider>;
  * - `Artifact`, `ArtifactComments`, `ArtifactData`, `DesignSync`: publish and change pages and
  *   designs on claude.ai;
  * - `ListAgents`, `SendMessage`: reach the account's other Claude sessions (the user's own
- *   coding sessions on this machine, cloud and Remote Control ones). Subagents (`Task`) still
- *   work; the brain cannot message one again after it returns.
+ *   coding sessions on this machine, cloud and Remote Control ones);
+ * - `Agent` (and its older name `Task`): subagents. A desk assistant has no use for them, and
+ *   they are slow: in the first spoken playtest a weather lookup ran a fetch and then a
+ *   subagent for the same address and took 21 s (#100).
  *
  * `deny` in `brain.json` replaces this list (`[]`: none).
  */
@@ -97,6 +99,8 @@ export const DEFAULT_DENY: readonly string[] = [
   "DesignSync",
   "ListAgents",
   "SendMessage",
+  "Agent",
+  "Task",
 ];
 
 /** A role's denied harness tools: what `brain.json` says, else `DEFAULT_DENY`. */

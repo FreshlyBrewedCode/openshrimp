@@ -572,6 +572,57 @@ describe("the talk flow", () => {
   });
 });
 
+describe("reply first, then the work (the first spoken playtest)", () => {
+  // The instructions ask for a short reply (done) before slow work, e.g. a widget. Closing that
+  // bubble must not cancel the work (10:23:27: "Clearing everything off the screen now", the
+  // press, and the turn was cancelled with a reminder half removed).
+  test("closing the done bubble while the brain works on: the overlay closes, the work goes on and is not shown again", async () => {
+    const env = await start([
+      [reply("Clearing the screen."), { wait: 50 }, { tool: "list", input: {} }],
+    ]);
+    await env.api("", { text: "clear the screen" });
+    await until(() => env.last().state === "reply");
+    const d = await env.api("/dismiss", {});
+    expect(d.status).toBe(200);
+    expect(env.last()).toEqual({ t: "talk", state: "idle" });
+    expect(env.lines.some((l) => l.includes("the bubble closed by"))).toBe(true);
+    await until(() => log(env).some((e) => e.kind === "end"));
+    expect(log(env).find((e) => e.kind === "end")).toMatchObject({ reason: "end_turn" });
+    expect(log(env).some((e) => e.kind === "tool" && e.tool === "list")).toBe(true);
+    expect(log(env).some((e) => e.kind === "dismiss")).toBe(false);
+    // Its end does not bring the bubble back.
+    expect(env.last().state).toBe("idle");
+    expect(states(env)).toEqual(["thinking", "reply", "idle"]);
+  });
+
+  test("while it works unseen the user may talk again; the next sentence ends that work", async () => {
+    const env = await start([
+      [reply("On it."), { wait: 60_000 }, reply("too late")],
+      [reply("Hi again.")],
+    ]);
+    await env.api("", { text: "slow one" });
+    await until(() => env.last().state === "reply");
+    await env.api("/dismiss", {});
+    const r = await env.api("", { text: "something else" });
+    expect(r.status).toBe(200);
+    await until(() => env.last().text === "Hi again.");
+    expect(env.brain().sent).toEqual(["slow one", "something else"]);
+    expect(env.lines.some((l) => l.includes("next sentence ends the turn that worked on"))).toBe(
+      true,
+    );
+  });
+
+  test("it comes back with reply when it is done (the overlay opens again)", async () => {
+    const env = await start([[reply("Looking."), { wait: 50 }, reply("Which city?", false)]]);
+    await env.api("", { text: "the weather" });
+    await until(() => env.last().state === "reply");
+    await env.api("/dismiss", {});
+    await until(() => env.last().text === "Which city?");
+    expect(env.last()).toMatchObject({ state: "reply", awaits: true });
+    expect(states(env)).toEqual(["thinking", "reply", "idle", "reply"]);
+  });
+});
+
 describe("the overlay's events (#118)", () => {
   test("listen-start listens; listen-end with a sentence sends it; without one the overlay closes", async () => {
     const env = await start([[reply("Pasta timer set: 12 minutes.")]]);

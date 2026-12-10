@@ -157,7 +157,7 @@ const BUBBLE_SCHEMA = {
 /** `reply`: the hub's own brain answers in the speech bubble (talk.ts). Only its token sees it. */
 export const REPLY_TOOL = {
   name: "reply",
-  description: `Answer the user in the speech bubble on their desk screen: aim for ${REPLY_AIM} characters or fewer (one bubble); at most ${REPLY_LIMIT} (longer is refused). done true ends the conversation (the bubble closes by itself; you may keep working); false waits for the user's next sentence.`,
+  description: `Answer the user in the speech bubble on their desk screen: a few words, aim for ${REPLY_AIM} characters or fewer (one bubble); at most ${REPLY_LIMIT} (longer is refused). No pleasantries or offers. When the result goes on the screen or the work takes a moment, reply first (done true) and do the work after; never repeat what a widget shows. done true ends the conversation (the bubble closes by itself, or the user closes it; you keep working); false waits for the user's next sentence: only when you need their answer.`,
   inputSchema: BUBBLE_SCHEMA,
 };
 
@@ -167,7 +167,7 @@ export const REPLY_TOOL = {
  */
 export const SAY_TOOL = {
   name: "say",
-  description: `Open the speech bubble by yourself, when no conversation is open (e.g. to report back on something you promised): aim for ${REPLY_AIM} characters or fewer, at most ${REPLY_LIMIT}. Use it only when the user needs a direct word from you; otherwise a widget may suffice. done as for reply. In a conversation it is the same as reply; while the user talks with you about something else, it waits its turn.`,
+  description: `Open the speech bubble by yourself, when no conversation is open (e.g. to report back on something you promised): a few words, aim for ${REPLY_AIM} characters or fewer, at most ${REPLY_LIMIT}. Use it only when the user needs a direct word from you; otherwise a widget may suffice. done as for reply. In a conversation it is the same as reply; while the user talks with you about something else, it waits its turn.`,
   inputSchema: BUBBLE_SCHEMA,
 };
 

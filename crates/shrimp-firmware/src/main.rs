@@ -67,6 +67,7 @@ mod pmic;
 mod screen;
 mod screens;
 mod store;
+mod touch;
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -100,6 +101,9 @@ use shrimp_core::raster::Filter;
 use shrimp_core::settings::{SetError, Settings};
 use shrimp_core::sign_in::{decode_challenge, to_base64url, HubId};
 use shrimp_core::tokens::{Status as WidgetStatus, Step, Surface};
+use shrimp_core::touch::rules::{self as touch_rules, Action as TouchAction};
+use shrimp_core::touch::target::{self as touch_target, Target as TouchTarget};
+use shrimp_core::touch::{Gesture, Touch, LIVE_MS};
 use shrimp_core::widget::Widget;
 
 use hub::{Effect, Hub};
@@ -211,6 +215,11 @@ pub enum Event {
     Level(f32, f32),
     /// Capture `.0` ended (stopped, its seconds were up, or it could not start).
     CaptureEnded(u32),
+    /// The touch panel's recogniser (#145, `touch.rs`): a contact down, a gesture, a cancel, at
+    /// the report's time (µs).
+    Touch(Touch, i64),
+    /// Serial command `touch …`: a gesture as if a finger made it (a contact down first).
+    TouchSim(Gesture),
 }
 
 /// The generation [`Event::Local`] messages pass as.
@@ -638,6 +647,16 @@ fn main() -> anyhow::Result<()> {
     let mut last_view: Option<View> = None;
     let mut acts: Vec<Act> = Vec::new();
     let mut swallow: Option<Button> = None;
+    // Touch (#145): the contact under way began at (µs) and only woke the screen; the option it
+    // shows pressed (the choice and which of the two); the gesture waiting for its first frame
+    // (contact µs, gesture µs, what), for the latency line; the touch panel asleep (Sleep tile);
+    // when the scene last moved or changed (ms: options are live only after LIVE_MS at rest).
+    let mut touch_t0: Option<i64> = None;
+    let mut touch_woke = false;
+    let mut touch_fill: Option<(ButtonChoice, usize)> = None;
+    let mut touch_lat: Option<(i64, i64, &'static str)> = None;
+    let mut touch_asleep = false;
+    let mut t_still: i64 = 0;
     // Simulated presses (`press … hold=`): their up edges, due at (µs).
     // … and the edges of `press … double` (button, down, due at µs).
     let mut sim_up: Vec<(Button, bool, i64)> = Vec::new();
@@ -666,6 +685,14 @@ fn main() -> anyhow::Result<()> {
     if let Err(e) = buttons::start(tx.clone()) {
         log::warn!("buttons: not read ({e})");
     }
+    // Touch (#145): the panel's controller on the interrupt; None if it could not start.
+    let touch_cmd = match touch::start(p.pins.gpio5, p.pins.gpio11, tx.clone()) {
+        Ok(c) => Some(c),
+        Err(e) => {
+            log::warn!("touch: not read ({e})");
+            None
+        }
+    };
     let mut net = if net::configured() {
         Some(net::Net::start(p.modem, sysloop, nvs.clone(), tx)?)
     } else {
@@ -699,9 +726,7 @@ fn main() -> anyhow::Result<()> {
             keys::hub_name(&p.hub_id),
             p.name
         ),
-        None => log::info!(
-            "link: no pinned hub: version 2 until a hub opens a pairing window"
-        ),
+        None => log::info!("link: no pinned hub: version 2 until a hub opens a pairing window"),
     }
     if let Some(n) = net.as_mut() {
         n.set_next(plan.next(), None);
@@ -861,6 +886,22 @@ fn main() -> anyhow::Result<()> {
                 "input: button {} {} to the hub{}",
                 $b.name(),
                 if $long { "long" } else { "short" },
+                if live { "" } else { " (waits for the link)" }
+            );
+        }};
+    }
+    // Touch's own events to the hub (`tap`, `dismiss`; numbered, waiting for the link).
+    macro_rules! to_hub_event {
+        ($e:expr, $ms:expr) => {{
+            let e: HubEvent = $e;
+            let live = link == Link::Live;
+            let what = format!("{e:?}");
+            let json = outbox.push(e, $ms, live);
+            if live && net.as_mut().is_some_and(|n| n.send(&json)) {
+                sent_events += 1;
+            }
+            log::info!(
+                "input: {what} to the hub{}",
                 if live { "" } else { " (waits for the link)" }
             );
         }};
@@ -1130,6 +1171,7 @@ fn main() -> anyhow::Result<()> {
                 true
             }
         });
+        let mut touches: Vec<(Touch, i64)> = Vec::new();
         // The audio task's readings (10 a second while capturing) are not news: they must not
         // clear the layouts a move's frames reuse, nor count as a change of the scene.
         events.retain(|e| match e {
@@ -1145,6 +1187,18 @@ fn main() -> anyhow::Result<()> {
             }
             Event::CaptureEnded(id) => {
                 capture.ended(*id);
+                false
+            }
+            // Touch is handled below, after the hub's messages; it is not news for the layouts.
+            Event::Touch(t, at) => {
+                touches.push((*t, *at));
+                false
+            }
+            Event::TouchSim(g) => {
+                let (x, y) = g.at();
+                let at = now_us();
+                touches.push((Touch::Down { x, y }, at));
+                touches.push((Touch::Gesture(*g), at));
                 false
             }
             _ => true,
@@ -1275,6 +1329,37 @@ fn main() -> anyhow::Result<()> {
                     continue;
                 }
                 Event::Tune(args) => {
+                    // The touch panel's switches go to its task (not kept).
+                    let mut rest = Vec::new();
+                    for kv in args.split_whitespace() {
+                        let cmd = match kv.split_once('=') {
+                            Some(("touch_map", v)) => v.parse::<u8>().ok().map(|b| {
+                                touch::Cmd::Map(shrimp_core::touch::cst92xx::Map::from_bits(b & 7))
+                            }),
+                            Some(("touch_ack", v)) => {
+                                Some(touch::Cmd::Ack(matches!(v, "on" | "1")))
+                            }
+                            Some(("touch_log", v)) => {
+                                Some(touch::Cmd::Log(matches!(v, "on" | "1")))
+                            }
+                            _ => {
+                                rest.push(kv);
+                                continue;
+                            }
+                        };
+                        match (cmd, touch_cmd.as_ref()) {
+                            (Some(c), Some(t)) => {
+                                log::info!("tune: {kv} to the touch panel");
+                                let _ = t.send(c);
+                            }
+                            _ => log::warn!("tune: {kv}: not understood or no touch panel"),
+                        }
+                    }
+                    // Only touch switches: nothing for the rest (`tune` alone still logs).
+                    if rest.is_empty() && !args.trim().is_empty() {
+                        continue;
+                    }
+                    let args = rest.join(" ");
                     if tune.set(&mut screen, &mut settings, &args) {
                         idle.set(settings.idle, ms_now());
                         presses.set_tiles_ms(settings.hold_tiles);
@@ -1317,6 +1402,10 @@ fn main() -> anyhow::Result<()> {
                         },
                         settings.budget,
                         if tune.floor { "on" } else { "off" },
+                    );
+                    log::info!(
+                        "NUM|status_touch|{}|asleep={touch_asleep}",
+                        touch::counters()
                     );
                     continue;
                 }
@@ -1551,9 +1640,13 @@ fn main() -> anyhow::Result<()> {
                     if let Some(pin) = pin {
                         let name = pin.name.clone();
                         match keys.pin(pin) {
-                            Ok(()) => log::info!("keys: paired; hub {name:?} pinned (version 3 from now on)"),
+                            Ok(()) => log::info!(
+                                "keys: paired; hub {name:?} pinned (version 3 from now on)"
+                            ),
                             Err(err) => {
-                                log::warn!("keys: storing the pinned hub failed ({err}); not paired");
+                                log::warn!(
+                                    "keys: storing the pinned hub failed ({err}); not paired"
+                                );
                                 e = Ending::Dropped;
                             }
                         }
@@ -1682,11 +1775,12 @@ fn main() -> anyhow::Result<()> {
                             }
                         }
                         Effect::Pairing(open) => {
-                            log::info!("hub: a pairing window is {}", if open { "open" } else { "closed" });
+                            log::info!(
+                                "hub: a pairing window is {}",
+                                if open { "open" } else { "closed" }
+                            );
                             // A board paired the old way (no pin, version 2) asks to pair now.
-                            if g != LOCAL
-                                && n.asks == Attempt::Plain
-                                && plan.notice(open, t / 1000)
+                            if g != LOCAL && n.asks == Attempt::Plain && plan.notice(open, t / 1000)
                             {
                                 log::info!("link: leaving version 2 to ask the hub to pair");
                                 n.abandon(now_us());
@@ -1932,6 +2026,188 @@ fn main() -> anyhow::Result<()> {
                     "hub: no challenge after {} ms; waiting (no hello without one)",
                     (now - t0) / 1000
                 );
+            }
+        }
+
+        // Touch (#145): the recogniser's word on each contact, then the rule set
+        // (`shrimp_core::touch::rules`): the tiles, the overlay, the hub's scene.
+        for (t, at) in std::mem::take(&mut touches) {
+            let ms = at / 1000;
+            match t {
+                Touch::Down { x, y } => {
+                    touch_t0 = Some(at);
+                    touch_woke = false;
+                    if touch_fill.take().is_some() {
+                        dirty = true;
+                    }
+                    // A preview shows: a touch ends it and does nothing else, as a press does.
+                    if end_preview("touch", &mut preview, &mut screen, &mut idle, ms) {
+                        touch_woke = true;
+                        dirty = true;
+                        continue;
+                    }
+                    match idle.touch(ms) {
+                        None => {
+                            touch_woke = true;
+                            log::info!("input: touch ignored (asleep by the Sleep tile: only a button wakes it)");
+                        }
+                        Some(true) => {
+                            touch_woke = true;
+                            log::info!("input: touch wakes the screen (and does nothing else)");
+                        }
+                        Some(false) => {
+                            // On a live option: it shows pressed at once (the hold's picture).
+                            let live = moving.is_none() && now_ms - t_still >= LIVE_MS;
+                            if live
+                                && !cc.open
+                                && !talk.open()
+                                && !presses.busy()
+                                && matches!(showing, Showing::Hub(_))
+                            {
+                                let hub_now = clock.now().unwrap_or(0);
+                                if let TouchTarget::Option { choice, index } = touch_target::at(
+                                    &on_screen,
+                                    &|id| hub.widget(id),
+                                    &|id| hub.answers.contains_key(id),
+                                    hub_now,
+                                    &FontMeasure,
+                                    x,
+                                    y,
+                                ) {
+                                    touch_fill = Some((choice, index));
+                                    dirty = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                Touch::Cancel => {
+                    if touch_fill.take().is_some() {
+                        dirty = true;
+                    }
+                }
+                Touch::Gesture(g) => {
+                    let pressed = touch_fill.take();
+                    if pressed.is_some() {
+                        dirty = true;
+                    }
+                    let t0 = touch_t0.take().unwrap_or(at);
+                    log::info!(
+                        "NUM|touch|gesture|{g:?}|contact_ms={}|uptime_ms={}",
+                        (at - t0) / 1000,
+                        (at - t_boot) / 1000
+                    );
+                    if touch_woke {
+                        continue;
+                    }
+                    if power_at.is_some()
+                        || off_until.is_some()
+                        || presses.busy()
+                        || preview.is_some()
+                    {
+                        log::info!("input: touch ignored (a press or the power-off under way)");
+                        continue;
+                    }
+                    let what: &'static str;
+                    if cc.open {
+                        let st = cc_status!();
+                        let eff = touch_rules::control(&mut cc, &g, ms, &st, &FontMeasure);
+                        log::info!("control: touch on {:?} -> {eff:?}", cc.page);
+                        match eff {
+                            CcEffect::Close => leave!(ms),
+                            e => {
+                                effect!(e, ms);
+                                dirty = true;
+                            }
+                        }
+                        what = "tiles";
+                    } else if talk.open() {
+                        let before = talk.talk().state;
+                        let e = talk.touch(&g, ms);
+                        log::info!(
+                            "talk: touch on {} -> {}",
+                            before.name(),
+                            talk.talk().state.name()
+                        );
+                        if let Some(e) = e {
+                            to_talk!(e, ms);
+                        }
+                        dirty = true;
+                        what = "overlay";
+                    } else if talk.shows(ms) {
+                        // The shrimp is sinking: nothing to touch.
+                        continue;
+                    } else if g.from_top_edge() {
+                        log::info!("control: opens (a flick down from the top edge)");
+                        cc.open(ms);
+                        battery = None;
+                        dirty = true;
+                        what = "open_tiles";
+                    } else if matches!(showing, Showing::Hub(_)) {
+                        let hub_now = clock.now().unwrap_or(0);
+                        let live = moving.is_none() && now_ms - t_still >= LIVE_MS;
+                        let action = touch_rules::scene(
+                            &g,
+                            &touch_rules::Scene {
+                                frame: &on_screen,
+                                widget: &|id| hub.widget(id),
+                                answered: &|id| hub.answers.contains_key(id),
+                                live,
+                                now: hub_now,
+                                measure: &FontMeasure,
+                            },
+                        );
+                        log::info!("input: touch {g:?} -> {action:?}");
+                        what = match action {
+                            TouchAction::None => continue,
+                            TouchAction::Tap(widget) => {
+                                to_hub_event!(HubEvent::Tap { widget }, ms);
+                                "tap"
+                            }
+                            TouchAction::Answer(c, i) => {
+                                answer!(c, i, ms);
+                                pending_rx.get_or_insert(now);
+                                "answer"
+                            }
+                            TouchAction::Step(b) => {
+                                to_hub!(b, false, ms);
+                                "step"
+                            }
+                            TouchAction::Dismiss(widget) => {
+                                to_hub_event!(HubEvent::Dismiss { widget }, ms);
+                                "dismiss"
+                            }
+                            TouchAction::Tiles => continue,
+                        };
+                    } else if showing == Showing::NoHub(Why::PairStopped)
+                        && matches!(g, Gesture::Tap { .. })
+                        && plan.press()
+                    {
+                        // "Pairing paused · Press or tap to retry" (ADR 0010).
+                        log::info!("input: a tap asks to pair again");
+                        why = Why::Looking(fingerprint.clone());
+                        if let Some(n) = net.as_mut() {
+                            n.set_next(plan.next(), Some(0));
+                        }
+                        dirty = true;
+                        what = "pair_again";
+                    } else {
+                        log::info!("input: touch ignored (no hub on screen)");
+                        continue;
+                    }
+                    touch_lat = Some((t0, at, what));
+                }
+            }
+        }
+        // The Sleep tile puts the touch panel to sleep; any wake brings it back.
+        if idle.slept() != touch_asleep {
+            touch_asleep = idle.slept();
+            if let Some(c) = touch_cmd.as_ref() {
+                let _ = c.send(if touch_asleep {
+                    touch::Cmd::Sleep
+                } else {
+                    touch::Cmd::Wake
+                });
             }
         }
 
@@ -2299,6 +2575,7 @@ fn main() -> anyhow::Result<()> {
                 hub.settled(&on_screen);
             }
             target = next;
+            t_still = now_ms;
             dirty = true;
         } else if hub.changed()
             && can_move
@@ -2556,8 +2833,38 @@ fn main() -> anyhow::Result<()> {
                                 );
                             }
                         }
+                        // A hold on a notice: its byline's time says the hold's word.
+                        if let (Some(Side::Notice(id)), true) = (&side, v.mark.is_some()) {
+                            if let Some(w) = hub.widget(id) {
+                                control::push_hold_word(
+                                    &mut l,
+                                    &frame,
+                                    w,
+                                    hub_now,
+                                    &FontMeasure,
+                                    &mut layouts,
+                                );
+                            }
+                        }
                         if let Some(m) = v.mark {
                             control::push_mark(&mut l, v.button, m, false);
+                        }
+                    }
+                    // A finger on a live option (#145): it shows pressed (filled, the other
+                    // dimmed: the hold's picture at once) until the finger lifts or slides.
+                    if let Some((c, i)) = &touch_fill {
+                        if let Some(w) = hub.widget(&c.widget) {
+                            control::push_option_fill(
+                                &mut l,
+                                &frame,
+                                w,
+                                c.element,
+                                c.options[*i].0,
+                                1.0,
+                                hub_now,
+                                &FontMeasure,
+                                &mut layouts,
+                            );
                         }
                     }
                     l
@@ -2595,6 +2902,17 @@ fn main() -> anyhow::Result<()> {
                 );
             }
             on_screen = frame;
+            if in_motion {
+                t_still = t0 / 1000;
+            }
+            // Touch latency (#145): from the contact and from the gesture to this frame.
+            if let Some((c, g, what)) = touch_lat.take() {
+                log::info!(
+                    "NUM|touch|frame|{what}|contact_to_frame_ms={}|gesture_to_frame_ms={}|in_motion={in_motion}",
+                    (t2 - c) / 1000,
+                    (t2 - g) / 1000
+                );
+            }
             os_shown = false;
             redraws += 1;
             talk_at = talk.next_at(t0 / 1000);

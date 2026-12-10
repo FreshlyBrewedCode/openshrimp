@@ -13,6 +13,11 @@
 //!   now and up after the hold (the main loop times the up edge) (60 ms; `long` 1200 ms; `hold=` 1 to 15000 ms), as the same two
 //!   edges a real button sends (`top` is the left button): for testing asks and the hold without
 //!   hands. Like a real press, the first one on a dimmed or dark screen only wakes it.
+//! - `touch tap <x> <y>`, `touch up|down|left|right [<x> <y>]`, `touch edge`: a gesture as the
+//!   touch panel's recogniser would say it (#145; design units, the 240 square; a flick starts
+//!   at the screen's middle unless given, `edge` is a flick down from the top band): a contact
+//!   down, then the gesture. For the rules and the latency from a gesture to its first frame
+//!   without a finger; the first one on a dimmed or dark screen only wakes it, as a touch.
 //! - `wifi-drop <seconds>`: disconnect the Wi-Fi station for that long (1 to 600 s), then let it
 //!   rejoin: for testing link loss without touching the network.
 //! - `status`: one `NUM|status|…` line (link, screen, clock, events waiting, idle state,
@@ -229,6 +234,32 @@ fn parse(cmd: &str) -> Option<Event> {
             Command::Begin(h) => Event::PreviewBegin(h),
             Command::Off => Event::PreviewOff,
         },
+        "touch" => {
+            use shrimp_core::touch::{Dir, Gesture};
+            let kind = words.next()?;
+            let mut num = || words.next().and_then(|w| w.parse::<f32>().ok());
+            let (x, y) = match (num(), num()) {
+                (Some(x), Some(y)) => (x.clamp(0.0, 239.0), y.clamp(0.0, 239.0)),
+                (None, None) => (120.0, if kind == "edge" { 10.0 } else { 120.0 }),
+                _ => return None,
+            };
+            let flick = |dir| Gesture::Flick {
+                dir,
+                x,
+                y,
+                edge: y < shrimp_core::touch::EDGE_BAND,
+            };
+            let g = match kind {
+                "tap" => Gesture::Tap { x, y },
+                "up" => flick(Dir::Up),
+                "down" | "edge" => flick(Dir::Down),
+                "left" => flick(Dir::Left),
+                "right" => flick(Dir::Right),
+                _ => return None,
+            };
+            log::info!("console: touch {g:?}");
+            Event::TouchSim(g)
+        }
         "wifi-drop" => {
             let s: u32 = words.next()?.parse().ok()?;
             Event::WifiDrop(s.clamp(1, 600))

@@ -208,7 +208,10 @@ boot"**, tried again every 2 s, never in clear text. A hub that answers `?v=3` i
 "Hub too old" (every 5 s). `not-paired` over a verified `NK` link (`device remove`): the pin is
 forgotten and the board looks for a window. **The way back** from either: forget the hub (the
 serial `forget-hub`, KEY held 3 s at boot, or **Forget** in "This shrimp" behind the control
-centre's hub tile, after "Forget <hub>?"; #147): back to version 2.
+centre's hub tile, after "Forget <hub>?"; #147): back to version 2. A hub refuses version 2
+for a key it paired by code (ADR 0010, amendment 33), so a forgotten board shows "Ready to pair"
+and pairs again with `device pair` (same key, same name); only a key added by hand
+(`device add`) still gets in over version 2.
 
 **NVS** (namespace `shrimp`, `shrimp_core::link::store`, host-tested against the desk board's
 keys): pairing **adds** `h0_id` (16 bytes), `h0_key` (32), `h0_name` and never writes `seed`,

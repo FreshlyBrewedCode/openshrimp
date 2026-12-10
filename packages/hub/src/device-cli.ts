@@ -9,7 +9,7 @@ export const DEVICE_HELP = `  device pair [--name <name>] [--keep-open]
                                  Pair a shrimp (or the simulator) by the six digits it shows:
                                  opens the running hub's pairing window for 5 minutes
   device add <name> <key>        Pair a device by hand: its Ed25519 public key (base64url)
-  device list                    List paired devices (name, fingerprint, how, last seen, trust)
+  device list                    List paired devices (name, fingerprint, how, link, last seen, trust)
   device trust <name> on|off     Whether its Yes counts as "a Yes on a shrimp" (loosening a
                                  tool from asks to runs); on by default for every paired device
   device remove <name>           Unpair a device; a running hub closes its connection
@@ -34,9 +34,10 @@ export function deviceCommand(
     const all = store.list();
     if (all.length === 0) say("No paired devices. Pair one with: openshrimp device pair");
     for (const d of all) {
+      // Paired by code: the encrypted link only (the old clear-text one is refused for its key).
       const how = d.via
-        ? `paired by ${d.via} ${d.pairedAt ?? d.added}`
-        : `added by hand ${d.added}`;
+        ? `paired by ${d.via} ${d.pairedAt ?? d.added}  encrypted link only`
+        : `added by hand ${d.added}  old link allowed`;
       const what = isSimulator(d) ? "  simulator" : "";
       const trust = trustOf(d) ? "trusted" : "not trusted";
       say(

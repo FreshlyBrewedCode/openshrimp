@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,13 @@ import {
   type Serving,
 } from "@openshrimp/hub";
 import { linkSync } from "@openshrimp/link/bun";
+import {
+  fromBase64url,
+  PLAIN_PROTOCOL_VERSION,
+  signInPayload,
+  toBase64url,
+} from "@openshrimp/protocol";
+import { SCHEMA_VERSION } from "@openshrimp/schema";
 import { DeviceClient } from "./client.ts";
 import { pinStore, simulatorSeed, type SeedStorage } from "./secure.ts";
 import type { DeviceState } from "./state.ts";
@@ -110,6 +118,51 @@ function simulator(url: string, storage = memoryStorage()) {
       check();
     });
   return { client, pins, codes, storage, until, url };
+}
+
+/** A signed version 2 sign-in with this seed's key (what an old firmware does); the hub's verdict. */
+async function plainSignIn(url: string, seed: Uint8Array): Promise<Record<string, unknown>> {
+  const priv = createPrivateKey({
+    key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]),
+    format: "der",
+    type: "pkcs8",
+  });
+  const key = new Uint8Array(
+    createPublicKey(priv).export({ format: "der", type: "spki" }).subarray(12),
+  );
+  const ws = new WebSocket(url);
+  cleanups.push(() => ws.close());
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("no verdict")), 3000);
+    ws.onmessage = (e) => {
+      const m = JSON.parse(String(e.data)) as Record<string, unknown>;
+      if (m.t === "challenge") {
+        const payload = signInPayload({
+          v: PLAIN_PROTOCOL_VERSION,
+          hubId: fromBase64url(m.hubId as string)!,
+          nonce: fromBase64url(m.nonce as string)!,
+          key,
+        });
+        const hello = {
+          t: "hello",
+          v: PLAIN_PROTOCOL_VERSION,
+          device: "old-firmware",
+          profile: "square-240",
+          catalog: SCHEMA_VERSION,
+          touch: false,
+          audio: false,
+          buttons: 3,
+          firmware: "0.1.0",
+          key: toBase64url(key),
+          sig: toBase64url(new Uint8Array(sign(null, payload, priv))),
+        };
+        ws.send(JSON.stringify(hello));
+        return;
+      }
+      clearTimeout(timer);
+      resolve(m);
+    };
+  });
 }
 
 type Sim = ReturnType<typeof simulator>;
@@ -277,6 +330,35 @@ describe("pairing the simulator by the typed code (no --dev)", () => {
     h.store.remove("gone");
     await sim.until("looking", (x) => x.pairing?.step === "looking", 5000);
     expect(sim.pins.get(h.url)).toBeNull();
+  });
+
+  test("Forget on the shrimp: its key cannot come back in clear text; it pairs again by code, same name", async () => {
+    const h = hub();
+    const storage = memoryStorage();
+    const sim = simulator(h.url, storage);
+    expect(await cli(h, person([sim], [], ["desk-sim"])).done).toBe(0);
+    await sim.until("connected", (x) => x.link === "connected" && x.encrypted === true);
+    sim.client.forgetHub();
+    await sim.until("looking", (x) => x.pairing?.step === "looking");
+    expect(sim.pins.get(h.url)).toBeNull();
+    // Something holding its key tries the old link (version 2, signed): refused as unknown.
+    expect(await plainSignIn(h.url, simulatorSeed(storage))).toMatchObject({
+      t: "error",
+      code: "not-paired",
+      fatal: true,
+    });
+    expect(
+      h.lines.some((l) =>
+        l.includes("desk-sim: paired for the encrypted link; the old link is refused"),
+      ),
+    ).toBe(true);
+    // The person pairs it again: the hub knows the key and keeps its name.
+    const again = cli(h, person([sim], [], ["ignored"]));
+    expect(await again.done).toBe(0);
+    expect(again.out).toContain('This shrimp was paired before as "desk-sim": paired again.');
+    expect(h.store.list().map((d) => [d.name, d.via])).toEqual([["desk-sim", "code"]]);
+    await sim.until("connected again", (x) => x.link === "connected" && x.encrypted === true);
+    expect(h.serving.hub.connectedDevices()).toMatchObject([{ name: "desk-sim", encrypted: true }]);
   });
 
   test("a hub restart: the simulator comes back over NK without pairing", async () => {

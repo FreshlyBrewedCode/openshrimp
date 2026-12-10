@@ -29,6 +29,10 @@ import {
  *   hash instead of a nonce. A signed but **unpaired** key gets in on loopback under `--dev`
  *   only, identified by its fingerprint but not as a paired device; otherwise it is
  *   `not-paired` (the simulator then pairs, #125).
+ * - A key **paired by code** (`Paired.encryptedOnly`) signs in over version 3 only: on version 2
+ *   it gets the same `not-paired` an unknown key gets (no downgrade to clear text), and the
+ *   log names it ("desk: paired for the encrypted link; the old link is refused"). A board
+ *   that forgot the hub then looks for a window and pairs again by code (same key, same name).
  * - Refusals are logged with the key's fingerprint, never the whole key.
  */
 
@@ -45,6 +49,12 @@ export interface Paired {
    * `device trust <name> off` says otherwise (devices.ts `trustOf`). Absent: false (fails closed).
    */
   trusted?: boolean;
+  /**
+   * Paired by a flow (the typed code; `via` in its record): it has the encrypted link, so the
+   * old clear-text one (version 2) is refused for its key, the way an unknown key is. A record
+   * added by hand (`device add`, no `via`) keeps version 2. Absent: false.
+   */
+  encryptedOnly?: boolean;
 }
 
 /** Where the hub looks up keys (the `DeviceStore`, or an in-memory one in tests). */
@@ -243,6 +253,14 @@ export function checkSignIn(
       code: "not-paired",
       message: `not paired: key ${fp}`,
       log: `key ${fp} is not paired (openshrimp device pair)`,
+    };
+  // Paired by code: the encrypted link only. The device hears exactly what an unknown key hears.
+  if (paired.encryptedOnly && !ctx.secure)
+    return {
+      ok: false,
+      code: "not-paired",
+      message: `not paired: key ${fp}`,
+      log: `${paired.name}: paired for the encrypted link; the old link is refused (key ${fp}; it pairs again by code: openshrimp device pair)`,
     };
   return {
     ok: true,

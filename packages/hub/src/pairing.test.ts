@@ -14,6 +14,7 @@ import {
   type PairHubMessage,
 } from "@openshrimp/protocol";
 import { z } from "zod";
+import { deviceCommand } from "./device-cli.ts";
 import { DeviceStore } from "./devices.ts";
 import { loadLinkKey } from "./link-key.ts";
 import { FLOW_IDLE_MS } from "./pair-api.ts";
@@ -438,6 +439,123 @@ describe("the window notice (#132): a board paired the old way learns that it ma
     expect((await h.api("", "POST", {})).status).toBe(200);
     await Bun.sleep(30);
     expect(r.device.messages.some((m) => m.t === "pairing")).toBe(false);
+  });
+});
+
+describe("paired by code: the encrypted link only (no way back to clear text)", () => {
+  const info = { via: "code" as const, device: "desk", profile: "square-240", firmware: "0.1.0" };
+
+  test("a key paired by code is refused on version 2 (loopback and LAN) as an unknown key is; version 3 gets in", async () => {
+    const h = hub({ lan: { hostname: "127.0.0.1", port: 0 } });
+    const desk = deviceKey();
+    const stranger = deviceKey();
+    h.devices.pair("desk", desk.key, info);
+    for (const url of [h.url, h.serving.lanUrl!]) {
+      const r = await ReferenceDevice.connect(url, desk);
+      cleanups.push(() => r.device.close());
+      // Exactly what a key the hub has never seen hears: nothing tells it apart.
+      const unknown = await ReferenceDevice.connect(url, stranger);
+      cleanups.push(() => unknown.device.close());
+      expect(r.verdict).toEqual({
+        t: "error",
+        code: "not-paired",
+        message: `not paired: key ${desk.fingerprint}`,
+        fatal: true,
+      });
+      expect(unknown.verdict).toMatchObject({ t: "error", code: "not-paired", fatal: true });
+      const v3 = await SecureDevice.connect(url, h.serving.linkKey.public, desk);
+      cleanups.push(() => v3.device.close());
+      expect(v3.verdict).toMatchObject({ t: "welcome", v: 3, name: "desk" });
+      await v3.device.close();
+    }
+    // One line per refused connection, naming the device; the whole key is never logged.
+    const refused = h.lines.filter((l) =>
+      l.includes("desk: paired for the encrypted link; the old link is refused"),
+    );
+    expect(refused).toHaveLength(2);
+    expect(refused[0]).toContain("loopback");
+    expect(refused[1]).toContain("LAN");
+    for (const l of h.lines) expect(l).not.toContain(desk.key);
+  });
+
+  test("a key added by hand keeps version 2 (the old way), on loopback and the LAN", async () => {
+    const h = hub({ lan: { hostname: "127.0.0.1", port: 0 } });
+    const desk = deviceKey();
+    h.devices.add("desk", desk.key);
+    for (const url of [h.url, h.serving.lanUrl!]) {
+      const r = await ReferenceDevice.connect(url, desk);
+      cleanups.push(() => r.device.close());
+      expect(r.verdict).toMatchObject({ t: "welcome", v: 2, name: "desk" });
+      await r.device.close();
+    }
+    expect(h.lines.some((l) => l.includes("the old link is refused"))).toBe(false);
+  });
+
+  test("a board paired the old way, then by code (the desk board): version 2 ends with the pairing", async () => {
+    const h = hub();
+    const desk = deviceKey();
+    h.devices.add("desk", desk.key);
+    const before = await ReferenceDevice.connect(h.url, desk);
+    cleanups.push(() => before.device.close());
+    expect(before.verdict).toMatchObject({ t: "welcome", v: 2 });
+    await before.device.close();
+    expect(h.devices.pair("other", desk.key, info)).toMatchObject({
+      again: true,
+      record: { name: "desk", via: "code" },
+    });
+    const after = await ReferenceDevice.connect(h.url, desk);
+    cleanups.push(() => after.device.close());
+    expect(after.verdict).toMatchObject({ t: "error", code: "not-paired" });
+    // `device remove` and `device add` by hand (a firmware rolled back to version 2 only) opens it again.
+    h.devices.remove("desk");
+    h.devices.add("desk", desk.key);
+    const back = await ReferenceDevice.connect(h.url, desk);
+    cleanups.push(() => back.device.close());
+    expect(back.verdict).toMatchObject({ t: "welcome", v: 2 });
+  });
+
+  test("nothing new is written: the deployed hub's schema reads the file, and `device list` says which link", () => {
+    const dir = mkdtempSync(join(tmpdir(), "openshrimp-devices-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const store = new DeviceStore(dir);
+    const board = deviceKey();
+    const hand = deviceKey();
+    store.pair("desk", board.key, info);
+    store.trust("desk", false);
+    store.add("old", hand.key);
+    /** The record schema of the hub deployed before this change (PR #144's head), unchanged. */
+    const Deployed = z.object({
+      version: z.literal(1),
+      devices: z.array(
+        z.strictObject({
+          name: z.string(),
+          key: z.string(),
+          fingerprint: z.string(),
+          added: z.string(),
+          lastSeen: z.string().nullable().optional(),
+          via: z.enum(["code", "qr"]).optional(),
+          pairedAt: z.string().optional(),
+          device: z.string().optional(),
+          profile: z.string().optional(),
+          firmware: z.string().optional(),
+          trusted: z.boolean().optional(),
+        }),
+      ),
+    });
+    // Strict: not one field the deployed hub does not know.
+    const file = Deployed.parse(JSON.parse(readFileSync(store.file, "utf8")));
+    expect(file.devices.map((d) => [d.name, d.via ?? "hand"])).toEqual([
+      ["desk", "code"],
+      ["old", "hand"],
+    ]);
+    expect(store.lookup(board.key)).toMatchObject({ name: "desk", encryptedOnly: true });
+    expect(store.lookup(hand.key)?.encryptedOnly).toBeUndefined();
+    const lines: string[] = [];
+    deviceCommand(store, "list", undefined, [], (l) => lines.push(l));
+    expect(lines[0]).toContain("paired by code");
+    expect(lines[0]).toContain("encrypted link only");
+    expect(lines[1]).toContain("added by hand");
+    expect(lines[1]).toContain("old link allowed");
   });
 });
 

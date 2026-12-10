@@ -193,7 +193,7 @@ version 3), or **by hand** (the key from the flash script; the desk board on ver
 nix develop -c bun run hub device pair                    # opens the running hub's window; type the digits, name it
 nix develop -c bun run hub device pair --keep-open        # … for several shrimps, one after the other (Ctrl-C ends)
 nix develop -c bun run hub device add desk <public key>   # by hand: 43 characters of base64url
-nix develop -c bun run hub device list                    # name, fingerprint, how, last seen, trust, key
+nix develop -c bun run hub device list                    # name, fingerprint, how, link, last seen, trust, key
 nix develop -c bun run hub device trust lab off           # its Yes no longer counts as "a Yes on a shrimp" (on: again)
 nix develop -c bun run hub device remove desk             # a running hub closes its connection at once
 ```
@@ -210,6 +210,16 @@ minutes without a pairing close it too. The code is read from the terminal and s
 body over loopback: never on a command line, in a URL or in a log. Outside a window a pair-mode
 connection gets no answer (one log line, then a summary a minute). A key paired before keeps its
 name ("paired again").
+
+**A key paired by code signs in encrypted only** (ADR 0010, amendment 33): its record has `via`,
+so on version 2 (plain `/device`, loopback or `--lan`) it gets the same `not-paired` as an
+unknown key, and the log says `desk: paired for the encrypted link; the old link is refused`
+(once per connection, through the refusal throttle). A key added by hand (`device add`) keeps
+version 2. `device list` shows which: `encrypted link only` or `old link allowed`. After
+**Forget** on the shrimp, the board therefore shows "Ready to pair" and pairs again by code
+(`device pair`; same key, same name, "paired again"); it does not slip back in over clear text.
+A board whose firmware was **rolled back** to one without the encrypted link (`0.1.0+2b708e1`
+and older): `device remove desk`, then `device add desk <key>` (by hand, version 2 again).
 
 **A board paired the old way** (by hand, version 2: the desk board before #132) learns that a
 window opened: the hub sends `{"t":"pairing","open":true}` to every signed version 2 device when
@@ -233,7 +243,8 @@ transport). Tests: `pairing.test.ts` and, end to end with the simulator's client
 - **Both kinds in one file, readable by an earlier hub:** a device paired by code gets optional
   fields (`via: "code"`, `pairedAt`, `device`, `profile`, `firmware`) that an earlier hub's
   schema skips; a device added by hand keeps exactly its old record. A rollback to the previous
-  hub reads the file and lets both keys sign in (tested with the earlier schema). An earlier CLI
+  hub reads the file and lets both keys sign in (tested with the earlier schema; that hub also
+  lets a key paired by code in over version 2 again). An earlier CLI
   that rewrites the file drops the new fields, nothing else.
 - **Trust: whose Yes is "a Yes on a shrimp"** (`trusted`, optional, an earlier hub skips it):
   loosening a connection's tool from asks to runs needs it (below). Absent, **every paired

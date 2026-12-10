@@ -252,7 +252,14 @@ export class DeviceStore implements DeviceDirectory {
     try {
       const d = this.readDevices().find((x) => x.key === key);
       return d
-        ? { name: d.name, key: d.key, fingerprint: d.fingerprint, trusted: trustOf(d) }
+        ? {
+            name: d.name,
+            key: d.key,
+            fingerprint: d.fingerprint,
+            trusted: trustOf(d),
+            // Paired by code: no clear-text sign-in for this key (device-auth.ts).
+            ...(d.via ? { encryptedOnly: true } : {}),
+          }
         : null;
     } catch {
       return null;

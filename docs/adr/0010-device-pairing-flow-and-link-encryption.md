@@ -211,6 +211,24 @@ sections below keep the original text; where they disagree, this list wins.
     list, for the control centre's corner and "This shrimp". An older hub sends none, an older
     device ignores it.
 
+**After the review of #146 and #148 (the hub's side of Forget).**
+
+33. **A key paired by code has no clear-text way in.** Amendment 23 keeps a pinned board off
+    version 2, but the hub still let the same key sign in over version 2, so a board after
+    Forget (or anything holding its key) got an unencrypted session: a downgrade path. Now a
+    record **paired by a flow** (it has `via`; `device list` says "paired by code … encrypted
+    link only") is refused on version 2, on loopback and the LAN listener, with exactly the
+    `not-paired` an unknown key gets, and one log line per connection
+    (`desk: paired for the encrypted link; the old link is refused`). A record added by hand
+    (`device add`, no `via`: "old link allowed") keeps version 2 as before. Nothing new is
+    stored: the rule reads `via`, so `devices.json` is unchanged and an earlier hub (which
+    still lets the key in over version 2) reads it. **What the person sees:** after Forget the
+    board shows "Ready to pair" (amendment 22: version 2 refused, it looks) and pairs again by
+    code (`device pair`); the hub knows the key and keeps its name ("paired again").
+    **No escape hatch:** a board rolled back to firmware without the encrypted link
+    (`0.1.0+2b708e1` and older speak only version 2) gets in again after `device remove <name>`
+    and `device add <name> <key>` on the hub, which makes it a hand-added record; no flag needed.
+
 _For someone who has never heard of Noise or a PAKE._
 
 **Setting up a new shrimp.** Plug it into your computer with the USB cable and run

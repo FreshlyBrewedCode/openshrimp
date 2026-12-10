@@ -320,6 +320,33 @@ describe("listening again after a reply that awaits (the playtest)", () => {
     const o = showing(reply("For how long?", true));
     expect(hubTalk(o, listening, 5000, M)[1]).toBe(null);
   });
+  test("a reply after its bubble was closed still listens on the device that sent", () => {
+    // Reply first, then the work: closing a reply that ends lets the turn work on; its later
+    // question opens the overlay from idle and belongs to the device that sent the sentence.
+    let o = begin(createOverlay(), 0)[0];
+    o = press(o, "middle", 1000)[0];
+    o = fromHub(o, reply("Checking Göttingen.", false), 3000, M);
+    o = press(o, "top", 3500)[0];
+    expect(isOpen(o)).toBe(false);
+    o = fromHub(o, reply("Which Göttingen?", true), 9000, M);
+    expect(o.mine).toBe(true);
+    expect(hubTalk(o, listening, 13_000, M)[1]).toEqual({ kind: "listen-start" });
+    // The brain speaking by itself to a device that never talked: it only shows.
+    const p = showing(reply("Time's up. Another?", true));
+    expect(hubTalk(p, listening, 4000, M)[1]).toBe(null);
+  });
+  test("another device's listen over this device's reply makes the exchange theirs", () => {
+    let o = begin(createOverlay(), 0)[0];
+    o = press(o, "middle", 1000)[0];
+    o = fromHub(o, reply("Five minutes, starting now.", false), 2000, M);
+    const [l, e] = hubTalk(o, listening, 3000, M);
+    expect(e).toBe(null);
+    expect(l.mine).toBe(false);
+    expect(poll(l, 3000 + SILENCE_MS)[1]).toBe(null);
+    let n = fromHub(l, IDLE, 20_000, M);
+    n = fromHub(n, reply("Which list?", true), 30_000, M);
+    expect(hubTalk(n, listening, 34_000, M)[1]).toBe(null);
+  });
 });
 
 describe("the link drops (the playtest)", () => {

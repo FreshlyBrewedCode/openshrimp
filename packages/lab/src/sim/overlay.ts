@@ -202,6 +202,12 @@ export interface OverlayState {
   rise: { from: number; to: number; at: number };
   /** This device opened the conversation or sent last: its silence closes the listening. */
   mine: boolean;
+  /**
+   * This device sent the last sentence (or answer) the hub has, even after its overlay closed: a
+   * reply that opens the overlay later belongs to it. Another device's listen or sentence clears
+   * it (`shrimp_core::overlay::Overlay::last`).
+   */
+  last: boolean;
   /** Speech is heard (the typed sentence stands in). */
   speech: boolean;
   /** Speech was heard since this listen began: the level shows, not the microphone. */
@@ -224,6 +230,7 @@ export function createOverlay(): OverlayState {
     pills: null,
     rise: { from: 0, to: 0, at: 0 },
     mine: false,
+    last: false,
     speech: false,
     heard: false,
   };
@@ -271,8 +278,9 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
   return next;
 }
 
-/** The hub's `talk`. */
-export const fromHub = (o: OverlayState, t: Talk, now: number, m: Measure) => set(o, t, now, m);
+/** The hub's `talk` (what `hubTalk` does, without its event). */
+export const fromHub = (o: OverlayState, t: Talk, now: number, m: Measure) =>
+  hubTalk(o, t, now, m)[0];
 
 /**
  * The hub's `talk`, and a `listen-start` when the hub turned the exchange this device owns to
@@ -287,8 +295,18 @@ export function hubTalk(
   m: Measure,
 ): [OverlayState, OverlayEvent | null] {
   const next = set(o, t, now, m);
-  const again = next.mine && o.talk.state !== "listening" && next.talk.state === "listening";
-  return [next, again ? { kind: "listen-start" } : null];
+  if (next === o) return [o, null];
+  const from = o.talk.state;
+  const to = next.talk.state;
+  // Only the hub's own turn from a reply that awaits to listening starts a listen; a listening
+  // or thinking this device did not cause is another device's (or a typed sentence's).
+  const follows = from === "reply" && !!o.talk.awaits && to === "listening";
+  const ours = from === "listening" || from === "thinking";
+  if ((to === "listening" || to === "thinking") && !ours && !follows) {
+    next.mine = false;
+    next.last = false;
+  } else if (!isOpen(o) && isOpen(next)) next.mine = next.last;
+  return [next, next.mine && follows ? { kind: "listen-start" } : null];
 }
 
 /** The bubble when the link drops while the shrimp listens or thinks (`LINK_LOST`). */
@@ -311,7 +329,7 @@ export function lost(o: OverlayState, now: number, m: Measure): OverlayState {
 /** The double press: the overlay opens listening and says `listen-start`. */
 export function begin(o: OverlayState, now: number): [OverlayState, OverlayEvent] {
   return [
-    { ...set(o, { t: "talk", state: "listening" }, now), mine: true },
+    { ...set(o, { t: "talk", state: "listening" }, now), mine: true, last: true },
     { kind: "listen-start" },
   ];
 }
@@ -369,7 +387,7 @@ export function press(
       if (b === "top") return dismiss(o, now);
       if (b === "middle")
         return [
-          { ...set(o, { t: "talk", state: "thinking" }, now), mine: true },
+          { ...set(o, { t: "talk", state: "thinking" }, now), mine: true, last: true },
           { kind: "listen-end" },
         ];
       return [o, null];
@@ -382,7 +400,7 @@ export function press(
     case "approval":
       if (b === "middle") return [o, null];
       return [
-        { ...set(o, { t: "talk", state: "thinking" }, now), mine: true },
+        { ...set(o, { t: "talk", state: "thinking" }, now), mine: true, last: true },
         {
           kind: "talk",
           answer: b === "bottom" ? "yes" : "no",

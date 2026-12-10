@@ -72,6 +72,10 @@ export {
 export { TokenStore } from "./tokens.ts";
 /** For tests of other packages (the lab's end-to-end runs): a scripted brain, no model. */
 export { FakeBrain, type FakeTurn } from "./brain/index.ts";
+/** For the lab's end-to-end runs of talking: speech to text without a model, and the timings. */
+export { FakeSpeech } from "./voice/fake.ts";
+export { MAX_UTTERANCE_MS } from "./voice/intake.ts";
+export { replyAwaitsMs } from "./talk.ts";
 export {
   MAX_FAILURES,
   Pairing,

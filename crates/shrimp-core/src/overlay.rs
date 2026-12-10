@@ -352,6 +352,11 @@ pub struct Overlay {
     rise: Rise,
     /// This device opened the conversation or sent last: its silence closes the listening.
     mine: bool,
+    /// This device sent the last sentence (or answer) the hub has, even after its overlay
+    /// closed: a reply that opens the overlay later (the turn worked on after its bubble was
+    /// closed, or the brain speaks by itself) belongs to it. Another device's listen or
+    /// sentence (the hub's `listening` or `thinking` this device did not cause) clears it.
+    last: bool,
     /// Speech is heard now (the microphone's reading, `audio::speech`; in the simulator the
     /// typed sentence stands in).
     speech: bool,
@@ -447,17 +452,33 @@ impl Overlay {
     /// double press (the playtest's "it never got my reply"). Only the device the exchange
     /// belongs to ([`Overlay::mine`]: it opened it or sent the last sentence) listens; the
     /// others show it.
+    ///
+    /// Only the hub's own turn from a reply that awaits to listening starts a listen: a
+    /// `listening` or `thinking` this device did not cause (another device's listen or
+    /// sentence, also while this one shows its own reply) makes the exchange someone else's. A
+    /// reply or question that opens a closed overlay belongs to the device that sent last.
     pub fn hub(&mut self, t: Talk, now: Ms, m: &dyn Measure) -> Option<Event> {
-        let listened = self.talk.state == TalkState::Listening;
+        let was_open = self.open();
+        let from = self.talk.state;
+        let awaited = from == TalkState::Reply && self.talk.awaits;
         self.set(t, now, Some(m));
-        (self.mine && !listened && self.talk.state == TalkState::Listening)
-            .then_some(Event::ListenStart { audio: None })
+        let to = self.talk.state;
+        let follows = awaited && to == TalkState::Listening;
+        let ours = matches!(from, TalkState::Listening | TalkState::Thinking);
+        if matches!(to, TalkState::Listening | TalkState::Thinking) && !ours && !follows {
+            self.mine = false;
+            self.last = false;
+        } else if !was_open && self.open() {
+            self.mine = self.last;
+        }
+        (self.mine && follows).then_some(Event::ListenStart { audio: None })
     }
 
     /// The double press: the overlay opens listening (or, open, starts listening again).
     pub fn begin(&mut self, now: Ms) -> Event {
         self.set(Talk::of(TalkState::Listening), now, None);
         self.mine = true;
+        self.last = true;
         Event::ListenStart { audio: None }
     }
 
@@ -559,6 +580,7 @@ impl Overlay {
             (TalkState::Listening, Middle) => {
                 self.set(Talk::of(TalkState::Thinking), now, None);
                 self.mine = true;
+                self.last = true;
                 Some(Event::ListenEnd { text: None })
             }
             (TalkState::Listening, Bottom) | (TalkState::Thinking, _) => None,
@@ -571,6 +593,7 @@ impl Overlay {
                 let approval = self.talk.approval.clone();
                 self.set(Talk::of(TalkState::Thinking), now, None);
                 self.mine = true;
+                self.last = true;
                 Some(Event::Talk {
                     answer: if b == Bottom { "yes" } else { "no" },
                     approval,

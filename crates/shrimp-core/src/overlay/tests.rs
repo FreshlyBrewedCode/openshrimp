@@ -608,6 +608,58 @@ fn another_devices_exchange_turning_to_listening_starts_nothing_here() {
     );
 }
 
+#[test]
+fn a_reply_after_its_bubble_was_closed_still_listens_on_the_device_that_sent() {
+    // The hub's reply first, then the work: closing a reply that ends lets the turn work on
+    // (the hub's `dismiss` after `done`). When that turn asks something later, the overlay
+    // opens from idle; the device that sent the sentence still owns it and listens.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 1000);
+    o.hub(Talk::of(TalkState::Thinking), 1100, &M);
+    o.hub(reply("Checking Göttingen.", false), 3000, &M);
+    assert_eq!(o.press(Button::Top, 3500), dismiss());
+    assert!(!o.open());
+    assert_eq!(o.hub(reply("Which Göttingen?", true), 9000, &M), None);
+    assert!(o.mine());
+    assert_eq!(
+        o.hub(Talk::of(TalkState::Listening), 13_000, &M),
+        Some(Event::ListenStart { audio: None })
+    );
+    assert_eq!(o.poll(13_000 + SILENCE_MS), dismiss());
+    // The brain speaking by itself to a device that never talked: it only shows.
+    let mut o = Overlay::default();
+    assert_eq!(o.hub(reply("Time's up. Another?", true), 0, &M), None);
+    assert!(!o.mine());
+    assert_eq!(o.hub(Talk::of(TalkState::Listening), 4000, &M), None);
+}
+
+#[test]
+fn another_devices_listen_makes_the_exchange_theirs() {
+    // This device asked and its reply (done) shows; another device double-presses: the hub
+    // says listening. That listen is theirs: no second microphone here, no silence timer.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 1000);
+    o.hub(reply("Five minutes, starting now.", false), 2000, &M);
+    assert!(o.mine());
+    assert_eq!(o.hub(Talk::of(TalkState::Listening), 3000, &M), None);
+    assert!(!o.mine());
+    assert_eq!(o.poll(3000 + SILENCE_MS), None);
+    // Their reply later, after the overlay closed, does not belong here either.
+    o.hub(Talk::idle(), 20_000, &M);
+    o.hub(reply("Which list?", true), 30_000, &M);
+    assert_eq!(o.hub(Talk::of(TalkState::Listening), 34_000, &M), None);
+    // A sentence typed elsewhere (thinking from idle) clears it the same way.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 1000);
+    o.hub(Talk::idle(), 5000, &M);
+    o.hub(Talk::of(TalkState::Thinking), 9000, &M);
+    o.hub(reply("Sure?", true), 10_000, &M);
+    assert_eq!(o.hub(Talk::of(TalkState::Listening), 14_000, &M), None);
+}
+
 // ---------- the link drops (the playtest) ----------
 
 #[test]

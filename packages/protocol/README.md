@@ -138,10 +138,14 @@ conversation starts capture for it exactly as for its own double press:
 
 1. On a `talk` `listening` that it did not start itself (no `listen-start` of its own is open),
    **the device that sent the sentence this reply answers** (the overlay's "mine": its own
-   `listen-start`/`listen-end` opened this exchange) sends `listen-start` `{format, rate}` and
-   streams at once (on the encrypted link; on version 2 after the `ack`). Every other device
-   shows `listening` and captures nothing (a second microphone would compete, and a device that
-   may not talk would only get `stop` `refused`).
+   `listen-start`/`listen-end`, or its answer to an approval, was the last; it stays so when the
+   reply comes after the person closed an earlier bubble of the same turn) sends `listen-start`
+   `{format, rate}` and streams at once (on the encrypted link; on version 2 after the `ack`).
+   Every other device shows `listening` and captures nothing (a second microphone would
+   compete, and a device that may not talk would only get `stop` `refused`). Only the turn
+   from a reply that awaits to `listening` starts it: a `listening` or `thinking` the device
+   did not cause (another device's listen, a typed sentence) makes the exchange someone
+   else's.
 2. The person's middle press sends `listen-end`, as after a double press; the top press sends
    `talk` `dismiss`.
 3. With no speech for 8 s (the overlay's `silence_ms`) the device closes the overlay itself and

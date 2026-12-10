@@ -411,10 +411,13 @@ overlay.next_at(now)                                     // the next frame: rise
 - **What changes after the entrance:** the shrimp's eye (listening is wider), the thinking dots
   (one dot's 10-unit box every 300 ms; two commands change), the level, a page of text.
 - **Listening again** (the first spoken playtest): `hub` returns `ListenStart` when the hub turns
-  the exchange this device owns (`mine`: it opened it or sent the last sentence) to listening
-  and the device did not start that listen itself (it was not listening already); the firmware
-  then captures and streams as after its own double press. A device that only shows the
-  exchange starts nothing. `stop(Cap)` turns listening into thinking (no event: the hub
+  a reply that awaits to listening in the exchange this device owns (`mine`: it opened it or
+  sent the last sentence); the firmware then captures and streams as after its own double
+  press. A device that only shows the exchange starts nothing. `last` remembers who sent the
+  last sentence past the overlay closing: a reply that opens a closed overlay (the hub's "reply
+  first, then the work", after the person closed the first bubble) is `mine` again on that
+  device. A `listening` or `thinking` the device did not cause (another device's listen, a
+  typed sentence) clears both. `stop(Cap)` turns listening into thinking (no event: the hub
   transcribes what it has); `lost` shows `LINK_LOST` while it listens or thinks, else closes.
 - **The microphone, then the waves:** listening draws the glyph `mic` (`Overlay.mic`, 30 units,
   baked at its one size, centred in the level's bubble at whole pixels) until the first

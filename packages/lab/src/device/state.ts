@@ -204,6 +204,7 @@ export type Action =
   | { kind: "choose"; widget: string; element: string; value: string }
   | { kind: "toggle"; widget: string; element: string; value: boolean }
   | { kind: "dismiss"; widget: string }
+  | { kind: "tap"; widget: string }
   | { kind: "say"; text: string }
   | { kind: "talk"; answer: "yes" | "no" | "dismiss"; approval?: string }
   | { kind: "listen-start" }

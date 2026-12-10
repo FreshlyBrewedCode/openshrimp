@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -14,6 +15,7 @@ import { DEVICE, Device, unitFor, type DeviceButton, type Press } from "./Device
 import type { ContentLayer } from "./motion.ts";
 import type { DotDraw } from "./dots.ts";
 import { FrameView, type WidgetInput } from "./SceneView.tsx";
+import { Recogniser, type Sample, type Touch } from "./touch.ts";
 
 /** Pieces both simulator sources (a local scenario, the hub) share. */
 
@@ -124,6 +126,7 @@ export function Screens({
   onButton,
   onButtonDown,
   onTouch,
+  onGesture,
   contentMotion = "morph",
   captions = true,
   bare = false,
@@ -141,6 +144,12 @@ export function Screens({
   /** A button went down (the double press of the middle button opens the overlay then). */
   onButtonDown?: (button: DeviceButton) => void;
   onTouch: (input: WidgetInput) => void;
+  /**
+   * Touch on the screen (#145): the recogniser's output for the mouse and touch events over
+   * the screen (`down`, a gesture, `cancel`). Without it, a click on a Choice's button answers it
+   * directly (the older stand-in).
+   */
+  onGesture?: (touch: Touch) => void;
   captions?: boolean;
   /** Only the 480 px screen, no captions (`?bare`, for screenshots). */
   bare?: boolean;
@@ -165,6 +174,7 @@ export function Screens({
         onInput={onTouch}
       />
       {overlay}
+      {onGesture && <TouchSurface onTouch={onGesture} />}
     </Device>
   );
   if (bare) return screen(PANEL_UNIT);
@@ -192,6 +202,100 @@ export function Screens({
         </figure>
       )}
     </div>
+  );
+}
+
+/**
+ * The screen as a touch panel (#145): pointer events (the mouse, a finger, a pen) over the 240
+ * square become the samples the device's touch controller reports (how many contacts, where the
+ * first one is), fed to the device's recogniser (`touch.ts`). Nothing follows the finger: the
+ * gesture is decided on release or on crossing a flick's distance, then the page acts on it.
+ * In design units, inside the device's scaled screen, over everything drawn there.
+ */
+export function TouchSurface({ onTouch }: { onTouch: (touch: Touch) => void }) {
+  const rec = useRef(new Recogniser());
+  const contacts = useRef(new Map<number, { x: number; y: number }>());
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const emit = (t: Touch | null) => {
+    if (t) onTouch(t);
+  };
+  // A resting finger becomes a grip by the clock alone (the device polls the same way).
+  const schedule = () => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+    const at = rec.current.nextAt();
+    if (at === null) return;
+    timer.current = setTimeout(
+      () => {
+        timer.current = null;
+        emit(rec.current.poll(performance.now()));
+      },
+      Math.max(0, at - performance.now()),
+    );
+  };
+  const sample = (): Sample => {
+    const first = contacts.current.values().next().value;
+    return { contacts: contacts.current.size, x: first?.x ?? 0, y: first?.y ?? 0 };
+  };
+  const at = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const k = P.canvas.width / r.width;
+    return { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k };
+  };
+  const feed = () => {
+    emit(rec.current.feed(sample(), performance.now()));
+    schedule();
+  };
+  const lift = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!contacts.current.delete(e.pointerId)) return;
+    feed();
+  };
+  return (
+    <div
+      className="touch-surface"
+      data-touch="on"
+      onPointerDown={(e) => {
+        if (e.pointerType === "mouse" && e.button !== 0) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        contacts.current.set(e.pointerId, at(e));
+        feed();
+      }}
+      onPointerMove={(e) => {
+        if (!contacts.current.has(e.pointerId)) return;
+        contacts.current.set(e.pointerId, at(e));
+        feed();
+      }}
+      onPointerUp={lift}
+      onPointerCancel={lift}
+      onContextMenu={(e) => e.preventDefault()}
+      style={{
+        position: "absolute",
+        left: 0,
+        top: 0,
+        width: P.canvas.width,
+        height: P.canvas.height,
+        borderRadius: P.canvas.cornerRadius,
+        touchAction: "none",
+        cursor: "pointer",
+      }}
+    />
+  );
+}
+
+/** How touch works on the screen, and what the last gesture did. */
+export function TouchHelp({ note }: { note: string }) {
+  return (
+    <p className="desc touch-help" data-touch-note={note}>
+      Touch the screen as the device's glass: a tap opens a pane (again: full screen, again: back)
+      and answers an option at once; flick up for the next, down for the previous; flick a finished
+      notice to the side; flick down from the top edge for the tiles.
+      {note ? (
+        <>
+          {" "}
+          <b>Last: {note}.</b>
+        </>
+      ) : null}
+    </p>
   );
 }
 

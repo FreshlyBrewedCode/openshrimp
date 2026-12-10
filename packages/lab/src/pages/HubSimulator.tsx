@@ -9,6 +9,7 @@ import { frameAt, layersAt } from "../sim/motion.ts";
 import {
   ContentMotionPicker,
   SceneInfo,
+  TouchHelp,
   Screens,
   SourceSwitch,
   useContentMotion,
@@ -28,12 +29,14 @@ import {
   poll,
   press,
   secondPress,
+  touch as touchOverlay,
   windowPassed,
   type DoublePress,
   type OverlayEvent,
   type OverlayState,
 } from "../sim/overlay.ts";
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
+import { LIVE_MS, sceneAction, type Touch } from "../sim/touch.ts";
 
 /**
  * The simulator as a real device: scenes and widgets come from the hub (`../device/`), the
@@ -175,6 +178,42 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     w.event === "choose"
       ? client.choose(w.widget, w.element, String(w.value))
       : client.toggle(w.widget, w.element, w.value === true);
+  // Touch (#145): the device's rule set on what is drawn now. Options answer only once the
+  // scene has been at rest for LIVE_MS (on the animation clock).
+  const [touchNote, setTouchNote] = useState("");
+  const onGesture = (t: Touch) => {
+    if (t.kind === "down" || t.kind === "cancel") return;
+    const what = t.kind === "tap" ? "tap" : `flick ${t.dir}`;
+    if (state.pairing?.step === "stopped" && t.kind === "tap") {
+      setTouchNote(`${what}: asks to pair again`);
+      return client.press("middle", "short");
+    }
+    if (isOpen(ovRef.current)) {
+      setTouchNote(`${what}: the overlay's`);
+      return step((o) => touchOverlay(o, t, performance.now()));
+    }
+    const tr = motion.transition;
+    const live = anim >= tr.start + tr.ms + LIVE_MS;
+    const a = sceneAction(t, frameAt(tr, anim), widgets, live, client.now(), canvasMeasure);
+    switch (a.kind) {
+      case "none":
+        return setTouchNote(`${what}: nothing`);
+      case "tap":
+        setTouchNote(`${what}: ${a.widget} (tap)`);
+        return client.tap(a.widget);
+      case "answer":
+        setTouchNote(`${what}: answers ${a.widget} with ${a.value}`);
+        return client.choose(a.widget, a.element, a.value);
+      case "step":
+        setTouchNote(`${what}: ${a.button === "bottom" ? "next (right)" : "previous (left)"}`);
+        return onButton(a.button, "short");
+      case "dismiss":
+        setTouchNote(`${what}: dismisses ${a.widget}`);
+        return client.dismiss(a.widget);
+      case "tiles":
+        return setTouchNote(`${what} from the top edge: the tiles (on the device)`);
+    }
+  };
   const pressed = useButtonKeys(onButton, undefined, onButtonDown);
   const talk = state.talk;
   // Not paired yet (or the hub it pinned can't be verified): the simulator's own pairing
@@ -198,6 +237,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       onButton={onButton}
       onButtonDown={onButtonDown}
       onTouch={onTouch}
+      onGesture={onGesture}
       contentMotion={contentMotion}
       bare={bare}
       overlay={overlay}
@@ -256,6 +296,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
           your voice), then the middle button sends it. Left dismisses; on a question left is No and
           right is Yes. {talk.state !== "idle" ? `The shrimp: ${talk.state}.` : ""}
         </p>
+        <TouchHelp note={touchNote} />
         <label className="sim-row">
           <span>Motion speed</span>
           <select

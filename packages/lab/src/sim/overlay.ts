@@ -3,6 +3,7 @@ import { color } from "@openshrimp/schema";
 import type { Measure } from "../render/measure.ts";
 import { P } from "../render/tokens.ts";
 import { ease } from "./frame.ts";
+import { pillAreas, type Gesture } from "./touch.ts";
 
 /**
  * The shrimp overlay (#118, epic #101; round 5's "Stage", `R5dStage`, `R5dTalkFlow`) as the
@@ -343,6 +344,53 @@ export function press(
     case "error":
       return [set(o, IDLE, now), null];
   }
+}
+
+/** The bubble while listening (its rectangle without the ring): a tap on it sends. */
+export function listeningBubble(): { x: number; y: number; w: number; h: number } {
+  const w = Math.round(levelW()) + 2 * O.padX;
+  const h = O.levelH + 2 * O.padY;
+  return { x: Math.round(SCREEN / 2 - w / 2), y: SCREEN - O.bubbleBottom - h, w, h };
+}
+
+/**
+ * A gesture while the overlay is open (`shrimp_core::overlay::Overlay::touch`): a pill answers
+ * from its half of the top band, the bubble sends while listening, a flick down dismisses (not
+ * an approval: a flick never answers), a tap anywhere sends away a reply that ends or closes an
+ * error. A reply that awaits listens again only from the button.
+ */
+export function touch(
+  o: OverlayState,
+  g: Gesture,
+  now: number,
+): [OverlayState, OverlayEvent | null] {
+  const down = g.kind === "flick" && g.dir === "down";
+  const tap = g.kind === "tap" ? g : null;
+  const inside = (r: { x: number; y: number; w: number; h: number }) =>
+    !!tap && tap.x >= r.x && tap.x < r.x + r.w && tap.y >= r.y && tap.y < r.y + r.h;
+  let b: Button | null = null;
+  switch (o.talk.state) {
+    case "idle":
+      break;
+    case "approval": {
+      const [no, yes] = pillAreas();
+      b = inside(no) ? "top" : inside(yes) ? "bottom" : null;
+      break;
+    }
+    case "listening":
+      b = inside(listeningBubble()) ? "middle" : down ? "top" : null;
+      break;
+    case "thinking":
+      b = down ? "top" : null;
+      break;
+    case "reply":
+      b = o.talk.awaits ? (down ? "top" : null) : down || tap ? "top" : null;
+      break;
+    case "error":
+      b = down || tap ? "top" : null;
+      break;
+  }
+  return b ? press(o, b, now) : [o, null];
 }
 
 /** The device's timers: no speech closes listening (dismiss), an error bubble closes. */

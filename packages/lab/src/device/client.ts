@@ -177,6 +177,10 @@ export class DeviceClient {
   dismiss(widget: string) {
     this.send({ kind: "dismiss", widget });
   }
+  /** A tap on a pane (touch, #145): the middle button on that pane. */
+  tap(widget: string) {
+    this.send({ kind: "tap", widget });
+  }
   /** A sentence for the shrimp (the talk flow); the answer comes back as the `talk` state. */
   say(text: string) {
     this.send({ kind: "say", text });

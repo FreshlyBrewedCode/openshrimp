@@ -324,6 +324,63 @@ has seen.
 **Hold KEY (the right button) at boot for 3 s** still forgets the hub (above); the button driver
 starts after it and ignores a button that is already held.
 
+## Touch (#145)
+
+Round 7's **B · direct, as flicks** (the rules: [the design README](../design/README.md#touch)).
+`src/touch.rs` drives the panel's controller; the core decides (`shrimp_core::touch`: the
+recogniser, the hit areas, the rule set, the CST92xx report), so the simulator does the same.
+
+- **The part:** a Hynitron CST9217 (the CST92xx family) at I2C **0x5A** on the PMIC's bus (SDA 8,
+  SCL 7, 100 kHz), **INT = GPIO 5** (a falling edge per report), **RST = GPIO 11**. Sources:
+  Waveshare's board code for this board (`XiaoZhi-v2.2.5/main/boards/waveshare/esp32-c6-touch-amoled-2.16/`:
+  `esp_lcd_touch_cst9217`, `TP_INT_GPIO 5`, `TP_RST_GPIO 11`, `swap_xy`, `mirror_y`), its Arduino
+  example (`08_LVGL_V8_Test/lcd_touch.cpp`: the report and the mapping written out), Waveshare's
+  `esp_lcd_touch_cst9217` component and LilyGo's SensorLib `TouchDrvCST92xx` (the command
+  registers, sleep, the read acknowledge); spike #88 saw the chip answer at 0x5A.
+- **The report:** write `D0 00`, read 10 bytes (one point and the header): byte 6 is `AB`, byte
+  5's low bits count the points, a point's low nibble `06` touches, x `b1<<4 | b3>>4`, y
+  `b2<<4 | b3&0F` (the controller's axes). Then `D0 00 AB` is written (SensorLib's
+  acknowledge; `tune touch_ack=off` drops it). On the screen: x = 479 − y_raw, y = x_raw
+  (`Map::BOARD`, both Waveshare sources agree; `tune touch_map=<0…7>`: bit 1 swap, 2 mirror x, 4
+  mirror y).
+- **The task:** sleeps on the interrupt (a FreeRTOS notification from the pin's ISR), reads the
+  report, feeds the recogniser and sends only its word to the main loop (`Event::Touch`: a contact
+  down, a gesture, a cancel). Nothing is read per frame. With a finger down and no interrupt for
+  80 ms it reads once more (a missed lift must not leave a contact down). At start: a reset (low
+  20 ms, then 100 ms), the command mode for the chip's id, resolution and check code (logged as
+  `touch: CST9217 at 0x5a …`), a reset again.
+- **The main loop:** touch events do not clear the layouts a move reuses. A contact down wakes a
+  dimmed or dark screen and does nothing else (`Idle::touch`), is ignored while asleep by the
+  Sleep tile (the controller sleeps then: command mode, `D1 05`; a reset wakes it), ends a
+  preview, and on a live option (the scene still for 0.4 s) shows it pressed (the hold's fill,
+  whole). A gesture goes to the tiles (`touch::rules::control`), the overlay
+  (`Overlay::touch`) or the scene (`touch::rules::scene`: `tap`, `choose` with "got it",
+  `button top|bottom`, `dismiss`); a flick down from the top band opens the tiles from anywhere.
+- **The hold's word:** left held on a notice shows "Dismiss" where its byline's time was
+  (`control::push_hold_word`), from 0.3 s, as `control-centre.md` drew "Seen".
+- **Serial:** `touch tap <x> <y>`, `touch up|down|left|right [<x> <y>]`, `touch edge` inject a
+  gesture (a contact down first) without a finger, in design units. `tune touch_log=on` logs
+  every report.
+- **The log:** `NUM|touch|down|x=…|y=…|raw=…` per contact, `NUM|touch|gesture|…|contact_ms=…`,
+  `NUM|touch|frame|<what>|contact_to_frame_ms=…|gesture_to_frame_ms=…` at the first frame drawn
+  after a gesture acted (the latency), `NUM|status_touch|touch_reports=…|touch_downs=…|touch_errors=…|touch_stale=…|touch_ints=…`
+  with `status`.
+
+**To verify on the board** (built without one; the first night window):
+
+1. The chip answers and says `CST9217` (or `9220`); `status_touch` shows reports and interrupts
+   only while a finger is on the glass (none at rest: the interrupt, not a poll).
+2. The orientation: a tap at the top left logs `down` near (0, 0), at the bottom right near
+   (240, 240); if not, find the bits with `tune touch_map=` and fix `Map::BOARD`.
+3. A lift always reports (`touch_stale` stays near 0); whether the acknowledge write matters
+   (`tune touch_ack=off`, then taps and flicks again).
+4. Touch latency: contact to the first frame of the move (`NUM|touch|frame|…`), the pressed
+   option within two frames; frame pacing of the moves against #138's numbers with the touch
+   task running; free heap (`status`); false touches while idle for 15 minutes
+   (`touch_downs` before and after); the wake (a touch on a dark screen only wakes; after the
+   Sleep tile only a button does).
+5. The top edge's band of 4 mm and the overlay's pills by finger (needs the user).
+
 ## The control centre
 
 The middle button held 1 s opens it (#69, the design's `control-centre.md`, boards
@@ -1001,6 +1058,8 @@ Lines starting with `NUM|` carry the numbers (grep them out of the redacted log)
   3), VBAT 0x34/0x35 (13 bits, mV; ADC channel on: 0x30 bit 0). Read only. The power key (the
   middle button): REG 27H OFFLEVEL 6 s (0x14), REG 22H 0x06; the power-off is REG 10H bit 0
   ([The hold and power off](#the-hold-and-power-off)).
+- **Touch:** Hynitron CST9217 at I2C 0x5A (the PMIC's bus), INT = GPIO 5, RST = GPIO 11
+  ([Touch](#touch-145)).
 - **Radio:** Wi-Fi 6 on **2.4 GHz only**. A 5 GHz-only network never shows up in a scan.
 - **Buttons** (left to right on the top edge, confirmed on the board in #58): BOOT = GPIO 9 (0 =
   pressed), PWR = the PMIC's PWRON inverted onto GPIO 18 (1 = pressed), KEY = GPIO 10 (0 =

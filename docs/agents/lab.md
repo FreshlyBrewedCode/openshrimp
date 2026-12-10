@@ -36,8 +36,17 @@ the monitor's DPI is what the browser assumes), scenes from `packages/os`, anima
   hold 800 ms for a long press (the device's long left / right). The order is the real board's (confirmed on the device
   2026-12-07): left is up, right is down; from an even split, left opens the first pane and
   right the last. The table is in `docs/design/README.md#buttons`.
-  Space plays and pauses, `r` restarts. Touching a Choice button or a Toggle in a pane sends the
-  `input`. An answered choice shows confirmed (the chosen button filled with a check, the other
+  Space plays and pauses, `r` restarts.
+- **Touch (#145):** the screen is the device's glass, for the mouse and for fingers (pointer
+  events; `TouchSurface` in `parts.tsx`): the samples go to the device's recogniser
+  (`sim/touch.ts`, the twin of `shrimp_core::touch`) and its gesture to the same rule set: a tap
+  on a pane opens it (again: full screen, again: back to the stack; the hub gets a `tap` event),
+  a tap on an option answers at once once the scene has been still 0.4 s, flick up / down are the
+  right / left buttons, a flick to the side dismisses a notice, a flick down from the top band
+  says it would open the tiles (the simulator has no control centre), and while the shrimp
+  overlay is up every touch is its (`overlay.ts` `touch`). The panel says what the last gesture
+  did. Hold a press on the glass 0.5 s: nothing (a grip); two fingers: nothing.
+  An answered choice shows confirmed (the chosen button filled with a check, the other
   dimmed) while the OS holds the widget 1 s before it goes (the "got it"). A pane you opened or
   focused with the buttons stays when an ask that came along leaves (the OS folds back only what
   it opened); nothing on screen marks it yet.
@@ -91,6 +100,11 @@ How it is built (`src/sim/`):
   eased progress); `SceneView` draws `content.ts`'s items in Cross-fade and Morph, and
   `WidgetPane` at rest. Panes sit at whole units plus a sub-unit `translate`, so at the slow ends
   of a move they creep smoothly instead of stepping a unit at a time.
+- `touch.ts`: touch as the device does it (#145): the recogniser (`Recogniser`: a tap, a flick
+  in four directions, the top edge, the grip and palm rules), the hit areas (`optionAreas`,
+  `targetAt`) and the rule set on the scene (`sceneAction`), on `metrics.Touch`. Tests
+  (`touch.test.ts`) play the shared gesture traces (`packages/schema/touch-gestures.json`) that
+  the core's tests play too.
 - `dots.ts`: the position dots (#81) as the device draws them (`shrimp_core::dots`, the same
   numbers): `followDots` keeps their clock in the view's memory (`Motion.dots`: a move or
   arriving in focus starts the 2 s), `dotsAt` says what to draw at a time (all of them, the

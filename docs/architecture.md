@@ -132,7 +132,8 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   wins). A change of status, surface or structure is a new `rev` and a `define` instead.
 - `scene` (hub → device): which widgets are shown and how (the `Scene` below).
 - `forget` (hub → device): a widget is gone for good.
-- `event` (device → hub): `button`, `choose`, `toggle`, `dismiss`, and for the talk flow `say`
+- `event` (device → hub): `button`, `choose`, `toggle`, `dismiss`, `tap` (#145: a tap on a pane,
+  the middle button on that pane), and for the talk flow `say`
   (a sentence), `talk` (`yes` / `no` to an approval, `dismiss`), `listen-start` (the overlay
   opened listening: the double press, #118) and `listen-end` (the middle button sent what was
   said; `text?` is the typed stand-in for speech, #119 adds audio); optionally numbered, so a
@@ -174,7 +175,10 @@ plus `sceneOf(state)`. It runs in the hub per device and in the lab's simulator,
 the same; the device animates between the scenes it is sent.
 
 **Inputs** are the scenario step kinds: widget added, updated, status changed, dismissed; button
-pressed (short or long); touch input on a widget; plus `tick` for time rules. The OS keeps only
+pressed (short or long); touch input on a widget (a choice, a toggle) and a **tap on a pane**
+(`tap`, #145: the middle button on the thing touched; flicks arrive as the buttons they equal);
+plus `tick` for time rules. A notice the user opened goes quiet when they leave it (round 7:
+seeing is quiet and by itself). The OS keeps only
 what the policy needs per widget: its status, its own surface override (white behind a code to
 scan), its insertion order and when its status last changed. Never the content: collapse is the
 renderer's job, driven by the pane's size class.
@@ -623,7 +627,8 @@ agents domain is the first built-in one.
 | Radios                             | Wi-Fi 6, BLE 5, 802.15.4           | Wi-Fi 4, BLE 5                                     |
 | Rust toolchain                     | stock (`riscv32imac-esp-espidf`)   | Espressif's Xtensa fork (`espup`)                  |
 
-Both: Waveshare 2.16" AMOLED, 480×480, CO5300 driver over QSPI, CST9220 touch, ES8311 codec +
+Both: Waveshare 2.16" AMOLED, 480×480, CO5300 driver over QSPI, Hynitron CST92xx touch (the C6's
+says CST9217 in Waveshare's own board code; the family's protocol is one) on I2C 0x5A, ES8311 codec +
 ES7210 ADC with two mics and a speaker, QMI8658 IMU, PCF85063 RTC, AXP2101 PMIC, microSD, three
 buttons, USB-C, 1000 mAh battery, 46 × 46 × 22.5 mm case. Docs:
 [C6](https://docs.waveshare.com/ESP32-C6-Touch-AMOLED-2.16),
@@ -651,7 +656,11 @@ screen dims, then turns off, and a press or a widget that wants attention wakes 
 kept in NVS). It signs in with its own Ed25519 key (drawn at first boot, kept in NVS, paired by
 hand) and signs only for the first hub that let it in. Its own screens (boot, "no hub", "not
 paired" with the key's fingerprint) are widgets drawn by the same core. A double press of the
-middle button opens the shrimp overlay over the dimmed scene (#118); while it listens, an audio
+middle button opens the shrimp overlay over the dimmed scene (#118); touch (#145) is read on
+the panel's interrupt by a task of its own, recognised by the core (`shrimp_core::touch`: a tap,
+a flick in four directions, the top edge; no hold, no tracking) and applied with the core's rule
+set as the presses it equals (a `tap` event for a pane, `choose` for an option, the buttons for
+flicks, `dismiss` for a notice flicked away); while it listens, an audio
 task reads the ES7210's MIC1 over I2S (16 kHz, gain 37.5 dB) and streams 20 ms frames to the hub,
 and the overlay's level follows the microphone (#123). Wi-Fi
 credentials and the hub URL are baked in at build time from `.local/` (until ADR 0010's setup

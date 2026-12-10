@@ -4,7 +4,15 @@ import { DeviceFrame } from "../render/DeviceFrame.tsx";
 import { canvasMeasure } from "../render/measure.ts";
 import { WidgetPane } from "../render/WidgetPane.tsx";
 import { Overlay } from "../sim/Overlay.tsx";
-import { createOverlay, fit, fromHub, hear, messageMs, RISE_MS } from "../sim/overlay.ts";
+import {
+  createOverlay,
+  fit,
+  fromHub,
+  hear,
+  LINK_LOST,
+  messageMs,
+  RISE_MS,
+} from "../sim/overlay.ts";
 import { widget } from "./common.tsx";
 
 /**
@@ -83,13 +91,13 @@ function cases(): Case[] {
   return [
     {
       name: "listening",
-      caption: "Listening (silence)",
+      caption: "Listening (the microphone, before speech)",
       talk: { t: "talk", state: "listening" },
       at: up,
     },
     {
       name: "listening-speech",
-      caption: "Listening (typed)",
+      caption: "Listening (the waves, typed)",
       talk: { t: "talk", state: "listening" },
       at: up,
       speech: true,
@@ -118,6 +126,12 @@ function cases(): Case[] {
       name: "error",
       caption: "An error (a refusal)",
       talk: { t: "talk", state: "error", text: REFUSED },
+      at: up,
+    },
+    {
+      name: "error-link-lost",
+      caption: "The link lost while listening",
+      talk: { t: "talk", state: "error", text: LINK_LOST },
       at: up,
     },
     { name: "rising", caption: "Rising, half-way", talk: reply(ANSWER), at: up / 2 },

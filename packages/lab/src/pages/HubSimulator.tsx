@@ -25,11 +25,13 @@ import { EMPTY_SCENE } from "../device/state.ts";
 import {
   begin,
   createOverlay,
-  fromHub,
   hear,
+  hubTalk,
   isOpen,
+  lost,
   poll,
   press,
+  shows,
   secondPress,
   touch as touchOverlay,
   windowPassed,
@@ -99,7 +101,10 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   const handingNow = handing(sp, devNow);
   // The hub's scene only once the splash gives way (so its first pane grows over the card).
   const shownScene = view.kind === "scene" && !handingNow ? state.scene : EMPTY_SCENE;
-  const motion = useMotion(shownScene, widgets, anim, reduced);
+  // The overlay (below) for drawing: while the shrimp is up, the scene underneath changes as a
+  // cut under the dim (the board's cheap path), and moves again once it has sunk.
+  const [ov, setOv] = useState<OverlayState>(createOverlay);
+  const motion = useMotion(shownScene, widgets, anim, reduced || shows(ov, wall));
   const [sentence, setSentenceState] = useState("");
   const sentenceRef = useRef("");
   const setSentence = (v: string) => {
@@ -110,7 +115,6 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // The shrimp overlay (#118): the hub's talk state, the device's own step ahead of it, its
   // timers and the double press, as the board does it (`shrimp_core::overlay`). Real time.
   // `ovRef` is the truth (handlers read it at once); `ov` follows it for drawing.
-  const [ov, setOv] = useState<OverlayState>(createOverlay);
   const ovRef = useRef(ov);
   const double = useRef<{ first: DoublePress; swallow: boolean }>({ first: null, swallow: false });
   const toHub = (e: OverlayEvent | null) => {
@@ -127,11 +131,22 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     setOv(next);
     toHub(e);
   };
+  // The hub's talk; when it turns this device's exchange to listening (a reply that awaits),
+  // the device listens again by itself (`listen-start`), as after its own double press.
   useEffect(() => {
-    const next = fromHub(ovRef.current, state.talk, performance.now(), canvasMeasure);
-    ovRef.current = next;
-    setOv(next);
+    step((o) => hubTalk(o, state.talk, performance.now(), canvasMeasure));
   }, [state.talk]);
+  // The link dropped: listening or thinking, the overlay says so and closes by itself.
+  const wasConnected = useRef(false);
+  useEffect(() => {
+    const connected = state.link === "connected";
+    if (wasConnected.current && !connected) {
+      const next = lost(ovRef.current, performance.now(), canvasMeasure);
+      ovRef.current = next;
+      setOv(next);
+    }
+    wasConnected.current = connected;
+  }, [state.link]);
   useEffect(() => {
     const next = hear(ovRef.current, sentence.trim() !== "", performance.now());
     ovRef.current = next;

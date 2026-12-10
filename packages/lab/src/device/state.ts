@@ -148,7 +148,8 @@ export function receive(s: DeviceState, m: HubMessage, deviceNow: number): Devic
     case "pairing":
       return s;
     // Stop streaming audio: the simulator sends none (it has no microphone yet), but a refused
-    // or unavailable listen shows the overlay's calm error bubble (as the core does).
+    // or unavailable listen shows the overlay's calm error bubble, and `cap` the dots (as the
+    // core does).
     case "stop": {
       const talk = stopTalk(s.talk, m.reason);
       return talk === s.talk ? s : { ...s, talk };

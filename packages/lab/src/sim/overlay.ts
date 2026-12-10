@@ -11,7 +11,9 @@ import { pillAreas, type Gesture } from "./touch.ts";
  * talk state over the dimmed scene, the buttons while it is open, the double press that opens
  * it, the device's own timers (no speech for 8 s closes listening on the device that opened it;
  * an error bubble closes after 5 s) and text that does not fit (17, then the floor of 15, then
- * pages). Pure: the state goes in with the time and comes out new, so the simulator and the
+ * pages). Listening shows a microphone until the first speech (the typed sentence), then the
+ * level; the hub turning this device's exchange to listening starts a listen (`hubTalk`); a
+ * `stop` `cap` shows the dots; the link dropping while it listens or thinks says so (`lost`). Pure: the state goes in with the time and comes out new, so the simulator and the
  * tests replay it. `Overlay.tsx` draws `overlayDraws`.
  */
 
@@ -46,6 +48,7 @@ type Num =
   | "levelBar"
   | "levelStep"
   | "levelH"
+  | "mic"
   | "pillW"
   | "pillH"
   | "pillTop"
@@ -201,6 +204,8 @@ export interface OverlayState {
   mine: boolean;
   /** Speech is heard (the typed sentence stands in). */
   speech: boolean;
+  /** Speech was heard since this listen began: the level shows, not the microphone. */
+  heard: boolean;
 }
 
 /** What the device sends the hub. */
@@ -220,6 +225,7 @@ export function createOverlay(): OverlayState {
     rise: { from: 0, to: 0, at: 0 },
     mine: false,
     speech: false,
+    heard: false,
   };
 }
 
@@ -249,6 +255,7 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
     ...o,
     talk: t,
     since: now,
+    heard: o.talk.state === "listening" && t.state === "listening" ? o.heard : false,
     fit: t.text && m && textual ? fit(t.text, m) : null,
     pills:
       t.state === "approval" && m
@@ -267,6 +274,40 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
 /** The hub's `talk`. */
 export const fromHub = (o: OverlayState, t: Talk, now: number, m: Measure) => set(o, t, now, m);
 
+/**
+ * The hub's `talk`, and a `listen-start` when the hub turned the exchange this device owns to
+ * listening (a reply that awaits, after its time) and the device did not start that listen
+ * itself: it listens as after its own double press (`shrimp_core::overlay::Overlay::hub`). A
+ * device that only shows the exchange starts nothing.
+ */
+export function hubTalk(
+  o: OverlayState,
+  t: Talk,
+  now: number,
+  m: Measure,
+): [OverlayState, OverlayEvent | null] {
+  const next = set(o, t, now, m);
+  const again = next.mine && o.talk.state !== "listening" && next.talk.state === "listening";
+  return [next, again ? { kind: "listen-start" } : null];
+}
+
+/** The bubble when the link drops while the shrimp listens or thinks (`LINK_LOST`). */
+export const LINK_LOST = "I lost the connection. Try again.";
+
+/**
+ * The link to the hub dropped: listening or thinking, the calm error bubble says so (and closes
+ * after `ERROR_MS` by itself); anything else closes (the hub sends its state again).
+ */
+export function lost(o: OverlayState, now: number, m: Measure): OverlayState {
+  const s = o.talk.state;
+  if (s === "listening" || s === "thinking")
+    return {
+      ...set({ ...o, speech: false }, { t: "talk", state: "error", text: LINK_LOST }, now, m),
+      mine: false,
+    };
+  return set({ ...o, speech: false }, IDLE, now, m);
+}
+
 /** The double press: the overlay opens listening and says `listen-start`. */
 export function begin(o: OverlayState, now: number): [OverlayState, OverlayEvent] {
   return [
@@ -283,10 +324,13 @@ export const STOP_UNAVAILABLE = "Voice isn't set up on my hub yet.";
 /**
  * The hub's `stop` (voice, epic #102): what the overlay shows after it. A listen the hub refuses
  * (`refused`: this link may not talk; `unavailable`: voice is not set up) shows the calm error
- * bubble, which closes after `ERROR_MS` by itself; `cap` and `busy` change nothing on screen.
- * Capturing stops too (the simulator has no microphone yet; the core forgets its speech).
+ * bubble, which closes after `ERROR_MS` by itself; `cap` (30 s heard: the hub transcribes what it
+ * has) ends the listening on screen at once, as the middle press does (the dots); `busy` changes
+ * nothing. Capturing stops too (the simulator has no microphone yet; the core forgets its
+ * speech).
  */
 export function stopTalk(talk: Talk, reason: StopMessage["reason"]): Talk {
+  if (reason === "cap") return talk.state === "listening" ? { t: "talk", state: "thinking" } : talk;
   const text =
     reason === "refused" ? STOP_REFUSED : reason === "unavailable" ? STOP_UNAVAILABLE : null;
   if (!text || (talk.state !== "listening" && talk.state !== "thinking")) return talk;
@@ -296,9 +340,13 @@ export function stopTalk(talk: Talk, reason: StopMessage["reason"]): Talk {
 /** Speech heard or not (the typed sentence); when it stops, the silence counts again. */
 export function hear(o: OverlayState, speech: boolean, now: number): OverlayState {
   if (speech === o.speech) return o;
-  const since = o.speech && !speech && o.talk.state === "listening" ? now : o.since;
-  return { ...o, speech, since };
+  const listening = o.talk.state === "listening";
+  const since = o.speech && !speech && listening ? now : o.since;
+  return { ...o, speech, since, heard: o.heard || (listening && speech) };
 }
+
+/** The bubble shows the microphone (listening, no speech yet in this listen). */
+export const micShows = (o: OverlayState) => o.talk.state === "listening" && !o.heard;
 
 const dismiss = (o: OverlayState, now: number): [OverlayState, OverlayEvent] => [
   set(o, IDLE, now),
@@ -425,7 +473,7 @@ export function nextAt(o: OverlayState, now: number): number | null {
 
 /** A draw in design units, in paint order. */
 export type OverlayDraw =
-  | { kind: "glyph"; glyph: "assistant" | "talkTail"; x: number; y: number; size: number }
+  | { kind: "glyph"; glyph: "assistant" | "talkTail" | "mic"; x: number; y: number; size: number }
   | { kind: "rect"; x: number; y: number; w: number; h: number; r: number; fill: string }
   | { kind: "stroke"; x: number; y: number; w: number; h: number; r: number; width: number }
   | {
@@ -486,7 +534,16 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
   out.push({ kind: "rect", x, y, w, h, r, fill: W });
   const ix = x + O.padX;
   const iy = y + O.padY;
-  if (state === "listening") {
+  if (state === "listening" && !o.heard) {
+    // No speech yet in this listen: the microphone, in the middle of the level's bubble.
+    out.push({
+      kind: "glyph",
+      glyph: "mic",
+      x: ix + (levelW() - O.mic) / 2,
+      y: iy + (O.levelH - O.mic) / 2,
+      size: O.mic,
+    });
+  } else if (state === "listening") {
     O.level.forEach((bar, i) => {
       const bh = o.speech ? bar : O.levelBar;
       out.push({

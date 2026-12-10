@@ -37,7 +37,13 @@ export function Overlay({ overlay, now }: { overlay: OverlayState; now: number }
               <Glyph
                 key={i}
                 name={d.glyph}
-                colors={d.glyph === "assistant" ? { body: ORANGE } : { ring: K, fill: W }}
+                colors={
+                  d.glyph === "assistant"
+                    ? { body: ORANGE }
+                    : d.glyph === "mic"
+                      ? { mic: K }
+                      : { ring: K, fill: W }
+                }
                 width={d.size}
                 height={d.size}
                 style={{ position: "absolute", left: d.x, top: d.y }}

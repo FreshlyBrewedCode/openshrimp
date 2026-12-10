@@ -5,6 +5,14 @@ import type { SecretStore } from "../secrets/index.ts";
 import type { OutsideAsker, OutsideAnswer } from "./approver.ts";
 import { ConnectionProblem, Upstream, type UpstreamOptions } from "./client.ts";
 import {
+  confirmationOf,
+  elicitQuestion,
+  refusedWhy,
+  type ElicitAnswer,
+  type ElicitParams,
+} from "./elicit.ts";
+import { SignIns, type SignInState } from "./oauth/index.ts";
+import {
   connectionsStamp,
   readConnections,
   updateConnections,
@@ -51,6 +59,13 @@ import {
  * answer, the outcome and how long. The arguments and the result only in the brain log (talk.ts
  * `observe`), as for every tool of the hub's.
  *
+ * **A server's own question mid-call** (MCP elicitation, Google's confirmations; elicit.ts): a
+ * yes/no goes to the person as an approval by the same rule, in the hub's frame ("mail asks:
+ * …"), and only a counted Yes accepts; anything richer is declined and the brain told why.
+ *
+ * **Sign-ins** (#137, oauth/): an `oauth` connection's token comes from its session in
+ * `signIns`; one that must be signed in again says so to the brain and in `/health`.
+ *
  * **Content from outside** (a mail, an event) is data, not instructions: after a result reaches
  * the brain, its session counts as having read untrusted content (`markUntrusted`), and the
  * harness's web fetch asks from then on in that session (policy.ts).
@@ -89,10 +104,35 @@ export class Connections {
   private readonly refreshing = new Map<string, Promise<ToolInfo[]>>();
   private readonly log: Log;
   private problem: string | null = null;
+  /** Why the hub declined a server's question during a call, for that call's result. */
+  private readonly notes = new Map<string, string[]>();
+  /** The `oauth` connections' sign-ins (the login API and the callback use them too). */
+  readonly signIns: SignIns;
 
   constructor(private readonly o: ConnectionsOptions) {
     this.log = o.log ?? (() => {});
+    this.signIns = new SignIns({
+      secrets: o.secrets,
+      dataDir: o.dataDir,
+      now: () => this.now(),
+      log: this.log,
+    });
     this.reload();
+  }
+
+  /** The names of the connections that sign in with OAuth. */
+  oauthNames(): string[] {
+    return this.names().filter((n) => this.file.connections[n]!.auth === "oauth");
+  }
+
+  /** Read the stored sign-ins (the hub's start), so `/health` and the brain know them. */
+  loadSignIns(): Promise<void> {
+    return this.signIns.load(this.oauthNames());
+  }
+
+  /** Each `oauth` connection's sign-in, as last known (`/health` on this machine). */
+  signInStates(): Record<string, SignInState> {
+    return this.signIns.states(this.oauthNames());
   }
 
   private now() {
@@ -159,11 +199,19 @@ export class Connections {
     const listing = names
       .map((n) => {
         const tools = this.cached(n);
+        const st =
+          this.file.connections[n]!.auth === "oauth" ? this.signIns.session(n).state() : null;
+        const signIn =
+          st?.state === "sign-in-again"
+            ? "must be signed in again at the hub; "
+            : st?.state === "not-signed-in"
+              ? "not signed in yet; "
+              : "";
         if (!tools) {
           void this.tools(n).catch(() => {});
-          return `${n} (tools: see connection_tools)`;
+          return `${n} (${signIn}tools: see connection_tools)`;
         }
-        return `${n} (${tools.map((t) => t.name).join(", ")})`;
+        return `${n} (${signIn}${tools.map((t) => t.name).join(", ")})`;
       })
       .join("; ");
     return [
@@ -311,8 +359,13 @@ export class Connections {
         answer,
         `${r.isError ? "the tool's error" : "done"} in ${this.now() - started} ms`,
       );
+      // Why the hub declined a question the server asked during this call (not the user's No).
+      const notes = this.notes.get(c)?.splice(0) ?? [];
       return {
-        content: r.content ?? [],
+        content: [
+          ...(r.content ?? []),
+          ...notes.map((text) => ({ type: "text" as const, text: `(The hub: ${text})` })),
+        ],
         ...(r.isError ? { isError: true } : {}),
       } as CallToolResult;
     } catch (e) {
@@ -474,11 +527,49 @@ export class Connections {
       up = new Upstream(name, conn, {
         secrets: this.o.secrets,
         version: this.o.version,
+        ...(conn.auth === "oauth" ? { oauth: this.signIns.session(name) } : {}),
+        ...(this.o.asker ? { elicit: (call, params) => this.elicit(name, call.tool, params) } : {}),
         ...this.o.upstream,
       });
       this.upstreams.set(name, up);
     }
     return up;
+  }
+
+  /**
+   * The server asks the person something during a call (elicit.ts): a yes/no as an approval on
+   * the overlay (a Yes only from a source that may approve an outside action); anything else, or
+   * any answer but that Yes, declines.
+   */
+  private async elicit(
+    c: string,
+    tool: string | null,
+    params: ElicitParams,
+  ): Promise<ElicitAnswer> {
+    const label = `${c}/${tool ?? "?"} (the server asks)`;
+    const confirm = confirmationOf(params);
+    if (!confirm) {
+      const why = refusedWhy(c, params);
+      const notes = this.notes.get(c) ?? [];
+      notes.push(why);
+      this.notes.set(c, notes.slice(-3));
+      this.log(`audit: connection ${label}: not a yes/no question → declined`);
+      return { action: "decline" };
+    }
+    const answer: OutsideAnswer = this.o.asker
+      ? await this.o.asker.askOutside({ tool: label, question: elicitQuestion(c, params, confirm) })
+      : { yes: false, why: "nobody" };
+    this.log(
+      `audit: connection ${label}: ${answerWords(answer)} → ${answer.yes ? "accepted" : "declined"}`,
+    );
+    return answer.yes ? confirm.yes : { action: "decline" };
+  }
+
+  /** Close one connection's client (signed out: the next use opens afresh). */
+  dropUpstream(name: string) {
+    const up = this.upstreams.get(name);
+    this.upstreams.delete(name);
+    void up?.close();
   }
 
   /** Close every connection (the hub stops): a stdio server's process group goes too. */

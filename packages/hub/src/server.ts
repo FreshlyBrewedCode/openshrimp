@@ -17,6 +17,8 @@ import { handleMcp } from "./mcp.ts";
 import { AppTools } from "./mcp-apps.ts";
 import { Connections } from "./connections/proxy.ts";
 import { OUTSIDE_YES_ONLY, type AnswerSource } from "./connections/approver.ts";
+import { CONNECTIONS_API, handleCallback, handleConnectionsApi } from "./connections/oauth/api.ts";
+import { CALLBACK_PATH, STATE_WORDS } from "./connections/oauth/index.ts";
 import { listenLan, wantsV3, type DeviceSocketData } from "./lan.ts";
 import { type LinkKey, memoryLinkKey } from "./link-key.ts";
 import { HubLinkSession } from "./secure-link.ts";
@@ -329,6 +331,10 @@ export function serve(opts: ServeOptions): Serving {
     asker: talk,
     upstream: opts.connections?.upstream,
   });
+  // The connections' sign-ins (#137), read once so /health and the brain know them.
+  void connections
+    .loadSignIns()
+    .catch((e) => log(`connections: sign-ins: ${(e as Error).message}`));
   hub.onTalkInput((input) => {
     const by = `device ${input.device}`;
     if (input.kind === "say")
@@ -531,6 +537,9 @@ export function serve(opts: ServeOptions): Serving {
             ? { backend: opts.secrets.info.id, key: opts.secrets.info.key }
             : null,
           connections: connections.names(),
+          signIns: Object.fromEntries(
+            Object.entries(connections.signInStates()).map(([n, st]) => [n, STATE_WORDS[st.state]]),
+          ),
         });
       }
 
@@ -581,6 +590,31 @@ export function serve(opts: ServeOptions): Serving {
           fullSchema: opts.mcpFullSchema,
           talk: caller.owner === BRAIN_OWNER ? talkMcp : null,
           connections: caller.owner === BRAIN_OWNER ? connections : null,
+        });
+      }
+
+      // Signing in to a connection (#137): the browser's redirect, from this machine only (the
+      // state binds it to one waiting sign-in); the CLI's flow with the local key, like pairing.
+      if (path === CALLBACK_PATH && req.method === "GET") {
+        if (!fromThisMachine(req.headers)) {
+          log("refused the sign-in callback: not from this machine");
+          return json({ error: "a sign-in comes back on the hub's own machine only" }, 403);
+        }
+        return handleCallback(url, { connections, redirectBase: () => `http://${HOST}:${port}` });
+      }
+      if (path.startsWith(`${CONNECTIONS_API}/`)) {
+        const token = bearerToken(req.headers);
+        if (!fromThisMachine(req.headers) || token === null || !isSayKey(token)) {
+          log(`refused api connections: ${token ? "not the local key" : "no key"}`);
+          return json(
+            { error: "signing in is done on the hub's machine: openshrimp connection login" },
+            403,
+          );
+        }
+        srv.timeout(req, 0); // the wait polls
+        return handleConnectionsApi(req, path, {
+          connections,
+          redirectBase: () => `http://${HOST}:${port}`,
         });
       }
 

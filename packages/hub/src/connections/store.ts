@@ -36,8 +36,7 @@ const SecretName = z.string().refine((s) => {
 
 /**
  * How a connection signs in. `none`; `secret` (a header or an environment variable taken from the
- * secret store by name); `oauth` (the seam for the next subtask: a connection can carry the kind
- * today, the sign-in itself is not built).
+ * secret store by name); `oauth` (over HTTP only: `openshrimp connection login`, oauth/, #137).
  */
 export const AUTH_KINDS = ["none", "secret", "oauth"] as const;
 export type AuthKind = (typeof AUTH_KINDS)[number];
@@ -49,12 +48,30 @@ const Common = {
   added: z.string(),
 };
 
+/** A pre-registered OAuth client's name: its id and secret are `mcp/<it>/client-id`, `…/client-secret`. */
+export const CLIENT_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+
+/**
+ * How an `oauth` connection signs in (#137, oauth/). Which client: a **pre-registered** one
+ * (`client`, its id and secret in the secret store by name), else a **client ID metadata
+ * document** (`clientMetadataUrl`, where the server supports one), else **dynamic registration**
+ * (where the server offers it). `scopes`: what it asks for (else the hub's defaults for a server
+ * it knows, else what the server names).
+ */
+const OAuthSettings = z.strictObject({
+  client: z.string().regex(CLIENT_NAME).optional(),
+  clientMetadataUrl: z.url({ protocol: /^https$/ }).optional(),
+  scopes: z.array(z.string().regex(/^[\x21\x23-\x5b\x5d-\x7e]+$/)).optional(),
+});
+export type OAuthSettings = z.infer<typeof OAuthSettings>;
+
 const Http = z.strictObject({
   transport: z.literal("http"),
   url: z.url({ protocol: /^https?$/ }),
   /** Header name → the secret holding its value; `bearer`: sent as `Authorization: Bearer …`. */
   headers: z.record(HeaderName, SecretName).default({}),
   bearer: SecretName.optional(),
+  oauth: OAuthSettings.optional(),
   ...Common,
 });
 
@@ -136,9 +153,24 @@ export function checkConnectionName(name: string): string {
   return name;
 }
 
+/** Where an `oauth` connection's sign-in (its tokens) is kept: one value per connection. */
+export const oauthSecret = (name: string) => `mcp/${name}/oauth`;
+/** A pre-registered client's id and secret, by the client's name. */
+export const clientSecrets = (client: string) => ({
+  id: `mcp/${client}/client-id`,
+  secret: `mcp/${client}/client-secret`,
+});
+
 /** The secret names a connection needs (for `connection list` and the missing-secret error). */
 export function secretsOf(c: Connection): string[] {
-  if (c.transport === "http") return [...(c.bearer ? [c.bearer] : []), ...Object.values(c.headers)];
+  if (c.transport === "http") {
+    const client = c.auth === "oauth" && c.oauth?.client ? clientSecrets(c.oauth.client) : null;
+    return [
+      ...(c.bearer ? [c.bearer] : []),
+      ...Object.values(c.headers),
+      ...(client ? [client.id, client.secret] : []),
+    ];
+  }
   return Object.values(c.env).flatMap((v) => (v && typeof v === "object" ? [v.secret] : []));
 }
 

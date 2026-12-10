@@ -1,11 +1,15 @@
 import {
   Client,
+  InsufficientScopeError,
   StreamableHTTPClientTransport,
   type CallToolResult,
   type Transport,
 } from "@modelcontextprotocol/client";
 import { isAbsolute } from "node:path";
+import { APPROVAL_TIMEOUT_MS } from "../brain/brain.ts";
 import { redactSecrets, type SecretStore } from "../secrets/index.ts";
+import type { ElicitAnswer, ElicitParams } from "./elicit.ts";
+import type { OAuthSession } from "./oauth/session.ts";
 import type { Connection } from "./store.ts";
 import { toolInfo, type ToolInfo } from "./tools.ts";
 import { ProcessTransport } from "./transport.ts";
@@ -18,6 +22,13 @@ import { ProcessTransport } from "./transport.ts";
  *
  * Opened on first use and kept open; closed after `IDLE_MS` unused (a stdio server's process
  * goes with it), when the connection changes, and when the hub stops.
+ *
+ * **OAuth** (#137): an `oauth` connection's transport takes its token from the connection's
+ * `OAuthSession` before every request and renews it once on a 401 (oauth/session.ts).
+ *
+ * **Elicitation** (#137): when the hub can ask the person (`elicit`), the client says it
+ * supports form elicitation, and a server's question during a call goes to `elicit` with the
+ * call it belongs to (elicit.ts).
  *
  * **Two kinds of failure.** A `ConnectionProblem` is one a person fixes at the hub (a missing
  * secret, a refused credential, a server that is down or a program that is not there): the
@@ -47,12 +58,18 @@ export interface UpstreamOptions {
   connectTimeoutMs?: number;
   callTimeoutMs?: number;
   idleMs?: number;
+  /** An `oauth` connection's sign-in (the hub's, shared with the login flow). */
+  oauth?: OAuthSession;
+  /** Ask the person what the server asks mid-call; without it the client offers no elicitation. */
+  elicit?: (call: { tool: string | null }, params: ElicitParams) => Promise<ElicitAnswer>;
 }
 
 export class Upstream {
   private client: Promise<Client> | null = null;
   private transport: Transport | null = null;
   private idle: ReturnType<typeof setTimeout> | null = null;
+  /** The tool calls in flight: a server's question belongs to the one call, when there is one. */
+  private readonly inFlight: string[] = [];
 
   constructor(
     readonly name: string,
@@ -82,13 +99,24 @@ export class Upstream {
     args: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<CallToolResult> {
-    return this.use(
-      async (c) =>
-        (await c.callTool(
-          { name: tool, arguments: args },
-          { timeout: this.o.callTimeoutMs ?? CALL_TIMEOUT_MS, ...(signal ? { signal } : {}) },
-        )) as CallToolResult,
-    );
+    this.inFlight.push(tool);
+    try {
+      return await this.use(
+        async (c) =>
+          (await c.callTool(
+            { name: tool, arguments: args },
+            {
+              // A question from the server waits for the person (at most the approval's time).
+              timeout:
+                (this.o.callTimeoutMs ?? CALL_TIMEOUT_MS) +
+                (this.o.elicit ? APPROVAL_TIMEOUT_MS : 0),
+              ...(signal ? { signal } : {}),
+            },
+          )) as CallToolResult,
+      );
+    } finally {
+      this.inFlight.splice(this.inFlight.indexOf(tool), 1);
+    }
   }
 
   async close(): Promise<void> {
@@ -135,14 +163,27 @@ export class Upstream {
 
   private async open(): Promise<Client> {
     const c = this.conn;
-    if (c.auth === "oauth")
+    if (c.auth === "oauth" && c.transport !== "http")
       throw new ConnectionProblem(
-        "signing in to it (OAuth) is not built yet",
-        "the next version of the hub adds it",
+        "signing in (OAuth) is for connections over HTTP",
+        "add it again with --url, or give the program its secret with --secret-env",
       );
     const transport = c.transport === "http" ? await this.http(c) : await this.stdio(c);
     this.transport = transport;
-    const client = new Client({ name: "openshrimp-hub", version: this.o.version ?? "0" });
+    const elicit = this.o.elicit;
+    // The revision is negotiated in the client's options (`connect` takes no such option: #129
+    // passed it there, and every connection spoke 2025-11-25). Google's servers answer
+    // 2026-07-28, whose per-request capabilities their confirmations need.
+    const client = new Client({ name: "openshrimp-hub", version: this.o.version ?? "0" }, {
+      versionNegotiation: { mode: "auto" },
+      ...(elicit ? { capabilities: { elicitation: { form: {} } } } : {}),
+    } as ConstructorParameters<typeof Client>[1]);
+    if (elicit)
+      client.setRequestHandler("elicitation/create", async (req) => {
+        const params = req.params as ElicitParams;
+        const tool = this.inFlight.length === 1 ? this.inFlight[0]! : null;
+        return (await elicit({ tool }, params)) as never;
+      });
     const timeout = this.o.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
     transport.onclose = () => {
       // The other side is gone: the next use opens afresh.
@@ -151,10 +192,7 @@ export class Upstream {
         this.transport = null;
       }
     };
-    await client.connect(transport, {
-      timeout,
-      versionNegotiation: { mode: "auto" },
-    } as Parameters<Client["connect"]>[1]);
+    await client.connect(transport, { timeout });
     return client;
   }
 
@@ -177,9 +215,16 @@ export class Upstream {
     const headers: Record<string, string> = {};
     if (c.bearer) headers.Authorization = `Bearer ${await this.secret(c.bearer)}`;
     for (const [h, s] of Object.entries(c.headers)) headers[h] = await this.secret(s);
+    const oauth = c.auth === "oauth" ? this.o.oauth : undefined;
+    if (c.auth === "oauth" && !oauth)
+      throw new ConnectionProblem(
+        "its sign-in is not available here",
+        "openshrimp connection login",
+      );
     return new StreamableHTTPClientTransport(new URL(c.url), {
       requestInit: { headers },
-    }) as Transport;
+      ...(oauth ? { authProvider: oauth.authProvider(), onInsufficientScope: "throw" } : {}),
+    } as ConstructorParameters<typeof StreamableHTTPClientTransport>[1]) as Transport;
   }
 
   private async stdio(c: Extract<Connection, { transport: "stdio" }>): Promise<Transport> {
@@ -199,7 +244,15 @@ export class Upstream {
   /** A failure as a `ConnectionProblem` when a person can fix it; anything else as it is. */
   private problem(e: unknown): Error {
     if (e instanceof ConnectionProblem) return e;
+    // The sign-in's own problem may come wrapped by the transport.
+    const cause = (e as { cause?: unknown }).cause;
+    if (cause instanceof ConnectionProblem) return cause;
     const err = e as Error & { code?: unknown; data?: { status?: number } };
+    if (e instanceof InsufficientScopeError)
+      return new ConnectionProblem(
+        `the sign-in to ${this.name} does not cover this${e.requiredScope ? ` (it needs ${e.requiredScope.slice(0, 200)})` : ""}`,
+        `openshrimp connection login ${this.name}${e.requiredScope ? ` --scope …` : ""}`,
+      );
     if (
       this.conn.transport === "stdio" &&
       (err as { syscall?: string }).syscall?.startsWith("spawn")
@@ -220,6 +273,11 @@ export class Upstream {
       this.conn.transport === "http"
         ? (this.conn.bearer ?? Object.values(this.conn.headers)[0])
         : undefined;
+    if (this.conn.auth === "oauth" && (status === 401 || err.name === "UnauthorizedError"))
+      return new ConnectionProblem(
+        `${where} refused the sign-in${status ? ` (${status})` : ""}`,
+        `openshrimp connection login ${this.name}`,
+      );
     if (status === 401 || status === 403 || err.name === "UnauthorizedError")
       return new ConnectionProblem(
         `${where} refused the credential${status ? ` (${status})` : ""}`,

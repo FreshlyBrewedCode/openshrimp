@@ -12,6 +12,7 @@ import {
   checkConnectionName,
   ConnectionsError,
   readConnections,
+  secretsOf,
   updateConnections,
   type Connection,
 } from "./store.ts";
@@ -322,7 +323,7 @@ describe("the connections in the hub", () => {
     expect(conns.summary()).toContain("UNAVAILABLE");
   });
 
-  test("an OAuth connection is a seam: it carries the kind, and says sign-in is not built", async () => {
+  test("an OAuth connection carries its client and scopes; signing in is for HTTP only (#137)", async () => {
     const config = tmp("osh-co-");
     await updateConnections(config, (f) => {
       f.connections.gmail = {
@@ -330,12 +331,33 @@ describe("the connections in the hub", () => {
         url: "https://example.com/mcp",
         headers: {},
         auth: "oauth",
+        oauth: { client: "google", scopes: ["a", "b"] },
+        tools: {},
+        added: "x",
+      };
+      f.connections.local = {
+        transport: "stdio",
+        command: "/bin/true",
+        args: [],
+        env: {},
+        auth: "oauth",
         tools: {},
         added: "x",
       };
     });
+    const file = readConnections(config);
+    expect(file.connections.gmail).toMatchObject({
+      oauth: { client: "google", scopes: ["a", "b"] },
+    });
+    expect(secretsOf(file.connections.gmail!)).toEqual([
+      "mcp/google/client-id",
+      "mcp/google/client-secret",
+    ]);
     const conns = new Connections({ configDir: config, dataDir: null, secrets: null });
     cleanups.push(() => conns.stop());
-    await expect(conns.tools("gmail")).rejects.toThrow(/OAuth\) is not built yet/);
+    await expect(conns.tools("local")).rejects.toThrow(
+      /signing in \(OAuth\) is for connections over HTTP/,
+    );
+    expect(conns.oauthNames()).toEqual(["gmail", "local"]);
   });
 });

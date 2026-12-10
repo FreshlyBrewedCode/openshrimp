@@ -94,8 +94,10 @@ Options:
                       env OPENSHRIMP_SECRETS. Default: the backend that holds them, else the
                       strongest here. The file's key: OPENSHRIMP_SECRETS_KEY(_FILE), else
                       ~/.local/state/openshrimp/secrets.key (OPENSHRIMP_STATE_DIR)
-  --url, --command, --bearer, --secret-header, --env, --secret-env
-                      connection add: see above (repeat --secret-header, --env, --secret-env)
+  --url, --command, --bearer, --secret-header, --env, --secret-env, --oauth, --oauth-client,
+  --oauth-client-metadata <https url>, --scope
+                      connection add: see above (repeat --secret-header, --env, --secret-env,
+                      --scope); --scope and --no-browser also for connection login
   --role <role>       assistant (composes the screen) or watched (reports status only)
   --no-wait           say: post the sentence and return (do not wait for the answer)
   -n, --lines <N>     brain log: how many entries (default 20)
@@ -132,6 +134,9 @@ const STRING_OPTIONS = new Set([
   "secret-header",
   "env",
   "secret-env",
+  "oauth-client",
+  "oauth-client-metadata",
+  "scope",
 ]);
 const BOOLEAN_OPTIONS = new Set([
   "no-mcp",
@@ -146,6 +151,8 @@ const BOOLEAN_OPTIONS = new Set([
   "no-wait",
   "keep-open",
   "dev",
+  "oauth",
+  "no-browser",
 ]);
 const LITERAL = "\u0000literal:";
 
@@ -229,6 +236,11 @@ async function main(argv: string[]): Promise<number> {
       "secret-header": { type: "string", multiple: true },
       env: { type: "string", multiple: true },
       "secret-env": { type: "string", multiple: true },
+      oauth: { type: "boolean", default: false },
+      "oauth-client": { type: "string" },
+      "oauth-client-metadata": { type: "string" },
+      scope: { type: "string", multiple: true },
+      "no-browser": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -423,6 +435,14 @@ async function main(argv: string[]): Promise<number> {
       secretHeader: values["secret-header"] ?? [],
       envVars: values.env ?? [],
       secretEnv: values["secret-env"] ?? [],
+      oauth: values.oauth,
+      ...(values["oauth-client"] ? { oauthClient: values["oauth-client"] } : {}),
+      ...(values["oauth-client-metadata"]
+        ? { oauthClientMetadata: values["oauth-client-metadata"] }
+        : {}),
+      scopes: values.scope ?? [],
+      noBrowser: values["no-browser"],
+      port: port === 0 ? DEFAULT_PORT : port,
       rest,
       version: pkg.version,
       out: (l) => console.log(l),

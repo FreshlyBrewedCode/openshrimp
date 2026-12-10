@@ -7,9 +7,12 @@ import {
 } from "../secrets/index.ts";
 import { checkName } from "../secrets/store.ts";
 import { ConnectionProblem } from "./client.ts";
+import { LOGIN_HELP, loginCommand, logoutCommand } from "./oauth/cli.ts";
+import { readSignIn, stateOf, type SignInState } from "./oauth/signin.ts";
 import { Connections } from "./proxy.ts";
 import {
   checkConnectionName,
+  CLIENT_NAME,
   ConnectionSchema,
   ConnectionsError,
   describeTarget,
@@ -27,18 +30,22 @@ import { KIND_WORDS, kindOf, readTools, removeTools, settingOf, type ToolInfo } 
  * shell is the owner). A running hub picks up the file before its next use.
  */
 export const CONNECTION_HELP = `  connection add <name> --url <url> [--bearer <secret>] [--secret-header <Header>=<secret>]
+  connection add <name> --url <url> --oauth-client <client> | --oauth [--scope <s>]…
   connection add <name> --command <program> [--env NAME[=value]] [--secret-env NAME=<secret>] [-- <args>]
                                  Connect an outside service (an MCP server): over HTTP, or a program
                                  the hub runs (no shell; its environment is PATH and what --env and
-                                 --secret-env declare). Secrets by name from the secret store
+                                 --secret-env declare). Secrets by name from the secret store.
+                                 --oauth-client: sign in with your registered OAuth client (its id
+                                 and secret in mcp/<client>/client-id and …/client-secret);
+                                 --oauth: with the registration the server offers. Then: login
   connection list                The connections, their secrets and tools
   connection tools <name>        Fetch a connection's tools: read or changes things, runs or asks
   connection allow <name> <tool> Let the brain use a tool without asking
   connection ask <name> <tool>   Make a tool ask on the shrimp first (the default for changes)
-  connection remove <name>       Remove a connection (its secrets stay)
+${LOGIN_HELP}  connection remove <name>       Remove a connection (its sign-in goes; other secrets stay)
 `;
 export const CONNECTION_USAGE =
-  "usage: openshrimp connection add <name> --url <url> | --command <program> … | list | tools <name> | allow|ask <name> <tool> | remove <name>";
+  "usage: openshrimp connection add <name> --url <url> | --command <program> … | list | tools <name> | login|logout <name> | allow|ask <name> <tool> | remove <name>";
 
 export interface ConnectionCliOptions extends OpenOptions {
   dataDir: string;
@@ -52,6 +59,17 @@ export interface ConnectionCliOptions extends OpenOptions {
   secretEnv?: string[];
   /** The program's arguments (after `--`). */
   rest?: string[];
+  /** OAuth (#137): `--oauth`, `--oauth-client <client>`, `--oauth-client-metadata <url>`, `--scope`. */
+  oauth?: boolean;
+  oauthClient?: string;
+  oauthClientMetadata?: string;
+  scopes?: string[];
+  /** `login`: open no browser (print the address, take the pasted one). */
+  noBrowser?: boolean;
+  /** The running hub's port (`login`, `logout`, `remove` of a signed-in one). */
+  port?: number;
+  /** Tests: the login's prompt and browser. */
+  login?: Pick<import("./oauth/cli.ts").LoginCliOptions, "ask" | "openBrowser" | "pollPauseMs">;
   /** Tests: the secret store instead of opening one. */
   secrets?: SecretStore | null;
   /** Tests: where a program name is looked up (default `Bun.which`). */
@@ -81,8 +99,35 @@ async function run(
 ): Promise<number | null> {
   if (action === "add" && args.length === 1) return add(checkConnectionName(args[0]!), o);
   if (action === "list" && args.length === 0) return list(o);
+  if ((action === "login" || action === "logout") && args.length === 1) {
+    const lo = {
+      port: o.port ?? 7970,
+      dataDir: o.dataDir,
+      out: o.out,
+      err: o.err,
+      ...(o.scopes?.length ? { scopes: splitScopes(o.scopes) } : {}),
+      ...(o.noBrowser ? { noBrowser: true } : {}),
+      ...o.login,
+    };
+    const conn = readConnections(o.configDir).connections[args[0]!];
+    if (!conn) {
+      o.err(`openshrimp: no connection "${args[0]}"`);
+      return 1;
+    }
+    if (action === "login" && conn.auth !== "oauth") {
+      o.err(
+        `openshrimp: ${args[0]} does not sign in with OAuth (add it again with --url … --oauth-client <client> or --oauth)`,
+      );
+      return 1;
+    }
+    return action === "login" ? loginCommand(args[0]!, lo) : logoutCommand(args[0]!, lo);
+  }
   if (action === "remove" && args.length === 1) {
     const name = args[0]!;
+    const before = readConnections(o.configDir).connections[name];
+    // A signed-in connection signs out first (revoked where the server allows; the hub's API
+    // when a hub runs, else here).
+    if (before?.auth === "oauth") await signOutForRemove(name, o);
     const gone = await updateConnections(o.configDir, (f) => {
       const c = f.connections[name];
       delete f.connections[name];
@@ -115,34 +160,62 @@ function pair(raw: string, flag: string, needValue: boolean): [string, string | 
   return [raw.slice(0, i), raw.slice(i + 1)];
 }
 
+/** `--scope a --scope "b c"` → [a, b, c]. */
+const splitScopes = (raw: readonly string[]) => raw.flatMap((s) => s.split(/\s+/)).filter(Boolean);
+
 async function add(name: string, o: ConnectionCliOptions): Promise<number> {
   if (Boolean(o.url) === Boolean(o.command))
     throw new ConnectionsError(
       "connection add needs --url <url> or --command <program> (one of them)",
     );
   const added = new Date().toISOString();
+  const oauth = Boolean(o.oauth || o.oauthClient || o.oauthClientMetadata);
+  if (!oauth && o.scopes?.length)
+    throw new ConnectionsError(
+      "--scope is for a connection that signs in (--oauth-client, --oauth)",
+    );
   let conn: Connection;
   if (o.url) {
     if (o.envVars?.length || o.secretEnv?.length || o.rest?.length)
       throw new ConnectionsError("--env, --secret-env and program arguments are for --command");
+    if (oauth && (o.bearer || o.secretHeader?.length))
+      throw new ConnectionsError("--bearer and --secret-header don't go with signing in (OAuth)");
+    if (o.oauthClient && !CLIENT_NAME.test(o.oauthClient))
+      throw new ConnectionsError(
+        `not a client name: "${o.oauthClient.slice(0, 40)}" (lower case letters, digits and "-", e.g. google)`,
+      );
     const headers: Record<string, string> = {};
     for (const h of o.secretHeader ?? []) {
       const [k, v] = pair(h, "--secret-header", true);
       headers[k] = checkName(v!);
     }
     const bearer = o.bearer ? checkName(o.bearer) : undefined;
+    const scopes = o.scopes?.length ? splitScopes(o.scopes) : undefined;
     conn = {
       transport: "http",
       url: o.url,
       headers,
       ...(bearer ? { bearer } : {}),
-      auth: bearer || Object.keys(headers).length ? "secret" : "none",
+      ...(oauth
+        ? {
+            oauth: {
+              ...(o.oauthClient ? { client: o.oauthClient } : {}),
+              ...(o.oauthClientMetadata ? { clientMetadataUrl: o.oauthClientMetadata } : {}),
+              ...(scopes ? { scopes } : {}),
+            },
+          }
+        : {}),
+      auth: oauth ? "oauth" : bearer || Object.keys(headers).length ? "secret" : "none",
       tools: {},
       added,
     };
   } else {
     if (o.bearer || o.secretHeader?.length)
       throw new ConnectionsError("--bearer and --secret-header are for --url");
+    if (oauth)
+      throw new ConnectionsError(
+        "signing in (OAuth) is for --url; a program gets its secret with --secret-env",
+      );
     const program = o.command!;
     const found = isAbsolute(program)
       ? program
@@ -184,6 +257,19 @@ async function add(name: string, o: ConnectionCliOptions): Promise<number> {
     f.connections[name] = r.data;
   });
   o.out(`Added "${name}" (${conn.transport}: ${describeTarget(conn)}).`);
+  if (conn.auth === "oauth") {
+    const client = conn.transport === "http" ? conn.oauth?.client : undefined;
+    if (client) {
+      const store = await secretStore(o);
+      const held = store ? new Set(await store.list()) : new Set<string>();
+      const missing = secretsOf(conn).filter((s) => !held.has(s));
+      if (missing.length)
+        o.out(
+          `Keep the client's id and secret first: ${missing.map((m) => `openshrimp secret set ${m}`).join("; ")}`,
+        );
+    }
+    o.out(`Then sign in: openshrimp connection login ${name}`);
+  }
   return fetchAndPrint(name, o, true);
 }
 
@@ -261,14 +347,16 @@ async function list(o: ConnectionCliOptions): Promise<number> {
     );
     return 0;
   }
-  const needs = names.some((n) => secretsOf(all[n]!).length);
+  const needs = names.some((n) => secretsOf(all[n]!).length || all[n]!.auth === "oauth");
   const store = needs ? await secretStore(o) : null;
   const held = store ? new Set(await store.list()) : null;
   for (const n of names) {
     const c = all[n]!;
-    o.out(
-      `${n}  ${c.transport}  ${describeTarget(c)}${c.auth === "oauth" ? "  (OAuth: not built yet)" : ""}`,
-    );
+    o.out(`${n}  ${c.transport}  ${describeTarget(c)}`);
+    if (c.auth === "oauth" && c.transport === "http") {
+      const st = store ? stateOf(await readSignIn(store, n).catch(() => null)) : null;
+      o.out(`  sign-in  ${signInLine(n, st, c.oauth?.client)}`);
+    }
     const secrets = secretsOf(c);
     if (secrets.length)
       o.out(
@@ -288,6 +376,35 @@ async function list(o: ConnectionCliOptions): Promise<number> {
       );
   }
   return 0;
+}
+
+/** One line about a connection's sign-in, for `connection list`. */
+export function signInLine(name: string, st: SignInState | null, client?: string): string {
+  const via = client ? ` (client ${client})` : "";
+  if (!st) return "unknown (the secret store is not available)";
+  if (st.state === "not-signed-in")
+    return `not signed in${via}: openshrimp connection login ${name}`;
+  if (st.state === "sign-in-again")
+    return `SIGN IN AGAIN: ${st.why} (${new Date(st.at).toISOString().slice(0, 16).replace("T", " ")} UTC): openshrimp connection login ${name}`;
+  const until = st.expiresAt
+    ? `, this token until ${new Date(st.expiresAt).toISOString().slice(11, 16)} UTC`
+    : "";
+  return `signed in${via}${until}${st.renews ? ", renews by itself" : ", can't renew: sign in again when it ends"}`;
+}
+
+async function signOutForRemove(name: string, o: ConnectionCliOptions) {
+  const store = await secretStore(o);
+  if (!store || !(await readSignIn(store, name).catch(() => null))) return;
+  const lo = { port: o.port ?? 7970, dataDir: o.dataDir, out: o.out, err: o.err };
+  // Through the running hub (it drops its copy too); without one, here.
+  if ((await logoutCommand(name, { ...lo, err: () => {} })) === 0) return;
+  const { SignIns } = await import("./oauth/index.ts");
+  const r = await new SignIns({ secrets: store, dataDir: o.dataDir }).logout(name);
+  o.out(
+    r.revoked
+      ? `Signed out of ${name} (revoked at the server).`
+      : `Signed out of ${name} here; not revoked at the server (${r.why ?? "unknown"}).`,
+  );
 }
 
 async function setTool(

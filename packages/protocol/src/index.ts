@@ -84,3 +84,18 @@ export {
   SIGNATURE_BYTES,
   toBase64url,
 } from "./sign-in.ts";
+export {
+  isPairingType,
+  PAKE_MAC_BYTES,
+  PAKE_MESSAGE_BYTES,
+  Pair,
+  PairDeviceMessage,
+  Paired,
+  PairHubMessage,
+  PakeConfirm,
+  PakeFail,
+  PakeReply,
+  PakeStart,
+  parsePairDeviceMessage,
+  parsePairHubMessage,
+} from "./pairing.ts";

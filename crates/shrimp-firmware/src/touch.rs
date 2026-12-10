@@ -205,6 +205,10 @@ fn run(
     }
     reset(&mut rst);
     let chip = identify(&mut rst);
+    if chip.is_none() {
+        // Fails soft (#105): the task stays (a late controller still reports), `status` says so.
+        crate::boot::soft("touch");
+    }
     log::info!(
         "touch: on the interrupt (GPIO 5), reset GPIO 11, map bits {} (chip {:?})",
         Map::BOARD.bits(),

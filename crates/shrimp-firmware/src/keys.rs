@@ -40,7 +40,9 @@ impl Store for Nvs<'_> {
 const ATTEMPTS: usize = 8;
 
 pub struct Keys {
-    nvs: EspNvs<NvsDefault>,
+    /// None: a key for this boot only (no storage: safe mode with storage or the network off,
+    /// #105); nothing is bound, pinned or kept.
+    nvs: Option<EspNvs<NvsDefault>>,
     pub identity: Identity,
     /// The hub this board signs in to; None until the first hub lets it in.
     pub hub: Option<HubId>,
@@ -118,11 +120,28 @@ impl Keys {
         };
         let pin = store::load(&Nvs(&nvs));
         Ok(Self {
-            nvs,
+            nvs: Some(nvs),
             identity,
             hub,
             pin,
         })
+    }
+
+    /// A key for this boot only, never stored (safe mode without storage or the network, #105:
+    /// the device connects to nothing, the key only names it in `status` and the tiles).
+    pub fn none() -> anyhow::Result<Self> {
+        Ok(Self {
+            nvs: None,
+            identity: Self::generate(false)?,
+            hub: None,
+            pin: None,
+        })
+    }
+
+    fn nvs(&self) -> anyhow::Result<&EspNvs<NvsDefault>> {
+        self.nvs
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("no storage this boot"))
     }
 
     fn generate(radio_on: bool) -> anyhow::Result<Identity> {
@@ -150,14 +169,14 @@ impl Keys {
 
     /// Binds the board to this hub (the first one that let it in).
     pub fn bind(&mut self, hub: &HubId) -> anyhow::Result<()> {
-        self.nvs.set_blob(HUB, hub)?;
+        self.nvs()?.set_blob(HUB, hub)?;
         self.hub = Some(*hub);
         Ok(())
     }
 
     /// Pins the hub this board just paired with (`paired`).
     pub fn pin(&mut self, pin: Pin) -> anyhow::Result<()> {
-        store::save(&mut Nvs(&self.nvs), &pin)?;
+        store::save(&mut Nvs(self.nvs()?), &pin)?;
         self.pin = Some(pin);
         Ok(())
     }
@@ -165,14 +184,14 @@ impl Keys {
     /// Forgets the pinned hub only (the hub removed this device: `not-paired` over `NK`).
     pub fn unpin(&mut self) -> anyhow::Result<bool> {
         self.pin = None;
-        Ok(store::forget(&mut Nvs(&self.nvs))?)
+        Ok(store::forget(&mut Nvs(self.nvs()?))?)
     }
 
     /// Forgets the hub: the pinned one and the version 2 binding. The board goes back to
     /// version 2 and the next hub that lets it in becomes its hub. The key stays.
     pub fn forget_hub(&mut self) -> anyhow::Result<bool> {
         let had = self.hub.take().is_some();
-        self.nvs.remove(HUB)?;
+        self.nvs()?.remove(HUB)?;
         let pinned = self.unpin()?;
         Ok(had || pinned)
     }

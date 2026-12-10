@@ -33,14 +33,7 @@ impl Record {
     /// The values to start with, after the migration rule (and its write). Also whether this
     /// build carries values of its own. Nothing here logs a value: only where it came from.
     pub fn boot(&mut self) -> (Boot, bool) {
-        let baked = match Net::from_build(BUILD_SSID, BUILD_PASS, BUILD_URL) {
-            None => None,
-            Some(Ok(n)) => Some(n),
-            Some(Err(e)) => {
-                log::warn!("setup: this build's values are not usable ({})", e.code());
-                None
-            }
-        };
+        let baked = baked();
         let has_baked = baked.is_some();
         let loaded = setup::load(&Nvs(&self.nvs));
         let what = match &loaded {
@@ -66,6 +59,20 @@ impl Record {
         (b, has_baked)
     }
 
+    /// The values to start with when there is no record to read (storage is off in safe mode,
+    /// or the namespace did not open): this build's own, for this boot only, never written.
+    pub fn boot_without() -> (Boot, bool) {
+        let baked = baked();
+        let has_baked = baked.is_some();
+        let b = setup::boot(setup::Loaded::Unreadable, baked);
+        log::info!(
+            "NUM|setup|boot|nvs=off|source={}|baked={has_baked}|set_up={}",
+            b.source.name(),
+            b.net.is_some()
+        );
+        (b, has_baked)
+    }
+
     pub fn save(&mut self, n: &Net) -> anyhow::Result<()> {
         setup::save(&mut Nvs(&self.nvs), n)?;
         Ok(())
@@ -74,5 +81,17 @@ impl Record {
     pub fn clear(&mut self) -> anyhow::Result<()> {
         setup::clear(&mut Nvs(&self.nvs))?;
         Ok(())
+    }
+}
+
+/// This build's own values, if it carries usable ones (the migration build).
+fn baked() -> Option<Net> {
+    match Net::from_build(BUILD_SSID, BUILD_PASS, BUILD_URL) {
+        None => None,
+        Some(Ok(n)) => Some(n),
+        Some(Err(e)) => {
+            log::warn!("setup: this build's values are not usable ({})", e.code());
+            None
+        }
     }
 }

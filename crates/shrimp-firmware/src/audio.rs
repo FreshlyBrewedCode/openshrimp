@@ -123,6 +123,24 @@ pub struct Capture {
     sink: Option<(Sink, u32)>,
     /// The last capture's id.
     id: u32,
+    /// No audio this boot (safe mode, or the codec did not answer at boot; #105): nothing starts.
+    pub off: bool,
+}
+
+/// Whether the codec answers on I2C (the boot's audio stage, #105): a register read, nothing
+/// written. A codec that does not answer is skipped (a log line, `status`'s `soft=audio`).
+pub fn probe() -> bool {
+    match rd(0x3D) {
+        Ok(v) => {
+            log::info!("audio: ES7210 answers (reg 0x3D = 0x{v:02x})");
+            true
+        }
+        Err(e) => {
+            log::warn!("audio: the ES7210 does not answer on I2C ({e}); no listening this boot");
+            crate::boot::soft("audio");
+            false
+        }
+    }
 }
 
 impl Capture {
@@ -132,6 +150,7 @@ impl Capture {
             events,
             sink: None,
             id: 0,
+            off: false,
         }
     }
 
@@ -143,6 +162,10 @@ impl Capture {
     /// Starts capturing into `sink` (the task starts if it is not running). False if no task
     /// could be started (then nothing is captured).
     pub fn start(&mut self, sink: Sink, secs: Option<u32>) -> bool {
+        if self.off {
+            log::warn!("capture: no audio this boot");
+            return false;
+        }
         match self.sink {
             // The warm capture of a first press becomes the listen in place (#102): no restart,
             // no settle block.

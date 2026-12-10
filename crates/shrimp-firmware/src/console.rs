@@ -41,6 +41,11 @@
 //!   [null|tcp]` (a capture into a sink that is not the hub; `mic stop` ends it,
 //!   [`crate::audio`]).
 //!
+//! - Safe mode (#105, [`crate::boot`], handled on this thread before the table below):
+//!   `safe-mode` (the boot line), `safe-mode next` (the next boot in safe mode),
+//!   `safe-mode clear`, `safe-mode fail <stage> [boots]` / `safe-mode fail off` (a test
+//!   failure), `reboot` (from safe mode or a halt: one normal try).
+//!
 //! All of them stay in release builds: they are harmless, and the playtest guide uses them.
 //!
 //! **Binary mode** (the panel preview): after a `preview 480 480 …` line the port's bytes
@@ -164,6 +169,13 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
                                     if tx.send(Event::Setup(r)).is_err() {
                                         return;
                                     }
+                                    continue;
+                                }
+                                // Safe mode's commands (#105) run here, on this thread: they
+                                // work in a halt and when the main loop is stuck
+                                // (`crate::boot`). After setup's lines, so a password never
+                                // reaches them.
+                                if crate::boot::command(&cmd) {
                                     continue;
                                 }
                                 let Some(ev) = parse(&cmd) else {

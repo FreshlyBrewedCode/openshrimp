@@ -372,7 +372,8 @@ Round 7's **B · direct, as flicks** (the rules: [the design README](../design/R
 `src/touch.rs` drives the panel's controller; the core decides (`shrimp_core::touch`: the
 recogniser, the hit areas, the rule set, the CST92xx report), so the simulator does the same.
 
-- **The part:** a Hynitron CST9217 (the CST92xx family) at I2C **0x5A** on the PMIC's bus (SDA 8,
+- **The part:** a Hynitron CST9220 (the board's controller says so itself; Waveshare's board
+  code names it CST9217: one CST92xx protocol) at I2C **0x5A** on the PMIC's bus (SDA 8,
   SCL 7, 100 kHz), **INT = GPIO 5** (a falling edge per report), **RST = GPIO 11**. Sources:
   Waveshare's board code for this board (`XiaoZhi-v2.2.5/main/boards/waveshare/esp32-c6-touch-amoled-2.16/`:
   `esp_lcd_touch_cst9217`, `TP_INT_GPIO 5`, `TP_RST_GPIO 11`, `swap_xy`, `mirror_y`), its Arduino
@@ -390,7 +391,7 @@ recogniser, the hit areas, the rule set, the CST92xx report), so the simulator d
   down, a gesture, a cancel). Nothing is read per frame. With a finger down and no interrupt for
   80 ms it reads once more (a missed lift must not leave a contact down). At start: a reset (low
   20 ms, then 100 ms), the command mode for the chip's id, resolution and check code (logged as
-  `touch: CST9217 at 0x5a …`), a reset again.
+  `touch: CST9220 at 0x5a …`), a reset again.
 - **The main loop:** touch events do not clear the layouts a move reuses. A contact down wakes a
   dimmed or dark screen and does nothing else (`Idle::touch`), is ignored while asleep by the
   Sleep tile (the controller sleeps then: command mode, `D1 05`; a reset wakes it), ends a
@@ -410,7 +411,7 @@ recogniser, the hit areas, the rule set, the CST92xx report), so the simulator d
 
 **To verify on the board** (built without one; the first night window):
 
-1. The chip answers and says `CST9217` (or `9220`); `status_touch` shows reports and interrupts
+1. The chip answers and says `CST9220` (the board's own answer; the code knows `9217` too); `status_touch` shows reports and interrupts
    only while a finger is on the glass (none at rest: the interrupt, not a poll).
 2. The orientation: a tap at the top left logs `down` near (0, 0), at the bottom right near
    (240, 240); if not, find the bits with `tune touch_map=` and fix `Map::BOARD`.
@@ -1159,7 +1160,7 @@ Lines starting with `NUM|` carry the numbers (grep them out of the redacted log)
   3), VBAT 0x34/0x35 (13 bits, mV; ADC channel on: 0x30 bit 0). Read only. The power key (the
   middle button): REG 27H OFFLEVEL 6 s (0x14), REG 22H 0x06; the power-off is REG 10H bit 0
   ([The hold and power off](#the-hold-and-power-off)).
-- **Touch:** Hynitron CST9217 at I2C 0x5A (the PMIC's bus), INT = GPIO 5, RST = GPIO 11
+- **Touch:** Hynitron CST9220 (CST92xx family) at I2C 0x5A (the PMIC's bus), INT = GPIO 5, RST = GPIO 11
   ([Touch](#touch-145)).
 - **Radio:** Wi-Fi 6 on **2.4 GHz only**. A 5 GHz-only network never shows up in a scan.
 - **Buttons** (left to right on the top edge, confirmed on the board in #58): BOOT = GPIO 9 (0 =

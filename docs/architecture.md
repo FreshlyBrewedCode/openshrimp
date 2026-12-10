@@ -1,10 +1,15 @@
 # Architecture
 
 > Status: agreed at the kickoff brainstorm (2026-12-04), extended after the first playtest
-> (2026-12-07: ADRs 0006–0009, the assistant, apps, integrations, pairing); the schema, the OS,
-> the protocol and the hub are built, and the Rust core lays out, composes and draws scenes (#31, #32), and the C6 board connects to the hub
-> and draws its scenes (#34), and the hub drives the assistant's brain over ACP (#107) and talks with it: a sentence in, a bubble out (#108), and turns a device's voice into that sentence on the hub (#119). Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
-> shape changes.
+> (2026-12-07: ADRs 0006–0009, the assistant, apps, integrations, pairing) and again for Iteration 3
+> (2026-12-09 and 10: ADRs 0010–0013). Built: the schema, the OS, the protocol and the hub; the
+> Rust core, which lays out, composes and draws scenes on the board and in the browser (#31, #32,
+> #34); the hub driving the assistant's brain over ACP (#107), the talk flow (#108), the shrimp
+> overlay (#118, #123) and voice (#119); the encrypted link and pairing by a code, on the hub, in
+> the simulator and on the board (#121, #125, #132); the secret store, connections with OAuth and
+> apps that reach them (#127, #129, #137, #139); touch, the splash and the pairing moment on the
+> board (#145, #147); and the phone app's shell, on a mock of the hub (#153). Decisions are in
+> [docs/adr/](adr/); this document is the map. Update it when the shape changes.
 
 ## The parts
 
@@ -43,8 +48,10 @@
   up). See [agents/claude-code.md](agents/claude-code.md).
 - **Phone:** handoff for anything too fiddly for the device, and the place where the hub is set
   up (connecting MCP servers, signing in, grants, paired devices, the list of apps). A PWA
-  served by the hub first; an Expo app later for Bluetooth setup, pocket mode and iOS data
-  (calendar, reminders).
+  served by the hub under `/app/` first (`packages/app`: the shell is built, on a mock of the
+  hub; how it reaches the hub and proves who it is is [ADR 0014](https://github.com/FreshlyBrewedCode/openshrimp/pull/141),
+  proposed); an Expo app later for Bluetooth setup, pocket mode and iOS data (calendar,
+  reminders).
 
 ## Widgets
 
@@ -79,8 +86,8 @@ A widget is **content**, not layout ([ADR 0002](adr/0002-widget-format.md)):
   new profile, and existing widgets keep working.
 - **Fallbacks:** each element declares a simpler fallback (e.g. steps → bar) for profiles or
   devices that lack it. The device announces its profile and catalog version in `hello`; the
-  hub refuses a device on another catalog version, except version 1 until the firmware follows
-  (#68): it gets each widget compiled down to version 1 (`packages/hub/src/catalog1.ts`), and a
+  hub refuses a device on another catalog version, except version 1 (firmware from before #68):
+  it gets each widget compiled down to version 1 (`packages/hub/src/catalog1.ts`), and a
   `define` carries the root's `kind`, `mark` and `since` next to `status` and `surface`.
 - **Source of truth:** `packages/schema` (Apache-2.0) holds the catalog, `validateWidget()`
   (errors written for the model to fix), the time-value evaluator, `tokens.json`, the scenario
@@ -124,7 +131,8 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   version, hub id, nonce, its key; version 3: `h` in the nonce's place, and the signature is
   required). The hub checks the signature, then whether the key is paired.
 - `welcome` (hub → device): the hub's version and clock, and its time zone (`utcOffset`, #94: the
-  control centre's clock; optional both ways). The device drops what it held; the full
+  control centre's clock; optional both ways) and the device's name in the hub's list (`name`, #147:
+  the control centre's corner; optional). The device drops what it held; the full
   state follows (every `define`, then the `scene`), so a reconnect needs no resume logic.
 - `define` (hub → device): a compiled widget: elements in keep-order, `$state` resolved,
   fallbacks applied for this device, only time bindings left. `id` + `rev`; idempotent.
@@ -143,7 +151,7 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   (`idle`, `listening`, `thinking`, `reply`, `approval`, `error`), `text` (≤ 140), `awaits` for a
   reply that waits for the user, and for an approval its id and the `no` / `yes` labels. Its own
   message, not a widget: the overlay ranks above the widget UI. Sent on every change and after
-  the full state when it is not idle; additive, so today's firmware ignores it (the Rust core
+  the full state when it is not idle; additive, so a firmware without the overlay ignores it (the Rust core
   reads an unknown `t` as `Unknown`, which the firmware drops).
 - `error` (hub → device): with `fatal`, the hub closes the connection (wrong version, unknown
   profile, no `hello` first, a failed sign-in, a key that isn't paired).
@@ -425,8 +433,9 @@ comes back as the **talk state**, one per hub, which every device gets as the `t
   instructions say so: one bubble at the floor size, no paging). A reply that awaits shows for a message's time (4 s + 1.5 s
   per further line of ~17 characters; a reply past four lines for all its pages: the device
   pages four lines at a time, each a message's time, and the hub keeps it up until the last
-  page has had its time, `pagesMs`), then the state is `listening` (voice acts on it later;
-  typed, the exchange stays open 30 s). Plain text the model writes without it is a fallback,
+  page has had its time, `pagesMs`), then the state is `listening` (the exchange stays open
+  30 s; the device that sent the sentence opens its microphone for it by itself, see
+  [Voice](#voice)). Plain text the model writes without it is a fallback,
   cut at the limit; neither is a short error bubble. A turn that ends at a usage limit shows a
   calm "resting" bubble.
 - **`say(text, done)`** lets the brain speak up by itself later (after it said it would report
@@ -468,6 +477,13 @@ leaves the hub and is never written to disk.
 - **The model** (~670 MB) is fetched once by `openshrimp voice setup` into the data dir, each
   file checked against its SHA-256; without it the hub says "voice is not set up" and everything
   else works.
+- **Listening the hub opens** (after a reply that awaits): the device that sent the sentence the
+  reply answers starts capture for it by itself (`listen-start`, as for a double press); every
+  other device shows the bubble and keeps its microphone shut. **The cap:** at 30 s of audio the
+  hub says `stop` (`cap`) and hears what it has at once, without the press. The board keeps the
+  first 500 ms of a listen out of the speech check (the codec settling) and sends nothing before
+  the hub's `ack` of its `listen-start` ([the protocol README](../packages/protocol/README.md#voice),
+  [agents/firmware.md](agents/firmware.md#voice-capture-123)).
 - **A sentence is sent only on the person's press** (`listen-end`): no end-of-speech detection
   and no auto-send after a pause; no phrase grammar (everything goes to the brain); no hosted
   speech to text.
@@ -581,12 +597,13 @@ agents domain is the first built-in one.
   time, three wrong codes close it), the six digits the device shows typed on the hub's machine,
   SPAKE2 bound to the handshake hash (measured on the board, #110), the device's identity only
   after the hub's confirmation, the hub's key pinned by the device. Watching needs pairing too.
-- **Known limits until ADR 0010 is built out:** today's firmware still speaks version 2, so the
-  board's LAN link stays clear text (and unable to authenticate the hub) until the firmware task;
-  the hub serves both. `serve --dev` (development only) lets an unsigned or unpaired simulator in
-  on loopback and gives it the hub's key (`GET /link-key`). `--lan-allow-unsigned` is a
-  temporary, loudly logged development switch for version 2's first link check; it goes away
-  with the pairing epic (#103). No mDNS yet: the board uses the configured address.
+- **Known limits:** a board flashed before #132 still speaks version 2, a clear-text LAN link that
+  cannot authenticate the hub, until it is paired again by code (a key paired by code signs in
+  encrypted only, ADR 0010 amendment 33); the hub serves both. A key read out of a board (no flash
+  encryption) lets someone pose as it until `device remove`. `serve --dev` (development only) lets
+  an unsigned or unpaired simulator in on loopback and gives it the hub's key (`GET /link-key`).
+  `--lan-allow-unsigned` is a temporary, loudly logged development switch for version 2's first
+  link check. No mDNS yet: the board uses the configured address.
 - **Reverse-proxy opt-in (playtest / expert escape hatch):** `--allow-host <name>` (repeatable,
   env `OPENSHRIMP_ALLOW_HOSTS`) adds an exact host name to the Host and Origin checks, for a
   proxy on the same machine such as `tailscale serve`. Off by default, the hub still binds
@@ -608,12 +625,13 @@ agents domain is the first built-in one.
 - The brain (when configured) is fenced and checked on every session and turn (see
   [The brain](#the-brain)); its MCP token lives in the hub's memory only, never in `tokens.json`.
 - **Pairing and link encryption** ([ADR 0010](adr/0010-device-pairing-flow-and-link-encryption.md),
-  accepted, being built in #103; the link (#121) and the pairing core with the CLI flow (#125)
-  are built, the firmware is next): the device link runs inside Noise
+  accepted, epic #103; the link (#121), the pairing core with the CLI flow (#125) and the board's
+  side (#132) are built): the device link runs inside Noise
   (`NK` to connect, with the hub's link key pinned at pairing; `NX` to pair), and the device
   signs in over the handshake hash. A new shrimp pairs only during a window opened on the hub (5 minutes, one at a time;
-  unknown devices are refused silently otherwise): it shows a QR code (scanned by the PWA, later)
-  and a six-digit code the user types into the CLI or the PWA. The code authenticates the
+  unknown devices are refused silently otherwise): it shows a six-digit code that the user types
+  on the hub's machine (`openshrimp device pair`) and a QR code for the phone (the scan comes with
+  the phone app's link, ADR 0014). The code authenticates the
   handshake through a PAKE bound to the handshake hash (SPAKE2, measured on the board in #110:
   87 ms): one guess per attempt for an active attacker, a fresh code per attempt,
   nothing to test offline for a passive one. The QR path carries the device's key and a 128-bit
@@ -633,8 +651,9 @@ agents domain is the first built-in one.
 | Radios                             | Wi-Fi 6, BLE 5, 802.15.4           | Wi-Fi 4, BLE 5                                     |
 | Rust toolchain                     | stock (`riscv32imac-esp-espidf`)   | Espressif's Xtensa fork (`espup`)                  |
 
-Both: Waveshare 2.16" AMOLED, 480×480, CO5300 driver over QSPI, Hynitron CST92xx touch (the C6's
-says CST9217 in Waveshare's own board code; the family's protocol is one) on I2C 0x5A, ES8311 codec +
+Both: Waveshare 2.16" AMOLED, 480×480, CO5300 driver over QSPI, Hynitron CST92xx touch (the C6 board's
+controller reports itself as a **CST9220**; Waveshare's board code names it CST9217; the family's
+protocol is one) on I2C 0x5A, ES8311 codec +
 ES7210 ADC with two mics and a speaker, QMI8658 IMU, PCF85063 RTC, AXP2101 PMIC, microSD, three
 buttons, USB-C, 1000 mAh battery, 46 × 46 × 22.5 mm case. Docs:
 [C6](https://docs.waveshare.com/ESP32-C6-Touch-AMOLED-2.16),
@@ -659,9 +678,11 @@ brightness, speed, the hub link and power off: `shrimp_core::control`, no hub ne
 held on, powers the board off through its power chip (#69). Moves run
 at a device speed factor (2× the tokens by default); after a while without a press or news the
 screen dims, then turns off, and a press or a widget that wants attention wakes it (settings
-kept in NVS). It signs in with its own Ed25519 key (drawn at first boot, kept in NVS, paired by
-hand) and signs only for the first hub that let it in. Its own screens (boot, "no hub", "not
-paired" with the key's fingerprint) are widgets drawn by the same core. A double press of the
+kept in NVS). It signs in with its own Ed25519 key (drawn at first boot, kept in NVS) and pairs by the code it
+shows (or by hand): the hub's key is then pinned and the link is Noise (version 3, #132); a board
+not yet paired that way keeps to version 2 and signs only for the first hub that let it in. Its
+own screens (the splash and the pairing moment of round 7 with the QR code and the empty state,
+"no hub", "not paired" with the key's fingerprint) are drawn by the same core (#147). A double press of the
 middle button opens the shrimp overlay over the dimmed scene (#118); touch (#145) is read on
 the panel's interrupt by a task of its own, recognised by the core (`shrimp_core::touch`: a tap,
 a flick in four directions, the top edge; no hold, no tracking) and applied with the core's rule
@@ -670,7 +691,7 @@ flicks, `dismiss` for a notice flicked away); while it listens, an audio
 task reads the ES7210's MIC1 over I2S (16 kHz, gain 37.5 dB) and streams 20 ms frames to the hub,
 and the overlay's level follows the microphone (#123). Wi-Fi
 credentials and the hub URL are baked in at build time from `.local/` (until ADR 0010's setup
-over USB). Guide:
+over USB; CI builds with dummy values). Guide:
 [agents/firmware.md](agents/firmware.md).
 
 Input: a double press to talk, a press to send (no always-on wake word: battery, privacy, and
@@ -678,6 +699,10 @@ the C6 can't do it reliably). Speech-to-text runs on the hub (above, [Voice](#vo
 
 ## Not decided yet
 
+- How the phone reaches the hub, proves who it is and what it may do: [ADR 0014](https://github.com/FreshlyBrewedCode/openshrimp/pull/141)
+  (proposed, with its open questions).
 - How third-party plugins are isolated.
 - How a watched agent's MCP call names its session (for a note on its own widget).
 - Reef connectivity across the internet (relay, tailnet, …).
+- The brain over a direct API (the `api` provider and the cheap role through it are configured
+  but not built) and a first caller for the cheap role.

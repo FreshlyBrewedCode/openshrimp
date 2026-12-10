@@ -53,14 +53,19 @@ The defaults serve the first group; the escape hatches serve the second.
 ## Where it is going
 
 1. **An assistant on your desk.** Reminders and timers, and the status of the agents you run,
-   with the brain you choose. _(Starting here.)_
+   with the brain you choose. _(Real: Iterations 1 and 2.)_
 2. **Voice.** Double-press and talk to your shrimp; it answers in a speech bubble, and with
-   widgets where an answer stays. _(Iteration 3.)_
+   widgets where an answer stays. _(Iteration 3, built and in its first playtests: your own brain
+   over ACP, the overlay and the microphone on the board, speech to text on the hub, an
+   encrypted link and pairing by a code, connections to outside services such as mail and a
+   calendar, touch and the splash. Still to come: the real link of the phone app, and apps by
+   talking.)_
 3. **Apps that grow with you.** Say "keep this" and a one-off answer becomes an app your shrimp
    keeps running, with live data from the services you connected, no code from you. Over time
    you build up your own collection.
 4. **A companion app.** Setup over Bluetooth, handoff for anything fiddly, and a pocket mode in
-   which the phone is the hub.
+   which the phone is the hub. _(The phone app's shell exists, on a mock; how it reaches the hub:
+   [ADR 0014](https://github.com/FreshlyBrewedCode/openshrimp/pull/141), proposed.)_
 5. **The reef.** Give a shrimp to a friend or family member and let it join your reef, so they
    get the benefits without hosting anything.
 6. **Sharing.** Apps and plugins that people publish and others pick up, maybe a marketplace.

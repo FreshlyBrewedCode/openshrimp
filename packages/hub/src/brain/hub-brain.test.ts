@@ -30,6 +30,7 @@ function start(roles: unknown, opts: Partial<ServeOptions> & { noData?: boolean 
   const lines: string[] = [];
   const made: { token: string; brain: FakeBrain }[] = [];
   const serving = serve({
+    dev: true,
     port: 0,
     tokens: new TokenStore(config),
     log: (l) => lines.push(l),

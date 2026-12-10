@@ -74,6 +74,7 @@ async function start(opts: Partial<ServeOptions> & { speech?: FakeSpeech | null 
   let brain: FakeBrain | null = null;
   const speech = opts.speech === undefined ? new FakeSpeech() : opts.speech;
   const serving = serve({
+    dev: true,
     port: 0,
     tokens: new TokenStore(config),
     log: (l) => lines.push(l),

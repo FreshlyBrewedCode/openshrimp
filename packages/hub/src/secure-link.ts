@@ -2,6 +2,7 @@ import { linkSync, MODE, SecureLink } from "@openshrimp/link/bun";
 import { PROTOCOL_VERSION, toBase64url, type HubIntro } from "@openshrimp/protocol";
 import type { Clock, DeviceHandle, DeviceLink, Hub, Log } from "./hub.ts";
 import type { LinkKey } from "./link-key.ts";
+import type { Pairing, PairingSessionHandle } from "./pairing.ts";
 
 /**
  * Protocol version 3 on the hub's side (ADR 0010; packages/protocol/README.md, "Link"): one
@@ -17,9 +18,14 @@ import type { LinkKey } from "./link-key.ts";
  *
  * Refusals are silent (no Noise reply, the socket closes) and go to the hub's throttled
  * refusal log: no frame 1 within 5 s, another version, a frame that is not binary, a frame 1 that
- * does not verify (NK made for another hub key), and **pair mode**, until the pairing task opens
- * a pairing window (ADR 0010, section 3). Any later frame that does not verify (replayed,
- * reordered, changed, truncated) closes the link.
+ * does not verify (NK made for another hub key), and **pair mode** while no pairing window is
+ * open or another shrimp holds it (ADR 0010, section 3). Any later frame that does not verify
+ * (replayed, reordered, changed, truncated) closes the link.
+ *
+ * **Pair mode** (`NX`), with a window open: this is the pairing core's transport (pairing.ts).
+ * It claims the window's slot, answers with frame 2 (the hub's static key inside), and hands the
+ * core the encrypted channel; the `pake-*` and `pair` messages go to the core, never to the hub
+ * core. After `paired` the device closes and comes back in connect mode.
  */
 
 export const FRAME1_TIMEOUT_MS = 5000;
@@ -36,6 +42,7 @@ export interface SecureSocket {
 export class HubLinkSession {
   private link: SecureLink | null = null;
   private handle: DeviceHandle | null = null;
+  private pairing: PairingSessionHandle | null = null;
   private done = false;
   private cancelTimer: () => void;
 
@@ -49,6 +56,13 @@ export class HubLinkSession {
       clock: Clock;
       /** The hub's throttled refusal log. */
       refusal: Log;
+      /** The pairing core; absent: pair mode is always refused. */
+      pairing?: Pairing;
+      /**
+       * Where pair-mode refusals outside a window go (default: `refusal`). An unpaired device
+       * asks every few seconds, so the hub keeps these to a line a minute.
+       */
+      pairRefusal?: Log;
     },
   ) {
     this.cancelTimer = opts.clock.later(FRAME1_TIMEOUT_MS, () => {
@@ -62,11 +76,11 @@ export class HubLinkSession {
   }
 
   /** Close without a word (no Noise reply, no clear-text error): the device learns nothing. */
-  private refuse(why: string) {
+  private refuse(why: string, log: Log = this.opts.refusal) {
     if (this.done) return;
     this.done = true;
     this.cancelTimer();
-    this.opts.refusal(`link refused (${this.where()}): ${why}`);
+    log(`link refused (${this.where()}): ${why}`);
     this.opts.socket.close(4000, "");
   }
 
@@ -85,6 +99,14 @@ export class HubLinkSession {
       this.opts.socket.close(4000, "");
       this.handle?.closed();
       this.handle = null;
+      this.pairing?.closed();
+      this.pairing = null;
+      return;
+    }
+    if (this.pairing) {
+      // Pair mode carries the pairing messages only (JSON); anything else ends the attempt.
+      if (opened.kind === "text") this.pairing.receive(opened.text);
+      else this.pairing.receive("");
       return;
     }
     // The two kinds carry what version 2's text and binary WebSocket frames carry: a JSON
@@ -101,9 +123,14 @@ export class HubLinkSession {
     } catch (e) {
       return this.refuse(`frame 1: ${(e as Error).message}`);
     }
-    if (accepted.mode === MODE.pair) {
+    const slot =
+      accepted.mode === MODE.pair ? (this.opts.pairing?.claim(this.where()) ?? null) : null;
+    if (accepted.mode === MODE.pair && !slot) {
       accepted.free();
-      return this.refuse("pair mode: no pairing window is open (pairing comes with the next task)");
+      return this.refuse(
+        "pair mode: no pairing window is open, or another shrimp holds it",
+        this.opts.pairRefusal ?? this.opts.refusal,
+      );
     }
     const intro: HubIntro = {
       t: "hub",
@@ -115,6 +142,7 @@ export class HubLinkSession {
     try {
       established = accepted.respond(new TextEncoder().encode(JSON.stringify(intro)));
     } catch (e) {
+      slot?.release();
       return this.refuse(`frame 2: ${(e as Error).message}`);
     }
     this.cancelTimer();
@@ -124,6 +152,21 @@ export class HubLinkSession {
     established.free();
     const s = this.opts.socket;
     const secure = this.link;
+    if (slot) {
+      this.pairing = slot.start({
+        hash,
+        where: this.where(),
+        send: (m) => {
+          if (!this.done) s.sendBinary(secure.sealText(JSON.stringify(m)));
+        },
+        close: () => {
+          if (this.done) return;
+          this.done = true;
+          s.close(4000, "");
+        },
+      });
+      return;
+    }
     const deviceLink: DeviceLink = {
       send: (text) => {
         if (!this.done) s.sendBinary(secure.sealText(text));
@@ -146,5 +189,7 @@ export class HubLinkSession {
     this.done = true;
     this.handle?.closed();
     this.handle = null;
+    this.pairing?.closed();
+    this.pairing = null;
   }
 }

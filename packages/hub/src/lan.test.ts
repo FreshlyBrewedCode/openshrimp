@@ -23,6 +23,7 @@ function start(opts: Partial<ServeOptions> = {}) {
   const devices = new DeviceStore(dir);
   const lines: string[] = [];
   const serving: Serving = serve({
+    dev: true,
     port: 0,
     tokens,
     devices,

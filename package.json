@@ -20,7 +20,7 @@
     "check": "bun run format:check && bun run lint && bun run typecheck && bun run test",
     "lab": "bun run --cwd packages/lab dev",
     "lab:build": "bun run --cwd packages/lab build",
-    "demo": "bun run lab:build && bun run hub serve",
+    "demo": "bun run lab:build && bun run hub serve --dev",
     "lab:shots": "packages/lab/scripts/shots.sh",
     "lab:r5": "packages/lab/scripts/r5-shots.sh",
     "lab:motion": "packages/lab/scripts/motion.sh",

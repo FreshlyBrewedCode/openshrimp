@@ -25,6 +25,8 @@ export interface DeviceSocketData {
   lan: boolean;
   /** It came in on the loopback listener under an `--allow-host` name (through a proxy). */
   proxied?: boolean;
+  /** It showed the hub's local key (a tool on this machine: `voice say`). */
+  localTool?: boolean;
   /** It asked for protocol version 3 (`/device?v=3`): the encrypted link. */
   v3?: boolean;
   /** The version 3 session (the handshake, then the encryption), set when the socket opens. */

@@ -45,7 +45,7 @@ describe("agents across a restart (store level)", () => {
   function run(d: string, clock: ManualClock) {
     const lines: string[] = [];
     const log = (l: string) => lines.push(l);
-    const hub = new Hub({ clock, log });
+    const hub = new Hub({ dev: true, clock, log });
     const store = new DocStore(join(d, "agents"), { maxBytes: MAX_AGENT_BYTES, log });
     const agents = new Agents(hub, clock, { log, store });
     const device = new FakeDevice(hub);
@@ -428,7 +428,7 @@ describe("agents across a restart (store level)", () => {
     // A store with a small cap: the second report does not fit. The older document goes, so a
     // restart forgets the agent rather than bring back its older state.
     const lines: string[] = [];
-    const hub = new Hub({ clock });
+    const hub = new Hub({ dev: true, clock });
     const store = new DocStore(join(d, "small"), { maxBytes: 400 });
     const agents = new Agents(hub, clock, { store, log: (l) => lines.push(l) });
     agents.report("s", { project: "p", state: "working" });
@@ -491,6 +491,7 @@ describe("agents across a restart (API level)", () => {
   type Env = ReturnType<typeof setup>;
   function start(env: Env) {
     const serving: Serving = serve({
+      dev: true,
       port: 0,
       tokens: env.tokens,
       dataDir: join(env.dir, "data"),

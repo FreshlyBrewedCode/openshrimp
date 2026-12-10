@@ -17,6 +17,10 @@ import { AppTools } from "./mcp-apps.ts";
 import { listenLan, wantsV3, type DeviceSocketData } from "./lan.ts";
 import { type LinkKey, memoryLinkKey } from "./link-key.ts";
 import { HubLinkSession } from "./secure-link.ts";
+import { memoryDirectory } from "./device-auth.ts";
+import { handlePair, PAIR_PATH, type LoopbackFlow } from "./pair-api.ts";
+import { Pairing } from "./pairing.ts";
+import { RefusalLog } from "./refusal-log.ts";
 import { hasLab, serveStatic } from "./static.ts";
 import { TalkFlow, type TalkResult } from "./talk.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
@@ -129,6 +133,12 @@ export interface ServeOptions {
   /** How long a failed sign-in waits before its answer (default 1 s; tests shorten it). */
   signInFailDelayMs?: number;
   /**
+   * `serve --dev`, the development flag (ADR 0010): an unsigned simulator (version 2) or an
+   * unpaired key (version 3) gets in on loopback, and `GET /link-key` gives the hub's key to the
+   * simulator so it connects without pairing. Default false: every device pairs.
+   */
+  dev?: boolean;
+  /**
    * Devices on the LAN listener and behind an `--allow-host` proxy may talk to the brain and
    * answer its approvals too (`--remote-talk`; default: only devices on this machine, `mayTalk`).
    */
@@ -160,6 +170,8 @@ export interface Serving {
   lanUrl: string | null;
   /** The hub's link key (its public half and fingerprint are public). */
   linkKey: LinkKey;
+  /** The pairing core (its window, for tests and the CLI flow). */
+  pairing: Pairing;
   /** The brains (`brain.json`): each role's brain, its status, the brain's MCP token. */
   brains: Brains;
   /** The talk flow: `POST /api/say`, the talk state, the `reply` tool. */
@@ -177,11 +189,13 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 export function serve(opts: ServeOptions): Serving {
   const log = opts.log ?? ((line: string) => console.log(`${new Date().toISOString()} ${line}`));
   const clock = opts.clock ?? systemClock;
+  const directory = opts.devices ?? memoryDirectory();
   const hub = new Hub({
     clock,
     log,
     version: opts.version,
-    devices: opts.devices,
+    devices: directory,
+    dev: opts.dev,
     lanAllowUnsigned: opts.lanAllowUnsigned,
     signInFailDelayMs: opts.signInFailDelayMs,
     remoteTalk: opts.remoteTalk,
@@ -214,15 +228,32 @@ export function serve(opts: ServeOptions): Serving {
     if (!stopping) stopRequests = watchRequests(opts.dataDir, apps, log);
   })();
   const allowed = (opts.allowHosts ?? []).map((h) => h.toLowerCase());
+  if (opts.dev)
+    log(
+      "WARNING: --dev: unsigned and unpaired devices (the simulator) get in on loopback without pairing; any process on this machine can be one",
+    );
   for (const h of allowed)
     log(
-      `WARNING: --allow-host ${h}: unsigned devices (the simulator) get in on loopback: anyone who can reach ${h} can see the screen and answer asks${opts.remoteTalk ? ", and (--remote-talk) talk to the brain and answer its approvals" : ""}`,
+      opts.dev
+        ? `WARNING: --allow-host ${h} with --dev: anyone who can reach ${h} gets in as an unpaired simulator: they can see the screen and answer asks${opts.remoteTalk ? ", and (--remote-talk) talk to the brain and answer its approvals" : ""}`
+        : `WARNING: --allow-host ${h}: anyone who can reach ${h} can open the simulator and ask to pair while a pairing window is open (it still needs the six digits typed here)`,
     );
   if (opts.remoteTalk)
     log(
       "WARNING: --remote-talk: every device may talk to the brain and answer its approvals, also on the clear-text LAN link (protocol version 2) and unpaired behind --allow-host; a Yes can run a command as this user",
     );
   const linkKey = opts.linkKey ?? memoryLinkKey();
+  // The pairing core (#125): the window, the session, the limits; the CLI's flow reaches it
+  // over loopback (pair-api.ts), a shrimp over the version 3 link (secure-link.ts).
+  const pairing = new Pairing({
+    hubId: hub.hubId,
+    lookup: (key) => directory.lookup(key),
+    clock,
+    log,
+  });
+  const pairFlow: { current: LoopbackFlow | null } = { current: null };
+  // An unpaired simulator or board asks every few seconds: one line, then a summary a minute.
+  const pairRefusals = new RefusalLog((line) => log(`pairing: ${line}`), clock, 1);
   const hubName = opts.name ?? "OpenShrimp hub";
   const labDir = opts.labDir && hasLab(opts.labDir) ? opts.labDir : null;
   // The brains start on first use; they reach the hub's MCP server on the port we listen on.
@@ -357,6 +388,8 @@ export function serve(opts: ServeOptions): Serving {
           name: hubName,
           clock,
           refusal: (line) => hub.logRefusal(line),
+          pairing,
+          pairRefusal: (line) => pairRefusals.line(line),
           socket: {
             sendBinary: (bytes) => void ws.sendBinary(bytes),
             close: (code, reason) => ws.close(code, reason),
@@ -374,6 +407,7 @@ export function serve(opts: ServeOptions): Serving {
         remote: ws.data.remote,
         lan: ws.data.lan,
         ...(ws.data.proxied ? { proxied: true } : {}),
+        ...(ws.data.localTool ? { localTool: true } : {}),
       });
     },
     message(ws, message) {
@@ -426,18 +460,24 @@ export function serve(opts: ServeOptions): Serving {
         });
       }
 
-      // Development path (removed by the pairing task): the simulator learns the hub's link key
-      // from the hub that served it, over the same loopback (or --allow-host) origin as the page
-      // itself. A public key: nothing secret. A page from another loopback port (the lab's dev
-      // server) reads it across origins, so the answer names that origin (already checked above).
+      // Development path, under --dev only: the simulator learns the hub's link key from the
+      // hub that served it, over the same loopback (or --allow-host) origin as the page itself,
+      // and connects without pairing. A public key: nothing secret. A page from another loopback
+      // port (the lab's dev server) reads it across origins, so the answer names that origin
+      // (already checked above). Without --dev the simulator pairs and pins the key (#125).
+      // Without --dev the answer says so and carries no key (the simulator then pairs; a 200,
+      // so the page's console stays quiet while it asks).
       if (path === LINK_KEY_PATH && req.method === "GET")
         return json(
-          {
-            v: 3,
-            key: toBase64url(linkKey.public),
-            fingerprint: linkKey.fingerprint,
-            hubId: toBase64url(hub.hubId),
-          },
+          opts.dev
+            ? {
+                v: 3,
+                dev: true,
+                key: toBase64url(linkKey.public),
+                fingerprint: linkKey.fingerprint,
+                hubId: toBase64url(hub.hubId),
+              }
+            : { v: 3, dev: false },
           200,
           origin ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {},
         );
@@ -447,7 +487,11 @@ export function serve(opts: ServeOptions): Serving {
         // Under an --allow-host name it came through a proxy: someone on that network.
         const proxied = !isLoopbackHost(req.headers.get("host"));
         const v3 = wantsV3(url) ? { v3: true } : {};
-        if (srv.upgrade(req, { data: { remote, lan: false, proxied, ...v3 } })) return undefined;
+        // A tool on this machine that shows the local key (voice say) gets in unsigned.
+        const token = bearerToken(req.headers);
+        const localTool = !proxied && token !== null && isSayKey(token) ? { localTool: true } : {};
+        if (srv.upgrade(req, { data: { remote, lan: false, proxied, ...v3, ...localTool } }))
+          return undefined;
         return json({ error: "a WebSocket upgrade is expected here" }, 426);
       }
 
@@ -461,6 +505,25 @@ export function serve(opts: ServeOptions): Serving {
           apps: appTools,
           fullSchema: opts.mcpFullSchema,
           talk: caller.owner === BRAIN_OWNER ? talkMcp : null,
+        });
+      }
+
+      // Pairing (#125): the CLI's flow, on a loopback name with the local key only.
+      if (path === PAIR_PATH || path.startsWith(`${PAIR_PATH}/`)) {
+        const token = bearerToken(req.headers);
+        if (!isLoopbackHost(req.headers.get("host")) || token === null || !isSayKey(token)) {
+          log(`refused api pair: ${token ? "not the local key" : "no key"}`);
+          return json(
+            { error: "pairing is opened on the hub's machine: openshrimp device pair" },
+            403,
+          );
+        }
+        srv.timeout(req, 0); // the events poll waits
+        return handlePair(req, path, {
+          pairing,
+          clock,
+          hubId: toBase64url(hub.hubId),
+          flow: pairFlow,
         });
       }
 
@@ -615,11 +678,14 @@ export function serve(opts: ServeOptions): Serving {
     ready,
     lanUrl: lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null,
     linkKey,
+    pairing,
     brains,
     talk,
     voice,
     async stop() {
       stopping = true;
+      pairing.close("ended");
+      pairRefusals.close();
       stopWatching();
       talk.close();
       await voice.close();

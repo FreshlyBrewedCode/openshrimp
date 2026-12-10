@@ -17,7 +17,7 @@ import { cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
 
 function setup(mode?: WidgetOrder) {
   const clock = new ManualClock();
-  const hub = new Hub({ clock, ...(mode ? { order: { agents: mode } } : {}) });
+  const hub = new Hub({ dev: true, clock, ...(mode ? { order: { agents: mode } } : {}) });
   const agents = new Agents(hub, clock, { doneAfterMs: 0 });
   const d = new FakeDevice(hub);
   d.send(hello());
@@ -329,7 +329,7 @@ describe("the calm period and restarts (#87's review)", () => {
     try {
       const clock = new ManualClock();
       const run = () => {
-        const hub = new Hub({ clock, order: { agents: "attention" } });
+        const hub = new Hub({ dev: true, clock, order: { agents: "attention" } });
         const store = new DocStore(join(dir, "agents"), { maxBytes: MAX_AGENT_BYTES });
         const agents = new Agents(hub, clock, { store, doneAfterMs: 0 });
         const order = () => hub.ids().map((id) => id.replace(/^agent-/, ""));

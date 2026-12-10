@@ -6,7 +6,7 @@ import { FakeBrain, serve, TokenStore, type FakeTurn } from "@openshrimp/hub";
 import { linkSync } from "@openshrimp/link/bun";
 import { validateWidget } from "@openshrimp/schema";
 import { DeviceClient, type SecureOptions, type Socket } from "./client.ts";
-import { fetchHubKey, simulatorSeed } from "./secure.ts";
+import { fetchDevKey, pinStore, simulatorSeed } from "./secure.ts";
 import type { DeviceState } from "./state.ts";
 
 /**
@@ -33,6 +33,7 @@ function start(opts: { secure?: boolean; brain?: FakeTurn[] } = {}) {
       JSON.stringify({ assistant: { acp: { agent: "claude-code" } } }),
     );
   const serving = serve({
+    dev: true,
     port: 0,
     tokens,
     log: (l) => lines.push(l),
@@ -115,8 +116,9 @@ function start(opts: { secure?: boolean; brain?: FakeTurn[] } = {}) {
 /** What the lab's page passes (useDevice), with the module read from disk instead of fetched. */
 const secureOptions = (): SecureOptions => ({
   link: linkSync,
-  hubKey: (url) => fetchHubKey(url),
   seed: simulatorSeed(null),
+  pins: pinStore(null),
+  devKey: (url) => fetchDevKey(url),
 });
 
 const noticeSpec = {
@@ -252,7 +254,7 @@ describe("the simulator's device client against a real hub", () => {
     const dir = mkdtempSync(join(tmpdir(), "openshrimp-lab-"));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
     // Find a free port, leave it unused for now.
-    const probe = serve({ port: 0, tokens: new TokenStore(dir), log: () => {} });
+    const probe = serve({ dev: true, port: 0, tokens: new TokenStore(dir), log: () => {} });
     const port = probe.port;
     await probe.stop();
     const client = new DeviceClient({ url: `ws://127.0.0.1:${port}/device`, backoff: [20] });
@@ -271,7 +273,7 @@ describe("the simulator's device client against a real hub", () => {
         check();
       });
     await waitFor((s) => s.link === "unreachable");
-    const hub = serve({ port, tokens: new TokenStore(dir), log: () => {} });
+    const hub = serve({ dev: true, port, tokens: new TokenStore(dir), log: () => {} });
     cleanups.push(() => hub.stop());
     await waitFor((s) => s.link === "connected");
   });
@@ -324,29 +326,7 @@ describe("protocol version 3: the simulator's client and the hub over the encryp
     expect(health.link).toEqual({ encrypted: 1, plain: 0 });
   });
 
-  test("a hub without a link key to give: the client speaks version 2, as before", async () => {
-    const { until, sockets } = start();
-    const dir = mkdtempSync(join(tmpdir(), "openshrimp-lab-"));
-    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-    // The same client options, but the key fetch finds nothing (an older hub).
-    const tokens = new TokenStore(dir);
-    const old = serve({ port: 0, tokens, log: () => {}, version: "test" });
-    cleanups.push(() => old.stop());
-    const client = new DeviceClient({
-      url: `ws://127.0.0.1:${old.port}/device`,
-      backoff: [20],
-      secure: { ...secureOptions(), hubKey: async () => null },
-    });
-    client.start();
-    cleanups.push(() => client.stop());
-    const deadline = Date.now() + 3000;
-    while (client.getState().link !== "connected" && Date.now() < deadline) await Bun.sleep(10);
-    expect(client.getState()).toMatchObject({ link: "connected", encrypted: false });
-    await until("the other client", (x) => x.link === "connected");
-    expect(sockets.length).toBeGreaterThan(0);
-  });
-
-  test("the simulator's key is kept between page loads, and the hub's key is fetched next to the device URL", async () => {
+  test("the simulator's key is kept between page loads; under --dev the hub's key is fetched next to the device URL", async () => {
     const store = new Map<string, string>();
     const storage = {
       getItem: (k: string) => store.get(k) ?? null,
@@ -356,8 +336,8 @@ describe("protocol version 3: the simulator's client and the hub over the encryp
     expect(simulatorSeed(storage)).toEqual(a);
     expect(simulatorSeed(null)).not.toEqual(a);
     const { serving } = start();
-    const key = await fetchHubKey(`ws://127.0.0.1:${serving.port}/device`);
+    const key = await fetchDevKey(`ws://127.0.0.1:${serving.port}/device`);
     expect(key).toEqual(serving.linkKey.public);
-    expect(await fetchHubKey("ws://127.0.0.1:1/device")).toBeNull();
+    expect(await fetchDevKey("ws://127.0.0.1:1/device")).toBeNull();
   });
 });

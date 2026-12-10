@@ -36,6 +36,17 @@ const DeviceRecord = z.object({
   added: z.string(),
   /** Only older files have it (the hub used to write it here); new ones leave it out. */
   lastSeen: z.string().nullable().optional(),
+  // Since pairing (#125, ADR 0010): optional fields an earlier hub skips (its schema strips
+  // unknown keys), so `devices.json` stays readable by it (a rollback works). Absent: paired by
+  // hand (`device add`).
+  /** How it was paired: `code` (the typed six digits), `qr` (later, the PWA). */
+  via: z.enum(["code", "qr"]).optional(),
+  /** When it was last paired by a flow (a re-pairing keeps `added` and the name). */
+  pairedAt: z.string().optional(),
+  /** What the device said about itself when it paired (its `pair` message), for `device list`. */
+  device: z.string().optional(),
+  profile: z.string().optional(),
+  firmware: z.string().optional(),
 });
 /** A device as `list` shows it: `lastSeen` merged from `devices-seen.json`. */
 export type DeviceRecord = Omit<z.infer<typeof DeviceRecord>, "lastSeen"> & {
@@ -127,6 +138,55 @@ export class DeviceStore implements DeviceDirectory {
     };
     this.write([...all, record]);
     return { ...record, lastSeen: null };
+  }
+
+  /**
+   * Store a device that paired by a flow (the CLI's typed code). A key that is paired already
+   * keeps its name and gets a new `pairedAt` (ADR 0010: "pairing again"); `name` is then not
+   * used. Returns the record and whether it was paired before.
+   */
+  pair(
+    name: string,
+    key: string,
+    info: { via: "code" | "qr"; device: string; profile: string; firmware: string },
+    now = new Date(),
+  ): { record: DeviceRecord; again: boolean } {
+    const k = parseDeviceKey(key);
+    const all = this.readDevices();
+    const at = now.toISOString();
+    const same = all.find((d) => d.key === k);
+    if (same) {
+      const record = { ...same, ...info, pairedAt: at };
+      this.write(all.map((d) => (d === same ? record : d)));
+      return { record: { ...record, lastSeen: null }, again: true };
+    }
+    const n = name.trim();
+    if (!NAME.test(n))
+      throw new Error("a device name is 1 to 40 letters, digits, dots, dashes or _");
+    if (all.some((d) => d.name === n))
+      throw new Error(`a device named "${n}" exists; choose another name`);
+    const record = {
+      name: n,
+      key: k,
+      fingerprint: fingerprint(k),
+      added: at,
+      pairedAt: at,
+      ...info,
+    };
+    this.write([...all, record]);
+    return { record: { ...record, lastSeen: null }, again: false };
+  }
+
+  /** A free name for a new device: `base`, else `base-2`, `base-3`, … */
+  freeName(base: string): string {
+    const taken = new Set(this.readDevices().map((d) => d.name));
+    if (!taken.has(base)) return base;
+    for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
+  }
+
+  /** The paired name of a key, if any (the CLI's re-pairing check). */
+  nameOf(key: string): string | null {
+    return this.readDevices().find((d) => d.key === key)?.name ?? null;
   }
 
   /** Unpair a device by name. A running hub closes its connection. */

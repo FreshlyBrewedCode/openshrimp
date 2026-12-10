@@ -16,7 +16,7 @@ import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.t
 
 function setup() {
   const clock = new ManualClock();
-  const hub = new Hub({ clock });
+  const hub = new Hub({ dev: true, clock });
   new FakeDevice(hub).send(hello());
   return { clock, hub, agents: new Agents(hub, clock) };
 }

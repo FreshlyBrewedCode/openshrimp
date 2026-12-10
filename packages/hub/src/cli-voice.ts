@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   AUDIO_FORMATS,
   AUDIO_RATE,
@@ -14,6 +15,7 @@ import {
 } from "@openshrimp/protocol";
 import { SCHEMA_VERSION } from "@openshrimp/schema";
 import { systemClock } from "./hub.ts";
+import { SAY_KEY_FILE } from "./server.ts";
 import { MODEL_FILES, modelStatus, setupVoice, totalBytes, voiceDir } from "./voice/model.ts";
 import { WorkerSpeech } from "./voice/speech.ts";
 import { readWav } from "./voice/wav.ts";
@@ -123,7 +125,7 @@ export async function voiceCommand(
       err(`${file}: ${(e as Error).message}`);
       return 1;
     }
-    if (action === "say") return sayFile(samples, format, o.port, out, err);
+    if (action === "say") return sayFile(samples, format, o.port, o.dataDir, out, err);
     const s = modelStatus(o.dataDir);
     if (!s.ready) {
       err(`${s.why} (data dir ${o.dataDir})`);
@@ -155,10 +157,17 @@ async function sayFile(
   samples: Int16Array,
   format: AudioFormat,
   port: number,
+  dataDir: string,
   out: Out,
   err: Out,
 ): Promise<number> {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/device`);
+  // An unsigned device gets in only with the hub's local key (the one `openshrimp say` uses),
+  // or under serve --dev: this is a tool on the hub's machine, not a shrimp.
+  const keyFile = join(dataDir, "brain", SAY_KEY_FILE);
+  const key = existsSync(keyFile) ? readFileSync(keyFile, "utf8").trim() : null;
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/device`, {
+    headers: key ? { Authorization: `Bearer ${key}` } : {},
+  } as never);
   ws.binaryType = "arraybuffer";
   const inbox: HubMessage[] = [];
   let wake: (() => void) | null = null;

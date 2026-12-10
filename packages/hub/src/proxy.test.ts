@@ -24,6 +24,7 @@ function tempDir() {
 function start(opts: { allowHosts?: string[]; labDir?: string } = {}) {
   const lines: string[] = [];
   const serving: Serving = serve({
+    dev: true,
     port: 0,
     tokens: new TokenStore(tempDir()),
     log: (l) => lines.push(l),
@@ -55,7 +56,7 @@ describe("--allow-host", () => {
     const { serving, lines } = start();
     expect(status(await raw(serving.port, "/health", { Host: PROXY }))).toContain("403");
     expect(status(await raw(serving.port, "/health", { Host: "localhost:7970" }))).toContain("200");
-    expect(lines.filter((l) => l.includes("WARNING"))).toEqual([]);
+    expect(lines.filter((l) => l.includes("WARNING: --allow-host"))).toEqual([]);
   });
 
   test("an allowed host passes Host and Origin; others still don't", async () => {
@@ -74,9 +75,9 @@ describe("--allow-host", () => {
       status(await raw(port, "/health", { Host: PROXY, Origin: "https://attacker.example" })),
     ).toContain("403");
     // The warning says what is open.
-    const warning = lines.find((l) => l.includes("WARNING"))!;
+    const warning = lines.find((l) => l.includes("WARNING: --allow-host"))!;
     expect(warning).toContain(PROXY);
-    expect(warning).toContain("unsigned devices");
+    expect(warning).toContain("unpaired simulator");
   });
 
   test("a device socket from the allowed origin connects; the hub still binds loopback only", async () => {

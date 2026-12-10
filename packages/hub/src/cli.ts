@@ -28,6 +28,7 @@ import { appCommand } from "./cli-apps.ts";
 import { brainCommand, cheapCommand, sayCommand, TALK_HELP } from "./cli-talk.ts";
 import { VOICE_HELP, voiceCommand } from "./cli-voice.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
+import { pairCommand } from "./cli-pair.ts";
 import { DeviceStore } from "./devices.ts";
 import { loadLinkKey } from "./link-key.ts";
 import { serve } from "./server.ts";
@@ -58,14 +59,17 @@ ${TALK_HELP}${VOICE_HELP}
 Options:
   --port <n>          Port on 127.0.0.1 (default ${DEFAULT_PORT}, env OPENSHRIMP_PORT; 0 = any free port)
   --allow-host <name> Also answer to this host name (repeatable, env OPENSHRIMP_ALLOW_HOSTS): for a
-                      reverse proxy such as tailscale serve. Off by default; unsigned devices get in
+                      reverse proxy such as tailscale serve. Off by default; devices there pair too
   --lan <addr>[:port] serve: also listen on this address for devices (env OPENSHRIMP_LAN): /device
                       only, paired devices with a valid signature only. Off by default; the port
-                      defaults to --port. Not encrypted yet: a network you trust only
-  --remote-talk       serve: devices on the LAN listener and behind --allow-host may talk to the
-                      brain and answer its approvals too, and send their voice (default: only
-                      devices on this machine; the LAN link is not encrypted yet and the
-                      simulator has no sign-in)
+                      defaults to --port. Encrypted on protocol version 3; version 2 (released firmware) is not
+  --remote-talk       serve: every device may talk to the brain, answer its approvals and send its
+                      voice (default: devices on this machine, and paired devices on the
+                      encrypted link, protocol version 3)
+  --dev               serve: the development flag: the simulator (unsigned, or unpaired on
+                      version 3) gets in on loopback without pairing. Never on a hub you use
+  --keep-open         device pair: keep the window open for the next shrimp
+  --name <name>       device pair: the new device's name (else asked)
   --voice-idle <min>  serve: speech to text stops this many minutes after its last use (default
                       10, env OPENSHRIMP_VOICE_IDLE); it loads again when a device listens
   --format <f>        voice transcribe, voice say: pcm16 (default) or ima-adpcm
@@ -123,6 +127,8 @@ const BOOLEAN_OPTIONS = new Set([
   "no",
   "dismiss",
   "no-wait",
+  "keep-open",
+  "dev",
 ]);
 const LITERAL = "\u0000literal:";
 
@@ -192,6 +198,8 @@ async function main(argv: string[]): Promise<number> {
       no: { type: "boolean", default: false },
       dismiss: { type: "boolean", default: false },
       "no-wait": { type: "boolean", default: false },
+      "keep-open": { type: "boolean", default: false },
+      dev: { type: "boolean", default: false },
       lines: { type: "string", short: "n" },
       limit: { type: "string" },
       job: { type: "string" },
@@ -261,6 +269,19 @@ async function main(argv: string[]): Promise<number> {
       "usage: openshrimp token create [--name <name>] [--role assistant|watched] | list | revoke <id|name>",
     );
     return 1;
+  }
+
+  if (command === "device" && action === "pair" && !arg) {
+    if (port === 0) throw new Error("device pair needs the hub's real port (not 0)");
+    const store = new DeviceStore(configDir(values["config-dir"]));
+    return pairCommand({
+      port,
+      dataDir: dataDir(values["data-dir"]),
+      store,
+      keepOpen: values["keep-open"],
+      ...(values.name !== undefined ? { name: values.name } : {}),
+      ask: askLine,
+    });
   }
 
   if (command === "device") {
@@ -408,6 +429,7 @@ async function main(argv: string[]): Promise<number> {
       lan,
       lanAllowUnsigned: values["lan-allow-unsigned"],
       remoteTalk: values["remote-talk"],
+      dev: values.dev,
       agentsDoneAfterMs: agentsDoneAfter(values["agents-done-after"]),
       agentsOrder: order,
       voiceIdleMs: voiceIdle(values["voice-idle"]),
@@ -429,6 +451,11 @@ async function main(argv: string[]): Promise<number> {
       `  link    key ${linkKey.fingerprint}  (protocol version 3: /device?v=3, encrypted)`,
     );
     if (order === "fixed") console.log("  order   agents by arrival (--agents-order fixed)");
+    console.log(
+      values.dev
+        ? "  dev     --dev: the simulator gets in on loopback WITHOUT PAIRING (development only)"
+        : "  pair    openshrimp device pair  (every device pairs, the simulator too)",
+    );
     if (serving.lanUrl)
       console.log(
         `  LAN     ${serving.lanUrl}  (paired devices only; encrypted on protocol version 3, NOT ENCRYPTED on version 2${values["lan-allow-unsigned"] ? "; UNSIGNED version 2 devices allowed" : ""})`,
@@ -453,13 +480,25 @@ async function main(argv: string[]): Promise<number> {
       `  tokens  ${tokens.file}${tokens.list().length ? "" : "  (none yet: openshrimp token create)"}`,
     );
     console.log(
-      `  devices ${devices.file}${devices.list().length ? "" : "  (none paired: openshrimp device add)"}`,
+      `  devices ${devices.file}${devices.list().length ? "" : "  (none paired: openshrimp device pair)"}`,
     );
     return stopped;
   }
 
   console.error(`unknown command: ${positionals.join(" ")}\n\n${HELP}`);
   return 1;
+}
+
+/** One line from the terminal (null at the end of input). Not echoed anywhere else. */
+async function askLine(question: string): Promise<string | null> {
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const closed = new Promise<null>((r) => rl.once("close", () => r(null)));
+    return await Promise.race([rl.question(question), closed]);
+  } finally {
+    rl.close();
+  }
 }
 
 /** Ask for the role on a terminal; null when there is none (scripts pass `--role`) or no answer. */

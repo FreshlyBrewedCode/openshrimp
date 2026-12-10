@@ -30,6 +30,26 @@ import { renderable } from "./renderable.ts";
  */
 export type Link = "connecting" | "connected" | "reconnecting" | "unreachable" | "refused";
 
+/**
+ * Pairing as the simulator shows it (ADR 0010, section 3, "What each side shows"; #125). Null
+ * while it is not pairing (connected, or connecting to the hub it pinned).
+ */
+export type PairingView =
+  /** Not paired, no window open: it keeps asking. */
+  | { step: "looking" }
+  /** In a pairing session: the code to type on the hub. */
+  | { step: "code"; code: string; hub: string }
+  /** The code was typed: the PAKE runs. */
+  | { step: "checking"; hub: string }
+  /** Paired: the celebration, then it connects. */
+  | { step: "paired"; hub: string; name: string }
+  /** The code did not match: a new one after the pause. */
+  | { step: "failed"; failures: number; until: number }
+  /** Three failures: it waits for a press. */
+  | { step: "stopped" }
+  /** The pinned hub does not answer with its key (replaced, or someone in the middle). */
+  | { step: "cant-verify"; hub: string };
+
 export interface Held {
   define: Define;
   /** The same widget as a renderable spec (kept by identity while nothing changes). */
@@ -55,6 +75,8 @@ export interface DeviceState {
   hub: string | null;
   /** The link is encrypted (protocol version 3); false: the clear-text version 2. */
   encrypted: boolean;
+  /** Pairing on screen (the simulator's own screens, not the hub's); null: not pairing. */
+  pairing: PairingView | null;
   /** Hub clock minus device clock (ms): add it to the device clock for the hub's time. */
   clockOffset: number;
   widgets: Record<string, Held>;
@@ -81,6 +103,7 @@ export function initial(first: number): DeviceState {
     attempts: 0,
     hub: null,
     encrypted: false,
+    pairing: null,
     clockOffset: 0,
     widgets: {},
     scene: EMPTY_SCENE,

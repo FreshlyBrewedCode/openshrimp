@@ -11,6 +11,7 @@ import {
 } from "@openshrimp/os";
 import {
   encode,
+  isPairingType,
   MAX_DEVICE_MESSAGE,
   parseBinaryFrame,
   parseDeviceMessage,
@@ -110,6 +111,11 @@ export interface DeviceLink {
    * the clear-text version 2 link (today's released firmware), which starts with a challenge.
    */
   secure?: { hash: Uint8Array };
+  /**
+   * A tool on this machine that showed the hub's local key on the loopback listener (the say
+   * key, `openshrimp voice say`): an unsigned device that gets in without `--dev`.
+   */
+  localTool?: boolean;
 }
 
 /** What the transport calls on the hub for a connection. */
@@ -281,6 +287,7 @@ export class Hub {
     directory: DeviceDirectory;
     lanAllowUnsigned: boolean;
     failDelayMs: number;
+    dev: boolean;
   };
   /** Devices on the LAN listener or behind an `--allow-host` proxy may talk too (`--remote-talk`). */
   private readonly remoteTalk: boolean;
@@ -296,6 +303,11 @@ export class Hub {
       lanAllowUnsigned?: boolean;
       /** How long a failed sign-in waits before it is answered (default 1 s). */
       signInFailDelayMs?: number;
+      /**
+       * `serve --dev`, the development flag (ADR 0010): an unsigned device (version 2) or an
+       * unpaired key (version 3) gets in on loopback. Default false: paired devices only.
+       */
+      dev?: boolean;
       /**
        * Every device may say sentences to the brain and answer its approvals (default false:
        * devices on this machine and paired devices on an encrypted link may; see `mayTalk`).
@@ -320,6 +332,7 @@ export class Hub {
       directory: opts.devices ?? memoryDirectory(),
       lanAllowUnsigned: opts.lanAllowUnsigned ?? false,
       failDelayMs: opts.signInFailDelayMs ?? SIGN_IN_FAIL_DELAY_MS,
+      dev: opts.dev ?? false,
     };
     this.remoteTalk = opts.remoteTalk ?? false;
     // Load (or create) the hub id now: a broken `hub.json` fails at start, not at a sign-in.
@@ -856,6 +869,9 @@ export class Hub {
     if (text.length > MAX_DEVICE_MESSAGE) return this.error(d, "invalid", "message too large");
     const parsed = parseDeviceMessage(text);
     if (!parsed.ok) {
+      // A pairing message belongs inside a pair-mode link only (ADR 0010, section 5): fatal.
+      if (isPairingType(peekType(text)))
+        return this.fatal(d, "invalid", "a pairing message on a link that is not pairing");
       if (!d.hello) return this.fatal(d, "hello-first", `expected a hello: ${parsed.error}`);
       return this.error(d, "invalid", parsed.error);
     }
@@ -908,6 +924,8 @@ export class Hub {
       via: d.link.lan ? "lan" : "loopback",
       lanAllowUnsigned: this.signIn.lanAllowUnsigned,
       secure: d.link.secure !== undefined,
+      dev: this.signIn.dev,
+      localTool: d.link.localTool === true,
     });
     if (!verdict.ok) return this.refuse(d, verdict.code, verdict.message, verdict.log);
     // A connection keeps the identity it signed in with (a later hello may repeat it).
@@ -1169,4 +1187,13 @@ function resolved(value: unknown, state: unknown): unknown {
   if (typeof value === "object" && value !== null && "$state" in value)
     return getPointer(state, (value as { $state: string }).$state).value;
   return value;
+}
+
+/** The `t` of a JSON message, if it has one. */
+function peekType(text: string): unknown {
+  try {
+    return (JSON.parse(text) as { t?: unknown } | null)?.t;
+  } catch {
+    return undefined;
+  }
 }

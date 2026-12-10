@@ -19,7 +19,7 @@ const V1_TYPES = new Set([
 function boardOnCatalog1(elements: readonly string[] | undefined = V1_ELEMENTS) {
   const clock = new ManualClock(Date.UTC(2026, 11, 8, 9, 0));
   const lines: string[] = [];
-  const hub = new Hub({ clock, log: (l) => lines.push(l) });
+  const hub = new Hub({ dev: true, clock, log: (l) => lines.push(l) });
   const received: Record<string, unknown>[] = [];
   const handle = hub.connect({
     send: (text) => received.push(JSON.parse(text)),

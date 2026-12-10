@@ -23,7 +23,13 @@ function dirs() {
 }
 
 async function startHub(d: ReturnType<typeof dirs>) {
-  const s = serve({ port: 0, tokens: new TokenStore(d.config), dataDir: d.data, log: () => {} });
+  const s = serve({
+    dev: true,
+    port: 0,
+    tokens: new TokenStore(d.config),
+    dataDir: d.data,
+    log: () => {},
+  });
   let stopped = false;
   const stop = async () => {
     if (!stopped) await s.stop();

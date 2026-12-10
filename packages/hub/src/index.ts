@@ -72,3 +72,16 @@ export {
 export { TokenStore } from "./tokens.ts";
 /** For tests of other packages (the lab's end-to-end runs): a scripted brain, no model. */
 export { FakeBrain, type FakeTurn } from "./brain/index.ts";
+export {
+  MAX_FAILURES,
+  Pairing,
+  WINDOW_MS,
+  type NewDevice,
+  type PairingChannel,
+  type PairingEvent,
+  type PairingFlow,
+  type PairingSecret,
+  type PendingPairing,
+} from "./pairing.ts";
+export { handlePair, LoopbackFlow, PAIR_PATH } from "./pair-api.ts";
+export { pairCommand, proposedName, type PairOptions } from "./cli-pair.ts";

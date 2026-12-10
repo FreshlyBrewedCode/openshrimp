@@ -7,7 +7,7 @@ import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.t
 function setup() {
   const clock = new ManualClock();
   const lines: string[] = [];
-  const hub = new Hub({ clock, log: (l) => lines.push(l) });
+  const hub = new Hub({ dev: true, clock, log: (l) => lines.push(l) });
   return { clock, hub, lines };
 }
 
@@ -25,7 +25,7 @@ const ok = <T>(r: ({ ok: true } & T) | { ok: false; error: string }): T => {
 describe("welcome", () => {
   test("it carries the hub's clock and its time zone, for the device's clock (#94)", () => {
     const clock = new ManualClock();
-    const hub = new Hub({ clock, utcOffset: (ms) => (ms === clock.now() ? 60 : 0) });
+    const hub = new Hub({ dev: true, clock, utcOffset: (ms) => (ms === clock.now() ? 60 : 0) });
     const d = ready(hub);
     expect(d.take()[0]).toEqual({
       t: "welcome",

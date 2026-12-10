@@ -24,6 +24,7 @@ function start(opts: { mcpFullSchema?: boolean } = {}) {
   const tokens = new TokenStore(dir);
   const lines: string[] = [];
   const serving: Serving = serve({
+    dev: true,
     port: 0,
     tokens,
     log: (l) => lines.push(l),

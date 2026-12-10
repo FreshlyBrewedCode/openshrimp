@@ -279,7 +279,7 @@ describe("connect claude-code", () => {
   test("the hooks work with what connect wrote (end to end with a real hub)", async () => {
     const config = tempDir("config");
     const { bin } = stubClaude();
-    const serving = serve({ port: 0, tokens: new TokenStore(config), log: () => {} });
+    const serving = serve({ dev: true, port: 0, tokens: new TokenStore(config), log: () => {} });
     try {
       const port = String(serving.port);
       expect(
@@ -312,7 +312,12 @@ describe("connect claude-code", () => {
 
 describe("connect checks whether the hub runs", () => {
   test("probeHub finds a running hub by /health and nothing on a closed port", async () => {
-    const serving = serve({ port: 0, tokens: new TokenStore(tempDir("config")), log: () => {} });
+    const serving = serve({
+      dev: true,
+      port: 0,
+      tokens: new TokenStore(tempDir("config")),
+      log: () => {},
+    });
     const port = serving.port;
     try {
       expect(await probeHub(port)).toMatchObject({ port });

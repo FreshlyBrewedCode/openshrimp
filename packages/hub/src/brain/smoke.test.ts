@@ -33,6 +33,7 @@ describe.skipIf(!SMOKE)("the real brain (smoke test, opt-in)", () => {
     );
     const lines: string[] = [];
     const serving = serve({
+      dev: true,
       port: 0,
       tokens: new TokenStore(config),
       dataDir: data,

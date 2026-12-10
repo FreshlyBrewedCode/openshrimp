@@ -17,7 +17,7 @@ function setup(opts: { doneAfterMs?: number } = {}) {
   const clock = new ManualClock();
   const lines: string[] = [];
   const log = (l: string) => lines.push(l);
-  const hub = new Hub({ clock, log });
+  const hub = new Hub({ dev: true, clock, log });
   const agents = new Agents(hub, clock, { ...opts, log });
   const d = new FakeDevice(hub);
   d.send(hello());

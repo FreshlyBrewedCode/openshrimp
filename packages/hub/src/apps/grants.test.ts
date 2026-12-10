@@ -21,7 +21,7 @@ afterEach(() => {
 function world(autoApprove?: AppGrant[], dir = mkdtempSync(join(tmpdir(), "openshrimp-grants-"))) {
   if (!dirs.includes(dir)) dirs.push(dir);
   const clock = new ManualClock(Date.UTC(2026, 11, 7, 17, 0));
-  const hub = new Hub({ clock });
+  const hub = new Hub({ dev: true, clock });
   const data = openData(dir, { clock, timeZone: "Europe/Berlin" });
   const apps = new AppRuntime({ hub, data, clock, ...(autoApprove ? { autoApprove } : {}) });
   apps.start();

@@ -4,6 +4,8 @@ import {
   fromBase64url,
   parseHubIntro,
   parseHubMessage,
+  parsePairHubMessage,
+  type PairDeviceMessage,
   PLAIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   toBase64url,
@@ -21,7 +23,9 @@ import {
   resendable,
   type Action,
   type DeviceState,
+  type PairingView,
 } from "./state.ts";
+import type { Pin, PinStore } from "./secure.ts";
 
 /**
  * The simulator as a device: a small client of `@openshrimp/protocol`. It sends `hello`, keeps
@@ -67,15 +71,44 @@ export interface ClientOptions {
 export interface SecureOptions {
   /** The link module (WebAssembly): `loadLink` in the browser, `linkSync` in Bun. */
   link: () => LinkModule | Promise<LinkModule>;
-  /**
-   * The hub's link key (32 bytes), asked before every connection. **Development path** until
-   * pairing pins it (the pairing task removes this): `fetchHubKey` asks the hub that serves the
-   * page. Null: the hub has none to give (an older hub): speak version 2.
-   */
-  hubKey: (url: string) => Promise<Uint8Array | null>;
   /** This simulator's Ed25519 seed (32 bytes): its identity, kept by the page. */
   seed: Uint8Array;
+  /** The hub this simulator paired with, per hub URL (secure.ts `pinStore`). */
+  pins: PinStore;
+  /**
+   * The development path (`serve --dev` only): the hub's key without pairing (`fetchDevKey`);
+   * null when the hub gives none, and then the simulator pairs. Absent: always pair.
+   */
+  devKey?: (url: string) => Promise<Uint8Array | null>;
+  /** The pause after a wrong code before it asks with a new one (default 10 s, ADR 0010). */
+  failurePauseMs?: number;
+  /** How often it asks while no pairing window is open (default 2 s). */
+  lookingMs?: number;
+  /** How long "Paired" shows before it connects (default 1.5 s). */
+  pairedMs?: number;
 }
+
+/** How a version 3 connection is meant. */
+type Plan =
+  | { mode: "connect"; link: LinkModule; key: Uint8Array; pin: Pin | null }
+  | { mode: "pair"; link: LinkModule };
+
+/** What a socket's close means, decided before it closes. */
+interface Ending {
+  /** Try again after this long (instead of the backoff). */
+  retryMs?: number;
+  /** Do not try again (three failed codes: a press restarts). */
+  stop?: boolean;
+  /** What the pairing screen shows meanwhile. */
+  pairing?: PairingView;
+  /** Not a lost hub: keep the link "connecting" rather than "unreachable". */
+  quiet?: boolean;
+  /** The hub refused this key (`not-paired`) and the simulator forgot it: not a final refusal. */
+  unrefuse?: boolean;
+}
+
+/** Failed codes in a row before the simulator stops and waits for a press (ADR 0010). */
+export const MAX_PAIR_FAILURES = 3;
 
 /** 0.5 s, 1 s, 2 s, then every 4 s: quick to find a hub that just started, calm otherwise. */
 export const BACKOFF_MS = [500, 1000, 2000, 4000] as const;
@@ -90,6 +123,12 @@ export class DeviceClient {
   private readonly opts: Required<Omit<ClientOptions, "secure">> & Pick<ClientOptions, "secure">;
   /** How a text message goes out on the current socket (sealed on version 3). */
   private transmit: ((text: string) => void) | null = null;
+  /** What the current socket's close means (set by the version 3 paths before they close). */
+  private ending: Ending | null = null;
+  /** Wrong codes in a row (the shrimp's side of the attempt limits). */
+  private pairFailures = 0;
+  /** Pair-mode tries without a window since the last session. */
+  private lookingTries = 0;
 
   constructor(opts: ClientOptions) {
     this.opts = {
@@ -117,12 +156,16 @@ export class DeviceClient {
     return () => void this.listeners.delete(fn);
   };
 
+  /** The device's own clock (what the pairing screens' pauses count on). */
+  deviceNow = (): number => this.opts.clock();
+
   /** The clock time values count from: the device's, corrected by the hub's (from `welcome`). */
   now = (): number => clockOf(this.state, this.opts.clock());
 
   // ---------- what the person does ----------
 
   press(button: "top" | "middle" | "bottom", press: "short" | "long") {
+    if (this.state.pairing?.step === "stopped") return this.retryPairing();
     this.send({ kind: "button", button, press });
   }
   choose(widget: string, element: string, value: string) {
@@ -190,25 +233,36 @@ export class DeviceClient {
     this.set(attempting(this.state));
     const secure = this.opts.secure;
     if (!secure) return this.open(null);
-    // Version 3 needs the module and the hub's key first; either missing: version 2.
-    void Promise.all([secure.link(), secure.hubKey(this.opts.url)])
-      .then(([link, key]) => (key ? { link, key, seed: secure.seed } : null))
+    // Version 3: to the pinned hub (NK); else, under the hub's --dev, to the key it gives
+    // (NK, unpaired); else pair (NX) and show the code.
+    void (async (): Promise<Plan> => {
+      const link = await secure.link();
+      const pin = secure.pins.get(this.opts.url);
+      if (pin) return { mode: "connect", link, key: fromBase64url(pin.key, 32)!, pin };
+      const dev = secure.devKey ? await secure.devKey(this.opts.url) : null;
+      if (dev) return { mode: "connect", link, key: dev, pin: null };
+      return { mode: "pair", link };
+    })()
       .catch(() => null)
-      .then((v3) => {
-        if (this.running && this.timer === null && !this.socket) this.open(v3);
+      .then((plan) => {
+        if (!this.running || this.timer !== null || this.socket) return;
+        if (!plan) return this.lost();
+        this.open(plan);
       });
   }
 
-  private open(v3: { link: LinkModule; key: Uint8Array; seed: Uint8Array } | null) {
+  private open(plan: Plan | null) {
     let socket: Socket;
     try {
-      socket = this.opts.open(v3 ? withV3(this.opts.url) : this.opts.url);
+      socket = this.opts.open(plan ? withV3(this.opts.url) : this.opts.url);
     } catch {
       this.lost();
       return;
     }
     this.socket = socket;
-    if (v3) this.handshake(socket, v3);
+    this.ending = null;
+    if (plan?.mode === "connect") this.handshake(socket, plan);
+    else if (plan?.mode === "pair") this.pair(socket, plan);
     else {
       this.transmit = (text) => socket.send(text);
       socket.onopen = () => socket.send(encode(this.hello()));
@@ -223,15 +277,25 @@ export class DeviceClient {
     socket.onerror = () => {};
   }
 
-  /** Version 3: frame 1, the hub's frame 2, then a signed hello and sealed messages. */
-  private handshake(socket: Socket, v3: { link: LinkModule; key: Uint8Array; seed: Uint8Array }) {
+  /** Version 3, connect mode (NK): frame 1, the hub's frame 2, a signed hello, sealed messages. */
+  private handshake(socket: Socket, plan: Extract<Plan, { mode: "connect" }>) {
+    const { link: mod, key, pin } = plan;
+    const seed = this.opts.secure!.seed;
     socket.binaryType = "arraybuffer";
-    const hs = v3.link.DeviceHandshake.connect(v3.key);
+    const hs = mod.DeviceHandshake.connect(key);
     let link: SecureLink | null = null;
+    let opened = false;
     this.transmit = (text) => {
       if (link) socket.send(link.sealText(text));
     };
-    socket.onopen = () => socket.send(hs.frame1);
+    socket.onopen = () => {
+      opened = true;
+      socket.send(hs.frame1);
+      // The pinned hub answers frame 1 at once. A close without frame 2 after the socket opened
+      // means it could not prove it holds the key: "Can't verify the hub" (ADR 0010). It keeps
+      // retrying with the backoff and never unpins by itself.
+      if (pin) this.ending = { pairing: { step: "cant-verify", hub: pin.hub } };
+    };
     socket.onmessage = (e) => {
       // A text frame: a hub that does not speak version 3 here (a version 2 challenge).
       if (typeof e.data === "string" || !(e.data instanceof ArrayBuffer)) return socket.close();
@@ -242,30 +306,211 @@ export class DeviceClient {
           const intro = parseHubIntro(new TextDecoder().decode(done.payload));
           const hubId = intro.ok ? fromBase64url(intro.message.hubId, 16) : null;
           if (!hubId) throw new Error("no hub message in frame 2");
+          if (pin && intro.ok && intro.message.hubId !== pin.hubId)
+            throw new Error("another hub id than the one pinned");
           link = new SecureLink(done.takeLink());
-          const sig = v3.link.sign(v3.seed, MODE.connect, hubId, done.hash);
+          this.ending = null;
+          const sig = mod.sign(seed, MODE.connect, hubId, done.hash);
           const hello: Hello = {
             ...this.hello(),
             v: PROTOCOL_VERSION,
-            key: toBase64url(v3.link.devicePublicKey(v3.seed)),
+            key: toBase64url(mod.devicePublicKey(seed)),
             sig: toBase64url(sig),
           };
           done.free();
           socket.send(link.sealText(encode(hello)));
         } catch {
           // The hub's key did not match, or frame 2 was not ours: drop the link and retry.
+          if (pin) this.ending = { pairing: { step: "cant-verify", hub: pin.hub } };
           socket.close();
         }
         return;
       }
-      let opened: ReturnType<SecureLink["open"]>;
+      let m: ReturnType<SecureLink["open"]>;
       try {
-        opened = link.open(frame);
+        m = link.open(frame);
       } catch {
         return socket.close();
       }
-      if (opened.kind === "text") this.handle(opened.text, socket, true);
+      if (m.kind !== "text") return;
+      // The hub removed this simulator (`device remove`): forget the hub and pair again.
+      const r = parseHubMessage(m.text);
+      if (r.ok && r.message.t === "error" && r.message.code === "not-paired" && pin) {
+        this.opts.secure!.pins.forget(this.opts.url);
+        this.ending = { retryMs: 0, pairing: { step: "looking" }, unrefuse: true };
+        return socket.close();
+      }
+      this.handle(m.text, socket, true);
     };
+    void opened;
+  }
+
+  /**
+   * Version 3, pair mode (NX), the way a board pairs (ADR 0010, section 3): frame 1; frame 2
+   * carries the hub's key; draw a fresh code and show it; the hub's `pake-start` (from the code
+   * typed on the hub) gets the device's SPAKE2 reply and mac; the hub's `pake-confirm` is
+   * checked before the device says who it is (`pair`, signed over `h`); `paired` pins the hub
+   * and the device reconnects with NK. No window open: the hub closes without a word, and the
+   * simulator asks again in a moment.
+   */
+  private pair(socket: Socket, plan: Extract<Plan, { mode: "pair" }>) {
+    const { link: mod } = plan;
+    const secure = this.opts.secure!;
+    const seed = secure.seed;
+    socket.binaryType = "arraybuffer";
+    const hs = mod.DeviceHandshake.pair();
+    // Quick at first (the person just ran `device pair`), calmer after a minute of no window.
+    this.lookingTries++;
+    const looking: Ending = {
+      retryMs: (secure.lookingMs ?? 2000) * (this.lookingTries > 30 ? 3 : 1),
+      pairing: { step: "looking" },
+      quiet: true,
+    };
+    this.ending = looking;
+    if (!this.state.pairing) this.set({ ...this.state, pairing: { step: "looking" } });
+    let session: {
+      link: SecureLink;
+      hash: Uint8Array;
+      hubId: Uint8Array;
+      hubKey: Uint8Array;
+      hub: string;
+      code: string;
+      pake: ReturnType<LinkModule["DevicePake"]["reply"]> | null;
+    } | null = null;
+    const show = (pairing: PairingView) => this.set({ ...this.state, pairing });
+    const send = (m: PairDeviceMessage) =>
+      session && socket.send(session.link.sealText(JSON.stringify(m)));
+    socket.onopen = () => socket.send(hs.frame1);
+    socket.onmessage = (e) => {
+      if (typeof e.data === "string" || !(e.data instanceof ArrayBuffer)) return socket.close();
+      const frame = new Uint8Array(e.data);
+      try {
+        if (!session) {
+          const done = hs.finish(frame);
+          const intro = parseHubIntro(new TextDecoder().decode(done.payload));
+          const hubId = intro.ok ? fromBase64url(intro.message.hubId, 16) : null;
+          if (!intro.ok || !hubId) throw new Error("no hub message in frame 2");
+          const code = mod.drawCode();
+          session = {
+            link: new SecureLink(done.takeLink()),
+            hash: done.hash,
+            hubId,
+            hubKey: done.hubKey,
+            hub: intro.message.name,
+            code,
+            pake: null,
+          };
+          done.free();
+          // The code lives as long as this link: a link that ends without pairing ends it.
+          this.lookingTries = 0;
+          this.ending = { ...looking, retryMs: 500 };
+          return show({ step: "code", code, hub: session.hub });
+        }
+        const opened = session.link.open(frame);
+        if (opened.kind !== "text") return;
+        const r = parsePairHubMessage(opened.text);
+        if (!r.ok) throw new Error(r.error);
+        const m = r.message;
+        if (m.t === "pake-start" && !session.pake) {
+          const pake = mod.DevicePake.reply(
+            "code",
+            new TextEncoder().encode(session.code),
+            session.hash,
+            fromBase64url(m.m)!,
+          );
+          session.pake = pake;
+          send({ t: "pake-reply", m: toBase64url(pake.message), mac: toBase64url(pake.mac) });
+          return show({ step: "checking", hub: session.hub });
+        }
+        if (m.t === "pake-confirm" && session.pake) {
+          // Throws on a fake hub's mac: the identity is never sent.
+          session.pake.confirm(fromBase64url(m.mac)!);
+          session.pake = null;
+          const key = mod.devicePublicKey(seed);
+          const sig = mod.sign(seed, MODE.pair, session.hubId, session.hash);
+          const h = this.hello();
+          return send({
+            t: "pair",
+            v: PROTOCOL_VERSION,
+            device: h.device,
+            profile: h.profile,
+            firmware: h.firmware,
+            key: toBase64url(key),
+            sig: toBase64url(sig),
+          });
+        }
+        if (m.t === "pake-fail") return this.pairFailed(socket);
+        if (m.t === "paired") {
+          secure.pins.set(this.opts.url, {
+            hubId: toBase64url(session.hubId),
+            key: toBase64url(session.hubKey),
+            hub: session.hub,
+            name: m.name,
+          });
+          this.pairFailures = 0;
+          const pairing: PairingView = { step: "paired", hub: session.hub, name: m.name };
+          this.ending = { retryMs: secure.pairedMs ?? 1500, pairing, quiet: true };
+          show(pairing);
+          return socket.close();
+        }
+        throw new Error(`${m.t} out of order`);
+      } catch {
+        // A frame that does not verify, a fake hub's mac, a message out of order: a failure
+        // on this side (the hub sees the link drop).
+        if (session?.pake || session) return this.pairFailed(socket);
+        socket.close();
+      }
+    };
+  }
+
+  /** A wrong code (or a hub whose mac did not match): pause, then a new code; three: stop. */
+  private pairFailed(socket: Socket) {
+    const secure = this.opts.secure!;
+    this.pairFailures++;
+    if (this.pairFailures >= MAX_PAIR_FAILURES)
+      this.ending = { stop: true, pairing: { step: "stopped" }, quiet: true };
+    else {
+      const pause = secure.failurePauseMs ?? 10_000;
+      this.ending = {
+        retryMs: pause,
+        pairing: { step: "failed", failures: this.pairFailures, until: this.opts.clock() + pause },
+        quiet: true,
+      };
+    }
+    this.set({ ...this.state, pairing: this.ending.pairing! });
+    socket.close();
+  }
+
+  /** The hub this simulator paired with (version 3), if any. */
+  get pinned(): Pin | null {
+    return this.opts.secure?.pins.get(this.opts.url) ?? null;
+  }
+
+  /** Forget the pinned hub (the person's "Forget hub"): pair again. */
+  forgetHub() {
+    this.opts.secure?.pins.forget(this.opts.url);
+    this.pairFailures = 0;
+    this.restart({ step: "looking" });
+  }
+
+  /** After three failed codes: a press tries again (ADR 0010: "press to try again"). */
+  private retryPairing() {
+    this.pairFailures = 0;
+    this.restart({ step: "looking" });
+  }
+
+  private restart(pairing: PairingView) {
+    const socket = this.socket;
+    this.socket = null;
+    this.transmit = null;
+    if (socket) {
+      socket.onclose = socket.onmessage = socket.onerror = socket.onopen = null;
+      socket.close();
+    }
+    if (this.timer !== null) this.opts.clearTimer(this.timer);
+    this.timer = null;
+    this.set({ ...this.state, link: "connecting", hub: null, pairing });
+    if (this.running) this.connect();
   }
 
   /** One message from the hub, on either version. */
@@ -275,7 +520,7 @@ export class DeviceClient {
     if (!r.ok) return;
     const wasConnected = this.state.link === "connected";
     const next = receive(this.state, r.message, this.opts.clock());
-    this.set(r.message.t === "welcome" ? { ...next, encrypted } : next);
+    this.set(r.message.t === "welcome" ? { ...next, encrypted, pairing: null } : next);
     if (r.message.t === "welcome" && !wasConnected) {
       this.failures = 0;
       // After a reconnect: what the hub never acknowledged, if it is still fresh.
@@ -286,8 +531,19 @@ export class DeviceClient {
   private lost() {
     this.socket = null;
     this.transmit = null;
-    this.set(closed(this.state));
-    if (!this.running || this.state.link === "refused") return;
+    const end = this.ending;
+    this.ending = null;
+    let next = closed(end?.unrefuse ? { ...this.state, link: "connecting" } : this.state);
+    if (end?.pairing !== undefined) next = { ...next, pairing: end.pairing };
+    // Pairing's own waits are not a lost hub: the screen says what is going on.
+    if (end?.quiet && next.link === "unreachable") next = { ...next, link: "connecting" };
+    this.set(next);
+    if (!this.running || end?.stop) return;
+    if (end?.retryMs !== undefined) {
+      this.timer = this.opts.setTimer(() => this.connect(), end.retryMs);
+      return;
+    }
+    if (this.state.link === "refused") return;
     const { backoff } = this.opts;
     const wait = backoff[Math.min(this.failures, backoff.length - 1)]!;
     this.failures++;

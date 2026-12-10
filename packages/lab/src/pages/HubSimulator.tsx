@@ -18,6 +18,7 @@ import {
 import { dotsAt } from "../sim/dots.ts";
 import { useMotion, type WidgetInput } from "../sim/SceneView.tsx";
 import { Overlay } from "../sim/Overlay.tsx";
+import { PairingScreen } from "../sim/PairingScreen.tsx";
 import {
   begin,
   createOverlay,
@@ -176,7 +177,14 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       : client.toggle(w.widget, w.element, w.value === true);
   const pressed = useButtonKeys(onButton, undefined, onButtonDown);
   const talk = state.talk;
-  const overlay = <Overlay overlay={ov} now={wall} />;
+  // Not paired yet (or the hub it pinned can't be verified): the simulator's own pairing
+  // screens instead of the hub's scene (#125).
+  const overlay =
+    state.pairing && state.link !== "connected" ? (
+      <PairingScreen pairing={state.pairing} now={client.deviceNow()} />
+    ) : (
+      <Overlay overlay={ov} now={wall} />
+    );
 
   const bare = new URLSearchParams(location.search).has("bare");
   const frame = frameAt(motion.transition, anim);
@@ -207,6 +215,14 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
           <i aria-hidden="true" />
           <span>{link.text}</span>
         </output>
+        {client.pinned && (
+          <p className="desc sim-pair">
+            Paired with {client.pinned.hub} as “{client.pinned.name}” (this browser keeps the key).{" "}
+            <button type="button" className="sim-forget" onClick={() => client.forgetHub()}>
+              Forget hub
+            </button>
+          </p>
+        )}
         <p className="desc">
           The screen shows what the hub sends. Buttons and touches go back to it. Agents, MCP tools
           and the HTTP API change it; see docs/agents/hub.md.

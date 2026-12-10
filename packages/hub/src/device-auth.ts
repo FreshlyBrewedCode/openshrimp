@@ -21,13 +21,14 @@ import {
  * - A signed `hello` is checked everywhere: the signature first, then whether the key is paired.
  *   Only someone holding the private key can tell "not paired" from "bad signature", so the
  *   answer gives nothing away (and a device can show "not paired" with its fingerprint).
- * - An unsigned `hello` gets in on loopback (the simulator, until it pairs in step 2), and on
- *   the LAN listener only with the temporary `--lan-allow-unsigned` (goes away with the pairing task (D4, to be filed)).
+ * - An unsigned `hello` gets in on loopback only under `serve --dev` (the development flag:
+ *   the lab's dev flow and `bun run demo`; ADR 0010, "the simulator pairs like a board"), or
+ *   from a local tool that shows the hub's local key (`openshrimp voice say`); on the LAN
+ *   listener only with the temporary `--lan-allow-unsigned`.
  * - Version 3 (the encrypted link, `secure-link.ts`): `hello` must be signed, over the handshake
- *   hash instead of a nonce. A signed but **unpaired** key gets in where an unsigned device would
- *   in version 2 (loopback, the simulator's development path until it pairs, #103 task 3),
- *   identified by its fingerprint but not as a paired device; on the LAN listener it is
- *   `not-paired`.
+ *   hash instead of a nonce. A signed but **unpaired** key gets in on loopback under `--dev`
+ *   only, identified by its fingerprint but not as a paired device; otherwise it is
+ *   `not-paired` (the simulator then pairs, #125).
  * - Refusals are logged with the key's fingerprint, never the whole key.
  */
 
@@ -160,6 +161,10 @@ export function checkSignIn(
     lanAllowUnsigned?: boolean;
     /** Version 3: the encrypted link; `nonce` is then the handshake hash. */
     secure?: boolean;
+    /** `serve --dev`: an unsigned or unpaired device gets in on loopback. */
+    dev?: boolean;
+    /** The connection showed the hub's local key (a tool on this machine, `voice say`). */
+    localTool?: boolean;
   },
 ): SignInVerdict {
   const base = {
@@ -181,6 +186,14 @@ export function checkSignIn(
         code: "sign-in",
         message: "this listener lets in signed devices only: send key and sig in hello",
         log: "unsigned hello on the LAN listener",
+      };
+    if (ctx.via === "loopback" && !ctx.dev && !ctx.localTool)
+      return {
+        ok: false,
+        code: "sign-in",
+        message:
+          "this hub lets in paired devices only: pair it (openshrimp device pair), or start the hub with --dev",
+        log: "unsigned hello without --dev",
       };
     return {
       ok: true,
@@ -207,10 +220,10 @@ export function checkSignIn(
       log: `bad signature for key ${fp}`,
     };
   const paired = ctx.directory.lookup(hello.key!);
-  // Version 3, not paired, on loopback: in as the simulator is in version 2 (development path,
-  // until pairing exists). No `key`: it is not a paired device's connection (no "one key, one
+  // Version 3, not paired, on loopback under --dev: in, as the unsigned simulator is (the
+  // development flag). No `key`: it is not a paired device's connection (no "one key, one
   // connection", no `device remove` check), only a fingerprint for the log.
-  if (!paired && ctx.secure && ctx.via === "loopback")
+  if (!paired && ctx.secure && ctx.via === "loopback" && ctx.dev)
     return {
       ok: true,
       who: { ...base, name: null, fingerprint: fp, key: null },
@@ -221,7 +234,7 @@ export function checkSignIn(
       ok: false,
       code: "not-paired",
       message: `not paired: key ${fp}`,
-      log: `key ${fp} is not paired (openshrimp device add <name> <key>)`,
+      log: `key ${fp} is not paired (openshrimp device pair)`,
     };
   return {
     ok: true,

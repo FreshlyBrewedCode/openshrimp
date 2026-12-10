@@ -35,6 +35,7 @@ function start(opts: Partial<ServeOptions> = {}, prepare?: (dir: string) => void
   const devices = new DeviceStore(dir);
   const lines: string[] = [];
   const serving: Serving = serve({
+    dev: true,
     port: 0,
     tokens,
     devices,
@@ -111,7 +112,7 @@ describe("the hub's link key", () => {
     expect(all).not.toContain(Buffer.from(serving.linkKey.private).toString("hex"));
   });
 
-  test("GET /link-key: the public key for the simulator (loopback and its origins only)", async () => {
+  test("GET /link-key under --dev: the public key for the simulator (loopback and its origins only)", async () => {
     const { serving, lanUrl } = start();
     const r = await fetch(`${serving.url}/link-key`, {
       headers: { Origin: "http://127.0.0.1:7971" },
@@ -120,6 +121,7 @@ describe("the hub's link key", () => {
     const body = (await r.json()) as Record<string, unknown>;
     expect(body).toEqual({
       v: 3,
+      dev: true,
       key: toBase64url(serving.linkKey.public),
       fingerprint: serving.linkKey.fingerprint,
       hubId: toBase64url(serving.hub.hubId),

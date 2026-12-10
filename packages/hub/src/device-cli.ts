@@ -1,13 +1,19 @@
 import type { DeviceStore } from "./devices.ts";
 
-/** `openshrimp device …`: pairing by hand (ADR 0009, step 1). */
+/**
+ * `openshrimp device …`: pairing by hand (ADR 0009, step 1), the list and removal. `device pair`
+ * (the typed code, ADR 0010) is in cli-pair.ts: it needs the running hub.
+ */
 
-export const DEVICE_HELP = `  device add <name> <key>        Pair a device by hand: its Ed25519 public key (base64url)
-  device list                    List paired devices (name, fingerprint, added, last seen)
+export const DEVICE_HELP = `  device pair [--name <name>] [--keep-open]
+                                 Pair a shrimp (or the simulator) by the six digits it shows:
+                                 opens the running hub's pairing window for 5 minutes
+  device add <name> <key>        Pair a device by hand: its Ed25519 public key (base64url)
+  device list                    List paired devices (name, fingerprint, how, last seen)
   device remove <name>           Unpair a device; a running hub closes its connection
 `;
 export const DEVICE_USAGE =
-  "usage: openshrimp device add <name> <public key> | list | remove <name>";
+  "usage: openshrimp device pair [--name <name>] [--keep-open] | add <name> <public key> | list | remove <name>";
 
 /** Runs a device command; null when the arguments don't make one (print the usage). */
 export function deviceCommand(
@@ -24,11 +30,22 @@ export function deviceCommand(
   }
   if (action === "list" && !arg) {
     const all = store.list();
-    if (all.length === 0)
-      say("No paired devices. Pair one with: openshrimp device add <name> <key>");
-    for (const d of all)
+    if (all.length === 0) say("No paired devices. Pair one with: openshrimp device pair");
+    for (const d of all) {
+      const how = d.via
+        ? `paired by ${d.via} ${d.pairedAt ?? d.added}`
+        : `added by hand ${d.added}`;
+      const what = d.firmware?.startsWith("lab") ? "  simulator" : "";
       say(
-        `${d.name}  ${d.fingerprint}  added ${d.added}  last seen ${d.lastSeen ?? "never"}  key ${d.key}`,
+        `${d.name}  ${d.fingerprint}${what}  ${how}  last seen ${d.lastSeen ?? "never"}  key ${d.key}`,
+      );
+    }
+    // A simulator whose browser storage was cleared paired again under a new key; its old entry
+    // stays until it is removed.
+    const sims = all.filter((d) => d.firmware?.startsWith("lab"));
+    if (sims.length > 1)
+      say(
+        `${sims.length} simulators: a browser that lost its storage pairs again with a new key. Remove the ones not seen lately: openshrimp device remove <name>`,
       );
     return 0;
   }

@@ -78,6 +78,7 @@ async function start(
   let client: Promise<Client> | null = null;
   let url = "";
   const serving = serve({
+    dev: true,
     port: 0,
     tokens: new TokenStore(config),
     log: (l) => lines.push(l),

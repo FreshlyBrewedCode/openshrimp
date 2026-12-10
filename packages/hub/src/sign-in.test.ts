@@ -26,6 +26,7 @@ function setup(
     seen: (key) => void seen.push(key),
   };
   const hub = new Hub({
+    dev: true,
     clock,
     log: (l) => lines.push(l),
     devices: directory,

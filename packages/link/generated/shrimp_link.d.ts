@@ -106,7 +106,8 @@ export class HubPake {
      */
     finish(device_message: Uint8Array | number[], device_mac: Uint8Array | number[]): Uint8Array;
     /**
-     * Start with the secret the user brought (`kind` "code": six ASCII digits; "qr": 16 bytes).
+     * Start with the secret the user brought (`kind` "code": six ASCII digits; "qr": 16 bytes;
+     * "join": a phone's 16-byte enrolment secret, ADR 0014).
      */
     static start(kind: string, secret_bytes: Uint8Array | number[], hash: Uint8Array | number[]): HubPake;
     /**

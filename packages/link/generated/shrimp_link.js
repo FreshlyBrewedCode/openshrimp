@@ -384,7 +384,8 @@ export class HubPake {
         return v1;
     }
     /**
-     * Start with the secret the user brought (`kind` "code": six ASCII digits; "qr": 16 bytes).
+     * Start with the secret the user brought (`kind` "code": six ASCII digits; "qr": 16 bytes;
+     * "join": a phone's 16-byte enrolment secret, ADR 0014).
      * @param {string} kind
      * @param {Uint8Array | number[]} secret_bytes
      * @param {Uint8Array | number[]} hash

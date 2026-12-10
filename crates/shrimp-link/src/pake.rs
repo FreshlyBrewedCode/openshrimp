@@ -10,7 +10,9 @@
 //!
 //! The construction, byte for byte:
 //!
-//! - **Password:** ASCII `code:` · six ASCII digits, or ASCII `qr:` · the QR code's 16 bytes.
+//! - **Password:** ASCII `code:` · six ASCII digits, ASCII `qr:` · the QR code's 16 bytes, or
+//!   ASCII `join:` · the 16-byte enrolment secret the hub drew for a phone (ADR 0014; the roles
+//!   turn around: the hub drew it, the phone brings it, which SPAKE2 does not mind).
 //! - **Identities:** ASCII `openshrimp/pair/hub` · `h` for side A (the hub), ASCII
 //!   `openshrimp/pair/device` · `h` for side B (the device). The crate hashes both into its
 //!   transcript, so the key `K` belongs to this Noise session and no other.
@@ -42,6 +44,8 @@ pub const MAC_LEN: usize = 32;
 pub const QR_SECRET_LEN: usize = 16;
 /// The digits of a code.
 pub const CODE_LEN: usize = 6;
+/// A phone's enrolment secret (ADR 0014): 128 bits the hub drew, used once.
+pub const JOIN_SECRET_LEN: usize = 16;
 
 const ID_HUB: &[u8] = b"openshrimp/pair/hub";
 const ID_DEVICE: &[u8] = b"openshrimp/pair/device";
@@ -54,6 +58,8 @@ pub enum Secret<'a> {
     Code(&'a [u8]),
     /// The 16-byte secret of its QR code.
     Qr(&'a [u8]),
+    /// A phone's enrolment secret (16 bytes, drawn by the hub; `openshrimp phone`).
+    Join(&'a [u8]),
 }
 
 impl Secret<'_> {
@@ -73,6 +79,13 @@ impl Secret<'_> {
                     return Err(Error::Secret);
                 }
                 p.extend_from_slice(b"qr:");
+                p.extend_from_slice(s);
+            }
+            Secret::Join(s) => {
+                if s.len() != JOIN_SECRET_LEN {
+                    return Err(Error::Secret);
+                }
+                p.extend_from_slice(b"join:");
                 p.extend_from_slice(s);
             }
         }
@@ -284,6 +297,7 @@ mod tests {
         run(Secret::Code(b"481516"), Secret::Code(b"481516"), &H, &H).unwrap();
         run(Secret::Code(b"000000"), Secret::Code(b"000000"), &H, &H).unwrap();
         run(Secret::Qr(&[9; 16]), Secret::Qr(&[9; 16]), &H, &H).unwrap();
+        run(Secret::Join(&[7; 16]), Secret::Join(&[7; 16]), &H, &H).unwrap();
     }
 
     #[test]
@@ -334,6 +348,23 @@ mod tests {
             )
             .err(),
             Some(Error::Confirm)
+        );
+    }
+
+    #[test]
+    fn join_never_matches_qr_with_the_same_bytes() {
+        // A shrimp's QR secret and a phone's enrolment secret are apart by their prefix.
+        assert_eq!(
+            run(Secret::Qr(&[7; 16]), Secret::Join(&[7; 16]), &H, &H).err(),
+            Some(Error::Confirm)
+        );
+        assert_eq!(
+            run(Secret::Join(&[7; 16]), Secret::Join(&[8; 16]), &H, &H).err(),
+            Some(Error::Confirm)
+        );
+        assert_eq!(
+            HubPake::start(Secret::Join(&[0; 15]), &H).err(),
+            Some(Error::Secret)
         );
     }
 

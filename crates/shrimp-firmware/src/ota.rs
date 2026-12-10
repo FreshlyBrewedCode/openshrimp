@@ -118,6 +118,10 @@ impl Flash for Slot {
     }
 }
 
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
 /// The running slot's state, as the bootloader left it.
 fn running_state() -> (String, Option<sys::esp_ota_img_states_t>) {
     unsafe {
@@ -164,10 +168,6 @@ fn hex32(s: &str) -> Option<[u8; 32]> {
         *o = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
     }
     Some(out)
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 /// The console's trust commands (USB: the cable is the owner's proof). Handled on the console's
@@ -486,6 +486,11 @@ impl Ota {
                 let r = unsafe { sys::esp_ota_mark_app_valid_cancel_rollback() };
                 // The floor rises to a signed image's epoch once it proved itself.
                 if let Some(n) = self.nvs.as_mut() {
+                    // A reason left by an image that rolled back before is stale once this one
+                    // proved itself (round 3: the run left `ota_why=timeout` behind).
+                    if self.report.is_none() {
+                        let _ = n.remove(NVS_WHY);
+                    }
                     let e = n.get_u16(NVS_EPOCH).ok().flatten().unwrap_or(0);
                     let f = n.get_u16(NVS_FLOOR).ok().flatten().unwrap_or(0);
                     if e > f {

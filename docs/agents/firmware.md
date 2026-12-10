@@ -1301,6 +1301,15 @@ key, 64 hex>`, `firmware-key remove <key id>`, `dev-mode on|off`. NVS keys: `fw_
   `NUM|ota|proven|since_boot_ms=…`, `NUM|ota|rollback|reason=…`, `NUM|ota|report|…`.
 - The screen shows the title card "Updating 42 %" with a bar in the dots' place, then
   "Restarting".
+- **ESP-IDF v5.5.2 is patched** (`crates/shrimp-firmware/patches/`, applied in the firmware's
+  flake): upstream commit `4412b59933` (in v5.5.5). Without it `esp_ota_end` rejects every image
+  of this size ("Image requires efuse blk rev >= v294.77"): `esp_image_verify` maps segment 0 in
+  chunks that fit the free MMU pages (128 pages of 64 KB in the C6's window, 81 held by the
+  running 5.4 MB image, so 46 for a segment that starts unaligned) and v5.5.2 checks the app
+  description on every chunk, reading the second chunk's first bytes as one. Drop the patch with
+  ESP-IDF v5.5.5 or later. After changing the flake: `cargo clean -p esp-idf-sys --release`.
+- **Safe mode's image id** is the version and the image's appended SHA-256 (read from flash):
+  the ELF hash it used before is all zeros in our images, so an update never restarted the count.
 
 ### Where the image's bytes go
 

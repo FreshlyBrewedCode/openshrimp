@@ -24,11 +24,16 @@
       };
       # riscv32imac-esp-espidf is a tier-3 target: nightly + rust-src, std is built with -Zbuild-std.
       rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+      # ESP-IDF v5.5.2 with one upstream fix backported (spike #155): an app's esp_ota_end failed
+      # to verify a large image (the app description checked on every mapped chunk). See the patch.
+      espIdf = pkgs.esp-idf-riscv.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ./patches/esp-idf-4412b59933-verify-split-mmap.patch ];
+      });
     in {
       devShells.${system}.default = pkgs.mkShell {
         packages = [
           rust
-          pkgs.esp-idf-riscv # ESP-IDF v5.5.2 + riscv32-esp-elf gcc; its setup hook exports IDF_PATH
+          espIdf # ESP-IDF v5.5.2 (+ the backported verify fix) + riscv32-esp-elf gcc; its setup hook exports IDF_PATH
           pkgs.ldproxy
           pkgs.espflash
           pkgs.llvmPackages.libclang

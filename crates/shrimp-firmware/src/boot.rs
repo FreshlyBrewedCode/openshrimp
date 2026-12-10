@@ -58,12 +58,66 @@ fn write(r: &Record) {
     unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(RTC.0), b) };
 }
 
-/// The running image: the first four bytes of its ELF's SHA-256 (a flash changes it).
+/// The running image's identity (a flash or an update changes it): FNV-1a over its version
+/// (the app description's) and the SHA-256 ESP-IDF appends to the image, read from the running
+/// slot with `esp_flash_read` (the image's segments walked; no mapping). Before #155 round 3 this
+/// was the ELF's SHA-256, which is all zeros in our images (espflash does not fill it), so a new
+/// image never restarted the count.
 fn image() -> u32 {
     // SAFETY: ESP-IDF's app description is a static that lives as long as the image.
     let d = unsafe { &*sys::esp_app_get_description() };
-    let h = &d.app_elf_sha256;
-    u32::from_le_bytes([h[0], h[1], h[2], h[3]])
+    let mut h: u32 = 0x811c_9dc5;
+    let mut eat = |b: u8| {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    };
+    for &c in d.version.iter().take_while(|&&c| c != 0) {
+        // `c_char` is u8 on the C6 and i8 on the S3: the cast is needed there.
+        #[allow(clippy::unnecessary_cast)]
+        eat(c as u8);
+    }
+    if let Some(sha) = appended_sha() {
+        for b in sha {
+            eat(b);
+        }
+    }
+    h
+}
+
+/// The running image's appended SHA-256, from flash.
+fn appended_sha() -> Option<[u8; 32]> {
+    let read = |addr: u32, buf: &mut [u8]| unsafe {
+        sys::esp_flash_read(
+            core::ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            addr,
+            buf.len() as u32,
+        ) == sys::ESP_OK
+    };
+    let part = unsafe { sys::esp_ota_get_running_partition() };
+    if part.is_null() {
+        return None;
+    }
+    let (start, size) = unsafe { ((*part).address, (*part).size) };
+    let mut hdr = [0u8; 24];
+    if !read(start, &mut hdr) || hdr[0] != 0xE9 || hdr[23] != 1 {
+        return None;
+    }
+    let mut at = start + 24;
+    for _ in 0..hdr[1] {
+        let mut sh = [0u8; 8];
+        if !read(at, &mut sh) {
+            return None;
+        }
+        at += 8 + u32::from_le_bytes([sh[4], sh[5], sh[6], sh[7]]);
+        if at > start + size {
+            return None;
+        }
+    }
+    // Padding to 16 with the checksum as the last byte, then the hash.
+    at += 15 - ((at - start) % 16) + 1;
+    let mut sha = [0u8; 32];
+    read(at, &mut sha).then_some(sha)
 }
 
 /// Reads the record the last boot left, decides this boot's mode and writes it back.
@@ -118,11 +172,7 @@ fn with<R>(f: impl FnOnce(&mut Record) -> R) -> Option<R> {
 pub fn enter(stage: Stage) {
     unsafe { sys::esp_task_wdt_reset() };
     let fail = with(|r| r.enter(stage)).unwrap_or(false);
-    log::info!(
-        "NUM|boot|stage|{}|t_ms={}",
-        stage.name(),
-        now_us() / 1000
-    );
+    log::info!("NUM|boot|stage|{}|t_ms={}", stage.name(), now_us() / 1000);
     if fail {
         log::warn!(
             "boot: the {} stage fails now (a test failure: `safe-mode fail`)",
@@ -199,8 +249,8 @@ pub fn restart() -> ! {
 /// Nothing can be shown: keep the console, log why, wait the backoff, then one normal try.
 /// Never returns.
 pub fn halt() -> ! {
-    let (suspect, backoff_ms) = with(|r| (r.mode.suspect(), r.backoff_ms()))
-        .unwrap_or((None, core_boot::BACKOFF_MS[0]));
+    let (suspect, backoff_ms) =
+        with(|r| (r.mode.suspect(), r.backoff_ms())).unwrap_or((None, core_boot::BACKOFF_MS[0]));
     let backoff_ms = backoff_ms as i64;
     let t0 = now_us();
     let mut said: Option<i64> = None;

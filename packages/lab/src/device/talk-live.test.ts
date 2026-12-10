@@ -185,7 +185,7 @@ function start() {
 
 describe("the device and the hub together: the first spoken playtest's listens", () => {
   test("after a reply that awaits, the device that asked listens by itself and the answer reaches the brain", async () => {
-    const { client, clock, hear, brain, device, act, frames } = start();
+    const { serving, client, clock, hear, brain, device, act, frames } = start();
     await until("connected", () => client.getState().link === "connected");
     // The double press, speech, the middle press.
     hear.text = "ask me something";
@@ -194,7 +194,8 @@ describe("the device and the hub together: the first spoken playtest's listens",
     act((o) => press(o, "middle", clock.now()));
     await until("the reply that awaits", () => device.o.talk.state === "reply");
     expect(device.o.talk.awaits).toBe(true);
-    await until("the brain's turn ended", () => brain().status().state === "ready");
+    // The hub arms the reply's timer once it has seen the turn end (after the fake brain is ready).
+    await until("the brain's turn ended", () => !serving.talk.busy);
     // The reply's time passes: the hub turns to listening, and the device starts the listen.
     clock.advance(replyAwaitsMs("Which one?"));
     await until("listening", () => device.o.talk.state === "listening");
@@ -211,7 +212,7 @@ describe("the device and the hub together: the first spoken playtest's listens",
   }, 10_000);
 
   test("a reply first, its bubble closed, then a question from the same turn: the device that asked listens", async () => {
-    const { client, clock, hear, brain, device, act, frames } = start();
+    const { serving, client, clock, hear, brain, device, act, frames } = start();
     await until("connected", () => client.getState().link === "connected");
     hear.text = "work on the list";
     act((o) => begin(o, clock.now()));
@@ -222,7 +223,8 @@ describe("the device and the hub together: the first spoken playtest's listens",
     act((o) => press(o, "top", clock.now()));
     await until("the question", () => device.o.talk.text === "Which list?");
     expect(device.said.map((e) => e.kind)).toEqual(["listen-start", "listen-end", "talk"]);
-    await until("the brain's turn ended", () => brain().status().state === "ready");
+    // The hub arms the reply's timer once it has seen the turn end (after the fake brain is ready).
+    await until("the brain's turn ended", () => !serving.talk.busy);
     clock.advance(replyAwaitsMs("Which list?"));
     await until("listening", () => device.o.talk.state === "listening");
     expect(device.said.at(-1)).toEqual({ kind: "listen-start" });
@@ -234,7 +236,7 @@ describe("the device and the hub together: the first spoken playtest's listens",
   }, 10_000);
 
   test("the cap: the device shows the dots at once, sends nothing, runs no silence timer; the hub hears the 30 s", async () => {
-    const { client, clock, hear, brain, device, act, frames } = start();
+    const { serving, client, clock, hear, brain, device, act, frames } = start();
     await until("connected", () => client.getState().link === "connected");
     hear.text = "a long story";
     act((o) => begin(o, clock.now()));
@@ -248,7 +250,8 @@ describe("the device and the hub together: the first spoken playtest's listens",
     expect(brain().sent).toEqual(["a long story"]);
     // No silence timer runs after it.
     expect(poll(device.o, clock.now() + SILENCE_MS * 2)[1]).toBe(null);
-    // The next listen works.
+    // The next listen works, once the turn is over (a listen while it runs is refused as busy).
+    await until("the brain's turn ended", () => !serving.talk.busy);
     hear.text = "and then";
     act((o) => begin(o, clock.now()));
     await frames(0, 50);

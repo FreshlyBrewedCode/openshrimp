@@ -206,6 +206,8 @@ describe("the encrypted link while the device streams audio (bug 1 of the first 
       const heard = env.lines.filter((l) => l.includes("sent") && l.includes("chunks")).at(-1)!;
       expect(heard).toContain(`(${sent} chunks, pcm16)`);
       expect(heard).not.toContain("missing");
+      // The next round's listen once the turn is over (a listen while it runs is refused).
+      await until(() => !env.serving.talk.busy);
     }
     // The hub sent a great deal meanwhile, all of it opened.
     expect(d.messages.filter((m) => m.t === "define" || m.t === "patch").length).toBeGreaterThan(
@@ -240,7 +242,8 @@ describe("the encrypted link while the device streams audio (bug 1 of the first 
     expect(env.lines.some((l) => l.includes("no listen-start: dropped"))).toBe(false);
     expect(env.lines.some((l) => l.includes("nothing heard"))).toBe(false);
     expect(env.lines.some((l) => l.includes("cap: told to stop; what it heard so far"))).toBe(true);
-    // The next listen works.
+    // The next listen works (once the turn is over: a listen while it runs is refused).
+    await until(() => !env.serving.talk.busy);
     env.hear.text = "and then";
     event(d, { kind: "listen-start", format: "pcm16", rate: 16000 });
     await burst(d, 0, 50);
@@ -374,8 +377,9 @@ describe("listening the hub opens after a reply that awaits (bug 2 of the first 
     await burst(d, 0, 50);
     event(d, { kind: "listen-end" });
     await until(() => talks(d).some((m) => m.state === "reply" && m.awaits === true));
-    // The reply's timer starts when the brain's turn has ended.
-    await until(() => env.brain()!.status().state === "ready");
+    // The reply's timer starts when the hub has seen the brain's turn end (the fake brain is
+    // ready a little earlier: the hub's turn loop takes the end event afterwards).
+    await until(() => !env.serving.talk.busy);
     // The reply's time passes: the hub opens listening by itself.
     clock.advance(replyAwaitsMs("Which one?"));
     await until(() => talks(d).at(-1)?.state === "listening");
@@ -391,11 +395,13 @@ describe("listening the hub opens after a reply that awaits (bug 2 of the first 
     event(d, { kind: "listen-end" });
     await until(() => env.brain()!.sent.length === 2);
     expect(env.brain()!.sent).toEqual(["ask me something", "the blue one"]);
-    expect(
+    // The hub said `thinking` before it handed the sentence on; the device gets it over the
+    // socket, which can be later than the in-process brain.
+    await until(() =>
       talks(d)
         .slice(listening)
-        .map((m) => m.state),
-    ).toContain("thinking");
+        .some((m) => m.state === "thinking"),
+    );
     sound(env, d);
   }, 10_000);
 
@@ -408,8 +414,9 @@ describe("listening the hub opens after a reply that awaits (bug 2 of the first 
     await burst(d, 0, 50);
     event(d, { kind: "listen-end" });
     await until(() => talks(d).some((m) => m.state === "reply" && m.awaits === true));
-    // The reply's timer starts when the brain's turn has ended.
-    await until(() => env.brain()!.status().state === "ready");
+    // The reply's timer starts when the hub has seen the brain's turn end (the fake brain is
+    // ready a little earlier: the hub's turn loop takes the end event afterwards).
+    await until(() => !env.serving.talk.busy);
     clock.advance(replyAwaitsMs("Which one?"));
     await until(() => talks(d).at(-1)?.state === "listening");
     event(d, { kind: "listen-end" });

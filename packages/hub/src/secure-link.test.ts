@@ -17,7 +17,7 @@ import { FakeSpeech } from "./voice/fake.ts";
 import { DeviceStore, loadHubId } from "./devices.ts";
 import { LINK_KEY_FILE, loadLinkKey } from "./link-key.ts";
 import { serve, type ServeOptions, type Serving } from "./server.ts";
-import { cpuSpec, deviceKey, hello, ReferenceDevice, SecureDevice } from "./test-kit.ts";
+import { cpuSpec, deviceKey, hello, ReferenceDevice, SecureDevice, waitFor } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 
 // Protocol version 3 for real: Bun.serve, real WebSockets, the WebAssembly link on both ends.
@@ -258,8 +258,7 @@ describe("version 3: the encrypted link", () => {
     await device.until((m) => m.t === "ack");
     device.sendFrame(device.sent.at(-1)!);
     expect(await device.untilClosed()).toBe(true);
-    await Bun.sleep(50);
-    expect(serving.hub.connectedDevices()).toEqual([]);
+    await waitFor(() => serving.hub.connectedDevices().length === 0, "the hub to count it gone");
   });
 
   test("a frame changed on the way closes the link", async () => {

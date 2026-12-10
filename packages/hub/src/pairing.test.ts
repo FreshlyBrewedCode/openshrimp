@@ -29,7 +29,7 @@ import {
   type PairingSecret,
 } from "./pairing.ts";
 import { serve, type ServeOptions } from "./server.ts";
-import { deviceKey, ManualClock, ReferenceDevice, SecureDevice } from "./test-kit.ts";
+import { deviceKey, ManualClock, ReferenceDevice, SecureDevice, waitFor } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 
 // The pairing core (#125) on its own, with a scripted flow and the device's side of the PAKE
@@ -387,8 +387,11 @@ describe("without --dev every device pairs (the simulator too)", () => {
     expect(b.intro).toBeNull();
     // The first goes away (a page reloaded): the slot is free for the next.
     await a.close();
-    await Bun.sleep(50);
-    expect(h.lines).toContain("pairing: the attempt ended (the link closed)");
+    // The close reaches the hub over the socket: wait for it, not for a fixed time.
+    await waitFor(
+      () => h.lines.includes("pairing: the attempt ended (the link closed)"),
+      "the hub to see the close",
+    );
     const c = await SecureDevice.open(h.url, { mode: "pair" });
     cleanups.push(() => c.close());
     expect(c.intro).toMatchObject({ t: "hub" });

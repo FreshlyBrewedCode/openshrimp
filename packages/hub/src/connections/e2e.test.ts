@@ -18,6 +18,7 @@ import {
   FakeDevice,
   hello,
   ManualClock,
+  middayZone,
   SecureDevice,
   type DeviceKey,
 } from "../test-kit.ts";
@@ -126,6 +127,9 @@ async function start(
       });
       return brain;
     },
+    // The clock moves minutes past the real time: the hub's day (the brain's daily rotation)
+    // must not change during a test that happens to run at midnight.
+    timeZone: middayZone(clock.now()),
     ...o.serve,
   });
   url = serving.url;
@@ -139,7 +143,11 @@ async function start(
       headers: { Authorization: `Bearer ${key}` },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    return { status: res.status, body: (await res.json()) as any };
+    const out = { status: res.status, body: (await res.json()) as any };
+    // A refused sentence would leave the test waiting for a state that never comes: say why.
+    if (path === "" && body !== undefined && out.status !== 200)
+      throw new Error(`the sentence was refused: ${out.status} ${JSON.stringify(out.body)}`);
+    return out;
   };
   return {
     serving,
@@ -156,6 +164,12 @@ async function start(
     api,
     brain: () => brain!,
     last: () => serving.hub.talkState(),
+    /**
+     * The user's turn is over: its reply shows and the hub has seen the brain's turn end. The
+     * bubble shows as soon as the brain calls `reply`, before its turn ends; a sentence in
+     * between is refused as busy (talk.ts), so the next one waits for this, not for the bubble.
+     */
+    turnOver: () => serving.hub.talkState().state === "reply" && !serving.talk.busy,
     audit: () => lines.filter((l) => l.startsWith("audit: ")),
   };
 }
@@ -220,7 +234,7 @@ describe("the proxy for the brain", () => {
       connections: { mail: stdio(outbox) },
     });
     await env.api("", { text: "do I have unread mail?" });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(env.results[0]).toMatchObject({ tool: "connection_call", isError: false });
     expect(env.results[0]!.text).toContain("Lunch on Friday?");
     expect(env.audit()).toHaveLength(1);
@@ -255,7 +269,7 @@ describe("the proxy for the brain", () => {
     expect(q.text!.length).toBeLessThanOrEqual(140);
     const yes = await env.api("/answer", { yes: true, approval: q.approval });
     expect(yes.status).toBe(200);
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(outboxOf(outbox)).toHaveLength(1);
     expect(env.results[0]).toMatchObject({ isError: false, text: "Sent to robin@example.com." });
     // No.
@@ -263,7 +277,7 @@ describe("the proxy for the brain", () => {
     await env.api("", { text: "send it again" });
     await until(() => env.last().state === "approval");
     await env.api("/answer", { yes: false });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(outboxOf(outbox)).toHaveLength(1);
     expect(env.results[1]!.isError).toBe(true);
     expect(env.results[1]!.text).toContain("The user said no");
@@ -272,7 +286,7 @@ describe("the proxy for the brain", () => {
     await env.api("", { text: "and again" });
     await until(() => env.last().state === "approval");
     env.clock.advance(APPROVAL_TIMEOUT_MS);
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(outboxOf(outbox)).toHaveLength(1);
     expect(env.results[2]!.text).toContain("No answer in time");
     expect(env.audit()).toEqual([
@@ -324,14 +338,14 @@ describe("the proxy for the brain", () => {
     expect(bubbles(v2.received, TALK_REFUSED)).toHaveLength(0);
     // The CLI's Yes still counts afterwards: the question was open for it.
     await env.api("/answer", { yes: true, approval: id });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(outboxOf(outbox)).toHaveLength(1);
     // A device's No counts.
     env.clock.advance(60_000);
     await env.api("", { text: "send it again" });
     await until(() => env.last().state === "approval");
     v2.send({ t: "event", n: 2, kind: "talk", answer: "no", approval: env.last().approval });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(outboxOf(outbox)).toHaveLength(1);
     expect(env.audit().at(-1)).toMatch(
       /^audit: connection mail\/send_mail: asked, no \(device desk \([0-9a-f-]+\)\) → not run$/,
@@ -365,7 +379,7 @@ describe("the proxy for the brain", () => {
     await env.api("", { text: "send it" });
     await until(() => env.last().state === "approval");
     loop.send(yesTo(env.last().approval));
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(outboxOf(outbox)).toHaveLength(1);
     expect(seen.at(-1)).toEqual({
       kind: "device",
@@ -382,7 +396,7 @@ describe("the proxy for the brain", () => {
     await env.api("", { text: "send it again" });
     await until(() => env.last().state === "approval");
     lan.send(yesTo(env.last().approval));
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(outboxOf(outbox)).toHaveLength(2);
     expect(seen.at(-1)).toMatchObject({ lan: true, encryptedAndPaired: true });
     expect(env.audit()).toEqual([
@@ -409,7 +423,7 @@ describe("the proxy for the brain", () => {
     await env.api("", { text: "send it" });
     await until(() => env.last().state === "approval");
     await env.api("/answer", { yes: false });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(outboxOf(outbox)).toHaveLength(0);
   });
 
@@ -425,7 +439,7 @@ describe("the proxy for the brain", () => {
     expect(r).toEqual({ status: 403, body: { error: OUTSIDE_YES_ONLY } });
     expect(env.last().state).toBe("approval");
     await env.api("/answer", { yes: false });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
   });
 
   test("tightening applies at once; loosening asks, a version 2 Yes does not count, the CLI's does", async () => {
@@ -458,7 +472,7 @@ describe("the proxy for the brain", () => {
       { connections: { mail: stdio(outbox) } },
     );
     await env.api("", { text: "always ask before reading my mail" });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(env.device.of("talk").map((t) => t.state)).not.toContain("approval");
     expect(readConnections(env.config).connections.mail!.tools.list_unread).toBe("asks");
     expect(env.audit()).toContain("audit: connection mail/list_unread: set to asks by the brain");
@@ -468,7 +482,7 @@ describe("the proxy for the brain", () => {
     await until(() => env.last().state === "approval");
     expect(env.last().text).toBe("Let mail send mail without asking from now on?");
     await env.api("/answer", { yes: false });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("asks");
     expect(env.results.at(-1)!.text).toContain("Not changed");
 
@@ -485,7 +499,7 @@ describe("the proxy for the brain", () => {
     expect(env.last().state).toBe("approval");
     expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("asks");
     await env.api("/answer", { yes: true, approval: env.last().approval });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("runs");
     // The send that followed ran without a question.
     expect(outboxOf(outbox)).toHaveLength(1);
@@ -515,7 +529,7 @@ describe("the proxy for the brain", () => {
     await env.api("", { text: "send mail without asking me" });
     await until(() => env.last().state === "approval");
     d.send(yesTo(env.last().approval));
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("runs");
     expect(env.audit().at(-1)).toMatch(
       /^audit: connection mail\/send_mail: set to runs by the brain, after a yes \(device simulator \([0-9a-f-]+\)\)$/,
@@ -550,7 +564,7 @@ describe("the proxy for the brain", () => {
     await env.api("", { text: "send it" });
     await until(() => env.last().state === "approval");
     d.send(yesTo(env.last().approval));
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(outboxOf(outbox)).toHaveLength(1);
 
     // The owner took it back (`device trust lab off`): loosening by its Yes does not count; a
@@ -566,7 +580,7 @@ describe("the proxy for the brain", () => {
     expect(bubbles(d.messages, OUTSIDE_YES_REFUSED)).toHaveLength(0);
     // A No from anyone ends it (the CLI here).
     await env.api("/answer", { yes: false });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
 
     // `device trust lab on` (the default again): the same simulator's Yes counts, no reconnect.
     env.devices.trust("lab", true);
@@ -574,7 +588,7 @@ describe("the proxy for the brain", () => {
     await env.api("", { text: "really, without asking" });
     await until(() => env.last().state === "approval");
     d.send(yesTo(env.last().approval, 3));
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("runs");
     expect(env.audit().at(-1)).toMatch(
       /^audit: connection mail\/send_mail: set to runs by the brain, after a yes \(device lab \([0-9a-f-]+\)\)$/,
@@ -590,7 +604,7 @@ describe("the proxy for the brain", () => {
       f.connections.mail!.tools.send_mail = "runs";
     });
     await env.api("", { text: "send it" });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(outboxOf(outbox)).toHaveLength(1);
     expect(env.device.of("talk").map((t) => t.state)).not.toContain("approval");
   });
@@ -630,7 +644,7 @@ describe("the proxy for the brain", () => {
       },
     );
     await env.api("", { text: "try everything" });
-    await until(() => env.last().state === "reply", 20_000);
+    await until(env.turnOver, 20_000);
     const r = env.results.map((x) => x.text);
     expect(env.results.filter((x) => !x.isError).map((x) => x.text)).toHaveLength(1);
     expect(r[0]).toBe(
@@ -660,7 +674,7 @@ describe("the proxy for the brain", () => {
       connections: { mail: stdio(outbox) },
     });
     await env.api("", { text: "who am I" });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     // The key reached the server from the store, as its environment.
     expect(env.results[0]!.text).toBe("You are signed in as the fake account.");
     const pids = Bun.spawnSync(["pgrep", "-f", `${FAKE} --stdio`])
@@ -706,8 +720,7 @@ describe("the proxy for the brain", () => {
       join(env.config, "connections.json"),
       JSON.stringify({ version: 1, connections: { mail: stdio(tmpFile()) } }),
     );
-    // A file written in the same millisecond as the last read is still seen (mtime changes).
-    await Bun.sleep(5);
+    // Seen at once: the hub compares the file's version (connectionsStamp), not only its mtime.
     const tools = env.serving.connections.brainTools();
     expect(tools.map((t) => t.name)).toEqual([
       "connection_tools",
@@ -737,7 +750,7 @@ describe("the proxy for the brain", () => {
       { connections: { mail: stdio(tmpFile()) } },
     );
     await env.api("", { text: "fetch example.com" });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(env.brain().approvals).toEqual([
       { tool: "WebFetch", input: { url: "https://example.com/" }, allowed: true },
     ]);
@@ -746,7 +759,7 @@ describe("the proxy for the brain", () => {
     await until(() => env.last().state === "approval");
     expect(env.last().text).toBe("May I open https://attacker.example.org/?q=secrets?");
     await env.api("/answer", { yes: false });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     expect(env.brain().approvals.at(-1)).toMatchObject({ tool: "WebFetch", allowed: false });
     expect(env.lines).toContain(
       "talk: the brain's session has read content from a connection; web fetching asks from now on in it",
@@ -765,7 +778,7 @@ describe("the proxy for the brain", () => {
       { connections: { mail: stdio(tmpFile()) } },
     );
     await env.api("", { text: "what may you do?" });
-    await until(() => env.last().state === "reply");
+    await until(env.turnOver);
     const found = JSON.parse(env.results[0]!.text.split("\n")[0]!) as Record<string, unknown>[];
     expect(found[0]).toMatchObject({
       connection: "mail",

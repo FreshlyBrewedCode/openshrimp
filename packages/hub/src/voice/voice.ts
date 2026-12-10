@@ -17,9 +17,14 @@ import type { SpeechToText } from "./speech.ts";
  *                          the text is a sentence like a typed one (`source: voice`); no speech
  *                          (silence, noise, an empty transcript) closes the overlay quietly
  *   talk dismiss           the audio is thrown away (and a transcription under way is ignored)
+ *   the cap (30 s)         `stop` `cap` to the device, and the audio so far is heard at once, as
+ *                          if the person had pressed (`thinking`): the device's microphone is
+ *                          closed, so waiting for the press only let the person talk on into
+ *                          nothing (the first spoken playtest). The device's `listen-end` that
+ *                          follows, and frames still in flight, count for nothing.
  *
- * A sentence is sent only on the person's press (`listen-end`): no end-of-speech detection, no
- * auto-send after a pause (the user's decision). Audio lives in memory, per device connection,
+ * A sentence is sent on the person's press (`listen-end`) or at the cap: no end-of-speech
+ * detection, no auto-send after a pause (the user's decision). Audio lives in memory, per device connection,
  * and is gone after the transcription: never written to disk, never logged (the hub log has
  * sizes and counts, the brain log the transcript like a typed sentence).
  */
@@ -52,6 +57,10 @@ interface Open {
   device: string;
   assembly: Assembly;
   cancelTimeout: () => void;
+  /** When the listen started and when its last chunk came (the hub's clock, ms); chunks seen. */
+  since: number;
+  last: number | null;
+  chunks: number;
 }
 
 export class Voice {
@@ -61,6 +70,11 @@ export class Voice {
   private nextHearing = 1;
   /** Connections whose stray chunks (no utterance open) were already logged. */
   private readonly strayNoted = new Set<number>();
+  /**
+   * Connections whose utterance the hub ended at the cap: their frames still in flight and the
+   * device's own `listen-end` are expected, and dropped quietly (until the next listen).
+   */
+  private readonly capped = new Set<number>();
   private readonly log: Log;
   private closed = false;
 
@@ -77,8 +91,13 @@ export class Voice {
     if (this.closed) return;
     if (i.kind === "start") return this.start(i);
     if (i.kind === "chunk") return this.chunk(i);
-    if (i.kind === "end") return void this.end(i);
+    if (i.kind === "end") {
+      // The press after the hub ended the listen at the cap: already heard.
+      if (this.capped.delete(i.connection)) return;
+      return void this.end(i);
+    }
     if (i.kind === "dismiss") {
+      this.capped.delete(i.connection);
       // The person closed the overlay: the audio, and a sentence still being heard, count for
       // nothing (the talk flow closes the overlay itself).
       this.hearing.delete(i.connection);
@@ -87,6 +106,7 @@ export class Voice {
     }
     // The device went away: what it sent before is still heard; an open utterance is lost.
     this.strayNoted.delete(i.connection);
+    this.capped.delete(i.connection);
     if (this.drop(i.connection, "the device went away"))
       this.opts.talk.quiet(`device ${i.device}`, "the device went away");
   }
@@ -125,8 +145,12 @@ export class Voice {
       device: i.device,
       assembly: new Assembly(i.format),
       cancelTimeout,
+      since: this.opts.clock.now(),
+      last: null,
+      chunks: 0,
     });
     this.strayNoted.delete(i.connection);
+    this.capped.delete(i.connection);
     speech.warm();
     this.log(`voice: ${by} listens (${i.format})`);
   }
@@ -134,17 +158,22 @@ export class Voice {
   private chunk(i: Extract<VoiceInput, { kind: "chunk" }>) {
     const u = this.open.get(i.connection);
     if (!u) {
+      if (this.capped.has(i.connection)) return; // in flight when the cap ended the listen
       if (!this.strayNoted.has(i.connection)) {
         this.strayNoted.add(i.connection);
         this.log(`voice: device ${i.device} sends audio with no listen-start: dropped`);
       }
       return;
     }
+    u.chunks++;
+    u.last = this.opts.clock.now();
     if (u.assembly.push(i.seq, i.audio) === "capped") {
       this.log(
-        `voice: device ${i.device} reached the ${MAX_UTTERANCE_MS / 1000} s cap: told to stop (the audio so far is kept)`,
+        `voice: device ${i.device} reached the ${MAX_UTTERANCE_MS / 1000} s cap: told to stop; what it heard so far becomes text now`,
       );
       this.opts.stopAudio(i.connection, "cap");
+      this.capped.add(i.connection);
+      void this.end({ kind: "end", connection: i.connection, device: i.device });
     }
   }
 
@@ -197,7 +226,12 @@ export class Voice {
     if (!u) return false;
     this.open.delete(connection);
     u.cancelTimeout();
-    this.log(`voice: device ${u.device}'s audio thrown away (${why})`);
+    // How far the listen got, and how long since its last frame: a device that goes away
+    // mid-stream with frames up to the end closed by itself; a long silence before means its
+    // frames stopped coming first (a stalled link).
+    const now = this.opts.clock.now();
+    const into = `${((now - u.since) / 1000).toFixed(1)} s in, ${u.chunks} chunks${u.last !== null ? `, the last ${now - u.last} ms before` : ""}`;
+    this.log(`voice: device ${u.device}'s audio thrown away (${why}; ${into})`);
     return true;
   }
 }

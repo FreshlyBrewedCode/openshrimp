@@ -513,9 +513,12 @@ export function serve(opts: ServeOptions): Serving {
       if (ws.data.secure) return ws.data.secure.receive(bytes);
       ws.data.handle?.receive(bytes);
     },
-    close(ws) {
-      ws.data.secure?.closed();
-      ws.data.handle?.closed();
+    close(ws, code, reason) {
+      // The code says who ended it: 1000/1001 a close frame (the device said goodbye), 1006
+      // none (the TCP connection ended: a device that dropped its socket, or a network gone).
+      const how = `close code ${code}${reason ? ` "${reason.slice(0, 60)}"` : ""}`;
+      ws.data.secure?.closed(how);
+      ws.data.handle?.closed(how);
     },
   };
 

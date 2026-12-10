@@ -193,7 +193,7 @@ describe("voice: a sentence from a device's audio", () => {
     await until(() => env.talk().state === "reply");
     expect(env.brain()!.sent).toEqual(["what time is it"]);
     expect(env.speech.calls).toHaveLength(0);
-    expect(env.lines.some((l) => l.includes("audio thrown away (dismissed)"))).toBe(true);
+    expect(env.lines.some((l) => l.includes("audio thrown away (dismissed;"))).toBe(true);
   });
 
   test("frames are put back in order; a gap is counted, not fatal; a repeat is dropped", async () => {

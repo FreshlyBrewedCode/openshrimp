@@ -183,11 +183,11 @@ export class HubLinkSession {
     this.handle = this.opts.hub.connect(deviceLink);
   }
 
-  /** The socket closed. */
-  closed() {
+  /** The socket closed (`how`: its close code, for the log). */
+  closed(how?: string) {
     this.cancelTimer();
     this.done = true;
-    this.handle?.closed();
+    this.handle?.closed(how);
     this.handle = null;
     this.pairing?.closed();
     this.pairing = null;

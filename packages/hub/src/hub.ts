@@ -149,7 +149,11 @@ export interface DeviceLink {
 export interface DeviceHandle {
   /** A text frame (JSON), or a binary frame (audio, epic #102). */
   receive(data: string | Uint8Array): void;
-  closed(): void;
+  /**
+   * The socket closed. `how`: what the transport knows of it (the WebSocket's close code; 1006:
+   * no close frame, the TCP connection just ended), for the log.
+   */
+  closed(how?: string): void;
 }
 
 export type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
@@ -295,6 +299,8 @@ interface Session {
   refusing: boolean;
   /** The last `listen-start` streams audio (it had a `format`) and its `listen-end` is due. */
   audio: boolean;
+  /** A `listen-start` came and its `listen-end` (or a dismiss) has not yet. */
+  listening: boolean;
   /**
    * Audio from this connection was dropped (it may not talk) and that was logged: once per
    * connection, not per frame (a refused board streams ~50 frames a second until it hears
@@ -848,6 +854,7 @@ export class Hub {
       who: null,
       refusing: false,
       audio: false,
+      listening: false,
       audioDropNoted: false,
       talkRefusalsNoted: new Set(),
     };
@@ -859,12 +866,14 @@ export class Hub {
     return {
       receive: (data) =>
         typeof data === "string" ? this.receive(d, data) : this.receiveBinary(d, data),
-      closed: () => {
+      closed: (how) => {
         d.cancelHello?.();
         if (d.who)
           this.voiceListener?.({ kind: "gone", connection: d.id, device: describeDevice(d.who) });
         if (this.devices.delete(d) && d.who) {
-          this.log(`device ${describeDevice(d.who)} disconnected (connection #${d.id})`);
+          this.log(
+            `device ${describeDevice(d.who)} disconnected (connection #${d.id}${how ? `, ${how}` : ""})`,
+          );
           if (d.who.key) this.signIn.directory.seen?.(d.who.key, this.clock.now());
         }
       },
@@ -1129,6 +1138,14 @@ export class Hub {
           "talking to the shrimp is only open to devices on the hub's machine or paired devices on an encrypted link (serve --remote-talk)",
         );
       }
+      if (e.kind === "listen-end" && !d.listening && !e.text && d.hello?.audio)
+        // The hub's own `listening` (after a reply that awaits) on a device that never started
+        // capture for it: nothing was recorded. The device starts capture itself (protocol
+        // README, "Talking"); firmware before that sends this press alone.
+        this.log(
+          `talk: device ${device} sent listen-end without a listen-start: no audio was recorded`,
+        );
+      d.listening = e.kind === "listen-start";
       if (e.kind === "talk" && e.answer === "dismiss") {
         d.audio = false;
         this.voiceListener?.({ kind: "dismiss", connection: d.id, device });

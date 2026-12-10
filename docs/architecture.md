@@ -468,6 +468,17 @@ agents domain is the first built-in one.
   and, if a browser sent it, come from a loopback origin (no drive-by pages). MCP and the
   integration API need a bearer token per client; tokens are stored hashed outside the repo
   (`~/.config/openshrimp/`) and revoked with `openshrimp token revoke`. Refusals are logged.
+- **Secrets the hub must use** (an MCP server's key, a provider key) go through one secret
+  store ([ADR 0013](adr/0013-the-secret-store.md), `packages/hub/src/secrets/`), never
+  anywhere else on disk. The hub picks the backend and says which at start, in `/health` and in
+  `openshrimp secret status`: **`systemd-creds`** in user scope with the host key (systemd 256
+  or newer; the key is root's, the hub never sees it; a copy of the config dir is useless
+  elsewhere, root on the machine can still read them), else **the encrypted file**
+  (AES-256-GCM, the name bound to each value, its key outside the config dir: an env var, a
+  mounted file, a systemd credential, or by default `~/.local/state/openshrimp/secrets.key`,
+  which protects a copy of the config dir but not someone who can read the whole home). Values
+  arrive on stdin or a prompt without echo (never an argument), and the hub log, the brain log
+  and an agent's stderr redact every value the process has read or written.
 - Composing the screen is a grant on the token (`compose`: the assistant role,
   [ADR 0006](adr/0006-assistant-and-agent-roles.md)). A token without it (a watched agent; also
   every token from before grants) sees no MCP tools and reports through the agents API only.

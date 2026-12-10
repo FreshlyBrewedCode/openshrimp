@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { redactSecrets } from "../secrets/redact.ts";
 
 /**
  * What was sent to the brain and what came back (#108): an append-only file of JSON lines,
@@ -16,7 +17,8 @@ import { join } from "node:path";
  * user's sentences, every tool call the brain made with its result, approvals and their answers,
  * the replies (and bubbles the brain said by itself), turns the brain started by itself, the
  * daily rotation with its summary, and how each turn ended. Never a token (the brain's token is
- * in no tool's arguments or results) and no usage counts.
+ * in no tool's arguments or results), never a value from the secret store (each line goes
+ * through `redactSecrets`), and no usage counts.
  *
  * At `MAX_BYTES` the file is moved to `log.1.jsonl` (the one before is dropped) and a new one
  * starts, so it never grows without bound.
@@ -94,7 +96,7 @@ export class BrainLog {
       const fresh = !existsSync(this.file);
       appendFileSync(
         this.file,
-        `${JSON.stringify({ at: new Date(this.now()).toISOString(), ...entry })}\n`,
+        `${redactSecrets(JSON.stringify({ at: new Date(this.now()).toISOString(), ...entry }))}\n`,
         { mode: 0o600 },
       );
       if (fresh) chmodSync(this.file, 0o600);

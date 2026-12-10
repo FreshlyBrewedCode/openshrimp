@@ -8,6 +8,7 @@ import { BRAIN_OWNER, BrainLog, brainFolder, Brains, type BrainsOptions } from "
 import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
 import { AppRuntime } from "./apps/runtime.ts";
 import { HOST, type LanListen } from "./config.ts";
+import { redactSecrets, type SecretStore } from "./secrets/index.ts";
 import { openData, type Data } from "./data.ts";
 import type { WidgetOrder } from "./order.ts";
 import type { DeviceDirectory } from "./device-auth.ts";
@@ -152,6 +153,8 @@ export interface ServeOptions {
   speech?: SpeechToText | null;
   /** The speech worker stops after this long unused (default 10 minutes, `--voice-idle`). */
   voiceIdleMs?: number;
+  /** The secret store (secrets/; ADR 0013): which backend shows in `/health`. No caller yet. */
+  secrets?: SecretStore | null;
 }
 
 export interface Serving {
@@ -187,7 +190,10 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
   Response.json(body, { status, headers });
 
 export function serve(opts: ServeOptions): Serving {
-  const log = opts.log ?? ((line: string) => console.log(`${new Date().toISOString()} ${line}`));
+  const baseLog =
+    opts.log ?? ((line: string) => console.log(`${new Date().toISOString()} ${line}`));
+  const log: Log = (line) => baseLog(redactSecrets(line)); // never a secret's value
+
   const clock = opts.clock ?? systemClock;
   const directory = opts.devices ?? memoryDirectory();
   const hub = new Hub({
@@ -459,6 +465,9 @@ export function serve(opts: ServeOptions): Serving {
           talk: hub.talkState().state,
           selfStarted: talk.selfStarted,
           voice: voice.state(),
+          secrets: opts.secrets
+            ? { backend: opts.secrets.info.id, key: opts.secrets.info.key }
+            : null,
         });
       }
 

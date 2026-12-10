@@ -3,6 +3,7 @@ import { join } from "node:path";
 import * as acp from "@agentclientprotocol/sdk";
 import type { Subprocess } from "bun";
 import type { Log } from "../hub.ts";
+import { redactSecrets } from "../secrets/redact.ts";
 import { DocStore } from "../store.ts";
 import {
   Approvals,
@@ -760,7 +761,7 @@ export function approvalTool(
 
 /** The hub's own secrets, should the agent ever print one (its stderr reaches the hub's log). */
 export const redact = (line: string) =>
-  line.replace(/osh_(brain|say)_[A-Za-z0-9_-]+/g, "osh_$1_[redacted]");
+  redactSecrets(line.replace(/osh_(brain|say)_[A-Za-z0-9_-]+/g, "osh_$1_[redacted]"));
 
 function safeVersion(): string {
   try {

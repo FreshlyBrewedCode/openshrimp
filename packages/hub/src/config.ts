@@ -136,6 +136,17 @@ export function dataDir(
   return join(base, "openshrimp");
 }
 
+/**
+ * What belongs to this machine and must not travel with the config dir: by default the secret
+ * store's key file (secrets/file.ts). `OPENSHRIMP_STATE_DIR`, else `$XDG_STATE_HOME/openshrimp`,
+ * else `~/.local/state/openshrimp`.
+ */
+export function stateDir(env: Record<string, string | undefined> = process.env): string {
+  if (env.OPENSHRIMP_STATE_DIR) return env.OPENSHRIMP_STATE_DIR;
+  const base = env.XDG_STATE_HOME || join(homedir(), ".local", "state");
+  return join(base, "openshrimp");
+}
+
 export function resolvePort(
   flag?: string,
   env: Record<string, string | undefined> = process.env,

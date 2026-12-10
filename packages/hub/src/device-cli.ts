@@ -5,7 +5,12 @@ import { isPhone, isSimulator, kindOf, trustOf, type DeviceStore } from "./devic
  * (the typed code, ADR 0010) is in cli-pair.ts: it needs the running hub.
  */
 
-export const DEVICE_HELP = `  device pair [--name <name>] [--keep-open]
+export const DEVICE_HELP = `  device setup [--serial <port>] [--wifi-ssid <name>] [--wifi-password-file <file>]
+               [--hub <address>:<port>] [--keep-wifi] [--no-pair] [--status]
+                                 Set up a shrimp on the USB cable: its Wi-Fi (from the networks
+                                 it sees; the password is asked hidden) and the hub's address
+                                 (the running hub's --lan by default), then pair it
+  device pair [--name <name>] [--keep-open]
                                  Pair a shrimp (or the simulator) by the six digits it shows:
                                  opens the running hub's pairing window for 5 minutes
   device add <name> <key>        Pair a device by hand: its Ed25519 public key (base64url)
@@ -16,7 +21,7 @@ export const DEVICE_HELP = `  device pair [--name <name>] [--keep-open]
   device remove <name>           Unpair a device or a phone; a running hub closes its connection
 `;
 export const DEVICE_USAGE =
-  "usage: openshrimp device pair [--name <name>] [--keep-open] | add <name> <public key> | list | trust <name> on|off | remove <name>";
+  "usage: openshrimp device setup [--serial <port>] [--hub <address>:<port>] [--no-pair] | pair [--name <name>] [--keep-open] | add <name> <public key> | list | trust <name> on|off | remove <name>";
 
 /** Runs a device command; null when the arguments don't make one (print the usage). */
 export function deviceCommand(

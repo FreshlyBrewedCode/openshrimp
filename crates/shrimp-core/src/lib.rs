@@ -31,6 +31,9 @@
 //! - [`link`] (feature `link`) is the encrypted link's device side (ADR 0010): the pinned hub in
 //!   NVS, which connection to try next (and the migration from version 2), and the `NK` and
 //!   pairing handshakes over `shrimp-link`.
+//! - [`setup`] (feature `link`) is device setup over USB: the Wi-Fi network and the hub's
+//!   address in NVS (and the migration from values built into the image), the serial
+//!   commands that set them, and the trial that keeps new Wi-Fi only once it has joined.
 //! - [`raster`] (feature `raster`) draws any rectangle of a display list into an RGB565
 //!   buffer, with glyph bitmaps baked at build time: column strips on the device.
 //!
@@ -64,6 +67,8 @@ pub mod protocol;
 #[cfg(feature = "raster")]
 pub mod raster;
 pub mod settings;
+#[cfg(feature = "link")]
+pub mod setup;
 pub mod sign_in;
 pub mod splash;
 pub mod time;

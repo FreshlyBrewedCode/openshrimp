@@ -32,6 +32,7 @@ import { VOICE_HELP, voiceCommand } from "./cli-voice.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { pairCommand } from "./cli-pair.ts";
 import { PHONE_HELP, phoneCommand } from "./cli-phone.ts";
+import { runningHubLan, setupCommand } from "./device-setup.ts";
 import { DeviceStore } from "./devices.ts";
 import { loadLinkKey } from "./link-key.ts";
 import { openSecretStore, redactSecrets, secretsLine, type SecretStore } from "./secrets/index.ts";
@@ -83,6 +84,15 @@ Options:
   --app-plain-http    serve: also serve the phone app on plain HTTP away from this computer (its
                       code then travels in clear). Off: HTTPS (a proxy's X-Forwarded-Proto) or loopback
   --url <address>     phone: the address the phone should use (default: the hub's --public-url)
+  --serial <port>     device setup: the shrimp's serial port (else found on USB; --port <path> too)
+  --wifi-ssid <name>  device setup: the Wi-Fi network (else asked, from the networks the shrimp sees)
+  --wifi-password-file <file>
+                      device setup: the Wi-Fi password from a file (else asked, not shown)
+  --hub <addr:port>   device setup: the address the shrimp reaches the hub at (else the running
+                      hub's --lan, shown and editable)
+  --keep-wifi         device setup: change the hub's address only
+  --no-pair           device setup: stop once the shrimp reached the hub (else device pair follows)
+  --status            device setup: show what the shrimp has, change nothing
   --keep-open         device pair: keep the window open for the next shrimp
   --name <name>       device pair, phone: the new device's name (else asked)
   --voice-idle <min>  serve: speech to text stops this many minutes after its last use (default
@@ -149,6 +159,10 @@ const STRING_OPTIONS = new Set([
   "oauth-client-metadata",
   "scope",
   "public-url",
+  "serial",
+  "wifi-ssid",
+  "wifi-password-file",
+  "hub",
 ]);
 const BOOLEAN_OPTIONS = new Set([
   "no-mcp",
@@ -166,6 +180,9 @@ const BOOLEAN_OPTIONS = new Set([
   "oauth",
   "no-browser",
   "app-plain-http",
+  "no-pair",
+  "keep-wifi",
+  "status",
 ]);
 const LITERAL = "\u0000literal:";
 
@@ -256,6 +273,13 @@ async function main(argv: string[]): Promise<number> {
       "no-browser": { type: "boolean", default: false },
       "public-url": { type: "string" },
       "app-plain-http": { type: "boolean", default: false },
+      serial: { type: "string" },
+      "wifi-ssid": { type: "string" },
+      "wifi-password-file": { type: "string" },
+      hub: { type: "string" },
+      "no-pair": { type: "boolean", default: false },
+      "keep-wifi": { type: "boolean", default: false },
+      status: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -266,7 +290,12 @@ async function main(argv: string[]): Promise<number> {
     return command || values.help ? 0 : 1;
   }
   const tokens = new TokenStore(configDir(values["config-dir"]));
-  const port = resolvePort(values.port);
+  // `device setup --port /dev/ttyACM0`: a path is the shrimp's serial port, not the hub's port.
+  const serialPort =
+    command === "device" && action === "setup" && values.port && !/^\d+$/.test(values.port)
+      ? values.port
+      : undefined;
+  const port = resolvePort(serialPort ? undefined : values.port);
   const role = values.role === undefined ? undefined : parseRole(values.role);
   if (role === null) {
     console.error(`--role is assistant or watched, not "${values.role}"`);
@@ -320,6 +349,35 @@ async function main(argv: string[]): Promise<number> {
       "usage: openshrimp token create [--name <name>] [--role assistant|watched] | list | revoke <id|name>",
     );
     return 1;
+  }
+
+  if (command === "device" && action === "setup" && !arg) {
+    const store = new DeviceStore(configDir(values["config-dir"]));
+    const data = dataDir(values["data-dir"]);
+    const serial = values.serial ?? serialPort;
+    return setupCommand({
+      ...(serial ? { serial } : {}),
+      ...(values["wifi-ssid"] !== undefined ? { ssid: values["wifi-ssid"] } : {}),
+      ...(values["wifi-password-file"] ? { passwordFile: values["wifi-password-file"] } : {}),
+      ...(values.hub !== undefined ? { hub: values.hub } : {}),
+      keepWifi: values["keep-wifi"],
+      noPair: values["no-pair"],
+      statusOnly: values.status,
+      hubLan: () => runningHubLan(port, data),
+      ask: askLine,
+      askSecret,
+      pair: () => {
+        if (port === 0) throw new Error("device pair needs the hub's real port (not 0)");
+        return pairCommand({
+          port,
+          dataDir: data,
+          store,
+          keepOpen: false,
+          ...(values.name !== undefined ? { name: values.name } : {}),
+          ask: askLine,
+        });
+      },
+    });
   }
 
   if (command === "device" && action === "pair" && !arg) {
@@ -661,6 +719,50 @@ async function askLine(question: string): Promise<string | null> {
     return await Promise.race([rl.question(question), closed]);
   } finally {
     rl.close();
+  }
+}
+
+/**
+ * One line from the terminal without showing it (the Wi-Fi password): the terminal in raw mode,
+ * nothing echoed, Backspace works, Ctrl-C ends the command. Without a terminal (a pipe), one line
+ * from stdin. Null at the end of input. The answer goes nowhere but the caller.
+ */
+async function askSecret(question: string): Promise<string | null> {
+  const stdin = process.stdin;
+  if (!stdin.isTTY) return askLine(question);
+  process.stdout.write(question);
+  stdin.setRawMode(true);
+  stdin.resume();
+  try {
+    return await new Promise<string | null>((resolve) => {
+      let typed = "";
+      const onData = (chunk: Buffer) => {
+        for (const ch of chunk.toString("utf8")) {
+          if (ch === "\r" || ch === "\n") {
+            stdin.off("data", onData);
+            resolve(typed);
+            return;
+          }
+          if (ch === "\u0003") {
+            process.stdout.write("\n");
+            stdin.setRawMode(false);
+            process.exit(130);
+          }
+          if (ch === "\u0004" && !typed) {
+            stdin.off("data", onData);
+            resolve(null);
+            return;
+          }
+          if (ch === "\u007f" || ch === "\b") typed = [...typed].slice(0, -1).join("");
+          else if (ch >= " ") typed += ch;
+        }
+      };
+      stdin.on("data", onData);
+    });
+  } finally {
+    stdin.setRawMode(false);
+    stdin.pause();
+    process.stdout.write("\n");
   }
 }
 

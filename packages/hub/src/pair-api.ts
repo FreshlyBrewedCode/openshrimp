@@ -20,6 +20,9 @@ import type {
  *   POST   /api/pair/code        {code}       the six digits typed     → {ok}  (409: no shrimp asks)
  *   POST   /api/pair/name        {name}       stored under this name   → {ok}  (409: nothing to name)
  *   DELETE /api/pair                          close the window (Ctrl-C, the command ended)
+ *   GET    /api/pair/hub                      the hub's id and its LAN listener's device URL
+ *                                             (`device setup` proposes it to the shrimp)
+ *                                                                     → {hubId, lanUrl}
  *
  * `LoopbackFlow` is the `PairingFlow` behind it: the core asks it for the secret and the name;
  * it hands the core what the CLI posts. When the CLI stops asking for events for
@@ -139,6 +142,8 @@ export async function handlePair(
     pairing: Pairing;
     clock: Clock;
     hubId: string;
+    /** The LAN listener's device URL (`ws://host:port/device`), null without `--lan`. */
+    lanUrl?: string | null;
     /** The flow of the window open now (one at a time), kept by the server. */
     flow: { current: LoopbackFlow | null };
   },
@@ -162,6 +167,8 @@ export async function handlePair(
     if (!r.ok) return json({ error: r.error }, 409);
     return json({ until: r.until, hubId: ctx.hubId });
   }
+  if (path === `${PAIR_PATH}/hub` && req.method === "GET")
+    return json({ hubId: ctx.hubId, lanUrl: ctx.lanUrl ?? null });
   if (path === PAIR_PATH && req.method === "DELETE") {
     if (flow && !flow.closed) ctx.pairing.close("ended");
     return json({ ok: true });

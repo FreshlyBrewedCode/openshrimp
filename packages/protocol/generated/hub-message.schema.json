@@ -67,6 +67,62 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64
+        },
+        "talk": {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "talk"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "idle",
+                "listening",
+                "thinking",
+                "reply",
+                "approval",
+                "error"
+              ]
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 140
+            },
+            "awaits": {
+              "type": "boolean"
+            },
+            "approval": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            },
+            "no": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10
+            },
+            "yes": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10
+            },
+            "mine": {
+              "type": "boolean"
+            },
+            "rev": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          },
+          "required": [
+            "t",
+            "state"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1377,6 +1433,14 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 10
+        },
+        "mine": {
+          "type": "boolean"
+        },
+        "rev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
         }
       },
       "required": [

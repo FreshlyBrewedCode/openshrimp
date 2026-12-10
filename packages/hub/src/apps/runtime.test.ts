@@ -210,7 +210,10 @@ describe("the reminders test app, end to end, no model", () => {
     });
     await w.advance(MIN);
     expect(w.hub.ids().sort()).toEqual(["reminders.due.r1", "reminders.due.r2"]);
-    expect(w.device.of("define").length).toBe(before);
+    // In place: the same card, defined again with its next rev (an ask's widget is defined anew
+    // with every change, so an answer names what it answered, #100), no second card.
+    const again = w.device.of("define").slice(before);
+    expect(again.map((d) => d.id)).toEqual(["reminders.due.r1"]);
     expect(drawn(w.device, "reminders.due.r1")?.text).toMatchObject({ text: "Trash!" });
     await w.stop();
   });

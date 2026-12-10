@@ -24,8 +24,12 @@
 //!   when the window has passed.
 //! - **Listening again:** when the hub turns the exchange this device owns to `listening` (a
 //!   reply that awaits, after its time), [`Overlay::hub`] says `listen-start`: the device
-//!   captures and streams as after its own double press. A `stop` `cap` shows the dots at once;
-//!   the link dropping while it listens or thinks shows [`LINK_LOST`] ([`Overlay::lost`]).
+//!   captures and streams as after its own double press. A `stop` ends a listen at once (`cap`
+//!   and `busy` show the dots until the hub's state follows); the link dropping while it listens
+//!   or thinks shows [`LINK_LOST`] ([`Overlay::lost`]).
+//! - **Whose exchange** (talk ownership, #100): a hub that says so (`mine` on every `talk`) is
+//!   the truth; only an older hub's state is guessed from what this device sent last. Answers
+//!   name the hub's revision of what showed (`rev`) when the hub sends one.
 //! - **Who owns which timer:** the device owns the short ones: the double press window, closing
 //!   a listening overlay after `silenceMs` without speech (only on the device that opened it or
 //!   sent last: it says `dismiss`), closing an error bubble after `errorMs` (it says nothing:
@@ -376,6 +380,8 @@ pub struct Overlay {
     /// When this device's listen began (its `listen-start`): [`LISTEN_CAP_MS`] counts from
     /// here, not from the last speech.
     listen_at: Ms,
+    /// The revision of the hub's last `talk` (#100): answers name it. None from an older hub.
+    hub_rev: Option<u32>,
 }
 
 impl Overlay {
@@ -404,9 +410,15 @@ impl Overlay {
         self.fit.as_ref()
     }
 
-    /// This device's timers run (it opened the conversation or sent last).
+    /// This device's timers run (it opened the conversation or sent last; a hub that says
+    /// whose the exchange is, #100, decides).
     pub fn mine(&self) -> bool {
         self.mine
+    }
+
+    /// The revision of the hub's talk state this device shows (#100), None from an older hub.
+    pub fn hub_rev(&self) -> Option<u32> {
+        self.hub_rev
     }
 
     fn set(&mut self, t: Talk, now: Ms, m: Option<&dyn Measure>) {
@@ -466,15 +478,26 @@ impl Overlay {
     /// `listening` or `thinking` this device did not cause (another device's listen or
     /// sentence, also while this one shows its own reply) makes the exchange someone else's. A
     /// reply or question that opens a closed overlay belongs to the device that sent last.
+    ///
+    /// A hub that says whose the exchange is (`mine`, talk ownership, #100) is the truth: no
+    /// guessing, and a listen of this device that the hub gives to another device ends here (the
+    /// firmware's capture runs only while [`Overlay::mine`]).
     pub fn hub(&mut self, t: Talk, now: Ms, m: &dyn Measure) -> Option<Event> {
         let was_open = self.open();
         let from = self.talk.state;
         let awaited = from == TalkState::Reply && self.talk.awaits;
+        let said = t.mine;
+        if t.rev.is_some() {
+            self.hub_rev = t.rev;
+        }
         self.set(t, now, Some(m));
         let to = self.talk.state;
         let follows = awaited && to == TalkState::Listening;
         let ours = matches!(from, TalkState::Listening | TalkState::Thinking);
-        if matches!(to, TalkState::Listening | TalkState::Thinking) && !ours && !follows {
+        if let Some(mine) = said {
+            self.mine = mine && self.open();
+            self.last = mine;
+        } else if matches!(to, TalkState::Listening | TalkState::Thinking) && !ours && !follows {
             self.mine = false;
             self.last = false;
         } else if !was_open && self.open() {
@@ -485,6 +508,27 @@ impl Overlay {
             self.listen_at = now;
         }
         starts.then_some(Event::ListenStart { audio: None })
+    }
+
+    /// The hub's `welcome` (a new connection), with the talk state it carries (#100): the
+    /// overlay shows the truth at once, also over a bubble left from before (the hub restarted
+    /// mid-exchange); only the link-lost bubble stays its 5 s when the hub says idle. From an
+    /// older hub (None) the overlay closes, but for that error bubble: the hub sends its state
+    /// after `welcome` when it is not idle. A listen never starts here (none after a reconnect).
+    pub fn welcome(&mut self, t: Option<Talk>, now: Ms, m: &dyn Measure) {
+        let lost = self.talk.state == TalkState::Error;
+        self.hub_rev = t.as_ref().and_then(|t| t.rev);
+        match t {
+            Some(t) if !(lost && t.state == TalkState::Idle) => {
+                // From the link lost (idle) to a reply that awaits: nothing to follow.
+                let _ = self.hub(t, now, m);
+            }
+            Some(_) => {}
+            None if lost => {}
+            None => {
+                let _ = self.hub(Talk::idle(), now, m);
+            }
+        }
     }
 
     /// The double press: the overlay opens listening (or, open, starts listening again).
@@ -551,20 +595,24 @@ impl Overlay {
     /// set up) shows the calm error bubble, which closes after [`ERROR_MS`] and says nothing.
     /// `cap` (30 s heard: the hub transcribes what it has) ends the listening on screen at
     /// once, as the middle press does: the dots, so nobody talks on into a closed microphone;
-    /// nothing goes to the hub. `busy` changes nothing (the hub's talk state says what to
-    /// show).
+    /// nothing goes to the hub.
+    ///
+    /// Every reason ends a listen of this device at once (the firmware stops the capture and
+    /// closes the gate on any `stop`): `busy` (the hub refused it: the shrimp is on the last
+    /// sentence, or another device holds the exchange, #100) shows the dots, the state of the
+    /// exchange that runs, until the hub's own state follows; never a listening whose silence
+    /// timer would send `dismiss` and cancel someone's running turn.
     pub fn stop(&mut self, reason: StopReason, now: Ms, m: &dyn Measure) {
         self.speech = false;
         let text = match reason {
             StopReason::Refused => STOP_REFUSED,
             StopReason::Unavailable => STOP_UNAVAILABLE,
-            StopReason::Cap => {
-                if self.talk.state == TalkState::Listening {
+            StopReason::Cap | StopReason::Busy => {
+                if self.talk.state == TalkState::Listening && self.mine {
                     self.set(Talk::of(TalkState::Thinking), now, None);
                 }
                 return;
             }
-            StopReason::Busy => return,
         };
         if matches!(self.talk.state, TalkState::Listening | TalkState::Thinking) {
             self.set(Talk::with_text(TalkState::Error, text), now, Some(m));
@@ -593,6 +641,7 @@ impl Overlay {
         Some(Event::Talk {
             answer: "dismiss",
             approval: None,
+            rev: self.hub_rev,
         })
     }
 
@@ -603,6 +652,13 @@ impl Overlay {
         match (self.talk.state, b) {
             (TalkState::Idle, _) => None,
             (TalkState::Listening, Top) | (TalkState::Thinking, Top) => self.dismiss(now),
+            // The hub's listening that is not this device's (#100): middle asks to listen here,
+            // as the double press does. Nobody's exchange becomes this device's; another
+            // device's is refused calmly (`stop busy`, the hub's bubble). Never `listen-end`,
+            // which would close it as "nothing heard".
+            (TalkState::Listening, Middle) if self.talk.mine == Some(false) => {
+                Some(self.begin(now))
+            }
             (TalkState::Listening, Middle) => {
                 self.set(Talk::of(TalkState::Thinking), now, None);
                 self.mine = true;
@@ -623,6 +679,7 @@ impl Overlay {
                 Some(Event::Talk {
                     answer: if b == Bottom { "yes" } else { "no" },
                     approval,
+                    rev: self.hub_rev,
                 })
             }
             (TalkState::Error, _) => {

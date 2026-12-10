@@ -33,7 +33,9 @@ import {
   press,
   shows,
   secondPress,
+  stop as stopOverlay,
   touch as touchOverlay,
+  welcome,
   windowPassed,
   type DoublePress,
   type OverlayEvent,
@@ -123,7 +125,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     else if (e.kind === "listen-end") {
       client.listenEnd(sentenceRef.current.trim() || undefined);
       setSentence("");
-    } else client.answerTalk(e.answer, e.approval);
+    } else client.answerTalk(e.answer, e.approval, e.rev);
   };
   const step = (f: (o: OverlayState) => [OverlayState, OverlayEvent | null]) => {
     const [next, e] = f(ovRef.current);
@@ -133,9 +135,19 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   };
   // The hub's talk; when it turns this device's exchange to listening (a reply that awaits),
   // the device listens again by itself (`listen-start`), as after its own double press.
+  // A `welcome` carries the talk state as it is (#100): the truth at once, but a link-lost
+  // bubble stays its 5 s when the hub says idle (an older hub's welcome: idle, `named` false).
   useEffect(() => {
-    step((o) => hubTalk(o, state.talk, performance.now(), canvasMeasure));
+    const now = performance.now();
+    if (state.talkVia === "welcome")
+      step((o) => [welcome(o, state.named ? state.talk : null, now, canvasMeasure), null]);
+    else step((o) => hubTalk(o, state.talk, now, canvasMeasure));
   }, [state.talk]);
+  // The hub's `stop`: a listen of this device ends at once (busy and cap: the dots).
+  useEffect(() => {
+    const s = state.stopped;
+    if (s) step((o) => [stopOverlay(o, s.reason, performance.now(), canvasMeasure), null]);
+  }, [state.stopped]);
   // The link dropped: listening or thinking, the overlay says so and closes by itself.
   const wasConnected = useRef(false);
   useEffect(() => {

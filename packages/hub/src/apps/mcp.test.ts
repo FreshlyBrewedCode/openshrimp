@@ -7,7 +7,7 @@ import { ConnectionProblem } from "../connections/client.ts";
 import { FAKE_TOOLS, fakeCall } from "../connections/fake-server.ts";
 import { openData } from "../data.ts";
 import { memoryDirectory } from "../device-auth.ts";
-import { Hub, OUTSIDE_YES_REFUSED } from "../hub.ts";
+import { Hub, OUTSIDE_YES_REFUSED, STALE_REFUSED, UNNAMED_YES_REFUSED } from "../hub.ts";
 import { deviceKey, FakeDevice, hello, ManualClock, signedHelloV3, waitFor } from "../test-kit.ts";
 import { BUILTIN_APPS } from "./builtins.ts";
 import { POMODORO_EXAMPLE } from "./guide.ts";
@@ -346,7 +346,14 @@ describe("approvals at run time follow the tool's setting", () => {
     expect(card.spec.elements.detail!.props).toEqual({ text: "mail: m1" });
     expect(card.spec.elements.label!.props).toEqual({ text: "Mail count" });
     expect(w.apps.list().find((a) => a.id === "mail-count")?.asking).toEqual(["mail/mark_read"]);
-    d.send({ t: "event", kind: "choose", widget: ask, element: "choice", value: "yes" });
+    d.send({
+      t: "event",
+      kind: "choose",
+      widget: ask,
+      element: "choice",
+      value: "yes",
+      rev: d.revs.get(ask)!,
+    });
     await w.settle();
     expect(d.of("talk").at(-1)).toMatchObject({ state: "error", text: OUTSIDE_YES_REFUSED });
     expect(widget(w, ask)?.spec.elements.detail!.props).toEqual({
@@ -407,6 +414,7 @@ describe("approvals at run time follow the tool's setting", () => {
       widget: "mail-count.from.m1",
       element: "choice",
       value: "read",
+      rev: d.revs.get("mail-count.from.m1")!,
     });
     await w.settle();
     expect(w.hub.has(askWidgetId("mail-count", "mail", "mark_read"))).toBe(false);
@@ -479,7 +487,26 @@ describe("approvals at run time follow the tool's setting", () => {
     });
     await w.settle();
     const d = securePaired(w.hub, desk);
+    // Firmware before talk ownership names no revision: its Yes does not count (#100).
     d.send({ t: "event", kind: "choose", widget: ask, element: "choice", value: "yes" });
+    await w.settle();
+    expect(d.of("talk").at(-1)).toMatchObject({ state: "error", text: UNNAMED_YES_REFUSED });
+    expect(w.mail.calls.map((c) => c.tool)).toEqual(["list_unread"]);
+    expect(w.hub.has(ask)).toBe(true);
+    // A revision from before the card was shown again is stale: refused, the ask stays.
+    const old = d.revs.get(ask)! - 1;
+    d.send({ t: "event", kind: "choose", widget: ask, element: "choice", value: "yes", rev: old });
+    await w.settle();
+    expect(d.of("talk").at(-1)).toMatchObject({ state: "error", text: STALE_REFUSED });
+    expect(w.mail.calls.map((c) => c.tool)).toEqual(["list_unread"]);
+    d.send({
+      t: "event",
+      kind: "choose",
+      widget: ask,
+      element: "choice",
+      value: "yes",
+      rev: d.revs.get(ask)!,
+    });
     await w.settle();
     expect(w.mail.calls.map((c) => c.tool)).toEqual(["list_unread", "mark_read"]);
     expect(w.lines).toContain(

@@ -708,6 +708,31 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
     belongs to an agent and gets `403` for a Yes. **A Yes names the question**
     (`approval`: the id in the `talk` state); one without it is refused (`400`, or an `error` to
     the device), so a late or blind Yes never answers a newer question. A No needs no id.
+- **Who owns the exchange** (#100; the contract is the protocol README's
+  [Who owns the exchange](../../packages/protocol/README.md#who-owns-the-exchange)): the talk
+  flow keeps an owner for what shows (`TalkFlow.viewOwner`, a device's `TalkParty.who`: its key,
+  or its id when unsigned) and `Hub.setTalk(talk, owner)` sends every device its own `mine` and
+  the talk state's `rev`; `welcome` carries the same (`talk`, also idle). The device whose
+  listen, sentence or answer opens an exchange owns it; the API and the CLI open one nobody
+  owns. While it shows, only the owner's `listen-start`, audio, `listen-end`, `say` and Yes / No
+  count: another device's gets `stop busy` (with audio) and the calm bubble "I'm talking on your
+  other shrimp." (`BUBBLES.elsewhere`, `Hub.talkNoteTo`), then the truth again after `NOTE_MS`
+  (2.5 s). **Any device that may talk may dismiss it** (the person may be at the other device;
+  the driver's call): voice then throws every open utterance away (`Voice.dropAll`), and the
+  owner's capture ends with its overlay. The brain's own `say` (or a turn of its own) goes to
+  the device that spoke last within `OWNER_RECENT_MS` (15 min) and is connected, else the
+  first trusted board (`Hub.firstTrustedBoard`: paired, encrypted, trusted, firmware not
+  `lab…`), else nobody (the first device to act takes it). **Revisions:** a Yes / No naming a
+  stale `rev` gets "That changed. Look again." (`STALE_REFUSED`) and the question stays; so does
+  a `choose` naming a widget `rev` that is not the widget's now (an ask's widget gets a new rev
+  with every change: `Hub.replace`). A device Yes without `rev` (older firmware) still answers
+  the brain's own approvals, but never an outside action (`askOutside`) or an app's connection
+  call (its ask card, or a press on its own card as consent): "Update this shrimp to say Yes
+  here." (`UNNAMED_YES_REFUSED`). A rev-less `dismiss` or `listen-end` from a device whose last
+  `listen-start` was refused (older firmware's 8 s silence) closes only its own view
+  (`refusedListen`); a `dismiss` naming a revision from before the exchange on show opened, too.
+  Tests: `talk-owner.test.ts` (two paired version 3 clients against a real hub, one case per
+  rule) and the lab's `talk-live.test.ts` (two simulators).
 - **Turns the brain starts by itself are capped:** 12 an hour (`SELF_STARTS_PER_HOUR`), counting
   each such turn and each `say` with no turn open. Past the cap a turn it starts is cancelled at
   once and its `say` is refused ("show a widget instead"), with one calm log line until the hour

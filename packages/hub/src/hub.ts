@@ -55,6 +55,7 @@ import {
 import { catalog1Support, COMPAT_CATALOG, toCatalog1 } from "./catalog1.ts";
 import { AttentionOrder, DEFAULT_ORDER, type OrderSettings } from "./order.ts";
 import { RefusalLog } from "./refusal-log.ts";
+import { isSimulator } from "./devices.ts";
 import type { VoiceInput } from "./voice/voice.ts";
 
 /** At most one patch per widget per this many ms (≤ 2/s); the last value wins. */
@@ -80,27 +81,37 @@ export const systemClock: Clock = {
 
 export type Log = (line: string) => void;
 
+/**
+ * Who a device is to the talk flow (talk ownership, #100): `who` names the device across its
+ * connections (its key, or its id when it is unsigned), `connection` is this connection
+ * (`Hub.talkNoteTo`), `device` describes it for the log.
+ */
+export interface TalkParty {
+  device: string;
+  who: string;
+  connection: number;
+}
+
 /** What a device says to the talk flow: a sentence, or an answer to the overlay (talk.ts). */
 export type TalkInput =
-  | { kind: "say"; text: string; device: string }
-  | {
+  | ({ kind: "say"; text: string } & TalkParty)
+  | ({
       kind: "answer";
       answer: "yes" | "no" | "dismiss";
       approval?: string;
-      device: string;
-      /** The connection it came over (`Hub.talkErrorTo`). */
-      connection: number;
+      /** The talk state's `rev` the device showed (absent: firmware before talk ownership). */
+      rev?: number;
       /**
        * How it is linked: who may approve an outside action (connections/approver.ts).
        * `encryptedAndPaired`: a version 3 (Noise) link and a key in the paired devices; never
        * from `--remote-talk`, `--dev`, an unsigned or an unpaired device.
        */
       link: { lan: boolean; proxied: boolean; encryptedAndPaired: boolean; shrimp: boolean };
-    }
+    } & TalkParty)
   /** The overlay opened listening on the device (#118). */
-  | { kind: "listen-start"; device: string }
+  | ({ kind: "listen-start" } & TalkParty)
   /** The device sent what was said: `text` is the typed stand-in; none: nothing was said. */
-  | { kind: "listen-end"; text?: string; device: string };
+  | ({ kind: "listen-end"; text?: string } & TalkParty);
 
 /** The calm bubble a device gets when it may not talk (`mayTalk`): the overlay closes after it. */
 export const TALK_REFUSED = "I can't talk over this link yet.";
@@ -118,6 +129,22 @@ export const OUTSIDE_YES_REFUSED = "I can't take a Yes over this link.";
  * question stays open.
  */
 export const SHRIMP_YES_REFUSED = "Say Yes on your shrimp.";
+
+/**
+ * The calm bubble for an answer to something that changed since the device showed it (its `rev`
+ * is stale: talk ownership, #100): the ask stays open, and the device shows it again a moment
+ * later (`NOTE_MS`).
+ */
+export const STALE_REFUSED = "That changed. Look again.";
+
+/**
+ * The calm bubble for a Yes without the ask's id and revision (firmware before talk ownership)
+ * to an outside action or an app's connection call: such a Yes never counts. The ask stays open.
+ */
+export const UNNAMED_YES_REFUSED = "Update this shrimp to say Yes here.";
+
+/** A note to one device (`talkNoteTo`) shows this long before that device sees the truth again. */
+export const NOTE_MS = 2500;
 
 /** One connection to a device (a WebSocket now, a GATT link later). */
 export interface DeviceLink {
@@ -171,6 +198,12 @@ export type Outcome =
       encryptedAndPaired?: boolean;
       /** The owner's phone answered (ADR 0014, `chooseAsOwner`); `by.name` is its name. */
       phone?: true;
+      /**
+       * The widget's `rev` the device answered (it matched: a stale one is refused before it
+       * gets here). Absent: firmware before talk ownership; such a Yes never approves an app's
+       * connection call (apps/mcp.ts).
+       */
+      rev?: number;
     }
   | { kind: "timeout" }
   | { kind: "dismissed" }
@@ -242,6 +275,8 @@ export type WidgetEvent = { id: string; owner: Owner } & (
       name?: string;
       /** The owner's phone answered, not a device (ADR 0014). */
       phone?: true;
+      /** The widget's `rev` the device answered (absent: firmware before talk ownership). */
+      rev?: number;
     }
   | { kind: "toggle"; element: string; value: boolean }
   | { kind: "dismiss" }
@@ -315,9 +350,31 @@ interface Session {
   audioDropNoted: boolean;
   /** The kinds of talk events refused on this connection and logged (once per kind). */
   talkRefusalsNoted: Set<string>;
+  /**
+   * This connection's last `listen-start` was refused (`stop busy`, another device's exchange):
+   * a `dismiss` or `listen-end` that follows closes only this device's view, never someone's
+   * running turn (firmware before talk ownership closes such a listen after 8 s of silence).
+   */
+  refusedListen: boolean;
+  /** A note to this device (`talkNoteTo`) waits to show the truth again. */
+  cancelNote: (() => void) | null;
 }
 
+/** Who a device is to the talk flow, across its connections (`TalkParty.who`). */
+const talkKey = (who: DeviceIdentity): string =>
+  who.key ? `key:${who.key}` : `device:${who.device}`;
+
+/** Whether an element answers an ask (its widget's `rev` changes with every change: `replace`). */
+const asks = (spec: WidgetSpec): boolean =>
+  Object.values(spec.elements).some((e) => e.type === "Choice" || e.type === "PhoneOption");
+
 type ErrorCode = (typeof ERROR_CODES)[number];
+
+/** Whether talk revision `a` came before `b` (both from this run's counter, which wraps at 2³²). */
+const revBefore = (a: number, b: number): boolean => {
+  const ahead = (b - a) >>> 0;
+  return ahead !== 0 && ahead < 0x8000_0000;
+};
 
 /** Who hears about pairing windows: signed devices on the clear-text version 2 link. */
 const wantsPairingNotice = (d: Session): boolean => d.version === 2 && d.who?.key != null;
@@ -344,6 +401,15 @@ export class Hub {
   /** A pairing window is open (#132): version 2 devices hear it after `welcome` too. */
   private pairingOpen = false;
   private talk: Talk = { t: "talk", state: "idle" };
+  /** Who owns the exchange on show (`TalkParty.who`), or null: nobody (any device may answer). */
+  private talkOwner: string | null = null;
+  /**
+   * The talk state's revision: +1 for every state sent. It starts at a random point per run, so
+   * an answer to a state from before a restart is stale here too.
+   */
+  private talkRevision = Math.floor(Math.random() * 0x4000_0000);
+  /** The revision the exchange on show opened at (from idle): earlier ones were other exchanges. */
+  private exchangeRevision = 0;
   private talkListener: ((input: TalkInput) => void) | null = null;
   private voiceListener: ((input: VoiceInput) => void) | null = null;
   private os: OsState = createState({ profile: "square-240" });
@@ -645,11 +711,16 @@ export class Hub {
     const structural = shape !== w.shape;
     // A different widget (not just new state values) is news: a notice starts its five minutes again.
     const news = JSON.stringify(spec) !== JSON.stringify(w.spec);
-    if (structural) w.rev++;
+    // An ask's widget gets a new `rev` with every change (a define, not a patch), so a `choose`
+    // that names the rev it answered tells a late answer from one to what shows now (#100).
+    const renewed =
+      structural ||
+      (asks(spec) && JSON.stringify([spec, state]) !== JSON.stringify([w.spec, w.state]));
+    if (renewed) w.rev++;
     w.spec = spec;
     w.state = state;
     w.shape = shape;
-    if (structural) this.flush(w);
+    if (renewed) this.flush(w);
     else this.schedule(w);
     const root = rootProps(spec);
     w.settled = quiet && root.status === "notice";
@@ -724,16 +795,102 @@ export class Hub {
    * widget UI, so it is no widget). Sent on every change and after the full state of a `hello`
    * when it is not idle. A device that does not know `talk` ignores it (packages/protocol).
    */
-  setTalk(talk: Talk) {
-    const text = encode(talk);
-    if (text === encode(this.talk)) return;
+  setTalk(talk: Talk, owner: string | null = null) {
+    if (talk.state === "idle") owner = null;
+    if (encode(talk) === encode(this.talk) && owner === this.talkOwner) return;
+    this.talkRevision = (this.talkRevision + 1) % 0x1_0000_0000;
+    if (this.talk.state === "idle" && talk.state !== "idle")
+      this.exchangeRevision = this.talkRevision;
     this.talk = talk;
-    for (const d of this.devices) if (d.hello) d.link.send(text);
+    this.talkOwner = owner;
+    for (const d of this.devices)
+      if (d.hello) {
+        d.cancelNote?.();
+        d.cancelNote = null;
+        this.send(d, this.talkFor(d));
+      }
   }
 
-  /** The talk state devices have now. */
+  /**
+   * The talk state for one device: whether it owns the exchange (`mine`) and the revision (`rev`).
+   * Both additive: firmware before talk ownership ignores them.
+   */
+  private talkFor(d: Session): Talk {
+    const mine = this.talkOwner !== null && d.who !== null && talkKey(d.who) === this.talkOwner;
+    return { ...this.talk, mine, rev: this.talkRevision };
+  }
+
+  /** The talk state devices have now (without the per-device `mine` and `rev`). */
   talkState(): Talk {
     return this.talk;
+  }
+
+  /** The talk state's revision now, and the one the exchange on show opened at. */
+  talkRev(): { now: number; exchange: number } {
+    return { now: this.talkRevision, exchange: this.exchangeRevision };
+  }
+
+  /** Who owns the exchange on show (`TalkParty.who`), or null. */
+  talkOwnerNow(): string | null {
+    return this.talkOwner;
+  }
+
+  /** Whether a device (`TalkParty.who`) is connected now. */
+  talkPartyConnected(who: string): boolean {
+    for (const d of this.devices) if (d.hello && d.who && talkKey(d.who) === who) return true;
+    return false;
+  }
+
+  /**
+   * The first trusted board connected (by connection order): paired, on the encrypted link,
+   * trusted (`device trust`) and not a simulator (its firmware does not start with `lab`,
+   * devices.ts `isSimulator`). The owner of an exchange the brain opens by itself when no device
+   * spoke lately (talk.ts `pickOwner`).
+   */
+  firstTrustedBoard(): string | null {
+    for (const d of this.devices)
+      if (
+        d.hello &&
+        !isSimulator(d.hello) &&
+        d.who?.key &&
+        d.who.name !== null &&
+        d.link.secure !== undefined &&
+        this.signIn.directory.lookup(d.who.key)?.trusted === true
+      )
+        return talkKey(d.who);
+    return null;
+  }
+
+  /** Send one device the talk state as it is now (after a refusal: it shows the truth). */
+  talkTruthTo(connection: number) {
+    for (const d of this.devices)
+      if (d.id === connection && d.hello) {
+        d.cancelNote?.();
+        d.cancelNote = null;
+        return this.send(d, this.talkFor(d));
+      }
+  }
+
+  /**
+   * A calm bubble to one device (a refused answer or listen), then, `NOTE_MS` later, the talk
+   * state as it is then: the ask it could not answer stays open, and it shows again.
+   */
+  talkNoteTo(connection: number, text: string) {
+    for (const d of this.devices)
+      if (d.id === connection && d.hello) {
+        d.cancelNote?.();
+        this.send(d, { t: "talk", state: "error", text, mine: false, rev: this.talkRevision });
+        d.cancelNote = this.clock.later(NOTE_MS, () => {
+          d.cancelNote = null;
+          if (this.devices.has(d)) this.send(d, this.talkFor(d));
+        });
+        return;
+      }
+  }
+
+  /** A device's `listen-start` was refused: its `dismiss` or `listen-end` that follows is its own. */
+  listenRefused(connection: number) {
+    for (const d of this.devices) if (d.id === connection) d.refusedListen = true;
   }
 
   /** Hear what devices say to the talk flow (one listener: the talk flow). */
@@ -863,6 +1020,8 @@ export class Hub {
       listening: false,
       audioDropNoted: false,
       talkRefusalsNoted: new Set(),
+      refusedListen: false,
+      cancelNote: null,
     };
     this.devices.add(d);
     if (c) this.send(d, c.message);
@@ -874,6 +1033,7 @@ export class Hub {
         typeof data === "string" ? this.receive(d, data) : this.receiveBinary(d, data),
       closed: (how) => {
         d.cancelHello?.();
+        d.cancelNote?.();
         if (d.who)
           this.voiceListener?.({ kind: "gone", connection: d.id, device: describeDevice(d.who) });
         if (this.devices.delete(d) && d.who) {
@@ -1075,13 +1235,16 @@ export class Hub {
       now,
       utcOffset: this.utcOffset(now),
       ...(d.who?.name ? { name: d.who.name } : {}),
+      // The talk state as it is now, idle too (#100): a device that reconnects shows the truth.
+      talk: this.talkFor(d),
     });
     for (const id of this.ids()) {
       const w = this.widgets.get(id);
       if (w) this.sendWidget(d, w);
     }
     this.sendScene(d);
-    if (this.talk.state !== "idle") this.send(d, this.talk);
+    // Again on its own, for firmware that does not read `welcome`'s `talk`.
+    if (this.talk.state !== "idle") this.send(d, this.talkFor(d));
     if (this.pairingOpen && wantsPairingNotice(d)) this.send(d, { t: "pairing", open: true });
   }
 
@@ -1144,6 +1307,37 @@ export class Hub {
           "talking to the shrimp is only open to devices on the hub's machine or paired devices on an encrypted link (serve --remote-talk)",
         );
       }
+      const party: TalkParty = { device, who: talkKey(d.who!), connection: d.id };
+      // A listen this hub refused (`stop busy`: another device's exchange, or the shrimp is on
+      // the last sentence) ends on the device; what it says about it next is about its own view
+      // only (firmware before talk ownership closes it after 8 s of silence with `dismiss`, or
+      // sends `listen-end` on the press): never someone's running turn (#100).
+      // A dismiss that names a revision is deliberate (newer firmware ends a refused listen on
+      // `stop` and sends nothing for it): only the rev-less one of older firmware is filtered.
+      if (e.kind === "listen-start" || (e.kind === "talk" && e.rev !== undefined))
+        d.refusedListen = false;
+      else if (
+        d.refusedListen &&
+        ((e.kind === "talk" && e.answer === "dismiss") || e.kind === "listen-end")
+      ) {
+        d.refusedListen = false;
+        this.log(
+          `talk: ${e.kind === "listen-end" ? "listen-end" : "dismiss"} from device ${device} after its refused listen: it closes only its own view`,
+        );
+        return this.talkTruthTo(d.id);
+      }
+      // A dismiss of an exchange that is over (its `rev` from before the one on show opened):
+      // that device's view only; it shows the truth again.
+      if (
+        e.kind === "talk" &&
+        e.answer === "dismiss" &&
+        e.rev !== undefined &&
+        this.talk.state !== "idle" &&
+        revBefore(e.rev, this.exchangeRevision)
+      ) {
+        this.log(`talk: device ${device} dismissed an exchange that is over: its view only`);
+        return this.talkTruthTo(d.id);
+      }
       if (e.kind === "listen-end" && !d.listening && !e.text && d.hello?.audio)
         // The hub's own `listening` (after a reply that awaits) on a device that never started
         // capture for it: nothing was recorded. The device starts capture itself (protocol
@@ -1169,27 +1363,34 @@ export class Hub {
             d.audio = false;
             return this.send(d, { t: "stop", reason: "unavailable" });
           }
-          return this.voiceListener({ kind: "start", connection: d.id, device, format: e.format });
+          return this.voiceListener({
+            kind: "start",
+            connection: d.id,
+            device,
+            who: party.who,
+            format: e.format,
+          });
         }
       }
       if (e.kind === "listen-end" && d.audio) {
         d.audio = false;
-        if (!e.text) return this.voiceListener?.({ kind: "end", connection: d.id, device });
+        if (!e.text)
+          return this.voiceListener?.({ kind: "end", connection: d.id, device, who: party.who });
         this.voiceListener?.({ kind: "dismiss", connection: d.id, device });
       }
       return this.talkListener(
         e.kind === "say"
-          ? { kind: "say", text: e.text, device }
+          ? { kind: "say", text: e.text, ...party }
           : e.kind === "listen-start"
-            ? { kind: "listen-start", device }
+            ? { kind: "listen-start", ...party }
             : e.kind === "listen-end"
-              ? { kind: "listen-end", ...(e.text ? { text: e.text } : {}), device }
+              ? { kind: "listen-end", ...(e.text ? { text: e.text } : {}), ...party }
               : {
                   kind: "answer",
                   answer: e.answer,
                   ...(e.approval ? { approval: e.approval } : {}),
-                  device,
-                  connection: d.id,
+                  ...(e.rev !== undefined ? { rev: e.rev } : {}),
+                  ...party,
                   link: {
                     lan: Boolean(d.link.lan),
                     proxied: Boolean(d.link.proxied),
@@ -1222,6 +1423,14 @@ export class Hub {
       if (!el || (el.type !== "Choice" && el.type !== "PhoneOption"))
         return this.error(d, "unknown-widget", `no choice "${e.element}" in "${w.id}"`);
       const options = resolved(el.props.options, w.state) as { label: string; value: string }[];
+      // An answer to what this device showed: a `rev` that is not the widget's now answered a
+      // question replaced meanwhile (a held button, a late frame). Refused; the ask stays (#100).
+      if (e.rev !== undefined && e.rev !== w.rev) {
+        this.log(
+          `${w.id}: a choice from device ${describeDevice(d.who!)} answered rev ${e.rev}, not ${w.rev}: it changed meanwhile; refused`,
+        );
+        return this.talkNoteTo(d.id, STALE_REFUSED);
+      }
       const option = options?.find((o) => o.value === e.value);
       if (!option)
         return this.error(d, "invalid", `"${e.value}" is not an option of "${e.element}"`);
@@ -1243,6 +1452,7 @@ export class Hub {
           by: d.who!,
           connection: d.id,
           encryptedAndPaired,
+          ...(e.rev !== undefined ? { rev: e.rev } : {}),
         });
       this.emit({
         kind: "choose",
@@ -1254,6 +1464,7 @@ export class Hub {
         encryptedAndPaired,
         device: describeDevice(d.who!),
         ...(d.who!.name ? { name: d.who!.name } : {}),
+        ...(e.rev !== undefined ? { rev: e.rev } : {}),
       });
       return;
     }

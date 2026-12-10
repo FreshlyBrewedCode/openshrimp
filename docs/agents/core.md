@@ -398,8 +398,9 @@ if let Some(e) = overlay.hub(talk, now, &FontMeasure) { send(e) } // a `talk` fr
 if double.second(t_down) { send(overlay.begin(now)) }    // middle down within 250 ms of a single press
 if let Some(e) = overlay.press(button, now) { send(e) }  // a short press while overlay.open()
 if let Some(e) = overlay.poll(now) { send(e) }           // 8 s without speech; an error's 5 s
-overlay.stop(reason, now, &FontMeasure);                 // the hub's `stop` (`cap`: the dots at once)
+overlay.stop(reason, now, &FontMeasure);                 // the hub's `stop`: a listen ends (`cap`, `busy`: the dots at once)
 overlay.lost(now, &FontMeasure);                         // the link dropped: listening or thinking, "I lost the connection."
+overlay.welcome(talk, now, &FontMeasure);                // `welcome`'s talk state (#100): the truth; None from an older hub
 if overlay.shows(now) { overlay::dim(&mut list); overlay.push(&mut list, now); }  // after compose (and the dots)
 overlay.next_at(now)                                     // the next frame: rise / sink at 30 fps, a dot step, a page
 ```
@@ -419,6 +420,18 @@ overlay.next_at(now)                                     // the next frame: rise
   device. A `listening` or `thinking` the device did not cause (another device's listen, a
   typed sentence) clears both. `stop(Cap)` turns listening into thinking (no event: the hub
   transcribes what it has); `lost` shows `LINK_LOST` while it listens or thinks, else closes.
+- **Whose exchange** (#100): a `talk` with `mine` (a hub that says so) is believed: `mine` and
+  `last` follow it, no guessing, and a listen of this device the hub gives to another device is
+  not `mine` any more (the firmware's capture stops). `stop(Busy)` ends a listen of this device
+  as the cap does (the dots; never the silence's `dismiss`). The middle press on a `listening`
+  that is not this device's (`mine: Some(false)`) asks to listen (`begin`, `listen-start`), never
+  `listen-end`. Answers carry the hub's revision (`hub_rev`, from the last `talk` with `rev`) in
+  `Event::Talk { rev }`; `ButtonChoice::rev` is the widget's rev when the choice was picked, for
+  `Event::Choose { rev }` (the firmware names it only to a hub whose `welcome` carried `talk`).
+  `welcome(talk)` shows the hub's state at once (over a bubble left from before a hub restart),
+  leaves the link-lost bubble its 5 s when the hub says idle, and closes everything else for an
+  older hub (None). The lab's `sim/overlay.ts` mirrors all of it (`welcome`, `stop`), and its
+  `overlay.test.ts` has the same cases.
 - **The microphone, then the waves:** listening draws the glyph `mic` (`Overlay.mic`, 30 units,
   baked at its one size, centred in the level's bubble at whole pixels) until the first
   speech; `hear(true)` then returns true once (the picture changes) and the level shows from

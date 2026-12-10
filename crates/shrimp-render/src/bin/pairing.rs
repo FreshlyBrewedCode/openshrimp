@@ -21,8 +21,14 @@ fn main() {
     let m = FontMeasure;
     let hub = "OpenShrimp hub".to_string();
     let all = [
-        ("code", Why::PairCode(screens::Code(*b"481516"), hub.clone())),
-        ("code-zeros", Why::PairCode(screens::Code(*b"007300"), hub.clone())),
+        (
+            "code",
+            Why::PairCode(screens::Code(*b"481516"), hub.clone()),
+        ),
+        (
+            "code-zeros",
+            Why::PairCode(screens::Code(*b"007300"), hub.clone()),
+        ),
         ("checking", Why::Checking(hub.clone())),
         ("paired", Why::Paired(hub.clone())),
         ("failed", Why::PairFailed { last: false }),

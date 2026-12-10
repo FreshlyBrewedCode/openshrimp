@@ -39,6 +39,7 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 | `motion.rs`           | A move between two frames: the core's content morph on an absolute frame schedule, the crisp fallback, and its numbers                                                                                   |
 | `keys.rs`             | The device key (Ed25519 seed in NVS), the hub it is bound to (version 2) and the hub it pinned at pairing (version 3)                                                                                    |
 | `console.rs`          | Serial commands from the USB port: `forget-hub`, `pair-code`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then); `talk`, `talk-stop`, `scene`, `mic` for measuring  |
+| `boot.rs`             | Safe mode (#105): the boot record in RTC memory, the stages, the halt; `safe-mode …` and `reboot` (run on the console's own thread)                                                                      |
 | `audio.rs`            | Voice capture (#123): the ES7210 on the PMIC's I2C bus, I2S at 16 kHz, the audio task, the binary audio frames to the link (or a bench sink), the level                                                  |
 | `bench.rs`            | Hub messages made on the board for measuring (`talk`, `talk-stop`, `scene`): the overlay in any state, widgets and scenes for moves                                                                      |
 | `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                                                                                               |
@@ -126,6 +127,116 @@ Design round 7 ([design README](../design/README.md#the-splash-the-pairing-momen
   hand-over's frames (`NUM|talk_frame` does not count them: the hand-over's overlay is its own),
   `NUM|empty_frame` and that the panel still dims and goes off with an empty scene, free heap,
   flash.
+
+## Safe mode (#105)
+
+The device review's finding 11 (#159): any boot step that failed (the PMIC, the panel, NVS, Wi-Fi)
+ended `main` with `?`, and a firmware that hung at boot has happened on the bench (a larger TCP
+buffer hung the network task; the idle task's watchdog printed every 10 s, nothing restarted).
+Now the board comes up in stages, remembers which one was in progress, and after three failed
+boots in a row comes up in safe mode instead of trying the same thing again. The rules are the
+core's (`shrimp_core::boot`, host-tested); `boot.rs` keeps the record and does what they say.
+
+**The record** (24 bytes, a CRC-32 at the end) lives in the C6's LP SRAM, in ESP-IDF's
+`.rtc_noinit` section (`RTC_NOINIT_ATTR`): nothing initialises it, so it survives `esp_restart`,
+a panic, the watchdogs and a deep sleep (the C6 keeps its LP SRAM powered in deep sleep: ESP-IDF
+5.5 has no power-down option for it there). A brownout may or may not keep it. A power-on leaves garbage there: the CRC (and the reset reason) start
+the counter from zero. No NVS: no flash wear, and no existing NVS key is ever rewritten. It
+holds the image it was written by (the first four bytes of the ELF's SHA-256), the counter, the
+stage in progress, the mode, the last failure (stage and how), the owner's wish for the next
+boot, a test failure, the halts in a row and the boots since the record began.
+
+**The stages**, in order, each written to the record before it starts (`NUM|boot|stage|…`, which
+also feeds the watchdog):
+
+| Stage     | What                                                    | On an error before (`?` ended `main`: the main task was deleted, no restart)          | On an error now                                                                                |
+| --------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `power`   | the PMIC on I2C: chip id, DCDC1, ALDO1–4 on             | dead, panel dark, nothing logged after the error                                      | **halt** (below)                                                                               |
+| `panel`   | the SPI bus, ALDO3's power cycle, the init, the buffers | dead, panel dark                                                                      | **halt**                                                                                       |
+| `splash`  | the first card on the panel; the buttons' task          | dead on a dark panel (buttons: a warning)                                             | **halt** (the panel took no pixels); buttons: a warning, `soft=buttons`                        |
+| `storage` | KEY held at boot; NVS; the settings line                | dead on the card; a settings line that does not parse was already the defaults        | the defaults, not kept, and no network (the key is in NVS): `soft=storage` / `soft=settings`   |
+| `network` | the Wi-Fi driver (create, start, join), the device key  | dead on the card                                                                      | offline this boot, "Joining Wi-Fi" stays (never "Set me up"): `soft=wifi` / `soft=keys`        |
+| `touch`   | the touch task; the controller answering                | a warning (`touch: not read`), or a task that polls a silent controller               | the same, plus `soft=touch`                                                                    |
+| `audio`   | the ES7210 answers a register read (nothing written)    | not checked at boot: `NUM\|capture\|error` at the first listen                        | no listening this boot (the double press does nothing, `capture.start` refuses): `soft=audio`  |
+| any       | a hang (an I2C read that never returns, a starved idle) | frozen until the power was cut (the main task was watched only from the loop's start) | the main task is watched from `main`'s first line (30 s, a panic): a restart, the stage blamed |
+| any       | a panic or a watchdog                                   | a reboot loop for as long as it lasts                                                 | counted: three in a row, safe mode (or a halt)                                                 |
+
+**Healthy** (`shrimp_core::boot::healthy`, one function for the counter and, later, an update's
+proof): the main loop has drawn a frame and 60 s have passed since boot (twice the main task's
+watchdog, so a hang that starts at boot fires first). Reaching the hub is **not** part of it: a
+hub that is away never pushes the device into safe mode. A healthy boot in normal mode clears
+the counter (`NUM|boot|healthy|…`).
+
+**The counter** counts boots in a row that ended in a **fault reset** (`panic`, `int-watchdog`,
+`task-watchdog`, `watchdog`, `cpu-lockup`) before they were healthy; the stage in the record is
+blamed. A clean restart (`software`), a deep-sleep wake, a brownout, USB, JTAG or an unknown
+reset neither counts nor clears. A power-on, an unreadable record and **another image** (a flash
+over USB or, later, over the air) start from zero. **K = 3:** two could be bad luck (a power dip
+while the radio starts); three of the same kind are a loop.
+
+**What a boot comes up as** (`decide`):
+
+- **Safe mode** after three failures whose stage is `splash` or later: the panel, the safe card
+  ("Something failed · Hold left + right to retry", the warning badge as on "Hub too old"; "Safe
+  mode" when the owner asked), the serial console, and storage and the network (Wi-Fi and the
+  link, so the hub sees the device and a later update over the air can fix it) unless the
+  suspect is storage (no key) or the network itself. The suspect and every stage after it stay
+  off; touch only stays on when the suspect is audio; audio and the overlay's listening never
+  run. Hub messages are applied but not drawn (the card stays), the hub's `talk` is ignored, a
+  press only wakes the screen. The screen still dims and goes dark as usual.
+- **Halt** after three failures in `power` or `panel`, at once on an error there (retrying at
+  once is the loop), and when safe mode itself dies before it is healthy (safe mode never
+  loops): no panel, the console only. The main task feeds the watchdog and logs
+  `NUM|halt|suspect=…|retry_in_s=…|usb=…|…` every 30 s. With a USB host (start-of-frame packets,
+  not a charger) it waits awake; on its own it stays awake a minute (to plug in and read), then
+  sleeps deeply for the rest. The backoff is 1, 5, 15 minutes, then every hour; then one normal
+  try. A reset storm cannot drain the battery: at worst a boot a minute, then fewer.
+- **Normal** otherwise, and once after the owner asked (below) or after a halt's backoff.
+
+**Leaving it:** `reboot` on the serial console, or **left and right held together 3 s (at most
+15 s), then let go**, the middle button untouched: a restart into one normal try. If that boot
+fails too, it is straight back to safe mode (the counter is still at 3), no three more tries. A
+healthy normal boot clears everything; so does a new image. The gesture cannot happen by
+accident and does not fight the boot's own button rules: it fires on the release, so nothing is
+held when the board restarts (KEY held at boot forgets the hub; BOOT is a strapping pin), the
+middle button is the PMIC's power key (touching it cancels the gesture), and a pair held longer
+than 15 s is a weight, not a person. It exists only in safe mode.
+
+**Serial** (handled on the console's own thread before its table, so they work in a halt and
+when the main loop is stuck):
+
+```sh
+./with-env.sh ./flash.sh --send "safe-mode" $PORT 3             # the boot line again
+./with-env.sh ./flash.sh --send "safe-mode next" $PORT 3        # the next boot comes up in safe mode
+./with-env.sh ./flash.sh --send "safe-mode fail network" $PORT 3  # the next 3 normal boots panic there
+./with-env.sh ./flash.sh --send "safe-mode fail touch 1" $PORT 3  # … once
+./with-env.sh ./flash.sh --send "safe-mode fail off" $PORT 3
+./with-env.sh ./flash.sh --send "safe-mode clear" $PORT 3       # counter, blame, wish, test failure
+./with-env.sh ./flash.sh --send "reboot" $PORT 30               # from safe mode or a halt: one normal try
+```
+
+`status` adds `NUM|status_boot|reset=…|mode=…|suspect=…|fails=…|stage=…|last=<stage>:<how>|ask=…|test=…|halts=…|boots=…|off=…|soft=…|audio=…`.
+At boot: `NUM|boot|reset=…|start=<PowerOn|Lost|NewImage|Kept|Counted>|image=…|…` and, in safe
+mode or a halt, `boot: SAFE MODE` / `boot: HALT` with the suspect and what is off.
+
+**With updates over the air** (ADR 0015, proposed; design only here): a new image boots
+`PENDING_VERIFY` and proves itself with `shrimp_core::boot::proven`: **healthy (the same
+function) and** `welcome` over `NK` from its pinned hub, within 2 minutes (`PROOF_MS`). Healthy
+needs 60 s, so the proof comes between 60 and 120 s. An image that dies before is rolled back by
+the bootloader at its **first** fault reset, long before the counter reaches 3; the image before
+then finds a record written by another image and starts from zero (the rollback was the fix). So
+rollback comes first, and safe mode is for an image with nothing to roll back to (proven, then
+broken by something it meets later: a setting, a pinned hub, a part). Two rules for the OTA
+work: safe mode never marks an image valid (it may run on a pending image only when the owner
+asked for it), and in safe mode the link stays up so the update that fixes it can arrive; the
+safe card will say "Waiting for an update" while one is offered. The 64 KB `coredump`
+partition the ADR reserves is where a crash's backtrace goes next
+(`CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH`, with the new table): `status` can then say what
+crashed, not only in which stage.
+
+**Not changed:** `EspDefaultNvsPartition::take()` erases an NVS partition that is full or of a
+newer version and starts again (esp-idf-svc's own rule): the device then boots, but with a new
+key and unpaired. The panic handler stays ESP-IDF's default (print, restart).
 
 ## Keys and pairing by hand
 
@@ -1168,6 +1279,7 @@ Lines starting with `NUM|` carry the numbers (grep them out of the redacted log)
 | `NUM\|talk\|…`, `NUM\|talk_frame\|…`                                    | the overlay: opened by a double press, each `talk` from the hub, `stop`, `listen_taken` (the hub's `ack`: audio goes out), `listen_refused` (an `error` before it), `listen_again` (the hub turned it to listening), `first_speech`, `link_lost`, `scene_cut`; a redraw only the overlay asked for (`level=true`: the level's step changed; `scene_cut`: the scene under it) |
 | `NUM\|link\|close\|by=…`, `NUM\|link\|send_fail\|…`, `NUM\|ws\|…`       | why a connection closed (the board's reason, Wi-Fi, or the socket), a sealed frame that did not go out, the client's error event and the hub's close frame ([Voice capture](#voice-capture-123), "When a send stalls")                                                                                                                                                       |
 | `NUM\|capture\|…`                                                       | voice capture: `open` (the I2S channel's heap, the codec's set-up), `settle` (the first blocks' RMS), `go`, `first_frame` (its header in hex), `end` (sink, why, blocks, frames sent, last sequence number, failed sends, overruns, read gaps and send times, level, stack used, lowest free heap), `close`, `stack`                                                         |
+| `NUM\|boot\|…`, `NUM\|halt\|…`, `NUM\|status_boot\|…`                   | safe mode (#105): the boot's decision, each stage, healthy, the serial commands; a halt every 30 s; the boot's part of `status` ([Safe mode](#safe-mode-105))                                                                                                                                                                                                                |
 | `settings: …`                                                           | the kept `tune` settings loaded at boot                                                                                                                                                                                                                                                                                                                                      |
 | `KEY\|<key>\|fingerprint=…`, `keys: …`                                  | the public key (redacted to `<key>` by `flash.sh`), the fingerprint, the hub the board is bound to                                                                                                                                                                                                                                                                           |
 | `hub: NOT PAIRED`, `SIGN-IN FAILED`, `OTHER HUB`                        | why the board is not in, with the fingerprint or the two hub ids                                                                                                                                                                                                                                                                                                             |

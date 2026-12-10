@@ -106,7 +106,14 @@ pub enum Card {
     TooOld,
     /// Too low to start: the battery, "Plug me in"; [`LOW_BATTERY_MS`], then off.
     LowBattery,
+    /// Safe mode (#105, `shrimp_core::boot`): the warning badge as on "Hub too old", what
+    /// happened and what to do. `asked`: the owner asked for it (serial `safe-mode next`), so
+    /// nothing went wrong.
+    Safe { asked: bool },
 }
+
+/// Safe mode's way out, on its card: [`crate::boot::Leave`].
+pub const SAFE_LEAVE: &str = "Hold left + right to retry";
 
 impl Card {
     /// Full orange with a black shrimp: it is the person's turn.
@@ -143,6 +150,8 @@ impl Card {
             Card::Asleep(None) => ("No hub".into(), ""),
             Card::TooOld => ("Hub too old".into(), "Update your hub"),
             Card::LowBattery => ("Plug me in".into(), "Too low to start"),
+            Card::Safe { asked: false } => ("Something failed".into(), SAFE_LEAVE),
+            Card::Safe { asked: true } => ("Safe mode".into(), SAFE_LEAVE),
         };
         (a, b.into())
     }
@@ -188,7 +197,7 @@ pub fn push_card(l: &mut DisplayList, c: &Card, m: &dyn Measure) {
         _ => {
             glyph(l, GlyphId::Shrimp, mx, my, MARK, [fg, fg, fg]);
             glyph(l, GlyphId::ShrimpEyeOpen, mx, my, MARK, [eye, eye, eye]);
-            if *c == Card::TooOld {
+            if matches!(c, Card::TooOld | Card::Safe { .. }) {
                 // The warning badge (39, its ring 6/48 more), at the mark's lower right.
                 let b = 49.0; // 39 and its ring (48.75), at a size baked whole
                 glyph(
@@ -210,7 +219,7 @@ pub fn push_card(l: &mut DisplayList, c: &Card, m: &dyn Measure) {
             centred(l, m, &a, LINE1_TOP, 17.0, 22.0, 600, K);
             centred(l, m, &b, LINE2_TOP, 14.0, 18.0, 600, K);
         }
-        Card::TooOld | Card::LowBattery => {
+        Card::TooOld | Card::LowBattery | Card::Safe { .. } => {
             centred(l, m, &a, LINE1_TOP, 17.0, 22.0, 600, W);
             centred(l, m, &b, LINE2_TOP, 14.0, 18.0, 500, DIM);
         }

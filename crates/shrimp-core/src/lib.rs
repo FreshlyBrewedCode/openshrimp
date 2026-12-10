@@ -43,6 +43,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod audio;
+pub mod boot;
 pub mod buttons;
 pub mod control;
 pub mod display;

@@ -665,7 +665,11 @@ flicks, `dismiss` for a notice flicked away); while it listens, an audio
 task reads the ES7210's MIC1 over I2S (16 kHz, gain 37.5 dB) and streams 20 ms frames to the hub,
 and the overlay's level follows the microphone (#123). Wi-Fi
 credentials and the hub URL are baked in at build time from `.local/` (until ADR 0010's setup
-over USB). Guide:
+over USB). It comes up in stages (power, panel, the splash, storage, the network, touch, audio)
+and keeps the stage in progress in RTC memory: three boots in a row that die before they are
+healthy (a frame drawn and a minute up, the hub not needed) bring up **safe mode** (the panel,
+a calm card, the console and, unless they are the suspect, Wi-Fi and the link; the suspect and
+what follows stay off), a power or panel failure a halt with a slow retry (#105). Guide:
 [agents/firmware.md](agents/firmware.md).
 
 Input: a double press to talk, a press to send (no always-on wake word: battery, privacy, and

@@ -659,6 +659,7 @@ fn the_overlay_takes_every_touch_as_its_presses() {
     let dismiss = Some(Event::Talk {
         answer: "dismiss",
         approval: None,
+        rev: None,
     });
     // Approval: each pill answers from its half of the top band; a flick does nothing.
     let approval = || {
@@ -673,6 +674,7 @@ fn the_overlay_takes_every_touch_as_its_presses() {
         Some(Event::Talk {
             answer: a,
             approval: Some("q1".into()),
+            rev: None,
         })
     };
     assert_eq!(approval().touch(&tap(10.0, 40.0), 900), answer("no"));

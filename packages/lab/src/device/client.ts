@@ -197,9 +197,17 @@ export class DeviceClient {
   listenEnd(text?: string) {
     this.send({ kind: "listen-end", ...(text ? { text } : {}) });
   }
-  /** Answer the overlay: Yes / No to the approval on show, or dismiss it. */
-  answerTalk(answer: "yes" | "no" | "dismiss", approval?: string) {
-    this.send({ kind: "talk", answer, ...(approval ? { approval } : {}) });
+  /**
+   * Answer the overlay: Yes / No to the approval on show, or dismiss it; `rev` names the hub's
+   * talk state the overlay showed (#100; none from an older hub).
+   */
+  answerTalk(answer: "yes" | "no" | "dismiss", approval?: string, rev?: number) {
+    this.send({
+      kind: "talk",
+      answer,
+      ...(approval ? { approval } : {}),
+      ...(rev !== undefined ? { rev } : {}),
+    });
   }
 
   // ---------- the link ----------

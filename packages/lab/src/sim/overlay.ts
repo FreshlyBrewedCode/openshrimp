@@ -13,7 +13,10 @@ import { pillAreas, type Gesture } from "./touch.ts";
  * an error bubble closes after 5 s) and text that does not fit (17, then the floor of 15, then
  * pages). Listening shows a microphone until the first speech (the typed sentence), then the
  * level; the hub turning this device's exchange to listening starts a listen (`hubTalk`); a
- * `stop` `cap` shows the dots; the link dropping while it listens or thinks says so (`lost`). Pure: the state goes in with the time and comes out new, so the simulator and the
+ * `stop` ends a listen at once (`cap` and `busy` show the dots); the link dropping while it
+ * listens or thinks says so (`lost`); `welcome` shows the truth (`welcome`). A hub that says whose
+ * the exchange is (`mine`, talk ownership, #100) is believed, and answers name its revision
+ * (`rev`). Pure: the state goes in with the time and comes out new, so the simulator and the
  * tests replay it. `Overlay.tsx` draws `overlayDraws`.
  */
 
@@ -212,13 +215,15 @@ export interface OverlayState {
   speech: boolean;
   /** Speech was heard since this listen began: the level shows, not the microphone. */
   heard: boolean;
+  /** The revision of the hub's last `talk` (#100): answers name it. Null from an older hub. */
+  hubRev: number | null;
 }
 
 /** What the device sends the hub. */
 export type OverlayEvent =
   | { kind: "listen-start" }
   | { kind: "listen-end" }
-  | { kind: "talk"; answer: "yes" | "no" | "dismiss"; approval?: string };
+  | { kind: "talk"; answer: "yes" | "no" | "dismiss"; approval?: string; rev?: number };
 
 export const IDLE: Talk = { t: "talk", state: "idle" };
 
@@ -233,6 +238,7 @@ export function createOverlay(): OverlayState {
     last: false,
     speech: false,
     heard: false,
+    hubRev: null,
   };
 }
 
@@ -296,13 +302,19 @@ export function hubTalk(
 ): [OverlayState, OverlayEvent | null] {
   const next = set(o, t, now, m);
   if (next === o) return [o, null];
+  if (t.rev !== undefined) next.hubRev = t.rev;
   const from = o.talk.state;
   const to = next.talk.state;
   // Only the hub's own turn from a reply that awaits to listening starts a listen; a listening
   // or thinking this device did not cause is another device's (or a typed sentence's).
   const follows = from === "reply" && !!o.talk.awaits && to === "listening";
   const ours = from === "listening" || from === "thinking";
-  if ((to === "listening" || to === "thinking") && !ours && !follows) {
+  if (t.mine !== undefined) {
+    // A hub that says whose the exchange is (#100): no guessing; a listen it gives to another
+    // device is not this one's any more.
+    next.mine = t.mine && isOpen(next);
+    next.last = t.mine;
+  } else if ((to === "listening" || to === "thinking") && !ours && !follows) {
     next.mine = false;
     next.last = false;
   } else if (!isOpen(o) && isOpen(next)) next.mine = next.last;
@@ -326,6 +338,20 @@ export function lost(o: OverlayState, now: number, m: Measure): OverlayState {
   return set({ ...o, speech: false }, IDLE, now, m);
 }
 
+/**
+ * The hub's `welcome` (`shrimp_core::overlay::Overlay::welcome`), with the talk state it carries
+ * (#100; null from an older hub): the truth at once, also over a bubble from before a hub
+ * restart; only the link-lost bubble stays its 5 s when the hub says idle. An older hub's welcome
+ * closes the overlay but for that bubble. Never a listen.
+ */
+export function welcome(o: OverlayState, t: Talk | null, now: number, m: Measure): OverlayState {
+  const lost = o.talk.state === "error";
+  const base = { ...o, hubRev: t?.rev ?? null };
+  if (t && !(lost && t.state === "idle")) return hubTalk(base, t, now, m)[0];
+  if (t || lost) return base;
+  return hubTalk(base, IDLE, now, m)[0];
+}
+
 /** The double press: the overlay opens listening and says `listen-start`. */
 export function begin(o: OverlayState, now: number): [OverlayState, OverlayEvent] {
   return [
@@ -340,19 +366,28 @@ export const STOP_REFUSED = "I can't talk over this link yet.";
 export const STOP_UNAVAILABLE = "Voice isn't set up on my hub yet.";
 
 /**
- * The hub's `stop` (voice, epic #102): what the overlay shows after it. A listen the hub refuses
- * (`refused`: this link may not talk; `unavailable`: voice is not set up) shows the calm error
- * bubble, which closes after `ERROR_MS` by itself; `cap` (30 s heard: the hub transcribes what it
- * has) ends the listening on screen at once, as the middle press does (the dots); `busy` changes
- * nothing. Capturing stops too (the simulator has no microphone yet; the core forgets its
- * speech).
+ * The hub's `stop` (voice, epic #102; `shrimp_core::overlay::Overlay::stop`): every reason ends a
+ * listen of this device at once. A listen the hub refuses (`refused`: this link may not talk;
+ * `unavailable`: voice is not set up) shows the calm error bubble, which closes after `ERROR_MS`
+ * by itself; `cap` (30 s heard: the hub transcribes what it has) and `busy` (the hub refused the
+ * listen: the shrimp is on the last sentence, or another device holds the exchange, #100) show
+ * the dots until the hub's state follows: never a listening whose silence would send `dismiss`.
  */
-export function stopTalk(talk: Talk, reason: StopMessage["reason"]): Talk {
-  if (reason === "cap") return talk.state === "listening" ? { t: "talk", state: "thinking" } : talk;
-  const text =
-    reason === "refused" ? STOP_REFUSED : reason === "unavailable" ? STOP_UNAVAILABLE : null;
-  if (!text || (talk.state !== "listening" && talk.state !== "thinking")) return talk;
-  return { t: "talk", state: "error", text };
+export function stop(
+  o: OverlayState,
+  reason: StopMessage["reason"],
+  now: number,
+  m: Measure,
+): OverlayState {
+  const quiet = { ...o, speech: false };
+  const s = o.talk.state;
+  if (reason === "cap" || reason === "busy")
+    return s === "listening" && o.mine
+      ? set(quiet, { t: "talk", state: "thinking" }, now, m)
+      : quiet;
+  const text = reason === "refused" ? STOP_REFUSED : STOP_UNAVAILABLE;
+  if (s !== "listening" && s !== "thinking") return quiet;
+  return set(quiet, { t: "talk", state: "error", text }, now, m);
 }
 
 /** Speech heard or not (the typed sentence); when it stops, the silence counts again. */
@@ -366,9 +401,12 @@ export function hear(o: OverlayState, speech: boolean, now: number): OverlayStat
 /** The bubble shows the microphone (listening, no speech yet in this listen). */
 export const micShows = (o: OverlayState) => o.talk.state === "listening" && !o.heard;
 
+/** The hub's revision of what showed, for an answer (none from an older hub). */
+const named = (o: OverlayState) => (o.hubRev !== null ? { rev: o.hubRev } : {});
+
 const dismiss = (o: OverlayState, now: number): [OverlayState, OverlayEvent] => [
   set(o, IDLE, now),
-  { kind: "talk", answer: "dismiss" },
+  { kind: "talk", answer: "dismiss", ...named(o) },
 ];
 
 export type Button = "top" | "middle" | "bottom";
@@ -385,6 +423,9 @@ export function press(
       return [o, null];
     case "listening":
       if (b === "top") return dismiss(o, now);
+      // The hub's listening that is not this device's (#100): middle asks to listen here, as the
+      // double press; never `listen-end`, which would close it ("nothing heard").
+      if (b === "middle" && o.talk.mine === false) return begin(o, now);
       if (b === "middle")
         return [
           { ...set(o, { t: "talk", state: "thinking" }, now), mine: true, last: true },
@@ -405,6 +446,7 @@ export function press(
           kind: "talk",
           answer: b === "bottom" ? "yes" : "no",
           ...(approval ? { approval } : {}),
+          ...named(o),
         },
       ];
     case "error":

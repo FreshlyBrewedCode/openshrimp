@@ -1,6 +1,13 @@
-import type { Define, Event, HubMessage, Patch, Scene, Talk } from "@openshrimp/protocol";
+import type {
+  Define,
+  Event,
+  HubMessage,
+  Patch,
+  Scene,
+  StopMessage,
+  Talk,
+} from "@openshrimp/protocol";
 import type { WidgetSpec } from "@openshrimp/schema";
-import { stopTalk } from "../sim/overlay.ts";
 import { renderable } from "./renderable.ts";
 
 /**
@@ -88,6 +95,15 @@ export interface DeviceState {
   error: { code: string; message: string } | null;
   /** What the shrimp overlay shows (the hub's talk flow). */
   talk: Talk;
+  /**
+   * Where `talk` came from: `welcome` carries the talk state as it is (#100; the overlay shows
+   * the truth, `sim/overlay.ts` `welcome`), or the hub's `talk` message.
+   */
+  talkVia: "welcome" | "talk";
+  /** The hub reads revisions on answers (its `welcome` carried `talk`, #100): a choice names one. */
+  named: boolean;
+  /** The hub's last `stop` (`n` counts them): the overlay ends a listen on it (`sim/overlay.ts`). */
+  stopped: { reason: StopMessage["reason"]; n: number } | null;
   /** Events sent and not yet acknowledged, oldest first. */
   pending: Pending[];
   /** The number the next event gets (0 … 2³² − 1, wrapping). */
@@ -112,6 +128,9 @@ export function initial(first: number): DeviceState {
     scene: EMPTY_SCENE,
     error: null,
     talk: IDLE_TALK,
+    talkVia: "talk",
+    named: false,
+    stopped: null,
     pending: [],
     next: first,
   };
@@ -139,21 +158,23 @@ export function receive(s: DeviceState, m: HubMessage, deviceNow: number): Devic
         widgets: {},
         scene: EMPTY_SCENE,
         error: null,
-        talk: IDLE_TALK,
+        // The talk state as it is now (#100), or an older hub's idle (it sends its state after
+        // `welcome` when not idle); a fresh object, so the overlay hears every welcome.
+        talk: m.talk ?? { ...IDLE_TALK },
+        talkVia: "welcome",
+        named: m.talk !== undefined,
       };
     case "talk":
-      return { ...s, talk: m };
+      return { ...s, talk: m, talkVia: "talk" };
     // A pairing window on the hub (#132): for version 2 boards paired the old way. The
     // simulator pairs on version 3 by itself (client.ts), so it has nothing to do.
     case "pairing":
       return s;
-    // Stop streaming audio: the simulator sends none (it has no microphone yet), but a refused
-    // or unavailable listen shows the overlay's calm error bubble, and `cap` the dots (as the
-    // core does).
-    case "stop": {
-      const talk = stopTalk(s.talk, m.reason);
-      return talk === s.talk ? s : { ...s, talk };
-    }
+    // Stop streaming audio: the simulator sends none (it has no microphone yet), but the
+    // overlay ends its listen (`sim/overlay.ts` `stop`, as the core does): a refused or
+    // unavailable listen shows the calm error bubble, `cap` and `busy` the dots.
+    case "stop":
+      return { ...s, stopped: { reason: m.reason, n: (s.stopped?.n ?? 0) + 1 } };
     case "define": {
       const held = s.widgets[m.id];
       if (held && held.define.rev === m.rev) return s;
@@ -210,7 +231,7 @@ export type Action =
   | { kind: "dismiss"; widget: string }
   | { kind: "tap"; widget: string }
   | { kind: "say"; text: string }
-  | { kind: "talk"; answer: "yes" | "no" | "dismiss"; approval?: string }
+  | { kind: "talk"; answer: "yes" | "no" | "dismiss"; approval?: string; rev?: number }
   | { kind: "listen-start" }
   | { kind: "listen-end"; text?: string };
 
@@ -223,7 +244,11 @@ export function act(
   a: Action,
   deviceNow: number,
 ): { state: DeviceState; event: Event } {
-  const event = { t: "event", n: s.next, ...a } as Event & { n: number };
+  // A choice names the widget's revision it answered, to a hub that reads it (#100); an older
+  // hub's strict schema would refuse the field.
+  const held = a.kind === "choose" ? s.widgets[a.widget] : undefined;
+  const rev = held && s.named ? { rev: held.define.rev } : {};
+  const event = { t: "event", n: s.next, ...a, ...rev } as Event & { n: number };
   let widgets = s.widgets;
   if (a.kind === "toggle") {
     const held = s.widgets[a.widget];

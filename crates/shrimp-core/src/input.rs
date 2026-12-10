@@ -29,6 +29,9 @@ pub struct ButtonChoice {
     pub key: String,
     /// The options as the buttons take them, top first: (index, value).
     pub options: [(u8, String); 2],
+    /// The widget's revision when it was picked (a press names it, #100: a held button answers
+    /// what was on screen when it went down).
+    pub rev: u32,
 }
 
 /// The Choice the buttons answer in `frame` (at rest): the one unanswered Choice whose buttons
@@ -85,6 +88,7 @@ pub fn button_choice<'w>(
                 (hits[0].option, hits[0].value.clone()),
                 (hits[1].option, hits[1].value.clone()),
             ],
+            rev: w.rev,
         });
     }
     found
@@ -324,6 +328,7 @@ mod tests {
             widget: "ask".into(),
             element: "pick".into(),
             value: "yes".into(),
+            rev: None,
         }
     }
 

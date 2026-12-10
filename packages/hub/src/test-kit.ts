@@ -118,6 +118,8 @@ export function signedHello(k: DeviceKey, c: Challenge, extra: Partial<Hello> = 
  */
 export class FakeDevice {
   received: HubMessage[] = [];
+  /** Each widget's `rev` from its last `define` (what an answer names, #100). */
+  readonly revs = new Map<string, number>();
   closed: { code: number; reason: string } | null = null;
   challenge: Challenge | null = null;
   handle: DeviceHandle;
@@ -128,6 +130,7 @@ export class FakeDevice {
         if (!r.ok) throw new Error(`hub sent an invalid message: ${r.error}\n${text}`);
         if (r.message.t === "challenge" && !this.challenge) this.challenge = r.message;
         else this.received.push(r.message);
+        if (r.message.t === "define") this.revs.set(r.message.id, r.message.rev);
       },
       close: (code, reason) => {
         this.closed = { code, reason };

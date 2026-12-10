@@ -33,6 +33,8 @@ describe("welcome", () => {
       hub: hub.version,
       now: clock.now(),
       utcOffset: 60,
+      // The talk state as it is now, idle too (#100).
+      talk: { t: "talk", state: "idle", mine: false, rev: hub.talkRev().now },
     });
     // By default the process's zone (TZ), at the time asked, in the range of real zones.
     for (const ms of [0, Date.UTC(2026, 0, 15), Date.UTC(2026, 6, 15)]) {

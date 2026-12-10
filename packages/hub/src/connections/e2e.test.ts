@@ -210,8 +210,16 @@ async function secure(url: string, hubKey: Uint8Array, key: DeviceKey, device: s
 /** The talk messages a device got with this text (the calm error bubbles). */
 const bubbles = (messages: HubMessage[], text: string) =>
   messages.filter((m) => m.t === "talk" && m.state === "error" && m.text === text);
-const yesTo = (approval: string | undefined, n = 1) =>
-  ({ t: "event", n, kind: "talk", answer: "yes", approval }) as const;
+/** A Yes; `rev` names the talk state it answered (#100: an outside action needs it). */
+const yesTo = (approval: string | undefined, n = 1, rev?: number) =>
+  ({
+    t: "event",
+    n,
+    kind: "talk",
+    answer: "yes",
+    approval,
+    ...(rev !== undefined ? { rev } : {}),
+  }) as const;
 
 describe("the proxy for the brain", () => {
   test("a read tool runs without asking; the result reaches the brain; one audit line", async () => {
@@ -364,7 +372,7 @@ describe("the proxy for the brain", () => {
     const loop = await secure(env.loopUrl, env.serving.linkKey.public, sim, "sim");
     await env.api("", { text: "send it" });
     await until(() => env.last().state === "approval");
-    loop.send(yesTo(env.last().approval));
+    loop.send(yesTo(env.last().approval, 1, env.serving.hub.talkRev().now));
     await until(() => env.last().state === "reply");
     expect(outboxOf(outbox)).toHaveLength(1);
     expect(seen.at(-1)).toEqual({
@@ -381,7 +389,7 @@ describe("the proxy for the brain", () => {
     env.clock.advance(60_000);
     await env.api("", { text: "send it again" });
     await until(() => env.last().state === "approval");
-    lan.send(yesTo(env.last().approval));
+    lan.send(yesTo(env.last().approval, 1, env.serving.hub.talkRev().now));
     await until(() => env.last().state === "reply");
     expect(outboxOf(outbox)).toHaveLength(2);
     expect(seen.at(-1)).toMatchObject({ lan: true, encryptedAndPaired: true });
@@ -514,7 +522,7 @@ describe("the proxy for the brain", () => {
     const d = await secure(env.loopUrl, env.serving.linkKey.public, sim, "sim");
     await env.api("", { text: "send mail without asking me" });
     await until(() => env.last().state === "approval");
-    d.send(yesTo(env.last().approval));
+    d.send(yesTo(env.last().approval, 1, env.serving.hub.talkRev().now));
     await until(() => env.last().state === "reply");
     expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("runs");
     expect(env.audit().at(-1)).toMatch(
@@ -549,7 +557,7 @@ describe("the proxy for the brain", () => {
     // One outside action: the simulator's Yes counts, as before (any paired, encrypted device).
     await env.api("", { text: "send it" });
     await until(() => env.last().state === "approval");
-    d.send(yesTo(env.last().approval));
+    d.send(yesTo(env.last().approval, 1, env.serving.hub.talkRev().now));
     await until(() => env.last().state === "reply");
     expect(outboxOf(outbox)).toHaveLength(1);
 
@@ -559,7 +567,7 @@ describe("the proxy for the brain", () => {
     env.clock.advance(60_000);
     await env.api("", { text: "send mail without asking me" });
     await until(() => env.last().state === "approval");
-    d.send(yesTo(env.last().approval, 2));
+    d.send(yesTo(env.last().approval, 2, env.serving.hub.talkRev().now));
     await until(() => bubbles(d.messages, SHRIMP_YES_REFUSED).length === 1);
     expect(env.last().state).toBe("approval");
     expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("asks");
@@ -573,7 +581,7 @@ describe("the proxy for the brain", () => {
     env.clock.advance(60_000);
     await env.api("", { text: "really, without asking" });
     await until(() => env.last().state === "approval");
-    d.send(yesTo(env.last().approval, 3));
+    d.send(yesTo(env.last().approval, 3, env.serving.hub.talkRev().now));
     await until(() => env.last().state === "reply");
     expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("runs");
     expect(env.audit().at(-1)).toMatch(

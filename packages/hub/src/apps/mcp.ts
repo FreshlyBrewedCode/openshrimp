@@ -4,7 +4,13 @@ import { mcpGrant, type AppManifest, type WidgetSpec } from "@openshrimp/schema"
 import { mayApproveOutside, type AnswerSource } from "../connections/approver.ts";
 import { ConnectionProblem } from "../connections/client.ts";
 import { oneLine } from "../connections/elicit.ts";
-import { OUTSIDE_YES_REFUSED, type Clock, type Hub, type Log } from "../hub.ts";
+import {
+  OUTSIDE_YES_REFUSED,
+  UNNAMED_YES_REFUSED,
+  type Clock,
+  type Hub,
+  type Log,
+} from "../hub.ts";
 import type { Json } from "./sandbox.ts";
 
 /**
@@ -640,11 +646,22 @@ export class AppMcp {
                 device: o.by.device,
                 encryptedAndPaired: o.encryptedAndPaired === true,
               };
+          // A Yes must name what the device or the phone showed (the widget's rev): firmware before
+          // talk ownership and an app before it send none, and such a Yes never approves a
+          // connection call (#100).
+          if (o.rev === undefined) {
+            this.o.log(
+              `app ${app.id}: a yes for ${connection}/${tool} from ${by} names no revision (older firmware or app): it does not count; the question stays open`,
+            );
+            if (o.connection !== undefined) hub.talkNoteTo(o.connection, UNNAMED_YES_REFUSED);
+            shown = show("Yes from an updated shrimp or the hub");
+            continue;
+          }
           if (mayApproveOutside(source)) return finish({ yes: true, by });
           this.o.log(
             `app ${app.id}: a yes for ${connection}/${tool} from ${by} does not count (not an encrypted, paired link); the question stays open`,
           );
-          if (o.connection !== undefined) hub.talkErrorTo(o.connection, OUTSIDE_YES_REFUSED);
+          if (o.connection !== undefined) hub.talkNoteTo(o.connection, OUTSIDE_YES_REFUSED);
           // Shown again with new content, so the device takes its answer back.
           shown = show("Yes from a paired shrimp or the hub");
         }

@@ -122,12 +122,23 @@ export const ButtonEvent = z.strictObject({
   press: z.enum(["short", "long"]),
 });
 /** A Choice or PhoneOption answered: `value` is the option's `value`. */
+/**
+ * The revision of what was on screen when the person answered (talk ownership, #100): on
+ * `choose` the widget's `rev` (the ask's id is the widget's), on `talk` the talk state's `rev`.
+ * Optional and additive: a device sends it only to a hub whose `welcome` carried `talk` (a hub
+ * that reads it; an older hub's strict schema would refuse the event), and the hub refuses an
+ * answer whose revision is stale. An answer without it keeps the old behaviour for the hub's own
+ * asks, but never approves an outside action or an app's connection call.
+ */
+const Rev = z.number().int().min(0).max(0xffff_ffff);
 export const ChooseEvent = z.strictObject({
   ...eventBase,
   kind: z.literal("choose"),
   widget: WidgetId,
   element: ElementKey,
   value: z.string().min(1).max(32),
+  /** The widget's `rev` the device showed when the finger landed or the button went down. */
+  rev: Rev.optional(),
 });
 /** A Toggle flipped: `value` is the new state the device already shows. */
 export const ToggleEvent = z.strictObject({
@@ -178,6 +189,8 @@ export const TalkEvent = z.strictObject({
   kind: z.literal("talk"),
   answer: z.enum(["yes", "no", "dismiss"]),
   approval: z.string().min(1).max(32).optional(),
+  /** The `rev` of the hub's `talk` the device showed (see `Rev`). */
+  rev: Rev.optional(),
 });
 // ---------- voice (epic #102) ----------
 /**
@@ -241,6 +254,50 @@ export const Challenge = z.strictObject({
 });
 export type Challenge = z.infer<typeof Challenge>;
 
+/**
+ * What the shrimp overlay shows (the talk flow, #108; drawn by the overlay, epic #101). Not a
+ * widget: the overlay always ranks above the widget UI. One per hub; the hub sends it on every
+ * change and after `welcome` when it is not `idle` (and inside `welcome`, always: `talk`). A
+ * device that does not know it ignores it.
+ *
+ * - `idle`: no overlay. `listening`: the shrimp waits for the person's next sentence (after a
+ *   reply that awaits, once its message has been on screen; voice listens then).
+ * - `thinking`: the sentence is with the brain (the dots).
+ * - `reply`: the shrimp answers, `text`; `awaits` true: it waits for the person's next sentence
+ *   (listening again), else the overlay closes by itself a moment later (the hub sends `idle`).
+ * - `approval`: the shrimp asks before it acts: `text` is the question, `no` / `yes` the two
+ *   labels, `approval` the id a `talk` event's answer names.
+ * - `error`: a short bubble (no brain set up, the brain is resting, the turn failed); it closes
+ *   by itself.
+ */
+export const TALK_STATES = ["idle", "listening", "thinking", "reply", "approval", "error"] as const;
+/** The longest text a `talk` message carries (the `reply` tool's limit on the hub). */
+export const TALK_TEXT_MAX = 140;
+export const Talk = z.strictObject({
+  t: z.literal("talk"),
+  state: z.enum(TALK_STATES),
+  text: z.string().min(1).max(TALK_TEXT_MAX).optional(),
+  awaits: z.boolean().optional(),
+  approval: z.string().min(1).max(32).optional(),
+  no: z.string().min(1).max(10).optional(),
+  yes: z.string().min(1).max(10).optional(),
+  /**
+   * Whether this device owns the exchange (talk ownership, #100): only the owner's listen,
+   * audio and answers count, and only the owner's microphone opens by itself (a reply that
+   * awaits turning to `listening`). Per recipient; absent from an older hub (the device then
+   * guesses from what it sent last).
+   */
+  mine: z.boolean().optional(),
+  /**
+   * The talk state's revision: it changes with every state the hub sends to every device. A
+   * device names it in its answers (`talk` events), so the hub can tell a late answer, or a
+   * dismiss of something that is gone, from one to what shows now. Absent from an older hub.
+   */
+  rev: z.number().int().min(0).max(0xffff_ffff).optional(),
+});
+export type Talk = z.infer<typeof Talk>;
+export type TalkState = (typeof TALK_STATES)[number];
+
 /** The answer to a good `hello`. The device drops every define it holds; the full state follows. */
 export const Welcome = z.strictObject({
   t: z.literal("welcome"),
@@ -262,6 +319,13 @@ export const Welcome = z.strictObject({
    * development device has none, an older hub sends none, an older device ignores it.
    */
   name: z.string().min(1).max(64).optional(),
+  /**
+   * The talk state as it is now, for this device (`mine`, `rev`), also when it is `idle`: a
+   * device that reconnects (the link dropped, the hub restarted mid-exchange) shows the truth
+   * at once instead of a stale bubble. Its presence also says that the hub reads `rev` on
+   * answers. Optional: an older hub sends none, an older device ignores it.
+   */
+  talk: Talk.optional(),
 });
 export type Welcome = z.infer<typeof Welcome>;
 
@@ -373,36 +437,6 @@ export const Ack = z.strictObject({
   n: z.number().int().min(0).max(0xffff_ffff),
 });
 export type Ack = z.infer<typeof Ack>;
-
-/**
- * What the shrimp overlay shows (the talk flow, #108; drawn by the overlay, epic #101). Not a
- * widget: the overlay always ranks above the widget UI. One per hub; the hub sends it on every
- * change and after `welcome` when it is not `idle`. A device that does not know it ignores it.
- *
- * - `idle`: no overlay. `listening`: the shrimp waits for the person's next sentence (after a
- *   reply that awaits, once its message has been on screen; voice listens then).
- * - `thinking`: the sentence is with the brain (the dots).
- * - `reply`: the shrimp answers, `text`; `awaits` true: it waits for the person's next sentence
- *   (listening again), else the overlay closes by itself a moment later (the hub sends `idle`).
- * - `approval`: the shrimp asks before it acts: `text` is the question, `no` / `yes` the two
- *   labels, `approval` the id a `talk` event's answer names.
- * - `error`: a short bubble (no brain set up, the brain is resting, the turn failed); it closes
- *   by itself.
- */
-export const TALK_STATES = ["idle", "listening", "thinking", "reply", "approval", "error"] as const;
-/** The longest text a `talk` message carries (the `reply` tool's limit on the hub). */
-export const TALK_TEXT_MAX = 140;
-export const Talk = z.strictObject({
-  t: z.literal("talk"),
-  state: z.enum(TALK_STATES),
-  text: z.string().min(1).max(TALK_TEXT_MAX).optional(),
-  awaits: z.boolean().optional(),
-  approval: z.string().min(1).max(32).optional(),
-  no: z.string().min(1).max(10).optional(),
-  yes: z.string().min(1).max(10).optional(),
-});
-export type Talk = z.infer<typeof Talk>;
-export type TalkState = (typeof TALK_STATES)[number];
 
 /**
  * Stop streaming audio (voice, epic #102): `cap` the utterance reached the longest the hub keeps

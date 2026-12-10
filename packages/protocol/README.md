@@ -13,24 +13,24 @@ Version 3 carries the same messages, and the audio chunks, inside an encrypted l
 Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in (`challenge`,
 `key` and `sig` in `hello`, error codes `sign-in` and `not-paired`); version 1 was wave 1.
 
-| `t`         | Direction    | Says                                                                                                                                                                                                       |
-| ----------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig`                                                       |
-| `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose`, `toggle`, `dismiss`; optional `n`                                                                                                    |
-| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`)                                                                  |
-| `event`     | device → hub | voice: `listen-start` (the overlay listens; `format`, `rate` when audio follows), `listen-end` (send what was said; `text?` ≤ 500: the typed stand-in); see [Voice](#voice)                                |
-| (binary)    | device → hub | an audio chunk: kind `0x01`, a sequence number, the audio (see [Voice](#voice))                                                                                                                            |
-| `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                                                                                     |
-| `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms), its time zone (`utcOffset`, minutes east of UTC; optional), the device's name in the hub's list (`name`; optional, #147). Drop every widget you hold. |
-| `define`    | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                                                                                                             |
-| `patch`     | hub → device | `id`, `rev`, `set[elementKey][prop]` = new whole value                                                                                                                                                     |
-| `scene`     | hub → device | `scene`: what is on screen (`Scene`, below)                                                                                                                                                                |
-| `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                                                                          |
-| `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                                                                                     |
-| `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection)                                                                                                                                           |
-| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, for an approval `approval` (its id), `no` and `yes` (see [Talk](#talk))                                                                        |
-| `stop`      | hub → device | stop streaming audio: `reason` `cap`, `refused`, `unavailable` or `busy` (see [Voice](#voice))                                                                                                             |
-| `pairing`   | hub → device | `open`: a pairing window opened (`true`) or closed; to signed version 2 devices only (see [Pairing](#pairing-version-3), "Migrating a device paired the old way")                                          |
+| `t`         | Direction    | Says                                                                                                                                                                                                                                                    |
+| ----------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig`                                                                                                    |
+| `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose` (with `rev?`, [Who owns the exchange](#who-owns-the-exchange)), `toggle`, `dismiss`; optional `n`                                                                                  |
+| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`; `rev?`)                                                                                                       |
+| `event`     | device → hub | voice: `listen-start` (the overlay listens; `format`, `rate` when audio follows), `listen-end` (send what was said; `text?` ≤ 500: the typed stand-in); see [Voice](#voice)                                                                             |
+| (binary)    | device → hub | an audio chunk: kind `0x01`, a sequence number, the audio (see [Voice](#voice))                                                                                                                                                                         |
+| `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                                                                                                                                  |
+| `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms), its time zone (`utcOffset`, minutes east of UTC; optional), the device's name in the hub's list (`name`; optional, #147), the talk state now (`talk`; optional, #100). Drop every widget you hold. |
+| `define`    | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                                                                                                                                                          |
+| `patch`     | hub → device | `id`, `rev`, `set[elementKey][prop]` = new whole value                                                                                                                                                                                                  |
+| `scene`     | hub → device | `scene`: what is on screen (`Scene`, below)                                                                                                                                                                                                             |
+| `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                                                                                                                       |
+| `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                                                                                                                                  |
+| `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection)                                                                                                                                                                                        |
+| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, for an approval `approval` (its id), `no` and `yes`; `mine?` and `rev?` per device (see [Talk](#talk))                                                                                      |
+| `stop`      | hub → device | stop streaming audio: `reason` `cap`, `refused`, `unavailable` or `busy` (see [Voice](#voice))                                                                                                                                                          |
+| `pairing`   | hub → device | `open`: a pairing window opened (`true`) or closed; to signed version 2 devices only (see [Pairing](#pairing-version-3), "Migrating a device paired the old way")                                                                                       |
 
 A connection: the hub sends `challenge` as soon as the link is open; the device's first message is
 `hello` (signed with the challenge, if the device has a key); the hub answers `welcome`, then a
@@ -63,8 +63,9 @@ another version (`error` code `version`).
 ## Talk
 
 The talk flow (#108): the user says a sentence to the shrimp, the hub's brain answers in a
-bubble. The hub keeps one talk state and sends it as `talk` on every change, and after the full
-state of a `hello` when it is not `idle`. It is not a widget: the shrimp overlay (epic #101)
+bubble. The hub keeps one talk state and sends it as `talk` on every change (to each device
+with its own `mine` and the state's `rev`: [Who owns the exchange](#who-owns-the-exchange)),
+inside `welcome`, and after the full state of a `hello` when it is not `idle`. It is not a widget: the shrimp overlay (epic #101)
 always ranks above the widget UI and is drawn by the OS alone.
 
 | `state`     | Shows                                                                                        |
@@ -101,6 +102,71 @@ ignores it: the Rust core (`crates/shrimp-core`, `protocol.rs`) parses an unknow
 `HubMessage::Unknown`, which the firmware drops (and a frame it cannot parse at all is only
 logged), so firmware released before #108 keeps working against a hub that sends it.
 
+### Who owns the exchange
+
+With two devices on one hub (a board and a paired simulator, later more) every device used to
+guess "mine" from what it sent last: one device's listen could open another's microphone (the
+device review's finding 12), and two double presses in the same moment could both stream. The
+hub decides (#100), and says so per device:
+
+- **`mine`** (on every `talk`, and in `welcome`'s `talk`): `true` only on the device that owns
+  the exchange on show. Only the owner's microphone opens by itself (a reply that awaits turning
+  to `listening`: [Listening the hub opens](#voice)), and only the owner's silence timer runs.
+  The hub gives it to the device whose listen, sentence or answer opened the exchange; a
+  sentence from the hub's API or CLI opens one that nobody owns.
+- **Only the owner acts.** While an exchange shows, the hub takes `listen-start`, audio,
+  `listen-end`, `say` and `yes` / `no` only from its owner. Another device's double press gets
+  `stop` `busy` and a calm bubble of its own ("I'm talking on your other shrimp."), and 2.5 s
+  later (`NOTE_MS`) the exchange as it is (with `mine: false`); its audio is dropped. Another
+  device's Yes gets the same bubble and the question stays open. An exchange that nobody owns
+  goes to the first device that acts on it.
+- **Any device that may talk may close it** (`talk` `dismiss`): the person may be at the other
+  device. A listen running on the owner then ends there with the overlay (`idle`; the firmware's
+  capture runs only while its overlay listens and is its own), and the hub throws its audio away.
+- **The brain by itself** (`say`, or a turn of its own, with no exchange open) gives the
+  exchange to the device that spoke last within 15 minutes (`OWNER_RECENT_MS`) if it is
+  connected, else to the first trusted board (paired, on the encrypted link, trusted, not a
+  simulator: its firmware does not start with `lab`), else to nobody: then it shows everywhere,
+  no microphone opens by itself, and the first device to answer takes it.
+- **On the device:** with `mine` present the device believes it (no guessing), and a listen of
+  its own that the hub gives to another device ends at once. The middle press on a `listening`
+  that is not its own asks to listen (`listen-start`, as the double press), never `listen-end`
+  (which would close the exchange as "nothing heard").
+
+**Every answer names what it answers.** `rev` on `talk` is the talk state's revision: it
+changes with every state the hub sends (it starts at a random point per hub run, so a revision
+from before a restart is unknown). A device names the `rev` it showed in its `talk` events (`yes`,
+`no`, `dismiss`); a `choose` names the widget's `rev` (an ask's widget is defined anew, with the
+next `rev`, at every change, so any change to the question changes it) as it was when the
+finger landed or the button went down. The hub refuses an answer whose revision is stale with a
+calm bubble on that device ("That changed. Look again."), then shows it the ask again; the ask
+stays open. A `dismiss` naming a revision from before the exchange on show opened closes only
+that device's view.
+
+**A refused listen ends on the device** (#100, the review's open note): on `stop` with any
+reason the device ends its listen at once (capture off, the audio gate closed); `busy` shows the
+dots until the hub's state follows, never a listening whose silence timer would say `dismiss`.
+The hub also ignores, for cancelling, a rev-less `dismiss` or `listen-end` from a device whose
+last `listen-start` it refused (firmware before this rule keeps listening on screen and
+dismisses after 8 s of silence): that closes only its own view.
+
+**`welcome` carries `talk`** (always, also `idle`): a device that reconnects (the link dropped,
+the hub restarted mid-exchange) shows the truth at once instead of a stale bubble, and knows
+whether it owns the exchange. Only the device's link-lost bubble stays its 5 s when the hub says
+idle. The hub still sends `talk` after the full state when it is not idle, for older firmware.
+
+**Compatibility** (tested both ways):
+
+| Device \ hub                                                         | hub before #100                                                                                                                        | hub with #100                                                                                                                                                                                  |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| firmware before #100 (no `rev`, ignores `mine`, `talk` in `welcome`) | as before                                                                                                                              | works as before for its own exchanges and the hub's own asks; another device's exchange refuses it calmly; its Yes to an outside action or an app's connection call never counts (no revision) |
+| firmware with #100                                                   | sends no `rev` (its `welcome` had no `talk`, the talk states none): the hub's strict schema sees nothing new; guesses `mine` as before | the rules above                                                                                                                                                                                |
+
+An answer **without** an id and a revision (older firmware) keeps today's behaviour for the
+hub's own asks (the brain's approvals, the agents' and MCP `ask` questions), but never approves
+an outside action (a connection's tool, loosening its setting) or an app's connection call
+(its ask card, or a press on its own card as consent): those need the revision.
+
 ## Voice
 
 Voice (epic #102): the person double-presses, speaks, presses again; the hub turns what the device
@@ -129,10 +195,12 @@ device                                          hub
   sentence. After audio the hub turns the audio since `listen-start` into text: the voice
   detector first (silence and noise give no sentence: the overlay closes quietly), then the
   recognizer; the text goes to the talk flow as a sentence like a typed one.
-- `stop` `{reason}` (hub → device): stop capturing. `cap`: 30 s reached; the hub hears what
-  came at once, without waiting for the press (below). `refused` (this link may not talk) and
-  `unavailable` (voice is not set up): the overlay shows its calm error bubble. `busy`: the
-  shrimp is on the last sentence; the talk state says what to show.
+- `stop` `{reason}` (hub → device): stop capturing; every reason ends the device's listen at
+  once. `cap`: 30 s reached; the hub hears what came at once, without waiting for the press
+  (below). `refused` (this link may not talk) and `unavailable` (voice is not set up): the
+  overlay shows its calm error bubble. `busy`: the shrimp is on the last sentence, or another
+  device holds the exchange ([Who owns the exchange](#who-owns-the-exchange)): the dots until
+  the talk state the hub sends next says what to show.
 - `talk` `dismiss` throws the audio away (also a transcription still under way).
 
 **Listening the hub opens** (after a reply that awaits: the talk state goes from `reply`
@@ -140,7 +208,8 @@ device                                          hub
 conversation starts capture for it exactly as for its own double press:
 
 1. On a `talk` `listening` that it did not start itself (no `listen-start` of its own is open),
-   **the device that sent the sentence this reply answers** (the overlay's "mine": its own
+   **the device that owns the exchange** (`mine: true`, [Who owns the exchange](#who-owns-the-exchange);
+   from a hub before that, the device that sent the sentence this reply answers: its own
    `listen-start`/`listen-end`, or its answer to an approval, was the last; it stays so when the
    reply comes after the person closed an earlier bubble of the same turn) sends `listen-start`
    `{format, rate}` and streams at once (on the encrypted link; on version 2 after the `ack`).

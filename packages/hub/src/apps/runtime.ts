@@ -1288,9 +1288,15 @@ export class AppRuntime {
     const asDrawn = live ? this.drawn.get(e.id) === specKey(live.spec) : false;
     if (e.kind === "choose" && !asDrawn)
       this.log(`app ${app.id}: a press on ${e.id}, changed since the app drew it: no consent`);
+    // Only a press that names the widget's revision it answered (#100): firmware before talk
+    // ownership sends none, and its press is never the consent for a connection call.
+    const named = e.kind === "choose" && e.rev !== undefined;
+    if (e.kind === "choose" && asDrawn && !named)
+      this.log(`app ${app.id}: a press on ${e.id} names no revision (older firmware): no consent`);
     const consent =
       e.kind === "choose" &&
       asDrawn &&
+      named &&
       mayApproveOutside({
         kind: "device",
         device: e.device ?? "",

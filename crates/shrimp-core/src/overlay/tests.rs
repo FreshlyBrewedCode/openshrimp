@@ -12,6 +12,7 @@ fn dismiss() -> Option<Event> {
     Some(Event::Talk {
         answer: "dismiss",
         approval: None,
+        rev: None,
     })
 }
 
@@ -152,7 +153,8 @@ fn an_approval_takes_left_for_no_and_right_for_yes_with_its_id() {
         o.press(Button::Top, 10),
         Some(Event::Talk {
             answer: "no",
-            approval: Some("q1".into())
+            approval: Some("q1".into()),
+            rev: None,
         })
     );
     assert_eq!(o.talk().state, TalkState::Thinking);
@@ -162,7 +164,8 @@ fn an_approval_takes_left_for_no_and_right_for_yes_with_its_id() {
         o.press(Button::Bottom, 10),
         Some(Event::Talk {
             answer: "yes",
-            approval: Some("q1".into())
+            approval: Some("q1".into()),
+            rev: None,
         })
     );
 }
@@ -515,13 +518,183 @@ fn a_stop_refused_or_unavailable_shows_the_calm_error_and_closes_by_itself() {
 }
 
 #[test]
-fn a_stop_busy_changes_nothing_on_screen() {
+fn a_stop_busy_ends_the_listen_at_once_and_shows_the_dots_never_a_dismiss() {
+    // The hub refused this device's double press (the shrimp is on the last sentence, or
+    // another device holds the exchange, #100): the listen ends here at once. Before, it kept
+    // showing listening and its silence sent `dismiss` 8 s later, which could cancel someone's
+    // running turn.
     let mut o = Overlay::default();
     o.begin(0);
     o.hear(true, 100);
     o.stop(StopReason::Busy, 200, &M);
-    assert_eq!(o.talk(), &Talk::of(TalkState::Listening));
+    assert_eq!(o.talk(), &Talk::of(TalkState::Thinking));
     assert!(!o.speech);
+    for t in [200 + SILENCE_MS, LISTEN_CAP_MS + 1, 60_000] {
+        assert_eq!(o.poll(t), None, "no dismiss, no listen-end at {t}");
+    }
+    // The hub's state follows and is the truth (another device's listening here).
+    o.hub(
+        Talk {
+            mine: Some(false),
+            rev: Some(8),
+            ..Talk::of(TalkState::Listening)
+        },
+        300,
+        &M,
+    );
+    assert!(!o.mine());
+    assert_eq!(o.poll(300 + SILENCE_MS), None);
+    // A busy while this device only shows the hub's state changes nothing on screen.
+    let mut o = showing(Talk {
+        mine: Some(false),
+        ..reply("On it.", false)
+    });
+    o.stop(StopReason::Busy, 10, &M);
+    assert_eq!(o.talk().state, TalkState::Reply);
+}
+
+// ---------- whose exchange it is (talk ownership, #100) ----------
+
+fn owned(t: Talk, mine: bool, rev: u32) -> Talk {
+    Talk {
+        mine: Some(mine),
+        rev: Some(rev),
+        ..t
+    }
+}
+
+#[test]
+fn another_devices_listen_over_this_devices_reply_opens_no_microphone_here() {
+    // The review's finding 12: this device sent the sentence, its reply awaits; another device
+    // double-presses and the hub turns the exchange to listening. The hub says it is not this
+    // device's: no listen starts here, and its silence closes nothing.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 1000);
+    o.hub(owned(Talk::of(TalkState::Thinking), true, 2), 1100, &M);
+    o.hub(owned(reply("For how long?", true), true, 3), 3000, &M);
+    assert!(o.mine());
+    assert_eq!(
+        o.hub(owned(Talk::of(TalkState::Listening), false, 4), 5000, &M),
+        None
+    );
+    assert!(!o.mine());
+    assert_eq!(o.poll(5000 + SILENCE_MS), None);
+    assert!(o.open());
+}
+
+#[test]
+fn a_listen_the_hub_gives_to_another_device_ends_here() {
+    // Two double presses in the same moment: this device opened listening itself, but the hub
+    // gave the exchange to the other one: not this device's any more (the firmware's capture
+    // runs only while `mine`), and no silence timer.
+    let mut o = Overlay::default();
+    o.begin(0);
+    assert!(o.mine());
+    o.hub(owned(Talk::of(TalkState::Listening), false, 5), 40, &M);
+    assert!(!o.mine());
+    assert_eq!(o.poll(40 + SILENCE_MS), None);
+    assert_eq!(o.next_at(40 + SILENCE_MS), None);
+}
+
+#[test]
+fn the_hub_says_whose_the_brains_own_words_are() {
+    // The brain speaks by itself to this device (it spoke last, or it is the first trusted
+    // board): the hub says mine, and the listening after the reply that awaits starts here,
+    // although this device sent nothing.
+    let mut o = Overlay::default();
+    assert_eq!(o.hub(owned(reply("Another?", true), true, 9), 0, &M), None);
+    assert!(o.mine());
+    assert_eq!(
+        o.hub(owned(Talk::of(TalkState::Listening), true, 10), 4000, &M),
+        Some(Event::ListenStart { audio: None })
+    );
+    // Nobody's (no device spoke lately, no trusted board): shown here, no microphone opens.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 1000);
+    o.hub(Talk::idle(), 2000, &M);
+    o.hub(owned(reply("Water the plants?", true), false, 11), 9000, &M);
+    assert_eq!(
+        o.hub(owned(Talk::of(TalkState::Listening), false, 12), 13_000, &M),
+        None
+    );
+    // Middle there asks to listen here (the hub gives it to the first device to answer, or
+    // refuses calmly when another device holds it): never `listen-end`, which would close it.
+    assert_eq!(
+        o.press(Button::Middle, 13_500),
+        Some(Event::ListenStart { audio: None })
+    );
+    assert!(o.mine());
+}
+
+#[test]
+fn answers_name_the_revision_the_hub_showed() {
+    // A hub that names its states: a Yes, a No and a dismiss carry the revision on show, so a
+    // late one (a held button, a frame that waited) cannot answer something that changed.
+    let mut o = showing(owned(approval(), true, 41));
+    assert_eq!(
+        o.press(Button::Bottom, 10),
+        Some(Event::Talk {
+            answer: "yes",
+            approval: Some("q1".into()),
+            rev: Some(41),
+        })
+    );
+    o.hub(owned(Talk::of(TalkState::Thinking), true, 42), 20, &M);
+    assert_eq!(
+        o.press(Button::Top, 30),
+        Some(Event::Talk {
+            answer: "dismiss",
+            approval: None,
+            rev: Some(42),
+        })
+    );
+    assert_eq!(o.hub_rev(), Some(42));
+    // An older hub sends none: none is named (its strict schema would refuse the field).
+    let mut o = showing(approval());
+    assert_eq!(
+        o.press(Button::Top, 10),
+        Some(Event::Talk {
+            answer: "no",
+            approval: Some("q1".into()),
+            rev: None,
+        })
+    );
+}
+
+#[test]
+fn welcome_shows_the_truth_after_a_reconnect() {
+    // A bubble left from before the hub restarted mid-exchange: the welcome says idle, it goes.
+    let mut o = showing(owned(reply("On it.", false), true, 7));
+    o.welcome(Some(owned(Talk::idle(), false, 900)), 100, &M);
+    assert!(!o.open());
+    assert_eq!(o.hub_rev(), Some(900));
+    // The link lost while thinking: the bubble says so; a hub that says idle leaves it its 5 s.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 100);
+    o.lost(200, &M);
+    o.welcome(Some(owned(Talk::idle(), false, 5)), 300, &M);
+    assert_eq!(o.talk().text.as_deref(), Some(LINK_LOST));
+    // The hub still on it (the link dropped, not the hub): the truth at once, this device's.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 100);
+    o.lost(200, &M);
+    o.welcome(Some(owned(Talk::of(TalkState::Thinking), true, 6)), 300, &M);
+    assert_eq!(o.talk().state, TalkState::Thinking);
+    assert!(o.mine());
+    // An older hub (no talk in welcome): closes, but the link-lost bubble stays its 5 s.
+    let mut o = showing(reply("On it.", false));
+    o.welcome(None, 100, &M);
+    assert!(!o.open());
+    assert_eq!(o.hub_rev(), None);
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.lost(10, &M);
+    o.welcome(None, 20, &M);
+    assert_eq!(o.talk().state, TalkState::Error);
 }
 
 #[test]

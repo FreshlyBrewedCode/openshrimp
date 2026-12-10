@@ -15,7 +15,14 @@ import {
   type OutsideAnswer,
   type OutsideAsk,
 } from "./connections/approver.ts";
-import type { Clock, Hub, Log } from "./hub.ts";
+import {
+  STALE_REFUSED,
+  UNNAMED_YES_REFUSED,
+  type Clock,
+  type Hub,
+  type Log,
+  type TalkParty,
+} from "./hub.ts";
 import { localTimeZone, wallTime } from "./wallclock.ts";
 
 /**
@@ -48,6 +55,16 @@ import { localTimeZone, wallTime } from "./wallclock.ts";
  * counts only from a source that may approve an outside action (connections/approver.ts: this
  * machine's CLI key, later a shrimp on an encrypted, paired link); any other Yes is refused and
  * the question stays. Hub-internal approvals (apps, the harness's tools) keep #117's rule.
+ *
+ * **Who owns an exchange** (talk ownership, #100; protocol README, "Who owns the exchange"):
+ * every `talk` a device gets says whether it is the owner (`mine`). The device whose listen,
+ * sentence or answer opened the exchange owns it; only the owner's listen, audio, sentences and
+ * answers count while it is on show (another device's gets `stop busy` and a calm bubble, and
+ * sees the exchange again). Any device that may talk may close it (`dismiss`): the person may be
+ * at the other one. An exchange the brain opens by itself belongs to the device that spoke last
+ * within `OWNER_RECENT_MS` (if it is connected), else to the first trusted board, else to nobody
+ * (shown everywhere; the first device to answer takes it; no microphone opens by itself). A
+ * sentence from the hub's API or CLI opens one that nobody owns.
  *
  * **The daily rotation** (#115): the first sentence after the hub's local day changed (never
  * mid-exchange) first asks the old session for a short summary, then opens a new session and
@@ -86,6 +103,11 @@ export const SAY_QUEUE_MAX = 3;
  */
 export const SELF_STARTS_PER_HOUR = 12;
 const HOUR_MS = 3_600_000;
+/**
+ * An exchange the brain opens by itself goes to the device that spoke last, if it did within
+ * this long (talk ownership, #100); else to the first trusted board.
+ */
+export const OWNER_RECENT_MS = 15 * 60_000;
 /** The daily rotation's summary must come within this long; else the session rotates without. */
 export const SUMMARY_TIMEOUT_MS = 60_000;
 /** The handed-over summary is cut to this many characters. */
@@ -153,6 +175,8 @@ export const BUBBLES = {
   failed: "Sorry, that didn't work. Try again?",
   voiceOff: "Voice isn't set up on my hub yet.",
   voiceFailed: "Sorry, I couldn't listen just now. Try again?",
+  /** Another device's listen or answer while this exchange is on show (talk ownership, #100). */
+  elsewhere: "I'm talking on your other shrimp.",
 } as const;
 
 /** The approval on show (`TalkFlow.openApproval`). */
@@ -173,7 +197,20 @@ export interface SettledApproval {
   by: string;
 }
 
-export type TalkResult = { ok: true; talk: Talk } | { ok: false; status: number; error: string };
+/**
+ * Why a device's listen, sentence or answer was refused, for what that device is told
+ * (`TalkFlow.tellRefused`): `elsewhere` another device owns the exchange; `busy` the shrimp is on
+ * the last sentence or a question waits; `stale` it answered something that changed; `unnamed`
+ * a Yes without the ask's id and revision to an outside action.
+ */
+export type RefusalCode = "elsewhere" | "busy" | "stale" | "unnamed";
+
+export type TalkResult =
+  | { ok: true; talk: Talk }
+  | { ok: false; status: number; error: string; code?: RefusalCode };
+
+/** A device's part in the talk flow (`TalkParty`), or none: the hub's API, the CLI. */
+export type Party = TalkParty | undefined;
 
 export interface TalkFlowOptions {
   hub: Hub;
@@ -214,6 +251,12 @@ interface Bubble {
 
 interface Exchange {
   brain: Brain;
+  /**
+   * The device that owns it (`TalkParty.who`), null: nobody (a sentence from the API or the CLI,
+   * or the brain by itself with no device to give it to); undefined: not decided yet (a turn the
+   * brain started by itself decides when it first shows).
+   */
+  owner: string | null | undefined;
   /** The brain started this turn by itself. */
   unprompted: boolean;
   /** An unprompted turn that has the overlay (it spoke, or asked). */
@@ -276,6 +319,10 @@ export class TalkFlow {
   private outsideIds = 0;
   private readonly outsideRun = Math.random().toString(36).slice(2, 8);
   private readonly settledListeners = new Set<(s: SettledApproval) => void>();
+  /** Who owns what shows on the overlay now (`Hub.setTalk`'s owner). */
+  private viewOwner: string | null = null;
+  /** The device that spoke last (a listen, a sentence, an answer), and when. */
+  private lastSpoke: { who: string; at: number } | null = null;
 
   constructor(private readonly opts: TalkFlowOptions) {
     this.log = opts.log ?? (() => {});
@@ -317,6 +364,69 @@ export class TalkFlow {
    */
   get busy(): boolean {
     return this.turn !== null && !this.turn.dismissed && !this.turn.unprompted && !this.turn.closed;
+  }
+
+  /**
+   * Whether this device may act on what shows (a listen, a sentence, an answer): nothing shows,
+   * nobody owns it, or it is the owner. The API and the CLI (no party) always may.
+   */
+  private mayAct(p: Party): boolean {
+    return (
+      !p || this.view().state === "idle" || this.viewOwner === null || this.viewOwner === p.who
+    );
+  }
+
+  private elsewhere(p: Party): TalkResult {
+    this.log(`talk: device ${p?.device} is not the owner of the exchange on show: refused`);
+    return {
+      ok: false,
+      status: 409,
+      error: "another device holds this exchange",
+      code: "elsewhere",
+    };
+  }
+
+  /** A device acted (and was let): it spoke last, and it owns what it opened or answered. */
+  private spoke(p: Party, x?: Exchange | null) {
+    if (!p) return;
+    this.lastSpoke = { who: p.who, at: this.opts.clock.now() };
+    this.viewOwner = p.who;
+    if (x) x.owner = p.who;
+  }
+
+  /**
+   * Who gets an exchange the brain opens by itself: the device that spoke last within
+   * `OWNER_RECENT_MS` while it is connected, else the first trusted board, else nobody.
+   */
+  private pickOwner(): string | null {
+    const l = this.lastSpoke;
+    if (
+      l &&
+      this.opts.clock.now() - l.at < OWNER_RECENT_MS &&
+      this.opts.hub.talkPartyConnected(l.who)
+    )
+      return l.who;
+    return this.opts.hub.firstTrustedBoard();
+  }
+
+  /** The owner of a turn's exchange, decided when it first shows. */
+  private ownerOf(x: Exchange): string | null {
+    if (x.owner === undefined) x.owner = this.pickOwner();
+    return x.owner;
+  }
+
+  /**
+   * Tell a device why what it did was refused, after any `stop` (voice): another device's
+   * exchange or a stale answer gets a calm bubble and then the truth again; a busy one sees the
+   * exchange as it is (the dots of the running turn, or the question), never its own listening.
+   */
+  tellRefused(p: Party, r: TalkResult, what: "listen" | "answer" | "say") {
+    if (!p || r.ok) return;
+    if (what === "listen") this.opts.hub.listenRefused(p.connection);
+    if (r.code === "elsewhere") this.opts.hub.talkNoteTo(p.connection, BUBBLES.elsewhere);
+    else if (r.code === "stale") this.opts.hub.talkNoteTo(p.connection, STALE_REFUSED);
+    else if (r.code === "unnamed") this.opts.hub.talkNoteTo(p.connection, UNNAMED_YES_REFUSED);
+    else if (what !== "say") this.opts.hub.talkTruthTo(p.connection);
   }
 
   /** A turn that may not take the overlay now: unseen (by itself, or closed) while it is taken. */
@@ -367,14 +477,20 @@ export class TalkFlow {
    * A sentence from the user (`POST /api/say`, `openshrimp say`, a device's `say` event, or a
    * device's voice: `source: "voice"`, the transcript of what it heard).
    */
-  async say(raw: string, from: string, opts: { source?: "voice" } = {}): Promise<TalkResult> {
+  async say(
+    raw: string,
+    from: string,
+    opts: { source?: "voice"; party?: Party } = {},
+  ): Promise<TalkResult> {
     const text = raw.replace(/\s+/g, " ").trim();
     if (!text) return { ok: false, status: 400, error: "say something: the text is empty" };
     if (text.length > SAY_MAX)
       return { ok: false, status: 400, error: `a sentence is at most ${SAY_MAX} characters` };
+    if (!this.mayAct(opts.party)) return this.elsewhere(opts.party);
     if (this.busy)
       return {
         ok: false,
+        code: "busy",
         status: 409,
         error:
           "busy: the shrimp is still on the last sentence; wait for its answer or dismiss it (openshrimp say --dismiss)",
@@ -383,6 +499,8 @@ export class TalkFlow {
     if (!brain) {
       const why = this.opts.offReason?.() ?? "not configured";
       this.log(`talk: a sentence from ${from}, but there is no brain (${why})`);
+      this.spoke(opts.party);
+      if (!opts.party) this.viewOwner = null;
       this.show({ t: "talk", state: "error", text: BUBBLES.noBrain }, ERROR_MS);
       return {
         ok: false,
@@ -407,13 +525,18 @@ export class TalkFlow {
         new Promise((r) => this.opts.clock.later(5000, () => r(null))),
       ]);
     if (this.busy || this.closed)
-      return { ok: false, status: 409, error: "busy: another sentence came first" };
+      return { ok: false, status: 409, error: "busy: another sentence came first", code: "busy" };
+    if (!this.mayAct(opts.party)) return this.elsewhere(opts.party);
     // The daily rotation: never in the middle of an exchange (the shrimp waits for an answer).
     const now = this.view();
     const midExchange = now.state === "listening" || (now.state === "reply" && now.awaits);
     const rotate = !midExchange && this.dayChanged(brain);
     const x = this.exchange(brain, false);
     this.turn = x;
+    // The device that said it owns the exchange; a sentence from the API or the CLI, nobody.
+    x.owner = opts.party?.who ?? null;
+    this.spoke(opts.party);
+    this.viewOwner = x.owner;
     this.opts.brainLog?.append({
       kind: "say",
       text,
@@ -438,14 +561,21 @@ export class TalkFlow {
    * A device listens to the person (`listen-start` with audio): the overlay shows `listening`
    * for at most `ms`. Refused while the user's turn runs or a question waits for its answer.
    */
-  listenFor(from: string, ms: number): TalkResult {
+  listenFor(from: string, ms: number, party?: Party): TalkResult {
     if (this.closed) return { ok: false, status: 409, error: "the hub stops" };
+    if (!this.mayAct(party)) return this.elsewhere(party);
     if (this.busy)
-      return { ok: false, status: 409, error: "busy: the shrimp is still on the last sentence" };
+      return {
+        ok: false,
+        status: 409,
+        error: "busy: the shrimp is still on the last sentence",
+        code: "busy",
+      };
     if (this.view().state === "approval")
-      return { ok: false, status: 409, error: "a question waits for its answer" };
+      return { ok: false, status: 409, error: "a question waits for its answer", code: "busy" };
     // A turn the brain started by itself gives way, as to a typed sentence.
     if (this.turn?.unprompted && !this.turn.dismissed) this.supersede(this.turn);
+    this.spoke(party);
     this.show({ t: "talk", state: "listening" }, ms);
     this.log(`talk: ${from} listens`);
     return { ok: true, talk: this.view() };
@@ -513,6 +643,7 @@ export class TalkFlow {
     let resolveEnded!: () => void;
     return {
       brain,
+      owner: unprompted ? undefined : null,
       unprompted,
       shown: false,
       phase: "turn",
@@ -628,15 +759,23 @@ export class TalkFlow {
    * without a sentence (the device that opened it closes sooner, after its ~8 s without
    * speech, and says `dismiss`). Refused while the user's turn runs or an approval waits.
    */
-  listenStart(by: string): TalkResult {
-    if (this.busy || this.closed)
-      return { ok: false, status: 409, error: "busy: the shrimp is still on the last sentence" };
+  listenStart(by: string, party?: Party): TalkResult {
+    if (this.closed) return { ok: false, status: 409, error: "the hub stops" };
+    if (!this.mayAct(party)) return this.elsewhere(party);
+    if (this.busy)
+      return {
+        ok: false,
+        status: 409,
+        error: "busy: the shrimp is still on the last sentence",
+        code: "busy",
+      };
     // As for voice (`listenFor`): a question on show keeps the overlay (another device's
     // double press must not hide it while it waits for its answer).
     if (this.view().state === "approval")
-      return { ok: false, status: 409, error: "a question waits for its answer" };
+      return { ok: false, status: 409, error: "a question waits for its answer", code: "busy" };
     // A turn the brain started by itself gives way, as to a typed sentence.
     if (this.turn?.unprompted && !this.turn.dismissed) this.supersede(this.turn);
+    this.spoke(party);
     this.log(`talk: ${by} listens`);
     this.show({ t: "talk", state: "listening" }, LISTEN_MS);
     return { ok: true, talk: this.view() };
@@ -647,9 +786,11 @@ export class TalkFlow {
    * typed stand-in for speech (voice, #119, brings audio instead). Without it nothing was said:
    * the overlay closes.
    */
-  async listenEnd(text: string | undefined, by: string): Promise<TalkResult> {
-    if (text?.trim()) return this.say(text, by);
-    if (this.busy) return { ok: false, status: 409, error: "busy" };
+  async listenEnd(text: string | undefined, by: string, party?: Party): Promise<TalkResult> {
+    // Another device's press must not close the owner's exchange ("nothing heard").
+    if (!this.mayAct(party)) return this.elsewhere(party);
+    if (text?.trim()) return this.say(text, by, { party });
+    if (this.busy) return { ok: false, status: 409, error: "busy", code: "busy" };
     this.log(`talk: nothing heard from ${by}; the overlay closes`);
     this.toIdle();
     return { ok: true, talk: this.view() };
@@ -659,10 +800,24 @@ export class TalkFlow {
    * Yes or No to the approval on show. `approval` is the id the answerer saw: a Yes must name it
    * (a late or blind Yes must never answer a newer question); a No may leave it out.
    */
-  answer(yes: boolean, by: string, approval?: string, source?: AnswerSource): TalkResult {
+  answer(
+    yes: boolean,
+    by: string,
+    approval?: string,
+    source?: AnswerSource,
+    from: { party?: Party; rev?: number } = {},
+  ): TalkResult {
     const x = this.turn;
     const a = x && !x.dismissed ? x.approval : null;
     if (!x || !a) return { ok: false, status: 409, error: "there is no question to answer" };
+    // Only the exchange's owner answers it (another device sees it, and may close it).
+    if (!this.mayAct(from.party)) return this.elsewhere(from.party);
+    // An answer to what the device showed: a revision that is not the one on show answered
+    // something that changed meanwhile. The question stays open (#100).
+    if (from.rev !== undefined && from.rev !== this.opts.hub.talkRev().now) {
+      this.log(`talk: an answer from ${by} names a talk state that changed meanwhile: refused`);
+      return { ok: false, status: 409, error: "that changed: look again", code: "stale" };
+    }
     // A question about an outside action: a Yes counts only from this machine's CLI key or a
     // paired shrimp on an encrypted link (`mayApproveOutside`). The question stays open.
     if (yes && a.settle && !(this.opts.mayApproveOutside ?? mayApproveOutside)(source)) {
@@ -675,6 +830,24 @@ export class TalkFlow {
       this.log(`talk: a yes from ${by} to ${a.tool} does not count (needs a yes on a shrimp)`);
       return { ok: false, status: 403, error: SHRIMP_YES_ONLY };
     }
+    // A Yes to an outside action from a device must name the question and what it showed:
+    // firmware before talk ownership sends no revision, and its Yes never counts there.
+    if (
+      yes &&
+      a.settle &&
+      source?.kind === "device" &&
+      (approval === undefined || from.rev === undefined)
+    ) {
+      this.log(
+        `talk: a yes from ${by} to ${a.tool} names no revision: it does not count (an outside action)`,
+      );
+      return {
+        ok: false,
+        status: 403,
+        error: "a yes to an outside action names the question and its revision (rev)",
+        code: "unnamed",
+      };
+    }
     if (yes && approval === undefined)
       return {
         ok: false,
@@ -682,7 +855,8 @@ export class TalkFlow {
         error: "a yes names the question it answers (approval: the id the talk state shows)",
       };
     if (approval !== undefined && approval !== a.id)
-      return { ok: false, status: 409, error: "that question is gone" };
+      return { ok: false, status: 409, error: "that question is gone", code: "stale" };
+    this.spoke(from.party, x);
     this.settleApproval(x, yes, by);
     return { ok: true, talk: this.view() };
   }
@@ -691,7 +865,11 @@ export class TalkFlow {
    * Close the overlay; the user's running turn is cancelled, and so is a turn the brain started
    * by itself once it is on the overlay (one that works unseen goes on).
    */
-  dismiss(by: string): TalkResult {
+  dismiss(by: string, party?: Party): TalkResult {
+    // Any device that may talk may close what it sees (the person may be at the other one); the
+    // owner's listen then ends there with the overlay (the hub drops its audio).
+    if (party && this.viewOwner !== null && this.viewOwner !== party.who)
+      this.log(`talk: ${by} closes an exchange another device holds`);
     this.clearTimer();
     const x = this.turn;
     // The brain answered (done) and works on: closing the bubble does not stop the work.
@@ -759,6 +937,7 @@ export class TalkFlow {
     x.shown = true;
     x.closed = false;
     x.reply = bubble;
+    this.viewOwner = this.ownerOf(x);
     this.opts.brainLog?.append({ kind: "reply", text, done, ...(via === "say" ? { via } : {}) });
     if (!x.approval)
       this.show({ t: "talk", state: "reply", text, ...(done ? {} : { awaits: true }) });
@@ -778,7 +957,10 @@ export class TalkFlow {
       );
     if (this.view().state !== "idle") return this.enqueue(b, "say");
     this.opts.brainLog?.append({ kind: "reply", text: b.text, done: b.done, via: "say" });
-    this.log("talk: the brain speaks up by itself");
+    this.viewOwner = this.pickOwner();
+    this.log(
+      `talk: the brain speaks up by itself${this.viewOwner ? "" : " (nobody owns it: no device spoke lately, no trusted board)"}`,
+    );
     this.showSettled(b);
     return result(
       b.done
@@ -856,6 +1038,7 @@ export class TalkFlow {
     if (x.dismissed || this.closed) return;
     // Its bubble was closed and it said nothing since: nothing to show again.
     if (x.closed) return;
+    if (x.reply || !x.unprompted) this.viewOwner = this.ownerOf(x);
     if (x.unprompted) {
       // Its plain text is not for the user (it speaks with say or reply); only what it showed.
       if (x.reply) this.showSettled(x.reply);
@@ -939,6 +1122,7 @@ export class TalkFlow {
     }
     x.shown = true;
     x.closed = false;
+    this.viewOwner = this.ownerOf(x);
     const question = cut(approvalQuestion(tool, e.input), REPLY_LIMIT);
     const cancelTimer = this.opts.clock.later(
       this.opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS,
@@ -1005,6 +1189,7 @@ export class TalkFlow {
       const id = `hub-${this.outsideRun}-${++this.outsideIds}`;
       x.shown = true;
       x.closed = false;
+      this.viewOwner = this.ownerOf(x);
       const question = cut(ask.question, REPLY_LIMIT);
       const cancelTimer = this.opts.clock.later(
         this.opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS,
@@ -1095,7 +1280,7 @@ export class TalkFlow {
    */
   private show(talk: Talk, closeAfter?: number, next?: () => void) {
     this.clearTimer();
-    this.opts.hub.setTalk(talk);
+    this.opts.hub.setTalk(talk, this.viewOwner);
     if (closeAfter !== undefined && !this.closed)
       this.cancelTimer = this.opts.clock.later(closeAfter, () => {
         this.cancelTimer = null;
@@ -1108,10 +1293,12 @@ export class TalkFlow {
   /** The overlay closes; a bubble the brain said meanwhile shows now. */
   private toIdle() {
     this.clearTimer();
+    this.viewOwner = null;
     this.opts.hub.setTalk({ t: "talk", state: "idle" });
     const next = this.closed || this.busy ? undefined : this.waiting.shift();
     if (next) {
       this.log("talk: a bubble that waited shows now");
+      this.viewOwner = this.pickOwner();
       this.showSettled(next);
     }
   }

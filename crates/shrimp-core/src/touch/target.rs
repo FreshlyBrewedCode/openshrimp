@@ -149,6 +149,7 @@ pub fn options(
             (hits[0].option, hits[0].value.clone()),
             (hits[1].option, hits[1].value.clone()),
         ],
+        rev: w.rev,
     };
     Some((choice, option_areas([rect(0), rect(1)], p.rect)))
 }

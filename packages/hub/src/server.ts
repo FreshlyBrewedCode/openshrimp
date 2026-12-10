@@ -414,34 +414,48 @@ export function serve(opts: ServeOptions): Serving {
   });
   hub.onTalkInput((input) => {
     const by = `device ${input.device}`;
+    const party = { device: input.device, who: input.who, connection: input.connection };
     if (input.kind === "say")
-      void talk.say(input.text, by).then((r) => {
+      void talk.say(input.text, by, { party }).then((r) => {
         if (!r.ok) log(`talk: a sentence from ${by} was refused: ${r.error}`);
+        talk.tellRefused(party, r, "say");
       });
     else if (input.kind === "listen-start") {
-      const r = talk.listenStart(by);
+      const r = talk.listenStart(by, party);
       if (!r.ok) log(`talk: listening on ${by} was refused: ${r.error}`);
+      talk.tellRefused(party, r, "listen");
     } else if (input.kind === "listen-end")
-      void talk.listenEnd(input.text, by).then((r) => {
+      void talk.listenEnd(input.text, by, party).then((r) => {
         if (!r.ok) log(`talk: what ${by} said was refused: ${r.error}`);
+        talk.tellRefused(party, r, "say");
       });
-    else if (input.answer === "dismiss") talk.dismiss(by);
-    else {
-      const r = talk.answer(input.answer === "yes", by, input.approval, {
-        kind: "device",
-        device: input.device,
-        lan: input.link.lan,
-        proxied: input.link.proxied,
-        encryptedAndPaired: input.link.encryptedAndPaired,
-        shrimp: input.link.shrimp,
-      });
+    else if (input.answer === "dismiss") {
+      talk.dismiss(by, party);
+      // The exchange is closed: a listen still open on its owner ends with it (#100).
+      voice.dropAll(`the exchange was closed by ${by}`);
+    } else {
+      const r = talk.answer(
+        input.answer === "yes",
+        by,
+        input.approval,
+        {
+          kind: "device",
+          device: input.device,
+          lan: input.link.lan,
+          proxied: input.link.proxied,
+          encryptedAndPaired: input.link.encryptedAndPaired,
+          shrimp: input.link.shrimp,
+        },
+        { party, ...(input.rev !== undefined ? { rev: input.rev } : {}) },
+      );
       if (!r.ok) {
         log(`talk: an answer from ${by} was refused: ${r.error}`);
         // A Yes to an outside action from a link that may not give it: tell that device, calmly;
         // the question stays open on the hub (and on the other devices) for one that may.
-        if (r.error === OUTSIDE_YES_ONLY) hub.talkErrorTo(input.connection, OUTSIDE_YES_REFUSED);
+        if (r.error === OUTSIDE_YES_ONLY) hub.talkNoteTo(input.connection, OUTSIDE_YES_REFUSED);
         // A Yes to loosening a setting from a paired device that is not a shrimp (a simulator).
-        if (r.error === SHRIMP_YES_ONLY) hub.talkErrorTo(input.connection, SHRIMP_YES_REFUSED);
+        else if (r.error === SHRIMP_YES_ONLY) hub.talkNoteTo(input.connection, SHRIMP_YES_REFUSED);
+        else talk.tellRefused(party, r, "answer");
       }
     }
   });

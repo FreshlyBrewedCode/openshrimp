@@ -483,14 +483,14 @@ fresh code and shows it.
 **Messages** (JSON inside the channel, binary fields unpadded base64url; only on a pair-mode
 link: on a connect link any of them is fatal):
 
-| `t`            | Direction    | Fields                                                     | Says                                                                                                                            |
-| -------------- | ------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `pake-start`   | hub → device | `via` (`code`, or `qr` from the phone app), `m` (33 bytes) | the user typed the code (or scanned the QR code): SPAKE2 side A                                                                 |
-| `pake-reply`   | device → hub | `m` (33 bytes), `mac` (32 bytes)                           | side B and the device's confirmation                                                                                            |
-| `pake-confirm` | hub → device | `mac` (32 bytes)                                           | the hub checked the device's mac; the device checks the hub's                                                                   |
-| `pake-fail`    | hub → device | none                                                       | the device's mac did not check out: a wrong code. The hub closes; the device counts it, shows "Wrong code" 2 s, new code (#147) |
-| `pair`         | device → hub | `v` (3), `device`, `profile`, `firmware`, `key`, `sig`     | the identity, only after `pake-confirm` checked out: `sig` over the payload with `openshrimp/device-pairing`                    |
-| `paired`       | hub → device | `name`                                                     | stored on the hub: pin the hub's id, key and name, close, reconnect with `NK`                                                   |
+| `t`            | Direction    | Fields                                                                        | Says                                                                                                                            |
+| -------------- | ------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `pake-start`   | hub → device | `via` (`code`, `qr` from the phone app, `join` a phone's own), `m` (33 bytes) | the user typed the code (or scanned the QR code): SPAKE2 side A                                                                 |
+| `pake-reply`   | device → hub | `m` (33 bytes), `mac` (32 bytes)                                              | side B and the device's confirmation                                                                                            |
+| `pake-confirm` | hub → device | `mac` (32 bytes)                                                              | the hub checked the device's mac; the device checks the hub's                                                                   |
+| `pake-fail`    | hub → device | none                                                                          | the device's mac did not check out: a wrong code. The hub closes; the device counts it, shows "Wrong code" 2 s, new code (#147) |
+| `pair`         | device → hub | `v` (3), `device`, `profile`, `firmware`, `key`, `sig`                        | the identity, only after `pake-confirm` checked out: `sig` over the payload with `openshrimp/device-pairing`                    |
+| `paired`       | hub → device | `name`                                                                        | stored on the hub: pin the hub's id, key and name, close, reconnect with `NK`                                                   |
 
 - **One attempt per code:** a code typed runs one PAKE. A wrong one gets `pake-fail`; three per
   window close the window on the hub. The shrimp shows "Wrong code" for about 2 s, then its new
@@ -524,7 +524,9 @@ on the board by spike #110: 87 ms, 6.5 KB of stack; CPace stays the fallback beh
 seam):
 
 - After `NX`, the hub is SPAKE2 side A, the device side B.
-- **Password:** ASCII `code:` · six ASCII digits, or ASCII `qr:` · the QR code's 16 bytes.
+- **Password:** ASCII `code:` · six ASCII digits, ASCII `qr:` · the QR code's 16 bytes, or
+  ASCII `join:` · a phone's 16-byte enrolment secret (ADR 0014: the hub drew it, the phone
+  brings it; only on `/device?v=3&join`, the phone's own window).
 - **Identities:** ASCII `openshrimp/pair/hub` · `h` (A), ASCII `openshrimp/pair/device` · `h` (B).
 - Each side sends one 33-byte message (a side byte, `A` or `B`, and a point) and gets `K` (32
   bytes).
@@ -538,8 +540,8 @@ seam):
   32-bit draws), new for every pair-mode connection, shown as `ddd ddd`.
 
 **The pairing address** (#147, `shrimp_link::address`): what the QR code next to the digits
-carries, for the phone app's flow (ADR 0010; the hub's side comes with the app, ADR 0014; today
-the typed digits are the way):
+carries, for the phone app's flow (ADR 0010; the hub's side is built, ADR 0014: the phone sends
+it in `pair-submit`, below; `parsePairingAddress` reads it):
 
 ```text
 openshrimp:pair?v=1&k=<the device's Ed25519 public key, 43 characters>&s=<the QR secret, 22 characters>
@@ -579,6 +581,62 @@ pair payload        6f70656e736872696d702f6465766963652d70616972696e670000000003
 pair signature      f01ec3a10e210a3cc07c9cb0193e50ad3d2f11bc9ab3813e5a382d6820e14fa8
                     8357deb70a6026e7a5f4ea5455615beec4c2b5214c4705060a9f68b859c5db02
 ```
+
+## The owner role
+
+The phone app's vocabulary (ADR 0014; `owner.ts`, exported from the package, version
+`OWNER_VERSION` = 1), inside the same version 3 link. A phone enrols once and then connects like
+a shrimp; the first message of a link decides the role.
+
+**Enrolment.** `openshrimp phone` prints a link and a code to type that carry a one-time
+secret (16 bytes, one use, ten minutes):
+
+```text
+<origin>/app/#join=<the secret, base64url>&hub=<the hub id, base64url>
+7K2M-9QXD-…-4F     (the same secret: 26 characters of Crockford base32 in groups of four)
+```
+
+`parseJoin` reads either (and a bare fragment); `joinLink`, `encodeJoinCode`, `decodeJoinCode`
+make and read them. The phone opens `enrolUrl(origin)` (`wss://<name>/device?v=3&join`): pair
+mode (`NX`) on the phone's own window, the messages of "Pairing" above with `via: "join"` and the
+password `join:` · the secret; its `pair` carries `device: "phone"`, `profile: "phone"` and the
+app in `firmware` (the window, not these, makes it a phone). After `paired` it pins the hub's id
+and link key.
+
+**Connecting.** `linkUrl(origin)` (`wss://<name>/device?v=3`), `NK` to the pinned key, then:
+
+| Message         | Direction   | Fields                                                                                                        |
+| --------------- | ----------- | ------------------------------------------------------------------------------------------------------------- |
+| `owner-hello`   | phone → hub | `v` (3), `owner` (1), `app`, `key`, `sig` over the version 3 sign-in payload with `h` (as a shrimp's `hello`) |
+| `owner-welcome` | hub → phone | `owner`, `hub {id, name, version}`, `phone {name, fingerprint}`, `now`, `ops` (the requests it knows)         |
+| `owner-error`   | hub → phone | `code`: `not-paired`, `not-a-phone`, `sign-in`, `version`, `invalid`; then the link closes                    |
+| `req`           | phone → hub | `id`, `op`, the op's fields                                                                                   |
+| `res`           | hub → phone | `id`, `ok: true, result` or `ok: false, error {code, message, fix}`                                           |
+| `snapshot`      | hub → phone | `topic`, `data`: after `subscribe` (and again after a reconnect)                                              |
+| `change`        | hub → phone | `topic`; list topics `set` (items), `del` (ids), `order` (ids, when it moved); others `data`                  |
+| `event`         | hub → phone | `event`: `{kind: "sign-in", attempt, connection, ok, text}` or `{kind: "pairing", session, step, …}`          |
+
+Only a key whose record is of kind `phone` gets the role; a phone's key is refused in the device
+role. Error codes of a request: `unknown` (the hub does not know the op: hide the feature),
+`invalid`, `not-found`, `conflict`, `refused`, `timeout`, `unavailable`.
+
+**Topics** (`subscribe {topics}`): `hub`, `shrimps`, `apps`, `connections` (with each tool's
+`mode`), `asks`, `settings`, and `screen:<shrimp>` (the scene and the widgets it names, each its
+spec with its state; only while subscribed). Names and states only: never a secret, a token, a
+credential, an address beyond its host, or the brain log.
+
+**Requests:** `answer {ask, value}` (the first answer counts: `{counted: false, by, value,
+label}` when another came first), `set-approval {connection, tool, mode}` (`{before, after}`:
+the undo is the same request with `before`), `set-app {app, on}`, `forget-shrimp {shrimp}`,
+`pair-open` → `{session, until}`, `pair-submit {session, proof: {kind: "qr", address} |
+{kind: "code", code}}` → `{ok: true, shrimp}` or `{ok: false, reason: "wrong-code", triesLeft}`
+/ `"paused"` / `"no-shrimp"` / `"closed"`, `pair-close {session}`, `hand-over {shrimp}`,
+`sign-in-start {connection}` → `{attempt, url, site, scopes, expiresAt, redirect}`,
+`sign-in-finish {attempt, address}` → `{ok, text}`, `sign-in-cancel {attempt}`,
+`set-role {role, provider, model}`. Asks are `talk:<id>` (the talk flow's approval) and
+`widget:<id>` (an app's or an agent's question on the screen).
+
+The client side, without a page: `@openshrimp/owner-client` (Apache-2.0).
 
 ## The scene
 

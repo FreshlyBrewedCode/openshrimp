@@ -621,6 +621,15 @@ and the gain come from there.
   press (`listen-end`), left (`talk` `dismiss`), 8 s without speech, the hub's `stop` (any reason;
   `cap` keeps the overlay listening so the press still sends), a `talk` that changes the state,
   and the link going down. With no link the double press does not open the overlay.
+- **Due (the first spoken playtest, 2026-12-10; the hub's side is in):** (1) the hub's own
+  `listening` after a reply that awaits starts capture on the device that holds the
+  conversation (`listen-start` with the format, streaming, the press sends `listen-end`, 8 s of
+  silence dismisses): firmware `ba9a536` only shows it, so the press sent `listen-end` alone and
+  nothing was heard; (2) at `stop` `cap` the hub now hears the 30 s at once and sends
+  `thinking`: the bars stop at once and no silence timer runs after a `stop`; (3) the link must
+  survive a Wi-Fi stall while audio streams (below, "The frames"). The protocol README
+  ("Listening the hub opens", "The cap", "A sealed frame is sent, or the link ends") has the
+  contract.
 - **Nothing goes out before the hub takes the listen:** the frames wait for the hub's `ack` of
   that `listen-start`. A hub that refuses answers `stop` (and its calm bubble) before the `ack`; a
   hub that does not know voice (the brain stack before #119) answers `error`: the firmware then
@@ -636,6 +645,19 @@ and the gain come from there.
   under the same lock, just before the `listen-end` (or the answer) that ends the listen: a
   frame still in flight is dropped on the board, not after `listen-end` on the wire (the board
   showed the last frame arriving after it every time, and the hub dropping it).
+  **The link dropped three times in ten minutes of the first spoken playtest** while audio
+  streamed (0.14 s, 1.1 s and 3.6 s into a listen; the hub opened every frame and logged no link
+  error, so the board closed). ESP-IDF's WebSocket client (`esp_websocket_client` 1.8.0,
+  `esp_websocket_client_send_with_exact_opcode`) **aborts the connection when a write times
+  out**, and the audio's write may wait only 50 ms: lwIP's default send buffer holds about
+  170 ms of PCM, and in Wi-Fi modem sleep (the station's default) the hub's ACKs can wait for
+  the next DTIM beacon (100–300 ms), so one stall turns into a reconnect. Due: Wi-Fi power save
+  off while a listen streams (`esp_wifi_set_ps(WIFI_PS_NONE)`, back to `WIFI_PS_MIN_MODEM`
+  after), a larger send buffer (`CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384`), the audio's write
+  timeout as long as the main loop's (1000 ms; a stall then costs DMA overruns, which the hub
+  counts as gaps, not the link), and a sealed frame that did not go out ends the link at once
+  on the board (a failed lock in `esp_websocket_client_send_bin` returns -1 without aborting,
+  after the nonce is spent: the hub would refuse the next frame).
 - **When the audio starts** (#102, after #134): on the encrypted link the frames stream as soon
   as `listen-start` is out, not after the hub's `ack`. Every version 3 hub knows voice, and a
   refusal answers `stop` (or `error`) before any `ack` and closes the gate. On version 2 they

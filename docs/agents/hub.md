@@ -400,9 +400,12 @@ hand until the phone app has settings; the hub reads it at start:
   outlive the session**, kept out like the account's connectors: `RemoteTrigger` (cloud
   routines), `PushNotification`, `SendToProject`, `SendToProjectContext`, `Artifact`,
   `ArtifactComments`, `ArtifactData`, `DesignSync`, `ListAgents` and `SendMessage` (the
-  account's other Claude sessions, the user's own coding sessions among them). Web search and
-  fetch, files, the shell, subagents and Claude Code's own scheduling inside the session
-  (`CronCreate`, `ScheduleWakeup`) are not on it. A list replaces the default; `[]` denies none.
+  account's other Claude sessions, the user's own coding sessions among them), and subagents
+  (`Agent`, and its older name `Task`: slow and of no use on the desk; the first spoken
+  playtest's weather lookup ran a fetch and a subagent for the same address, 21 s). Web search
+  and fetch, files, the shell and Claude Code's own scheduling inside the session
+  (`CronCreate`, `ScheduleWakeup`) are not on it. A list replaces the default (a `brain.json`
+  with its own `deny` keeps subagents unless it names `Agent`); `[]` denies none.
 - `api`: any OpenAI-compatible address. **Not built yet**: shown as `failed` ("the API provider
   is not built yet"), every turn ends at once.
 - **No keys in it.** A field that looks like a key, token, secret, password, env or auth is
@@ -436,6 +439,28 @@ hand until the phone app has settings; the hub reads it at start:
   gone (Claude Code's `disallowedTools`). Claude Code runs read-only commands without asking (a
   background `sleep 30` ran without a question) and asks before reading a file outside the
   session's folder.
+- **What runs without a question, and why the hub never sees it** (the first spoken playtest,
+  2026-12-10: `sleep 10` in the background, no approval). In mode `default` Claude Code decides
+  in its Bash tool, before any permission request, that a command is read-only and runs it; the
+  adapter only forwards what Claude Code asks, so such a command never reaches the talk flow
+  (and the hub's tripwire for its own files never sees it either). The list is Claude Code's own
+  (its `readOnlyValidation`, in the pinned SDK 0.3.337): **any arguments** `cat`, `head`,
+  `tail`, `wc`, `stat`, `strings`, `od`, `hexdump`, `diff`, `cmp`, `cut`, `tr`, `sort`-like
+  text tools, `ls`, `cd`, `echo`, `true`, `false`, `sleep`, `seq`, `expr`, `date`, `uptime`,
+  `uname`, `id`, `df`, `du`, `free`, `nproc`, `basename`, `dirname`, `realpath`, `readlink`;
+  **no arguments** `pwd`, `whoami`, `alias`; **flags checked** `grep`, `rg`, `find` (no
+  `-exec`, `-delete`, `-fprint`), `sed` (read-only expressions), `jq`, `file`, `tree`,
+  `xargs`, `which`, `hostname`, `ps`, `pgrep`, `lsof`, `ss`, `netstat`, `ifconfig`, `printf`,
+  `test`, the checksum tools; **read-only subcommands** of `git` (`status`, `log`, `diff`,
+  `show`, …; they ask in a repository the user has not trusted), `gh` (`pr view`, `issue list`,
+  `api` with GET, `auth status`, …) and `docker` (`ps`, `images`, `logs`, `inspect`). File
+  paths in them are still checked: a read outside the session's folder asks. What is in that
+  class that matters: `gh` read-only calls act through the user's GitHub login (private
+  repositories, `gh api` GETs), `docker logs` and `inspect` can show a container's secrets, and
+  `ps` shows other processes' command lines; next to a web fetch that runs without asking,
+  their output could leave the machine in a URL. Open: deny `Bash(gh *)` and `Bash(docker *)`
+  in the session (Claude Code's rule syntax in `disallowedTools`), checked with a real turn
+  first; until then `tools` without `Bash`, or `deny: [..., "Bash"]`, takes the shell away.
 - **The fence** (each default was found wrong, in spike #93 or #107's smoke test), the same for
   every role whatever `tools` says. Every session is opened with: none of the user's settings
   (`settingSources: []`: no hooks, no plugins, no CLAUDE.md, no permission rules, no MCP
@@ -608,7 +633,11 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
   `GET /api/say` carry `selfStarted: {lastHour, max}`; `brain status` prints it.
 - **One exchange at a time.** A sentence while the user's turn runs is refused with `409`
   ("busy"); there is no queue for sentences. **Dismiss** cancels the running turn and returns to
-  idle at once.
+  idle at once; after a reply that ends (`done`) it only closes the bubble and the brain works
+  on unseen (it answered first and the work follows: a widget, a timer; the first spoken
+  playtest cut a screen clean-up in half). Such a turn is not busy: the user may talk again,
+  and their next sentence ends it; it comes back on the overlay only through `reply`, `say` or
+  an approval (both wait, like a turn of its own, while the user is in another exchange).
 - **`reply`** is offered only to the hub's own brain (its in-memory token), first in its tool
   list: `text` up to **140** characters (`REPLY_LIMIT`, said in the description; a longer text is
   refused with the limit, so the model shortens it) and `done`. Without a `reply`, the model's
@@ -760,8 +789,16 @@ nix develop -c bun run hub voice say clip.wav           # to the running hub as 
   drops its codec's settling itself, at most 30 s); `listen-end` shows `thinking`, the voice
   detector finds the speech (none: the overlay closes quietly, nothing goes to the brain),
   Parakeet turns the span of speech, with 0.5 s before and 0.35 s after, into text, and the text goes to `talk.say` with `source: voice`. A press under 0.3 s is no
-  sentence. Left (dismiss) throws the audio away, also while it is being heard. No `listen-end`
-  within 60 s: thrown away. The device going away while listening loses that utterance.
+  sentence. Left (dismiss) throws the audio away, also while it is being heard. **At the 30 s
+  cap** the hub says `stop` `cap` and hears the 30 s at once (`thinking`), without the press
+  (the board's microphone is off by then; the playtest's user talked on into nothing); the
+  press and the frames still in flight count for nothing. No `listen-end` within 60 s: thrown
+  away. The device going away while listening loses that utterance, and the talk state goes
+  idle; the log says how far it got (`3.6 s in, 170 chunks, the last 12 ms before`) and the
+  disconnect line the WebSocket's close code (1006: no close frame). After a reply that awaits,
+  the hub's own `listening` needs the device to start capture itself (protocol README,
+  "Listening the hub opens"); a `listen-end` with no `listen-start` before it is logged as "no
+  audio was recorded".
   Listening is refused (`stop` `busy`) while the user's turn runs or a question waits.
 - **Only on the press:** no end-of-speech detection, no auto-send after a pause (the user's
   decision for now). Everything said goes to the brain: no phrase grammar. No hosted speech to

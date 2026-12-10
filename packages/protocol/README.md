@@ -67,14 +67,14 @@ bubble. The hub keeps one talk state and sends it as `talk` on every change, and
 state of a `hello` when it is not `idle`. It is not a widget: the shrimp overlay (epic #101)
 always ranks above the widget UI and is drawn by the OS alone.
 
-| `state`     | Shows                                                                                    |
-| ----------- | ---------------------------------------------------------------------------------------- |
-| `idle`      | no overlay                                                                               |
-| `listening` | the shrimp waits for the user's next sentence (after a reply that awaits; voice later)   |
-| `thinking`  | the sentence is with the brain: the dots                                                 |
-| `reply`     | `text`: the shrimp's answer. `awaits: true`: it waits for the user's next sentence       |
-| `approval`  | `text`: the shrimp's question before it acts; `no` / `yes` the labels; `approval` its id |
-| `error`     | `text`: a short bubble (no brain set up, the brain is resting, the turn failed)          |
+| `state`     | Shows                                                                                        |
+| ----------- | -------------------------------------------------------------------------------------------- |
+| `idle`      | no overlay                                                                                   |
+| `listening` | the shrimp waits for the user's next sentence (its own listen, or after a reply that awaits) |
+| `thinking`  | the sentence is with the brain: the dots                                                     |
+| `reply`     | `text`: the shrimp's answer. `awaits: true`: it waits for the user's next sentence           |
+| `approval`  | `text`: the shrimp's question before it acts; `no` / `yes` the labels; `approval` its id     |
+| `error`     | `text`: a short bubble (no brain set up, the brain is resting, the turn failed)              |
 
 `text` is at most 140 characters. The overlay closes when the hub sends `idle` (a reply that
 ends, after a moment; one that awaits becomes `listening` after its message's time, then `idle`
@@ -126,11 +126,39 @@ device                                          hub
   sentence. After audio the hub turns the audio since `listen-start` into text: the voice
   detector first (silence and noise give no sentence: the overlay closes quietly), then the
   recognizer; the text goes to the talk flow as a sentence like a typed one.
-- `stop` `{reason}` (hub → device): stop capturing. `cap`: 30 s reached, the press still sends
-  them. `refused` (this link may not talk) and `unavailable` (voice is not set up): the overlay
-  shows its calm error bubble. `busy`: the shrimp is on the last sentence; the talk state says
-  what to show.
+- `stop` `{reason}` (hub → device): stop capturing. `cap`: 30 s reached; the hub hears what
+  came at once, without waiting for the press (below). `refused` (this link may not talk) and
+  `unavailable` (voice is not set up): the overlay shows its calm error bubble. `busy`: the
+  shrimp is on the last sentence; the talk state says what to show.
 - `talk` `dismiss` throws the audio away (also a transcription still under way).
+
+**Listening the hub opens** (after a reply that awaits: the talk state goes from `reply`
+`awaits` to `listening` by itself, the first spoken playtest's bug 2). The device that holds the
+conversation starts capture for it exactly as for its own double press:
+
+1. On a `talk` `listening` that it did not start itself (no `listen-start` of its own is open),
+   **the device that sent the sentence this reply answers** (the overlay's "mine": its own
+   `listen-start`/`listen-end` opened this exchange) sends `listen-start` `{format, rate}` and
+   streams at once (on the encrypted link; on version 2 after the `ack`). Every other device
+   shows `listening` and captures nothing (a second microphone would compete, and a device that
+   may not talk would only get `stop` `refused`).
+2. The person's middle press sends `listen-end`, as after a double press; the top press sends
+   `talk` `dismiss`.
+3. With no speech for 8 s (the overlay's `silence_ms`) the device closes the overlay itself and
+   says `dismiss`, as for its own listen. The hub's own limit stays: `idle` 30 s after it
+   opened `listening` without a `listen-start`, 60 s after one without a `listen-end`.
+
+The hub takes such a `listen-start` like any other (it does not send `listening` again; the
+state is already that). A `listen-end` with no `listen-start` before it carries no audio: the
+hub closes the overlay ("nothing heard") and logs that no audio was recorded (firmware before
+this rule).
+
+**The cap** (30 s of audio): the hub sends `stop` `cap` and at once turns the 30 s into text
+(`talk` `thinking`, then the sentence to the brain), as if the person had pressed. The device
+stops capturing on `stop` and must make the cut visible: the listening bars stop at once, and
+the `thinking` that follows moves the overlay on (the device keeps no silence timer after a
+`stop`: the hub's talk state decides what shows). The device's `listen-end` for that listen,
+should the person still press, and frames still in flight are dropped quietly.
 
 **Audio is binary.** A WebSocket text frame is always JSON; a binary frame is always this (on
 version 3 the same bytes travel inside the link as its binary kind `0x02`, [Link](#link-version-3)):
@@ -165,8 +193,8 @@ also on the first listen while its speech to text still loads (the frames wait i
 `listen-end` are put back in order (a few may come early and wait; a missing one is counted and
 skipped, never fatal; a repeat is dropped), nothing is cut from the start (a codec's start-up
 click is the device's to drop before its first frame: the board drops its codec's settling
-blocks), at most 30 s are kept (past that: `stop` `cap`, and `listen-end` still sends
-the 30 s), and an utterance with no `listen-end` within 60 s is thrown away. A chunk with no
+blocks), at most 30 s are kept (past that: `stop` `cap`, and the 30 s are heard at once, no
+press needed), and an utterance with no `listen-end` within 60 s is thrown away. A chunk with no
 utterance open is dropped.
 
 **`stop`** (hub → device) `{reason}`: stop capturing and streaming. `cap` the 30 s are full;
@@ -326,6 +354,13 @@ signs.
   replayed, reordered, dropped before a later one, truncated or changed does not verify, and
   either side then closes the link: the transport is ordered and reliable, so a failure is
   never noise on the line.
+- **A sealed frame is sent, or the link ends.** Sealing takes the next nonce: a sender seals
+  and hands the frame to the socket in one step, under one lock with every other sender (the
+  hub: synchronously, in its one thread; the board: `net.rs`'s socket lock for the main loop and
+  the audio task). A sealed frame that does not go out (a send that timed out, a socket buffer
+  that was full) leaves the peer one nonce behind for good: the sender closes the link at once
+  and reconnects, rather than send the next frame, which the peer would refuse as a gap. A
+  sender that may drop frames (audio under back-pressure) drops them **before** sealing.
 - **`hello`** is the first transport message, as before, with `v: 3`, and `key` and `sig` are
   **required**: `sig` signs the payload below. `challenge` is not sent: `h` replaces its nonce.
 - **WebSocket ping and pong** stay outside the channel (they carry nothing).

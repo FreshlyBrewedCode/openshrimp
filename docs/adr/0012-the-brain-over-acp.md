@@ -114,7 +114,12 @@ cost nearly nothing. It ran on the machine's existing Claude Code login.
 - With the harness's tools on, the brain can read files anywhere and reach the web without
   asking, and its own permission logic decides what else runs (#115's real runs: a background
   `sleep` ran without asking, as Claude Code allows read-only commands). That is the user's
-  choice for a brought harness; `tools: "none"` or a list narrows it.
+  choice for a brought harness; `tools: "none"` or a list narrows it. Notes (the first spoken
+  playtest, 2026-12-10): that allowance is Claude Code's own list of read-only commands, decided
+  inside its Bash tool before any permission request, so the adapter never forwards them and
+  the hub's table never sees them (docs/agents/hub.md lists them). Among them are `gh`'s and
+  `docker`'s read-only subcommands, which read through the user's accounts: denying those two in
+  the session is open. Subagents (`Agent`) joined the default deny list.
 - The adapter changes almost daily and bundles a fixed Claude Code: pin it exactly (like
   json-render) and bump it on purpose, with a smoke test.
 - On a subscription the brain shares the plan's limits with the user's own sessions; the hub

@@ -111,7 +111,9 @@ encrypted link, or `openshrimp say --yes`**. Look at the audit lines in the hub'
   approved app reads mail, the brain's web fetch asks in every session (its widgets can carry a
   mail's text to it).
 - **The brain's shell:** each `Bash` call asks on the shrimp with the command's start and end; a
-  Yes runs it as your account. Say No to anything you don't recognise. To take the shell away
+  Yes runs it as your account. Commands Claude Code counts as read-only (`ls`, `cat` inside the
+  brain's folder, `sleep`, read-only `git`, `gh` and `docker` subcommands, …) run without a
+  question ([hub.md](hub.md), "What runs without a question"). Say No to anything you don't recognise. To take the shell away
   while real mail is connected, give the assistant's `acp` in `~/.config/openshrimp/brain.json`
   a `deny` list (it replaces the default one, so repeat it; [hub.md](hub.md#roles-brainjson)),
   then `systemctl --user restart openshrimp-hub`:
@@ -119,7 +121,7 @@ encrypted link, or `openshrimp say --yes`**. Look at the audit lines in the hub'
   ```json
   "deny": ["Bash", "Monitor", "RemoteTrigger", "PushNotification", "SendToProject",
            "SendToProjectContext", "Artifact", "ArtifactComments", "ArtifactData",
-           "DesignSync", "ListAgents", "SendMessage"]
+           "DesignSync", "ListAgents", "SendMessage", "Agent", "Task"]
   ```
 
 - **Paired browsers:** a paired simulator's Yes counts like a shrimp's, for one outside action

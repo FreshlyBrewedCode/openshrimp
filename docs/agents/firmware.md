@@ -28,20 +28,22 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 
 ## What it does
 
-| Module                | What                                                                                                                                                    |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`             | The loop: network, button and serial events over one channel; at rest a redraw per batch and per tick, a move's frames on their schedule                |
-| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout)                      |
-| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device                                                    |
-| `buttons.rs`          | BOOT, PWR, KEY (left to right) polled and debounced; their edges run the core's one clock for presses (`press`), the table is `buttons::TABLE`          |
-| `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                                 |
-| `motion.rs`           | A move between two frames: the core's content morph on an absolute frame schedule, the crisp fallback, and its numbers                                  |
-| `keys.rs`             | The device key (Ed25519 seed in NVS) and the hub it is bound to                                                                                         |
-| `console.rs`          | Serial commands from the USB port: `forget-hub`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then)                 |
-| `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                                              |
-| `screens.rs`          | The device's own screens, made of the same widgets: boot, "no hub", "not paired", "sign-in failed", "other hub", the "No hub" strip                     |
-| `screen.rs`           | Draws a display list in column strips, right to left; skips strips (and rows) whose commands did not change                                             |
-| `panel.rs`, `pmic.rs` | The CO5300 over QSPI (brightness, sleep, wake), the AXP2101's rails, the panel's power-cycle reset, the battery and the power key (read), the power-off |
+| Module                | What                                                                                                                                                                                       |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `main.rs`             | The loop: network, button and serial events over one channel; at rest a redraw per batch and per tick, a move's frames on their schedule                                                   |
+| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout)                                                         |
+| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device                                                                                       |
+| `buttons.rs`          | BOOT, PWR, KEY (left to right) polled and debounced; their edges run the core's one clock for presses (`press`), the table is `buttons::TABLE`                                             |
+| `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                                                                    |
+| `motion.rs`           | A move between two frames: the core's content morph on an absolute frame schedule, the crisp fallback, and its numbers                                                                     |
+| `keys.rs`             | The device key (Ed25519 seed in NVS) and the hub it is bound to                                                                                                                            |
+| `console.rs`          | Serial commands from the USB port: `forget-hub`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then); `talk`, `talk-stop`, `scene`, `mic` for measuring |
+| `audio.rs`            | Voice capture (#123): the ES7210 on the PMIC's I2C bus, I2S at 16 kHz, the audio task, the binary audio frames to the link (or a bench sink), the level                                    |
+| `bench.rs`            | Hub messages made on the board for measuring (`talk`, `talk-stop`, `scene`): the overlay in any state, widgets and scenes for moves                                                        |
+| `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                                                                                 |
+| `screens.rs`          | The device's own screens, made of the same widgets: boot, "no hub", "not paired", "sign-in failed", "other hub", the "No hub" strip                                                        |
+| `screen.rs`           | Draws a display list in column strips, right to left; skips strips (and rows) whose commands did not change                                                                                |
+| `panel.rs`, `pmic.rs` | The CO5300 over QSPI (brightness, sleep, wake), the AXP2101's rails, the panel's power-cycle reset, the battery and the power key (read), the power-off                                    |
 
 **The connection** (protocol version 2, `packages/protocol/README.md`, "Sign-in"): the hub
 sends `challenge` when the socket opens; the board signs it and answers `hello` (profile
@@ -382,7 +384,7 @@ in [design/README.md](../design/README.md#position-dots)) and keeps their clock 
 The hub's `talk` message drives `shrimp_core::overlay` (the design in
 [design/README.md](../design/README.md#the-shrimp-overlay-talking)); the firmware wires it to the
 buttons, the link and the frame loop. **Built and compiled, not flashed or measured yet** (the
-next subtask of #101).
+next subtask of #101): flashed and measured in #123 (below).
 
 - **Opening:** a single middle press on the hub's scene (link up, no "No hub" strip) waits 250 ms
   (`overlay::DOUBLE_MS`) before it goes to the hub; a middle press going down inside that window
@@ -417,6 +419,63 @@ and the level; a move under the overlay (peek, split) against the same move with
 a single middle press (does it feel late?); the free heap with the overlay open (the overlay
 holds a few hundred bytes plus its text; watch `min_free`); flash (+25 KB for the shrimp, +2 KB
 for the tail).
+
+## Voice capture (#123)
+
+`audio.rs` streams the microphone to the hub while this device's overlay listens, in the frame
+format of #119 ([the protocol README](../../packages/protocol/README.md#voice),
+`shrimp_core::audio`). Spike #88 did it first (`spike/88-voice`); the register sequence, the pins
+and the gain come from there.
+
+- **Hardware:** the ES7210 four-channel ADC (0x40) on I2C0 with the PMIC (0x34). `pmic.rs` owns
+  the bus (ESP-IDF's legacy I2C driver on port 0); `audio.rs` talks to the codec through the same
+  port with the driver's own calls, which take the port's lock per transaction. I2S0 with the C6
+  as master: MCLK GPIO 19 (4.096 MHz), BCLK 20, LRCK 22, DIN 21; 16 kHz, 16 bit, Philips, MIC1
+  left and MIC2 right; MIC1 is sent. The codec's gain is **37.5 dB** (the maximum, the spoken
+  test's choice), set while the codec is set up, before the stream starts (a gain change in a
+  stream clicks).
+- **When:** the double press (or the middle press on a reply that awaits) opens the overlay
+  listening; the firmware starts the capture and sends
+  `{"t":"event","kind":"listen-start","format":"pcm16","rate":16000,"n":…}`. The capture runs
+  while the overlay listens, this device opened it and the link is live; it stops on the middle
+  press (`listen-end`), left (`talk` `dismiss`), 8 s without speech, the hub's `stop` (any reason;
+  `cap` keeps the overlay listening so the press still sends), a `talk` that changes the state,
+  and the link going down. With no link the double press does not open the overlay.
+- **Nothing goes out before the hub takes the listen:** the frames wait for the hub's `ack` of
+  that `listen-start`. A hub that refuses answers `stop` (and its calm bubble) before the `ack`; a
+  hub that does not know voice (the brain stack before #119) answers `error`: the firmware then
+  shows the overlay's "I can't talk over this link yet." itself and forgets the `listen-start` (it
+  is not sent again after a reconnect). Until the `ack` the task keeps the last 5 blocks (100 ms)
+  and sends them first, numbered from 0. The device cannot buffer an utterance.
+- **The frames:** `01`, the sequence number (u32 LE, from 0 per listen), 640 bytes of s16le mono:
+  645 bytes every 20 ms, one WebSocket binary frame each, sent from the audio task
+  (`net::send_audio`: ESP-IDF's client locks per send, so they go beside the main loop's text
+  frames; a send waits at most 50 ms for room in the socket).
+- **The audio task:** started at the first listen with a 6 KB stack, above the main loop's
+  priority; it blocks on the I2S read and never busy-waits. After a capture it keeps the codec
+  and the I2S channel open for 30 s (a conversation's next turn starts at once, dropping one block
+  of the ring), then powers the codec down, deletes the channel and ends. A fresh start drops the
+  first 15 blocks (300 ms) while the codec settles.
+- **The level:** every 100 ms the task sends the main loop a reading (RMS and peak, dBFS). The
+  overlay's bars follow it in 8 steps from −60 dBFS (flat) to −30 (the design's bars), redrawn
+  only when the step changes (`NUM|talk_frame|listening|…|level=true`); above −52 dBFS counts as
+  speech (it holds the 8 s silence close). The night room is −62 at this gain, speech −42.
+- **`hello`** says `"audio": true`.
+
+**Measuring without a hub that takes audio** (serial commands; nothing reaches the hub):
+
+```sh
+./with-env.sh ./flash.sh --send "talk listening" $PORT 3        # the overlay as if the hub said so
+./with-env.sh ./flash.sh --send "talk reply How many legs? Ten." $PORT 3   # also thinking, approval, error, awaits, idle
+./with-env.sh ./flash.sh --send "talk-stop refused" $PORT 3     # the hub's stop
+./with-env.sh ./flash.sh --send "scene focus-a" $PORT 3         # bench widgets: focus-a, focus-b, peek, split
+./with-env.sh ./flash.sh --send "mic 60 null" $PORT 70          # capture 60 s, frames built and dropped
+./with-env.sh ./flash.sh --send "mic 60 tcp" $PORT 3 && python3 capture.py <board address> 60   # frames over Wi-Fi
+./with-env.sh ./flash.sh --send "press middle double" $PORT 5   # the double press, as by hand
+```
+
+`capture.py` checks every frame (kind, size, sequence numbers, timing, level) and keeps nothing.
+A bench scene stays until the hub's next scene or sign-in (`wifi-drop 3` gets the hub's back).
 
 ## Settings kept over a reboot
 

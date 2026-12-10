@@ -990,6 +990,25 @@ fn main() -> anyhow::Result<()> {
                 true
             }
         });
+        // The audio task's readings (10 a second while capturing) are not news: they must not
+        // clear the layouts a move's frames reuse, nor count as a change of the scene.
+        events.retain(|e| match e {
+            Event::Level(rms, _peak) => {
+                if talk.talk().state == TalkState::Listening {
+                    let ms = now_us() / 1000;
+                    talk.hear(shrimp_core::audio::speech(*rms), ms);
+                    if talk.level(shrimp_core::audio::level(*rms)) {
+                        level_due = true;
+                    }
+                }
+                false
+            }
+            Event::CaptureEnded(id) => {
+                capture.ended(*id);
+                false
+            }
+            _ => true,
+        });
         let had_events = !events.is_empty();
         if had_events {
             layouts.clear();
@@ -1273,21 +1292,8 @@ fn main() -> anyhow::Result<()> {
                     capture.stop("serial");
                     continue;
                 }
-                Event::CaptureEnded(id) => {
-                    capture.ended(id);
-                    continue;
-                }
-                Event::Level(rms, _peak) => {
-                    // The overlay's level while it listens (the hub's or ours).
-                    if talk.talk().state == TalkState::Listening {
-                        let ms = now_us() / 1000;
-                        talk.hear(shrimp_core::audio::speech(rms), ms);
-                        if talk.level(shrimp_core::audio::level(rms)) {
-                            level_due = true;
-                        }
-                    }
-                    continue;
-                }
+                // Taken out above.
+                Event::Level(..) | Event::CaptureEnded(_) => continue,
                 Event::WifiDrop(s) => {
                     match net.as_mut() {
                         Some(n) => n.drop_wifi(s),

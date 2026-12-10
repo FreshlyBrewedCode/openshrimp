@@ -26,6 +26,7 @@ own, `crates/shrimp-link`: [link.md](link.md).
 | `idle`                                         | Dim and screen off: `Idle` (active → dimmed → off, fades), news between scenes, countdowns                                                                                                      | (device only)                         |
 | `dots`                                         | The position dots (#81): the scene's `dots` drawn on the right edge; `Dots`, their clock (all for 2 s after a move or a wake, then only the asks); `DotsMode`                                   | `sim/dots.ts`                         |
 | `overlay`                                      | The shrimp overlay (#118): the hub's `talk` state as a state machine (`Overlay`: buttons, the device's timers), `DoublePress`, `fit` (17, the floor of 15, pages), `push` over the scene, `dim` | `sim/overlay.ts`, `Overlay.tsx`       |
+| `audio`                                        | Voice on the link (#123): the binary audio frame (`encode_frame`), the level of the voice in dBFS (`Meter`), `speech` and the overlay's `level` steps                                           | `packages/protocol` `audio.ts`        |
 | `settings`                                     | The `tune` settings a device keeps: parsed, clamped, written back as one `key=value` line                                                                                                       | (device only)                         |
 | `raster` (feature `raster`)                    | `draw(list, area, buf, opts)`: any rectangle of a display list into RGB565; `raster::baked` data                                                                                                | the browser's canvas                  |
 
@@ -390,14 +391,19 @@ overlay.next_at(now)                                     // the next frame: rise
   partial redraw draws only what the overlay changes. Opening and closing redraw the scene once
   (its colours change), as a cut.
 - **What changes after the entrance:** the shrimp's eye (listening is wider), the thinking dots
-  (one dot's 10-unit box every 300 ms; two commands change), the level (with speech), a page of
-  text. `push` draws the same commands in the same order while nothing changes (tested).
+  (one dot's 10-unit box every 300 ms; two commands change), the level, a page of text.
+- **The level** (#123): `Overlay::level(q)` takes the microphone's step (`audio::level`, 0 to
+  `audio::LEVEL_STEPS` = 8, from −60 to −30 dBFS RMS) and says whether the picture changed (only
+  while listening, only on a new step); each bar stands at `levelBar` plus its share of the
+  design's height. Without a reading (the simulator) the bars are flat in silence and full while
+  speech is heard, as before. `hear(audio::speech(rms))` holds the silence close above −52 dBFS. `push` draws the same commands in the same order while nothing changes (tested).
 - **The shrimp** is the glyph `assistant` baked at its one size (112 units, 224 px, 25 KB at
   4 bits), placed at whole pixels while it rises, so it is blitted crisp; its eye is a filled
   circle. The tail is the glyph `talkTail` (30 units) between the bubble's black ring and its
   fill.
-- **Events** (`protocol::Event`): `ListenStart`, `ListenEnd { text }` (the firmware sends no text:
-  voice is #119), `Talk { answer, approval }` (`dismiss`, `yes`, `no`). The outbox keeps the
+- **Events** (`protocol::Event`): `ListenStart { audio }` (the firmware names
+  `AudioFormat::PCM16`: `pcm16` at 16000 Hz, then streams `audio::encode_frame`s), `ListenEnd {
+text }` (the firmware sends no text), `Talk { answer, approval }` (`dismiss`, `yes`, `no`). The outbox keeps the
   listen events and a dismiss like a press (10 s), an answer like a choice.
 - **Tests:** `overlay/tests.rs` (the state machine, the button map, the double press's window,
   the timers, the rise, the text fit and paging, what is drawn, the dim); the lab's

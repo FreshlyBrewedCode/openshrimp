@@ -1,17 +1,19 @@
-//! The device's own screens, made of the same widgets the hub sends (one design language, catalog
-//! version 2: the byline's kind icon and name, a headline, a detail; a mark makes the full-screen
-//! outcome with the big icon and its badge): the
-//! boot screen, the "no hub" screen while the link is down, the sign-in's screens ("not
-//! paired", "sign-in failed", "other hub"), and pairing's (#132, ADR 0010: the code as the hero,
-//! "Checking…", "Paired", "Pairing failed", "Looking for a hub", "Can't verify the hub", "Hub
-//! too old"; plain until design round 7 designs the pairing moment). Each is a widget plus a one-pane
-//! scene, drawn by the core like any other. While the hub is away after it was there, its last
-//! scene stays (time values keep ticking) and a strip at the bottom says so ([`link`]).
+//! The device's own screens (#68, #132, design round 7: #147). What the device shows while it
+//! has no hub, or the hub is not ready for it, is one [`Moment`], drawn by the core's
+//! `shrimp_core::splash` (the title card, the pairing screens, the celebration) or, for the
+//! version 2 sign-in's refusals the round did not redesign, a plain widget of the catalog
+//! (black, the device's icon in the byline, a headline and a detail: [`no_hub`]). While the hub
+//! is away after it was there, its last scene stays (time values keep ticking) and a strip at
+//! the bottom says "Reconnecting" ([`link`]); after two minutes the sleeping card takes over.
 //!
-//! Their ids start with `~`, which the hub's ids never do (they are the hub's own names).
+//! [`moment`] is the one mapping from what the device knows to what it shows; `shrimp-render
+//! --bin pairing` draws it for every case, as the board does.
+//!
+//! The widgets' ids start with `~`, which the hub's ids never do (they are the hub's own names).
 
 use shrimp_core::frame::{frame_of, Frame};
 use shrimp_core::protocol::{HubMessage, Scene};
+use shrimp_core::splash::{code_right, Card, Pair, Qr};
 use shrimp_core::widget::Widget;
 
 /// A local widget and the frame that shows it full screen.
@@ -52,25 +54,6 @@ fn local(id: &str, status: &str, head: &str, surface: &str, elements: &str) -> L
     }
 }
 
-/// Boot: orange from edge to edge, the shrimp (the `agent` kind's icon) with "ShrimpOS" in the
-/// byline, the firmware version as the headline, the build and "starting" in the detail. Nothing
-/// the hub sends looks like it, so a glance (or a photo) tells that this firmware runs.
-pub fn boot(version: &str, build: &str) -> Local {
-    let version = plain(version);
-    let build = plain(build);
-    local(
-        "~boot",
-        "needs-you",
-        r#""kind":"agent""#,
-        "orange",
-        &format!(
-            r#"{{"key":"name","type":"Label","props":{{"text":"ShrimpOS"}}}},
-               {{"key":"state","type":"Headline","props":{{"text":"v{version}"}}}},
-               {{"key":"detail","type":"Detail","props":{{"text":["{build}","starting"]}}}}"#
-        ),
-    )
-}
-
 /// A pairing code (six ASCII digits). Its `Debug` does not show it: the screen-change and
 /// `status` log lines print [`Why`]; only the serial `pair-code` prints the digits.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -109,8 +92,8 @@ pub enum Why {
     Checking(String),
     /// Paired with this hub.
     Paired(String),
-    /// A wrong code; `last`: the third in a row (the device goes back to what it had).
-    PairFailed { last: bool },
+    /// A wrong code: the try that failed (1…3; the third ends the window).
+    PairFailed(u8),
     /// Three wrong codes while looking: a press tries again.
     PairStopped,
     /// The pinned hub did not prove its key; its name.
@@ -127,39 +110,86 @@ impl Why {
     }
 }
 
-/// No hub: black, the device's icon and "ShrimpOS" (or the key's fingerprint) in the byline, a
-/// headline and in the detail what the device waits for or what to do. The plain column, no mark:
-/// the full-screen outcome a mark would make drops the detail under a two-line headline, and the
-/// detail is what the user acts on. The sign-in's refusals put the key's fingerprint in the
-/// byline, so it can be compared with `openshrimp device list` (later: the pairing QR code, ADR
-/// 0009 step 2).
+/// What the screen shows while there is no hub's scene (#147).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Moment {
+    /// The title card.
+    Card(Card),
+    /// A pairing screen (the celebration included).
+    Pair(Pair),
+    /// A plain widget for a refusal of the version 2 sign-in ([`no_hub`]).
+    Plain(Why),
+}
+
+/// What [`moment`] needs besides [`Why`].
+#[derive(Clone, Debug, Default)]
+pub struct Ctx<'a> {
+    /// The pinned hub's name ("Connecting to studio").
+    pub hub: Option<&'a str>,
+    /// Wrong codes in a row so far (the code's byline: "2 of 3").
+    pub failures: u8,
+    /// The QR code of this pairing session's address, and whether it shows alone, larger.
+    pub qr: Option<&'a Qr>,
+    pub large: bool,
+    /// No hub for two minutes: the sleeping card, with the time the hub went (`HH:MM`) when the
+    /// device knows it.
+    pub asleep: Option<Option<String>>,
+}
+
+/// What the screen shows for `why` (no hub's scene on screen).
+pub fn moment(why: &Why, c: &Ctx) -> Moment {
+    let asleep = || c.asleep.clone().map(Card::Asleep);
+    match why {
+        Why::Wifi => Moment::Card(asleep().unwrap_or(Card::Wifi)),
+        Why::Hub => {
+            Moment::Card(asleep().unwrap_or_else(|| Card::Connecting(c.hub.map(String::from))))
+        }
+        Why::NotSetUp => Moment::Card(Card::NotSetUp),
+        Why::Looking(_) | Why::Asking => Moment::Card(Card::ReadyToPair),
+        Why::TooOld => Moment::Card(Card::TooOld),
+        Why::PairCode(code, hub) => match c.qr {
+            Some(qr) if c.large => Moment::Pair(Pair::Large(qr.clone())),
+            Some(qr) => Moment::Pair(Pair::Code {
+                code: code.0,
+                right: code_right(hub, c.failures),
+                qr: qr.clone(),
+            }),
+            // No QR code (it did not encode): the digits are the way today anyway.
+            None => Moment::Pair(Pair::Code {
+                code: code.0,
+                right: code_right(hub, c.failures),
+                qr: Qr {
+                    n: 0,
+                    bits: Vec::new(),
+                },
+            }),
+        },
+        Why::Checking(hub) => Moment::Pair(Pair::Checking(hub.clone())),
+        Why::Paired(hub) => Moment::Pair(Pair::Paired(hub.clone())),
+        Why::PairFailed(n) => Moment::Pair(Pair::Wrong(*n)),
+        Why::PairStopped => Moment::Pair(Pair::Paused),
+        Why::CantVerify(hub) => Moment::Pair(Pair::CantVerify(hub.clone())),
+        Why::Refused(_) | Why::NotPaired(_) | Why::SignInFailed(_) | Why::OtherHub => {
+            Moment::Plain(why.clone())
+        }
+    }
+}
+
+/// A refusal of the version 2 sign-in: black, the device's icon and "ShrimpOS" (or the key's
+/// fingerprint) in the byline, a headline and what to do in the detail. The plain column, no
+/// mark: the full-screen outcome a mark would make drops the detail under a two-line headline,
+/// and the detail is what the user acts on. The fingerprint can be compared with `openshrimp
+/// device list`.
 pub fn no_hub(why: &Why) -> Local {
     let key = |fp: &str| format!("key {}", plain(fp));
     let os = || "ShrimpOS".to_string();
-    if let Why::PairCode(code, hub) = why {
-        return pairing_code(&code.0, hub);
-    }
     let (headline, name, detail) = match why {
-        Why::Wifi => ("No hub", os(), "joining Wi-Fi".to_string()),
-        Why::Hub => ("No hub", os(), "hub not answering".to_string()),
         Why::Refused(code) => ("No hub", os(), format!("refused: {}", plain(code))),
         Why::NotPaired(fp) => ("Not paired", key(fp), "add it on the hub".to_string()),
         Why::SignInFailed(fp) => ("Sign-in failed", key(fp), "hub refused the key".to_string()),
         Why::OtherHub => ("Other hub", os(), "hold KEY at boot".to_string()),
-        Why::NotSetUp => ("Not set up", os(), "no Wi-Fi in this build".to_string()),
-        Why::Looking(fp) => ("Not paired", key(fp), "on the hub: device pair".to_string()),
-        Why::Asking => ("Pairing", os(), "asking the hub".to_string()),
-        Why::PairCode(..) => unreachable!(),
-        Why::Checking(hub) => ("Checking", name_of(hub), "the code you typed".to_string()),
-        Why::Paired(hub) => ("Paired", name_of(hub), "connecting".to_string()),
-        Why::PairFailed { last: false } => {
-            ("Pairing failed", os(), "a new code follows".to_string())
-        }
-        Why::PairFailed { last: true } => ("Pairing failed", os(), "3 wrong codes".to_string()),
-        Why::PairStopped => ("Pairing failed", os(), "press to try again".to_string()),
-        // The headline stays short so the way out keeps its line.
-        Why::CantVerify(hub) => ("Can't verify", name_of(hub), "hold KEY at boot".to_string()),
-        Why::TooOld => ("Hub too old", os(), "update the hub".to_string()),
+        // The others are the splash's ([`moment`]); this plain form is only a fallback.
+        _ => ("No hub", os(), "hub not answering".to_string()),
     };
     local(
         "~no-hub",
@@ -174,8 +204,8 @@ pub fn no_hub(why: &Why) -> Local {
     )
 }
 
-/// A hub's name for the byline (plain characters; "hub" if none are left).
-fn name_of(hub: &str) -> String {
+/// A hub's name for a screen (plain characters; "hub" if none are left).
+pub fn name_of(hub: &str) -> String {
     let n: String = hub
         .chars()
         .filter(|c| c.is_alphanumeric() || matches!(c, '-' | ' ' | '.' | '+' | '_'))
@@ -189,47 +219,58 @@ fn name_of(hub: &str) -> String {
     }
 }
 
-/// The pairing screen (ADR 0010, "What each side shows"): black; the hub's name in the byline,
-/// the six digits as the hero (`481 516`), and one line saying where they go. A Value widget:
-/// the number where an agent has its headline, at the largest size the core fits.
-fn pairing_code(code: &[u8; 6], hub: &str) -> Local {
-    let digits: String = code
-        .iter()
-        .map(|&d| if d.is_ascii_digit() { d as char } else { '0' })
-        .collect();
-    let shown = format!("{} {}", &digits[..3], &digits[3..]);
-    local(
-        "~no-hub",
-        "calm",
-        r#""kind":"device""#,
-        "black",
-        &format!(
-            r#"{{"key":"name","type":"Label","props":{{"text":"{}"}}}},
-               {{"key":"value","type":"Value","props":{{"text":"{shown}"}}}},
-               {{"key":"detail","type":"Detail","props":{{"text":"type it on your hub"}}}}"#,
-            name_of(hub)
-        ),
-    )
-}
-
 /// The strip's widget id.
 pub const LINK: &str = "~link";
 
-/// The strip over the hub's last scene while the link is down: the device's icon, "No hub" as
-/// the name and why as the headline (a strip keeps a short headline whole beside the name).
-/// `Why::Wifi` or `Why::Hub` (a refusal takes the whole screen instead).
-pub fn link(why: &Why) -> Widget {
-    let headline = match why {
-        Why::Wifi => "joining Wi-Fi",
-        _ => "hub away",
+/// The strip over the hub's last scene while the link is down (`R7Splash`): the device's icon,
+/// "Reconnecting" as the name and the hub's name (or why, without one) as the headline.
+pub fn link(why: &Why, hub: Option<&str>) -> Widget {
+    let headline = match (hub, why) {
+        (Some(h), _) => name_of(h),
+        (None, Why::Wifi) => "joining Wi-Fi".into(),
+        (None, _) => "hub away".into(),
     };
     widget(
         LINK,
         "calm",
         r#""kind":"device""#,
         &format!(
-            r#"{{"key":"name","type":"Label","props":{{"text":"No hub"}}}},
+            r#"{{"key":"name","type":"Label","props":{{"text":"Reconnecting"}}}},
                {{"key":"state","type":"Headline","props":{{"text":"{headline}"}}}}"#
         ),
     )
+}
+
+/// A moment's name for the log (never the code's digits).
+pub fn moment_name(m: &Moment) -> &'static str {
+    use shrimp_core::splash::Pair as P;
+    match m {
+        Moment::Card(Card::Boot) => "boot",
+        Moment::Card(Card::Wifi) => "joining Wi-Fi",
+        Moment::Card(Card::Connecting(_)) => "connecting",
+        Moment::Card(Card::Connected) => "connected",
+        Moment::Card(Card::NotSetUp) => "not set up",
+        Moment::Card(Card::ReadyToPair) => "ready to pair",
+        Moment::Card(Card::Asleep(_)) => "hub away (asleep)",
+        Moment::Card(Card::TooOld) => "hub too old",
+        Moment::Card(Card::LowBattery) => "too low to start",
+        Moment::Pair(P::Code { .. }) => "pairing: the code",
+        Moment::Pair(P::Large(_)) => "pairing: the code, larger",
+        Moment::Pair(P::Checking(_)) => "pairing: checking",
+        Moment::Pair(P::Wrong(_)) => "pairing: wrong code",
+        Moment::Pair(P::Paused) => "pairing: paused",
+        Moment::Pair(P::Paired(_)) => "pairing: paired",
+        Moment::Pair(P::CantVerify(_)) => "can't verify the hub",
+        Moment::Plain(_) => "plain",
+    }
+}
+
+/// A moment as a whole screen (the plain refusals are widgets: an empty screen here).
+pub fn moment_list(m: &Moment) -> shrimp_core::display::DisplayList {
+    use shrimp_core::font::FontMeasure;
+    match m {
+        Moment::Card(c) => shrimp_core::splash::card(c, &FontMeasure),
+        Moment::Pair(p) => shrimp_core::splash::pair(p, &FontMeasure),
+        Moment::Plain(_) => shrimp_core::splash::screen(|_| {}),
+    }
 }

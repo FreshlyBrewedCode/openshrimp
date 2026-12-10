@@ -38,7 +38,8 @@ pub enum Effect {
     },
     /// The hub let us in; its clock (epoch ms).
     /// The hub's clock and its time zone (minutes east of UTC; None from an older hub).
-    Welcome(Ms, Option<i32>),
+    /// The hub's clock, its time zone, the name it knows this device by.
+    Welcome(Ms, Option<i32>, Option<String>),
     /// The hub handled event `n`.
     Ack(u32),
     /// The hub refused us and closes the link (`error` with `fatal`): show the code.
@@ -144,12 +145,13 @@ impl Hub {
                 hub,
                 now,
                 utc_offset,
+                name,
             } => {
-                log::info!("hub: welcome (protocol {v}, hub {hub}, utc offset {utc_offset:?} min)");
+                log::info!("hub: welcome (protocol {v}, hub {hub}, utc offset {utc_offset:?} min, name {name:?})");
                 self.stale = std::mem::take(&mut self.widgets);
                 self.welcomed = true;
                 self.fresh_scene = false;
-                Effect::Welcome(now, utc_offset)
+                Effect::Welcome(now, utc_offset, name)
             }
             HubMessage::Define(w) => {
                 if self.widgets.get(&w.id).is_some_and(|old| old.rev == w.rev) {

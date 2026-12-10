@@ -80,7 +80,7 @@ use esp_idf_svc::{
 };
 use shrimp_core::buttons::Button;
 use shrimp_core::control::{self, Control, Effect as CcEffect, Page};
-use shrimp_core::display::{compose_answered, compose_cached, LayoutCache};
+use shrimp_core::display::{compose_cached, Cmd, DisplayList, LayoutCache};
 use shrimp_core::dots::{self, Dots};
 use shrimp_core::font::FontMeasure;
 use shrimp_core::frame::{frame_of, Frame, FrameLayout};
@@ -100,15 +100,18 @@ use shrimp_core::protocol::{
 use shrimp_core::raster::Filter;
 use shrimp_core::settings::{SetError, Settings};
 use shrimp_core::sign_in::{decode_challenge, to_base64url, HubId};
+use shrimp_core::splash::{self, Card, Handover, Qr};
 use shrimp_core::tokens::{Status as WidgetStatus, Step, Surface};
-use shrimp_core::touch::rules::{self as touch_rules, Action as TouchAction};
+use shrimp_core::touch::rules::{
+    self as touch_rules, Action as TouchAction, Moment as TouchMoment, On,
+};
 use shrimp_core::touch::target::{self as touch_target, Target as TouchTarget};
 use shrimp_core::touch::{Gesture, Touch, LIVE_MS};
 use shrimp_core::widget::Widget;
 
 use hub::{Effect, Hub};
 use motion::{Before, Move, Start};
-use screens::{Local, Why};
+use screens::{Ctx, Local, Moment, Why};
 
 /// The firmware's version and the commit it was built from.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -126,8 +129,8 @@ const CHALLENGE_WAIT_US: i64 = 3_000_000;
 /// KEY (the right button: GPIO 10, low when pressed) held this long at boot forgets the hub.
 const KEY_GPIO: i32 = 10;
 const FORGET_HOLD_US: i64 = 3_000_000;
-/// Show the boot screen at least this long.
-const BOOT_MIN_US: i64 = 1_500_000;
+/// At boot on the battery, at or below this (percent): too low to start (#147).
+const LOW_BATTERY_PERCENT: u8 = 2;
 /// Heap and link state in the log this often.
 const STEADY_US: i64 = 60_000_000;
 /// The battery in the log this often.
@@ -340,10 +343,31 @@ impl Tune {
 /// What is on screen.
 #[derive(Clone, Debug, PartialEq)]
 enum Showing {
+    /// The title card at boot, before Wi-Fi starts.
     Boot,
+    /// No hub's scene: the splash, a pairing screen, a refusal ([`screens::moment`]).
     NoHub(Why),
-    /// The hub's scene; with the "No hub" strip while the link is down.
+    /// The hub is there, its scene too, but the splash holds "Connected" until it has been up
+    /// [`splash::MIN_MS`] (#147).
+    Connected,
+    /// After pairing: the celebration, then the overlay's shrimp says "Here I am." (#147).
+    Handover,
+    /// The hub's scene; with the "Reconnecting" strip while the link is down.
     Hub(Option<Why>),
+}
+
+impl Showing {
+    /// Drawn by the splash (an empty frame with the card under it), not by a widget.
+    fn splash(&self) -> bool {
+        match self {
+            Showing::Boot | Showing::Connected | Showing::Handover => true,
+            Showing::NoHub(w) => !matches!(
+                w,
+                Why::Refused(_) | Why::NotPaired(_) | Why::SignInFailed(_) | Why::OtherHub
+            ),
+            Showing::Hub(_) => false,
+        }
+    }
 }
 
 /// Where the connection to the hub is.
@@ -414,12 +438,13 @@ fn key_held_at_boot() -> bool {
     held
 }
 
-/// The device's own widgets: the boot and "no hub" screens, the strip, the power-off confirm.
+/// The device's own widgets: the refusals' screen, the strip, the OS's questions.
 struct Locals {
-    boot: Local,
     no_hub: (Why, Local),
-    link: (Why, Widget),
+    link: (Why, Option<String>, Widget),
     confirm: Widget,
+    /// "Forget <hub>?" for the hub it names.
+    forget: (String, Widget),
 }
 
 impl Locals {
@@ -430,10 +455,17 @@ impl Locals {
         &self.no_hub.1
     }
 
-    fn link(&mut self, why: &Why) {
-        if self.link.0 != *why {
-            self.link = (why.clone(), screens::link(why));
+    fn link(&mut self, why: &Why, hub: Option<&str>) {
+        if self.link.0 != *why || self.link.1.as_deref() != hub {
+            self.link = (why.clone(), hub.map(String::from), screens::link(why, hub));
         }
+    }
+
+    fn forget(&mut self, hub: &str) -> &Widget {
+        if self.forget.0 != hub {
+            self.forget = (hub.into(), control::forget_widget(hub));
+        }
+        &self.forget.1
     }
 }
 
@@ -448,10 +480,10 @@ impl Content for Shown<'_> {
     fn widget(&self, id: &str) -> Option<&Widget> {
         let l = self.locals;
         match id {
-            _ if id == l.boot.widget.id => Some(&l.boot.widget),
             _ if id == l.no_hub.1.widget.id => Some(&l.no_hub.1.widget),
-            _ if id == l.link.1.id => Some(&l.link.1),
+            _ if id == l.link.2.id => Some(&l.link.2),
             _ if id == l.confirm.id => Some(&l.confirm),
+            _ if id == l.forget.1.id => Some(&l.forget.1),
             _ => self.hub.widget(id),
         }
     }
@@ -495,8 +527,10 @@ enum Side {
     Ask(ButtonChoice),
     /// A notice you look at: left marks it seen.
     Notice(String),
-    /// The control centre's "Power off?".
+    /// The control centre's "Power off?" or "Forget <hub>?".
     Confirm(ButtonChoice),
+    /// "This shrimp": left is Back, right Forget (or Pair).
+    Shrimp,
 }
 
 /// The pane you look at in a frame: the only one, or the open pane of a stack (clearly the
@@ -555,10 +589,16 @@ fn main() -> anyhow::Result<()> {
         &i2c_cfg,
     )?);
     pmic.init()?;
-    match pmic.battery() {
-        Ok(b) => log::info!("NUM|battery|boot|{}", b.fields()),
-        Err(e) => log::warn!("pmic: battery not readable ({e})"),
-    }
+    let boot_battery = match pmic.battery() {
+        Ok(b) => {
+            log::info!("NUM|battery|boot|{}", b.fields());
+            Some(b)
+        }
+        Err(e) => {
+            log::warn!("pmic: battery not readable ({e})");
+            None
+        }
+    };
     // T: how long the PMIC's power key (the middle button) is held before the chip cuts the
     // power itself. The hold's steps are timed from it.
     let power_key_ms = match pmic.power_key() {
@@ -585,20 +625,14 @@ fn main() -> anyhow::Result<()> {
     log_heap("screen");
 
     let mut locals = Locals {
-        boot: screens::boot(VERSION, BUILD),
         no_hub: (Why::Wifi, screens::no_hub(&Why::Wifi)),
-        link: (Why::Hub, screens::link(&Why::Hub)),
+        link: (Why::Hub, None, screens::link(&Why::Hub, None)),
         confirm: control::confirm_widget(),
+        forget: (String::new(), control::forget_widget("")),
     };
+    // The title card (#147): the orange shrimp and the word, before anything is connected.
     let t = now_us();
-    let w = &locals.boot.widget;
-    let list = compose_answered(
-        &locals.boot.frame,
-        &|id: &str| (id == w.id).then_some(w),
-        &|_| None,
-        0,
-        &FontMeasure,
-    );
+    let list = splash::card(&Card::Boot, &FontMeasure);
     let compose_us = now_us() - t;
     let d = screen.show(list, Filter::Bilinear, false, false)?;
     log::info!(
@@ -619,6 +653,25 @@ fn main() -> anyhow::Result<()> {
     let mut store = store::Store::open(nvs.clone())?;
     let mut settings = store.load();
     log::info!("settings: {}", settings.line());
+    // Too low to start (#147): "Plug me in" for 3 s, then off. Only on the battery (no USB), and
+    // only when the gauge says almost empty; a dry power-off (`tune poweroff=dry`) boots on.
+    if let Some(b) = boot_battery
+        .as_ref()
+        .filter(|b| !b.usb && b.present && b.percent.is_some_and(|p| p <= LOW_BATTERY_PERCENT))
+    {
+        log::warn!("NUM|battery|too_low_to_start|{}", b.fields());
+        screen.show(
+            splash::card(&Card::LowBattery, &FontMeasure),
+            Filter::Bilinear,
+            false,
+            false,
+        )?;
+        std::thread::sleep(Duration::from_millis(splash::LOW_BATTERY_MS as u64));
+        match pmic.power_off(settings.power_off_dry) {
+            Ok(r) => log::info!("power: too low to start; off ({r:?})"),
+            Err(e) => log::warn!("power: off failed: {e}"),
+        }
+    }
     let ms_now = || now_us() / 1000;
     let mut idle = Idle::new(settings.idle, ms_now());
     // The panel is awake, and the brightness last sent to it (the init sequence sets 0xFF).
@@ -784,8 +837,29 @@ fn main() -> anyhow::Result<()> {
     let mut scene_held = false;
     let mut capture_held = false;
     let mut level_due = false;
+    // The splash and the pairing moment (#147): when the current run of title cards went up
+    // (µs; "Connected" is held until it has been up `MIN_MS`), the hand-over after a pairing and
+    // its own overlay (the shrimp that says "Here I am."), the pairing session's QR code (and
+    // whether it shows alone, larger), the device's name from `welcome`, what the splash drew
+    // last (its commands under the screen clip: the first pane grows over them), what a move
+    // that left the splash or the empty state draws under its panes, and when the empty state
+    // steps next (ms).
+    let mut splash_since = t_boot;
+    let mut handover: Option<Handover> = None;
+    let mut hello = Overlay::default();
+    let mut hello_at: Option<i64> = None;
+    let mut pair_qr: Option<Qr> = None;
+    let mut qr_large = false;
+    let mut device_name: Option<String> = None;
+    let mut moment_now: Option<Moment> = None;
+    let mut splash_drawn: Option<DisplayList> = None;
+    let mut under: Option<Vec<Cmd>> = None;
+    let mut under_now: Option<Vec<Cmd>> = None;
+    let mut empty_at: Option<i64> = None;
+    // "Forget" or "Pair" answered in "This shrimp": done once the presses are handled.
+    let mut deferred: Option<CcEffect> = None;
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
-    let mut target = locals.boot.frame.clone();
+    let mut target = empty_frame();
     let mut on_screen = target.clone();
     let mut moving: Option<Move> = None;
     // Pane layouts from frame to frame (cleared whenever something may have changed a widget).
@@ -857,13 +931,51 @@ fn main() -> anyhow::Result<()> {
                 Shows::Looking => Why::Looking(fingerprint.clone()),
                 Shows::CantVerify => Why::CantVerify(hub_name()),
                 Shows::TooOld => Why::TooOld,
-                Shows::Failed { failures, .. } => Why::PairFailed {
-                    last: failures >= shrimp_core::link::plan::MAX_FAILURES,
-                },
+                Shows::Failed { failures, .. } => Why::PairFailed(failures),
                 Shows::Stopped => Why::PairStopped,
-                Shows::Paired => Why::Paired(hub_name()),
+                Shows::Paired => {
+                    // The celebration, then the hand-over to the overlay's shrimp (#147).
+                    handover = Some(Handover { at: t / 1000 });
+                    hello = Overlay::default();
+                    hello_at = Some(t / 1000);
+                    Why::Paired(hub_name())
+                }
             };
+            if !matches!(why, Why::PairCode(..)) {
+                qr_large = false;
+            }
             dirty = true;
+        }};
+    }
+
+    // Forget the hub (the serial `forget-hub`, "Forget" in "This shrimp"): the pinned hub's
+    // keys and the version 2 binding go, the device key stays; back to version 2 (ADR 0010).
+    // The hub's side stays as it is (`device remove` there).
+    macro_rules! forget_hub {
+        ($how:expr) => {{
+            match keys.forget_hub() {
+                Ok(true) => log::info!(
+                    "keys: hub forgotten ({}); version 2, and the next hub that lets us in is ours",
+                    $how
+                ),
+                Ok(false) => log::info!("keys: no hub to forget"),
+                Err(e) => log::warn!("keys: forgetting the hub failed: {e}"),
+            }
+            let pinned = plan.pinned();
+            plan.forget();
+            if why.refused() {
+                why = Why::Hub;
+            }
+            dirty = true;
+            if let Some(n) = net.as_mut() {
+                if n.asks != Attempt::Plain || pinned {
+                    n.abandon(now_us());
+                    link_ended!(n, now_us(), Ending::Lost);
+                    n.set_next(plan.next(), Some(0));
+                } else {
+                    n.set_next(plan.next(), None);
+                }
+            }
         }};
     }
 
@@ -1038,7 +1150,7 @@ fn main() -> anyhow::Result<()> {
                     Why::Asking | Why::PairCode(..) | Why::Checking(_) | Why::Paired(_) => {
                         control::Link::Refused("pairing".into())
                     }
-                    Why::PairFailed { .. } => control::Link::Refused("pairing failed".into()),
+                    Why::PairFailed(_) => control::Link::Refused("pairing failed".into()),
                     Why::CantVerify(_) => control::Link::Refused("can't verify".into()),
                     Why::TooOld => control::Link::Refused("hub too old".into()),
                 }
@@ -1054,6 +1166,13 @@ fn main() -> anyhow::Result<()> {
                 version: format!("{VERSION}+{BUILD}"),
                 time: utc_offset
                     .and_then(|z| clock.now().map(|t| shrimp_core::time::clock_text(t, z))),
+                name: device_name.clone(),
+                // Paired: the pinned hub's name; bound the old way (version 2): "your hub".
+                hub: keys
+                    .pin
+                    .as_ref()
+                    .map(|p| screens::name_of(&p.name))
+                    .or_else(|| keys.hub.map(|_| "your hub".to_string())),
             }
         }};
     }
@@ -1091,6 +1210,15 @@ fn main() -> anyhow::Result<()> {
                 CcEffect::PowerOff => {
                     log::info!("control: Turn off: Off for 2 s, then the power goes");
                     power_at = Some($ms + 2000);
+                }
+                // Both change the link: done after this batch of presses and touches.
+                CcEffect::Forget => {
+                    log::info!("control: Forget answered: the pinned hub goes");
+                    deferred = Some(CcEffect::Forget);
+                }
+                CcEffect::Pair => {
+                    log::info!("control: Pair: looking for a pairing window");
+                    deferred = Some(CcEffect::Pair);
                 }
                 CcEffect::None | CcEffect::Close => {}
             }
@@ -1144,6 +1272,31 @@ fn main() -> anyhow::Result<()> {
                 .and_then(|t| clock.local_us(shrimp_core::time::next_minute(t)))
             {
                 wake = wake.min(t);
+            }
+        }
+        // The splash's timers (#147): the hand-over's steps and frames, the empty state's step,
+        // "Connected" held until `MIN_MS`, the strip after the grace, the sleeping card.
+        // Only what can be drawn: a dark panel, a preview or the tiles draw nothing, and a past
+        // due time would spin the loop (the next draw sets them again).
+        if panel_awake && preview.is_none() && !os_shown {
+            for t in [hello_at, empty_at].into_iter().flatten() {
+                wake = wake.min(t * 1000);
+            }
+        }
+        if let Some(h) = handover {
+            if let Some(t) = h.next_at(now / 1000) {
+                wake = wake.min(t * 1000);
+            }
+        }
+        if showing == Showing::Connected {
+            wake = wake.min(splash_since + splash::MIN_MS * 1000);
+        }
+        if let (Some(d), true) = (t_down, link != Link::Live) {
+            for after in [GRACE_US, splash::ASLEEP_MS * 1000] {
+                if now < d + after {
+                    wake = wake.min(d + after);
+                    break;
+                }
             }
         }
         if let Some(t) = net.as_mut().and_then(|n| n.poll()) {
@@ -1210,30 +1363,9 @@ fn main() -> anyhow::Result<()> {
         for e in events {
             match e {
                 Event::ForgetHub => {
-                    match keys.forget_hub() {
-                        Ok(true) => log::info!(
-                            "keys: hub forgotten (serial); version 2, and the next hub that lets us in is ours"
-                        ),
-                        Ok(false) => log::info!("keys: no hub to forget"),
-                        Err(e) => log::warn!("keys: forgetting the hub failed: {e}"),
-                    }
                     // Back to version 2 (ADR 0010: forgetting is the way back from "Can't
                     // verify the hub"); a version 3 connection under way ends now.
-                    let pinned = plan.pinned();
-                    plan.forget();
-                    if why.refused() {
-                        why = Why::Hub;
-                        dirty = true;
-                    }
-                    if let Some(n) = net.as_mut() {
-                        if n.asks != Attempt::Plain || pinned {
-                            n.abandon(now_us());
-                            link_ended!(n, now_us(), Ending::Lost);
-                            n.set_next(plan.next(), Some(0));
-                        } else {
-                            n.set_next(plan.next(), None);
-                        }
-                    }
+                    forget_hub!("serial");
                     continue;
                 }
                 Event::PairCode => {
@@ -1445,13 +1577,22 @@ fn main() -> anyhow::Result<()> {
                         }
                         // While the overlay is open a hold on left or right answers nothing.
                         if b != Button::Middle && !woke && power_at.is_none() && !talk.open() {
-                            side = if cc.open {
-                                let w = &locals.confirm;
-                                (cc.page == Page::Confirm)
+                            side = if cc.open && cc.page == Page::Shrimp {
+                                Some(Side::Shrimp)
+                            } else if cc.open {
+                                let st = cc_status!();
+                                let w = if cc.page == Page::Forget {
+                                    locals
+                                        .forget(st.hub.as_deref().unwrap_or("your hub"))
+                                        .clone()
+                                } else {
+                                    locals.confirm.clone()
+                                };
+                                matches!(cc.page, Page::Confirm | Page::Forget)
                                     .then(|| {
                                         button_choice(
-                                            &confirm_frame,
-                                            &|id| (id == w.id).then_some(w),
+                                            &control::confirm_frame_of(&w),
+                                            &|id| (id == w.id).then_some(&w),
                                             &|_| false,
                                             0,
                                             &FontMeasure,
@@ -1497,6 +1638,8 @@ fn main() -> anyhow::Result<()> {
                                     Some(Side::Notice(w)) => format!(" (a hold marks {w} seen)"),
                                     Some(Side::Confirm(_)) =>
                                         " (a hold answers the confirm)".into(),
+                                    Some(Side::Shrimp) =>
+                                        " (a hold answers This shrimp)".into(),
                                     None => String::new(),
                                 }
                             );
@@ -1620,8 +1763,22 @@ fn main() -> anyhow::Result<()> {
                         continue;
                     }
                     why = match show {
-                        PairShow::Code { code, hub } => {
+                        PairShow::Code { code, hub, secret } => {
                             pair_shown = true;
+                            // The QR code of the pairing address (ADR 0010, #147): the device's
+                            // key and this session's secret, for the phone app's flow.
+                            let t0 = now_us();
+                            let address = shrimp_core::link::shrimp_link::address::address(
+                                &keys.identity.public(),
+                                &secret,
+                            );
+                            pair_qr = Qr::encode(&address);
+                            qr_large = false;
+                            log::info!(
+                                "NUM|pair|qr_us={}|modules={}",
+                                now_us() - t0,
+                                pair_qr.as_ref().map_or(0, |q| q.n)
+                            );
                             log::info!("pair: the code is on screen (hub {hub:?}); `pair-code` prints it at the cable");
                             // The person has to read it: a dimmed or dark screen wakes.
                             idle.news(News::Attention, now_us() / 1000);
@@ -1897,10 +2054,13 @@ fn main() -> anyhow::Result<()> {
                             };
                             dirty = true;
                         }
-                        Effect::Welcome(hub_now, zone) => {
+                        Effect::Welcome(hub_now, zone, name) => {
                             plan.welcomed();
                             clock.hub_says(hub_now, t / 1000);
                             utc_offset = zone;
+                            if name.is_some() {
+                                device_name = name;
+                            }
                             if keys.hub.is_none() {
                                 if let Some(h) = signed_for {
                                     match keys.bind(&h) {
@@ -2179,18 +2339,44 @@ fn main() -> anyhow::Result<()> {
                             }
                             TouchAction::Tiles => continue,
                         };
-                    } else if showing == Showing::NoHub(Why::PairStopped)
-                        && matches!(g, Gesture::Tap { .. })
-                        && plan.press()
-                    {
-                        // "Pairing paused · Press or tap to retry" (ADR 0010).
-                        log::info!("input: a tap asks to pair again");
-                        why = Why::Looking(fingerprint.clone());
-                        if let Some(n) = net.as_mut() {
-                            n.set_next(plan.next(), Some(0));
+                    } else if let Showing::NoHub(w) = &showing {
+                        // The device's own moments (#147): a tap on the code shows it larger
+                        // (and back), on "Can't verify" opens "This shrimp", on "Pairing
+                        // paused" asks again. The splash takes no tap.
+                        let on = match w {
+                            Why::PairCode(..) => On::Code { large: qr_large },
+                            Why::CantVerify(_) => On::CantVerify,
+                            Why::PairStopped => On::Paused,
+                            _ => On::Other,
+                        };
+                        let m = touch_rules::moment(&g, on);
+                        log::info!("input: touch {g:?} on {on:?} -> {m:?}");
+                        match m {
+                            TouchMoment::None => continue,
+                            TouchMoment::Larger => {
+                                qr_large = !qr_large;
+                                what = "qr";
+                            }
+                            TouchMoment::ThisShrimp => {
+                                cc.open(ms);
+                                cc.page = Page::Shrimp;
+                                battery = None;
+                                what = "this_shrimp";
+                            }
+                            TouchMoment::Retry => {
+                                if !plan.press() {
+                                    continue;
+                                }
+                                // "Pairing paused · Press or tap to retry" (ADR 0010).
+                                log::info!("input: a tap asks to pair again");
+                                why = Why::Looking(fingerprint.clone());
+                                if let Some(n) = net.as_mut() {
+                                    n.set_next(plan.next(), Some(0));
+                                }
+                                what = "pair_again";
+                            }
                         }
                         dirty = true;
-                        what = "pair_again";
                     } else {
                         log::info!("input: touch ignored (no hub on screen)");
                         continue;
@@ -2275,6 +2461,22 @@ fn main() -> anyhow::Result<()> {
                         }
                     } else if matches!(showing, Showing::Hub(_)) {
                         to_hub!(b, false, ms);
+                    } else if matches!(showing, Showing::NoHub(Why::PairCode(..)))
+                        && (qr_large || b == Button::Middle)
+                    {
+                        // The QR code alone, larger, on the middle; any button goes back.
+                        qr_large = !qr_large;
+                        log::info!("pair: the QR code {}", if qr_large { "larger" } else { "with the digits" });
+                        dirty = true;
+                    } else if matches!(showing, Showing::NoHub(Why::CantVerify(_)))
+                        && b == Button::Middle
+                    {
+                        // "Can't verify the hub": the way out is "This shrimp", two steps away.
+                        log::info!("control: opens on This shrimp (can't verify the hub)");
+                        cc.open(ms);
+                        cc.page = Page::Shrimp;
+                        battery = None;
+                        dirty = true;
                     } else if showing == Showing::NoHub(Why::PairStopped) && plan.press() {
                         // Three wrong codes stopped pairing: a press asks again (ADR 0010).
                         log::info!("input: {} asks to pair again", b.name());
@@ -2300,8 +2502,17 @@ fn main() -> anyhow::Result<()> {
                     }
                     Some(Side::Confirm(c)) => {
                         let o = c.options[b.option().unwrap_or(0)].0;
-                        let eff = cc.answer(o, ms);
+                        let st = cc_status!();
+                        let eff = cc.answer(o, ms, &st);
                         log::info!("control: confirm answered with option {o} -> {eff:?}");
+                        effect!(eff, ms);
+                        dirty = true;
+                    }
+                    Some(Side::Shrimp) => {
+                        let o = b.option().unwrap_or(0) as u8;
+                        let st = cc_status!();
+                        let eff = cc.answer(o, ms, &st);
+                        log::info!("control: This shrimp answered with {o} -> {eff:?}");
                         effect!(eff, ms);
                         dirty = true;
                     }
@@ -2439,6 +2650,23 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
+        match deferred.take() {
+            Some(CcEffect::Forget) => forget_hub!("This shrimp"),
+            Some(CcEffect::Pair) => {
+                plan.look();
+                why = Why::Looking(fingerprint.clone());
+                dirty = true;
+                if let Some(n) = net.as_mut() {
+                    if n.asks == Attempt::Plain && link != Link::Down {
+                        n.abandon(now_us());
+                        link_ended!(n, now_us(), Ending::Lost);
+                    }
+                    n.set_next(plan.next(), Some(0));
+                }
+            }
+            _ => {}
+        }
+
         // A wake (from dimmed or dark) shows all the dots again.
         let active = idle.power() == Power::Active;
         if active && !was_active {
@@ -2468,21 +2696,42 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
-        // What should be on screen.
-        let want = if link == Link::Live && hub.welcomed && hub.scene.is_some() {
-            Showing::Hub(None)
-        } else if showing == Showing::Boot && now - t_boot < BOOT_MIN_US {
-            Showing::Boot
-        } else if showing == Showing::Boot
-            && matches!(why, Why::Wifi | Why::Hub)
-            && t_wifi_up.is_none()
-        {
-            // Still joining the network after boot: the boot screen says "starting".
-            Showing::Boot
-        } else if hub.scene.is_some() && !why.refused() {
+        // The hand-over after a pairing: the overlay's shrimp rises over the celebration at
+        // 3 s, says "Here I am." and sinks; then the scene (#147).
+        if let Some(h) = handover {
+            let t = h.talk(now_ms);
+            if t != *hello.talk() {
+                log::info!("pair: the hand-over: the shrimp {}", if t.state == TalkState::Idle { "sinks" } else { "rises: Here I am." });
+                hello.hub(t, now_ms, &FontMeasure);
+                hello_at = Some(now_ms);
+                dirty = true;
+            }
+            if h.done(now_ms) {
+                handover = None;
+                dirty = true;
+            }
+        }
+
+        // What should be on screen (#147): the splash until the hub's scene is there and the
+        // splash has been up `MIN_MS`; the celebration and the hand-over after a pairing; the
+        // hub's last scene while it is away (the strip after 3 s), the sleeping card after two
+        // minutes.
+        let live = link == Link::Live && hub.welcomed && hub.scene.is_some();
+        let down_us = t_down.map_or(0, |d| now - d);
+        let want = if handover.is_some() {
+            Showing::Handover
+        } else if live {
+            let from_card = matches!(showing, Showing::Boot | Showing::Connected)
+                || (matches!(showing, Showing::NoHub(_)) && showing.splash());
+            if from_card && now - splash_since < splash::MIN_MS * 1000 {
+                Showing::Connected
+            } else {
+                Showing::Hub(None)
+            }
+        } else if hub.scene.is_some() && !why.refused() && down_us < splash::ASLEEP_MS * 1000 {
             // The hub was there: its last scene stays (time values keep ticking); after the
-            // grace, a strip says it is away. A refusal (unpaired) takes the screen at once.
-            if t_down.is_some_and(|d| now - d < GRACE_US) {
+            // grace, the strip says "Reconnecting". A refusal (unpaired) takes the screen at once.
+            if down_us < GRACE_US {
                 Showing::Hub(None)
             } else {
                 Showing::Hub(Some(why.clone()))
@@ -2496,6 +2745,57 @@ fn main() -> anyhow::Result<()> {
             showing = want;
             dirty = true;
         }
+        // The splash's moment for what shows: the title card, a pairing screen.
+        let pinned_name = keys.pin.as_ref().map(|p| screens::name_of(&p.name));
+        let moment = match &showing {
+            Showing::Boot => Some(Moment::Card(Card::Boot)),
+            Showing::Connected => Some(Moment::Card(Card::Connected)),
+            Showing::Handover => Some(Moment::Pair(splash::Pair::Paired(
+                pinned_name.clone().unwrap_or_else(|| "your hub".into()),
+            ))),
+            Showing::NoHub(w) => {
+                // Two minutes without the hub: the sleeping card, "No hub since HH:MM" when the
+                // device knows its zone; while a connection is under way, the splash connects.
+                let asleep = (down_us >= splash::ASLEEP_MS * 1000 && link == Link::Down).then(|| {
+                    utc_offset.and_then(|z| {
+                        clock
+                            .now()
+                            .map(|t| shrimp_core::time::clock_text(t - down_us / 1000, z))
+                    })
+                });
+                let ctx = Ctx {
+                    hub: pinned_name.as_deref(),
+                    failures: plan.failures(),
+                    qr: pair_qr.as_ref(),
+                    large: qr_large,
+                    asleep,
+                };
+                Some(screens::moment(w, &ctx)).filter(|m| !matches!(m, Moment::Plain(_)))
+            }
+            Showing::Hub(_) => None,
+        };
+        if moment != moment_now {
+            // A new run of title cards (from the scene, the sleeping card, a pairing screen):
+            // "Connected" is held until it has been up `MIN_MS`.
+            let carded = |m: &Option<Moment>| {
+                matches!(
+                    m,
+                    Some(Moment::Card(
+                        Card::Boot | Card::Wifi | Card::Connecting(_) | Card::Connected
+                    ))
+                )
+            };
+            if carded(&moment) && !carded(&moment_now) {
+                splash_since = now;
+            }
+            log::info!(
+                "screen: splash {}",
+                moment.as_ref().map_or("off", screens::moment_name)
+            );
+            moment_now = moment;
+            splash_drawn = None;
+            dirty = true;
+        }
 
         let hub_shown = !target.panes.iter().any(|p| p.widget.starts_with('~'));
         // While the shrimp overlay shows, the hub's scene underneath holds (#123: a move under
@@ -2506,13 +2806,15 @@ fn main() -> anyhow::Result<()> {
         // The frame at rest for what should be on screen.
         let next = match &showing {
             Showing::Hub(None) if hold => target.clone(),
-            Showing::Boot => locals.boot.frame.clone(),
+            // The splash's moments: no panes; the card is drawn under them.
+            _ if moment_now.is_some() => empty_frame(),
             Showing::NoHub(w) => locals.no_hub(w).frame.clone(),
             Showing::Hub(None) => hub.frame.clone().unwrap_or_else(empty_frame),
             Showing::Hub(Some(w)) => {
-                locals.link(w);
+                locals.link(w, pinned_name.as_deref());
                 with_strip(&hub).unwrap_or_else(empty_frame)
             }
+            _ => empty_frame(),
         };
         // Asleep, waking or a preview: nothing moves, the next draw is the rest frame.
         let can_move = panel_awake && !waking && preview.is_none();
@@ -2549,7 +2851,9 @@ fn main() -> anyhow::Result<()> {
                 m.log("interrupted");
             }
             drop(old);
-            if hub_to_hub && can_move && !os_now && !os_shown {
+            // From the splash or the empty state to nothing: a cut (no move of no panes).
+            let to_nothing = on_screen.panes.is_empty() && next.panes.is_empty();
+            if hub_to_hub && can_move && !os_now && !os_shown && !to_nothing {
                 let kept = hub.take_kept();
                 let shown = Shown {
                     hub: &hub,
@@ -2566,6 +2870,9 @@ fn main() -> anyhow::Result<()> {
                 if let Some(m) = &moving {
                     moves += 1;
                     morphs += m.morph.is_some() as u32;
+                    // The first pane grows over the splash, or over the empty state's shrimp,
+                    // which stand still under it (#147).
+                    under = under_now.clone().filter(|_| on_screen.panes.is_empty());
                 }
             }
             if !panel_awake || preview.is_some() {
@@ -2656,7 +2963,13 @@ fn main() -> anyhow::Result<()> {
                     "keep",
                     control::finish(control::keep_holding(p, &FontMeasure)),
                 )
-            } else if cc.page == Page::Confirm {
+            } else if matches!(cc.page, Page::Confirm | Page::Forget) {
+                let confirm_frame = if cc.page == Page::Forget {
+                    let w = locals.forget(st.hub.as_deref().unwrap_or("your hub"));
+                    control::confirm_frame_of(w)
+                } else {
+                    confirm_frame.clone()
+                };
                 let shown = Shown {
                     hub: &hub,
                     locals: &locals,
@@ -2671,10 +2984,15 @@ fn main() -> anyhow::Result<()> {
                 );
                 if let (Some(Side::Confirm(c)), Some(v)) = (&side, view) {
                     if let (Some(p), Some(i)) = (v.fill, v.button.option()) {
+                        let w = if cc.page == Page::Forget {
+                            &locals.forget.1
+                        } else {
+                            &locals.confirm
+                        };
                         control::push_option_fill(
                             &mut l,
                             &confirm_frame,
-                            &locals.confirm,
+                            w,
                             c.element,
                             i as u8,
                             p,
@@ -2737,12 +3055,14 @@ fn main() -> anyhow::Result<()> {
         let dots_due = dots_at.is_some_and(|t| now_ms >= t);
         let talk_due = talk_at.is_some_and(|t| now_ms >= t);
         let frame_due = moving.as_ref().is_some_and(|m| now >= m.next_at());
+        let hello_due = hello_at.is_some_and(|t| now_ms >= t);
+        let empty_due = empty_at.is_some_and(|t| now_ms >= t);
         let draw = if os_now || !panel_awake || preview.is_some() {
             false
         } else if moving.is_some() {
             frame_due
         } else {
-            dirty || ticked || dots_due || talk_due || level_due
+            dirty || ticked || dots_due || talk_due || level_due || hello_due || empty_due
         };
         // The dots draw over the hub's own picture in focus (not over the "No hub" strip).
         let dots_on: Option<SceneDots> = matches!(showing, Showing::Hub(None))
@@ -2870,6 +3190,39 @@ fn main() -> anyhow::Result<()> {
                     l
                 }
             };
+            // The device's own moments (#147): a move that left the splash or the empty state
+            // draws it under its panes; at rest the splash is its own list (the frame has no
+            // panes), and a scene with no pane at all is the empty state's shrimp.
+            let mut list = list;
+            if in_motion {
+                if let Some(u) = &under {
+                    splash::insert_under(&mut list, u);
+                }
+            } else if let Some(mo) = &moment_now {
+                let body = splash_drawn
+                    .get_or_insert_with(|| screens::moment_list(mo))
+                    .clone();
+                under_now = Some(body.cmds[2..body.cmds.len() - 1].to_vec());
+                empty_at = None;
+                list = body;
+                if showing == Showing::Handover && hello.shows(t0 / 1000) {
+                    ov::dim(&mut list);
+                    hello.push(&mut list, t0 / 1000);
+                }
+                if let Some(m) = view.and_then(|v| v.mark.map(|m| (v.button, m))) {
+                    control::push_mark(&mut list, m.0, m.1, false);
+                }
+            } else if matches!(showing, Showing::Hub(None)) && frame.panes.is_empty() {
+                let since = t0 / 1000 - t_boot / 1000;
+                let mut u = DisplayList::default();
+                splash::push_empty(&mut u, splash::empty_step(since));
+                splash::insert_under(&mut list, &u.cmds);
+                under_now = Some(u.cmds);
+                empty_at = Some(t_boot / 1000 + splash::empty_next_at(since));
+            } else {
+                under_now = None;
+                empty_at = None;
+            }
             let t1 = now_us();
             let filter = if in_motion && tune.nearest {
                 Filter::Nearest
@@ -2916,10 +3269,18 @@ fn main() -> anyhow::Result<()> {
             os_shown = false;
             redraws += 1;
             talk_at = talk.next_at(t0 / 1000);
+            hello_at = [
+                hello.next_at(t0 / 1000),
+                handover.and_then(|h| h.next_at(t0 / 1000)),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
             let level_drawn = std::mem::take(&mut level_due);
             if let Some(m) = moving.as_mut() {
                 m.drawn(t0, t2 - t0, t1 - t0, d.render_us);
                 if last {
+                    under = None;
                     m.log("done");
                     crisp_fallbacks += m.crisp_at.is_some() as u32;
                     moving_fallbacks += m.moving_at.is_some() as u32;
@@ -2965,6 +3326,16 @@ fn main() -> anyhow::Result<()> {
                     talk.talk().state.name(),
                     (talk.up(t0 / 1000) * 100.0) as i32,
                     level_drawn,
+                    t1 - t0,
+                    d.render_us,
+                    d.total_us,
+                    d.strips,
+                    d.rows
+                );
+            } else if rest && empty_due && !ticked && !dirty_before && view.is_none() {
+                // The empty state's step: two boxes of 40 redrawn, nothing else (#147).
+                log::info!(
+                    "NUM|empty_frame|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}",
                     t1 - t0,
                     d.render_us,
                     d.total_us,

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { voiceCommand } from "../cli-voice.ts";
-import { serve } from "../server.ts";
+import { serve, voiceModelFor } from "../server.ts";
 import { TokenStore } from "../tokens.ts";
 import { ManualClock } from "../test-kit.ts";
 import {
@@ -155,6 +155,26 @@ describe("the models a setting needs", () => {
     expect(missingFiles(data, ["de", "en"]).map((f) => f.path)).toEqual(
       [...PART_FILES.german, ...PART_FILES.detector].map((f) => f.path),
     );
+  });
+
+  test("a setting whose models are not set up yet falls back to the default's, and says so", () => {
+    const data = tmp("osh-voice-fallback-");
+    const lines: string[] = [];
+    // Nothing set up: not ready, whatever the setting.
+    expect(voiceModelFor(data, ["de"], (l) => lines.push(l)).ready).toBe(false);
+    expect(lines).toEqual([]);
+    // Parakeet there, German asked for (voice language de, no voice setup yet): Parakeet hears.
+    fakeSetUp(data, null);
+    const m = voiceModelFor(data, ["de"], (l) => lines.push(l));
+    expect(m).toMatchObject({ ready: true, model: { language: "auto" } });
+    expect(lines.join("\n")).toContain("the German model");
+    expect(lines.join("\n")).toContain("the default (auto, Parakeet)");
+    // Once German is set up too, it is used.
+    fakeSetUp(data, ["vad", "parakeet", "german"]);
+    expect(voiceModelFor(data, ["de"], () => {})).toMatchObject({
+      ready: true,
+      model: { language: ["de"] },
+    });
   });
 
   test("the model for both languages names every folder; for German only, no Parakeet", () => {

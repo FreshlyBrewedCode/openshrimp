@@ -43,8 +43,8 @@ import { handlePhone, PHONE_PATH, type JoinFlow } from "./phone-api.ts";
 import { TalkFlow, type TalkResult } from "./talk.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
 import { collectHotwords, spokenContext } from "./voice/hotwords.ts";
-import { formatLanguage, loadVoiceConfig } from "./voice/language.ts";
-import { modelStatus } from "./voice/model.ts";
+import { formatLanguage, loadVoiceConfig, type VoiceLanguage } from "./voice/language.ts";
+import { modelStatus, type ModelStatus } from "./voice/model.ts";
 import { WorkerSpeech, type SpeechToText } from "./voice/speech.ts";
 import { Voice } from "./voice/voice.ts";
 import { JOIN_QUERY, MAX_AUDIO_FRAME, toBase64url } from "@openshrimp/protocol";
@@ -468,7 +468,7 @@ export function serve(opts: ServeOptions): Serving {
   // dir's; which ones, the language setting's (the config dir's voice.json, read at start).
   const voiceConfig = loadVoiceConfig(opts.tokens.dir);
   if (!voiceConfig.ok) log(`voice: ${voiceConfig.error}; using the language "auto"`);
-  const model = opts.dataDir ? modelStatus(opts.dataDir, voiceConfig.language) : null;
+  const model = opts.dataDir ? voiceModelFor(opts.dataDir, voiceConfig.language, log) : null;
   const speech: SpeechToText | null =
     opts.speech !== undefined
       ? opts.speech
@@ -657,7 +657,8 @@ export function serve(opts: ServeOptions): Serving {
           talk: hub.talkState().state,
           selfStarted: talk.selfStarted,
           voice: voice.state(),
-          voiceLanguage: formatLanguage(voiceConfig.language),
+          // The language it hears with (the default when the setting is not set up yet).
+          voiceLanguage: formatLanguage(model?.ready ? model.model.language : voiceConfig.language),
           secrets: opts.secrets
             ? { backend: opts.secrets.info.id, key: opts.secrets.info.key }
             : null,
@@ -987,4 +988,18 @@ export function serve(opts: ServeOptions): Serving {
       await Promise.all([server.stop(true), lan?.stop(true)]);
     },
   };
+}
+
+/**
+ * The speech models for the language setting; when that setting's parts are not set up (a
+ * `voice language de` without `voice setup` yet) but the default's are, voice keeps working on
+ * the default (`auto`, Parakeet) and the hub says so, rather than go quiet.
+ */
+export function voiceModelFor(dataDir: string, language: VoiceLanguage, log: Log): ModelStatus {
+  const wanted = modelStatus(dataDir, language);
+  if (wanted.ready || language === "auto") return wanted;
+  const fallback = modelStatus(dataDir, "auto");
+  if (!fallback.ready) return wanted;
+  log(`voice: ${wanted.why}; until then it hears with the default (auto, Parakeet)`);
+  return fallback;
 }

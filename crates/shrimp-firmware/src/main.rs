@@ -126,6 +126,8 @@ const GRACE_US: i64 = 3_000_000;
 /// Scene changes while the overlay shows are cut in together when they come within this long
 /// of each other (ms): the brain often puts up a widget and changes it again at once.
 const CUT_COALESCE_MS: i64 = 120;
+/// A listen's first readings never count as speech (µs): the codec may still be settling.
+const SETTLING_US: i64 = 500_000;
 /// After the socket opens, say in the log once if no `challenge` came within this long (no
 /// challenge, no `hello`: the hub closes the connection after its own 5 s).
 const CHALLENGE_WAIT_US: i64 = 3_000_000;
@@ -1361,8 +1363,13 @@ fn main() -> anyhow::Result<()> {
             Event::Level(rms, _peak) => {
                 if talk.talk().state == TalkState::Listening {
                     let ms = now_us() / 1000;
-                    // The first speech turns the microphone into the waves.
-                    if talk.hear(shrimp_core::audio::speech(*rms), ms) {
+                    // The first speech turns the microphone into the waves. The first 500 ms
+                    // of a listen never count as speech: a codec that has just started is
+                    // still settling (the board read −50 dBFS at ~220 ms in a quiet room, and
+                    // the microphone turned to waves at once).
+                    let settling = t_listen.is_some_and(|l| now_us() - l < SETTLING_US);
+                    let speech = shrimp_core::audio::speech(*rms) && !settling;
+                    if talk.hear(speech, ms) {
                         level_due = true;
                         log::info!(
                             "NUM|talk|first_speech|rms_dbfs={rms:.0}|since_listen_start_ms={}",

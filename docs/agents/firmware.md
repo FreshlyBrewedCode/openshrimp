@@ -687,11 +687,12 @@ left a hole in the nonces that the hub can never open past. Now:
   costs audio (the I2S ring overruns; `NUM|capture|send_slow|seq=…|ms=…|overruns=…` for a send
   over 200 ms), not the link;
 - the client sends with its own lock (`CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK`), so a large frame
-  from the hub no longer holds up the microphone; the socket holds 11,520 bytes
-  (`CONFIG_LWIP_TCP_SND_BUF_DEFAULT`, 8 segments, ~350 ms of audio). Not 16,384, as the hub's
-  side first asked: lwIP takes that memory from the heap only while a stall fills it, and the
-  lowest free heap while streaming with moves is 77 KB; the 2 s wait, not the buffer, is what
-  keeps the link through a stall, and a larger buffer only delays the overruns a little;
+  from the hub no longer holds up the microphone. The socket's send buffer stays at lwIP's
+  default (5,760 bytes): 11,520 (`CONFIG_LWIP_TCP_SND_BUF_DEFAULT`) **hung lwIP's task at boot
+  on the board** (the task watchdog every 10 s, `CPU 0: tiT`, right after Wi-Fi started; seen
+  2026-12-10). The 2 s wait, not the buffer, is what keeps the link through a stall;
+- the first 500 ms of a listen never count as speech (`SETTLING_US`): a codec that has just
+  started read −50 dBFS at ~220 ms in a quiet room and turned the microphone to waves at once;
 - Wi-Fi power save is off while the microphone streams (`NUM|wifi|power_save=false`, back on
   after);
 - a sealed frame the client did not write while still connected is sent once more (it is still
@@ -706,6 +707,15 @@ out of order or damaged; `send-failed-…`; `link-thread-ended-…`; `clear-text
 `NUM|link|close|by=socket|…|talk=…|capture=…|since_listen_start_ms=…` when the hub closed it or the
 client gave up (the `websocket_client` / `transport_base` error line and `NUM|ws|event_error|…`
 just before say which; `NUM|ws|close_frame|…|code=…` when the hub sent a close frame).
+
+**Measured on the board** (playtest 1's fixes, `0.1.0+2d2c84b` / `99cd132`, 2026-12-10, the
+desk in the day, the user's hub at `931eac4`): 27 listens (20 in a row: normal, dismissed
+mid-listen, three that ran 8 s of room noise, three right after a `say` from the CLI; then the
+follow-up listen, the cap, a forced Wi-Fi drop, five more) with **no link closed** but the forced
+drop's (`send-failed-audio`, `connected=false`, by design), no `send_slow`, `send_retry` or
+`send_fail`, 0 overruns; the hub had every chunk; a send took 2.2 ms p50, 4.6 ms at most. A
+scene cut under the overlay: 46 ms (full screen) and 53 ms (a split), one redraw each. The forced
+drop: the link-lost bubble, back in 8.7 s (5 s of it the held Wi-Fi), the next listen fine.
 
 **Measured on the board** (#123, `0.1.0+2b708e1`, the night room):
 

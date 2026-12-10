@@ -42,6 +42,7 @@ import { OwnerService } from "./owner/service.ts";
 import { handlePhone, PHONE_PATH, type JoinFlow } from "./phone-api.ts";
 import { TalkFlow, type TalkResult } from "./talk.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
+import { collectHotwords, spokenContext } from "./voice/hotwords.ts";
 import { formatLanguage, loadVoiceConfig } from "./voice/language.ts";
 import { modelStatus } from "./voice/model.ts";
 import { WorkerSpeech, type SpeechToText } from "./voice/speech.ts";
@@ -474,11 +475,27 @@ export function serve(opts: ServeOptions): Serving {
       : model?.ready
         ? new WorkerSpeech({ model: model.model, clock, log, idleMs: opts.voiceIdleMs })
         : null;
+  // The names the hub knows, taken at each sentence: the recognizer is biased to them, and the
+  // brain hears which apps there are next to a spoken sentence (hotwords.ts, #102).
+  const appNames = () =>
+    (apps?.list() ?? []).map((a) => ({
+      id: a.id,
+      title: a.title,
+      actions: a.actions.map((x) => x.name),
+    }));
   const voice = new Voice({
     talk,
     speech,
     notSetUp: model && !model.ready ? model.why : "voice is not set up (openshrimp voice setup)",
     stopAudio: (connection, reason) => hub.stopAudio(connection, reason),
+    hotwords: () =>
+      collectHotwords({
+        user: voiceConfig.hotwords,
+        apps: appNames(),
+        connections: connections.names(),
+        devices: directory.names?.() ?? [],
+      }),
+    context: () => spokenContext(appNames().map((a) => a.title)),
     clock,
     log,
   });

@@ -86,6 +86,32 @@ describe("the language setting", () => {
     expect(loadVoiceConfig(config).ok).toBe(false);
   });
 
+  test("voice.json hot words: read, kept when the language changes, limited", () => {
+    const config = tmp("osh-voice-hot-");
+    writeFileSync(
+      join(config, VOICE_FILE),
+      JSON.stringify({ language: "auto", hotwords: ["Wasserzähler", " Mail count "] }),
+    );
+    expect(loadVoiceConfig(config)).toMatchObject({
+      ok: true,
+      hotwords: ["Wasserzähler", "Mail count"],
+    });
+    saveVoiceConfig(config, ["de"]);
+    expect(loadVoiceConfig(config)).toMatchObject({
+      ok: true,
+      language: ["de"],
+      hotwords: ["Wasserzähler", "Mail count"],
+    });
+    expect(loadVoiceConfig(tmp("osh-voice-none-")).hotwords).toEqual([]);
+    writeFileSync(
+      join(config, VOICE_FILE),
+      JSON.stringify({ language: "auto", hotwords: Array.from({ length: 51 }, () => "Timer") }),
+    );
+    expect(loadVoiceConfig(config)).toMatchObject({ ok: false, hotwords: [] });
+    writeFileSync(join(config, VOICE_FILE), JSON.stringify({ language: "auto", hotwords: [""] }));
+    expect(loadVoiceConfig(config).ok).toBe(false);
+  });
+
   test("which recognizer hears a sentence", () => {
     expect(pickRecognizer("auto", null)).toBe("parakeet");
     expect(pickRecognizer(["de"], null)).toBe("german");

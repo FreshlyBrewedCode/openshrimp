@@ -76,7 +76,9 @@ function start(dir?: string): Env {
   let brain: FakeBrain | null = null;
   // `ask …` replies and awaits; `approve …` asks to run a tool, then replies; `slow …` replies
   // at once and works on (a running turn); `wait …` thinks for a while (an outside ask fits in).
-  const script = (text: string): FakeTurn => {
+  const script = (sent: string): FakeTurn => {
+    // The sentence, without the context line a spoken one carries (#170).
+    const text = sent.split("\n")[0]!;
     if (text.startsWith("ask"))
       return [{ tool: "reply", input: { text: "Which one?", done: false } }];
     if (text.startsWith("approve"))
@@ -138,6 +140,8 @@ const talks = (d: SecureDevice) =>
   d.messages.filter((m): m is Extract<HubMessage, { t: "talk" }> => m.t === "talk");
 const last = (d: SecureDevice): Talk | undefined => talks(d).at(-1);
 const stops = (d: SecureDevice) => d.messages.filter((m) => m.t === "stop");
+/** What the brain was sent, without the context line a spoken sentence carries (#170). */
+const said = (env: Env) => env.brain().sent.map((s) => s.split("\n")[0]!);
 
 async function until(what: string, pred: () => boolean, ms = 4000) {
   const end = Date.now() + ms;
@@ -191,7 +195,7 @@ describe("whose exchange it is (gap 1)", () => {
     // The owner sends: one sentence, the owner's.
     event(a, { kind: "listen-end" });
     await until("the reply", () => last(a)?.state === "reply" && last(b)?.state === "reply");
-    expect(env.brain().sent).toEqual(["what time is it"]);
+    expect(said(env)).toEqual(["what time is it"]);
     expect(last(a)).toMatchObject({ mine: true, text: "Heard: what time is it." });
     expect(last(b)).toMatchObject({ mine: false });
     for (const d of [a, b]) expect(d.oddities).toEqual([]);
@@ -416,7 +420,7 @@ describe("the follow-up and a double press in the same moment (gap 4)", () => {
       expect(stops(a)).toEqual([]);
       event(a, { kind: "listen-end" });
       await until("the answer", () => env.brain().sent.length === 2);
-      expect(env.brain().sent).toEqual(["ask me something", "the blue one"]);
+      expect(said(env)).toEqual(["ask me something", "the blue one"]);
       expect(env.lines.filter((l) => /voice: device side .* listens/.test(l))).toEqual([]);
     });
 });

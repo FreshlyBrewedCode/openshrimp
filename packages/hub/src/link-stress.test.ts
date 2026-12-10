@@ -112,6 +112,9 @@ function start(opts: Partial<ServeOptions> = {}): Env {
   };
 }
 
+/** The sentences the brain got, without the context line after a spoken one. */
+const said = (env: Env) => (env.brain()?.sent ?? []).map((s) => s.split("\n")[0]!);
+
 async function connect(env: Env): Promise<SecureDevice> {
   const { device, verdict } = await SecureDevice.connect(env.lanUrl, env.hubKey, desk, {
     extra: { device: "desk", audio: true },
@@ -233,7 +236,7 @@ describe("the encrypted link while the device streams audio (bug 1 of the first 
     await until(() => talks(d).some((m) => m.state === "reply"));
     stopChurn();
     expect(talks(d).map((m) => m.state)).toEqual(["listening", "thinking", "reply"]);
-    expect(env.brain()!.sent).toEqual(["a long story"]);
+    expect(said(env)).toEqual(["a long story"]);
     // The board's frames still in flight and the person's press come after: nothing happens.
     await burst(d, cap + 40, 10);
     event(d, { kind: "listen-end" });
@@ -248,8 +251,8 @@ describe("the encrypted link while the device streams audio (bug 1 of the first 
     event(d, { kind: "listen-start", format: "pcm16", rate: 16000 });
     await burst(d, 0, 50);
     event(d, { kind: "listen-end" });
-    await until(() => env.brain()!.sent.length === 2);
-    expect(env.brain()!.sent[1]).toBe("and then");
+    await until(() => said(env).length === 2);
+    expect(said(env)[1]).toBe("and then");
     sound(env, d);
     expect(d.closed).toBe(false);
   }, 15_000);
@@ -283,7 +286,7 @@ describe("the encrypted link while the device streams audio (bug 1 of the first 
     stopChurn();
     s.stop();
     event(d, { kind: "listen-end" });
-    await until(() => env.brain()!.sent.includes("what next"), 6000);
+    await until(() => said(env).includes("what next"), 6000);
     expect(env.lines.some((l) => l.includes("the bubble closed by"))).toBe(true);
     expect(env.lines.some((l) => l.includes("next sentence ends the turn that worked on"))).toBe(
       true,
@@ -315,7 +318,7 @@ describe("the encrypted link while the device streams audio (bug 1 of the first 
     await Bun.sleep(600);
     s2.stop();
     event(d2, { kind: "listen-end" });
-    await until(() => env.brain()?.sent.includes("again") === true);
+    await until(() => said(env).includes("again"));
     sound(env, d2);
   }, 15_000);
 
@@ -393,8 +396,8 @@ describe("listening the hub opens after a reply that awaits (bug 2 of the first 
     // The hub does not send `listening` again (the state is that already).
     expect(talks(d).length).toBe(listening);
     event(d, { kind: "listen-end" });
-    await until(() => env.brain()!.sent.length === 2);
-    expect(env.brain()!.sent).toEqual(["ask me something", "the blue one"]);
+    await until(() => said(env).length === 2);
+    expect(said(env)).toEqual(["ask me something", "the blue one"]);
     // The hub said `thinking` before it handed the sentence on; the device gets it over the
     // socket, which can be later than the in-process brain.
     await until(() =>
@@ -426,6 +429,6 @@ describe("listening the hub opens after a reply that awaits (bug 2 of the first 
         l.includes("sent listen-end without a listen-start: no audio was recorded"),
       ),
     ).toBe(true);
-    expect(env.brain()!.sent).toEqual(["ask me something"]);
+    expect(said(env)).toEqual(["ask me something"]);
   }, 10_000);
 });

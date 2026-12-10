@@ -352,7 +352,10 @@ describe("voice over the link: audio and talk follow one rule", () => {
     for (const f of utterance()) device.sendFrame(device.link!.sealBinary(f));
     device.send({ t: "event", n: 2, kind: "listen-end" });
     const reply = await device.until((m) => m.t === "talk" && m.state === "reply");
-    expect(reply).toMatchObject({ text: "You said: remind me to call the dentist at three" });
+    // (The fake brain says back what it got: the sentence and its context line.)
+    expect(String((reply as { text?: string } | null)?.text)).toStartWith(
+      "You said: remind me to call the dentist at three (spoken",
+    );
     expect(device.messages.some((m) => m.t === "stop")).toBe(false);
     expect(serving.hub.talkState().state).toBe("reply");
   });

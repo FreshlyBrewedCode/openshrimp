@@ -30,6 +30,10 @@ export interface Transcript {
   detected?: string;
 }
 
+export interface TranscribeOptions {
+  hotwords?: readonly string[];
+}
+
 /** `not-set-up`: no model in the data dir. `off`: set up, not loaded. */
 export type SpeechState = "not-set-up" | "off" | "loading" | "ready" | "failed";
 
@@ -37,8 +41,11 @@ export interface SpeechToText {
   state(): SpeechState;
   /** Start loading (when off); returns at once. */
   warm(): void;
-  /** 16-bit mono samples at 16 kHz to text. Loads first when needed. */
-  transcribe(samples: Int16Array): Promise<Transcript>;
+  /**
+   * 16-bit mono samples at 16 kHz to text. Loads first when needed. `hotwords`: names the hub
+   * knows, made likelier (hotwords.ts).
+   */
+  transcribe(samples: Int16Array, opts?: TranscribeOptions): Promise<Transcript>;
   /** Stop the worker (the hub's shutdown, or idle). */
   stop(): Promise<void>;
 }
@@ -114,7 +121,7 @@ export class WorkerSpeech implements SpeechToText {
     this.touch();
   }
 
-  async transcribe(samples: Int16Array): Promise<Transcript> {
+  async transcribe(samples: Int16Array, opts: TranscribeOptions = {}): Promise<Transcript> {
     this.busy++;
     this.clearIdle();
     try {
@@ -124,7 +131,11 @@ export class WorkerSpeech implements SpeechToText {
       const bytes = Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength);
       const r = await this.request(
         p,
-        { op: "transcribe", pcm: bytes.toString("base64") },
+        {
+          op: "transcribe",
+          pcm: bytes.toString("base64"),
+          ...(opts.hotwords?.length ? { hotwords: opts.hotwords } : {}),
+        },
         TRANSCRIBE_TIMEOUT_MS,
       );
       if (typeof r.rss === "number") this.lastRssMb = r.rss;

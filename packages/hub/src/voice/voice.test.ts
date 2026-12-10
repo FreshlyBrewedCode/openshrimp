@@ -42,6 +42,9 @@ async function until(what: () => boolean, ms = 3000) {
   }
 }
 
+/** What the brain got, without the context line after a spoken sentence. */
+const spoken = (sent: string[]) => sent.map((s) => s.split("\n")[0]);
+
 /** `ms` of a 300 Hz tone (speech, to the fake) or of silence. */
 const tone = (ms: number, amp = 8000) =>
   Int16Array.from({ length: (ms / 1000) * AUDIO_RATE }, (_, i) =>
@@ -63,9 +66,10 @@ function frames(samples: Int16Array, format: AudioFormat = "pcm16"): Uint8Array[
 }
 
 async function start<S extends SpeechToText = FakeSpeech>(
-  opts: Partial<ServeOptions> & { speech?: S | null } = {},
+  opts: Partial<ServeOptions> & { speech?: S | null; voiceJson?: object } = {},
 ) {
   const config = mkdtempSync(join(tmpdir(), "osh-voice-config-"));
+  if (opts.voiceJson) writeFileSync(join(config, "voice.json"), JSON.stringify(opts.voiceJson));
   const data = mkdtempSync(join(tmpdir(), "osh-voice-data-"));
   cleanups.push(() => rmSync(config, { recursive: true, force: true }));
   cleanups.push(() => rmSync(data, { recursive: true, force: true }));
@@ -129,15 +133,49 @@ describe("voice: a sentence from a device's audio", () => {
     env.device.send({ t: "event", n: 2, kind: "listen-end" });
     expect(env.talk().state).toBe("thinking");
     await until(() => env.talk().state === "reply");
-    expect(env.brain()!.sent).toEqual(["remind me to call the dentist at three"]);
-    expect(env.talk().text).toBe("You said: remind me to call the dentist at three");
+    // A spoken sentence carries one line of context: spoken, and the apps the hub runs (#102).
+    expect(env.brain()!.sent).toEqual(["remind me to call the dentist at three\n(spoken)"]);
+    // (The fake brain says back what it got.)
+    expect(env.talk().text).toBe("You said: remind me to call the dentist at three (spoken)");
     // Nothing is cut from the start (the board drops its codec's settling itself): 2 s in, 2 s heard.
     expect(env.speech.calls[0]!.length).toBe(2 * AUDIO_RATE);
     // The brain log has the transcript like a typed sentence, marked as voice; never the audio.
     const said = readBrainLog(join(env.data, "brain")).find((e) => e.kind === "say");
-    expect(said).toMatchObject({ kind: "say", from: "device desk (unsigned)", source: "voice" });
+    expect(said).toMatchObject({
+      kind: "say",
+      from: "device desk (unsigned)",
+      source: "voice",
+      text: "remind me to call the dentist at three",
+      context: "(spoken)",
+    });
     expect(env.lines.some((l) => l.includes("sent 2.0 s of audio (100 chunks, pcm16)"))).toBe(true);
     expect(env.device.of("ack").map((a) => a.n)).toEqual([1, 2]);
+  });
+
+  test("hot words and the context line: the names the hub knows go to the recognizer; the brain hears the apps next to a spoken sentence, never next to a typed one", async () => {
+    const env = await start({
+      builtins: true,
+      voiceJson: { language: "auto", hotwords: ["Wasserzähler"] },
+    });
+    env.speak(tone(1500));
+    await until(() => env.talk().state === "reply");
+    // The person's own words first, then the apps (title, "<title> App"), the desk words.
+    expect(env.speech.hotwords[0]!.slice(0, 4)).toEqual([
+      "Wasserzähler",
+      "Reminders",
+      "Reminders App",
+      "Pomodoro",
+    ]);
+    expect(env.speech.hotwords[0]).toContain("Erinnerung");
+    expect(env.brain()!.sent).toEqual([
+      "remind me to call the dentist at three\n(spoken; apps: Reminders)",
+    ]);
+    // A typed sentence (the overlay's stand-in, the API) gets no context.
+    await env.serving.talk.say("what time is it", "test");
+    await until(() => env.brain()!.sent.length === 2);
+    expect(env.brain()!.sent[1]).toBe("what time is it");
+    const typed = readBrainLog(join(env.data, "brain")).filter((e) => e.kind === "say")[1];
+    expect(typed).not.toHaveProperty("context");
   });
 
   test("IMA ADPCM frames are heard the same way", async () => {
@@ -206,7 +244,7 @@ describe("voice: a sentence from a device's audio", () => {
     env.device.send({ t: "event", kind: "listen-end" });
     await until(() => env.talk().state === "reply");
     // 49 of 50 chunks (frame 4 lost).
-    expect(env.brain()!.sent).toEqual([`${(49 * 320).toString()}`]);
+    expect(spoken(env.brain()!.sent)).toEqual([`${(49 * 320).toString()}`]);
     expect(env.lines.some((l) => l.includes("1 missing, 1 repeated or late"))).toBe(true);
   });
 
@@ -236,7 +274,7 @@ describe("voice: a sentence from a device's audio", () => {
     env.speak(tone(MAX_UTTERANCE_MS + 2000));
     expect(env.device.of("stop")).toEqual([{ t: "stop", reason: "cap" }]);
     await until(() => env.talk().state === "reply");
-    expect(env.brain()!.sent).toEqual([`${(MAX_UTTERANCE_MS / 1000) * AUDIO_RATE}`]);
+    expect(spoken(env.brain()!.sent)).toEqual([`${(MAX_UTTERANCE_MS / 1000) * AUDIO_RATE}`]);
   });
 
   test("no listen-end in time: the audio is thrown away and the overlay closes", async () => {
@@ -423,7 +461,8 @@ describe("voice: the first listen does not wait for the model", () => {
     env.device.send({ t: "event", n: 2, kind: "listen-end" });
     await until(() => env.talk().state === "reply", 5000);
     // The fake worker says how many samples it got: every one, nothing cut from the start.
-    expect(env.brain()!.sent).toEqual([`${clip.length} samples`]);
+    // The hub's hot words (the desk words here) reach the worker with the audio.
+    expect(spoken(env.brain()!.sent)).toEqual([`${clip.length} samples, 5 hot words`]);
     expect(speech.state()).toBe("ready");
   });
 

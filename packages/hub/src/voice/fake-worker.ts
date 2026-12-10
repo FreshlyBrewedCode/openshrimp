@@ -1,7 +1,7 @@
 /**
  * A stand-in for the speech worker in tests (no model, no native code): the same NDJSON on
  * stdin and stdout as `worker.ts`. "Speech" is any sample above 1000; the text says how many
- * samples came. `FAKE_WORKER_CRASH=1`: it exits at the first transcription.
+ * samples came (and how many hot words, when it got some). `FAKE_WORKER_CRASH=1`: it exits at the first transcription.
  * `FAKE_WORKER_LOAD_MS=<ms>`: the load takes that long (a cold model). `FAKE_WORKER_LOAD_FAIL=1`:
  * the load fails (a broken model). The load request it got is answered in `loaded` (tests check
  * which models the language setting loads); the recognizer is the one `pickRecognizer` picks,
@@ -23,6 +23,7 @@ for await (const chunk of Bun.stdin.stream()) {
       pcm?: string;
       language?: VoiceLanguage;
       detector?: string;
+      hotwords?: string[];
     };
     buffer = buffer.slice(nl + 1);
     if (r.op === "load") {
@@ -45,7 +46,9 @@ for await (const chunk of Bun.stdin.stream()) {
     reply({
       id: r.id,
       ok: true,
-      text: speech ? `${pcm.length} samples` : "",
+      text: speech
+        ? `${pcm.length} samples${r.hotwords ? `, ${r.hotwords.length} hot words` : ""}`
+        : "",
       speech,
       speechMs: 0,
       decodeMs: 1,

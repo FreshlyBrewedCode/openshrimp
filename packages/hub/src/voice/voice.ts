@@ -50,6 +50,13 @@ export interface VoiceOptions {
   notSetUp?: string;
   /** Tell one device connection to stop streaming. */
   stopAudio: (connection: number, reason: StopMessage["reason"]) => void;
+  /** The names the hub knows, for the recognizer (hotwords.ts), taken at each sentence. */
+  hotwords?: () => readonly string[];
+  /**
+   * The line the brain gets after a spoken sentence (`(spoken; apps: Pomodoro, Reminders)`),
+   * taken at each sentence; typed sentences never get it.
+   */
+  context?: () => string;
   clock: Clock;
   log?: Log;
 }
@@ -218,7 +225,8 @@ export class Voice {
     const t0 = this.opts.clock.now();
     let text: string;
     try {
-      const t = await speech.transcribe(utt.samples);
+      const hotwords = this.hotwords();
+      const t = await speech.transcribe(utt.samples, hotwords.length ? { hotwords } : {});
       text = t.text.replace(/\s+/g, " ").trim();
       this.log(
         `voice: ${t.speech ? `speech ${(t.speechMs / 1000).toFixed(1)} s` : "no speech"}, ${t.decodeMs} ms to text, ${this.opts.clock.now() - t0} ms after the press; ${text.length} characters${t.recognizer ? ` (${t.recognizer}${t.detected ? `, heard ${t.detected}` : ""})` : ""}`,
@@ -234,8 +242,27 @@ export class Voice {
     if (!text) return this.opts.talk.quiet(by, "no speech");
     const who = i.who ?? u.who;
     const party = who ? { device: i.device, who, connection: i.connection } : undefined;
-    const r = await this.opts.talk.say(text, by, { source: "voice", party });
+    const context = this.safe(() => this.opts.context?.() ?? "", "the context line", "");
+    const r = await this.opts.talk.say(text, by, {
+      source: "voice",
+      party,
+      ...(context ? { context } : {}),
+    });
     if (!r.ok) this.log(`voice: the sentence from ${by} was refused: ${r.error}`);
+  }
+
+  /** The hot words now (none when collecting them fails: a sentence never fails for them). */
+  private hotwords(): readonly string[] {
+    return this.safe(() => this.opts.hotwords?.() ?? [], "the hot words", []);
+  }
+
+  private safe<T>(fn: () => T, what: string, fallback: T): T {
+    try {
+      return fn();
+    } catch (e) {
+      this.log(`voice: ${what} failed: ${(e as Error).message}`);
+      return fallback;
+    }
   }
 
   /** Throw an open utterance away; whether there was one. */

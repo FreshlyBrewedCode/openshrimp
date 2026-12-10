@@ -69,6 +69,8 @@ export interface DeviceDirectory {
   lookup(key: string): Paired | null;
   /** A paired device signed in or left (for `device list`'s "last seen"). */
   seen?(key: string, at: number): void;
+  /** The paired devices' names (voice's hot words). */
+  names?(): string[];
 }
 
 /** Nobody paired, a random hub id: the hub's default when no store is given (tests, embedding). */
@@ -78,7 +80,11 @@ export function memoryDirectory(
   const hubId = new Uint8Array(randomBytes(HUB_ID_BYTES));
   // A device given without `trusted` is a board here (the tests' devices are boards).
   const list = paired.map((p) => ({ trusted: true, ...p, fingerprint: fingerprint(p.key) }));
-  return { hubId, lookup: (key) => list.find((p) => p.key === key) ?? null };
+  return {
+    hubId,
+    lookup: (key) => list.find((p) => p.key === key) ?? null,
+    names: () => list.map((p) => p.name),
+  };
 }
 
 /** Which listener a connection came in on. */

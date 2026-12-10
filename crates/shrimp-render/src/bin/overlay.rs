@@ -1,8 +1,8 @@
 //! `overlay <out-dir>`: the shrimp overlay (#118) as the device draws it, against the round-5
-//! boards `R5dStage` and `R5dTalkFlow`: every state over the boards' Pasta timer (listening,
-//! quiet and with speech; thinking; a reply that ends, one that awaits, three lines, the floor
+//! boards `R5dStage` and `R5dTalkFlow`: every state over the boards' Pasta timer (listening:
+//! the microphone before the first speech, the waves with speech; thinking; a reply that ends, one that awaits, three lines, the floor
 //! of 15, a paged one on both pages; an approval, a long one; an error; the shrimp half-way up),
-//! then over a split with an ask. One PNG per screen (`<name>.png`) and `board.png` (four
+//! the link lost while listening; then over a split with an ask. One PNG per screen (`<name>.png`) and `board.png` (four
 //! across), drawn in 48-column strips as the firmware does.
 
 use shrimp_core::display::{compose, DisplayList};
@@ -132,6 +132,13 @@ fn main() {
             up,
             false,
         ),
+        case(
+            "error-link-lost",
+            CALM,
+            Talk::with_text(TalkState::Error, overlay::LINK_LOST),
+            up,
+            false,
+        ),
         case("rising", CALM, reply(ANSWER, false), up / 2, false),
         case("over-a-split", SPLIT, reply(TEXT1, false), up, false),
         case(
@@ -149,7 +156,7 @@ fn main() {
         let frame = frame_of(&scene);
         let mut l = compose(&frame, &|id| widgets.iter().find(|w| w.id == id), now, &m);
         let mut o = Overlay::default();
-        o.hub(c.talk.clone(), 0, &m);
+        let _ = o.hub(c.talk.clone(), 0, &m);
         o.hear(c.speech, 0);
         if o.shows(c.at) {
             overlay::dim(&mut l);

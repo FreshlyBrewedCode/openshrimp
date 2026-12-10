@@ -587,6 +587,20 @@
         }
       ]
     },
+    "mic": {
+      "viewBox": [0, 0, 24, 24],
+      "parts": [
+        { "rect": [8.3, 1.6, 7.4, 12.8, 3.7], "fill": "mic" },
+        {
+          "path": "M5.2 10.8C5.2 14.7 8.2 17.6 12 17.6C15.8 17.6 18.8 14.7 18.8 10.8",
+          "stroke": "mic",
+          "width": 2.6,
+          "cap": "round",
+          "join": "round"
+        },
+        { "path": "M12 17.6V21.6", "stroke": "mic", "width": 2.6, "cap": "round" }
+      ]
+    },
     "talkTail": {
       "viewBox": [0, 0, 30, 30],
       "parts": [

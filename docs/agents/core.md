@@ -394,10 +394,12 @@ Talking with the shrimp: the hub's `talk` message (`protocol::Talk`) drawn over 
 firmware keeps one `Overlay` and one `DoublePress`:
 
 ```rust
-overlay.hub(talk, now, &FontMeasure);                    // a `talk` from the hub
+if let Some(e) = overlay.hub(talk, now, &FontMeasure) { send(e) } // a `talk` from the hub; `listen-start` when it listens again
 if double.second(t_down) { send(overlay.begin(now)) }    // middle down within 250 ms of a single press
 if let Some(e) = overlay.press(button, now) { send(e) }  // a short press while overlay.open()
 if let Some(e) = overlay.poll(now) { send(e) }           // 8 s without speech; an error's 5 s
+overlay.stop(reason, now, &FontMeasure);                 // the hub's `stop` (`cap`: the dots at once)
+overlay.lost(now, &FontMeasure);                         // the link dropped: listening or thinking, "I lost the connection."
 if overlay.shows(now) { overlay::dim(&mut list); overlay.push(&mut list, now); }  // after compose (and the dots)
 overlay.next_at(now)                                     // the next frame: rise / sink at 30 fps, a dot step, a page
 ```
@@ -408,6 +410,17 @@ overlay.next_at(now)                                     // the next frame: rise
   (its colours change), as a cut.
 - **What changes after the entrance:** the shrimp's eye (listening is wider), the thinking dots
   (one dot's 10-unit box every 300 ms; two commands change), the level, a page of text.
+- **Listening again** (the first spoken playtest): `hub` returns `ListenStart` when the hub turns
+  the exchange this device owns (`mine`: it opened it or sent the last sentence) to listening
+  and the device did not start that listen itself (it was not listening already); the firmware
+  then captures and streams as after its own double press. A device that only shows the
+  exchange starts nothing. `stop(Cap)` turns listening into thinking (no event: the hub
+  transcribes what it has); `lost` shows `LINK_LOST` while it listens or thinks, else closes.
+- **The microphone, then the waves:** listening draws the glyph `mic` (`Overlay.mic`, 30 units,
+  baked at its one size, centred in the level's bubble at whole pixels) until the first
+  speech; `hear(true)` then returns true once (the picture changes) and the level shows from
+  there on (`level` keeps its reading meanwhile and says nothing changed). A new listen starts
+  with the microphone again.
 - **The level** (#123): `Overlay::level(q)` takes the microphone's step (`audio::level`, 0 to
   `audio::LEVEL_STEPS` = 8, from −60 to −30 dBFS RMS) and says whether the picture changed (only
   while listening, only on a new step); each bar stands at `levelBar` plus its share of the
@@ -422,7 +435,8 @@ overlay.next_at(now)                                     // the next frame: rise
 text }` (the firmware sends no text), `Talk { answer, approval }` (`dismiss`, `yes`, `no`). The outbox keeps the
   listen events and a dismiss like a press (10 s), an answer like a choice.
 - **Tests:** `overlay/tests.rs` (the state machine, the button map, the double press's window,
-  the timers, the rise, the text fit and paging, what is drawn, the dim); the lab's
+  the timers, the rise, the text fit and paging, what is drawn, the dim, listening again, the
+  cap, the link lost, the microphone before the first speech); the lab's
   `sim/overlay.test.ts` checks the same numbers.
 
 ### Touch (`touch`, #145)

@@ -294,6 +294,8 @@ fn glyph_sizes(profile: &Value, glyph: &str, scale: f64) -> Vec<u32> {
         // one size the overlay draws (the shrimp moves, it never scales).
         "assistant" => vec![up(num("Overlay", "shrimp"))],
         "talkTail" => vec![up(num("Overlay", "tail"))],
+        // Listening before the first speech (#101, the playtest): the microphone, at its one size.
+        "mic" => vec![up(num("Overlay", "mic"))],
         _ => Vec::new(),
     };
     // The device's own screens draw these glyphs too (the hold's check at 14 units).

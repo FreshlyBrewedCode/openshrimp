@@ -409,8 +409,9 @@ fn the_shrimp_sits_36_below_the_edge_and_the_bubble_72_above_it() {
 
 #[test]
 fn listening_and_thinking_have_no_tail() {
+    // Listening shows the microphone until the first speech, and no tail.
     let l = drawn(&showing(Talk::of(TalkState::Listening)), RISE_MS);
-    assert_eq!(glyphs(&l), vec![GlyphId::Assistant]);
+    assert_eq!(glyphs(&l), vec![GlyphId::Assistant, GlyphId::Mic]);
     let l = drawn(&showing(Talk::of(TalkState::Thinking)), RISE_MS);
     assert_eq!(glyphs(&l), vec![GlyphId::Assistant]);
 }
@@ -513,15 +514,192 @@ fn a_stop_refused_or_unavailable_shows_the_calm_error_and_closes_by_itself() {
 }
 
 #[test]
-fn a_stop_cap_or_busy_changes_nothing_on_screen() {
-    for reason in [StopReason::Cap, StopReason::Busy] {
+fn a_stop_busy_changes_nothing_on_screen() {
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.hear(true, 100);
+    o.stop(StopReason::Busy, 200, &M);
+    assert_eq!(o.talk(), &Talk::of(TalkState::Listening));
+    assert!(!o.speech);
+}
+
+#[test]
+fn a_stop_cap_ends_the_listening_on_screen_at_once_and_says_nothing() {
+    // The playtest: 30 s heard, the microphone is closed: the dots, as after the middle press
+    // (the hub transcribes what it has), so nobody talks on into a closed microphone.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.hear(true, 100);
+    o.stop(StopReason::Cap, 30_000, &M);
+    assert_eq!(o.talk(), &Talk::of(TalkState::Thinking));
+    assert!(!o.speech);
+    assert!(o.mine(), "the exchange stays this device's");
+    // The dots step from the stop on; the silence's close does not run any more.
+    assert_eq!(o.next_at(30_000), Some(30_000 + DOT_STEP_MS));
+    assert_eq!(o.poll(60_000), None);
+    // Middle does nothing on the dots; left still dismisses.
+    assert_eq!(o.press(Button::Middle, 30_100), None);
+    assert_eq!(o.press(Button::Top, 30_200), dismiss());
+    // A cap after the press (thinking already) or on a closed overlay changes nothing.
+    let mut o = showing(Talk::of(TalkState::Thinking));
+    o.stop(StopReason::Cap, 10, &M);
+    assert_eq!(o.talk(), &Talk::of(TalkState::Thinking));
+    let mut o = Overlay::default();
+    o.stop(StopReason::Cap, 10, &M);
+    assert!(!o.open());
+}
+
+// ---------- listening again after a reply that awaits (the playtest) ----------
+
+#[test]
+fn the_hub_turning_this_devices_exchange_to_listening_starts_a_listen() {
+    // The device opened it and sent the sentence; the reply awaits; after its time the hub
+    // says listening: the device starts the listen itself (capture, `listen-start`).
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 3000);
+    assert_eq!(o.hub(Talk::of(TalkState::Thinking), 3100, &M), None);
+    assert_eq!(o.hub(reply("For how long?", true), 5000, &M), None);
+    assert_eq!(
+        o.hub(Talk::of(TalkState::Listening), 9000, &M),
+        Some(Event::ListenStart { audio: None })
+    );
+    assert!(o.mic(), "a new listen shows the microphone");
+    // The hub saying listening again (after its `ack`, a resend) starts nothing more.
+    assert_eq!(o.hub(Talk::of(TalkState::Listening), 9100, &M), None);
+    // Its silence closes it like the device's own listen: 8 s without speech says dismiss.
+    assert_eq!(o.next_at(9100), Some(9000 + SILENCE_MS));
+    assert_eq!(o.poll(9000 + SILENCE_MS), dismiss());
+    assert!(!o.open());
+}
+
+#[test]
+fn a_listen_the_device_started_itself_is_not_started_again() {
+    // The middle press on a reply that awaits listens at once; the hub's listening that
+    // follows (its echo of the `listen-start`, or its own turn after the reply's time) does
+    // not start a second listen.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 1000);
+    o.hub(reply("For how long?", true), 2000, &M);
+    assert_eq!(
+        o.press(Button::Middle, 3000),
+        Some(Event::ListenStart { audio: None })
+    );
+    assert_eq!(o.hub(Talk::of(TalkState::Listening), 3050, &M), None);
+}
+
+#[test]
+fn another_devices_exchange_turning_to_listening_starts_nothing_here() {
+    // A device that only shows the exchange (another device opened it, or it came after a
+    // reconnect) never opens its microphone, and its silence closes nothing.
+    let mut o = showing(reply("For how long?", true));
+    assert!(!o.mine());
+    assert_eq!(o.hub(Talk::of(TalkState::Listening), 5000, &M), None);
+    assert_eq!(o.poll(5000 + SILENCE_MS + 1), None);
+    assert!(o.open());
+    // An approval answered here makes the exchange this device's: its next listen is too.
+    let mut o = showing(approval());
+    o.press(Button::Bottom, 100);
+    o.hub(reply("Sent. Anything else?", true), 2000, &M);
+    assert_eq!(
+        o.hub(Talk::of(TalkState::Listening), 6000, &M),
+        Some(Event::ListenStart { audio: None })
+    );
+}
+
+// ---------- the link drops (the playtest) ----------
+
+#[test]
+fn the_link_dropping_while_listening_or_thinking_says_so_and_closes_by_itself() {
+    for state in [TalkState::Listening, TalkState::Thinking] {
         let mut o = Overlay::default();
         o.begin(0);
-        o.hear(true, 100);
-        o.stop(reason, 200, &M);
-        assert_eq!(o.talk(), &Talk::of(TalkState::Listening));
-        assert!(!o.speech);
+        if state == TalkState::Thinking {
+            o.press(Button::Middle, 1000);
+        }
+        o.lost(2000, &M);
+        assert_eq!(o.talk(), &Talk::with_text(TalkState::Error, LINK_LOST));
+        assert!(o.fit().is_some());
+        let l = drawn(&o, 2000 + RISE_MS);
+        assert_eq!(glyphs(&l), vec![GlyphId::Assistant, GlyphId::TalkTail]);
+        // It closes by itself after 5 s and says nothing (the hub is not there).
+        assert_eq!(o.next_at(2100), Some(2000 + ERROR_MS));
+        assert_eq!(o.poll(2000 + ERROR_MS), None);
+        assert!(!o.open());
     }
+    // A reply, an approval or an error just closes (the hub sends its state again).
+    for t in [reply("Done.", false), approval()] {
+        let mut o = showing(t);
+        o.lost(10, &M);
+        assert!(!o.open());
+    }
+    let mut o = Overlay::default();
+    o.lost(10, &M);
+    assert!(!o.open());
+}
+
+// ---------- the microphone, then the waves (the playtest) ----------
+
+#[test]
+fn listening_shows_the_microphone_until_the_first_speech_then_the_level() {
+    let mut o = Overlay::default();
+    o.begin(0);
+    let up = RISE_MS + 10;
+    assert!(o.mic());
+    let before = drawn(&o, up);
+    assert_eq!(glyphs(&before), vec![GlyphId::Assistant, GlyphId::Mic]);
+    assert!(bars(&o, up).is_empty());
+    // The microphone sits in the middle of the level's bubble, at whole pixels.
+    let mic = before
+        .cmds
+        .iter()
+        .find_map(|c| match c {
+            Cmd::Glyph {
+                glyph: GlyphId::Mic,
+                rect,
+                ..
+            } => Some(*rect),
+            _ => None,
+        })
+        .unwrap();
+    let bubble = o.bubble().1;
+    assert_eq!(mic.w, to_fx(O.mic, SCALE));
+    assert_eq!(
+        (mic.x + mic.w / 2) * 2,
+        (to_fx(bubble.x, SCALE) * 2 + to_fx(bubble.w, SCALE)),
+        "centred"
+    );
+    assert_eq!(mic.x % 16, 0);
+    assert_eq!(mic.y % 16, 0);
+    // Readings below speech keep the microphone and draw nothing new.
+    assert!(!o.level(2));
+    assert!(!o.hear(false, 500));
+    assert_eq!(drawn(&o, up), before);
+    // The first speech: the waves, at the level read so far; the bubble keeps its size.
+    assert!(o.hear(true, 900));
+    assert!(!o.mic());
+    let after = drawn(&o, up);
+    assert_eq!(glyphs(&after), vec![GlyphId::Assistant]);
+    assert_eq!(bars(&o, up).len(), O.level.len());
+    let fill_w = |l: &DisplayList| {
+        l.cmds
+            .iter()
+            .find_map(|c| match c {
+                Cmd::Fill { rect, color, .. } if *color == W => Some(*rect),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(fill_w(&before), fill_w(&after));
+    // A pause does not bring the microphone back (kept simple).
+    assert!(!o.hear(false, 2000));
+    assert!(!o.mic());
+    // A new listen (after the press, a reply that awaits, the middle) starts with it again.
+    o.press(Button::Middle, 3000);
+    o.hub(reply("For how long?", true), 4000, &M);
+    o.press(Button::Middle, 5000);
+    assert!(o.mic());
 }
 
 #[test]
@@ -557,7 +735,11 @@ fn the_bars_follow_the_microphone_in_steps() {
     let up = RISE_MS + 10;
     let flat = vec![to_fx(O.level_bar, SCALE); O.level.len()];
     let full: Vec<i32> = O.level.iter().map(|b| to_fx(*b, SCALE)).collect();
-    // No reading yet: flat in silence, full while speech is heard (as the simulator draws it).
+    // Speech heard, no reading yet: full (as the simulator draws it); then the speech stops:
+    // flat.
+    o.hear(true, 100);
+    assert_eq!(bars(&o, up), full);
+    o.hear(false, 200);
     assert_eq!(bars(&o, up), flat);
     // A first reading of 0 (the room) changes nothing on screen.
     assert!(!o.level(0));

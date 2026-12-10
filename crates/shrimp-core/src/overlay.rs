@@ -9,8 +9,8 @@
 //!   commands change colour, no pixel blends). The assistant's shrimp (112 units, orange) rises
 //!   from the bottom edge in `riseMs` and sits `shrimpBelow` under it; the bubble sits above it,
 //!   centred, its bottom edge fixed, so a conversation is one bubble whose content changes.
-//! - **States** ([`TalkState`]): `listening` (the level of the voice, no tail, the shrimp's wide
-//!   eye), `thinking` (three dots, one lifting at a time, no tail), `reply`, `approval` (the
+//! - **States** ([`TalkState`]): `listening` (a microphone until the first speech, then the
+//!   level of the voice; no tail, the shrimp's wide eye), `thinking` (three dots, one lifting at a time, no tail), `reply`, `approval` (the
 //!   question, No / Yes pills at the top edge under the side buttons) and `error` (a short calm
 //!   bubble), the last three with a tail: the shrimp speaks.
 //! - **Buttons** while it is open ([`Overlay::press`]): listening, left dismisses and middle
@@ -22,6 +22,10 @@
 //!   `doubleMs` of the first's release); the overlay opens listening at once and says
 //!   `listen-start`. The first press of a double press does nothing; a single middle press acts
 //!   when the window has passed.
+//! - **Listening again:** when the hub turns the exchange this device owns to `listening` (a
+//!   reply that awaits, after its time), [`Overlay::hub`] says `listen-start`: the device
+//!   captures and streams as after its own double press. A `stop` `cap` shows the dots at once;
+//!   the link dropping while it listens or thinks shows [`LINK_LOST`] ([`Overlay::lost`]).
 //! - **Who owns which timer:** the device owns the short ones: the double press window, closing
 //!   a listening overlay after `silenceMs` without speech (only on the device that opened it or
 //!   sent last: it says `dismiss`), closing an error bubble after `errorMs` (it says nothing:
@@ -63,6 +67,9 @@ pub const ERROR_MS: Ms = O.error_ms as Ms;
 pub const STOP_REFUSED: &str = "I can't talk over this link yet.";
 /// The bubble for a `stop` `unavailable` (the hub's `voiceOff`, `packages/hub/src/talk.ts`).
 pub const STOP_UNAVAILABLE: &str = "Voice isn't set up on my hub yet.";
+/// The bubble when the link drops while the shrimp listens or thinks (the device's own: the
+/// hub is not there to say anything).
+pub const LINK_LOST: &str = "I lost the connection. Try again.";
 /// The shrimp rises (and sinks) in this long.
 pub const RISE_MS: Ms = O.rise_ms as Ms;
 /// The thinking dots step this often (four steps: each dot, then a beat with none).
@@ -352,6 +359,9 @@ pub struct Overlay {
     /// None: no microphone reading yet (the bars are flat in silence and full while speech is
     /// heard, as the simulator draws them).
     level: Option<u8>,
+    /// Speech has been heard since this listen began: the bubble shows the level (the waves)
+    /// from then on; until then the microphone.
+    heard: bool,
 }
 
 impl Overlay {
@@ -390,8 +400,12 @@ impl Overlay {
             return;
         }
         let was = self.open();
+        let listened = self.talk.state == TalkState::Listening;
         self.since = now;
         self.level = None;
+        if !(listened && t.state == TalkState::Listening) {
+            self.heard = false;
+        }
         self.fit = match (&t.text, m) {
             (Some(s), Some(m))
                 if t.state != TalkState::Listening && t.state != TalkState::Thinking =>
@@ -427,9 +441,17 @@ impl Overlay {
         }
     }
 
-    /// The hub's `talk`. `m` measures the text.
-    pub fn hub(&mut self, t: Talk, now: Ms, m: &dyn Measure) {
+    /// The hub's `talk`. `m` measures the text. Some(`listen-start`) when the hub turned the
+    /// exchange this device owns to listening (a reply that awaits, after its time) and the
+    /// device did not start that listen itself: it then captures and streams as after its own
+    /// double press (the playtest's "it never got my reply"). Only the device the exchange
+    /// belongs to ([`Overlay::mine`]: it opened it or sent the last sentence) listens; the
+    /// others show it.
+    pub fn hub(&mut self, t: Talk, now: Ms, m: &dyn Measure) -> Option<Event> {
+        let listened = self.talk.state == TalkState::Listening;
         self.set(t, now, Some(m));
+        (self.mine && !listened && self.talk.state == TalkState::Listening)
+            .then_some(Event::ListenStart { audio: None })
     }
 
     /// The double press: the overlay opens listening (or, open, starts listening again).
@@ -440,16 +462,29 @@ impl Overlay {
     }
 
     /// Whether speech is heard now (the simulator: a sentence is typed). Speech holds the
-    /// silence's close; when it stops, the count starts again.
-    pub fn hear(&mut self, speech: bool, now: Ms) {
-        if self.speech && !speech && self.talk.state == TalkState::Listening {
+    /// silence's close; when it stops, the count starts again. The first speech of a listen
+    /// turns the microphone into the level: true if the picture changes so.
+    pub fn hear(&mut self, speech: bool, now: Ms) -> bool {
+        let listening = self.talk.state == TalkState::Listening;
+        if self.speech && !speech && listening {
             self.since = now;
         }
         self.speech = speech;
+        let first = listening && speech && !self.heard;
+        if first {
+            self.heard = true;
+        }
+        first
+    }
+
+    /// The bubble shows the microphone (listening, no speech heard yet in this listen).
+    pub fn mic(&self) -> bool {
+        self.talk.state == TalkState::Listening && !self.heard
     }
 
     /// The level of the voice now (`audio::level`): the listening bars follow it. True if the
-    /// picture changes (only while listening, and only when the step changes).
+    /// picture changes (only while listening with the bars up, and only when the step changes;
+    /// the microphone before the first speech keeps the reading for the bars).
     pub fn level(&mut self, q: u8) -> bool {
         let q = q.min(crate::audio::LEVEL_STEPS);
         if self.talk.state != TalkState::Listening || self.level == Some(q) {
@@ -457,24 +492,48 @@ impl Overlay {
         }
         let was = self.level;
         self.level = Some(q);
+        if !self.heard {
+            return false;
+        }
         // No reading yet drew flat bars in silence: a first reading of 0 changes nothing.
         !(was.is_none() && q == 0 && !self.speech)
     }
 
     /// The hub's `stop` (voice, epic #102): capturing stops (no speech is heard any more). A
     /// listen the hub refuses (`refused`: this link may not talk; `unavailable`: voice is not
-    /// set up) shows the calm error bubble, which closes after [`ERROR_MS`] and says nothing;
-    /// `cap` and `busy` change nothing on screen (the press still sends; the hub's talk state
-    /// says what to show).
+    /// set up) shows the calm error bubble, which closes after [`ERROR_MS`] and says nothing.
+    /// `cap` (30 s heard: the hub transcribes what it has) ends the listening on screen at
+    /// once, as the middle press does: the dots, so nobody talks on into a closed microphone;
+    /// nothing goes to the hub. `busy` changes nothing (the hub's talk state says what to
+    /// show).
     pub fn stop(&mut self, reason: StopReason, now: Ms, m: &dyn Measure) {
         self.speech = false;
         let text = match reason {
             StopReason::Refused => STOP_REFUSED,
             StopReason::Unavailable => STOP_UNAVAILABLE,
-            StopReason::Cap | StopReason::Busy => return,
+            StopReason::Cap => {
+                if self.talk.state == TalkState::Listening {
+                    self.set(Talk::of(TalkState::Thinking), now, None);
+                }
+                return;
+            }
+            StopReason::Busy => return,
         };
         if matches!(self.talk.state, TalkState::Listening | TalkState::Thinking) {
             self.set(Talk::with_text(TalkState::Error, text), now, Some(m));
+        }
+    }
+
+    /// The link to the hub dropped. Listening or thinking (the person waits for the shrimp),
+    /// the calm error bubble says so ([`LINK_LOST`]) and closes after [`ERROR_MS`] by itself;
+    /// anything else closes (the hub sends its state again after the next `welcome`).
+    pub fn lost(&mut self, now: Ms, m: &dyn Measure) {
+        self.speech = false;
+        if matches!(self.talk.state, TalkState::Listening | TalkState::Thinking) {
+            self.set(Talk::with_text(TalkState::Error, LINK_LOST), now, Some(m));
+            self.mine = false;
+        } else {
+            self.close(now);
         }
     }
 
@@ -687,6 +746,18 @@ impl Overlay {
         fill(l, x, y, w, h, r, W);
         let (ix, iy) = (x + O.pad_x, y + O.pad_y);
         match self.talk.state {
+            TalkState::Listening if !self.heard => {
+                // No speech yet in this listen: the microphone, in the middle of the bubble
+                // (the same bubble as the level's, so the first word changes only its inside).
+                let mx = ix + (level_w() - O.mic) / 2.0;
+                let my = iy + (O.level_h - O.mic) / 2.0;
+                l.cmds.push(Cmd::Glyph {
+                    glyph: GlyphId::Mic,
+                    rect: PxRect::from_units(mx, my, O.mic, O.mic),
+                    colors: [K; 3],
+                    alpha: 255,
+                });
+            }
             TalkState::Listening => {
                 // How far the bars stand up: the microphone's level, else flat in silence and
                 // full while speech is heard.

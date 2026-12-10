@@ -383,8 +383,7 @@ in [design/README.md](../design/README.md#position-dots)) and keeps their clock 
 
 The hub's `talk` message drives `shrimp_core::overlay` (the design in
 [design/README.md](../design/README.md#the-shrimp-overlay-talking)); the firmware wires it to the
-buttons, the link and the frame loop. **Built and compiled, not flashed or measured yet** (the
-next subtask of #101): flashed and measured in #123 (below).
+buttons, the link and the frame loop. Flashed and measured on the board in #123 (below).
 
 - **Opening:** a single middle press on the hub's scene (link up, no "No hub" strip) waits 250 ms
   (`overlay::DOUBLE_MS`) before it goes to the hub; a middle press going down inside that window
@@ -397,28 +396,41 @@ next subtask of #101): flashed and measured in #123 (below).
   The screen stays lit (`idle.hold`); a `talk` that opens the overlay wakes a dimmed or dark
   screen. The link going down closes it (the hub resends its state after `welcome`).
 - **Drawing:** after the scene's compose (and the dots) the list is dimmed (`overlay::dim`) and
-  the overlay pushed, at rest and in every frame of a move under it (the scene keeps playing).
+  the overlay pushed. **The scene holds while the overlay shows** (#123): a move under the
+  overlay ran about 10 ms a frame slower on the board (below), so a new scene from the hub does
+  not move in until the shrimp has sunk, and a widget that changes meanwhile is redrawn as it is
+  (under the dim), not morphed (`talk: the scene holds under the overlay` / `moves again`). A move
+  already under way when the overlay opens plays to its end.
   `Overlay::next_at` schedules its own frames: 30 fps while the shrimp rises or sinks, then a
   dot step every 300 ms, a page turn, or nothing.
 - **The log:** `NUM|talk|open|double_press|…`, `NUM|talk|hub|state=…|pages=…|size=…` for each
   `talk`, `talk: <button> on <state> -> <state>`, `talk: <Event> to the hub`, and
-  `NUM|talk_frame|<state>|up=<0…100>|compose_us=…|render_us=…|draw_us=…|strips=…|rows=…` for a
-  redraw only the overlay asked for (a frame of the rise, a dot step, a page). `NUM|steady` has
-  `talk=<state>`.
+  `NUM|talk_frame|<state>|up=<0…100>|level=<bool>|compose_us=…|render_us=…|draw_us=…|strips=…|rows=…`
+  for a redraw only the overlay asked for (a frame of the rise, a dot step, a page, the level).
+  `NUM|steady` has `talk=<state>` and `capture=<sink>`.
 - **On the user's hub** the board's events are refused (it connects over the LAN listener)
   unless the hub runs with `--remote-talk` or the link is encrypted (epic #103): the board then
-  shows the hub's calm bubble "I can't talk over this link yet." for 5 s.
+  shows the calm bubble "I can't talk over this link yet." for 5 s (the hub's own after `stop`,
+  or the board's after an older hub's `error`).
 
-**What the flashing subtask must measure** (with `NUM|talk_frame` and `NUM|move`, against #79):
-the first frame with the dim (the whole scene redrawn in new colours: one full render, expected
-like a scene change, 25 to 35 ms) and the last (back to full colour); a frame of the rise (the
-shrimp's 224 × 168 px box in about five strips over the dimmed scene; the shrimp is a crisp blit
-of a 224 px glyph); a dot step (expected small: two 20 px dots in one or two strips); a page turn
-and the level; a move under the overlay (peek, split) against the same move without it
-(`NUM|move`: it must not get slower, the dim only changes colours); the double press's 250 ms on
-a single middle press (does it feel late?); the free heap with the overlay open (the overlay
-holds a few hundred bytes plus its text; watch `min_free`); flash (+25 KB for the shrimp, +2 KB
-for the tail).
+**Measured on the board** (#123, `0.1.0+2b708e1`, the night of 2026-12-10, nobody at the desk;
+the overlay and the bench scenes made on the board with the serial commands below, `speed=2`,
+`morph=all`, `budget=55`, `floor=on`):
+
+| What                                                         | Draw (to the panel) | Strips / rows |
+| ------------------------------------------------------------ | ------------------- | ------------- |
+| The first frame with the dim (opening, the whole scene)      | 42 ms (render 25.8) | 10 / 4800     |
+| The first frame back in full colour (after the sink)         | 31.8 ms             | 10 / 4800     |
+| A frame of the rise or the sink (53 frames)                  | 11 ms p50, 20 max   | ≤ 6 / 2880    |
+| A thinking dot step (10)                                     | 3.7 ms              | 2 / 56        |
+| A page turn of a long reply                                  | 27.8 ms             | 8 / 1370      |
+| A step of the level                                          | 5.4 ms              | 4 / 92        |
+| The bubble appearing (the rise done: reply, error, approval) | 28 to 50 ms         | 8–11          |
+
+A move under the overlay (before the hold): split settling 20.7 → 17.9 fps, busy p50 49 → 60 ms,
+12 of 12 fell back to crisp; a full-screen move 21.6 → 18.7 fps, busy p50 45 → 53 ms; the peek
+rising unchanged (31.2 fps). Hence the hold. Free heap with the overlay open: 116 to 128 KB.
+Flash: +47 KB for the overlay (#118) against `ee06a3c`.
 
 ## Voice capture (#123)
 
@@ -461,6 +473,32 @@ and the gain come from there.
   only when the step changes (`NUM|talk_frame|listening|…|level=true`); above −52 dBFS counts as
   speech (it holds the 8 s silence close). The night room is −62 at this gain, speech −42.
 - **`hello`** says `"audio": true`.
+
+**Measured on the board** (#123, `0.1.0+2b708e1`, the night room):
+
+- **Set-up:** the I2S channel takes 8.5 KB of heap and 1 ms, the codec's set-up 26 ms. After a
+  fresh start the first three blocks are zeros, then the codec settles from −47 to the room's
+  −62 dBFS within about 8 blocks (160 ms): the 15 dropped blocks are generous. A capture while the
+  codec lingers starts at once (one block, −63).
+- **The loop:** 0 overruns and 0 short reads in 24,869 blocks (four runs, up to 2.6 minutes, with
+  moves drawing); reads 20.25 ms apart (max 21.4); a block's work 0.15 ms (max 2 ms); a send
+  into the TCP sink 0.55 ms p50, 1.9 p99, 3.0 max. The task's stack: 3.4 KB used of 6 KB. The
+  room: RMS −61 dBFS, peaks −42 to −52.
+- **Over Wi-Fi** (the tcp sink, `capture.py`): 8,827 frames of 645 bytes in 177 s, kind `0x01`,
+  sequence numbers 0 to 8826 with no gap, none malformed, arriving 20.0 ms apart (p99 34, max 49).
+- **Heap:** a capture takes about 20 KB (the ring, the stack, its buffers). Lowest free with the
+  overlay open and capturing, no moves (as in use, the scene holding): 94 to 99 KB. With bench
+  moves drawing meanwhile: 92 KB (null sink), 77 KB (streaming over Wi-Fi). #79's lowest was
+  104.8 KB without capture. The codec closing gives the 8.5 KB back.
+- **Moves while capturing** (bench, no overlay): into the null sink nothing measurable (split
+  20.3 → 20.0 fps, busy p50 50 → 51 ms); streaming over Wi-Fi costs 4 to 7 ms a frame (split
+  18.2 fps, 11 of 11 crisp), as spike #88 found; in use no move runs while the board streams (the
+  hold).
+- **On the user's hub** (it does not know voice yet): the double press sent `listen-start` with
+  `pcm16`; the hub's `error` came 89 ms later; the board showed the refused bubble and stopped the
+  capture with 0 frames sent (5 blocks kept, dropped).
+- **Flash:** +71 KB against the overlay's build (I2S driver, capture, bench commands); IRAM
+  +1.1 KB, static RAM +64 bytes.
 
 **Measuring without a hub that takes audio** (serial commands; nothing reaches the hub):
 

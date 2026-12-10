@@ -537,6 +537,11 @@ pub enum Event {
     Dismiss {
         widget: String,
     },
+    /// A tap on a pane, a strip or a peek (touch, #145): the middle button on the thing touched
+    /// (it opens; the open pane goes full screen; full screen goes back to the stack).
+    Tap {
+        widget: String,
+    },
     /// The shrimp overlay opened, listening (the double press, or the middle button on a reply
     /// that awaits): the hub can warm up speech to text. `audio`: the device streams audio
     /// frames in this format until `listen-end` (voice, #119; [`crate::audio`]); without it the
@@ -596,6 +601,10 @@ impl Event {
             }
             Event::Dismiss { widget } => {
                 put("kind", "dismiss".into());
+                put("widget", widget.as_str().into());
+            }
+            Event::Tap { widget } => {
+                put("kind", "tap".into());
                 put("widget", widget.as_str().into());
             }
             Event::ListenStart { audio } => {

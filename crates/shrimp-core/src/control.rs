@@ -29,7 +29,7 @@ use crate::display::{
 };
 use crate::font::{Measure, TextStyle};
 use crate::frame::{frame_of, Frame};
-use crate::layout::{Draw, Key, Part, TextLine};
+use crate::layout::{Draw, Key, Part, TextLine, BYLINE};
 use crate::num::to_fx;
 use crate::protocol::{HubMessage, Scene};
 use crate::time::Ms;
@@ -915,6 +915,91 @@ pub fn push_option_fill(
     }
 }
 
+/// The hold's word on a notice (round 7: it said "Seen"; seeing is quiet and by itself now, and
+/// the hold takes the notice off the screen, so it says what it does).
+pub const HOLD_WORD: &str = "Dismiss";
+
+/// While left is held on a notice (from 0.3 s, `control-centre.md`): the time at the right of
+/// its byline gives its place to [`HOLD_WORD`] (15, weight 600, the text colour). Without a
+/// time the word stands at the byline's right end. Pushed after the composed frame.
+pub fn push_hold_word(
+    l: &mut DisplayList,
+    frame: &Frame,
+    w: &Widget,
+    now: Ms,
+    m: &dyn Measure,
+    cache: &mut LayoutCache,
+) {
+    let Some(pane) = frame.panes.iter().find(|q| q.widget == w.id) else {
+        return;
+    };
+    let size = pane.layout_size();
+    let dx = pane.rect.x + (pane.rect.w - size.w) / 2.0;
+    let dy = pane.rect.y + (pane.rect.h - size.h) / 2.0;
+    let lay = pane_layout(cache, pane, w, None, now, m);
+    let colors = pane.surface.colors();
+    let (bg, fg) = (
+        colors.get(ColorRole::Background),
+        colors.get(ColorRole::Text),
+    );
+    let find = |part: Part| {
+        lay.draws
+            .iter()
+            .find(|k| {
+                k.key
+                    == Key {
+                        element: BYLINE,
+                        part,
+                    }
+            })
+            .map(|k| &k.draw)
+    };
+    // The line the word sits on, and its right end.
+    let (right, top, lh) = match (find(Part::Time), find(Part::Icon)) {
+        (Some(Draw::Text(t)), _) => (t.x + t.w, t.y, t.line_height),
+        (_, Some(Draw::Glyph { y, h, .. })) => {
+            (size.w - crate::tokens::profile::PADDING_X + 1.0, *y, *h)
+        }
+        _ => return,
+    };
+    let ww = width(m, HOLD_WORD, 15.0, 600);
+    let y = top + (lh - line_box(15.0)) / 2.0;
+    let closed = reopen(l);
+    l.cmds.push(Cmd::Clip {
+        rect: PxRect::from_units(pane.rect.x, pane.rect.y, pane.rect.w, pane.rect.h),
+        radii: [0; 4],
+    });
+    // Cover the time (and what the longer word overlaps) with the pane's surface.
+    let cover = match find(Part::Time) {
+        Some(Draw::Text(t)) => t.w.max(ww + 2.0),
+        _ => ww + 2.0,
+    };
+    fill(
+        l,
+        dx + right - cover,
+        dy + top.min(y),
+        cover,
+        lh.max(line_box(15.0)),
+        0.0,
+        bg,
+    );
+    text(
+        l,
+        m,
+        HOLD_WORD,
+        dx + right - 1.0,
+        dy + y,
+        15.0,
+        600,
+        fg,
+        true,
+    );
+    l.cmds.push(Cmd::Unclip);
+    if closed {
+        l.cmds.push(Cmd::Unclip);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1062,6 +1147,41 @@ mod tests {
         push_option_fill(&mut l, &f, &w, 2, 1, 0.5, 0, &m, &mut cache);
         push_mark(&mut l, Button::Bottom, 0.5, false);
         assert!(balanced(&l));
+    }
+
+    #[test]
+    fn the_hold_on_a_notice_says_dismiss_where_the_time_was() {
+        let m = FontMeasure;
+        let w = match HubMessage::parse(
+            r#"{"t":"define","id":"done","rev":1,"status":"notice","kind":"agent","mark":"check","since":"2026-12-10T10:00:00Z","elements":[
+                {"key":"label","type":"Label","props":{"text":"shrimp-firmware"}},
+                {"key":"h","type":"Headline","props":{"text":"Display driver ported"}}]}"#,
+        ) {
+            Ok(HubMessage::Define(w)) => w,
+            e => panic!("{e:?}"),
+        };
+        let f = full_frame("done", "white");
+        let now = crate::time::parse_timestamp("2026-12-10T10:04:00Z").unwrap();
+        let mut cache = LayoutCache::default();
+        let mut l = crate::display::compose(&f, &|id| (id == w.id).then_some(&w), now, &m);
+        let before = l.cmds.len();
+        push_hold_word(&mut l, &f, &w, now, &m, &mut cache);
+        let words: Vec<_> = l.cmds[before..]
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Text(t) => Some(t.text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(words, [HOLD_WORD]);
+        assert_eq!(HOLD_WORD, "Dismiss");
+        // A widget without a time: the word still shows, at the byline's right end.
+        let mut w2 = w.clone();
+        w2.since = None;
+        let mut l = crate::display::compose(&f, &|id| (id == w2.id).then_some(&w2), now, &m);
+        let before = l.cmds.len();
+        push_hold_word(&mut l, &f, &w2, now, &m, &mut LayoutCache::default());
+        assert!(l.cmds.len() > before);
     }
 
     #[test]

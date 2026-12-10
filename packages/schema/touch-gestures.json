@@ -1,0 +1,176 @@
+{
+  "about": "Touch gestures (#145, design round 7): contacts as the panel reports them and what the recogniser says. Both recognisers play every case: the core's (crates/shrimp-core/src/touch, tests.rs) and the simulator's (packages/lab/src/sim/touch.ts, touch.test.ts). A sample is [ms, contacts, x, y] in design units (the 240 square); `poll` are times the device's clock looks without a sample. Each output is 'down x y', 'tap x y', 'flick <dir> x y' (+ ' edge' from the top band) or 'cancel'; x y where the contact began. The numbers are metrics.Touch in tokens.json.",
+  "cases": [
+    {
+      "name": "a tap: down and up within 0.5 s, under 12 units",
+      "samples": [
+        [0, 1, 120, 120],
+        [50, 1, 122, 121],
+        [120, 0, 0, 0]
+      ],
+      "expect": ["down 120 120", "tap 120 120"]
+    },
+    {
+      "name": "a tap that wanders 11 units is still a tap",
+      "samples": [
+        [0, 1, 100, 100],
+        [80, 1, 107, 108],
+        [160, 0, 0, 0]
+      ],
+      "expect": ["down 100 100", "tap 100 100"]
+    },
+    {
+      "name": "a contact that rests 0.5 s is a grip: cancelled, the lift says nothing",
+      "samples": [
+        [0, 1, 120, 120],
+        [300, 1, 120, 120],
+        [600, 0, 0, 0]
+      ],
+      "expect": ["down 120 120", "cancel"]
+    },
+    {
+      "name": "a grip found by the clock alone, then moving: nothing more",
+      "samples": [
+        [0, 1, 120, 200],
+        [560, 1, 120, 150],
+        [700, 0, 0, 0]
+      ],
+      "poll": [520],
+      "expect": ["down 120 200", "cancel"]
+    },
+    {
+      "name": "between a tap and a flick (12 to 24 units): nothing",
+      "samples": [
+        [0, 1, 100, 100],
+        [100, 1, 100, 115],
+        [150, 0, 0, 0]
+      ],
+      "expect": ["down 100 100", "cancel"]
+    },
+    {
+      "name": "a flick up: decided on crossing 24 units, the rest ignored",
+      "samples": [
+        [0, 1, 120, 180],
+        [40, 1, 120, 170],
+        [80, 1, 121, 150],
+        [100, 1, 122, 120],
+        [140, 0, 0, 0]
+      ],
+      "expect": ["down 120 180", "flick up 120 180"]
+    },
+    {
+      "name": "a flick down in the middle of the screen",
+      "samples": [
+        [0, 1, 120, 100],
+        [60, 1, 118, 130],
+        [90, 0, 0, 0]
+      ],
+      "expect": ["down 120 100", "flick down 120 100"]
+    },
+    {
+      "name": "a flick to the right",
+      "samples": [
+        [0, 1, 60, 150],
+        [50, 1, 90, 155],
+        [80, 0, 0, 0]
+      ],
+      "expect": ["down 60 150", "flick right 60 150"]
+    },
+    {
+      "name": "a flick to the left",
+      "samples": [
+        [0, 1, 180, 150],
+        [70, 1, 150, 146],
+        [100, 0, 0, 0]
+      ],
+      "expect": ["down 180 150", "flick left 180 150"]
+    },
+    {
+      "name": "too slow: 24 units after 0.4 s is no flick",
+      "samples": [
+        [0, 1, 120, 100],
+        [300, 1, 120, 110],
+        [450, 1, 120, 130],
+        [480, 0, 0, 0]
+      ],
+      "expect": ["down 120 100", "cancel"]
+    },
+    {
+      "name": "not straight enough: diagonal travel is no flick",
+      "samples": [
+        [0, 1, 100, 100],
+        [60, 1, 120, 115],
+        [90, 0, 0, 0]
+      ],
+      "expect": ["down 100 100", "cancel"]
+    },
+    {
+      "name": "from the top edge's band (under 24): a flick down opens the tiles",
+      "samples": [
+        [0, 1, 120, 10],
+        [50, 1, 120, 40],
+        [80, 0, 0, 0]
+      ],
+      "expect": ["down 120 10", "flick down 120 10 edge"]
+    },
+    {
+      "name": "just below the band: the previous widget, not the tiles",
+      "samples": [
+        [0, 1, 120, 24],
+        [50, 1, 120, 60],
+        [80, 0, 0, 0]
+      ],
+      "expect": ["down 120 24", "flick down 120 24"]
+    },
+    {
+      "name": "a second finger cancels; touch is quiet until 0.5 s after the last lift",
+      "samples": [
+        [0, 1, 120, 120],
+        [30, 2, 120, 120],
+        [100, 0, 0, 0],
+        [300, 1, 120, 120],
+        [350, 0, 0, 0],
+        [700, 1, 80, 80],
+        [750, 0, 0, 0]
+      ],
+      "expect": ["down 120 120", "cancel", "down 80 80", "tap 80 80"]
+    },
+    {
+      "name": "two contacts from the start (a palm) say nothing",
+      "samples": [
+        [0, 2, 120, 120],
+        [60, 1, 120, 120],
+        [100, 0, 0, 0],
+        [400, 1, 60, 60],
+        [430, 0, 0, 0],
+        [650, 1, 60, 60],
+        [700, 0, 0, 0]
+      ],
+      "expect": ["down 60 60", "tap 60 60"]
+    },
+    {
+      "name": "a finger that lands while touch is quiet stays ignored to its lift",
+      "samples": [
+        [0, 2, 120, 120],
+        [100, 0, 0, 0],
+        [400, 1, 60, 60],
+        [650, 1, 60, 60],
+        [700, 0, 0, 0],
+        [800, 1, 90, 90],
+        [830, 0, 0, 0]
+      ],
+      "expect": ["down 90 90", "tap 90 90"]
+    },
+    {
+      "name": "a flick then a tap: one gesture per contact",
+      "samples": [
+        [0, 1, 120, 200],
+        [50, 1, 120, 160],
+        [90, 0, 0, 0],
+        [400, 1, 120, 120],
+        [450, 0, 0, 0]
+      ],
+      "expect": ["down 120 200", "flick up 120 200", "down 120 120", "tap 120 120"]
+    }
+  ]
+}

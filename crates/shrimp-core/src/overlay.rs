@@ -45,12 +45,13 @@ use alloc::vec::Vec;
 use crate::buttons::Button;
 use crate::display::{Cmd, DisplayList, PxRect, SCALE};
 use crate::font::{Measure, TextStyle};
-use crate::frame::ease;
+use crate::frame::{ease, Rect};
 use crate::layout::TextLine;
 use crate::num::{round, to_fx};
 use crate::protocol::{Event, StopReason, Talk, TalkState};
 use crate::time::Ms;
 use crate::tokens::{color, metrics::OVERLAY as O, profile, Color, GlyphId};
+use crate::touch::{Dir, Gesture};
 
 /// The window for the second press of a double press (from the first one's release).
 pub const DOUBLE_MS: Ms = O.double_ms as Ms;
@@ -592,8 +593,8 @@ impl Overlay {
         }
     }
 
-    fn push_bubble(&self, l: &mut DisplayList, now: Ms) {
-        let t = now - self.since;
+    /// The bubble's content size and its rectangle (without the ring).
+    fn bubble(&self) -> ((f32, f32), Rect) {
         let (cw, ch) = match self.talk.state {
             TalkState::Listening => (level_w(), O.level_h),
             TalkState::Thinking => (O.dots_w, O.dots_h),
@@ -605,8 +606,61 @@ impl Overlay {
         let w = round(cw) + 2.0 * O.pad_x;
         let h = ch + 2.0 * O.pad_y;
         let x = round(profile::CANVAS_WIDTH / 2.0 - w / 2.0);
+        let y = profile::CANVAS_HEIGHT - O.bubble_bottom - h;
+        ((cw, ch), Rect { x, y, w, h })
+    }
+
+    /// A gesture while the overlay is open (round 7: while the shrimp is up, touch is the
+    /// overlay's, as every press is): what it does on screen at once and what goes to the hub,
+    /// through the same steps as [`Overlay::press`].
+    ///
+    /// | The overlay               | Touch                                                        |
+    /// | ------------------------- | ------------------------------------------------------------ |
+    /// | listens                   | a tap on the bubble sends (middle); a flick down dismisses   |
+    /// | thinks                    | a flick down dismisses                                       |
+    /// | shows a reply that ends   | a tap anywhere or a flick down sends it away                 |
+    /// | shows a reply that awaits | a flick down dismisses (listening again stays on the button) |
+    /// | asks for approval         | a tap on a pill answers (each pill answers from its half of the top band, 120 × 46) |
+    /// | shows an error            | a tap anywhere or a flick down closes it                     |
+    ///
+    /// Decided where the boards are silent (#145): a flick down on an approval does nothing
+    /// (it would be "No" on the buttons; a flick never answers), and a tap on a reply that
+    /// awaits does nothing (the microphone opens from a button you can feel, never from a brush
+    /// of the glass). Other gestures do nothing; opening the overlay stays on the button.
+    pub fn touch(&mut self, g: &Gesture, now: Ms) -> Option<Event> {
+        use Button::{Bottom, Middle, Top};
+        let down = matches!(g, Gesture::Flick { dir: Dir::Down, .. });
+        let tap = match *g {
+            Gesture::Tap { x, y } => Some((x, y)),
+            _ => None,
+        };
+        let b = match self.talk.state {
+            TalkState::Idle => None,
+            TalkState::Approval => tap.and_then(|(x, y)| {
+                let [no, yes] = crate::touch::rules::pill_areas();
+                if no.contains(x, y) {
+                    Some(Top)
+                } else if yes.contains(x, y) {
+                    Some(Bottom)
+                } else {
+                    None
+                }
+            }),
+            TalkState::Listening => match tap {
+                Some((x, y)) if self.bubble().1.contains(x, y) => Some(Middle),
+                _ => down.then_some(Top),
+            },
+            TalkState::Reply if self.talk.awaits => down.then_some(Top),
+            TalkState::Thinking => down.then_some(Top),
+            TalkState::Reply | TalkState::Error => (down || tap.is_some()).then_some(Top),
+        }?;
+        self.press(b, now)
+    }
+
+    fn push_bubble(&self, l: &mut DisplayList, now: Ms) {
+        let t = now - self.since;
+        let ((_, ch), Rect { x, y, w, h }) = self.bubble();
         let bottom = profile::CANVAS_HEIGHT - O.bubble_bottom;
-        let y = bottom - h;
         let r = O.radius.min(h / 2.0);
         let ring = O.ring;
         let speaks = matches!(

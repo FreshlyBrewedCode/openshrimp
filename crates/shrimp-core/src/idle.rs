@@ -250,6 +250,9 @@ pub struct Idle {
     power: Power,
     /// The last activity.
     since: Ms,
+    /// Put to sleep by the control centre's Sleep tile: only a button (or news) wakes it, never
+    /// a touch (that is how the glass is wiped).
+    slept: bool,
     /// The brightness fade: from, to, start.
     fade: (u8, u8, Ms),
     /// A preview shows: full brightness, no dimming ([`Idle::keep_lit`]).
@@ -262,6 +265,7 @@ impl Idle {
             settings,
             power: Power::Active,
             since: now,
+            slept: false,
             fade: (settings.bright, settings.bright, now),
             held: false,
         }
@@ -288,6 +292,7 @@ impl Idle {
     /// Activity: back to active (fading up), the count starts again.
     fn wake(&mut self, now: Ms) {
         self.since = now;
+        self.slept = false;
         if self.power != Power::Active {
             self.go(Power::Active, now);
         }
@@ -308,6 +313,23 @@ impl Idle {
             return;
         }
         self.go(Power::Off, now);
+        self.slept = true;
+    }
+
+    /// A finger came down (round 7): None if it is ignored altogether (asleep by the Sleep
+    /// tile: only a button wakes it); Some(true) if it only woke the screen (dimmed or off),
+    /// so the gesture it starts does nothing; Some(false) on an active screen (activity, as a
+    /// press is).
+    pub fn touch(&mut self, now: Ms) -> Option<bool> {
+        if self.slept {
+            return None;
+        }
+        Some(self.press(now))
+    }
+
+    /// Asleep by the Sleep tile (the touch panel may sleep too).
+    pub fn slept(&self) -> bool {
+        self.slept
     }
 
     /// What a new scene brought ([`news`]).

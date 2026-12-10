@@ -1,0 +1,171 @@
+//! The rule set (round 7, `R7TouchRules`): a gesture and what is on screen to what it does.
+//! Every gesture is a press the OS already has; only a tap on a target of [`super::TARGET`]
+//! acts, a flick only navigates or sends away what is finished.
+//!
+//! | Gesture                       | Does                                                                     | The same on the buttons            |
+//! | ----------------------------- | ------------------------------------------------------------------------ | ---------------------------------- |
+//! | tap a pane, a strip, a peek   | opens it; on the open pane, full screen; at full screen, back to the stack | middle, on the thing you touch     |
+//! | tap an option, a pill         | answers, at once (no hold)                                               | hold left or right; in the overlay a short press |
+//! | tap a tile                    | presses it; the ring goes with the finger                                | left or right to it, then middle   |
+//! | flick up / down               | the next / the previous widget or pane                                   | right / left                       |
+//! | flick to the side             | dismisses what is finished (a notice, a settled answer, a quiet outcome) | hold left                          |
+//! | flick down from the top edge  | opens the tiles; a flick up closes them                                  | hold middle                        |
+//! | flick down on the overlay     | the shrimp sinks ([`crate::overlay::Overlay::touch`])                    | left                               |
+//! | a hold, two fingers           | nothing                                                                  |                                    |
+//!
+//! Decided where the boards are silent (#145, the calmest reading of the table):
+//!
+//! - **A tap on nothing** (empty black, a separator's far side, the device's own screens) does
+//!   nothing; on "Pairing paused" a tap asks again, as a press does ("Press or tap to retry").
+//! - **An option that is not live yet** (its pane moving, or at rest under [`super::LIVE_MS`])
+//!   does nothing and shows nothing pressed: no answer under a finger that aimed elsewhere, and
+//!   no navigation either (a tap on "Yes" never opens the pane instead).
+//! - **A flick during a move** navigates like a press during a move: the next scene starts from
+//!   where the panes are. A flick that starts on an option navigates (flicks never answer).
+//! - **A sideways flick** dismisses the widget under the finger (in full screen the one in
+//!   view, in a stack the pane it began on, a peek itself), if it is a notice; anything else:
+//!   nothing.
+//! - **In the tiles:** a tap on a tile rings and presses it; a tap on the battery's detail or
+//!   "This shrimp" goes back to the tiles (the middle press, which the page offers as "Back");
+//!   on "Power off?" a tap on Cancel or Turn off answers; a flick up closes the control centre
+//!   from any page; other gestures there do nothing.
+
+use alloc::string::String;
+
+use super::target::{self, Target};
+use super::{Dir, Gesture};
+use crate::buttons::Button;
+use crate::control::{self, Control, Effect, Page, Status, TILES};
+use crate::font::Measure;
+use crate::frame::{Frame, Rect};
+use crate::input::ButtonChoice;
+use crate::time::Ms;
+use crate::tokens::metrics::TOUCH;
+use crate::tokens::Status as WidgetStatus;
+use crate::widget::Widget;
+
+/// What a gesture on the hub's scene does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    None,
+    /// A pane, a strip, a peek: to the hub as `tap` (the middle button on that pane).
+    Tap(String),
+    /// An option: answered on the device at once ("got it"), `choose` to the hub.
+    Answer(ButtonChoice, usize),
+    /// Flick up (next: [`Button::Bottom`]) or down (previous: [`Button::Top`]): the short press.
+    Step(Button),
+    /// A sideways flick on a notice: to the hub as `dismiss`.
+    Dismiss(String),
+    /// A flick down from the top edge: the control centre.
+    Tiles,
+}
+
+/// What is on screen for [`scene`]: the frame drawn (a pane can be touched all through its
+/// move), the widgets, which were answered on this device, and whether options are live (the
+/// scene at rest for [`super::LIVE_MS`]).
+pub struct Scene<'a, 'w> {
+    pub frame: &'a Frame,
+    pub widget: &'a dyn Fn(&str) -> Option<&'w Widget>,
+    pub answered: &'a dyn Fn(&str) -> bool,
+    pub live: bool,
+    pub now: Ms,
+    pub measure: &'a dyn Measure,
+}
+
+/// A gesture on the hub's scene.
+pub fn scene(g: &Gesture, s: &Scene) -> Action {
+    if g.from_top_edge() {
+        return Action::Tiles;
+    }
+    let (x, y) = g.at();
+    // The device's own panes (ids starting with `~`: the "No hub" strip) are nothing here.
+    let hit = || match target::at(s.frame, s.widget, s.answered, s.now, s.measure, x, y) {
+        Target::Pane { widget, .. } if widget.starts_with('~') => Target::Nothing,
+        t => t,
+    };
+    match *g {
+        Gesture::Tap { .. } => match hit() {
+            Target::Option { choice, index } if s.live => Action::Answer(choice, index),
+            Target::Option { .. } | Target::Nothing => Action::None,
+            Target::Pane { widget, .. } => Action::Tap(widget),
+        },
+        Gesture::Flick { dir: Dir::Up, .. } => Action::Step(Button::Bottom),
+        Gesture::Flick { dir: Dir::Down, .. } => Action::Step(Button::Top),
+        Gesture::Flick { .. } => {
+            let id = match hit() {
+                Target::Option { choice, .. } => choice.widget,
+                Target::Pane { widget, .. } => widget,
+                Target::Nothing => return Action::None,
+            };
+            match (s.widget)(&id) {
+                Some(w) if w.status == WidgetStatus::Notice => Action::Dismiss(id),
+                _ => Action::None,
+            }
+        }
+    }
+}
+
+/// The tile under `(x, y)`: each answers from its cell (54 with 9 between: a cell of 63).
+pub fn tile_at(x: f32, y: f32) -> Option<usize> {
+    let cell = TOUCH.tile_cell;
+    let gap = cell - 54.0;
+    let (x0, y0) = (30.0 - gap / 2.0, 54.0 - gap / 2.0);
+    let (cx, cy) = ((x - x0) / cell, (y - y0) / cell);
+    if cx < 0.0 || cy < 0.0 || cx >= 3.0 || cy >= 2.0 {
+        return None;
+    }
+    let i = cy as usize * 3 + cx as usize;
+    (i < TILES.len()).then_some(i)
+}
+
+/// A gesture in the control centre: what it asks of the firmware (as [`Control::press`] and
+/// [`Control::answer`] say it), [`Effect::Close`] to leave the control centre.
+pub fn control(c: &mut Control, g: &Gesture, now: Ms, st: &Status, m: &dyn Measure) -> Effect {
+    if let Gesture::Flick { dir: Dir::Up, .. } = g {
+        c.since = now;
+        return Effect::Close;
+    }
+    let Gesture::Tap { x, y } = *g else {
+        return Effect::None;
+    };
+    match c.page {
+        Page::Tiles => match tile_at(x, y) {
+            Some(i) => {
+                c.ring = i;
+                c.press(Button::Middle, now, st)
+            }
+            None => Effect::None,
+        },
+        Page::Battery | Page::Shrimp => c.press(Button::Middle, now, st),
+        Page::Confirm => {
+            let w = control::confirm_widget();
+            let frame = control::confirm_frame();
+            match target::at(
+                &frame,
+                &|id| (id == w.id).then_some(&w),
+                &|_| false,
+                0,
+                m,
+                x,
+                y,
+            ) {
+                Target::Option { choice, index } => c.answer(choice.options[index].0, now),
+                _ => Effect::None,
+            }
+        }
+    }
+}
+
+/// The overlay's pills' hit areas: each half of the top band (120 × 46), No then Yes.
+pub fn pill_areas() -> [Rect; 2] {
+    let (w, h) = (TOUCH.pill_hit_w, TOUCH.pill_hit_h);
+    [
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+        },
+        Rect { x: w, y: 0.0, w, h },
+    ]
+}

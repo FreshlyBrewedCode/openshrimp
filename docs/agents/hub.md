@@ -540,7 +540,7 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
 | ----------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `idle`      | nothing going on                                                               |                                                                                                                                                                                        |
 | `thinking`  | the sentence is with the brain                                                 | a reply, an approval or an error                                                                                                                                                       |
-| `reply`     | the brain called `reply(text, done)` or `say`                                  | `done`: idle 4 s after the turn ends (over 60 characters: a message's time); else (`awaits`) `listening` after a message's time (4 s + 1.5 s a line)                                   |
+| `reply`     | the brain called `reply(text, done)` or `say`                                  | `done`: idle 4 s after the turn ends (over 60 characters: all its pages' time, `pagesMs`); else (`awaits`) `listening` after all its pages' time                                       |
 | `listening` | after a reply that awaits; a device's `listen-start` (the double press, #118)  | the next sentence (`listen-end` with text, or `say`) continues the exchange; `listen-end` without one: idle; idle after 30 s (the device that opened it closes after 8 s of no speech) |
 | `approval`  | the brain wants a tool that asks (the table above): the question, No / Yes     | thinking again; no answer within 120 s is a No                                                                                                                                         |
 | `error`     | no brain configured, a turn that ended at a usage limit ("resting"), a failure | idle after 5 s                                                                                                                                                                         |
@@ -561,7 +561,9 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
     `error` and a (throttled) log line, and the device gets a calm `talk` error bubble of its
     own ("I can't talk over this link yet.", `TALK_REFUSED`; not for a `dismiss`), which it
     closes after 5 s, so its overlay never hangs; a `listen-start` with audio also gets
-    `stop refused`, and its audio frames are dropped ([Voice](#voice-speech-to-text)). **The
+    `stop refused`, and its audio frames are dropped ([Voice](#voice-speech-to-text)). Each
+    kind of refusal is logged once per connection (not per press or audio frame), so a board
+    double-pressing again and again leaves a few lines, not a flood. **The
     board's overlay (#118) and its audio therefore reach the user's hub only with `--remote-talk`
     until its firmware speaks version 3 (epic #103)**;
   - the API with a compose token (sentences, No, dismiss) or the local key (`openshrimp say`,
@@ -1057,7 +1059,10 @@ nix develop -c bun run hub secret migrate file             # or systemd-creds; n
   if it is not usable here); otherwise the backend that holds secrets (so the hub and the CLI
   agree whatever their environments); otherwise the strongest here. Two that hold secrets (a
   migration cut short) give a warning; secrets in a `systemd-creds` that is gone give an error,
-  never an empty store. A hub whose store can't open still runs and says why.
+  never an empty store. A hub whose store can't open still runs and says why. Each
+  `systemd-creds` call is killed after 10 s (`RUN_TIMEOUT_MS`): a credentials service stuck at
+  boot makes the probe fail (the hub then picks the encrypted file) instead of keeping the hub,
+  and the board, off the network.
 - **`secret migrate <backend>`** copies every secret, reads each back, then removes them from
   the old one. Restart a running hub afterwards (it chose at start).
 - **Concurrency:** every write takes `<document>.lock` (a dead writer's lock is taken over), so
@@ -1182,7 +1187,14 @@ nix develop -c bun run hub connection remove mail        # its secrets stay (sec
   needed (`link`: `{encrypted, plain}`, how many connected devices are on each version) (nothing secret in it; `brain` is each role's state, e.g. `{"assistant": "off", "cheap": "off"}`;
   `talk` the talk state's name; `secrets` the store's backend and where its key is, e.g.
   `{"backend": "systemd-creds", "key": "host"}`, null when it could not open; `connections` their
-  names).
+  names). **Behind an `--allow-host` name** (or with a proxy's headers) only
+  `{ok, service, version}`: anyone on that network may ask, and an unpaired page learns no more
+  than that this is a hub.
+- **"From this machine"** (`fromThisMachine`, server.ts) is a loopback `Host` **and** none of a
+  proxy's headers (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`,
+  `Tailscale-User-Login`): a proxy such as `tailscale serve` may pass on a `Host` its client
+  chose, so `Host: 127.0.0.1` alone does not count. Opening pairing, the local key's unsigned
+  device and the full `/health` need it; a device that fails it counts as behind `--allow-host`.
 - `GET /api/say`, `POST /api/say`, `/api/say/answer`, `/api/say/dismiss`: the talk flow
   ([Talking to the brain](#talking-to-the-brain-the-talk-flow)). The lab uses it to know a hub served the page; `connect` to say the
   hub is already running (and on which port) instead of "start the hub".

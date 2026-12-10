@@ -8,6 +8,7 @@ import {
   encode,
   encodeAudioFrame,
   fromBase64url,
+  MAX_AUDIO_FRAME,
   pcm16Bytes,
   toBase64url,
 } from "@openshrimp/protocol";
@@ -355,6 +356,21 @@ describe("voice over the link: audio and talk follow one rule", () => {
     expect(reply).toMatchObject({ text: "You said: remind me to call the dentist at three" });
     expect(device.messages.some((m) => m.t === "stop")).toBe(false);
     expect(serving.hub.talkState().state).toBe("reply");
+  });
+
+  test("the largest audio frame fits inside a version 3 transport message (the socket stays open)", async () => {
+    const { serving, devices, hubKey, lanUrl } = withVoice();
+    devices.add("desk", desk.key);
+    const { device } = await secure(lanUrl, hubKey, desk, { extra: { audio: true } });
+    device.send({ t: "event", n: 1, kind: "listen-start", format: "pcm16", rate: 16000 });
+    // 4096 bytes (the header and 4091 bytes of audio; an odd length, dropped as malformed):
+    // sealed it is 4113 bytes on the WebSocket, which must not close the link.
+    const max = encodeAudioFrame(0, new Uint8Array(MAX_AUDIO_FRAME - 5));
+    expect(max.length).toBe(MAX_AUDIO_FRAME);
+    device.sendFrame(device.link!.sealBinary(max));
+    device.send({ t: "event", n: 2, kind: "listen-end" });
+    await device.until((m) => m.t === "ack" && m.n === 2);
+    expect(serving.hub.connectedDevices()).toHaveLength(1);
   });
 
   test("the same board on version 2 (not encrypted) is refused: stop refused, no sentence", async () => {

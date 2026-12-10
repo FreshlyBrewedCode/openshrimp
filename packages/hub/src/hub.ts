@@ -271,6 +271,14 @@ interface Session {
   refusing: boolean;
   /** The last `listen-start` streams audio (it had a `format`) and its `listen-end` is due. */
   audio: boolean;
+  /**
+   * Audio from this connection was dropped (it may not talk) and that was logged: once per
+   * connection, not per frame (a refused board streams ~50 frames a second until it hears
+   * `stop`, which would fill the shared refusal log and hide a real refusal behind its summary).
+   */
+  audioDropNoted: boolean;
+  /** The kinds of talk events refused on this connection and logged (once per kind). */
+  talkRefusalsNoted: Set<string>;
 }
 
 type ErrorCode = (typeof ERROR_CODES)[number];
@@ -816,6 +824,8 @@ export class Hub {
       who: null,
       refusing: false,
       audio: false,
+      audioDropNoted: false,
+      talkRefusalsNoted: new Set(),
     };
     this.devices.add(d);
     if (c) this.send(d, c.message);
@@ -924,8 +934,10 @@ export class Hub {
     if (!d.hello) return this.fatal(d, "hello-first", "say hello first (a binary frame came)");
     const device = describeDevice(d.who!);
     if (!mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) {
+      if (d.audioDropNoted) return;
+      d.audioDropNoted = true;
       this.refusals.line(
-        `voice: dropped audio from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}, ${d.link.secure ? "encrypted, not paired" : "not encrypted"}): audio crosses this link only paired and encrypted, or with serve --remote-talk`,
+        `voice: dropped audio from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}, ${d.link.secure ? "encrypted, not paired" : "not encrypted"}): audio crosses this link only paired and encrypted, or with serve --remote-talk (logged once per connection)`,
       );
       return;
     }
@@ -1070,9 +1082,14 @@ export class Hub {
       if (!this.talkListener) return this.error(d, "invalid", "this hub has no talk flow");
       if (!mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) {
         const what = { say: "sentence", talk: "talk answer" }[e.kind as string] ?? e.kind;
-        this.refusals.line(
-          `talk: refused a ${what} from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}, ${d.link.secure ? "encrypted, not paired" : "not encrypted"}): only devices on this machine or paired devices on an encrypted link may talk to the brain (serve --remote-talk opens it)`,
-        );
+        // Once per kind and connection: a refused board double-pressing again and again is not
+        // news after the first, and must not fill the shared refusal log.
+        if (!d.talkRefusalsNoted.has(what)) {
+          d.talkRefusalsNoted.add(what);
+          this.refusals.line(
+            `talk: refused a ${what} from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}, ${d.link.secure ? "encrypted, not paired" : "not encrypted"}): only devices on this machine or paired devices on an encrypted link may talk to the brain (serve --remote-talk opens it; logged once per connection)`,
+          );
+        }
         // Audio follows the same rule as talk: off this machine only paired on an encrypted
         // link (version 3), or with --remote-talk.
         if (e.kind === "listen-start" && e.format) this.send(d, { t: "stop", reason: "refused" });

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { mcpGrant, type AppManifest, type WidgetSpec } from "@openshrimp/schema";
-import { mayApproveOutside } from "../connections/approver.ts";
+import { mayApproveOutside, type AnswerSource } from "../connections/approver.ts";
 import { ConnectionProblem } from "../connections/client.ts";
 import { oneLine } from "../connections/elicit.ts";
 import { OUTSIDE_YES_REFUSED, type Clock, type Hub, type Log } from "../hub.ts";
@@ -630,13 +630,16 @@ export class AppMcp {
             shown = show();
             continue;
           }
-          const by = `device ${o.by.name ?? o.by.device}`;
+          const by = o.phone ? `phone ${o.by.name}` : `device ${o.by.name ?? o.by.device}`;
           if (o.value === "no") return finish({ yes: false, why: "no" });
-          const source = {
-            kind: "device" as const,
-            device: o.by.device,
-            encryptedAndPaired: o.encryptedAndPaired === true,
-          };
+          // The one rule for who may approve (connections/approver.ts), the phone included.
+          const source: AnswerSource = o.phone
+            ? { kind: "phone", name: o.by.name ?? "phone", trusted: true }
+            : {
+                kind: "device",
+                device: o.by.device,
+                encryptedAndPaired: o.encryptedAndPaired === true,
+              };
           if (mayApproveOutside(source)) return finish({ yes: true, by });
           this.o.log(
             `app ${app.id}: a yes for ${connection}/${tool} from ${by} does not count (not an encrypted, paired link); the question stays open`,

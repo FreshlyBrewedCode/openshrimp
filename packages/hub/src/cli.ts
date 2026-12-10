@@ -31,6 +31,7 @@ import { brainCommand, cheapCommand, sayCommand, TALK_HELP } from "./cli-talk.ts
 import { VOICE_HELP, voiceCommand } from "./cli-voice.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { pairCommand } from "./cli-pair.ts";
+import { PHONE_HELP, phoneCommand } from "./cli-phone.ts";
 import { DeviceStore } from "./devices.ts";
 import { loadLinkKey } from "./link-key.ts";
 import { openSecretStore, redactSecrets, secretsLine, type SecretStore } from "./secrets/index.ts";
@@ -49,7 +50,7 @@ Commands:
                                  agents API only. assistant: also composes the screen over MCP
   token list                     List tokens and their role (never the secrets)
   token revoke <id|name>         Revoke a token
-${DEVICE_HELP}  connect claude-code [--role assistant|watched]
+${DEVICE_HELP}${PHONE_HELP}  connect claude-code [--role assistant|watched]
                                  Set up Claude Code: token, client file, plugin, and for the
                                  assistant the MCP server (asks for the role when not given)
   disconnect claude-code         Undo all of it
@@ -76,8 +77,14 @@ Options:
                       encrypted link, protocol version 3)
   --dev               serve: the development flag: the simulator (unsigned, or unpaired on
                       version 3) gets in on loopback without pairing. Never on a hub you use
+  --public-url <url>  serve: the address phones use for this hub (https://<name>[:port]; env
+                      OPENSHRIMP_PUBLIC_URL): what openshrimp phone puts in its link. Default:
+                      https://<the one --allow-host>, else this computer only
+  --app-plain-http    serve: also serve the phone app on plain HTTP away from this computer (its
+                      code then travels in clear). Off: HTTPS (a proxy's X-Forwarded-Proto) or loopback
+  --url <address>     phone: the address the phone should use (default: the hub's --public-url)
   --keep-open         device pair: keep the window open for the next shrimp
-  --name <name>       device pair: the new device's name (else asked)
+  --name <name>       device pair, phone: the new device's name (else asked)
   --voice-idle <min>  serve: speech to text stops this many minutes after its last use (default
                       10, env OPENSHRIMP_VOICE_IDLE); it loads again when a device listens
   --format <f>        voice transcribe, voice say: pcm16 (default) or ima-adpcm
@@ -141,6 +148,7 @@ const STRING_OPTIONS = new Set([
   "oauth-client",
   "oauth-client-metadata",
   "scope",
+  "public-url",
 ]);
 const BOOLEAN_OPTIONS = new Set([
   "no-mcp",
@@ -157,6 +165,7 @@ const BOOLEAN_OPTIONS = new Set([
   "dev",
   "oauth",
   "no-browser",
+  "app-plain-http",
 ]);
 const LITERAL = "\u0000literal:";
 
@@ -245,6 +254,8 @@ async function main(argv: string[]): Promise<number> {
       "oauth-client-metadata": { type: "string" },
       scope: { type: "string", multiple: true },
       "no-browser": { type: "boolean", default: false },
+      "public-url": { type: "string" },
+      "app-plain-http": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -319,6 +330,18 @@ async function main(argv: string[]): Promise<number> {
       dataDir: dataDir(values["data-dir"]),
       store,
       keepOpen: values["keep-open"],
+      ...(values.name !== undefined ? { name: values.name } : {}),
+      ask: askLine,
+    });
+  }
+
+  if (command === "phone" && !action) {
+    if (port === 0) throw new Error("phone needs the hub's real port (not 0)");
+    return phoneCommand({
+      port,
+      dataDir: dataDir(values["data-dir"]),
+      store: new DeviceStore(configDir(values["config-dir"])),
+      ...(values.url !== undefined ? { url: values.url } : {}),
       ...(values.name !== undefined ? { name: values.name } : {}),
       ask: askLine,
     });
@@ -503,6 +526,9 @@ async function main(argv: string[]): Promise<number> {
       console.error(`openshrimp: ${line}`),
     );
     const devices = new DeviceStore(configDir(values["config-dir"]));
+    const publicUrl = publicUrlOf(values["public-url"] ?? process.env.OPENSHRIMP_PUBLIC_URL);
+    if (publicUrl && !allowHosts.includes(new URL(publicUrl).hostname))
+      allowHosts.push(new URL(publicUrl).hostname);
     const linkKey = loadLinkKey(configDir(values["config-dir"]));
     // The secret store: which backend, said at start. A hub without one still runs (nothing
     // uses it yet); the line says why.
@@ -540,6 +566,8 @@ async function main(argv: string[]): Promise<number> {
       agentsOrder: order,
       voiceIdleMs: voiceIdle(values["voice-idle"]),
       secrets,
+      ...(publicUrl ? { publicUrl } : {}),
+      appPlainHttp: values["app-plain-http"],
     });
     // Handlers first: a SIGTERM right after the banner (a test, a supervisor) stops it cleanly.
     const stopped = new Promise<number>((resolve) => {
@@ -559,6 +587,9 @@ async function main(argv: string[]): Promise<number> {
         : "  app     not built: run `bun run app:build` to serve the phone app at /app/",
     );
     console.log(`  device  ws://127.0.0.1:${serving.port}/device`);
+    console.log(
+      `  phone   openshrimp phone  (enrol a phone; it uses ${publicUrl ?? (allowHosts.length === 1 ? `https://${allowHosts[0]}` : "this computer only: --public-url https://<name>")})`,
+    );
     console.log(
       `  link    key ${linkKey.fingerprint}  (protocol version 3: /device?v=3, encrypted)`,
     );
@@ -601,6 +632,24 @@ async function main(argv: string[]): Promise<number> {
 
   console.error(`unknown command: ${positionals.join(" ")}\n\n${HELP}`);
   return 1;
+}
+
+/** `--public-url`: an https (or loopback http) origin, or nothing. */
+function publicUrlOf(raw: string | undefined): string | undefined {
+  const t = raw?.trim();
+  if (!t) return undefined;
+  let u: URL;
+  try {
+    u = new URL(t);
+  } catch {
+    throw new Error(`--public-url: "${t}" is not an address (https://<name>[:port])`);
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback))
+    throw new Error(
+      `--public-url: "${t}" is not https:// (the phone app needs HTTPS away from this computer)`,
+    );
+  return u.origin;
 }
 
 /** One line from the terminal (null at the end of input). Not echoed anywhere else. */

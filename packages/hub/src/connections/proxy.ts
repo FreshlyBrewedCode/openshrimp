@@ -15,6 +15,7 @@ import {
 import { SignIns, type SignInState } from "./oauth/index.ts";
 import {
   connectionsStamp,
+  ConnectionsError,
   readConnections,
   updateConnections,
   type Connection,
@@ -405,6 +406,7 @@ export class Connections {
         ? await this.o.asker.askOutside({
             tool: `${label} (setting)`,
             loosening: true,
+            loosen: { connection: c, tool: t },
             question: cut(`Let ${c} ${toolWords(tool)} without asking from now on?`, REPLY_LIMIT),
           })
         : { yes: false, why: "nobody" };
@@ -457,6 +459,37 @@ export class Connections {
   }
 
   // ---------- tool lists ----------
+
+  /** The tool list as last fetched, without reaching the server (the phone's view, ADR 0014). */
+  knownTools(name: string): ToolInfo[] | null {
+    return this.get(name) ? this.cached(name) : null;
+  }
+
+  /**
+   * The owner sets a tool to run or ask from the phone (ADR 0014; the user's decision of
+   * 2026-12-10, #104: a paired phone is trusted, so loosening applies at once too, with an undo
+   * on the phone). Returns the setting before, for the undo. Logged as an audit line with the
+   * phone's name. Throws a `ConnectionsError` for an unknown connection or tool.
+   */
+  async setByOwner(
+    c: string,
+    t: string,
+    to: ToolSetting,
+    by: string,
+  ): Promise<{ before: ToolSetting; after: ToolSetting }> {
+    const conn = this.get(c);
+    if (!conn) throw new ConnectionsError(`no connection "${c}"`);
+    const tool =
+      this.cached(c)?.find((x) => x.name === t) ??
+      (t in conn.tools ? { name: t, readOnly: false, inputSchema: {} } : undefined);
+    if (!tool) throw new ConnectionsError(`${c} has no tool "${t}"`);
+    const before = settingOf(conn, tool);
+    if (before !== to) await this.write(c, t, to);
+    this.log(
+      `audit: connection ${c}/${t}: set to ${to} by ${by}${before === to ? " (it was already)" : ` (was ${before})`}`,
+    );
+    return { before, after: to };
+  }
 
   private cached(name: string): ToolInfo[] | null {
     const m = this.memo.get(name);

@@ -109,6 +109,45 @@ export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T
   }
 }
 
+/**
+ * `withLock` for code that cannot wait asynchronously (`devices.json`, written by the CLI and,
+ * since the phone pairs shrimps, by the hub): the same lock file, waiting by blocking for a few
+ * milliseconds at a time.
+ */
+export function withLockSync<T>(file: string, fn: () => T): T {
+  const lock = `${file}.lock`;
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    try {
+      const fd = openSync(lock, "wx", 0o600);
+      writeSync(fd, String(process.pid));
+      closeSync(fd);
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+    try {
+      const pid = Number(readFileSync(lock, "utf8"));
+      const age = Date.now() - statSync(lock).mtimeMs;
+      if ((pid > 0 && !alive(pid)) || age > STALE_MS) {
+        unlinkSync(lock);
+        continue;
+      }
+    } catch {
+      continue;
+    }
+    if (Date.now() > deadline) throw new Error(`${lock} is held by another process; try again`);
+    Atomics.wait(nap, 0, 0, 5 + Math.random() * 20);
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
 /** Write `data` to `file` atomically (a temp file, fsync, rename), mode 0600. */
 export function writeAtomic(file: string, data: string | Uint8Array) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });

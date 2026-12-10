@@ -129,13 +129,13 @@ export interface BrainsOptions {
  * (the resumed session gets the new one). See docs/agents/hub.md.
  */
 export class Brains {
-  readonly roles: LoadedRoles;
+  roles: LoadedRoles;
   private readonly brains = new Map<BrainRole, Brain>();
   private readonly token = `osh_brain_${randomBytes(32).toString("base64url")}`;
   private readonly tokenHash = hash(this.token);
   private readonly reasons = new Map<BrainRole, string>();
 
-  constructor(opts: BrainsOptions) {
+  constructor(private readonly opts: BrainsOptions) {
     const log = opts.log ?? (() => {});
     this.roles = loadRoles(opts.configDir);
     if (!this.roles.ok) {
@@ -153,19 +153,43 @@ export class Brains {
         this.reasons.set(role, "needs a data dir");
         continue;
       }
-      const dataDir = opts.dataDir;
-      const brain = opts.make
-        ? opts.make(role, config, this.token)
-        : "api" in config
-          ? new ApiBrain(config.api)
-          : makeAcpBrain(role, config.acp, {
-              dataDir,
-              mcp: () => ({ url: opts.mcpUrl(), token: this.token }),
-              log,
-            });
-      this.brains.set(role, brain);
+      this.brains.set(role, this.make(role, config, opts.dataDir));
       log(`brain: ${role} is ${describeProvider(config, role)}; it starts on first use`);
     }
+  }
+
+  private make(role: BrainRole, config: ProviderConfig, dataDir: string): Brain {
+    const opts = this.opts;
+    return opts.make
+      ? opts.make(role, config, this.token)
+      : "api" in config
+        ? new ApiBrain(config.api)
+        : makeAcpBrain(role, config.acp, {
+            dataDir,
+            mcp: () => ({ url: opts.mcpUrl(), token: this.token }),
+            log: opts.log ?? (() => {}),
+          });
+  }
+
+  /**
+   * A role's provider changed (the owner's phone, ADR 0014; `brain.json` is written by the
+   * caller): the role's brain is stopped and a new one made, which starts on first use. Refused
+   * while that brain works (a turn would be cut off): `busy`.
+   */
+  async reconfigure(role: BrainRole, config: ProviderConfig): Promise<"done" | "busy" | "no-data"> {
+    if (!this.opts.dataDir) return "no-data";
+    const old = this.brains.get(role);
+    const state = old?.status().state;
+    if (state === "busy" || state === "starting") return "busy";
+    await old?.stop().catch(() => {});
+    this.brains.set(role, this.make(role, config, this.opts.dataDir));
+    this.reasons.delete(role);
+    if (this.roles.ok)
+      this.roles = { ...this.roles, exists: true, roles: { ...this.roles.roles, [role]: config } };
+    this.opts.log?.(
+      `brain: ${role} is now ${describeProvider(config, role)}; it starts on first use`,
+    );
+    return "done";
   }
 
   /** The brain for a role, or null when the role has none. */

@@ -12,14 +12,16 @@ import { join } from "node:path";
 import { fromBase64url, HUB_ID_BYTES, KEY_BYTES, toBase64url } from "@openshrimp/protocol";
 import { z } from "zod";
 import { fingerprint, isSmallOrderKey, type DeviceDirectory, type Paired } from "./device-auth.ts";
+import { withLockSync } from "./secrets/document.ts";
 
 /**
- * Paired devices (ADR 0009, step 1: pairing by hand). Only public keys, no secrets, in
- * `<config dir>/devices.json` (mode 0600, written atomically next to `tokens.json`). Only the CLI
- * (`openshrimp device add|remove`) writes it; a running hub reads it on every sign-in and
- * watches it, so a removed device is closed at once and an added one can sign in without a
- * restart. The hub never writes it: a hub rewriting the list could put back a device the CLI
- * just removed (or lose one it just added).
+ * Paired devices (ADR 0009, step 1: pairing by hand) and phones (ADR 0014). Only public keys, no
+ * secrets, in `<config dir>/devices.json` (mode 0600, written atomically next to `tokens.json`).
+ * The CLI writes it (`openshrimp device add|pair|remove`, `openshrimp phone`), and since the phone
+ * pairs and forgets shrimps (ADR 0014) the hub does too; both read, change and replace it under
+ * its lock file (`devices.json.lock`), so neither puts back what the other just removed. A running
+ * hub reads it on every sign-in and watches it, so a removed device is closed at once and an
+ * added one can sign in without a restart.
  *
  * "Last seen" times are the hub's alone, in `devices-seen.json` (written atomically, only by the
  * hub; missing, corrupt or naming unknown devices is fine). `device list` merges the two files.
@@ -53,6 +55,13 @@ const DeviceRecord = z.object({
    * `openshrimp device trust <name> on|off`; an earlier hub skips it.
    */
   trusted: z.boolean().optional(),
+  /**
+   * What the key is (ADR 0014): `phone` for a phone enrolled by `openshrimp phone`, which signs
+   * in with the owner role only (and never as a device); absent: a device (a shrimp or the
+   * simulator). Set by the enrolment window, never claimed by the key. An earlier hub skips it
+   * (its schema strips unknown keys), so the file stays readable on a rollback.
+   */
+  kind: z.string().optional(),
 });
 /** A device as `list` shows it: `lastSeen` merged from `devices-seen.json`. */
 export type DeviceRecord = Omit<z.infer<typeof DeviceRecord>, "lastSeen"> & {
@@ -69,6 +78,16 @@ const HubFile = z.object({ version: z.literal(1), id: z.string() });
  */
 export function isSimulator(d: { firmware?: string }): boolean {
   return d.firmware?.startsWith("lab") ?? false;
+}
+
+/** A phone (ADR 0014): enrolled by `openshrimp phone`, the owner role only. */
+export function isPhone(d: { kind?: string }): boolean {
+  return d.kind === "phone";
+}
+
+/** What a record is, for `device list`: `phone`, `simulator` or `shrimp`. */
+export function kindOf(d: { kind?: string; firmware?: string }): "phone" | "simulator" | "shrimp" {
+  return isPhone(d) ? "phone" : isSimulator(d) ? "simulator" : "shrimp";
 }
 
 /**
@@ -151,6 +170,10 @@ export class DeviceStore implements DeviceDirectory {
 
   /** Pair a device by hand. Names and keys are unique. */
   add(name: string, key: string, now = new Date()): DeviceRecord {
+    return this.locked(() => this.addLocked(name, key, now));
+  }
+
+  private addLocked(name: string, key: string, now: Date): DeviceRecord {
     const n = name.trim();
     if (!NAME.test(n))
       throw new Error("a device name is 1 to 40 letters, digits, dots, dashes or _");
@@ -181,10 +204,20 @@ export class DeviceStore implements DeviceDirectory {
     info: { via: "code" | "qr"; device: string; profile: string; firmware: string },
     now = new Date(),
   ): { record: DeviceRecord; again: boolean } {
+    return this.locked(() => this.pairLocked(name, key, info, now));
+  }
+
+  private pairLocked(
+    name: string,
+    key: string,
+    info: { via: "code" | "qr"; device: string; profile: string; firmware: string },
+    now: Date,
+  ): { record: DeviceRecord; again: boolean } {
     const k = parseDeviceKey(key);
     const all = this.readDevices();
     const at = now.toISOString();
     const same = all.find((d) => d.key === k);
+    if (same && isPhone(same)) throw new Error(`this key is paired as the phone "${same.name}"`);
     if (same) {
       const record = { ...same, ...info, pairedAt: at };
       this.write(all.map((d) => (d === same ? record : d)));
@@ -207,6 +240,43 @@ export class DeviceStore implements DeviceDirectory {
     return { record: { ...record, lastSeen: null }, again: false };
   }
 
+  /**
+   * Store a phone that enrolled (`openshrimp phone`, ADR 0014): kind `phone`, set here by the
+   * enrolment, never claimed by the key. No `via` (an earlier hub's schema knows only `code` and
+   * `qr` there, and must still read the file). A key paired already (as anything) is refused: a
+   * phone makes a new key for every enrolment.
+   */
+  enrol(
+    name: string,
+    key: string,
+    info: { device: string; profile: string; firmware: string },
+    now = new Date(),
+  ): DeviceRecord {
+    return this.locked(() => {
+      const k = parseDeviceKey(key);
+      const all = this.readDevices();
+      const same = all.find((d) => d.key === k);
+      if (same) throw new Error(`this key is already paired as "${same.name}"`);
+      const n = name.trim();
+      if (!NAME.test(n))
+        throw new Error("a device name is 1 to 40 letters, digits, dots, dashes or _");
+      if (all.some((d) => d.name === n))
+        throw new Error(`a device named "${n}" exists; choose another name`);
+      const at = now.toISOString();
+      const record = {
+        name: n,
+        key: k,
+        fingerprint: fingerprint(k),
+        added: at,
+        pairedAt: at,
+        kind: "phone",
+        ...info,
+      };
+      this.write([...all, record]);
+      return { ...record, lastSeen: null };
+    });
+  }
+
   /** A free name for a new device: `base`, else `base-2`, `base-3`, … */
   freeName(base: string): string {
     const taken = new Set(this.readDevices().map((d) => d.name));
@@ -221,10 +291,12 @@ export class DeviceStore implements DeviceDirectory {
 
   /** Unpair a device by name. A running hub closes its connection. */
   remove(name: string): DeviceRecord | null {
-    const all = this.readDevices();
-    const gone = all.find((d) => d.name === name) ?? null;
-    if (gone) this.write(all.filter((d) => d !== gone));
-    return gone && { ...gone, lastSeen: null };
+    return this.locked(() => {
+      const all = this.readDevices();
+      const gone = all.find((d) => d.name === name) ?? null;
+      if (gone) this.write(all.filter((d) => d !== gone));
+      return gone && { ...gone, lastSeen: null };
+    });
   }
 
   /**
@@ -232,12 +304,19 @@ export class DeviceStore implements DeviceDirectory {
    * Returns the record, or null when no device has that name.
    */
   trust(name: string, on: boolean): DeviceRecord | null {
-    const all = this.readDevices();
-    const it = all.find((d) => d.name === name);
-    if (!it) return null;
-    const record = { ...it, trusted: on };
-    this.write(all.map((d) => (d === it ? record : d)));
-    return { ...record, lastSeen: null };
+    return this.locked(() => {
+      const all = this.readDevices();
+      const it = all.find((d) => d.name === name);
+      if (!it) return null;
+      const record = { ...it, trusted: on };
+      this.write(all.map((d) => (d === it ? record : d)));
+      return { ...record, lastSeen: null };
+    });
+  }
+
+  /** Read, change and replace `devices.json` under its lock (the CLI and the hub both write it). */
+  private locked<T>(fn: () => T): T {
+    return withLockSync(this.file, fn);
   }
 
   // ---------- DeviceDirectory (what the hub uses) ----------
@@ -257,6 +336,7 @@ export class DeviceStore implements DeviceDirectory {
             key: d.key,
             fingerprint: d.fingerprint,
             trusted: trustOf(d),
+            ...(isPhone(d) ? { phone: true } : {}),
             // Paired by code: no clear-text sign-in for this key (device-auth.ts).
             ...(d.via ? { encryptedOnly: true } : {}),
           }

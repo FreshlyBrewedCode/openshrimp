@@ -7,7 +7,8 @@ import { SAY_KEY_FILE } from "./server.ts";
 /**
  * `openshrimp device pair` (#125, ADR 0010 section 3): open the running hub's pairing window,
  * wait for a shrimp, ask for the six digits it shows, then for a name; write the device into
- * `devices.json` (the CLI stays its single writer) and let the hub tell the shrimp.
+ * `devices.json` (the CLI writes it for its own flows, under the file's lock) and let the hub
+ * tell the shrimp.
  *
  * It reaches the hub over loopback with the hub's local key (`<data dir>/brain/say.key`, as
  * `openshrimp say` does), so it needs the same `--port`, `--data-dir` and `--config-dir` as
@@ -203,7 +204,9 @@ async function askCode(ask: PairOptions["ask"], out: Out): Promise<string | null
 
 /** Store the device (devices.json) and return its name; a key paired before keeps its name. */
 async function store(o: PairOptions, d: NewDevice, out: Out, err: Out): Promise<string | null> {
-  const info = { via: d.via, device: d.device, profile: d.profile, firmware: d.firmware };
+  // The shrimps' window takes `code` and `qr` only (pairing.ts `accepts`).
+  const via = d.via === "qr" ? ("qr" as const) : ("code" as const);
+  const info = { via, device: d.device, profile: d.profile, firmware: d.firmware };
   const known = o.store.nameOf(d.key);
   if (known) {
     o.store.pair(known, d.key, info);

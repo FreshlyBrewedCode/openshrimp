@@ -51,10 +51,17 @@ export const STEP_TIMEOUT_MS = 15_000;
 /** After `paired` the device closes and reconnects; the hub closes the link itself after this. */
 export const PAIRED_LINGER_MS = 3_000;
 
-/** What the user brought from the shrimp. */
+/**
+ * What the user brought from the shrimp, or (a phone's enrolment, ADR 0014) the secret the hub
+ * drew for `openshrimp phone`, which the phone brings.
+ */
 export type PairingSecret =
   | { via: "code"; digits: string }
-  | { via: "qr"; secret: Uint8Array; deviceKey: Uint8Array };
+  | { via: "qr"; secret: Uint8Array; deviceKey: Uint8Array }
+  | { via: "join"; secret: Uint8Array };
+
+/** How a secret came, by kind. */
+export type PairingVia = PairingSecret["via"];
 
 /** A shrimp holds the window's slot and waits for its secret. */
 export interface PendingPairing {
@@ -73,7 +80,7 @@ export interface NewDevice {
   device: string;
   profile: string;
   firmware: string;
-  via: "code" | "qr";
+  via: PairingVia;
 }
 
 export type PairingEvent =
@@ -93,7 +100,8 @@ export interface PairingFlow {
   secret(pending: PendingPairing, signal: AbortSignal): Promise<PairingSecret>;
   /**
    * The name the device is stored under. The flow stores it first (the CLI flow writes
-   * `devices.json`, its single writer); the core then checks the store and tells the device.
+   * `devices.json`; the phone's flow, owner/pair-flow.ts, has the hub write it, under its lock);
+   * the core then checks the store and tells the device.
    */
   name(device: NewDevice, signal: AbortSignal): Promise<string>;
   /** Progress and the result, for the person. */
@@ -154,8 +162,25 @@ export class Pairing {
        * paired the old way asks to pair (hub.ts `pairingWindow`).
        */
       onWindow?: (open: boolean) => void;
+      /**
+       * The secrets this core takes (default: a shrimp's, `code` and `qr`). The phone's core takes
+       * `join` alone (ADR 0014): a phone's window and a shrimp's are two cores, so a shrimp asking
+       * to pair never takes the phone's slot or costs it an attempt, and the reverse.
+       */
+      accepts?: readonly PairingVia[];
+      /** The log's word for this core (default "pairing"; the phone's: "phone"). */
+      label?: string;
     },
   ) {}
+
+  /** @internal */
+  accepts(via: PairingVia): boolean {
+    return (this.opts.accepts ?? ["code", "qr"]).includes(via);
+  }
+
+  private say(line: string) {
+    this.opts.log(`${this.opts.label ?? "pairing"}: ${line}`);
+  }
 
   /** Is a window open? */
   get isOpen(): boolean {
@@ -178,8 +203,8 @@ export class Pairing {
     };
     this.window = w;
     w.cancelTimer = this.opts.clock.later(ms, () => this.close("time", w));
-    this.opts.log(
-      `pairing: window open for ${Math.round(ms / 60_000)} min${w.keepOpen ? " (kept open after a pairing)" : ""}`,
+    this.say(
+      `window open for ${Math.round(ms / 60_000)} min${w.keepOpen ? " (kept open after a pairing)" : ""}`,
     );
     flow.report({ kind: "open", until, keepOpen: w.keepOpen });
     this.opts.onWindow?.(true);
@@ -193,7 +218,7 @@ export class Pairing {
     w.cancelTimer();
     if (w.busy instanceof Session) w.busy.end();
     w.busy = null;
-    this.opts.log(`pairing: window closed (${reason})`);
+    this.say(`window closed (${reason})`);
     w.flow.report({ kind: "closed", reason });
     this.opts.onWindow?.(false);
   }
@@ -235,14 +260,14 @@ export class Pairing {
   failed(w: Window) {
     w.failures++;
     const left = MAX_FAILURES - w.failures;
-    this.opts.log(`pairing: the code did not match (${w.failures} of ${MAX_FAILURES})`);
+    this.say(`the code did not match (${w.failures} of ${MAX_FAILURES})`);
     w.flow.report({ kind: "wrong-code", failures: w.failures, left: Math.max(0, left) });
     if (left <= 0) this.close("failures", w);
   }
 
   /** @internal Paired: the window closes unless kept open. */
   paired(w: Window, name: string, fp: string) {
-    this.opts.log(`pairing: paired ${name} (${fp})`);
+    this.say(`paired ${name} (${fp})`);
     w.flow.report({ kind: "paired", name, fingerprint: fp });
     if (!w.keepOpen) this.close("done", w);
   }
@@ -256,8 +281,8 @@ export class Pairing {
     return this.opts.clock;
   }
   /** @internal */
-  get log() {
-    return this.opts.log;
+  log(line: string) {
+    this.say(line);
   }
   /** @internal */
   lookup(key: string) {
@@ -288,7 +313,9 @@ class Session implements PairingSessionHandle {
   ) {}
 
   run() {
-    this.core.log(`pairing: a shrimp asks to pair (${this.channel.where})`);
+    this.core.log(
+      `a ${this.core.accepts("join") ? "phone" : "shrimp"} asks to pair (${this.channel.where})`,
+    );
     this.w.flow.report({ kind: "asking", ...this.pending });
     this.w.flow.secret(this.pending, this.abort.signal).then(
       (secret) => this.start(secret),
@@ -299,6 +326,8 @@ class Session implements PairingSessionHandle {
   /** The person's secret arrived: SPAKE2 side A (the crate's `HubPake`), `pake-start`. */
   private start(secret: PairingSecret) {
     if (this.step !== "secret") return;
+    // A secret of the other kind of window (a phone's in a shrimp's, a shrimp's in a phone's).
+    if (!this.core.accepts(secret.via)) return this.drop(`a ${secret.via} secret in this window`);
     let bytes: Uint8Array;
     if (secret.via === "code") {
       if (!/^\d{6}$/.test(secret.digits)) return this.drop("not six digits");
@@ -419,7 +448,7 @@ class Session implements PairingSessionHandle {
   /** Ended without a pairing and without a wrong code (dropped, timed out, out of order). */
   private drop(why: string) {
     if (this.step === "done") return;
-    this.core.log(`pairing: the attempt ended (${why})`);
+    this.core.log(`the attempt ended (${why})`);
     this.finish();
     this.w.flow.report({ kind: "dropped" });
   }

@@ -25,7 +25,13 @@ import type { Pairing, PairingSessionHandle } from "./pairing.ts";
  * **Pair mode** (`NX`), with a window open: this is the pairing core's transport (pairing.ts).
  * It claims the window's slot, answers with frame 2 (the hub's static key inside), and hands the
  * core the encrypted channel; the `pake-*` and `pair` messages go to the core, never to the hub
- * core. After `paired` the device closes and comes back in connect mode.
+ * core. After `paired` the device closes and comes back in connect mode. `/device?v=3&join`
+ * (`socket.join`) asks for the **phone's enrolment window** instead (ADR 0014): a second core
+ * that takes only a phone's `join` secret.
+ *
+ * **The owner role** (ADR 0014): on a connect-mode link the first message decides the role. An
+ * `owner-hello` hands the link to the owner role (owner/service.ts), and the hub core lets go of
+ * it without a word; anything else stays with the hub core as before.
  */
 
 export const FRAME1_TIMEOUT_MS = 5000;
@@ -37,12 +43,42 @@ export interface SecureSocket {
   remote?: string;
   lan?: boolean;
   proxied?: boolean;
+  /**
+   * It asked for `/device?v=3&join`: a pair-mode link for the phone's enrolment window (ADR
+   * 0014), not a shrimp's. Only routes; proves nothing.
+   */
+  join?: boolean;
+}
+
+/** What the owner role (owner/session.ts) gets for a link whose first message is `owner-hello`. */
+export interface OwnerLinkIo {
+  /** The handshake hash `h`: the phone's signature binds to it. */
+  hash: Uint8Array;
+  send(text: string): void;
+  close(): void;
+  /** For the log. */
+  where: string;
+}
+
+/** The owner role's side of one link. */
+export interface OwnerHandle {
+  receive(text: string): void;
+  closed(): void;
+}
+
+/** Where the owner role lives (owner/service.ts). */
+export interface OwnerRole {
+  connect(io: OwnerLinkIo): OwnerHandle;
 }
 
 export class HubLinkSession {
   private link: SecureLink | null = null;
   private handle: DeviceHandle | null = null;
   private pairing: PairingSessionHandle | null = null;
+  private owner: OwnerHandle | null = null;
+  /** A text message came on the connect-mode link (it decided the role). */
+  private routed = false;
+  private hash: Uint8Array | null = null;
   private done = false;
   private cancelTimer: () => void;
 
@@ -63,6 +99,10 @@ export class HubLinkSession {
        * asks every few seconds, so the hub keeps these to a line a minute.
        */
       pairRefusal?: Log;
+      /** The phone's enrolment core (`openshrimp phone`); absent: `?join` is always refused. */
+      phonePairing?: Pairing;
+      /** The owner role; absent: `owner-hello` reaches the hub core, which refuses it. */
+      owner?: OwnerRole;
     },
   ) {
     this.cancelTimer = opts.clock.later(FRAME1_TIMEOUT_MS, () => {
@@ -101,6 +141,8 @@ export class HubLinkSession {
       this.handle = null;
       this.pairing?.closed();
       this.pairing = null;
+      this.owner?.closed();
+      this.owner = null;
       return;
     }
     if (this.pairing) {
@@ -108,6 +150,36 @@ export class HubLinkSession {
       if (opened.kind === "text") this.pairing.receive(opened.text);
       else this.pairing.receive("");
       return;
+    }
+    if (this.owner) {
+      if (opened.kind === "text") this.owner.receive(opened.text);
+      return;
+    }
+    // The first message decides the role (ADR 0014): `owner-hello` is a phone's, and the link
+    // goes to the owner role (the hub core lets go of it without a word); anything else stays
+    // with the hub core, as before.
+    if (!this.routed && opened.kind === "text") {
+      this.routed = true;
+      if (this.opts.owner && peekType(opened.text) === "owner-hello") {
+        this.handle?.closed("owner role");
+        this.handle = null;
+        const s = this.opts.socket;
+        const link = this.link!;
+        this.owner = this.opts.owner.connect({
+          hash: this.hash!,
+          where: this.where(),
+          send: (text) => {
+            if (!this.done) s.sendBinary(link.sealText(text));
+          },
+          close: () => {
+            if (this.done) return;
+            this.done = true;
+            s.close(4000, "");
+          },
+        });
+        this.owner.receive(opened.text);
+        return;
+      }
     }
     // The two kinds carry what version 2's text and binary WebSocket frames carry: a JSON
     // message, or voice's binary frame (#119). Kinds of a newer peer are ignored.
@@ -123,14 +195,21 @@ export class HubLinkSession {
     } catch (e) {
       return this.refuse(`frame 1: ${(e as Error).message}`);
     }
-    const slot =
-      accepted.mode === MODE.pair ? (this.opts.pairing?.claim(this.where()) ?? null) : null;
+    // `?join`: the phone's enrolment window, a core of its own; else a shrimp's window.
+    const core = this.opts.socket.join ? this.opts.phonePairing : this.opts.pairing;
+    const slot = accepted.mode === MODE.pair ? (core?.claim(this.where()) ?? null) : null;
     if (accepted.mode === MODE.pair && !slot) {
       accepted.free();
       return this.refuse(
-        "pair mode: no pairing window is open, or another shrimp holds it",
+        this.opts.socket.join
+          ? "pair mode (a phone): no enrolment is open (openshrimp phone), or another phone holds it"
+          : "pair mode: no pairing window is open, or another shrimp holds it",
         this.opts.pairRefusal ?? this.opts.refusal,
       );
+    }
+    if (accepted.mode !== MODE.pair && this.opts.socket.join) {
+      accepted.free();
+      return this.refuse("?join asks for pair mode");
     }
     const intro: HubIntro = {
       t: "hub",
@@ -148,6 +227,7 @@ export class HubLinkSession {
     this.cancelTimer();
     this.link = new SecureLink(established.takeLink());
     const hash = established.hash;
+    this.hash = hash;
     this.opts.socket.sendBinary(established.frame);
     established.free();
     const s = this.opts.socket;
@@ -191,5 +271,16 @@ export class HubLinkSession {
     this.handle = null;
     this.pairing?.closed();
     this.pairing = null;
+    this.owner?.closed();
+    this.owner = null;
+  }
+}
+
+/** The `t` of a JSON message, if it has one. */
+function peekType(text: string): unknown {
+  try {
+    return (JSON.parse(text) as { t?: unknown } | null)?.t;
+  } catch {
+    return undefined;
   }
 }

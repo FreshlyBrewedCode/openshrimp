@@ -423,7 +423,7 @@ sentence for the talk flow (`packages/hub/src/voice/`, #119; epic #102, spike #8
 leaves the hub and is never written to disk.
 
 ```
- device ── listen-start {format} ──▶ intake (in order, gaps counted, the start-up click dropped, ≤ 30 s)
+ device ── listen-start {format} ──▶ intake (in order, gaps counted, ≤ 30 s; `ack` at once)
         ── audio frames ─────────▶      │                              talk: listening
         ── listen-end ───────────▶ voice detector (Silero) ─ no speech ─▶ idle, quietly
                                         │ speech

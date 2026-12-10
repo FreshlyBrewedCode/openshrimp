@@ -615,7 +615,7 @@ describe("failures a person can fix: a stale widget and one line, not a run that
       mark: "warning",
     });
     expect(stale.spec.elements.stale!.props).toEqual({
-      text: 'mail: the secret "mcp/mail/token" is mi…',
+      text: "mail: fix at the hub",
     });
     expect(stale.state).toEqual({ count: 2 });
     expect(w.hub.snapshot().scene).toBeDefined();

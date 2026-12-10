@@ -245,6 +245,8 @@ The user's connections (mail, calendar, ...) are reachable as tools.mcp.call("ma
   changes that depend on it, and keep scheduled functions idempotent.
 - When a call is not allowed (a No, a limit, a service that needs the user at the hub) it
   throws; the hub shows the app's widgets as stale and app_list says why. Do not retry in code.
+- To show a value right away and keep it current, read it in a load (loads run when the app
+  starts, also right after the user approves it); a trigger every 5m first runs after 5 minutes.
 - Runs that call tools.mcp get 60 s; each call 30 s; at most 10 calls per run and 60 per hour
   per app and connection (a load every 5 minutes is fine).
 

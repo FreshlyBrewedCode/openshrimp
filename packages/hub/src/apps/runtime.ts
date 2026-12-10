@@ -1286,16 +1286,17 @@ const approveFix = (id: string) => `openshrimp app approve ${id}`;
 
 /**
  * A calm widget of an app whose connection has a problem a person fixes: a quiet notice (calm
- * surface) with the warning badge, its value as last shown, and the problem in its Detail line
- * (full screen). Needs-you and notice widgets are left as they are. Null when the stale form
+ * surface) with the warning badge, its value as last shown, and "mail: fix at the hub"
+ * in its Detail line (full screen). Needs-you and notice widgets are left as they are. Null when the stale form
  * would not validate (then it shows as it is).
  */
 function staleSpec(spec: WidgetSpec, problems: Map<string, AppProblem>): WidgetSpec | null {
   const root = spec.elements[spec.root];
   if (!root || root.type !== "Widget" || (root.props as { status?: string }).status !== "calm")
     return null;
-  const [c, p] = [...problems][0]!;
-  const line = `${c}: ${p.text}`;
+  // Short enough to show whole; the problem itself is in app_list and `openshrimp app list`.
+  const [c] = [...problems][0]!;
+  const line = `${c}: fix at the hub`;
   const text = line.length > 40 ? `${line.slice(0, 39)}…` : line;
   const elements = structuredClone(spec.elements) as Record<
     string,

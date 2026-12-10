@@ -152,8 +152,8 @@ at: "19:00" })`. `add` stores the item and calls `schedule.at(at, "fire", { id }
 >   approved; otherwise the manifest's new `mcpSamples` stands in; tools that change things are
 >   never called (recorded as effects).
 > - **Failures a person fixes** (a sign-in, a removed connection, access taken back) are the
->   hub's state: the app's calm widgets are drawn stale (the warning badge, the problem in the
->   Detail line) and `app_list` has one line, until a call works again.
+>   hub's state: the app's calm widgets are drawn stale (the warning badge, "mail: fix at
+>   the hub" in the Detail line) and `app_list` has one line, until a call works again.
 > - Apps that do not call `tools.mcp` are unchanged: the same grants, files and behaviour.
 
 ## Consequences

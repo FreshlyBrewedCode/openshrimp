@@ -333,8 +333,9 @@ server that is down or does not answer in time, access taken back (`app revoke`)
 that state, not the app.
 
 - The app's **calm** widgets are drawn **stale**: a quiet notice (the calm surface) with the
-  **warning** badge, the last value as it was, and the problem in the Detail line (full screen:
-  `mail: the secret "mcp/mail/token" is mi…`). Needs-you and notice widgets stay as they are.
+  **warning** badge, the last value as it was, and "mail: fix at the hub" in the Detail
+  line (full screen; the problem itself is in `app_list` and `app list`). Needs-you and notice
+  widgets stay as they are.
 - `app_list` has one line, `problem: "mail: … (the fix). Its widgets show it; the user fixes this
 at the hub, not you"`; `openshrimp app list` and `app show` print it (the runtime record keeps
   it across a restart, as `problems`; a hub before #139 ignores the field).
@@ -486,7 +487,8 @@ Claude tokenizer, so they are relative, not exact for today's models):
 The manifest format is `guide {"topic": "app"}`'s answer (the screen tool `guide`,
 [hub.md](hub.md#mcp-tools); `app_guide`, its old name, is still answered): the manifest, the
 tools, an example ([guide.ts](../../packages/hub/src/apps/guide.ts)), about 1,800 tokens
-(estimated; #55 added the part on schedules), only when called.
+(estimated; #55 added the part on schedules; #139 the part on `tools.mcp`, about 700 more),
+only when called.
 
 The eight app tools come to about 780 tokens, Reminders' three action tools to about 320, the
 instructions to about 200: some 1,300 tokens in every assistant session. The whole session,

@@ -326,7 +326,7 @@ call. Caps (one place, `apps/mcp.ts`): 10 calls a run, 60 an hour per app and co
 an hour per connection for all apps, 30 s a call, 60 s for a run that calls one. Test runs at
 save never touch the world (approved read tools only; `mcpSamples` otherwise). A problem a person
 fixes (a sign-in, a removed connection, access taken back) turns the app's calm widgets stale
-(the warning badge, the problem in the Detail line) and is one line in `app_list`; a scheduled
+(the warning badge, "mail: fix at the hub" in the Detail line) and is one line in `app_list`; a scheduled
 firing it hits is settled, not retried. The example: "Mail count".
 
 ## The brain

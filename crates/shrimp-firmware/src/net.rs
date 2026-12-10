@@ -66,6 +66,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// costs a pause, not the link.
 pub const SEND_MS: u32 = 2000;
 
+/// The largest frame from the hub the board takes (bytes): the link's largest frame (Noise's
+/// 65,535). Anything larger is no frame of the hub's: the link closes (the device review: the
+/// frame used to be gathered whatever its length, and a frame larger than the heap ended the
+/// firmware in an allocation failure and a reboot, at every connect for as long as it came).
+pub const MAX_FRAME: usize = shrimp_core::link::shrimp_link::MAX_NOISE_MESSAGE;
+
 /// The socket of this generation was found broken by a sender (a frame sealed and not sent):
 /// the main loop closes it ([`broken`]). 0: none.
 static BROKEN: AtomicU32 = AtomicU32::new(0);
@@ -90,6 +96,10 @@ struct Socket {
     audio: bool,
     /// A sealed frame did not go out: the nonces have a hole, nothing more is sealed here.
     broken: bool,
+    /// The socket asked for version 3 (`?v=3`): nothing goes out on it in clear text, also
+    /// before `NK` is done (the device review: a message or audio frame sent then went out
+    /// unsealed).
+    v3: bool,
 }
 
 /// What did not go out, for the log.
@@ -194,8 +204,10 @@ fn send_sealed(g: Option<u32>, kind: Kind, body: &[u8], timeout_ms: u32) -> Opti
     let s = sock
         .as_mut()
         .filter(|s| g.is_none_or(|g| s.generation == g))?;
-    // Clear text (no link): None, and the caller sends it as before.
-    s.link.as_ref()?;
+    // Clear text (no link): None, and the caller sends it as before; never on version 3.
+    if s.link.is_none() {
+        return s.v3.then_some(false);
+    }
     if s.broken {
         return Some(false);
     }
@@ -242,7 +254,7 @@ pub fn send_audio(g: u32, frame: &[u8], timeout_ms: u32) -> bool {
         return false;
     }
     let Some(link) = s.link.as_mut() else {
-        return send_bin(s.handle, frame, timeout_ms);
+        return !s.v3 && send_bin(s.handle, frame, timeout_ms);
     };
     s.sealed.resize(Link::sealed_len(frame.len()), 0);
     match link.seal_into(Kind::Binary, frame, &mut s.sealed) {
@@ -440,8 +452,29 @@ impl Net {
         let g = self.generation;
         let tx = self.tx.clone();
         let mut partial = Vec::new();
+        // A frame over `MAX_FRAME` is being skipped (until its last chunk).
+        let mut skipping = false;
         let cb = move |ev: &Result<WebSocketEvent, EspIOError>| {
             let t = now_us();
+            // Gathers a chunk of a frame; Some(frame) on its last one. A frame over `MAX_FRAME`
+            // is dropped and said once (the main loop closes the link).
+            let mut gather = |first: bool, last: bool, data: &[u8]| -> Option<Vec<u8>> {
+                if first {
+                    partial.clear();
+                    skipping = false;
+                }
+                if !skipping && partial.len() + data.len() > MAX_FRAME {
+                    skipping = true;
+                    partial = Vec::new();
+                    log::warn!("NUM|ws|frame_too_large|g={g}|over={MAX_FRAME}");
+                    drop(tx.send(Event::TooLarge(g, t)));
+                }
+                if skipping {
+                    return None;
+                }
+                partial.extend_from_slice(data);
+                last.then(|| std::mem::take(&mut partial))
+            };
             match ev.as_ref().map(|e| &e.event_type) {
                 Ok(WebSocketEventType::Connected) => drop(tx.send(Event::Open(g, t))),
                 // The hub's close frame (its reason, when it gave one): the board did not close.
@@ -452,23 +485,15 @@ impl Net {
                     drop(tx.send(Event::Closed(g, t)))
                 }
                 Ok(WebSocketEventType::Text(m)) => {
-                    if m.is_first() {
-                        partial.clear();
-                    }
-                    partial.extend_from_slice(m.data());
-                    if m.is_last() {
-                        let s = String::from_utf8_lossy(&partial).into_owned();
+                    if let Some(f) = gather(m.is_first(), m.is_last(), m.data()) {
+                        let s = String::from_utf8_lossy(&f).into_owned();
                         drop(tx.send(Event::Text(g, t, s)));
                     }
                 }
                 // Version 3: every frame is binary (handshake or a sealed message).
                 Ok(WebSocketEventType::Binary(m)) => {
-                    if m.is_first() {
-                        partial.clear();
-                    }
-                    partial.extend_from_slice(m.data());
-                    if m.is_last() {
-                        drop(tx.send(Event::Binary(g, t, std::mem::take(&mut partial))));
+                    if let Some(f) = gather(m.is_first(), m.is_last(), m.data()) {
+                        drop(tx.send(Event::Binary(g, t, f)));
                     }
                 }
                 Ok(_) => {}
@@ -527,6 +552,7 @@ impl Net {
                 sealed: Vec::new(),
                 audio: false,
                 broken: false,
+                v3: self.asks != Attempt::Plain,
             });
         }
         self.open

@@ -80,7 +80,10 @@ always ranks above the widget UI and is drawn by the OS alone.
 ends, after a moment; one that awaits becomes `listening` after its message's time, then `idle`
 after 30 s without an answer; an error, after 5 s). The device keeps only short timers of its
 own (#118): it closes a listening overlay it opened after 8 s without speech (and says
-`dismiss`) and an error bubble after 5 s (and says nothing), and it pages a long text. The
+`dismiss`) and an error bubble after 5 s (and says nothing), and it pages a long text. A listen
+it holds ends 35 s after its `listen-start` whatever it hears (`listen-end`, as the press): the
+backstop behind the hub's 30 s cap. A listen it holds also ends (`dismiss`) when its overlay
+cannot be seen (the device's own screens over it, a dark panel). The
 device answers with events: `listen-start` (the overlay opened listening: the double press;
 the hub shows `listening`), `listen-end` (the middle button sent what was said: `text` is the
 typed stand-in for speech; after audio the hub transcribes it; with neither nothing was said and

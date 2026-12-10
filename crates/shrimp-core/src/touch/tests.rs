@@ -723,3 +723,34 @@ fn the_first_touch_on_a_dark_screen_only_wakes_and_the_sleep_tile_wants_a_button
     assert!(!i.slept());
     assert_eq!(i.touch(off + 70), Some(false));
 }
+
+// ---------- an option is live only if it stood still before the finger landed ----------
+
+#[test]
+fn an_option_is_live_only_after_standing_still_before_the_finger_landed() {
+    // The scene at rest since 1000: a finger landing 400 ms later may answer.
+    assert!(live(1000 + LIVE_MS, false, 1000, None));
+    assert!(!live(1000 + LIVE_MS - 1, false, 1000, None));
+    // Anything moving: never.
+    assert!(!live(10_000, true, 1000, None));
+}
+
+#[test]
+fn an_ask_that_arrives_under_a_resting_finger_answers_nothing() {
+    // The finger lands at 5000 on empty black; the ask's scene arrives at 5050 and the tap is
+    // released at 5480 (a tap may last up to TAP_MS): counted from the landing, the scene was
+    // not still before it, so the option is not live (counted from the release it would be).
+    let (down, arrived, up) = (5000, 5050, 5480);
+    const { assert!(TAP_MS > LIVE_MS, "a tap outlasts the live time") };
+    assert!(up - arrived >= LIVE_MS);
+    assert!(!live(down, false, arrived, None));
+}
+
+#[test]
+fn a_widget_that_changed_in_place_is_not_live_for_a_while() {
+    // The scene stood still long ago, but the ask's widget was patched (a new question) just
+    // before the finger landed, or after it: not live.
+    assert!(!live(9000, false, 1000, Some(8800)));
+    assert!(!live(9000, false, 1000, Some(9100)));
+    assert!(live(9000, false, 1000, Some(9000 - LIVE_MS)));
+}

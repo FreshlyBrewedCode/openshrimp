@@ -73,6 +73,9 @@ pub const TCP_PORT: u16 = 7971;
 const SEND_TIMEOUT_MS: u32 = crate::net::SEND_MS;
 /// One block: 320 frames of two 16-bit slots.
 const BLOCK_BYTES: usize = BLOCK_SAMPLES * 4;
+/// Reads in a row that bring no block before a capture gives up (the device review): an I2S
+/// channel that fails at once would otherwise spin this task, above the main loop's priority.
+const MAX_MISSES: u32 = 25;
 
 /// Overruns of the DMA ring (counted in the driver's callback).
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
@@ -406,6 +409,7 @@ fn run(
     let mut t0 = now_us();
     let mut last_read = t0;
     let mut end = secs.map(|s| t0 + s as i64 * 1_000_000);
+    let mut misses = 0u32;
     loop {
         match rx.try_recv() {
             Ok(Cmd::Go) if !going => {
@@ -474,8 +478,15 @@ fn run(
         last_read = t_read;
         if got != BLOCK_BYTES {
             short += 1;
+            misses += 1;
+            if misses >= MAX_MISSES {
+                log::warn!("NUM|capture|error|{MAX_MISSES} reads in a row brought no block; the capture ends");
+                why = "i2s";
+                break;
+            }
             continue;
         }
+        misses = 0;
         blocks += 1;
         to_mono(&buf, &mut mono);
         meter.add(&mono);
@@ -792,13 +803,17 @@ impl Device {
         }
     }
 
-    /// One block (blocks until it is there, at most 200 ms); the bytes read.
+    /// One block (blocks until it is there, at most 200 ms); the bytes read. A read that fails
+    /// at once (not a time-out) waits a block's time, so a broken channel never spins the task.
     fn read(&mut self, buf: &mut [u8]) -> usize {
         let mut got = 0usize;
         let e = unsafe {
             sys::i2s_channel_read(self.rx, buf.as_mut_ptr().cast(), buf.len(), &mut got, 200)
         };
-        if e != 0 {
+        if e == sys::ESP_ERR_TIMEOUT as sys::esp_err_t {
+            0
+        } else if e != 0 {
+            std::thread::sleep(Duration::from_millis(20));
             0
         } else {
             got

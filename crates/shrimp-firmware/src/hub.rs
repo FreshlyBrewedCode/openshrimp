@@ -82,6 +82,9 @@ pub struct Hub {
     /// What changed widgets were before the messages since the last [`Hub::take_kept`]: the
     /// version drawn last and its answer (the content morph's "before").
     kept: BTreeMap<String, (Widget, Option<Answer>)>,
+    /// The widgets a `define` or `patch` changed since the last [`Hub::take_changed`] (the
+    /// main loop stamps them: an option of a widget that just changed answers nothing yet).
+    changed: Vec<String>,
 }
 
 impl Hub {
@@ -118,6 +121,11 @@ impl Hub {
         std::mem::take(&mut self.kept)
     }
 
+    /// The widgets changed since the last call (see `changed`).
+    pub fn take_changed(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.changed)
+    }
+
     /// Whether a widget changed since the last [`Hub::take_kept`].
     pub fn changed(&self) -> bool {
         !self.kept.is_empty()
@@ -126,6 +134,9 @@ impl Hub {
     /// Keeps `old` as widget `id`'s version before the change (the first one since the last
     /// take: that is the one on screen).
     fn keep(&mut self, id: &str, old: Widget, answer: Option<Answer>) {
+        if !self.changed.iter().any(|c| c == id) {
+            self.changed.push(id.to_string());
+        }
         self.kept.entry(id.to_string()).or_insert((old, answer));
     }
 

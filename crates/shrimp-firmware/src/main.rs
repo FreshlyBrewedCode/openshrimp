@@ -69,6 +69,7 @@ mod screens;
 mod store;
 mod touch;
 
+use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -106,7 +107,7 @@ use shrimp_core::touch::rules::{
     self as touch_rules, Action as TouchAction, Moment as TouchMoment, On,
 };
 use shrimp_core::touch::target::{self as touch_target, Target as TouchTarget};
-use shrimp_core::touch::{Gesture, Touch, LIVE_MS};
+use shrimp_core::touch::{live as touch_live, Gesture, Touch};
 use shrimp_core::widget::Widget;
 
 use hub::{Effect, Hub};
@@ -126,12 +127,17 @@ const GRACE_US: i64 = 3_000_000;
 /// Scene changes while the overlay shows are cut in together when they come within this long
 /// of each other (ms): the brain often puts up a widget and changes it again at once.
 const CUT_COALESCE_MS: i64 = 120;
+/// A listen's first readings never count as speech (µs): the codec may still be settling.
+const SETTLING_US: i64 = 500_000;
 /// After the socket opens, say in the log once if no `challenge` came within this long (no
 /// challenge, no `hello`: the hub closes the connection after its own 5 s).
 const CHALLENGE_WAIT_US: i64 = 3_000_000;
 /// KEY (the right button: GPIO 10, low when pressed) held this long at boot forgets the hub.
 const KEY_GPIO: i32 = 10;
 const FORGET_HOLD_US: i64 = 3_000_000;
+/// … and is let go within this long (the device review): a button held longer is stuck (a case,
+/// a weight on the board), not a person, and the hub stays.
+const FORGET_STUCK_US: i64 = 15_000_000;
 /// At boot on the battery, at or below this (percent): too low to start (#147).
 const LOW_BATTERY_PERCENT: u8 = 2;
 /// Heap and link state in the log this often.
@@ -140,6 +146,8 @@ const STEADY_US: i64 = 60_000_000;
 const BATTERY_US: i64 = 300_000_000;
 /// A brightness fade steps this often (ms).
 const FADE_STEP_MS: i64 = 20;
+/// The task watchdog's time-out once the main loop runs (ms; see [`watch_main_loop`]).
+const WDT_MS: u32 = 30_000;
 
 pub fn now_us() -> i64 {
     unsafe { sys::esp_timer_get_time() }
@@ -152,6 +160,31 @@ pub fn heap() -> (u32, u32) {
             sys::esp_get_minimum_free_heap_size(),
         )
     }
+}
+
+/// The task watchdog over the main loop (the device review). Until now the watchdog watched
+/// only the idle task and printed: a main loop that hung (a lock never let go, an I2C read that
+/// never returned) or was starved by a task above it left the board frozen on the desk until
+/// its power was cut. From the loop's start the main task is watched too, and a task that does
+/// not check in within [`WDT_MS`] (the loop checks in at least once a second) restarts the
+/// board. Set at run time, so the boot keeps ESP-IDF's settings.
+fn watch_main_loop() {
+    let cfg = sys::esp_task_wdt_config_t {
+        timeout_ms: WDT_MS,
+        // The C6's one core: its idle task stays watched, as before.
+        idle_core_mask: 1,
+        trigger_panic: true,
+    };
+    let mut r = unsafe { sys::esp_task_wdt_reconfigure(&cfg) };
+    if r == sys::ESP_ERR_INVALID_STATE as sys::esp_err_t {
+        r = unsafe { sys::esp_task_wdt_init(&cfg) };
+    }
+    let added = unsafe { sys::esp_task_wdt_add(core::ptr::null_mut()) };
+    log::info!(
+        "NUM|wdt|main|timeout_ms={WDT_MS}|panic=true|config_ok={}|added={}",
+        r == sys::ESP_OK,
+        added == sys::ESP_OK
+    );
 }
 
 fn log_heap(tag: &str) {
@@ -170,6 +203,8 @@ pub enum Event {
     Text(u32, i64, String),
     /// A binary frame from client `.0` (version 3: a handshake frame or a sealed message).
     Binary(u32, i64, Vec<u8>),
+    /// Client `.0` received a frame larger than any the hub sends (`net::MAX_FRAME`).
+    TooLarge(u32, i64),
     /// The link thread finished `NK` on client `.0`: the link and the sealed `hello`.
     LinkUp(u32, Box<Connected>),
     /// The link thread's connection `.0` ended this way (with the pin after `paired`).
@@ -416,8 +451,9 @@ fn log_key(keys: &keys::Keys) {
     );
 }
 
-/// Whether KEY (the right button) is held for 3 s from boot (the boot screen stays meanwhile). Raw GPIO calls, and
-/// the pin is reset afterwards, so the button code can take it as usual.
+/// Whether KEY (the right button) is held for 3 s from boot (the boot screen stays meanwhile)
+/// and then let go within 15 s: a button still held then is stuck, and forgets nothing. Raw
+/// GPIO calls, and the pin is reset afterwards, so the button code can take it as usual.
 fn key_held_at_boot() -> bool {
     let pressed = || unsafe { sys::gpio_get_level(KEY_GPIO) } == 0;
     unsafe {
@@ -435,6 +471,18 @@ fn key_held_at_boot() -> bool {
         }
         if !held {
             log::info!("keys: KEY released early; the hub stays");
+        } else {
+            log::info!("keys: KEY held 3 s; let go to forget the hub");
+            while held && now_us() - t0 < FORGET_STUCK_US {
+                std::thread::sleep(Duration::from_millis(20));
+                held = pressed();
+            }
+            if held {
+                log::warn!("keys: KEY still held after 15 s: a stuck button; the hub stays");
+                unsafe { sys::gpio_reset_pin(KEY_GPIO) };
+                return false;
+            }
+            held = true;
         }
     }
     unsafe { sys::gpio_reset_pin(KEY_GPIO) };
@@ -713,6 +761,11 @@ fn main() -> anyhow::Result<()> {
     let mut touch_lat: Option<(i64, i64, &'static str)> = None;
     let mut touch_asleep = false;
     let mut t_still: i64 = 0;
+    // When each widget last changed in place (ms; the device review): an option of a widget
+    // that changed under the finger, or under a held button, answers nothing.
+    let mut changed_at: BTreeMap<String, i64> = BTreeMap::new();
+    // When the press that decided `side` went down (ms).
+    let mut side_at: i64 = 0;
     // Simulated presses (`press … hold=`): their up edges, due at (µs).
     // … and the edges of `press … double` (button, down, due at µs).
     let mut sim_up: Vec<(Button, bool, i64)> = Vec::new();
@@ -1045,6 +1098,9 @@ fn main() -> anyhow::Result<()> {
             let mut e: HubEvent = $e;
             let live = link == Link::Live;
             let mut go_now = false;
+            // The capture for this listen started (its audio goes out once the `listen-start`
+            // is on the wire).
+            let mut opens = false;
             if let (HubEvent::ListenStart { .. }, true) = (&e, live) {
                 // Voice (#123): the capture starts now; its frames wait for the hub's `ack`.
                 if let Some(old) = listen_n.take() {
@@ -1066,28 +1122,39 @@ fn main() -> anyhow::Result<()> {
                         // voice at all: the frames wait for the `ack` (500 ms kept).
                         // (`go` once the `listen-start` is out, below.)
                         go_now = net.as_ref().is_some_and(|n| n.encrypted());
+                        opens = true;
                     }
                 }
             }
             // The audio of a listen goes out after what starts it and before what ends it, or
             // not at all: the gate closes before an ending is sent and opens only once the
             // `listen-start` is out (a frame the task had ready meanwhile is dropped, not sent
-            // ahead of it: the hub drops audio with no listen open).
-            let starts = matches!(e, HubEvent::ListenStart { .. });
+            // ahead of it: the hub drops audio with no listen open). It opens only for a capture
+            // this `listen-start` started and only once that `listen-start` is on the wire (the
+            // device review: never for a `listen-start` that waits for the link, or one that
+            // did not go out).
             if matches!(e, HubEvent::ListenEnd { .. } | HubEvent::Talk { .. }) {
                 net::audio_gate(false);
             }
             let what = format!("{e:?}");
             let json = outbox.push(e, $ms, live);
-            if live && net.as_mut().is_some_and(|n| n.send(&json)) {
+            let sent = live && net.as_mut().is_some_and(|n| n.send(&json));
+            if sent {
                 sent_events += 1;
             }
-            if starts {
+            if opens && sent {
                 net::audio_gate(true);
-            }
-            if go_now {
-                capture.go();
-                log::info!("NUM|talk|stream_at_once");
+                if go_now {
+                    capture.go();
+                    log::info!("NUM|talk|stream_at_once");
+                }
+            } else if opens {
+                // Not on the wire: nothing may stream for it (the link closes next).
+                log::warn!("NUM|talk|listen_start_not_sent; the capture stops");
+                capture.stop("listen-start-not-sent");
+                if let Some(k) = listen_n.take() {
+                    outbox.ack(k);
+                }
             }
             log::info!(
                 "talk: {what} to the hub{}",
@@ -1255,7 +1322,9 @@ fn main() -> anyhow::Result<()> {
         }};
     }
 
+    watch_main_loop();
     loop {
+        unsafe { sys::esp_task_wdt_reset() };
         let now = now_us();
         // Sleep until something is due: a frame of a move, the next tick, a reconnect, …
         let mut wake = now + 1_000_000;
@@ -1361,8 +1430,13 @@ fn main() -> anyhow::Result<()> {
             Event::Level(rms, _peak) => {
                 if talk.talk().state == TalkState::Listening {
                     let ms = now_us() / 1000;
-                    // The first speech turns the microphone into the waves.
-                    if talk.hear(shrimp_core::audio::speech(*rms), ms) {
+                    // The first speech turns the microphone into the waves. The first 500 ms
+                    // of a listen never count as speech: a codec that has just started is
+                    // still settling (the board read −50 dBFS at ~220 ms in a quiet room, and
+                    // the microphone turned to waves at once).
+                    let settling = t_listen.is_some_and(|l| now_us() - l < SETTLING_US);
+                    let speech = shrimp_core::audio::speech(*rms) && !settling;
+                    if talk.hear(speech, ms) {
                         level_due = true;
                         log::info!(
                             "NUM|talk|first_speech|rms_dbfs={rms:.0}|since_listen_start_ms={}",
@@ -1599,6 +1673,7 @@ fn main() -> anyhow::Result<()> {
                             );
                         }
                         side = None;
+                        side_at = ms;
                         // The second press of a double press opens the overlay, listening, as
                         // it goes down; the rest of this press does nothing.
                         if b == Button::Middle && !woke && double.second(ms) {
@@ -1743,6 +1818,23 @@ fn main() -> anyhow::Result<()> {
             // A message made on the board passes as one from the current connection.
             let e = match e {
                 Event::Local(text) => Event::Text(LOCAL, now_us(), text),
+                // A text frame on `?v=3` is never obeyed (no fallback to clear text). Before
+                // `NK` it is a hub from before version 3 (its `challenge`); after it (the device
+                // review) a frame the link did not seal: the hub sends only sealed binary frames
+                // there, so it is someone else's, and the link closes. The frames the link
+                // opened become text below, after this check.
+                Event::Text(g, t, _) if g != LOCAL && n.current(g) && n.asks != Attempt::Plain => {
+                    if n.encrypted() {
+                        log::warn!("hub: clear text on the encrypted link; closing it");
+                        n.abandon(now_us(), "clear-text-on-encrypted-link");
+                        link_ended!(n, t, Ending::Lost);
+                    } else {
+                        log::warn!("hub: clear text on a version 3 link: the hub is too old");
+                        n.abandon(now_us(), "clear-text-on-v3");
+                        link_ended!(n, t, Ending::TooOld);
+                    }
+                    continue;
+                }
                 // Version 3 (#132): a frame of the established link is opened here (into the
                 // frame's own buffer) and handled as the text message it carries; a handshake
                 // or pairing frame goes to the link thread.
@@ -1774,6 +1866,13 @@ fn main() -> anyhow::Result<()> {
                         }
                         continue;
                     }
+                }
+                Event::TooLarge(g, t) => {
+                    if n.current(g) {
+                        n.abandon(now_us(), "frame-too-large");
+                        link_ended!(n, t, Ending::Lost);
+                    }
+                    continue;
                 }
                 Event::LinkUp(g, done) => {
                     if !n.current(g) || link != Link::Handshake {
@@ -1944,14 +2043,7 @@ fn main() -> anyhow::Result<()> {
                     if g != LOCAL && !n.current(g) {
                         continue;
                     }
-                    // Clear text on `?v=3`: a hub from before version 3 (its `challenge`). A
-                    // pinned device never answers it (no fallback to clear text).
-                    if g != LOCAL && n.asks != Attempt::Plain && !n.encrypted() {
-                        log::warn!("hub: clear text on a version 3 link: the hub is too old");
-                        n.abandon(now_us(), "clear-text-on-v3");
-                        link_ended!(n, t, Ending::TooOld);
-                        continue;
-                    }
+                    // (Clear text on `?v=3` never gets here: see above.)
                     msgs += 1;
                     let msg = match HubMessage::parse(&text) {
                         Ok(m) => m,
@@ -2168,6 +2260,10 @@ fn main() -> anyhow::Result<()> {
 
         let now = now_us();
         let now_ms = now / 1000;
+        for id in hub.take_changed() {
+            changed_at.insert(id, now_ms);
+        }
+        changed_at.retain(|_, t| now_ms - *t < 10_000);
         // News for the idle count: a widget new on screen, or wanting attention more than before
         // (starting to ask, also after done; a new ask; a peek).
         if let Some(scene) = hub.scene.as_ref().filter(|_| had_events) {
@@ -2276,7 +2372,8 @@ fn main() -> anyhow::Result<()> {
                         }
                         Some(false) => {
                             // On a live option: it shows pressed at once (the hold's picture).
-                            let live = moving.is_none() && now_ms - t_still >= LIVE_MS;
+                            // Live: the scene stood still before the finger landed (`ms`).
+                            let live = touch_live(ms, moving.is_some(), t_still, None);
                             if live
                                 && !cc.open
                                 && !talk.open()
@@ -2293,8 +2390,11 @@ fn main() -> anyhow::Result<()> {
                                     x,
                                     y,
                                 ) {
-                                    touch_fill = Some((choice, index));
-                                    dirty = true;
+                                    let changed = changed_at.get(&choice.widget).copied();
+                                    if touch_live(ms, false, t_still, changed) {
+                                        touch_fill = Some((choice, index));
+                                        dirty = true;
+                                    }
                                 }
                             }
                         }
@@ -2364,7 +2464,10 @@ fn main() -> anyhow::Result<()> {
                         what = "open_tiles";
                     } else if matches!(showing, Showing::Hub(_)) {
                         let hub_now = clock.now().unwrap_or(0);
-                        let live = moving.is_none() && now_ms - t_still >= LIVE_MS;
+                        // Options are live only if the scene stood still before the finger
+                        // landed (`t0`), not before it lifted (the device review).
+                        let down_ms = t0 / 1000;
+                        let live = touch_live(down_ms, moving.is_some(), t_still, None);
                         let action = touch_rules::scene(
                             &g,
                             &touch_rules::Scene {
@@ -2376,6 +2479,24 @@ fn main() -> anyhow::Result<()> {
                                 measure: &FontMeasure,
                             },
                         );
+                        // An option whose widget changed under the finger answers nothing.
+                        let action = match action {
+                            TouchAction::Answer(c, _)
+                                if !touch_live(
+                                    down_ms,
+                                    false,
+                                    t_still,
+                                    changed_at.get(&c.widget).copied(),
+                                ) =>
+                            {
+                                log::info!(
+                                    "input: {} changed under the finger; not answered",
+                                    c.widget
+                                );
+                                TouchAction::None
+                            }
+                            a => a,
+                        };
                         log::info!("input: touch {g:?} -> {action:?}");
                         what = match action {
                             TouchAction::None => continue,
@@ -2556,6 +2677,14 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 Act::Long(b) => match side.take() {
+                    // The ask changed (a new question in the same widget) while the button was
+                    // held: the hold answers nothing (the device review).
+                    Some(Side::Ask(c))
+                        if changed_at.get(&c.widget).is_some_and(|&t| t >= side_at) =>
+                    {
+                        log::info!("input: {} changed under the hold; not answered", c.widget);
+                        dirty = true;
+                    }
                     Some(Side::Ask(c)) => {
                         if let Some(i) = b.option() {
                             answer!(c, i, ms);
@@ -2650,7 +2779,14 @@ fn main() -> anyhow::Result<()> {
         // The overlay's own timers: listening without speech closes, an error bubble closes.
         let was_open = talk.open();
         if let Some(e) = talk.poll(now_ms) {
-            log::info!("talk: closes (no speech for {} s)", ov::SILENCE_MS / 1000);
+            if matches!(e, HubEvent::ListenEnd { .. }) {
+                log::info!(
+                    "NUM|talk|listen_cap|ms={}; the listen ends as a press ends it",
+                    ov::LISTEN_CAP_MS
+                );
+            } else {
+                log::info!("talk: closes (no speech for {} s)", ov::SILENCE_MS / 1000);
+            }
             to_talk!(e, now_ms);
         }
         if was_open != talk.open() {
@@ -2659,6 +2795,26 @@ fn main() -> anyhow::Result<()> {
         // While it is open the screen stays lit.
         if talk.open() {
             idle.hold(now_ms);
+        }
+        // The microphone streams only while its overlay can be seen (the device review): the
+        // tiles (the middle hold opens them over the overlay; the Sleep tile darkens the panel
+        // from there), the hold's "Keep holding" and "Off", a preview or a dark panel hide it,
+        // so a listen of this device ends there (`dismiss`: what was said is thrown away).
+        {
+            let v = presses.view(now_ms);
+            let hidden = cc.open
+                || power_at.is_some()
+                || off_until.is_some()
+                || v.is_some_and(|v| v.off || v.keep.is_some())
+                || preview.is_some()
+                || !idle.lit(now_ms);
+            if hidden {
+                if let Some(e) = talk.hidden(now_ms) {
+                    log::info!("NUM|talk|hidden|listen_ends|tiles={}", cc.open);
+                    to_talk!(e, now_ms);
+                    dirty = true;
+                }
+            }
         }
         // Voice: the capture for the hub runs while this device's overlay listens on a live link
         // and the hub has not said `stop`; else it stops, and a `listen-start` the hub never
@@ -2675,6 +2831,9 @@ fn main() -> anyhow::Result<()> {
             };
             if let Some(why) = why {
                 capture.stop(why);
+                // The gate closes with the capture, whatever ended it (a `talk` from the hub
+                // that changed the state sends nothing that would close it).
+                net::audio_gate(false);
                 if let Some(k) = listen_n.take() {
                     outbox.ack(k);
                 }

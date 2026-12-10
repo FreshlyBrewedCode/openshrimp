@@ -537,6 +537,16 @@ and the gain come from there.
   under the same lock, just before the `listen-end` (or the answer) that ends the listen: a
   frame still in flight is dropped on the board, not after `listen-end` on the wire (the board
   showed the last frame arriving after it every time, and the hub dropping it).
+- **When the audio starts** (#102, after #134): on the encrypted link the frames stream as soon
+  as `listen-start` is out, not after the hub's `ack`. Every version 3 hub knows voice, and a
+  refusal answers `stop` (or `error`) before any `ack` and closes the gate. On version 2 they
+  still wait for the `ack`, with the last 500 ms kept (`PREROLL`, 25 blocks). #134's slow `ack`
+  (1.5 s once in seven listens, the hub had it 1.49 s after the board sent it: a TCP
+  retransmission on Wi-Fi, lwIP's RTO starts at 1.5 s) then cost no speech. **The codec starts
+  on the first middle press** (into the null sink, at most 2 s): a double press finds it settled
+  (one block dropped instead of the codec's start and 8 settle blocks, about 190 ms); a single
+  press stops it, and it lingers 30 s as after any capture (15 KB of heap meanwhile; nothing
+  leaves the board without the link sink).
 - **The audio task:** started at the first listen with a 6 KB stack, above the main loop's
   priority; it blocks on the I2S read and never busy-waits. After a capture it keeps the codec
   and the I2S channel open for 30 s (a conversation's next turn starts at once, dropping one block

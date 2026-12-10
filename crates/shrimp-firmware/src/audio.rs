@@ -54,8 +54,10 @@ pub const GAIN_DB: f32 = 37.5;
 /// settle). #123 measured 3 zero blocks, then the level within about 8 blocks (160 ms); 8 keeps
 /// 140 ms more of the first word than the 15 spike #88 started with (#132).
 pub const SETTLE_BLOCKS: usize = 8;
-/// Blocks kept while the hub has not taken the listen yet.
-pub const PREROLL: usize = 5;
+/// Blocks kept while the hub has not taken the listen yet (version 2 only; on the encrypted
+/// link the audio streams at once). 500 ms: #134 saw one `ack` 1.5 s late (a TCP retransmission
+/// on Wi-Fi), and the 100 ms kept before lost the start of what was said.
+pub const PREROLL: usize = 25;
 /// A level reading for the overlay every this many blocks (100 ms).
 pub const LEVEL_BLOCKS: u32 = 5;
 /// The codec and the channel stay open this long after a capture (ms).

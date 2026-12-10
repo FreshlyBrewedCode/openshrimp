@@ -883,6 +883,15 @@ fn main() -> anyhow::Result<()> {
                             audio: Some(AudioFormat::PCM16),
                         };
                         listen_n = Some(outbox.next_number());
+                        // On the encrypted link the audio streams at once (#102): every
+                        // version 3 hub knows voice, a refusal answers `stop` (or `error`)
+                        // before any `ack` and closes the gate, and the hub drops audio from
+                        // a device that may not talk. On version 2 an older hub may not know
+                        // voice at all: the frames wait for the `ack` (500 ms kept).
+                        if net.as_ref().is_some_and(|n| n.encrypted()) {
+                            capture.go();
+                            log::info!("NUM|talk|stream_at_once");
+                        }
                     }
                 }
             }
@@ -1686,10 +1695,12 @@ fn main() -> anyhow::Result<()> {
                         }
                         Effect::Error(code) => {
                             // A listen the hub has not taken ends on an error: a hub that does
-                            // not know voice answers `listen-start` so. Nothing was sent.
+                            // not know voice answers `listen-start` so. On version 2 nothing was
+                            // sent; on the encrypted link the gate closes on it.
                             if let Some(k) = listen_n.take() {
                                 outbox.ack(k);
                                 capture_held = true;
+                                net::audio_gate(false);
                                 log::info!("NUM|talk|listen_refused|error={code}");
                                 talk.stop(StopReason::Refused, t / 1000, &FontMeasure);
                                 dirty = true;
@@ -1720,6 +1731,7 @@ fn main() -> anyhow::Result<()> {
                             let ms = t / 1000;
                             log::info!("NUM|talk|stop|reason={reason:?}");
                             capture_held = true;
+                            net::audio_gate(false);
                             talk.stop(reason, ms, &FontMeasure);
                             dirty = true;
                             pending_rx.get_or_insert(t);
@@ -1979,6 +1991,12 @@ fn main() -> anyhow::Result<()> {
                         // A double press means something here: the single press waits for the
                         // window (`overlay::DOUBLE_MS`), then goes to the hub.
                         double.first(ms);
+                        // The codec starts now, into nothing (#102): if a second press comes,
+                        // the listen finds it settled instead of losing ~190 ms to the codec's
+                        // start; if not, it stops (and lingers as after any capture).
+                        if capture.sink().is_none() && capture.start(audio::Sink::Null, Some(2)) {
+                            log::info!("NUM|capture|warm|first_press");
+                        }
                     } else if matches!(showing, Showing::Hub(_)) {
                         to_hub!(b, false, ms);
                     } else if showing == Showing::NoHub(Why::PairStopped) && plan.press() {
@@ -2056,6 +2074,9 @@ fn main() -> anyhow::Result<()> {
 
         // The double press's window has passed: the single middle press acts now.
         if double.poll(now_ms) {
+            if capture.sink() == Some(audio::Sink::Null) {
+                capture.stop("single press");
+            }
             if talk.open() || cc.open || !matches!(showing, Showing::Hub(_)) {
                 log::info!("input: middle dropped (the screen changed under it)");
             } else {

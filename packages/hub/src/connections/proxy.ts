@@ -99,7 +99,8 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` 
 
 export class Connections {
   private file: ConnectionsFile = { version: 1, connections: {} };
-  private stamp = -1;
+  /** The file's version last read (`connectionsStamp`); null: not read yet. */
+  private stamp: string | null = null;
   private readonly upstreams = new Map<string, Upstream>();
   private readonly memo = new Map<string, { fetched: number; tools: ToolInfo[] }>();
   private readonly refreshing = new Map<string, Promise<ToolInfo[]>>();
@@ -157,7 +158,7 @@ export class Connections {
       this.stamp = stamp;
       return;
     }
-    const first = this.stamp === -1;
+    const first = this.stamp === null;
     this.stamp = stamp;
     for (const [name, up] of this.upstreams) {
       const now = next.connections[name];

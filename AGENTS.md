@@ -27,6 +27,8 @@ main checkout. Never copy anything from it into the repo.
 - `packages/link`: the device link (`crates/shrimp-link`, Noise) as WebAssembly (Apache-2.0)
 - `packages/hub`: the controller as a Bun process: device link, MCP server, scene policy
 - `packages/lab`: the React design lab and OS simulator
+- `packages/app`: the phone app (a PWA), served by the hub under `/app/`; on a mock of the hub for now
+- `packages/app`: the phone app (a PWA), served by the hub under `/app/`; on a mock of the hub for now
 - `integrations/`: harness integrations (`claude-code`: the plugin whose hooks report sessions to the hub)
 - `crates/`: the Rust core (layout, collapse, display list, rasterizer) and firmware
 - `docs/design/rounds/`: the four design rounds (boards, html, png; `render.sh` re-renders)

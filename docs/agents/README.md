@@ -11,6 +11,7 @@ on this machine, which ports are free and what must not be touched.
 | ---------------------------------------------------------------------------------- | ------------------------------------------ |
 | [Dev shell and the gate](dev-shell.md)                                             | written                                    |
 | [Design lab: run, screenshots, add an element](lab.md)                             | written (the simulator part comes with it) |
+| [The phone app: run it on the mock, the HubClient, screenshots](app.md)            | written (#153)                             |
 | [Run the hub](hub.md)                                                              | written                                    |
 | [Apps: manifest, tools, limits, validation, debugging](apps.md)                    | written (#39)                              |
 | [Claude Code on the desk (plugin, connect)](claude-code.md)                        | written (#8)                               |

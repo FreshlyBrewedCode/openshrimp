@@ -10,7 +10,6 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
 # CONFIG_SECURE_BOOT is not set
 # CONFIG_SECURE_FLASH_ENC_ENABLED is not set
 # The link (the playtest's dropped listens, #102): a send no longer waits for the client's lock
-# while it reads a large frame from the hub, and the socket holds ~350 ms of audio (8 MSS) so a
-# short Wi-Fi stall does not fill it.
+# while it reads a large frame from the hub. (A larger TCP send buffer, 11520, hung lwIP's task
+# at boot on the board: kept at the default.)
 CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK=y
-CONFIG_LWIP_TCP_SND_BUF_DEFAULT=11520

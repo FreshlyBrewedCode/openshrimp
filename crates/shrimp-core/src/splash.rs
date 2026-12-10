@@ -106,6 +106,11 @@ pub enum Card {
     TooOld,
     /// Too low to start: the battery, "Plug me in"; [`LOW_BATTERY_MS`], then off.
     LowBattery,
+    /// A firmware update over the air (spike #155): "Updating 42 %", the bar in the dots' place.
+    Updating(u8),
+    /// The image is written and checked: "Restarting", the bar full. The next boot's card is
+    /// the ordinary one.
+    Restarting,
 }
 
 impl Card {
@@ -143,6 +148,8 @@ impl Card {
             Card::Asleep(None) => ("No hub".into(), ""),
             Card::TooOld => ("Hub too old".into(), "Update your hub"),
             Card::LowBattery => ("Plug me in".into(), "Too low to start"),
+            Card::Updating(p) => (format!("Updating {} %", (*p).min(100)), ""),
+            Card::Restarting => ("Restarting".into(), ""),
         };
         (a, b.into())
     }
@@ -219,6 +226,18 @@ pub fn push_card(l: &mut DisplayList, c: &Card, m: &dyn Measure) {
             centred(l, m, &a, LINE1_TOP, 16.0, 22.0, 500, c1);
         }
         _ => {}
+    }
+    // An update's progress in the dots' place: a bar as wide as the three dots and their gaps
+    // (40), the done part warm white on the dots' dim track.
+    if let Card::Updating(_) | Card::Restarting = c {
+        let p = match c {
+            Card::Updating(p) => (*p).min(100) as f32 / 100.0,
+            _ => 1.0,
+        };
+        fill(l, 100.0, DOTS_TOP, 40.0, 8.0, 4.0, OFF);
+        if p > 0.0 {
+            fill(l, 100.0, DOTS_TOP, (40.0 * p).max(8.0), 8.0, 4.0, W);
+        }
     }
     let on = c.dots();
     if on > 0 {

@@ -8,6 +8,10 @@ import { isSimulator, trustOf, type DeviceStore } from "./devices.ts";
 export const DEVICE_HELP = `  device pair [--name <name>] [--keep-open]
                                  Pair a shrimp (or the simulator) by the six digits it shows:
                                  opens the running hub's pairing window for 5 minutes
+  device update <name> <image.bin> [--allow-downgrade] [--no-wait]
+                                 Update a paired shrimp's firmware over the air (spike #155):
+                                 the image from espflash save-image; it must prove itself
+                                 after the restart or the shrimp rolls back
   device add <name> <key>        Pair a device by hand: its Ed25519 public key (base64url)
   device list                    List paired devices (name, fingerprint, how, link, last seen, trust)
   device trust <name> on|off     Whether its Yes counts as "a Yes on a shrimp" (loosening a
@@ -15,7 +19,7 @@ export const DEVICE_HELP = `  device pair [--name <name>] [--keep-open]
   device remove <name>           Unpair a device; a running hub closes its connection
 `;
 export const DEVICE_USAGE =
-  "usage: openshrimp device pair [--name <name>] [--keep-open] | add <name> <public key> | list | trust <name> on|off | remove <name>";
+  "usage: openshrimp device pair [--name <name>] [--keep-open] | update <name> <image.bin> [--allow-downgrade] | add <name> <public key> | list | trust <name> on|off | remove <name>";
 
 /** Runs a device command; null when the arguments don't make one (print the usage). */
 export function deviceCommand(

@@ -13,3 +13,10 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
 # while it reads a large frame from the hub. (A larger TCP send buffer, 11520, hung lwIP's task
 # at boot on the board: kept at the default.)
 CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK=y
+# Updates over the air (#155, ADR 0015): a new image boots once as "pending" and must prove
+# itself (the firmware marks it valid after reaching its pinned hub), or the bootloader returns
+# to the slot before at the next reset. This is a bootloader option: the bootloader is flashed
+# with it once, over USB, together with partitions.csv's two slots. Anti-rollback stays off: it
+# burns eFuses.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK is not set

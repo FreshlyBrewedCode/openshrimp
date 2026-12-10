@@ -1,0 +1,6 @@
+# Name,   Type, SubType, Offset,  Size
+# The table before #155: one factory app of 8 MB. Kept for the way back to firmware from
+# before updates over the air (0.1.0+99cd132 and older): flash it with that firmware.
+nvs,      data, nvs,     0x9000,  0x6000
+phy_init, data, phy,     0xf000,  0x1000
+factory,  app,  factory, 0x10000, 0x800000

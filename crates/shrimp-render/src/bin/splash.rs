@@ -158,6 +158,9 @@ fn main() {
         ("7-hub-away-no-time", card(Card::Asleep(None))),
         ("8-hub-too-old", card(Card::TooOld)),
         ("9-low-battery", card(Card::LowBattery)),
+        ("10-updating-0", card(Card::Updating(0))),
+        ("10-updating-42", card(Card::Updating(42))),
+        ("10-restarting", card(Card::Restarting)),
         ("arrival-half", arriving(&card(Card::Connected), 0.5)),
         ("arrival-end", arriving(&card(Card::Connected), 1.0)),
         (

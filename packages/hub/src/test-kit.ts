@@ -287,6 +287,8 @@ export function signedHelloV3(
 export class SecureDevice {
   readonly messages: HubMessage[] = [];
   readonly sent: Uint8Array[] = [];
+  /** The hub's binary frames inside the link (image chunks), as they come. */
+  onBinary: ((bytes: Uint8Array) => void) | null = null;
   closed = false;
   closeCode: number | null = null;
   /** Clear text frames (a version 2 hub's challenge), and frames that did not verify. */
@@ -315,6 +317,8 @@ export class SecureDevice {
               if (!r.ok) throw new Error(`invalid hub message: ${r.error}`);
               this.messages.push(r.message);
             }
+            // The binary kind from the hub: firmware image chunks (spike #155).
+            else if (m.kind === "binary") this.onBinary?.(m.bytes);
           } catch (err) {
             this.oddities.push(`frame: ${(err as Error).message}`);
           }

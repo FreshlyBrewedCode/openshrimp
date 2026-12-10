@@ -1424,6 +1424,71 @@
         "open"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "update"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "firmware": {
+          "type": "string",
+          "maxLength": 31,
+          "pattern": "^\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}(\\+[0-9A-Za-z.-]{1,20})?$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777216
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "chunk": {
+          "type": "integer",
+          "minimum": 512,
+          "maximum": 16384
+        },
+        "downgrade": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "t",
+        "id",
+        "firmware",
+        "size",
+        "sha256",
+        "chunk"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "update-cancel"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "t",
+        "id"
+      ],
+      "additionalProperties": false
     }
   ],
   "$defs": {

@@ -99,7 +99,16 @@ describe("the splash (#147), as the board draws it", () => {
       kind: "card",
       card: { kind: "connected" },
     });
-    expect(splashView({ ...base, link: "connected", now: 1200 })).toEqual({
+    expect(splashView({ ...base, link: "connected", now: 1200, connectedShown: true })).toEqual({
+      kind: "scene",
+      strip: false,
+    });
+    // A slow connect (the splash up long ago): "Connected" still shows once, then the scene.
+    expect(splashView({ ...base, link: "connected", now: 9000 })).toEqual({
+      kind: "card",
+      card: { kind: "connected" },
+    });
+    expect(splashView({ ...base, link: "connected", now: 9000, connectedShown: true })).toEqual({
       kind: "scene",
       strip: false,
     });

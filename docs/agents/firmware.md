@@ -68,8 +68,8 @@ firmware's own `screens::moment` (the same display lists).
 
 - **The title card** from the first frame (before Wi-Fi starts: the orange shrimp and the word),
   "Joining Wi-Fi", "Connecting to <the pinned hub>" ("the hub" when it has no name or the name
-  does not fit), "Connected" held until the splash has been up 1.2 s; then the hub's first pane
-  grows over it (a move from the empty frame with the card drawn under the panes). "Set me up over
+  does not fit), "Connected" held until the splash has been up 1.2 s (and drawn at least once,
+  also after a slow connect); then the hub's first pane grows over it (a move from the empty frame with the card drawn under the panes). "Set me up over
   USB" (no Wi-Fi baked in) and "Ready to pair" (looking for a window, or asking after the hub's
   notice) are full orange. "Hub too old" carries the warning badge.
 - **The hub away** (the link dropped after the hub was there): the hub's last scene stays, its

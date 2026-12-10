@@ -175,6 +175,8 @@ export interface SplashInput {
   hadScene: boolean;
   /** The view before was a title card ("Connected" is held then). */
   fromCard: boolean;
+  /** The view before was "Connected" (it has shown). */
+  connectedShown?: boolean;
   /** The pinned hub's name, when paired. */
   hub: string | null;
   /** Since when the hub has been away (device ms; null: it is there). */
@@ -225,8 +227,10 @@ export function splashView(s: SplashInput): SplashView {
         return { kind: "pair", screen: { kind: "cant-verify", hub: p.hub } };
     }
   }
+  // "Connected" fills the splash up to MIN_MS and shows at least once (the first pane grows
+  // over it), as on the board.
   if (s.link === "connected")
-    return s.fromCard && s.now - s.splashSince < MIN_MS
+    return s.fromCard && (s.now - s.splashSince < MIN_MS || !s.connectedShown)
       ? { kind: "card", card: { kind: "connected" } }
       : { kind: "scene", strip: false };
   const down = s.downSince === null ? 0 : s.now - s.downSince;
@@ -308,6 +312,7 @@ export function stepSplash(
     pairing: s.pairing,
     hadScene: n.hadScene,
     fromCard: m.view.kind === "card",
+    connectedShown: m.view.kind === "card" && m.view.card.kind === "connected",
     hub: s.hub,
     downSince: n.downSince,
     splashSince: n.splashSince,

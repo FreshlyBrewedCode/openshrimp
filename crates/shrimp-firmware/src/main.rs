@@ -856,6 +856,8 @@ fn main() -> anyhow::Result<()> {
     let mut under: Option<Vec<Cmd>> = None;
     let mut under_now: Option<Vec<Cmd>> = None;
     let mut empty_at: Option<i64> = None;
+    // "Connected" has been on the panel (the first pane may grow over it now).
+    let mut connected_drawn = false;
     // "Forget" or "Pair" answered in "This shrimp": done once the presses are handled.
     let mut deferred: Option<CcEffect> = None;
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
@@ -2723,7 +2725,10 @@ fn main() -> anyhow::Result<()> {
         } else if live {
             let from_card = matches!(showing, Showing::Boot | Showing::Connected)
                 || (matches!(showing, Showing::NoHub(_)) && showing.splash());
-            if from_card && now - splash_since < splash::MIN_MS * 1000 {
+            // "Connected" fills the splash up to `MIN_MS`, and is drawn at least once (the
+            // first pane grows over it), unless the panel is dark.
+            let drawn = showing == Showing::Connected && (connected_drawn || !panel_awake);
+            if from_card && (now - splash_since < splash::MIN_MS * 1000 || !drawn) {
                 Showing::Connected
             } else {
                 Showing::Hub(None)
@@ -2742,6 +2747,9 @@ fn main() -> anyhow::Result<()> {
         if want != showing {
             layouts.clear();
             log::info!("screen: {:?} -> {:?}", showing, want);
+            if want == Showing::Connected {
+                connected_drawn = false;
+            }
             showing = want;
             dirty = true;
         }
@@ -3199,6 +3207,7 @@ fn main() -> anyhow::Result<()> {
                     splash::insert_under(&mut list, u);
                 }
             } else if let Some(mo) = &moment_now {
+                connected_drawn = *mo == Moment::Card(Card::Connected);
                 let body = splash_drawn
                     .get_or_insert_with(|| screens::moment_list(mo))
                     .clone();

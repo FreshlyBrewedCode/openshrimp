@@ -11,8 +11,9 @@
   [ADR 0010](0010-device-pairing-flow-and-link-encryption.md) (the device key, the pinned hub,
   the encrypted link, setup over USB), [ADR 0013](0013-the-secret-store.md) (the owner's key), and
   on the desk build's safe mode (#169: `healthy`) and setup over USB (#168: secret-free images).
-  **Measured on the board on 2026-12-10 (phase 2):** see "Measured on the board"; it found one
-  blocker in ESP-IDF's own image check, which the tasks below now start with.
+  **Measured on the board on 2026-12-10:** see "Measured on the board". The second run found a
+  bug in ESP-IDF v5.5.2's image check; the third root-caused it, backported the upstream fix, and
+  the board updated itself twice in a row.
 
 ## In short
 
@@ -450,36 +451,52 @@ The desk board (ESP32-C6, 16 MB), the user's hub on the LAN, the desk build plus
 | The 2-minute rule                    | an image that never reaches its hub: healthy at 60.6 s, marked invalid at 120.09 s, the bootloader then loaded the slot before; back on the hub 6.5 s later                                                                                                                       |
 | Writing the slot                     | the slot's bytes were the image's, every time (MD5 over the whole slot)                                                                                                                                                                                                           |
 
-**The blocker: ESP-IDF's image check fails on this board at this size.** `esp_ota_end` (and
-`esp_ota_set_boot_partition`, which runs the same check) reads the new image's first segment
-through `spi_flash_mmap` and found nonsense in its app description ("Image requires efuse blk rev
+(In the second run the pending boots for the proof and the two rollbacks were set up by writing
+`otadata` by hand over USB, because `esp_ota_end` failed; the third run, below, repeated them
+through the firmware itself.)
 
-> = v294.77" one time, "v149.48" from the other slot; the bytes are `%s` and the like, the running
-> image's data), although the slot's bytes were right. Deterministic, both slots, three images.
-> The likely cause: the running image maps about 5.3 MB of the C6's flash window, and mapping the
-> new image's 3 MB read-only segment in the app gives back the wrong pages. Not root-caused yet.
-> **The pending boots in the run were therefore set up by writing `otadata` by hand over USB** (the
-> entry ESP-IDF would have written: the next sequence number, state NEW), and **ESP-IDF's bootloader
-> verified each image fully and booted it**; the proof, the bootloader's rollback and the 2-minute
-> rule then ran as designed. The way forward, in order:
+**The blocker, root-caused and fixed (the third run).** In the second run `esp_ota_end` rejected
+every image ("Image requires efuse blk rev >= v294.77", "v149.48" from the other slot) although
+the slot's bytes were right. The cause is a bug in ESP-IDF v5.5.2's `esp_image_verify`:
 
-1. Root-cause it (an ESP-IDF issue to search or file: the C6's MMU pages left to an app of this
-   size; ESP-IDF 5.5.3 and later; a test with a small image proves the path).
-2. If ESP-IDF cannot verify in the app: the firmware writes the `otadata` entry itself after **our**
-   checks (the signed manifest, the SHA-256 of every byte), and leaves the full image check to the
-   bootloader at the next boot, which a bad image fails before it runs (then the slot before boots).
-   Small, and no weaker: the bootloader's check is the same code, run where the mapping is free.
-3. Or a smaller app: the glyphs in their own partition (section 7) halve the mapped size.
+- In an app, `bootloader_mmap` maps through `spi_flash_mmap`, and the verifier maps a segment in
+  chunks of at most the free MMU pages. On the C6 the MMU manages a 128-page window of 64 KB
+  (`0x42000000`–`0x42800000`); the running 5.4 MB image holds 81 pages (code to `0x4221fa22`,
+  read-only data `0x42220020`–`0x42504afc`), so 47 are free, and 46 for a segment that starts
+  unaligned (the image's first segment begins 32 bytes into the slot).
+- The new image's first segment (read-only data, with the app description and the baked glyphs)
+  is 3,033,500 bytes: it is mapped as a chunk of 3,014,656 bytes and a second of 18,844.
+- v5.5.2 runs the app description's checks (the eFuse block revision; anti-rollback) for **every
+  chunk of segment 0**, so the second chunk's first bytes were read as an app description. The
+  values in the errors are exactly those bytes: at the second chunk's start + 176, image B holds
+  `25 73` (29477, "v294.77") and image C `64 3a` (14948, "v149.48").
+- Measured on the board with a probe: the free pages (47), the mapping the verifier makes
+  (3,014,688 bytes at `0x42510000`, 47 pages), and every spot compared through the mapping against
+  `esp_flash_read` of the same offsets: identical. The mapping was never wrong.
+- ESP-IDF fixed it upstream: commit `4412b59933` ("Fix app verification when split across
+  multiple mmaps", esp-idf PR 18495), in v5.5.5 (not in v5.5.2 to v5.5.4). The firmware's flake
+  now applies that commit's source change to the pinned v5.5.2
+  (`crates/shrimp-firmware/patches/`); the bootloader is not affected (it maps with 50 pages, so
+  its segment 0 fits). **The real fix is ESP-IDF v5.5.5 or later**, then the patch goes.
+
+**Then, with the patched firmware, on the board (no USB write of `otadata` anywhere):**
+
+| What                                         | Measured                                                                                                                                                                                                                                   |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Self-update 1 (`ota_0` → `ota_1`)            | 5,407,248 B in 115 s; `esp_ota_end` verified in 635 ms; the restart; `welcome` 6.3 s after boot, healthy 60.8 s, proven 60.79 s; the `proven` report at the hub ("Done: … proven 65 s after the restart")                                  |
+| Self-update 2 (`ota_1` → `ota_0`)            | 92 s (58.7 KB/s), verified in 635 ms, proven 60.07 s, the report at the hub; the lowest free heap during it 45.5 KB                                                                                                                        |
+| A manifest by a key the board does not trust | refused `signature` 6 ms after the offer, nothing written                                                                                                                                                                                  |
+| A reset at 40 %                              | the board came back on the image it ran; the hub offered again 11 ms after `welcome`; the transfer from 0 (5,294,032 B in 113 s)                                                                                                           |
+| An image that never reaches its hub          | verified (622 ms), booted pending, healthy at 60.2 s, rolled back by itself at 120.09 s; the image before reported `rolled-back` (`timeout`) and the hub logged "desk rolled back from 0.2.9 … (it did not reach the hub within its time)" |
+| Safe mode across the updates                 | each switch is a new image to its record (`start=NewImage`, its own id), counts from zero, `fails=0` throughout                                                                                                                            |
+| The floor                                    | raised to epoch 1 by the signed images that proved themselves                                                                                                                                                                              |
 
 **Also found:**
 
-- Safe mode's boot record names an image by its ELF SHA-256, which is all zeros (the app
-  description the spike defines leaves it zero, and `espflash` does not fill it), so "another image
-  starts the count from zero" never fires. An update must not inherit the image before's failures:
-  the record should name an image by its app description's version and the image's appended
-  SHA-256 (`esp_partition_get_sha256` of the running slot).
-- The report after a restart (`proven`, `rolled-back`) was not exercised on the board: it needs
-  `ota_try`, which only a successful `esp_ota_end` path writes.
+- Safe mode's boot record named an image by its ELF SHA-256, which is all zeros in our images, so
+  "another image starts the count from zero" never fired. Fixed in the spike: the version and the
+  image's appended SHA-256, read from flash without a mapping (measured above).
+- A stale `ota_why` from an image that rolled back is now removed when a later image proves itself.
 - Tooling: `espflash read-flash` of 16 MB hit "corrupt data" over the VM's USB passthrough every
   time (1 MB pieces with retries work); an `espflash reset` while another program holds the port
   put the chip into download mode.
@@ -529,17 +546,17 @@ through `spi_flash_mmap` and found nonsense in its app description ("Image requi
   chip or layout, a downgrade, the floor, the version it may replace, unsigned without developer
   mode, the policy table, the proof on safe mode's functions); the hub's side end to end over the
   real link with a fake board; the size breakdown from the ELF.
-- **On the board (2026-12-10):** the layout flash with NVS proven untouched, the transfer, the
-  refusals, a reset mid-transfer, the proof, the bootloader's rollback and the 2-minute rule
-  ("Measured on the board"); ESP-IDF's in-app image check failed (the blocker above).
-- **Not yet:** the switch to the new slot by the firmware itself; the report after the restart; a
-  reproducible build compared across two machines; the panel question; the hub's release check.
+- **On the board (2026-12-10):** the layout flash with NVS proven untouched; the transfer; the
+  refusals; a reset mid-transfer; the proof; the bootloader's rollback and the 2-minute rule; the
+  root cause of ESP-IDF's failed check and the upstream fix; two self-updates in a row and both
+  reports at the hub ("Measured on the board").
+- **Not yet:** ESP-IDF v5.5.5 instead of the patch; a reproducible build compared across two
+  machines; the panel questions; the hub's release check; the S3.
 
 ## The tasks to ship it (after the user's decisions)
 
-0. The blocker: ESP-IDF's in-app image check on the C6 at this size (root cause, or the firmware
-   writes `otadata` after its own checks and leaves the full check to the bootloader); safe mode's
-   image id from the version and the image's SHA-256.
+0. ESP-IDF v5.5.5 or later (it carries the verify fix; the spike's patch goes), checked on the
+   C6 and the S3; safe mode's image id as the spike has it.
 1. Protocol, manifest crate and hub: the messages, `image.ts`, `signing.ts`, `updates.ts`, `device
 update`, `firmware key|sign|verify` (from the spike, reviewed).
 2. Firmware: `ota.rs`, the app description, the table and the bootloader, the trust commands; the

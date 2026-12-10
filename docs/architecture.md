@@ -256,6 +256,11 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
   buttons and touches go out as `event`s, `define`/`patch`/`scene` come in; the hub serves
   the built lab so `openshrimp serve` is also the simulator's address). Motion is data too: `interpolate(sceneA, sceneB, t)` gives the
   frame to draw, timed by the `motion` tokens, so the device can animate the same way.
+- **The phone app** (`packages/app`, a PWA the hub serves under `/app/`): round 6's language
+  for the owner's phone (pairing, connections and approvals, asks, settings). It draws a
+  shrimp's screen with the lab's `SceneView` at thumbnail size and talks to the hub through one
+  `HubClient` interface; today a mock stands behind it, the owner's link of ADR 0014 (proposed)
+  comes next ([agents/app.md](agents/app.md)).
 - **Rust core** (`crates/shrimp-core`, `no_std + alloc`): the _device truth_. Compiled widget
   (`define`) + pane → layout and collapse → **display list** (flat draw commands in 1/16 device
   pixels, each with its bounds) → **rasterizer** (feature `raster`) that draws any rectangle of

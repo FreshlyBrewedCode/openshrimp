@@ -21,7 +21,10 @@ nix develop -c bun run demo --port 7975
 ```
 
 Without a build (`packages/lab/dist`; `OPENSHRIMP_LAB_DIR` points elsewhere) the hub says so at
-start and serves no files. For lab development keep the dev flow: `bun run hub serve` plus
+start and serves no files. **The phone app** is served under `/app/` once built (`bun run
+app:build`, `packages/app/dist`; `OPENSHRIMP_APP_DIR` points elsewhere), with a strict content
+security policy (`static.ts`, `APP_CSP`); `/app/` without a build says how to build it. The lab
+stays at `/`. See [app.md](app.md). For lab development keep the dev flow: `bun run hub serve` plus
 `bun run lab` (Vite on 7971, whose simulator talks to the hub on 7970, or `?hub=ws://127.0.0.1:7975/device`
 for another port; the hub accepts the page's loopback origin).
 

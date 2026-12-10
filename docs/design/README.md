@@ -871,6 +871,39 @@ is superseded by ADR 0010).
   favourites were Ember (`Main.png`), Signal and Shrimp (`Mascot.png`); `Perimeter` survives only
   as the edge gauge.
 
+## Phone
+
+The phone app's language: design round 6, **A · Ember refined**, chosen on 2026-12-09 and
+confirmed on 2026-12-10 ([#106](https://github.com/FreshlyBrewedCode/openshrimp/issues/106);
+the round and its boards `R6rLight`, `R6rDark`, `R6rOnboarding`, `R6rHome`, `R6rOpen` on the
+branch `design/round-6-mobile`, PR #112). The user's later changes win over the boards: no copy
+of the shrimp's screen after pairing; a shrimp's screen as a thumbnail only on Shrimps and the
+home stack; a loosening on the phone applies at once with an undo, and one the agent asks for is
+an ordinary ask (#104). Built in `packages/app` ([agents/app.md](../agents/app.md)).
+
+- **Surfaces:** light and dark follow the phone (light: warm white `warmWhite`, the second tone
+  `warmWhite2`, ink black, detail `dimOnWhite`; dark: the device's `black`, `calm2`, `dim`);
+  **orange** is the surface of what waits for you, the same in both, never text. The roles are
+  `packages/schema/src/phone.ts` over `tokens.json`.
+- **Type:** Space Grotesk with a floor: nothing in mixed case under 15, sentences at 16 and more,
+  capitals at 12 for labels only; headlines 44, names 26 to 30. The system font is the fallback
+  for detail text if a real phone says Space Grotesk does not hold (one CSS variable).
+- **Components** (`src/ui/kit.tsx`): the **screen** (a byline: kind icon, whose page, a count or
+  a step; **one headline**: names for places, sentences for steps); **panes**, full width, in the
+  two calm tones; the **orange pane** that needs you (it opens the ask; it has no Yes of its own);
+  the **bottom strip** (back on the left, the screen's one action on the right, where the device
+  answers; the panes scroll under it; none on the home stack); the **two-way control** (Runs |
+  Asks, On | Off); **filter chips** (All, Asks, Runs); **sheets** for short flows (the login step,
+  forgetting a shrimp); the line with the **undo**.
+- **The home stack:** the state as the headline ("All calm", "Needs you"), the asks on top
+  (newest first), then Shrimps, Apps, Connections, Settings in an order that never changes. No
+  tab bar.
+- **Approvals:** two panes in a fixed order (only reads, changes things), the server's order
+  inside; a change applies where the row stands.
+- **The shrimp** is on the phone only in the first run (its three bubbles, the hint on the first
+  scan) and at the hand-over that ends every pairing (it sinks off the phone in 640 ms, a 300 ms
+  beat, then "Continue on your shrimp's screen"). With reduced motion it goes without moving.
+
 ## Board index
 
 Most relevant first: round 7 (`R7Build`, `R7Splash`, `R7Pair`, `R7Empty`, `R7TouchRules`,

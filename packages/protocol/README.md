@@ -127,7 +127,10 @@ hub decides (#100), and says so per device:
   exchange to the device that spoke last within 15 minutes (`OWNER_RECENT_MS`) if it is
   connected, else to the first trusted board (paired, on the encrypted link, trusted, not a
   simulator: its firmware does not start with `lab`), else to nobody: then it shows everywhere,
-  no microphone opens by itself, and the first device to answer takes it.
+  no microphone opens by itself, and the first device to answer takes it. Its listening
+  follow-up (a bubble that awaits) belongs to nobody until a device acts in it: the brain never
+  opens a microphone by itself, not even the owner's; the person presses to answer, and that
+  device takes the exchange.
 - **On the device:** with `mine` present the device believes it (no guessing), and a listen of
   its own that the hub gives to another device ends at once. The middle press on a `listening`
   that is not its own asks to listen (`listen-start`, as the double press), never `listen-end`
@@ -138,7 +141,8 @@ changes with every state the hub sends (it starts at a random point per hub run,
 from before a restart is unknown). A device names the `rev` it showed in its `talk` events (`yes`,
 `no`, `dismiss`); a `choose` names the widget's `rev` (an ask's widget is defined anew, with the
 next `rev`, at every change, so any change to the question changes it) as it was when the
-finger landed or the button went down. The hub refuses an answer whose revision is stale with a
+finger landed or the button went down; an ask shown again under the id of one that left goes on
+from that one's `rev`, never back to 0, so an answer to the old card never matches the new one. The hub refuses an answer whose revision is stale with a
 calm bubble on that device ("That changed. Look again."), then shows it the ask again; the ask
 stays open. A `dismiss` naming a revision from before the exchange on show opened closes only
 that device's view.

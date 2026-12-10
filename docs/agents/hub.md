@@ -180,6 +180,58 @@ run their functions, all without a model. At start it installs (or upgrades) the
 applies a change within half a second. Apps reach the connections through `tools.mcp` (#139). The manifest, the tools, Reminders, grants, the CLI and how to try it by hand:
 [apps.md](apps.md).
 
+## Setting up a new shrimp (`device setup`)
+
+A shrimp keeps its Wi-Fi and the hub's address in its own memory (NVS); the firmware image
+carries neither ([ADR 0010](../adr/0010-device-pairing-flow-and-link-encryption.md), section 4
+and amendment 34). A new shrimp shows **"Set me up over USB · openshrimp device setup"**. Plug it
+into the hub's machine (or any computer with the repo) and run:
+
+```sh
+nix develop -c bun run hub serve --lan 192.0.2.10:7979      # the hub, with its LAN listener (another terminal)
+nix develop -c bun run hub device setup                     # finds the shrimp on USB, then asks
+```
+
+1. **The port:** the one Espressif board on USB (vendor `303a`); with several it asks which;
+   `--serial /dev/ttyACM1` (or `--port /dev/ttyACM1`) names it.
+2. **The Wi-Fi:** the networks **the shrimp** sees (its own scan, so the hub's machine needs no
+   Wi-Fi): a number from the list or a name. The C6 has 2.4 GHz only.
+3. **The password,** not shown as you type (or `--wifi-password-file <file>` for scripts; its
+   trailing newline is dropped). It goes to the shrimp in one line over the cable and nowhere
+   else: never an argument, an environment variable, a log line or an error message.
+4. **The hub's address** the shrimp connects to: the running hub's `--lan` listener (asked over
+   loopback, as `device pair` does; a wildcard `0.0.0.0` becomes this machine's first LAN
+   address), else `OPENSHRIMP_LAN`; shown and editable (`--hub 192.0.2.10:7979` skips the
+   question).
+5. The shrimp **tries** the new Wi-Fi and keeps it only once it has joined: `Joined "Home".`, then
+   `The shrimp reached the hub.` (its link to the hub opened). A wrong password: "the password is
+   wrong (or the signal is too weak)", asked again (three times); the shrimp keeps the Wi-Fi it had,
+   or stays "Set me up over USB". A network it does not see, or no join within 30 s, says so.
+6. **Pairing** follows (`device pair`: the six digits), unless `--no-pair` or the shrimp is
+   paired already (moving a paired shrimp to new Wi-Fi does not pair it again).
+
+Clear messages for: no shrimp on USB (or a charge-only cable), the port held by another program
+(`espflash`, a serial monitor, `flash.sh`: by name and pid), no permission (Linux: the `dialout`
+group), a device that does not answer (firmware from before device setup), and the hub not
+reachable from the shrimp's network (is the hub running with that `--lan`, is that this machine's
+address on the shrimp's network, does the firewall let the port in).
+
+```sh
+nix develop -c bun run hub device setup --status                                  # what it has; changes nothing
+nix develop -c bun run hub device setup --keep-wifi --hub 192.0.2.20:7979         # the hub moved: the address alone
+nix develop -c bun run hub device setup --wifi-ssid Home --wifi-password-file pw --hub 192.0.2.10:7979 --no-pair
+```
+
+**Serial access** is plain file I/O on the tty with `stty` (coreutils) setting raw mode, no echo
+and no hang-up on close (`serial.ts`; no native module, nothing added to `package.json`). Opening
+the port does not reset the board. **Linux:** your user in the `dialout` group. **macOS (not
+tested):** `stty -f`, the port is `/dev/cu.usbmodem*`; no vendor ids, so name the port if
+there are several. **Windows:** not supported (no `stty`; Web Serial from the phone app is the
+idea for later). The serial lines and the device's side: [firmware.md](firmware.md#setup-over-usb).
+Tests: `device-setup.test.ts` runs the whole command against a fake shrimp on a pseudo-terminal
+(`fake-shrimp.ts`, `posix_openpt` through `bun:ffi`, Linux only), including the wrong password,
+the hub out of reach, a busy port and the CLI as a script runs it.
+
 ## Devices: pairing
 
 A device has its own Ed25519 key pair and signs in on every connection

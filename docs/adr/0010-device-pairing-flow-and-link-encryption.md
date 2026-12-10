@@ -5,7 +5,7 @@
   Noise channel, section 3) is **measured on the board** (spike
   [#110](https://github.com/FreshlyBrewedCode/openshrimp/issues/110), 2026-12-10) and kept; the
   attempt limits were accepted by the driver. **Amended 2026-12-10** where the build (#121, #125)
-  deviated: see [Amendments](#amendments-2026-12-10).
+  deviated: see [Amendments](#amendments-2026-12-10); setup over USB as built is amendment 34.
   Builds on [ADR 0009](0009-device-identity-and-pairing.md) (step 1 is built). The link numbers are
   measured on the board in spike [#83](https://github.com/FreshlyBrewedCode/openshrimp/issues/83)
   (2026-12-08), not estimated.
@@ -228,6 +228,57 @@ sections below keep the original text; where they disagree, this list wins.
     **No escape hatch:** a board rolled back to firmware without the encrypted link
     (`0.1.0+2b708e1` and older speak only version 2) gets in again after `device remove <name>`
     and `device add <name> <key>` on the hub, which makes it a hand-added record; no flag needed.
+
+**Setup over USB, as built (section 4; part of #103).**
+
+34. **What was built.** The Wi-Fi network, its password and the hub's URL are one NVS record
+    (namespace `shrimp`, key `setup`: a version byte and three length-prefixed values, written
+    whole, so a power cut leaves the old record or the new one), not the keys `wifi_ssid` and
+    `wifi_pass` section 5 proposed. Setup never writes or removes another key (`seed`, `hub_id`,
+    `settings`, `h0_*`). The rules are host-tested in `shrimp_core::setup`; the firmware carries
+    them out (`setup.rs`, `net.rs`, `console.rs`); the CLI is `openshrimp device setup`
+    (`device-setup.ts`, `serial.ts`). The firmware builds with no secrets by default; CI's dummy
+    values are no longer needed.
+    - **The migration, not a removal:** the build-time values stay supported. A firmware built
+      with them writes them into the record on the first boot that finds none; from then on the
+      record wins, so the desk board takes its values from one private build and every build
+      after it can be secret-free. A record of another version is never overwritten by a build's
+      values; a failed write uses them for that boot only.
+    - **The serial lines** differ from section 4's sketch: one atomic `setup ssid=<hex>
+pass=<hex> hub=<hex> crc=<crc32>` (not `wifi …` then `hub …`), so the network and the hub
+      change together or not at all; `hub=` alone changes the address (the hub moved). The
+      CRC-32 over the rest of the line refuses a line cut short or run together with a half-typed
+      one (the CLI sends a newline before each command, which would otherwise run a stale half
+      line). Also `setup-status` (what is set; `pass=set`, never the password), `wifi-scan` (the
+      networks **the device** sees, so the hub's machine needs no Wi-Fi) and `setup-clear`.
+      Replies are `SETUP|…` lines on stdout; the line itself is never logged or echoed.
+    - **The old values are kept until the new ones have joined** (the user's question, decided
+      here): new Wi-Fi is tried; it is saved only once the station has an address. Three
+      disconnects that say the key exchange failed are "wrong password", three that say no
+      network answered are "no network", nothing within 30 s is "timeout"; then the old values
+      come back, or "Set me up over USB" on a new device. A wrong password therefore never
+      strands a working shrimp, and a new one stays recoverable over the cable. Joining, not
+      reaching the hub, is the test: a hub that is down at setup time must not undo good Wi-Fi.
+      The hub's address alone is saved at once. The CLI then waits for `SETUP|hub|reached` (the
+      next connection opened) and says so when the hub is not reachable from the shrimp's network.
+    - **The CLI:** finds the port by Espressif's vendor id in sysfs (or `--serial`; several:
+      asked), refuses a port another program holds (by name and pid), asks for the network from
+      the device's scan, the password hidden (or `--wifi-password-file`), the hub's address (the
+      running hub's `--lan`, from a new loopback endpoint `GET /api/pair/hub`, shown and
+      editable), then runs `device pair` unless `--no-pair` or the shrimp is paired already.
+      `--keep-wifi` changes the address alone; `--status` reads only.
+    - **Serial from Bun** (section "not verified" above): no native module. `stty` puts the tty in
+      raw mode without echo or hang-up on close, the fd is opened non-blocking and polled; an
+      unprivileged user needs the `dialout` group on Linux; macOS uses `stty -f` and
+      `/dev/cu.usbmodem*` (not tested). Tested end to end against a fake shrimp on a
+      pseudo-terminal. **Not yet verified on the board** (the night run after the PR).
+    - `flash.sh` no longer runs `device setup` (section 4's last line): the migration build does
+      the desk board's part, and `flash.sh --send` refuses a `setup` line (it would put the
+      password in the process list).
+    - **Still open:** Bluetooth setup (later, as decided); the hub moving to another address is
+      handled by hand (`device setup --keep-wifi --hub …`) until mDNS (amendment 16) finds it;
+      Web Serial from the phone app; a network set up before it is in reach (the trial needs it
+      in reach).
 
 _For someone who has never heard of Noise or a PAKE._
 
@@ -864,6 +915,9 @@ storage of a browser page is readable by any script on that origin, which is acc
 development tool.
 
 ### 4. Getting Wi-Fi and the hub's address onto a new device
+
+_Built as amendment 34 describes (one atomic `setup` line with a CRC, the trial, the migration
+of build-time values); where this section differs, the amendment wins._
 
 **Now: setup over USB serial.** `openshrimp device setup`:
 

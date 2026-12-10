@@ -18,8 +18,10 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 - `espflash` and ESP-IDF print the chip's MAC address, and a connected station logs its IP
   address and the network name. Never paste raw output into the repo, issues or PRs: use the
   redacted log `flash.sh` writes.
-- Secrets (Wi-Fi credentials, the hub URL) are baked in at build time and live only in
-  `.local/`. A built image contains them: don't copy images out of `target/`.
+- The Wi-Fi credentials and the hub URL live in the board's NVS, set over USB
+  (`openshrimp device setup`, [Setup over USB](#setup-over-usb)): a default build contains no
+  secrets. Only the **migration build** (`with-env.sh`, values from `.local/`) carries them: such
+  an image stays in `.local/` (mode 0700) and never leaves `target/` otherwise.
 - The board's **public key** is not a secret, but it identifies a real board: it goes into
   `.local/` and the `device add` command, never into the repo, an issue or a PR (use its
   fingerprint there). The private seed never leaves the board's NVS; nothing logs it.
@@ -28,23 +30,24 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 
 ## What it does
 
-| Module                | What                                                                                                                                                                                                     |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`             | The loop: network, button and serial events over one channel; at rest a redraw per batch and per tick, a move's frames on their schedule                                                                 |
-| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout); `/device` or `/device?v=3`, sealing and opening (#132)               |
-| `link.rs`             | The link thread (#132): the version 3 handshakes (`NK`; pairing inside `NX`) on a 12 KB thread, frames in over a channel                                                                                 |
-| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device                                                                                                     |
-| `buttons.rs`          | BOOT, PWR, KEY (left to right) polled and debounced; their edges run the core's one clock for presses (`press`), the table is `buttons::TABLE`                                                           |
-| `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                                                                                  |
-| `motion.rs`           | A move between two frames: the core's content morph on an absolute frame schedule, the crisp fallback, and its numbers                                                                                   |
-| `keys.rs`             | The device key (Ed25519 seed in NVS), the hub it is bound to (version 2) and the hub it pinned at pairing (version 3)                                                                                    |
-| `console.rs`          | Serial commands from the USB port: `forget-hub`, `pair-code`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then); `talk`, `talk-stop`, `scene`, `mic` for measuring  |
-| `audio.rs`            | Voice capture (#123): the ES7210 on the PMIC's I2C bus, I2S at 16 kHz, the audio task, the binary audio frames to the link (or a bench sink), the level                                                  |
-| `bench.rs`            | Hub messages made on the board for measuring (`talk`, `talk-stop`, `scene`): the overlay in any state, widgets and scenes for moves                                                                      |
-| `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                                                                                               |
-| `screens.rs`          | What shows without the hub's scene (#147): `moment` maps a `Why` to the splash's title card or a pairing screen (`shrimp_core::splash`), the version 2 refusals' plain widgets, the "Reconnecting" strip |
-| `screen.rs`           | Draws a display list in column strips, right to left; skips strips (and rows) whose commands did not change                                                                                              |
-| `panel.rs`, `pmic.rs` | The CO5300 over QSPI (brightness, sleep, wake), the AXP2101's rails, the panel's power-cycle reset, the battery and the power key (read), the power-off                                                  |
+| Module                | What                                                                                                                                                                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `main.rs`             | The loop: network, button and serial events over one channel; at rest a redraw per batch and per tick, a move's frames on their schedule                                                                                                                     |
+| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout); `/device` or `/device?v=3`, sealing and opening (#132); joins with the values setup gives it, scans for `wifi-scan`      |
+| `setup.rs`            | Setup over USB: the record in NVS (key `setup`), the migration of a build's values at boot; the rules and the trial are `shrimp_core::setup`                                                                                                                 |
+| `link.rs`             | The link thread (#132): the version 3 handshakes (`NK`; pairing inside `NX`) on a 12 KB thread, frames in over a channel                                                                                                                                     |
+| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device                                                                                                                                                         |
+| `buttons.rs`          | BOOT, PWR, KEY (left to right) polled and debounced; their edges run the core's one clock for presses (`press`), the table is `buttons::TABLE`                                                                                                               |
+| `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                                                                                                                                      |
+| `motion.rs`           | A move between two frames: the core's content morph on an absolute frame schedule, the crisp fallback, and its numbers                                                                                                                                       |
+| `keys.rs`             | The device key (Ed25519 seed in NVS), the hub it is bound to (version 2) and the hub it pinned at pairing (version 3)                                                                                                                                        |
+| `console.rs`          | Serial commands from the USB port: `setup`, `setup-status`, `wifi-scan`, `setup-clear`, `forget-hub`, `pair-code`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then); `talk`, `talk-stop`, `scene`, `mic` for measuring |
+| `audio.rs`            | Voice capture (#123): the ES7210 on the PMIC's I2C bus, I2S at 16 kHz, the audio task, the binary audio frames to the link (or a bench sink), the level                                                                                                      |
+| `bench.rs`            | Hub messages made on the board for measuring (`talk`, `talk-stop`, `scene`): the overlay in any state, widgets and scenes for moves                                                                                                                          |
+| `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                                                                                                                                                   |
+| `screens.rs`          | What shows without the hub's scene (#147): `moment` maps a `Why` to the splash's title card or a pairing screen (`shrimp_core::splash`), the version 2 refusals' plain widgets, the "Reconnecting" strip                                                     |
+| `screen.rs`           | Draws a display list in column strips, right to left; skips strips (and rows) whose commands did not change                                                                                                                                                  |
+| `panel.rs`, `pmic.rs` | The CO5300 over QSPI (brightness, sleep, wake), the AXP2101's rails, the panel's power-cycle reset, the battery and the power key (read), the power-off                                                                                                      |
 
 **The connection** (protocol version 2, `packages/protocol/README.md`, "Sign-in"): the hub
 sends `challenge` when the socket opens; the board signs it and answers `hello` (profile
@@ -70,7 +73,7 @@ firmware's own `screens::moment` (the same display lists).
   "Joining Wi-Fi", "Connecting to <the pinned hub>" ("the hub" when it has no name or the name
   does not fit), "Connected" held until the splash has been up 1.2 s (and drawn at least once,
   also after a slow connect); then the hub's first pane grows over it (a move from the empty frame with the card drawn under the panes). "Set me up over
-  USB" (no Wi-Fi baked in) and "Ready to pair" (looking for a window, or asking after the hub's
+  USB" (no Wi-Fi in NVS and none in the build) and "Ready to pair" (looking for a window, or asking after the hub's
   notice) are full orange. "Hub too old" carries the warning badge.
 - **The hub away** (the link dropped after the hub was there): the hub's last scene stays, its
   time values keep ticking, and after 3 s (so a quick hub restart does not flash it) the strip
@@ -126,6 +129,70 @@ Design round 7 ([design README](../design/README.md#the-splash-the-pairing-momen
   hand-over's frames (`NUM|talk_frame` does not count them: the hand-over's overlay is its own),
   `NUM|empty_frame` and that the panel still dims and goes off with an empty scene, free heap,
   flash.
+
+## Setup over USB
+
+ADR 0010 section 4 and amendment 34. The Wi-Fi network, its password and the hub's URL are one
+record in NVS (namespace `shrimp`, key **`setup`**: a version byte and three length-prefixed
+values, written whole, so a power cut leaves the old record or the new one). Setup never writes
+or removes any other key: `seed`, `hub_id`, `settings` and the pinned hub (`h0_*`) stay
+(`shrimp_core::setup` tests it on the desk board's NVS as a map). The station starts at every
+boot, set up or not (the scan needs it, and the key's RNG the radio).
+
+**The migration (the desk board):** at boot the record wins whenever it is there. A firmware
+built **with** values (`with-env.sh`) writes them into the record on the first boot that finds
+none, logs `setup: this build's Wi-Fi and hub written to NVS (the migration)`, and uses them; from
+then on every build reads the record, so the next build can be secret-free. A firmware built
+**without** values reads the record, or shows "Set me up over USB" when there is none. Why the
+desk board cannot be stranded by it: the migration build connects exactly as today's (its own
+values, the same keys, pairing untouched), also when the write fails (then for that boot only);
+a secret-free build on a board whose record is missing shows "Set me up over USB" and is set up
+over the cable (or the migration build flashed again); a record of another version (a later
+firmware's) is never overwritten by a build's values; firmware from before setup ignores the key
+(a rollback connects with its own values). `NUM|setup|boot|nvs=…|source=nvs|build|none|baked=…`
+says which at every boot.
+
+**The serial lines** (the console; replies are plain `SETUP|…` lines on stdout, between the log):
+
+| Line                                                  | Reply                                                                                                                                                        |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `setup-status`                                        | `SETUP\|status\|state=not-set-up\|trying\|joining\|joined\|ssid=<hex>\|pass=set\|open\|none\|hub=<url>\|source=…\|baked=…\|wifi=…\|link=…\|paired=…\|last=…` |
+| `wifi-scan`                                           | `SETUP\|ap\|ssid=<hex>\|rssi=<dBm>\|auth=password\|open` (strongest first, one per name, at most 20), then `SETUP\|scan\|done\|n=<k>` (or `scan\|failed`)    |
+| `setup ssid=<hex> pass=<hex> [hub=<hex>] crc=<crc32>` | `SETUP\|accepted\|trying`, then `SETUP\|joined` or `SETUP\|fail\|wrong-password\|no-network\|timeout\|reason=<n>` and `SETUP\|kept\|old\|none`               |
+| `setup hub=<hex> crc=<crc32>`                         | `SETUP\|saved\|hub` (the address alone, kept at once; the link starts over)                                                                                  |
+| `setup-clear`                                         | `SETUP\|cleared` (the record goes: "Set me up over USB"; nothing else changes)                                                                               |
+| a refused line                                        | `SETUP\|error\|bad-line\|bad-hex\|bad-crc\|bad-ssid\|bad-password\|bad-hub\|too-long\|no-hub\|no-wifi\|not-saved`                                            |
+
+After a join (or a saved hub) the next connection that opens says `SETUP|hub|reached`.
+
+- **Values in hex** (either case), so spaces, `=`, `|` and any UTF-8 survive the line; an empty
+  `pass=` is an open network. The SSID is 1 to 32 bytes, the password 8 to 63 printable ASCII
+  characters or 64 hex digits, the hub `ws://…` up to 128 bytes without spaces or `|`.
+- **The CRC-32** (zlib's) of everything before ` crc=` comes last: a line cut short, or a
+  half-typed line that the host's next newline ends, is refused (`bad-crc`), never kept shorter.
+  The CLI sends a newline before every command for that reason. A line over 512 bytes is dropped
+  whole (`too-long`), never cut and run (the console's limit used to cut lines at 200 and run
+  the rest).
+- **The password** is never logged, echoed or printed: the console hands setup's lines to
+  `shrimp_core::setup::parse` before anything logs a line, `Debug` of the values prints lengths
+  only, `setup-status` says `pass=set`. Log lines say `NUM|setup|command|Wifi { .., hub: true }`,
+  `NUM|setup|refused|<code>`, `NUM|setup|saved`, `NUM|wifi|join|ssid_bytes=…|open=…`.
+- **The trial:** new Wi-Fi is tried (the screen says "Joining Wi-Fi") and kept only once the
+  station has an address. Three disconnects that say the key exchange failed (reasons 2, 14, 15,
+  202, 204) are a wrong password; three that say no network answered (201, 210–212) are
+  `no-network`; nothing within 30 s is `timeout`. Then the old values come back (or "Set me up
+  over USB"). After a join that replaced a live association, "up" counts only once the old one
+  has been seen gone. A new `setup` during a trial replaces it.
+- **The owner at the cable:** nothing else protects these lines; the USB cable is physical access
+  (ADR 0010). `flash.sh --send` refuses a `setup` line (it would be an argument in the process
+  list); `openshrimp device setup` sends it ([hub.md](hub.md#setting-up-a-new-shrimp-device-setup)).
+- `flash.sh` redacts `ssid=<hex>` in replies and ESP-IDF's `connected with <ssid>` even when the
+  build does not know the network.
+
+To measure on the board (night window): the migration's first boot (`NUM|setup|boot|nvs=none|
+source=build`), the next boot (`source=nvs`), the secret-free build connecting from NVS, a scan
+(`NUM|setup|scan|networks=…`; the time it takes), a wrong password's reason codes on this
+router, the trial's join time, free heap after a scan.
 
 ## Keys and pairing by hand
 
@@ -1094,11 +1161,15 @@ nix develop -c ./with-env.sh ./flash.sh --monitor $PORT 600   # log only (the mo
 nix develop -c ./with-env.sh ./flash.sh --send key $PORT 10   # a serial command, then 10 s of log (no reset)
 ```
 
-**Build-time secrets:** `with-env.sh` runs a command with `OPENSHRIMP_WIFI_SSID`,
-`OPENSHRIMP_WIFI_PASS` and `OPENSHRIMP_WS_URL` (the hub's LAN listener, e.g.
-`ws://192.0.2.10:7979/device`) from `.local/wifi.env` in the main checkout (or the file in
+**No secrets by default:** `cargo build --release` alone makes an image with no Wi-Fi and no hub
+URL in it; the board reads them from NVS ([Setup over USB](#setup-over-usb)). CI needs no dummy
+values any more (the firmware workflow on PR #157's branch sets some: they can go).
+**The migration build** (the desk board's, once): `with-env.sh` runs a command with
+`OPENSHRIMP_WIFI_SSID`, `OPENSHRIMP_WIFI_PASS` and `OPENSHRIMP_WS_URL` (the hub's LAN listener,
+e.g. `ws://192.0.2.10:7979/device`) from `.local/wifi.env` in the main checkout (or the file in
 `OPENSHRIMP_ENV`). It splits each line on the first `=`, never sources the file and echoes
-nothing. Without them the firmware builds and boots, and shows "Not set up".
+nothing. Such a firmware writes them into NVS on the first boot that finds none; NVS wins from
+then on. `with-env.sh` around `flash.sh` still helps the redaction (the SSID in plain text).
 
 `flash.sh` checks the sdkconfig (above), flashes with the bootloader ESP-IDF just built and the
 crate's `partitions.csv`, then runs `espflash monitor` (which resets the board, so the log
@@ -1169,6 +1240,7 @@ Lines starting with `NUM|` carry the numbers (grep them out of the redacted log)
 | `NUM\|link\|close\|by=…`, `NUM\|link\|send_fail\|…`, `NUM\|ws\|…`       | why a connection closed (the board's reason, Wi-Fi, or the socket), a sealed frame that did not go out, the client's error event and the hub's close frame ([Voice capture](#voice-capture-123), "When a send stalls")                                                                                                                                                       |
 | `NUM\|capture\|…`                                                       | voice capture: `open` (the I2S channel's heap, the codec's set-up), `settle` (the first blocks' RMS), `go`, `first_frame` (its header in hex), `end` (sink, why, blocks, frames sent, last sequence number, failed sends, overruns, read gaps and send times, level, stack used, lowest free heap), `close`, `stack`                                                         |
 | `settings: …`                                                           | the kept `tune` settings loaded at boot                                                                                                                                                                                                                                                                                                                                      |
+| `NUM\|setup\|…`, `NUM\|wifi\|join\|…`, `SETUP\|…`                       | setup over USB: where the Wi-Fi came from at boot, a command (never its values), saved, refused, a scan; the station joining new values; the replies for the host ([Setup over USB](#setup-over-usb))                                                                                                                                                                        |
 | `KEY\|<key>\|fingerprint=…`, `keys: …`                                  | the public key (redacted to `<key>` by `flash.sh`), the fingerprint, the hub the board is bound to                                                                                                                                                                                                                                                                           |
 | `hub: NOT PAIRED`, `SIGN-IN FAILED`, `OTHER HUB`                        | why the board is not in, with the fingerprint or the two hub ids                                                                                                                                                                                                                                                                                                             |
 

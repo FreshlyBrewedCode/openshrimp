@@ -1546,6 +1546,67 @@
         "open"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "update"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "manifest": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{342}$"
+        },
+        "chunk": {
+          "type": "integer",
+          "minimum": 512,
+          "maximum": 16384
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "owner",
+            "auto"
+          ]
+        },
+        "downgrade": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "t",
+        "id",
+        "manifest",
+        "chunk",
+        "origin"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "update-cancel"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "t",
+        "id"
+      ],
+      "additionalProperties": false
     }
   ],
   "$defs": {

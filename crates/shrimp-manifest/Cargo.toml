@@ -1,0 +1,17 @@
+[package]
+name = "shrimp-manifest"
+description = "The signed manifest of a ShrimpOS firmware image (ADR 0015): its layout, what the Ed25519 signature covers, key ids. No I/O; for the board, the hub's tests and other firmware."
+version.workspace = true
+edition.workspace = true
+license = "Apache-2.0"
+publish.workspace = true
+
+[dependencies]
+# no_std. The same Ed25519 and SHA-256 as the device's sign-in (shrimp-core, shrimp-link), pinned
+# exactly: a security dependency (ADR 0010).
+ed25519-dalek = { version = "=2.2.0", default-features = false }
+sha2 = { version = "=0.10.9", default-features = false }
+
+[dev-dependencies]
+ed25519-dalek = { version = "=2.2.0", features = ["std"] }
+serde_json = { version = "1", features = ["std"] }

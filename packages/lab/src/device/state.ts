@@ -170,6 +170,11 @@ export function receive(s: DeviceState, m: HubMessage, deviceNow: number): Devic
     // simulator pairs on version 3 by itself (client.ts), so it has nothing to do.
     case "pairing":
       return s;
+    // A firmware update over the air (spike #155) is for boards: the simulator's "firmware" is
+    // the page, so it ignores the offer (the hub then reports that it did not answer).
+    case "update":
+    case "update-cancel":
+      return s;
     // Stop streaming audio: the simulator sends none (it has no microphone yet), but the
     // overlay ends its listen (`sim/overlay.ts` `stop`, as the core does): a refused or
     // unavailable listen shows the calm error bubble, `cap` and `busy` the dots.

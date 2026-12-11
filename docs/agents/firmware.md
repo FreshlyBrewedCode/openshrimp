@@ -174,11 +174,14 @@ The screen's black fill is left out (the rasterizer clears to black). While movi
 the write never runs ahead of the panel's scan; a full-scene frame is render-bound and slower
 than the scan anyway.
 
-**Flash:** the app image is about 5.4 MB (5,342,784 B for the desk build's secret-free image,
-measured 2026-12-10), almost half of it the core's baked glyph bitmaps (2.6 MB: 20 font sizes and
-30 icons at about 15 sizes); `partitions.csv` gives the app 8 MB of the 16 MB. Where every byte
-goes, and the headroom of an update's 7 MB slot: [ADR 0015](../adr/0015-firmware-updates-over-the-air.md),
-section 7.
+**Flash:** the app image is about 5.4 MB (5,406,464 B for the desk build with the OTA spike,
+secret-free, release, measured 2026-12-10), almost half of it the core's baked glyph bitmaps
+(2.6 MB: 20 font sizes and 30 icons at about 15 sizes). `partitions.csv` gives the app 8 MB of the
+16 MB; [ADR 0015](../adr/0015-firmware-updates-over-the-air.md) replaces it with two 7 MB update
+slots (where every byte goes, and the headroom: its section 7). The desk board already runs the
+two-slot layout since spike #155. A USB flash of a two-slot build must erase `otadata`
+(`--erase-parts otadata`), or the bootloader keeps booting the slot an update chose; a build with
+the factory table needs nothing extra.
 
 **See what the board should show** without the board: record what the hub sends on its loopback
 `/device` (one JSON message per line) and draw it with the same core,

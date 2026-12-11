@@ -16,10 +16,6 @@
 | [0012](0012-the-brain-over-acp.md)                      | The brain you bring, over ACP; a provider abstraction with two roles                         | accepted                         |
 | [0013](0013-the-secret-store.md)                        | The secret store: one interface, the strongest backend per platform                          | accepted                         |
 | [0014](0014-the-phone-app-and-the-hub.md)               | The phone app: a paired, trusted peer in the owner role on the encrypted link, over HTTPS    | proposed (partly decided, built) |
-
-Proposed on its own pull request (not on this branch):
-
-- 0015: firmware updates over the air ([PR #160](https://github.com/FreshlyBrewedCode/openshrimp/pull/160),
-  **proposed** until the user decides). A new ADR takes 0016.
+| [0015](0015-firmware-updates-over-the-air.md)           | Firmware over the air: two slots, trust in the release keys and your hub, one system update  | accepted                         |
 
 New ADR: next number, `NNNN-short-title.md`, sections Context / Decision / Consequences.

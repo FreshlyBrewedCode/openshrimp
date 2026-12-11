@@ -174,6 +174,11 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   only by the hub's pairing core; on a connect link they are fatal. `pairing` (hub → device,
   #132, version 2 only): a pairing window opened or closed, so a board paired the old way asks to
   pair and moves to the encrypted link; additive.
+- Next: firmware updates ([ADR 0015](adr/0015-firmware-updates-over-the-air.md), accepted, epic
+  #174): `update`, `update-state`, `update-cancel` and a binary chunk frame, pulled by the device.
+  They are the **lifeline**: stable across all versions, so a shrimp refused for everything else
+  can still be updated. The hub then speaks protocol N and N-1 instead of refusing every other
+  version.
 
 JSON on the wire for now; a compact binary encoding (e.g. CBOR) is a later optimisation behind
 the same schema. In the hub, devices connect at `ws://127.0.0.1:7970/device`, and boards on the
@@ -649,6 +654,12 @@ agents domain is the first built-in one.
   nothing to test offline for a passive one. The QR path carries the device's key and a 128-bit
   secret and ends in the same stored keys. One pairing core with pluggable flows (CLI code, PWA
   QR) and transports (WebSocket now, Bluetooth later); Wi-Fi setup over USB now.
+- **Firmware updates** ([ADR 0015](adr/0015-firmware-updates-over-the-air.md), accepted, not yet
+  built): two 7 MB app slots, a signed manifest checked before a byte is written, and a new image
+  that proves itself within 2 minutes or rolls back. A shrimp trusts the project's release keys
+  and its own hub's firmware key (trusted at pairing with a Yes on the panel), nothing else, and
+  never an unsigned image. Hub, firmware and phone app share one version number; one approval
+  updates the hub first, then the shrimps.
 - Firmware: never burn eFuses during development. Secure Boot and flash encryption are a later,
   deliberate release decision.
 

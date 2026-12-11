@@ -476,7 +476,8 @@ fn log_key(keys: &keys::Keys) {
 
 /// Whether KEY (the right button) is held for 3 s from boot (the boot screen stays meanwhile)
 /// and then let go within 15 s: a button still held then is stuck, and forgets nothing. Raw
-/// GPIO calls, and the pin is reset afterwards, so the button code can take it as usual.
+/// GPIO calls; the button thread already runs (safe mode reads its buttons from the splash on),
+/// so the pin goes back as that thread reads it ([`buttons::input`]), not merely reset.
 fn key_held_at_boot() -> bool {
     let pressed = || unsafe { sys::gpio_get_level(KEY_GPIO) } == 0;
     unsafe {
@@ -502,13 +503,13 @@ fn key_held_at_boot() -> bool {
             }
             if held {
                 log::warn!("keys: KEY still held after 15 s: a stuck button; the hub stays");
-                unsafe { sys::gpio_reset_pin(KEY_GPIO) };
+                buttons::input(KEY_GPIO);
                 return false;
             }
             held = true;
         }
     }
-    unsafe { sys::gpio_reset_pin(KEY_GPIO) };
+    buttons::input(KEY_GPIO);
     held
 }
 

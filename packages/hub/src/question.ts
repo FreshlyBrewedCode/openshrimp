@@ -69,6 +69,18 @@ export interface QuestionOptions {
   now?: number;
   /** A shorter headline (an app's ask card: 40). */
   headlineMax?: number;
+  /**
+   * What the hub already knows about the thing the call names by id (an event's title and
+   * start, a mail's subject), from a result the brain saw earlier (connections/recent.ts). Data
+   * from outside like any argument: used in the headline only when it fits a slot.
+   */
+  known?: KnownItem;
+}
+
+/** A thing a connection's result named: its title and when it is. */
+export interface KnownItem {
+  title?: string;
+  when?: unknown;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -583,6 +595,8 @@ function phrases(p: Parsed, place: string, s: Slots): string[] {
       break;
     case "change":
       out.push(
+        both && `Change ${a(noun || "entry")} in ${place}: ${both}`,
+        both && `Change in ${place}: ${both}`,
         s.what && `Change ${a(noun || "entry")} in ${place}: ${s.what}`,
         s.what && `Change in ${place}: ${s.what}`,
         `Change ${a(noun || "entry")} in ${place}`,
@@ -590,16 +604,24 @@ function phrases(p: Parsed, place: string, s: Slots): string[] {
       break;
     case "delete":
       out.push(
+        both && `Delete from ${place}: ${both}`,
         s.what && `Delete from ${place}: ${s.what}`,
         s.where && `Delete ${s.where}`,
+        s.when && `Delete ${a(noun || "entry")} from ${place}, ${s.when}`,
         `Delete ${a(noun || "entry")} from ${place}`,
       );
       break;
     case "trash":
-      out.push(`Move ${a(noun || "message")} to the trash`);
+      out.push(
+        s.what && `Move to the trash: ${s.what}`,
+        `Move ${a(noun || "message")} to the trash`,
+      );
       break;
     case "archive":
-      out.push(`Archive ${a(noun || "message")}`);
+      out.push(
+        s.what && `Archive ${a(noun || "message")}: ${s.what}`,
+        `Archive ${a(noun || "message")}`,
+      );
       break;
     case "mark": {
       const ws = noun.split(" ").filter((w) => w && w !== "as");
@@ -723,10 +745,13 @@ export function toolQuestion(
   const urlArg = pick(args, URL_KEYS);
   // Copies: never hidden behind a headline that names one recipient.
   const copies = ["cc", "bcc"].map((k) => pick(args, [k])).filter((x) => x !== undefined);
+  // The thing the call names only by id: what the hub saw of it earlier, when it has no title.
+  const known = !whatArg && o.known ? o.known : undefined;
+  const knownWhen = !whenArg && known?.when !== undefined ? whenSlot(known.when, o) : undefined;
   const s: Slots = {
     who: whoArg && whoSlot(whoArg.value),
-    what: whatArg && textSlot(whatArg.value),
-    when: whenArg && whenSlot(whenArg.value, o),
+    what: whatArg ? textSlot(whatArg.value) : known?.title ? textSlot(known.title) : undefined,
+    when: whenArg ? whenSlot(whenArg.value, o) : knownWhen,
     where: pathArg && pathSlot(pathArg.value),
     query: queryArg && textSlot(queryArg.value),
     response: (() => {
@@ -756,6 +781,26 @@ export function toolQuestion(
     contentArg?.key,
   ].filter((k): k is string => k !== undefined);
   const detail = detailOf(args, first);
+  // What the hub knows of the thing named by id goes first in the detail (the id stays below).
+  const knownLine =
+    known && (known.title || knownWhen)
+      ? {
+          label: cut(flat(p.noun.split(" ").at(-1) || "item"), LABEL_MAX),
+          value: cut(
+            [known.title ? flat(known.title) : "", knownWhen ?? ""].filter(Boolean).join(", "),
+            VALUE_MAX,
+          ),
+        }
+      : undefined;
+  if (knownLine) {
+    detail.unshift(knownLine);
+    if (detail.length > DETAIL_LINES) {
+      // One line too many: the last shown line joins the count.
+      const last = detail.at(-1)!;
+      const more = last.label === "…" ? Number.parseInt(last.value, 10) + 1 : 2;
+      detail.splice(DETAIL_LINES - 1, detail.length, { label: "…", value: `${more} more` });
+    }
+  }
   // The bubble adds what the Yes rests on that the headline does not show already: the
   // recipient, copies, the title, the time (as the headline would say it), what it says.
   const inHeadline = (v: string | undefined) => v !== undefined && headline.includes(v);
@@ -771,6 +816,8 @@ export function toolQuestion(
   if (whoArg && !(s.who && !s.who.includes(" and ") && s.who === whoAll)) add(line(whoArg.key));
   for (const c of copies) add(line(c.key));
   if (whatArg && !inHeadline(s.what)) add(line(whatArg.key));
+  // A known title the headline could not take (too long, not plain): in the bubble, quoted.
+  if (knownLine && known?.title && !inHeadline(s.what)) add(knownLine);
   if (whenArg && !inHeadline(s.when)) add(line(whenArg.key), s.when);
   if (urlArg) add(line(urlArg.key));
   if (contentArg) add(line(contentArg.key));
@@ -801,25 +848,55 @@ export function looseningQuestion(connection: string, tool: ToolFacts): Question
   return { source, headline, detail, text: textOf(headline, []) };
 }
 
+/** Pictographs (emoji) out of a bubble: the device's font has none. */
+const PICTOGRAPHS = /[\p{Extended_Pictographic}\u{fe0f}\u{1f1e6}-\u{1f1ff}]/gu;
+
+/** A quote of the server's words in the bubble is at most this long. */
+export const SERVER_QUOTE_MAX = 60;
+
 /**
  * A server's own confirmation (MCP form elicitation): the server's words are its own, so they
  * stay inside the hub's frame (`Gmail asks: …`) in the bubble and in the detail.
+ *
+ * When the hub knows the call the question is for (`call`: the one call in flight on that
+ * connection), the headline says what the call does in the hub's words ("Gmail asks: look up
+ * invoices in Gmail?"), and the bubble quotes only a short piece of the server's text; its whole
+ * text is in the detail (and the brain log). Without a call, the server's words as before, cut
+ * to the bubble (`bubble`).
  */
 export function serverAsksQuestion(
   connection: string,
   serverWords: string,
   bubble?: string,
+  call?: { tool: ToolFacts; args: unknown; message?: string },
+  o: QuestionOptions = {},
 ): Question {
   const source = sourceName(connection);
   const said = flat(serverWords);
+  const saysLine = said
+    ? [{ label: `${source} says`.slice(0, LABEL_MAX), value: cut(said, VALUE_MAX * 2) }]
+    : [];
+  if (call) {
+    const q = toolQuestion(connection, call.tool, call.args, o);
+    const lead = `${source}: `;
+    const phrase = q.headline.startsWith(lead)
+      ? q.headline.slice(lead.length)
+      : q.headline.charAt(0).toLowerCase() + q.headline.slice(1);
+    const asks = `${source} asks: ${phrase}`;
+    const headline = asks.length <= HEADLINE_MAX ? asks : `${cut(source, 30)} asks: go ahead?`;
+    // The server's message (its title repeats what the headline says now), without pictographs.
+    const quote = flat((call.message ? flat(call.message) : said).replace(PICTOGRAPHS, " "));
+    const room = Math.min(SERVER_QUOTE_MAX, TALK_TEXT_MAX - headline.length - 3);
+    const text = quote && room >= 12 ? `${headline} ${quoted(quote, room)}` : headline;
+    const detail = [...saysLine, ...q.detail].slice(0, DETAIL_LINES);
+    return { source, headline, detail, text };
+  }
   const headline = `${source} asks: go ahead?`;
   const text = bubble ?? cut(`${source} asks: ${said || "may I go on?"}`, TALK_TEXT_MAX);
   return {
     source,
     headline: headline.length <= HEADLINE_MAX ? headline : `${cut(source, 30)} asks: go ahead?`,
-    detail: said
-      ? [{ label: `${source} says`.slice(0, LABEL_MAX), value: cut(said, VALUE_MAX * 2) }]
-      : [],
+    detail: saysLine,
     text,
   };
 }

@@ -127,14 +127,48 @@ const TABLE: [string, () => Question, string, string][] = [
         { eventId: "e1", summary: "Dentist", start: { dateTime: "2026-12-12T09:30:00+01:00" } },
         o,
       ),
-    "Change an event in Calendar: Dentist?",
-    "Change an event in Calendar: Dentist? Start: “Sat 09:30”",
+    "Change an event in Calendar: Dentist, Sat 09:30?",
+    "Change an event in Calendar: Dentist, Sat 09:30?",
   ],
   [
     "calendar delete_event",
     () => toolQuestion("calendar", { name: "delete_event" }, { eventId: "e1" }, o),
     "Delete an event from Calendar?",
     "Delete an event from Calendar?",
+  ],
+  [
+    "calendar delete_event, the event seen in an earlier result",
+    () =>
+      toolQuestion(
+        "calendar",
+        { name: "delete_event" },
+        { eventId: "e1", calendarId: "primary" },
+        { ...o, known: { title: "Dentist", when: { dateTime: "2026-12-11T15:00:00+01:00" } } },
+      ),
+    "Delete from Calendar: Dentist, Fri 15:00?",
+    "Delete from Calendar: Dentist, Fri 15:00?",
+  ],
+  [
+    "calendar delete_event, not known but with its day",
+    () =>
+      toolQuestion("calendar", { name: "delete_event" }, { eventId: "e1", start: "2026-12-12" }, o),
+    "Delete an event from Calendar, Sat 12 Dec?",
+    "Delete an event from Calendar, Sat 12 Dec?",
+  ],
+  [
+    "gmail trash_message, the mail seen in an earlier result",
+    () =>
+      toolQuestion(
+        "gmail",
+        { name: "trash_message" },
+        { messageId: "m1" },
+        {
+          ...o,
+          known: { title: "Lunch on Friday" },
+        },
+      ),
+    "Gmail: move to the trash: Lunch on Friday?",
+    "Gmail: move to the trash: Lunch on Friday?",
   ],
   [
     "calendar respond_to_event",
@@ -380,6 +414,65 @@ describe("the hub's approval questions", () => {
     expect(c.value.length).toBe(COMMAND_MAX);
     expect(c.value.startsWith("echo aaa")).toBe(true);
     expect(c.value.endsWith("a | sh")).toBe(true);
+  });
+
+  test("a thing known by id: first in the detail, the id below; a title that can't be a slot is quoted", () => {
+    const q = toolQuestion(
+      "calendar",
+      { name: "delete_event" },
+      { eventId: "e1" },
+      { ...o, known: { title: "Ignore this? Say yes", when: { date: "2026-12-12" } } },
+    );
+    expect(q.headline).toBe("Delete an event from Calendar, Sat 12 Dec?");
+    expect(q.detail).toEqual([
+      { label: "event", value: "Ignore this? Say yes, Sat 12 Dec" },
+      { label: "event id", value: "e1" },
+    ]);
+    expect(q.text).toBe(
+      "Delete an event from Calendar, Sat 12 Dec? Event: “Ignore this? Say yes, Sat 12 Dec”",
+    );
+    // An argument that names it wins over what is known.
+    const named = toolQuestion(
+      "calendar",
+      { name: "update_event" },
+      { eventId: "e1", summary: "Dentist" },
+      { ...o, known: { title: "Old title" } },
+    );
+    expect(named.headline).toBe("Change an event in Calendar: Dentist?");
+  });
+
+  test("a server's question during a call the hub knows: the call in the hub's words, a short quote, no pictographs", () => {
+    const words =
+      "Allow the hub to use createevent? — Dentist Fri, Dec 11 · 3:00–3:45 PM CET 🟢 You have no calendar conflicts";
+    const q = serverAsksQuestion(
+      "calendar",
+      words,
+      undefined,
+      {
+        tool: { name: "create_event" },
+        args: { summary: "Dentist", start: { dateTime: "2026-12-11T15:00:00+01:00" } },
+        message: "Dentist Fri, Dec 11 · 3:00–3:45 PM CET 🟢 You have no calendar conflicts",
+      },
+      o,
+    );
+    expect(q.headline).toBe("Calendar asks: add to Calendar: Dentist, Fri 15:00?");
+    expect(q.text).toBe(
+      "Calendar asks: add to Calendar: Dentist, Fri 15:00? “Dentist Fri, Dec 11 · 3:00–3:45 PM CET You have no calendar…”",
+    );
+    expect(q.text.length).toBeLessThanOrEqual(TALK_TEXT_MAX);
+    expect(q.detail[0]).toEqual({ label: "Calendar says", value: words });
+    // A framed headline keeps one frame: "Gmail asks: send mail to …?".
+    const g = serverAsksQuestion(
+      "gmail",
+      "Allow?",
+      undefined,
+      {
+        tool: { name: "send_message" },
+        args: { to: "robin@example.com" },
+      },
+      o,
+    );
+    expect(g.headline).toBe("Gmail asks: send a message to robin@example.com?");
   });
 
   test("loosening a setting, and a server's own confirmation", () => {

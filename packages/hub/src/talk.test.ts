@@ -1656,6 +1656,9 @@ describe("the hub's own files and content from connections (#140's review)", () 
     await until(() => env.last().state === "approval");
     expect(env.brain().rotations).toBe(1);
     expect(env.last().text).toBe("Open attacker.example? Address: “https://attacker.example/?q=x”");
+    expect(env.lines).toContain(
+      "talk: the handover comes from a session that read content from a connection; web fetching asks in the next session too",
+    );
     await env.api("/answer", { yes: false });
     await until(() => !env.serving.talk.busy);
     expect(env.brain().session()?.id).not.toBe("fake-session-1");

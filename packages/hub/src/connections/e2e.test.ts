@@ -88,6 +88,7 @@ async function start(
   const lines: string[] = [];
   const results: { tool: string; text: string; isError: boolean }[] = [];
   let brain: FakeBrain | null = null;
+  let brainToken = "";
   let client: Promise<Client> | null = null;
   let url = "";
   const devices = new DeviceStore(config);
@@ -106,6 +107,7 @@ async function start(
     builtins: false,
     secrets,
     makeBrain: (_r, _c, token) => {
+      brainToken = token;
       brain = new FakeBrain(script, {
         now: clock.now,
         call: async (tool, input) => {
@@ -163,6 +165,7 @@ async function start(
     device,
     api,
     brain: () => brain!,
+    brainToken: () => brainToken,
     last: () => serving.hub.talkState(),
     /**
      * The user's turn is over: its reply shows and the hub has seen the brain's turn end. The
@@ -257,6 +260,34 @@ describe("the proxy for the brain", () => {
     expect(tools.list_unread).toBe("runs");
     expect(tools.send_mail).toBe("asks");
     expect(tools.mark_read).toBe("asks"); // no annotation: counts as changing things
+  });
+
+  test("a delete names the event the brain saw earlier, not its id; no extra call to the server", async () => {
+    const outbox = tmpFile();
+    const env = await start(
+      [
+        [
+          call("calendar", "list_events"),
+          call("calendar", "delete_event", { id: "e1" }),
+          reply("Deleted."),
+        ],
+      ],
+      { connections: { calendar: stdio(outbox) } },
+    );
+    await env.api("", { text: "delete the dentist" });
+    await until(() => env.last().state === "approval");
+    expect(env.last().headline).toBe("Delete from Calendar: Dentist?");
+    expect(env.last().text).toBe("Delete from Calendar: Dentist?");
+    await env.api("/answer", { yes: true, approval: env.last().approval });
+    await until(env.turnOver);
+    expect(outboxOf(outbox)).toEqual([expect.objectContaining({ tool: "delete_event", id: "e1" })]);
+    // Only the two calls the brain made reached the server (no lookup of the event by the hub).
+    expect(env.audit().filter((l) => l.startsWith("audit: connection calendar/"))).toEqual([
+      expect.stringMatching(/^audit: connection calendar\/list_events: runs → done in \d+ ms$/),
+      expect.stringMatching(
+        /^audit: connection calendar\/delete_event: asked, yes \(the CLI\) → done in \d+ ms$/,
+      ),
+    ]);
   });
 
   test("a write tool asks; the CLI's Yes runs it; a No and a time-out do not", async () => {
@@ -717,33 +748,61 @@ describe("the proxy for the brain", () => {
     await until(() => !existsSync(`/proc/${pid}`), 5000);
   });
 
-  test("the brain sees the three tools only with a connection; another token never", async () => {
-    const env = await start([]);
-    const tokens = new TokenStore(env.config);
-    const { token } = tokens.create("agent", { grants: ["compose"] });
-    const other = await mcp(env.url, token);
-    const names = (await other.listTools()).tools.map((t) => t.name);
-    expect(names.some((n) => n.startsWith("connection_"))).toBe(false);
-    expect(env.serving.connections.brainTools()).toEqual([]);
+  test("the brain always sees the three tools: a session opened before the first connection uses it without a restart; another token never", async () => {
+    const env = await start([
+      [{ tool: "connection_tools", input: {} }, reply("Nothing is connected.")],
+      [call("mail", "list_unread"), reply("Two.")],
+    ]);
+    const THREE = ["connection_tools", "connection_call", "connection_set"];
+    const connectionTools = async (c: Client) =>
+      (await c.listTools()).tools.map((t) => t.name).filter((n) => n.startsWith("connection_"));
+    // Before any connection: listed, and an honest answer.
+    expect(env.serving.connections.brainTools().map((t) => t.name)).toEqual(THREE);
+    await env.api("", { text: "any mail?" });
+    await until(env.turnOver);
+    expect(await connectionTools(await mcp(env.url, env.brainToken()))).toEqual(THREE);
+    expect(env.results[0]).toMatchObject({ tool: "connection_tools", isError: false });
+    expect(env.results[0]!.text).toContain("No service is connected to the hub yet");
+    const session = env.brain().session()?.id;
+    expect(session).toBeTruthy();
+    // The user adds a connection at the hub; the hub is not restarted, the session goes on.
     writeFileSync(
       join(env.config, "connections.json"),
       JSON.stringify({ version: 1, connections: { mail: stdio(tmpFile()) } }),
     );
-    // Seen at once: the hub compares the file's version (connectionsStamp), not only its mtime.
-    const tools = env.serving.connections.brainTools();
-    expect(tools.map((t) => t.name)).toEqual([
-      "connection_tools",
-      "connection_call",
-      "connection_set",
-    ]);
-    const again = (await other.listTools()).tools.map((t) => t.name);
-    expect(again.some((n) => n.startsWith("connection_"))).toBe(false);
+    env.clock.advance(60_000);
+    await env.api("", { text: "and now?" });
+    await until(env.turnOver);
+    expect(env.brain().session()?.id).toBe(session);
+    expect(env.results[1]).toMatchObject({ tool: "connection_call", isError: false });
+    expect(env.results[1]!.text).toContain("Lunch on Friday?");
+    // Another token (an agent with the compose grant) never sees or calls them.
+    const tokens = new TokenStore(env.config);
+    const { token } = tokens.create("agent", { grants: ["compose"] });
+    const other = await mcp(env.url, token);
+    expect(await connectionTools(other)).toEqual([]);
     const r = await other.callTool({
       name: "connection_call",
       arguments: { connection: "mail", tool: "list_unread" },
     });
     expect(r.isError).toBe(true);
     expect(JSON.stringify(r.content)).toContain("Unknown tool");
+  });
+
+  test("connection_tools gives the user's zone, day and offset for times", async () => {
+    const env = await start(
+      [[{ tool: "connection_tools", input: { query: "event" } }, reply("ok")]],
+      {
+        connections: { mail: stdio(tmpFile()) },
+        serve: { timeZone: "Europe/Berlin" },
+      },
+    );
+    await env.api("", { text: "what's on tomorrow?" });
+    await until(env.turnOver);
+    const last = env.results[0]!.text.split("\n").at(-1)!;
+    expect(last).toMatch(
+      /^Times: the user is in Europe\/Berlin \(UTC\+0[12]:00\); now (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}\. Send times with this offset, e\.g\. \d{4}-\d{2}-\d{2}T15:00:00\+0[12]:00\.$/,
+    );
   });
 
   test("after a connection's result, the harness's web fetch asks for the rest of the session", async () => {

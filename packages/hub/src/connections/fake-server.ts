@@ -84,7 +84,8 @@ export const FAKE_TOOLS = [
   },
   {
     name: "archive_mail",
-    description: "Archive a message (it leaves the inbox).",
+    // Line breaks as some real servers write them (Gmail's label tools): tables show one line.
+    description: "Archive a message.\n\nIt leaves the inbox.",
     inputSchema: obj({ id: str("The message id.") }, ["id"]),
     annotations: CHANGES,
   },

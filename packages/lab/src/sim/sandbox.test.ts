@@ -17,7 +17,7 @@ test("a hand-made ask, answered, settles as the hub settles an agent's (#94)", (
   pb = put(pb, "openshrimp", spec, true);
   expect(pb.state.peek).toBeNull();
   expect(sceneNow(pb).panes.map((p) => p.surface)).toEqual(["grey", "black"]);
-  pb = send(pb, { type: "button", button: "bottom", press: "short" });
+  pb = send(pb, { type: "button", button: "top", press: "short" });
   pb = send(pb, { type: "button", button: "top", press: "long" });
   expect(Object.keys(pb.widgets)).toEqual(["api"]);
 });

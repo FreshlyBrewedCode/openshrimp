@@ -167,8 +167,8 @@ describe("the report (version 2: project, headline)", () => {
     d.take();
     ok(agents.report("q", ask));
     expect(d.take()).toEqual([]);
-    // A long left on it marks it seen, like a finished agent (right opens it first).
-    d.send({ t: "event", kind: "button", button: "bottom", press: "short" });
+    // A long left on it marks it seen, like a finished agent (left opens it first: the last pane).
+    d.send({ t: "event", kind: "button", button: "top", press: "short" });
     d.send({ t: "event", kind: "button", button: "top", press: "long" });
     expect(hub.has("agent-q")).toBe(false);
     // Gone while the agent only repeats itself (no choices: the same ask repeated).

@@ -400,13 +400,13 @@ function arrange(s: Work, ids: string[]) {
 // --- buttons ------------------------------------------------------------------------------
 
 /**
- * The mapping (docs/design/README.md; confirmed on the device 2026-12-07 except the nothing-open
- * rule below, which that playtest changed). On the case, left is `top` and right `bottom`: left
- * always means up / the pane above / the first / the previous widget, right down / the pane below
- * / the last / the next one.
- * - top / bottom: in a stack, move the open pane up / down (from nothing open, top opens the
- *   first pane and bottom the last; moving past the end closes it again, except in an accordion,
- *   which always has an open pane). In focus, page to the previous / next widget.
+ * The mapping (docs/design/README.md; confirmed on the device 2026-12-07, the nothing-open rule
+ * by the user on 2026-12-11). On the case, left is `top` and right `bottom`: left always means
+ * up / the pane above / the previous widget, right down / the pane below / the next one.
+ * - top / bottom: in a stack, move the open pane up / down (from nothing open, bottom opens the
+ *   first pane and top the last, so pressing one button steps through every pane; moving past
+ *   the end closes it again, except in an accordion, which always has an open pane). In focus,
+ *   page to the previous / next widget.
  * - middle: focus the open pane (or the most urgent one) full screen; again: back to the stack.
  * - long top (the left button held 0.8 s, #69): dismiss the notice you look at (the hold's word
  *   is "Dismiss"; a flick to the side sends `dismiss` for the same notices); never
@@ -455,8 +455,8 @@ function button(s: Work, b: "top" | "middle" | "bottom", press: "short" | "long"
     s.restoreFocus = null;
     return;
   }
-  // Nothing open: up opens the first pane, down the last.
-  const j = s.open ? vis.findIndex((w) => w.id === s.open!.widget) + step : step < 0 ? 0 : n - 1;
+  // Nothing open: down opens the first pane, up the last, so one button steps through them all.
+  const j = s.open ? vis.findIndex((w) => w.id === s.open!.widget) + step : step > 0 ? 0 : n - 1;
   if (j >= 0 && j < n) s.open = { widget: vis[j]!.id, by: "user" };
   else if (n <= limits(s).maxEqualPanes) s.open = null;
 }

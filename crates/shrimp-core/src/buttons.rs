@@ -12,8 +12,9 @@
 //! BOOT, and with an ask it chose the first option.
 //!
 //! The names go to the hub as they are, in every state. From an even split (nothing open in a
-//! stack) the hub's OS opens the first pane on `top` and the last on `bottom` (#60). #59 bridged
-//! the older rule (`top` opened the last pane) on the device; that bridge is gone.
+//! stack) the hub's OS opens the first pane on `bottom` and the last on `top`, so one button steps
+//! through every pane (the user's rule, 2026-12-11; #60's opposite rule made each button toggle
+//! the pane at its own end). The rule lives in the hub's OS alone: the device never swaps names.
 
 /// A button as it sits on the case, seen from the front (screen towards you).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

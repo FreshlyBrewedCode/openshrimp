@@ -367,19 +367,26 @@ text run with its position, **a scale and an origin**, and an opacity.
 
 The device has three physical buttons on its **top edge**, left to right: **left**, **middle**,
 **right** (the simulator draws them the same way). One rule runs through every layout: **left
-means up** (the pane above, the previous widget, the first one or option), **right means down**
-(the pane below, the next widget, the last one or the second option). The reducer calls them
-`top` and `bottom`; they are names for the directions, left = `top`, right = `bottom`.
+means up** (the pane above, the previous widget, the first option), **right means down** (the
+pane below, the next widget, the second option). The reducer calls them `top` and `bottom`; they
+are names for the directions, left = `top`, right = `bottom`.
 
-| Button           | Stack or accordion                                                                                                                                 | Focus                       | While a peek rises       |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |
-| left (`top`)     | open the pane above (nothing open: the first one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen | settle it into the split |
-| right (`bottom`) | open the pane below (nothing open: the last one); past the last, back to equal panes (an accordion stops at the last)                              | next widget full screen     | settle it into the split |
-| middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                                | back to the stack, it open  | look at it (focus)       |
-| long left        | on the widget you look at: an unanswered ask's first option; a notice or an answered ask: "Dismiss" (it leaves)                                    | the same                    | the same, on the peek    |
-| long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                    | the same                    | the same, on the peek    |
-| long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                              | the same                    | the same                 |
-| double middle    | opens the shrimp overlay, listening ([below](#the-shrimp-overlay-talking), `R5dTalk`); a single middle press waits 250 ms for it                   | the same                    | the same                 |
+| Button           | Stack or accordion                                                                                                                                | Focus                       | While a peek rises       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |
+| left (`top`)     | open the pane above (nothing open: the last one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen | settle it into the split |
+| right (`bottom`) | open the pane below (nothing open: the first one); past the last, back to equal panes (an accordion stops at the last)                            | next widget full screen     | settle it into the split |
+| middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                               | back to the stack, it open  | look at it (focus)       |
+| long left        | on the widget you look at: an unanswered ask's first option; a notice or an answered ask: "Dismiss" (it leaves)                                   | the same                    | the same, on the peek    |
+| long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                   | the same                    | the same, on the peek    |
+| long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                             | the same                    | the same                 |
+| double middle    | opens the shrimp overlay, listening ([below](#the-shrimp-overlay-talking), `R5dTalk`); a single middle press waits 250 ms for it                  | the same                    | the same                 |
+
+**From an even split one button steps through everything** (the user's rule, 2026-12-11): right
+opens the first pane and every further right press the next one, until past the last the panes
+are equal again; left the other way round, from the last pane up. #60 (2026-12-08) had each
+button open the pane at its own end, so its next press was already past that end: each button
+only toggled one pane and the even split, and nobody could step through the widgets with one
+button.
 
 **One clock for every press** (#69, `control-centre.md`): under 0.3 s a press is short and fires
 on release; from 0.3 s a hold shows a mark under the held button and a release does nothing; left

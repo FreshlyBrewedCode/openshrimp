@@ -21,21 +21,29 @@ defaults. The hub must be running: signing in goes through it.
 - Both servers speak MCP **2026-07-28** (`server/discover`; the hub negotiates it). **Their tool
   lists need no sign-in** (Gmail 30 tools, Calendar 9); every **call** needs a token (401 with a
   per-tool resource metadata address).
-- Sensitive calls (sending, inviting outside, trashing) are confirmed by **form elicitation**:
-  the hub shows them on the shrimp as "gmail asks: …".
+- Google's servers confirm calls themselves by **form elicitation**: sends, creating and deleting
+  events, and also **reads of many items** (a search over twenty threads asked "this agent needs
+  permission to read 20 external items: …"). When the hub asked its own question for that call
+  and the user said Yes, that Yes answers Google's question too (one Yes); a read that runs
+  without the hub asking gets one question on the shrimp: "Gmail asks: look up … in Gmail?" with
+  a short quote of Google's text (the whole text in the brain log).
 
-## 1. In the Google Cloud console (5–10 minutes, the user)
+## 1. In the Google Cloud console (5 minutes, the user)
 
-1. Sign in to the Google account to connect, open
-   [Personal mode onboarding for a Desktop app client](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true).
-   **Desktop app**, not the default Web application: a Desktop client takes the hub's loopback
-   redirect on any port with no redirect address to register, and gets a refresh token.
-2. **Select Project:** create a new project (or pick a personal-mode one).
-3. Name the client (e.g. `OpenShrimp hub`). Keep **Use this client for an AI-powered agent**
-   ticked (Google refuses tokens from clients without it).
-4. Accept the Google API Services User Data Policy, **Continue**. The console enables the
-   Workspace APIs and MCP services and creates the client.
-5. Copy the **Client ID** and **Client Secret** (keep the page open until step 2 is done).
+Sign in to the Google account to connect, open
+[Personal mode onboarding for a Desktop app client](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true).
+It is **one form** (as of 2026-12-10; the console may show it in the browser's language):
+
+1. **Project:** create a new one (e.g. `OpenShrimp`) or pick a personal-mode one.
+2. **Application type: Desktop app** (preselected by the link), not Web application: a Desktop
+   client takes the hub's loopback redirect on any port with no redirect address to register,
+   and gets a refresh token.
+3. **Name** the client (e.g. `OpenShrimp hub`).
+4. The two boxes: keep **Use this client for an AI-powered agent** ticked (Google refuses
+   tokens from clients without it), and tick the Google API Services User Data Policy.
+5. **Continue.** The console enables the Workspace APIs and MCP services and creates the
+   client; the **next page shows the Client ID and Client Secret**. Copy both (keep the page open
+   until step 2 is done).
 
 If a Web application client is used instead, it needs the redirect address registered exactly:
 `http://127.0.0.1:7970/oauth/callback` (the hub's port).
@@ -66,7 +74,8 @@ mistyped or look-alike address fails here instead of receiving a Google token.
 openshrimp connection login gmail
 ```
 
-It shows what it asks for before the browser opens:
+It prints what it asks for and the sign-in address **at once** (it does not wait before opening
+the browser), so read the scopes to the user and get their yes **before** running it:
 
 ```text
 Signing in to gmail (with your registered client).
@@ -85,9 +94,16 @@ It asks for:
   "No sign-in is waiting for this" if that machine runs a hub too). Copy the **whole address**
   from the address bar into the CLI's prompt (it is not shown as you paste).
 
-Google may warn that the app is unverified (a personal-mode client): continue. Then the same
-for the calendar: `openshrimp connection login calendar`. Each connection signs in on its own
-(one token per server: the token names the server it is for).
+- **An agent doing it for the user (a sidecar):** `openshrimp connection login gmail
+--no-browser` prints the address and then reads the address the browser ended on from its
+  input, a plain line from a pipe too. Hand the user the address to open in their own browser,
+  take back the address it ended on privately (never in a chat), and write it to the command's
+  input; nothing of it goes on a command line or into a log.
+
+Google may warn that the app is unverified (a personal-mode client): continue (on the first real
+account it did not). Then the same for the calendar: `openshrimp connection login calendar`.
+Each connection signs in on its own (one token per server: the token names the server it is
+for).
 
 ## 5. Check (2 minutes)
 
@@ -96,16 +112,25 @@ openshrimp connection list     # sign-in: signed in (client google), this token 
 openshrimp connection tools gmail
 ```
 
-Ask the shrimp something that reads ("what's my next event?", "any mail from Robin today?").
-Then something that sends: the hub asks first (the tool is set to ask), and Google asks again
-("gmail asks: Allow … to send this email? …"); both need a **Yes from the shrimp on the
-encrypted link, or `openshrimp say --yes`**. Look at the audit lines in the hub's log.
+**No restart is needed:** the brain's connection tools are listed in every session, also one
+that started before the connection was added, and they answer with the connections as they are
+now (since the fix after the first real account; a hub older than that needs
+`systemctl --user restart openshrimp-hub`, or a session started after the add).
+
+Ask the shrimp something that reads ("what's my next event?", "any mail from Robin today?"). A
+read runs without the hub asking, but Google may still ask on a read of many items: one question
+on the shrimp. Then something that changes things (an event in the calendar, then delete it):
+the hub asks once (the tool is set to ask; the question names the event, also for a delete), and
+that Yes answers Google's own confirmation for the same call. It needs a **Yes from the shrimp
+on the encrypted link, or `openshrimp say --yes`**. Look at the audit lines in the hub's log
+(`… (the server asks): answered by the yes to the hub's question for this call …`).
 
 ## Recommended settings before the first real mail (#140's review)
 
 - **Keep every tool that changes things on `asks`** (the default): sending, drafting, labels,
   trash, events. Never `connection allow` a send or an invite: the hub's question shows the
-  recipient, and Google asks again for sends and outside invitations. Reading tools run.
+  recipient (with `allow`, only Google's own question would be left, and Google does not ask for
+  every change). Reading tools run.
 - **Apps:** approve an app's grants (`openshrimp app approve <id>`) only for read tools, or for
   a write you expect it to make; `openshrimp app show <id>` names each tool in words. While an
   approved app reads mail, the brain's web fetch asks in every session (its widgets can carry a
@@ -143,7 +168,10 @@ out:
    words); the hub log has `connections: gmail: sign in again (the server refused to renew it:
 invalid_grant)`. It never retries in a loop. `openshrimp connection login gmail` fixes it.
 
-Write the answer into ADR 0008 (the #137 amendment) after the first real sign-in.
+On the first real account (2026-12-10) the Audience page showed user type "personal" and no
+Testing or Production status, so neither case applies as written: the lifetime is still open
+(ADR 0008, the amendment after the first real account). A "sign in again" about a week after the
+sign-in answers it; write it into the ADR then.
 
 ## Undo
 

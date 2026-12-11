@@ -112,9 +112,9 @@ export function readManifest(
   const text: Record<string, string> = {};
   for (const [k, at, len] of TEXT) {
     const f = b.subarray(at, at + len);
-    const nul = f.indexOf(0);
-    const end = nul < 0 ? len : nul;
-    if (f.subarray(end).some((c) => c !== 0)) return fail("text");
+    // Every text field ends in a NUL: one that fills its place is refused, as the crate does.
+    const end = f.indexOf(0);
+    if (end < 0 || f.subarray(end).some((c) => c !== 0)) return fail("text");
     try {
       text[k] = new TextDecoder("utf-8", { fatal: true }).decode(f.subarray(0, end));
     } catch {

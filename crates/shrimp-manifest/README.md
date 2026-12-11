@@ -11,7 +11,9 @@ image, and checks the image's SHA-256 against it **before the slot can boot**.
 ## The bytes (`openshrimp/fw-v1`)
 
 All numbers are little-endian. Text fields are UTF-8, padded with NUL bytes, with at least one
-NUL at the end (so a 32-byte field holds at most 31 bytes of text).
+NUL at the end (so a 32-byte field holds at most 31 bytes of text). A field with no NUL, or
+anything but NULs after its first NUL, is not a manifest (`text`): readers refuse it before any
+signature is checked, so every reader agrees on what a manifest says.
 
 | Offset | Bytes | Field                                                                          |
 | ------ | ----- | ------------------------------------------------------------------------------ |
@@ -40,15 +42,20 @@ NUL at the end (so a 32-byte field holds at most 31 bytes of text).
   higher; a lower order is a downgrade (the owner's command only, never below the floor); the
   same order with another SHA-256 is a sideways install (the owner's command only). An image
   flashed by cable has no manifest and counts as order 0.
+- **Only a release raises the floor.** The floor is the releases' anti-rollback: a device raises
+  its floor only from an image a release key signed. A hub-signed build carries floor 0 (its
+  floor field is ignored), so a build can never lock a shrimp out of the releases.
 - **The context** makes these signed bytes unlike anything else the project signs (the device's
   sign-in payload starts `openshrimp/device-`), so a key cannot be tricked across purposes. The
   keys are separate anyway: the release keys, and each hub's own firmware key.
 
 ## Test vectors
 
-[`tests/vectors.json`](tests/vectors.json): two made-up keys (a "release" key and a "hub" key),
-two signed manifests, a draft, bytes that are not a manifest (with the reason), and manifests
-that must not verify. This crate reproduces every byte (`cargo test -p shrimp-manifest`);
+[`tests/vectors.json`](tests/vectors.json): two made-up keys (a "release" key and a "hub" key)
+and a small-order key, two signed manifests, a draft, bytes that are not a manifest (with the
+reason, a text field with no NUL among them), and manifests that must not verify (a changed
+byte, another key, a draft, a non-canonical signature, a small-order key, a valid signature
+under another key id). This crate reproduces every byte (`cargo test -p shrimp-manifest`);
 `packages/protocol` (the TypeScript encoding) and `packages/hub` (signing and checking with
 `node:crypto`) check the same file. After a deliberate change of the format:
 `SHRIMP_MANIFEST_WRITE_VECTORS=1 cargo test -p shrimp-manifest --test vectors`.

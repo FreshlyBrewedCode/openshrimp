@@ -9,15 +9,19 @@
 //!   revoked ids, and its own hub's firmware key), then checks the board, the chip, the layout,
 //!   that what runs has proved itself, the floor, the size, and what the image may replace;
 //!   then the policy ([`decide`]) says install, ask on the panel, or refuse.
-//! - **The transfer** ([`Receiver`]): the device pulls ([`Out::Pull`], 8 chunks), writes each
-//!   chunk in order, pulls again after every 4 written, and hashes as it writes. The first
-//!   chunk's header must be a ShrimpOS image for this chip ([`check_header`]).
+//! - **The transfer** ([`Receiver`], started and continued by [`on_offer`]): the device pulls
+//!   ([`Out::Pull`], 8 chunks), writes each chunk in order, pulls again after every 4 written,
+//!   and hashes as it writes. The first chunk's header must be a ShrimpOS image for this chip
+//!   ([`check_header`]). A transfer whose hub went quiet ends ([`IDLE_MS`]), and one whose link
+//!   dropped gives way to the next offer from its own hub, so a device is never `busy` for good.
 //! - **The end:** the SHA-256 of what was written must be the manifest's **before** the flash's
 //!   own check and before the slot is chosen for the next boot ([`Out::Done`]).
 //! - **Proving itself** ([`Proof`]): safe mode's [`crate::boot::proven`] (a frame drawn, 60 s
 //!   up, **and** a full `welcome` over `NK` from the pinned hub) within
 //!   [`crate::boot::PROOF_MS`]; never in safe mode. Otherwise the firmware rolls back.
 //! - **The report** ([`report_at_boot`]) after the restart: `proven` or `rolled-back`.
+//! - **The floor** rises only from a release ([`raised_floor`]): a hub-signed build never locks a
+//!   device out of the releases.
 //!
 //! There is no unsigned image and no developer mode: nothing installs that a trusted key did not
 //! sign (ADR 0015, section 2).
@@ -41,6 +45,11 @@ pub const CHUNK_MAX: u32 = 4096;
 pub const WINDOW: u32 = 8;
 /// Pull again after this many chunks are written.
 pub const PULL_EVERY: u32 = WINDOW / 2;
+/// No chunk (nor the same offer again) for this long while receiving: the device gives the
+/// transfer up (`idle`), so a hub that went away (restarted, or the owner cancelled while the
+/// device was offline) never leaves it `busy` until a reboot. As long as the hub waits for a
+/// device that went away mid-transfer (its `AWAY_MS`).
+pub const IDLE_MS: Ms = 10 * 60_000;
 /// The power rule: an update starts on USB power, or on the battery **above** this charge.
 ///
 /// ADR 0015, open point 11 (not decided): the recommendation, one rule for all (USB or above
@@ -62,6 +71,8 @@ pub const PROJECT: &str = shrimp_manifest::NAME;
 /// update (removed after the report); why it rolled back, when the firmware did it; the floor.
 pub const NVS_RUNNING: &str = "fw_manifest";
 pub const NVS_TRIED: &str = "ota_try";
+/// The id of the offer that brought the tried image (u32), so the report names it.
+pub const NVS_TRIED_ID: &str = "ota_try_id";
 pub const NVS_WHY: &str = "ota_why";
 pub const NVS_FLOOR: &str = "fw_floor";
 
@@ -73,6 +84,10 @@ pub const NVS_FLOOR: &str = "fw_floor";
 /// question about this very image, such as "Your hub is older"); `approved` is the owner's Yes
 /// to a system update (on any own shrimp or in the app); `auto` is the hub by itself, not yet
 /// approved. Only `owner` may downgrade or install sideways (section 2, "Downgrades"; open 9).
+///
+/// An origin this firmware does not know (a newer hub's) counts as `auto`, the least: it never
+/// installs by itself, and the offer is answered (`refused`, with the policy's reason), never
+/// ignored ([`Origin::from_wire`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
     Owner,
@@ -93,6 +108,11 @@ impl Origin {
         [Origin::Owner, Origin::Approved, Origin::Auto]
             .into_iter()
             .find(|o| o.name() == s)
+    }
+
+    /// As an offer's `origin` reads: a name this firmware does not know is [`Origin::Auto`].
+    pub fn from_wire(s: &str) -> Origin {
+        Origin::from_name(s).unwrap_or(Origin::Auto)
     }
 }
 
@@ -173,6 +193,11 @@ reasons! {
     Timeout = "timeout",
     /// The new image restarted before it proved itself (a crash, the watchdog, a power cut).
     Reset = "reset",
+    /// A chunk came past the first byte missing: one went missing on the way (the link keeps
+    /// order, so this is a dropped frame); the transfer ends, and the hub may start again.
+    Gap = "gap",
+    /// No chunk came for [`IDLE_MS`]: the hub went away; the transfer is given up.
+    Idle = "idle",
 }
 
 impl Reason {
@@ -408,6 +433,8 @@ pub struct Accepted {
     /// [`NVS_RUNNING`] once the image proved itself.
     pub manifest: Vec<u8>,
     pub order: u32,
+    /// The floor this image raises once proven: its manifest's for a release, 0 for a hub-signed
+    /// build ([`floor_of`]).
     pub floor: u32,
     pub size: u32,
     pub sha256: [u8; 32],
@@ -472,7 +499,7 @@ pub fn check_offer(offer: &Offer, ctx: &Ctx, slot: u32) -> Result<Accepted, Reas
         Decision::Install => Ok(Accepted {
             manifest: offer.manifest.clone(),
             order: m.order,
-            floor: m.floor,
+            floor: floor_of(signer, &m),
             size: m.size,
             sha256: m.sha256,
             signer,
@@ -492,6 +519,9 @@ pub fn check_offer(offer: &Offer, ctx: &Ctx, slot: u32) -> Result<Accepted, Reas
 pub trait Flash {
     /// The slot's size in bytes; 0: there is no second slot (the factory layout).
     fn slot_size(&self) -> u32;
+    /// Ready the slot for `size` bytes. Erase as the writes go (ESP-IDF's sequential erase,
+    /// `OTA_WITH_SEQUENTIAL_WRITES`), not the whole slot up front: a full erase of 7 MB blocks
+    /// the loop for seconds.
     fn begin(&mut self, size: u32) -> Result<(), Reason>;
     fn write(&mut self, data: &[u8]) -> Result<(), Reason>;
     /// Check the whole image and make it the next boot.
@@ -503,10 +533,14 @@ pub trait Flash {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Receiving,
+    /// Written, checked, the slot chosen: the firmware sends `done` and restarts.
+    Done,
+    /// Failed, cancelled or given up: the firmware drops the receiver.
     Over,
 }
 
-/// One update under way (one offer, one boot: a restart starts again at 0).
+/// One update under way (one offer, one boot: a restart starts again at 0). The firmware keeps
+/// at most one, takes offers through [`on_offer`], and drops it once it is [`Receiver::over`].
 pub struct Receiver<F: Flash> {
     pub id: u32,
     pub accepted: Accepted,
@@ -516,6 +550,47 @@ pub struct Receiver<F: Flash> {
     hasher: Sha256,
     phase: Phase,
     begun: bool,
+    /// Something of this offer came since the last [`Receiver::tick`].
+    heard: bool,
+    /// Since when nothing came (the tick that saw it last).
+    quiet_since: Option<Ms>,
+    /// The link dropped since this offer's last traffic: the hub that sent it may be gone.
+    link_lost: bool,
+}
+
+/// What the firmware does with the hub's `update` (`current`: the transfer it keeps, if any).
+///
+/// - No transfer, or one that is over: check the offer and start ([`Receiver::start`]).
+/// - The same offer again (after a dropped link): continue from the first byte missing.
+/// - Another offer from its **own** hub after the link dropped: the hub that sent the old one
+///   restarted or gave it up (the owner cancelled while the device was away); the old transfer
+///   is given up and the new offer checked. Without a dropped link, or from a guest hub: `busy`.
+/// - Written and checked (`done` sent, the restart coming): nothing.
+pub fn on_offer<F: Flash>(
+    current: &mut Option<Receiver<F>>,
+    offer: &Offer,
+    ctx: &Ctx,
+    fresh: impl FnOnce() -> F,
+) -> Out {
+    if let Some(r) = current {
+        if r.phase == Phase::Done {
+            return Out::None;
+        }
+        if r.phase == Phase::Receiving && !r.replaceable_by(offer, ctx.hub) {
+            return r.offered_again(offer);
+        }
+    }
+    let flash = match current.take() {
+        Some(r) => r.give_up(),
+        None => fresh(),
+    };
+    match Receiver::start(offer, ctx, flash) {
+        Ok((r, out)) => {
+            *current = Some(r);
+            out
+        }
+        Err(out) => out,
+    }
 }
 
 impl<F: Flash> Receiver<F> {
@@ -536,6 +611,9 @@ impl<F: Flash> Receiver<F> {
             hasher: Sha256::new(),
             phase: Phase::Receiving,
             begun: false,
+            heard: true,
+            quiet_since: None,
+            link_lost: false,
         };
         Ok((
             r,
@@ -555,12 +633,59 @@ impl<F: Flash> Receiver<F> {
         ((self.written as u64 * 100) / self.accepted.size.max(1) as u64) as u8
     }
 
+    /// Failed, cancelled or given up: drop it (the next offer starts afresh).
     pub fn over(&self) -> bool {
         self.phase == Phase::Over
     }
 
+    /// Written, checked and made the next boot: `done` goes out, then the restart.
+    pub fn done(&self) -> bool {
+        self.phase == Phase::Done
+    }
+
+    /// The link to the hub dropped (the firmware says so when it does). The transfer waits for
+    /// the same offer again; another offer from its own hub may now take its place.
+    pub fn link_lost(&mut self) {
+        self.link_lost = true;
+    }
+
+    /// Whether `offer` takes this transfer's place: another offer, from its own hub, after the
+    /// link dropped (and nothing of this one came since).
+    pub fn replaceable_by(&self, offer: &Offer, hub: HubRole) -> bool {
+        self.phase == Phase::Receiving
+            && self.link_lost
+            && hub == HubRole::Own
+            && (offer.id != self.id || offer.manifest != self.accepted.manifest)
+    }
+
+    /// Give the transfer up for another (what was written is abandoned); the flash, for the next.
+    pub fn give_up(mut self) -> F {
+        if self.begun && self.phase == Phase::Receiving {
+            self.flash.abort();
+        }
+        self.phase = Phase::Over;
+        self.flash
+    }
+
+    /// Every loop, with the time: a transfer that heard nothing of its offer for [`IDLE_MS`]
+    /// ends (`failed`, `idle`).
+    pub fn tick(&mut self, now: Ms) -> Out {
+        if self.phase != Phase::Receiving {
+            return Out::None;
+        }
+        match self.quiet_since {
+            Some(since) if !self.heard && now - since >= IDLE_MS => self.fail(Reason::Idle),
+            Some(_) if !self.heard => Out::None,
+            _ => {
+                self.heard = false;
+                self.quiet_since = Some(now);
+                Out::None
+            }
+        }
+    }
+
     /// The hub offered again (back after a dropped link): the same id and manifest continue
-    /// from what was written; another offer while this one runs is `busy`.
+    /// from what was written; another offer while this one runs is `busy` (see [`on_offer`]).
     pub fn offered_again(&mut self, offer: &Offer) -> Out {
         if offer.id != self.id || offer.manifest != self.accepted.manifest {
             return Out::Refused {
@@ -571,6 +696,8 @@ impl<F: Flash> Receiver<F> {
         if self.phase != Phase::Receiving {
             return Out::None;
         }
+        self.heard = true;
+        self.link_lost = false;
         self.since_pull = 0;
         Out::Pull {
             id: self.id,
@@ -588,14 +715,13 @@ impl<F: Flash> Receiver<F> {
             // Another offer's, after the end, or a chunk already written (sent twice).
             return Out::None;
         }
+        self.heard = true;
+        self.link_lost = false;
         if offset > self.written {
-            // A gap (a chunk lost): ask again from the first byte missing.
-            self.since_pull = 0;
-            return Out::Pull {
-                id,
-                offset: self.written,
-                credit: WINDOW,
-            };
+            // A gap. The link keeps order and the hub sends each chunk once per connection, so a
+            // chunk went missing on the device (a dropped frame): the transfer ends, and the hub
+            // starts it again rather than guessing what to resend.
+            return self.fail(Reason::Gap);
         }
         let end = self.written as u64 + data.len() as u64;
         if data.is_empty() || data.len() as u32 > CHUNK_MAX || end > self.accepted.size as u64 {
@@ -648,6 +774,10 @@ impl<F: Flash> Receiver<F> {
         if let Err(r) = self.flash.finish() {
             return Out::Failed { id, reason: r };
         }
+        // The firmware keeps the manifest ([`NVS_TRIED`]) and the id ([`NVS_TRIED_ID`]), sends
+        // `done` and **flushes it** before the restart: a `done` lost leaves the hub waiting for
+        // the report instead of offering again.
+        self.phase = Phase::Done;
         Out::Done { id }
     }
 
@@ -731,27 +861,55 @@ impl Proof {
         if !self.pending() {
             return None;
         }
-        if !safe && crate::boot::proven(frames, uptime_ms, self.welcomed) {
+        // Only within the proof's time: a loop that first asks after it (stuck, then recovered)
+        // does not count, whatever it saw.
+        let in_time = uptime_ms < crate::boot::PROOF_MS;
+        if in_time && !safe && crate::boot::proven(frames, uptime_ms, self.welcomed) {
             self.verdict = Some(Verdict::Valid);
-        } else if uptime_ms >= crate::boot::PROOF_MS {
+        } else if !in_time {
             self.verdict = Some(Verdict::Invalid(Reason::Timeout));
         }
         self.verdict
     }
 }
 
-/// The floor after an image proved itself: never lower than it was.
-pub fn raised_floor(floor: u32, proven_manifest_floor: u32) -> u32 {
-    floor.max(proven_manifest_floor)
+/// The floor an image raises: a release's own; none for anyone else's (a hub-signed build's floor
+/// field counts for nothing: the floor is the releases' anti-rollback, and a build signed by a
+/// hub, a typo's `--floor` or a test's, must never lock a device out of every release).
+pub fn floor_of(signer: Signer, m: &Manifest) -> u32 {
+    if signer == Signer::Release {
+        m.floor
+    } else {
+        0
+    }
 }
 
-/// What the device tells the hub after a boot that followed an update.
+/// The floor after the tried image proved itself (its manifest, [`NVS_TRIED`], checked again
+/// against the keys this firmware trusts): never lower than it was, and raised only by a release.
+pub fn raised_floor(floor: u32, proven: &[u8], keys: &TrustedKeys) -> u32 {
+    match Manifest::parse(proven) {
+        Ok(m) => floor.max(floor_of(keys.signer(&m), &m)),
+        Err(_) => floor,
+    }
+}
+
+/// What the device tells the hub after a boot that followed an update: the offer's id (when
+/// kept, [`NVS_TRIED_ID`]), the tried image's order and SHA-256.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Report {
     /// The tried image runs and proved itself.
-    Proven { image: [u8; 32] },
+    Proven {
+        id: Option<u32>,
+        order: u32,
+        image: [u8; 32],
+    },
     /// The tried image did not prove itself; the one before runs.
-    RolledBack { image: [u8; 32], reason: Reason },
+    RolledBack {
+        id: Option<u32>,
+        order: u32,
+        image: [u8; 32],
+        reason: Reason,
+    },
 }
 
 fn hex(b: &[u8]) -> String {
@@ -761,13 +919,25 @@ fn hex(b: &[u8]) -> String {
 impl Report {
     /// The `update-state` message; `image` is the SHA-256 of the image tried, hex.
     pub fn to_json(&self) -> String {
+        let id = |id: &Option<u32>| id.map_or(String::new(), |id| format!(r#""id":{id},"#));
         match self {
-            Report::Proven { image } => format!(
-                r#"{{"t":"update-state","state":"proven","image":"{}"}}"#,
+            Report::Proven {
+                id: i,
+                order,
+                image,
+            } => format!(
+                r#"{{"t":"update-state",{}"state":"proven","order":{order},"image":"{}"}}"#,
+                id(i),
                 hex(image)
             ),
-            Report::RolledBack { image, reason } => format!(
-                r#"{{"t":"update-state","state":"rolled-back","image":"{}","reason":"{}"}}"#,
+            Report::RolledBack {
+                id: i,
+                order,
+                image,
+                reason,
+            } => format!(
+                r#"{{"t":"update-state",{}"state":"rolled-back","order":{order},"image":"{}","reason":"{}"}}"#,
+                id(i),
                 hex(image),
                 reason.name()
             ),
@@ -775,20 +945,24 @@ impl Report {
     }
 }
 
-/// From NVS ([`NVS_TRIED`]: the tried image's manifest; [`NVS_WHY`]) and the SHA-256 of what
-/// runs: the report to send once this boot's image is proven (or at once, after a rollback).
-/// A kept manifest that does not read is dropped (no report).
+/// From NVS ([`NVS_TRIED`]: the tried image's manifest; [`NVS_TRIED_ID`]; [`NVS_WHY`]) and the
+/// SHA-256 of what runs: the report to send once this boot's image is proven (or at once, after
+/// a rollback). A kept manifest that does not read is dropped (no report).
 pub fn report_at_boot(
     running: [u8; 32],
     tried: Option<&[u8]>,
+    id: Option<u32>,
     why: Option<&str>,
 ) -> Option<Report> {
-    let tried = Manifest::parse(tried?).ok()?.sha256;
-    if tried == running {
-        return Some(Report::Proven { image: tried });
+    let m = Manifest::parse(tried?).ok()?;
+    let (image, order) = (m.sha256, m.order);
+    if image == running {
+        return Some(Report::Proven { id, order, image });
     }
     Some(Report::RolledBack {
-        image: tried,
+        id,
+        order,
+        image,
         reason: why.and_then(Reason::from_name).unwrap_or(Reason::Reset),
     })
 }

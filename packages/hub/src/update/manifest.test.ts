@@ -44,7 +44,10 @@ describe("signing and checking manifests (the crate's vectors)", () => {
     expect(verifyManifest(hex(vectors.signedByRelease), key("release").public)).toBe(true);
     expect(verifyManifest(hex(vectors.signedByHub.manifest), key("hub").public)).toBe(true);
     for (const c of vectors.doNotVerify)
-      expect(verifyManifest(hex(c.manifest), key(c.key).public)).toBe(false);
+      expect([c.why, verifyManifest(hex(c.manifest), hex(vectors[c.key].public))]).toEqual([
+        c.why,
+        false,
+      ]);
   });
 
   test("checkManifest says who signed it, or why not, in words", () => {

@@ -65,7 +65,8 @@ pub enum Error {
     Length,
     /// Another context: not a manifest, or a format this code does not know.
     Context,
-    /// A text field that is not UTF-8 or not NUL-padded.
+    /// A text field that is not UTF-8, has no NUL (one ends every text field, so a field never
+    /// fills its place), or has anything but NULs after its first NUL.
     Text,
     /// The reserved bytes are not zeros (a later format, or damage).
     Reserved,
@@ -104,7 +105,9 @@ pub struct Manifest<'a> {
 }
 
 fn text(b: &[u8]) -> Result<&str, Error> {
-    let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+    // A field that fills its place has no NUL: refused here, as `put` refuses to make one, so
+    // what parses is exactly what encodes (and a hub that checks the raw bytes agrees).
+    let end = b.iter().position(|&c| c == 0).ok_or(Error::Text)?;
     if b[end..].iter().any(|&c| c != 0) {
         return Err(Error::Text);
     }
@@ -286,6 +289,9 @@ mod tests {
         let mut b = sample().encode().unwrap();
         b[RESERVED_AT + 3] = 1;
         assert_eq!(Manifest::parse(&b), Err(Error::Reserved));
+        let mut b = sample().encode().unwrap();
+        b[BOARD_AT..LAYOUT_AT].copy_from_slice(b"c6-amoled-2.16xx"); // fills its place: no NUL
+        assert_eq!(Manifest::parse(&b), Err(Error::Text));
         let mut b = sample().encode().unwrap();
         b[BOARD_AT] = 0xff; // not UTF-8
         assert_eq!(Manifest::parse(&b), Err(Error::Text));

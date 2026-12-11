@@ -4,7 +4,7 @@
 //! vector too. After a deliberate change of the format:
 //! `SHRIMP_MANIFEST_WRITE_VECTORS=1 cargo test -p shrimp-manifest --test vectors`.
 
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use shrimp_manifest::{key_id, Error, Manifest, BYTES, NAME};
 
@@ -18,6 +18,12 @@ fn unhex(s: &str) -> Vec<u8> {
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
         .collect()
 }
+
+/// The group order L, little endian.
+const L: [u8; 32] = [
+    0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+];
 
 fn key_json(k: &SigningKey) -> Value {
     json!({
@@ -67,9 +73,36 @@ fn vectors() -> Value {
     text[16 + 20] = b'x'; // text after the name's NUL
     let mut reserved = by_release;
     reserved[170] = 1;
+    // A text field that fills its place (no NUL), signed as it is: a hub that verified the raw
+    // bytes would take it, the crate never encodes it; both refuse to read it.
+    let mut full = draft;
+    full[96..112].copy_from_slice(b"c6-amoled-2.16xx");
+    full[184..192].copy_from_slice(&key_id(release.verifying_key().as_bytes()));
+    let sig = release.sign(&full[..192]).to_bytes();
+    full[192..].copy_from_slice(&sig);
+    // A non-canonical signature: S + L (the same point, S >= L), refused by `verify_strict`.
+    let mut malleable = by_release;
+    let mut carry = 0u16;
+    for (i, l) in L.iter().enumerate() {
+        let v = malleable[224 + i] as u16 + *l as u16 + carry;
+        malleable[224 + i] = v as u8;
+        carry = v >> 8;
+    }
+    // A small-order key (the identity point) with R = the identity and S = 0: that "signature"
+    // holds for any message under a lax check; strict verification refuses the key.
+    let identity: [u8; 32] = core::array::from_fn(|i| u8::from(i == 0));
+    let mut small = draft;
+    small[184..192].copy_from_slice(&key_id(&identity));
+    small[192..224].copy_from_slice(&identity);
+    // A valid signature by the release key over a manifest that names another key id.
+    let mut wrong_id = draft;
+    wrong_id[184..192].copy_from_slice(&key_id(hub.verifying_key().as_bytes()));
+    let sig = release.sign(&wrong_id[..192]).to_bytes();
+    wrong_id[192..].copy_from_slice(&sig);
     json!({
         "release": key_json(&release),
         "hub": key_json(&hub),
+        "smallOrder": { "public": hex(&identity), "keyId": hex(&key_id(&identity)) },
         "fields": {
             "name": base.name, "version": base.version, "order": base.order,
             "minOrder": base.min_order, "floor": base.floor, "protocol": base.protocol,
@@ -87,11 +120,15 @@ fn vectors() -> Value {
             { "why": "context", "bytes": hex(&context) },
             { "why": "text", "bytes": hex(&text) },
             { "why": "reserved", "bytes": hex(&reserved) },
+            { "why": "text", "what": "a text field with no NUL", "bytes": hex(&full) },
         ],
         "doNotVerify": [
             { "why": "a changed byte (the order)", "manifest": hex(&tampered), "key": "release" },
             { "why": "another key", "manifest": hex(&by_hub), "key": "release" },
             { "why": "a draft: no signature", "manifest": hex(&draft), "key": "release" },
+            { "why": "a non-canonical signature (S >= L)", "manifest": hex(&malleable), "key": "release" },
+            { "why": "a small-order key", "manifest": hex(&small), "key": "smallOrder" },
+            { "why": "a valid signature under another key id", "manifest": hex(&wrong_id), "key": "release" },
         ],
     })
 }

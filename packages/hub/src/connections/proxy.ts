@@ -4,9 +4,10 @@ import type { SecretStore } from "../secrets/index.ts";
 import type { OutsideAsker, OutsideAnswer } from "./approver.ts";
 import { ConnectionProblem, Upstream, type UpstreamOptions } from "./client.ts";
 import {
-  confirmationOf,
+  analyse,
   elicitQuestion,
   elicitWords,
+  oneLine,
   plain,
   refusedWhy,
   type ElicitAnswer,
@@ -75,9 +76,14 @@ import {
  * a counted Yes, the server's yes/no question during **that same call** is answered by that Yes,
  * once, and its text goes to the brain log only. "That same call" is bound by the call itself
  * (`PendingCall`, an id the hub gives it and the connection's client carries while it runs),
- * never by the tool's name: a question that comes while no call or several calls are in flight
- * on that connection, after the call ended, from another connection, or a second question in the
- * same call is asked as usual. A No to the hub's question never reaches the server.
+ * never by the tool's name, and only on a connection that speaks 2026-07-28 or later (a question
+ * comes inside the call's own reply there; an older server may send one at any time): a question
+ * that comes while no call or several calls are in flight on that connection, after the call
+ * ended, from another connection or an older server, or any but the call's first question is
+ * asked as usual. Only a plain once-confirmation is answered so (an empty form, or a choice with
+ * an explicit once, nothing about it reading as "always": elicit.ts `analyse`); a lone checkbox
+ * is asked; a standing permission is declined. A No to the hub's question never reaches the
+ * server.
  *
  * **Sign-ins** (#137, oauth/): an `oauth` connection's token comes from its session in
  * `signIns`; one that must be signed in again says so to the brain and in `/health`.
@@ -355,7 +361,9 @@ export class Connections {
     ) as Args;
     const conn = this.get(c);
     if (!conn) return this.unknownConnection(c);
-    const label = `${c}/${t}`;
+    // For the log and the question's tool: the brain's text, so one line (a newline in a tool's
+    // name must not start a line of its own in the audit log).
+    const label = oneLine(`${c}/${t}`);
     let tool: ToolInfo | undefined;
     try {
       tool = (await this.tools(c)).find((x) => x.name === t);
@@ -474,7 +482,7 @@ export class Connections {
       tool = t in conn.tools ? { name: t, readOnly: false, inputSchema: {} } : undefined;
     }
     if (!tool) return result(`${c} has no tool "${t}".`, true);
-    const label = `${c}/${t}`;
+    const label = oneLine(`${c}/${t}`);
     const now = settingOf(conn, tool);
     if (now === to)
       return result(`${label} ${to === "runs" ? "runs without asking" : "asks first"} already.`);
@@ -533,7 +541,7 @@ export class Connections {
     outcome: string,
   ) {
     const how = answer ? `asked, ${answerWords(answer)}` : setting;
-    this.log(`audit: connection ${label}: ${how} → ${outcome}`);
+    this.log(oneLine(`audit: connection ${label}: ${how} → ${outcome}`));
   }
 
   // ---------- tool lists ----------
@@ -673,28 +681,36 @@ export class Connections {
    */
   private async elicit(
     c: string,
-    call: { tool: string | null; id: string | null },
+    call: { tool: string | null; id: string | null; inReply: boolean },
     params: ElicitParams,
   ): Promise<ElicitAnswer> {
-    const label = `${c}/${call.tool ?? "?"} (the server asks)`;
-    const confirm = confirmationOf(params);
-    if (!confirm) {
+    const label = oneLine(`${c}/${call.tool ?? "?"} (the server asks)`);
+    const asked = analyse(params);
+    if (asked.kind !== "confirm") {
       const why = refusedWhy(c, params);
       const notes = this.notes.get(c) ?? [];
       notes.push(why);
       this.notes.set(c, notes.slice(-3));
-      this.log(`audit: connection ${label}: not a yes/no question → declined`);
+      this.log(
+        `audit: connection ${label}: ${asked.kind === "standing" ? "a standing permission" : "not a yes/no question"} → declined`,
+      );
       return { action: "decline" };
     }
+    const confirm = asked.confirm;
     const words = elicitWords(params, confirm);
-    // The one call in flight on this connection, if it is the brain's (an app's call has no id).
-    const p = call.id !== null ? this.pending.get(call.id) : undefined;
+    // The call the question is for: certain only when it came inside that call's own reply
+    // (2026-07-28); with an older server, the one call in flight is a guess, never enough to
+    // answer for the person, nor to put that call's words on the question.
+    const p = call.inReply && call.id !== null ? this.pending.get(call.id) : undefined;
     const mine = p && p.connection === c && p.tool.name === call.tool ? p : undefined;
-    if (mine?.approvedBy && !mine.used) {
-      mine.used = true;
+    // The person's Yes to the hub's question answers the call's first question of the server's,
+    // when that is a plain once-confirmation; any later one, or any other kind, is asked.
+    const first = mine ? !mine.used : false;
+    if (mine) mine.used = true;
+    if (mine?.approvedBy && first && confirm.auto) {
       this.o.asker?.noteServerAsks?.(label, words, mine.approvedBy);
       this.log(
-        `audit: connection ${label}: answered by the yes to the hub's question for this call (${mine.approvedBy}) → accepted`,
+        `audit: connection ${label}: answered by the yes to the hub's question for this call (${oneLine(mine.approvedBy)}) → accepted`,
       );
       return confirm.yes;
     }
@@ -707,6 +723,7 @@ export class Connections {
           {
             tool: mine.tool,
             args: mine.args,
+            ...(confirm.title ? { title: plain(confirm.title) } : {}),
             ...(params.message ? { message: plain(params.message) } : {}),
           },
           this.questionOptions(c, mine.args),

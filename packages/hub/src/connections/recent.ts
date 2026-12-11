@@ -25,24 +25,33 @@ const norm = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, "");
 export class RecentItems {
   private readonly byConnection = new Map<string, Map<string, KnownItem>>();
 
-  /** Remember the things a result of `connection` names (its text parts as JSON, its structure). */
+  /**
+   * Remember the things a result of `connection` names: its `structuredContent`, else its one
+   * text part when that whole part is JSON (a text among others, a mail's body that happens to
+   * parse, is never read). Within one result the first mention of an id wins (an item's own
+   * title, not a later one nested in, say, a message quoting it); a later result replaces it.
+   */
   seen(connection: string, result: { content?: unknown; structuredContent?: unknown }) {
     const found: [string, KnownItem][] = [];
     const budget = { nodes: 0 };
+    const parts = Array.isArray(result.content) ? result.content : [];
     if (result.structuredContent !== undefined) walk(result.structuredContent, 0, found, budget);
-    for (const part of Array.isArray(result.content) ? result.content : []) {
-      const text = (part as { type?: unknown; text?: unknown }).text;
-      if (typeof text !== "string" || !/^\s*[[{]/.test(text)) continue;
-      try {
-        walk(JSON.parse(text), 0, found, budget);
-      } catch {
-        // Not JSON: nothing to remember.
+    else if (parts.length === 1) {
+      const text = (parts[0] as { type?: unknown; text?: unknown }).text;
+      if (typeof text === "string" && /^\s*[[{]/.test(text)) {
+        try {
+          walk(JSON.parse(text), 0, found, budget);
+        } catch {
+          // Not JSON as a whole: nothing to remember.
+        }
       }
     }
     if (!found.length) return;
+    const firsts = new Map<string, KnownItem>();
+    for (const [id, item] of found) if (!firsts.has(id)) firsts.set(id, item);
     let items = this.byConnection.get(connection);
     if (!items) this.byConnection.set(connection, (items = new Map()));
-    for (const [id, item] of found) {
+    for (const [id, item] of firsts) {
       items.delete(id);
       items.set(id, item);
     }
@@ -93,13 +102,23 @@ function walk(v: unknown, depth: number, out: [string, KnownItem][], budget: { n
     (x) =>
       typeof x === "string" || (!!x && typeof x === "object" && ("dateTime" in x || "date" in x)),
   );
+  // A repeating event: its series has a `recurrence`; one of its repeats names the series.
+  const series = Array.isArray(o.recurrence) && o.recurrence.length > 0;
+  const base = typeof o.recurringEventId === "string" ? o.recurringEventId : undefined;
   if (typeof id === "string" && (title !== undefined || when !== undefined))
     out.push([
       id,
       {
         ...(typeof title === "string" ? { title: title.slice(0, 300) } : {}),
-        ...(when !== undefined ? { when: whenOf(when) } : {}),
+        // A series' start is its first repeat's: not a date to name for the series.
+        ...(when !== undefined && !series ? { when: whenOf(when) } : {}),
+        ...(series ? { repeats: true } : {}),
       },
+    ]);
+  if (base && base.length <= 256 && base !== id)
+    out.push([
+      base,
+      { ...(typeof title === "string" ? { title: title.slice(0, 300) } : {}), repeats: true },
     ]);
   for (const x of Object.values(o)) if (x && typeof x === "object") walk(x, depth + 1, out, budget);
 }

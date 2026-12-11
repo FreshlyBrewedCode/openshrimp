@@ -25,8 +25,9 @@ defaults. The hub must be running: signing in goes through it.
   events, and also **reads of many items** (a search over twenty threads asked "this agent needs
   permission to read 20 external items: …"). When the hub asked its own question for that call
   and the user said Yes, that Yes answers Google's question too (one Yes); a read that runs
-  without the hub asking gets one question on the shrimp: "Gmail asks: look up … in Gmail?" with
-  a short quote of Google's text (the whole text in the brain log).
+  without the hub asking gets one question on the shrimp: Google's question quoted, then what the
+  call is ("Gmail asks: “Allow … to use searchthreads?” For: look up … in Gmail"; the whole text in
+  the brain log).
 
 ## 1. In the Google Cloud console (5 minutes, the user)
 

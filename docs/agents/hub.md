@@ -1508,8 +1508,14 @@ nix develop -c bun run hub connection logout gmail       # revoke at the server,
   ends it at the hub: the server never hears of the call.
   **A thing named only by id** (`delete_event {eventId}`, `trash_message {messageId}`) is named
   from what the brain's results showed of it lately (`connections/recent.ts`: up to 200 items per
-  connection, in memory, an id next to a title, subject or start): `Delete from Calendar:
-Dentist, Fri 15:00?`, the id below it in the detail. Never by asking the server first (a call
+  connection, in memory, an id next to a title, subject or start; only a result that is JSON as
+  a whole or its `structuredContent`, never JSON inside a text such as a mail's body; within one
+  result the first mention of an id wins, a later result replaces it): `Delete from Calendar:
+Dentist, Fri 15:00?`, the id below it in the detail. A change uses only the remembered title,
+  never its remembered (old) time: `Change an event in Calendar: Dentist, to Fri 16:00?` with the
+  new time from the arguments, or `…: Dentist?`. A repeating event's series (seen with its
+  `recurrence`, or named by one of its repeats) is `Delete from Calendar: Standup and its
+repeats?`, with no single date. Never by asking the server first (a call
   the person did not approve); unknown, it says what it can: `Delete an event from Calendar,
 Sat 12 Dec?` with a day among the arguments, else `Delete an event from Calendar?`.
 - **Who may say Yes to an outside action** (one call of a connection's tool): **this
@@ -1537,15 +1543,20 @@ Sat 12 Dec?` with a day among the arguments, else `Delete an event from Calendar
   with a yes and only no or "always" others, or an empty form) **becomes an approval on the
   overlay by the same rule as a tool set to ask:** only a Yes from a source that may approve an
   outside action accepts; No, no answer in 120 s, a busy overlay or nobody to ask declines. The
-  question is **the call in the hub's words with a short quote of the server's**, when the hub
-  knows the call (the one call in flight on that connection): `Gmail asks: look up is:unread in
-Gmail? “To answer your request, this agent needs permission to read…”` (at most 60 characters
-  quoted, no pictographs: the device's font has none); the server's whole text is in the
-  question's detail and the brain log. Without a call to tell (an app's call, two in flight), the
-  server's words **as data in the hub's frame**, Markdown and control and direction characters
-  out, cut to the bubble: `gmail asks: Allow … to send this email? — To: robin@example.com …`.
-  **A Yes picks the "once" choice**, never a standing "always" at the
-  server (whether a tool runs unasked is the hub's setting). **Anything richer** (text, several
+  question is **the server's question, quoted, then the call in the hub's words**, when the hub
+  knows the call (the one call in flight on a 2026-07-28 connection): `Mail asks: “Allow the
+agent to send this email?” For: send mail to robin@example.com` (the server's title first, as
+  it is the part that may say "always"; else its message; at most 70 characters quoted). Without
+  a call to tell (an app's call, two in flight, an older server), the server's words quoted in
+  the hub's frame, cut to the bubble: `gmail asks: “Allow … to send this email? — To:
+robin@example.com …”`. Every quote is plain: Markdown, control and direction characters,
+  pictographs (the device's font has none) and quote marks out. The server's whole text is in
+  the question's detail and the brain log. **A Yes picks the "once" choice**, never a standing
+  "always" at the server (whether a tool runs unasked is the hub's setting); **a question whose
+  only yes would be standing** (a "don't ask again" box, "Always allow this tool?", a yes
+  labelled "Allow forever": always, remember, again, from now on, future, permanent, forever,
+  trust in the field's key, title or description or the yes's label) is declined without
+  asking, and the brain is told why. **Anything richer** (text, several
   fields, an address to open) is declined, and the call's result tells the brain: "(The hub:
   gmail asked the user for more than a yes or no (name); the hub can't ask that yet, so it
   declined.)". Audit: `audit: connection gmail/send_message (the server asks): yes (the
@@ -1557,12 +1568,17 @@ CLI) → accepted`.
 answered by the yes to the hub's question for this call (device desk) → accepted`). "That same
   call" is bound to the call, never to the tool's name: each `connection_call` gets an id that
   its connection's client carries while the call runs, and the server's question counts as the
-  call's only when that call is the one call in flight on that connection, for that tool, and
-  the Yes has not answered a question of the call's already. A question with no call in flight,
-  with several, after the call ended, on another connection, or a second question in the same
-  call is asked as above. The Yes is the hub's own approval's (`askOutside`): its rules (an
-  answer names the ask and its revision; only a source that may approve an outside action
-  counts) are unchanged.
+  call's only when the connection speaks 2026-07-28 or later (the question comes inside the
+  call's own reply; an older server may send one at any time, so it is always asked), that
+  call is the one call in flight on that connection, for that tool, and it is the call's first
+  question of the server's. **Only a plain once-confirmation** is answered so: an empty form, or
+  a choice with an explicit once (Google's `ALLOW_ONCE`, or a yes labelled "once"), nothing about
+  it reading as standing; a lone checkbox, a plain "yes", anything else is asked. A question
+  with no call in flight, with several (an app's call beside the brain's), after the call
+  ended, on another connection or an older server, or a second question in the same call (also
+  two in one round) is asked as above. The Yes is the hub's own approval's (`askOutside`): its
+  rules (an answer names the ask and its revision; only a source that may approve an outside
+  action counts) are unchanged.
 - **Errors:** one a person fixes at the hub (a missing secret, a refused credential, a server
   that is down, a program that is not there, not signed in, sign in again) comes back to the brain as "_name_
   can't be used right now: _problem_. The user fixes this at the hub (_how_). Tell them in a few

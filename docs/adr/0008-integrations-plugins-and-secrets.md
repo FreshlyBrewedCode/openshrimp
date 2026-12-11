@@ -227,9 +227,13 @@ agents API keeps working as it is. The MCP client, gateway and secrets come afte
 >   the hub's question for a call answers a yes/no question of the server's during **that same
 >   call**, once; the server's text goes to the brain log. The binding is by the call (an id
 >   the connection's client carries while it runs, the one call in flight on that connection),
->   never by the tool's name; anything else is asked as before, a No never reaches the server.
->   When the hub did not ask (a tool on `runs`), the server's question is asked once, as the call
->   in the hub's words with a short quote of the server's.
+>   never by the tool's name, and only on a 2026-07-28 connection (the question comes inside the
+>   call's reply; an older server's is always asked); only a plain once-confirmation (an empty
+>   form, or an explicit once-choice, nothing reading as "always") is answered so, a lone
+>   checkbox never; anything else is asked as before, a No never reaches the server. A question
+>   whose only yes would be a standing permission is declined, asked or not (#181's review).
+>   When the hub did not ask (a tool on `runs`), the server's question is asked once: its own
+>   words quoted (its title first, where "always" would show), then the call in the hub's words.
 > - **The brain's three connection tools are always listed:** the hub's MCP server is stateless
 >   (no stream for `notifications/tools/list_changed`) and a harness keeps a session's tool list,
 >   so a session opened before the first `connection add` never saw them until a restart.

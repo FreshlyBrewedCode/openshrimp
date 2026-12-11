@@ -236,8 +236,8 @@
     {
       "at": 12000,
       "type": "button",
-      "button": "bottom",
-      "note": "bottom: the last one opens; the list is a strip"
+      "button": "top",
+      "note": "top: the last one opens; the list is a strip"
     },
     {
       "at": 15000,

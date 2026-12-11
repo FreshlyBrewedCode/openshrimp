@@ -34,8 +34,9 @@ the monitor's DPI is what the browser assumes), scenes from `packages/os`, anima
   draws them there, in a row, left to right: up (`top`), select (`middle`), down (`bottom`)
   (click or tap; hold for a long press), or the keyboard: ↑ top, Enter (or →) middle, ↓ bottom;
   hold 800 ms for a long press (the device's long left / right). The order is the real board's (confirmed on the device
-  2026-12-07): left is up, right is down; from an even split, left opens the first pane and
-  right the last. The table is in `docs/design/README.md#buttons`.
+  2026-12-07): left is up, right is down; from an even split, right opens the first pane and
+  every further right press the next, left the last pane and then the previous (the user's rule,
+  2026-12-11). The table is in `docs/design/README.md#buttons`.
   Space plays and pauses, `r` restarts.
 - **Touch (#145):** the screen is the device's glass, for the mouse and for fingers (pointer
   events; `TouchSurface` in `parts.tsx`): the samples go to the device's recogniser

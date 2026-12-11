@@ -364,14 +364,12 @@ describe("a server's own confirmation (elicitation)", () => {
     const q = asker.asked[0]!;
     expect(q.tool).toBe("mail/send_mail (the server asks)");
     const question = q.question as Question;
-    expect(question.headline).toBe("Mail asks: send mail to robin@example.com?");
-    expect(
-      question.text.startsWith(
-        "Mail asks: send mail to robin@example.com? “To: robin@example.com On my way and a",
-      ),
-    ).toBe(true);
+    // The server's question (its title) quoted first, then the call in the hub's words.
+    expect(question.headline).toBe("Mail asks: “Allow the agent to send this email?”");
+    expect(question.text).toBe(
+      "Mail asks: “Allow the agent to send this email?” For: send mail to robin@example.com",
+    );
     expect(question.text.length).toBeLessThanOrEqual(TALK_TEXT_MAX);
-    expect(question.text.endsWith("…”")).toBe(true);
     expect(question.text).not.toContain("🟢");
     // The server's whole words: in the detail, and for the brain log.
     expect(question.detail[0]!.label).toBe("Mail says");
@@ -581,11 +579,19 @@ describe("the parts", () => {
     const long = elicitQuestion(
       "mail",
       { message: "x".repeat(500) },
-      { title: null, yes: { action: "accept" } },
+      { title: null, yes: { action: "accept" }, auto: true },
     );
-    expect(long.startsWith("mail asks: xxx")).toBe(true);
+    expect(long.startsWith("mail asks: “xxx")).toBe(true);
     expect(long.length).toBeLessThanOrEqual(240);
-    expect(long.endsWith("…")).toBe(true);
+    expect(long.endsWith("…”")).toBe(true);
+    // Cleaned like every quote of the server's: no pictographs, no quote marks of its own.
+    expect(
+      elicitQuestion(
+        "mail",
+        { message: 'Send "now"? 🟢' },
+        { title: null, yes: { action: "accept" }, auto: false },
+      ),
+    ).toBe("mail asks: “Send 'now'?”");
   });
 
   test("scopes: the connection's, else Google's documented ones, else the challenge, else the metadata's", () => {
@@ -716,6 +722,70 @@ describe("where a sign-in may go (#140's review)", () => {
     // Asked for by name, it is asked for.
     expect(chooseScopes({ url: gmail, configured: ["https://mail.google.com/"] })).toEqual([
       "https://mail.google.com/",
+    ]);
+  });
+});
+
+describe("one Yes: more than one question, more than one call", () => {
+  const yes: OutsideAnswer = { yes: true, by: "the CLI" };
+
+  test("two questions in one round (2026-07-28): the Yes answers one, the other is asked", async () => {
+    const asker: Asker = { asked: [], answer: () => yes };
+    const t = await setup({ asker });
+    await t.signIn();
+    t.fake.state.twoQuestions = true;
+    const r = await t.call("send_mail", { to: "robin@example.com" });
+    expect(r.isError).toBe(false);
+    expect(asker.asked.map((a) => a.tool)).toEqual([
+      "mail/send_mail",
+      "mail/send_mail (the server asks)",
+    ]);
+    expect(t.fake.state.lastResponses).toMatchObject({
+      approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } },
+      second: { action: "accept" },
+    });
+    expect(t.fake.state.outbox).toEqual([{ tool: "send_mail", to: "robin@example.com" }]);
+  });
+
+  test("an app's call and the brain's approved call in flight together: both servers' questions are asked", async () => {
+    // The server's questions wait for each other, so both arrive while both calls are in flight.
+    let arrived = 0;
+    let bothArrived = () => {};
+    const both = new Promise<void>((r) => (bothArrived = r));
+    const asked: OutsideAsk[] = [];
+    const t = await setup({
+      asker: {
+        asked,
+        answer: () => yes,
+      },
+    });
+    // The asker above answers at once; wrap it so the server's questions meet first.
+    const conns = t.conns as unknown as {
+      o: { asker: { askOutside: (a: OutsideAsk) => Promise<OutsideAnswer> } };
+    };
+    const plainAsk = conns.o.asker.askOutside;
+    conns.o.asker.askOutside = async (a) => {
+      if (a.tool.endsWith("(the server asks)")) {
+        if (++arrived === 2) bothArrived();
+        await both;
+      }
+      return plainAsk(a);
+    };
+    await t.signIn();
+    let release = () => {};
+    t.fake.state.hold = new Promise<void>((r) => (release = r));
+    const calls = t.fake.state.counts.calls;
+    const brain = t.call("send_mail", { to: "robin@example.com" });
+    const app = t.conns.callForApp("mail", "send_mail", { to: "sam@example.com" });
+    await waitFor(() => t.fake.state.counts.calls >= calls + 2);
+    release();
+    t.fake.state.hold = null;
+    expect((await brain).isError).toBe(false);
+    expect((await app).isError).toBeFalsy();
+    expect(asked.map((a) => a.tool)).toEqual([
+      "mail/send_mail",
+      "mail/? (the server asks)",
+      "mail/? (the server asks)",
     ]);
   });
 });

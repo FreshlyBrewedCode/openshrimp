@@ -36,6 +36,8 @@ import { ProcessTransport } from "./transport.ts";
  * passes through as the tool's answer.
  */
 export const CONNECT_TIMEOUT_MS = 20_000;
+/** The first revision whose server questions come inside a call's own reply (stateless). */
+export const FIRST_IN_REPLY_VERSION = "2026-07-28";
 export const CALL_TIMEOUT_MS = 60_000;
 export const IDLE_MS = 10 * 60_000;
 
@@ -64,9 +66,12 @@ export interface UpstreamOptions {
    * Ask the person what the server asks mid-call; without it the client offers no elicitation.
    * `call` is the one call in flight on this connection (its tool, and the id its caller gave
    * it), or nulls when none or several are: then nobody can say which call the question is for.
+   * `inReply`: the connection speaks 2026-07-28 or later, where a server's question comes back
+   * inside the call's own reply (an `input_required` result), so it is that call's for certain;
+   * an older server may send a question at any time, so the one call in flight is only a guess.
    */
   elicit?: (
-    call: { tool: string | null; id: string | null },
+    call: { tool: string | null; id: string | null; inReply: boolean },
     params: ElicitParams,
   ) => Promise<ElicitAnswer>;
 }
@@ -201,7 +206,11 @@ export class Upstream {
         const params = req.params as ElicitParams;
         // Only a call alone in flight is the question's call: with two, it could be either.
         const one = this.inFlight.length === 1 ? this.inFlight[0]! : null;
-        return (await elicit({ tool: one?.tool ?? null, id: one?.id ?? null }, params)) as never;
+        const inReply = (client.getNegotiatedProtocolVersion() ?? "") >= FIRST_IN_REPLY_VERSION;
+        return (await elicit(
+          { tool: one?.tool ?? null, id: one?.id ?? null, inReply },
+          params,
+        )) as never;
       });
     const timeout = this.o.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
     transport.onclose = () => {

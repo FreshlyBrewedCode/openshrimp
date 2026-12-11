@@ -81,6 +81,8 @@ export interface QuestionOptions {
 export interface KnownItem {
   title?: string;
   when?: unknown;
+  /** A repeating event's series (its base id): deleting it deletes every repeat. */
+  repeats?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -520,6 +522,8 @@ interface Slots {
   query?: string;
   /** An answer to an invitation, from an argument named for it. */
   response?: string;
+  /** The thing is a repeating event's series (known from an earlier result). */
+  repeats?: boolean;
 }
 
 interface Parsed {
@@ -593,24 +597,32 @@ function phrases(p: Parsed, place: string, s: Slots): string[] {
         "Write a draft",
       );
       break;
-    case "change":
+    case "change": {
+      // A change's time and people come from its arguments only: what the change sets (a time
+      // the hub remembers is the old one, never shown as if it were the new).
+      const extra = [s.when && `to ${s.when}`, s.who && `with ${s.who}`].filter(Boolean).join(", ");
       out.push(
-        both && `Change ${a(noun || "entry")} in ${place}: ${both}`,
-        both && `Change in ${place}: ${both}`,
+        s.what && extra && `Change ${a(noun || "entry")} in ${place}: ${s.what}, ${extra}`,
+        s.what && extra && `Change in ${place}: ${s.what}, ${extra}`,
         s.what && `Change ${a(noun || "entry")} in ${place}: ${s.what}`,
         s.what && `Change in ${place}: ${s.what}`,
+        extra && `Change ${a(noun || "entry")} in ${place}, ${extra}`,
         `Change ${a(noun || "entry")} in ${place}`,
       );
       break;
-    case "delete":
+    }
+    case "delete": {
+      // A series: every repeat goes, so no single date is named.
+      const series = s.repeats ? " and its repeats" : "";
       out.push(
-        both && `Delete from ${place}: ${both}`,
-        s.what && `Delete from ${place}: ${s.what}`,
+        !series && both && `Delete from ${place}: ${both}`,
+        s.what && `Delete from ${place}: ${s.what}${series}`,
         s.where && `Delete ${s.where}`,
-        s.when && `Delete ${a(noun || "entry")} from ${place}, ${s.when}`,
-        `Delete ${a(noun || "entry")} from ${place}`,
+        !series && s.when && `Delete ${a(noun || "entry")} from ${place}, ${s.when}`,
+        `Delete ${a(noun || "entry")}${series} from ${place}`,
       );
       break;
+    }
     case "trash":
       out.push(
         s.what && `Move to the trash: ${s.what}`,
@@ -747,7 +759,12 @@ export function toolQuestion(
   const copies = ["cc", "bcc"].map((k) => pick(args, [k])).filter((x) => x !== undefined);
   // The thing the call names only by id: what the hub saw of it earlier, when it has no title.
   const known = !whatArg && o.known ? o.known : undefined;
-  const knownWhen = !whenArg && known?.when !== undefined ? whenSlot(known.when, o) : undefined;
+  // Its remembered time: never for a change (that is the old time), nor for a series (it has
+  // many), nor when an argument gives one.
+  const knownWhen =
+    !whenArg && known?.when !== undefined && p.verb !== "change" && !known.repeats
+      ? whenSlot(known.when, o)
+      : undefined;
   const s: Slots = {
     who: whoArg && whoSlot(whoArg.value),
     what: whatArg ? textSlot(whatArg.value) : known?.title ? textSlot(known.title) : undefined,
@@ -758,6 +775,7 @@ export function toolQuestion(
       const r = pick(args, ["response", "responsestatus", "rsvp", "answer", "status"]);
       return typeof r?.value === "string" ? r.value.toLowerCase() : undefined;
     })(),
+    ...(known?.repeats ? { repeats: true } : {}),
   };
   const shown = phrases(p, place, s);
   // A verb the table does not know: the tool by its (usable) title, else by its name.
@@ -783,11 +801,13 @@ export function toolQuestion(
   const detail = detailOf(args, first);
   // What the hub knows of the thing named by id goes first in the detail (the id stays below).
   const knownLine =
-    known && (known.title || knownWhen)
+    known && (known.title || knownWhen || known.repeats)
       ? {
           label: cut(flat(p.noun.split(" ").at(-1) || "item"), LABEL_MAX),
           value: cut(
-            [known.title ? flat(known.title) : "", knownWhen ?? ""].filter(Boolean).join(", "),
+            [known.title ? flat(known.title) : "", knownWhen ?? "", known.repeats ? "repeats" : ""]
+              .filter(Boolean)
+              .join(", "),
             VALUE_MAX,
           ),
         }
@@ -852,23 +872,24 @@ export function looseningQuestion(connection: string, tool: ToolFacts): Question
 const PICTOGRAPHS = /[\p{Extended_Pictographic}\u{fe0f}\u{1f1e6}-\u{1f1ff}]/gu;
 
 /** A quote of the server's words in the bubble is at most this long. */
-export const SERVER_QUOTE_MAX = 60;
+export const SERVER_QUOTE_MAX = 70;
 
 /**
  * A server's own confirmation (MCP form elicitation): the server's words are its own, so they
- * stay inside the hub's frame (`Gmail asks: …`) in the bubble and in the detail.
+ * stay quoted inside the hub's frame (`Gmail asks: “…”`) in the bubble and in the detail.
  *
  * When the hub knows the call the question is for (`call`: the one call in flight on that
- * connection), the headline says what the call does in the hub's words ("Gmail asks: look up
- * invoices in Gmail?"), and the bubble quotes only a short piece of the server's text; its whole
- * text is in the detail (and the brain log). Without a call, the server's words as before, cut
- * to the bubble (`bubble`).
+ * connection, a 2026-07-28 server), the bubble quotes the server's question (its title, the words
+ * that may say "always": the person must see them; else its message) and then says, in the hub's
+ * words, what the call is: `Calendar asks: “Allow the hub to use createevent?” For: add to
+ * Calendar: Dentist, Fri 15:00`. The whole text is in the detail (and the brain log). Without a
+ * call, the server's words as the bubble (`bubble`).
  */
 export function serverAsksQuestion(
   connection: string,
   serverWords: string,
   bubble?: string,
-  call?: { tool: ToolFacts; args: unknown; message?: string },
+  call?: { tool: ToolFacts; args: unknown; title?: string; message?: string },
   o: QuestionOptions = {},
 ): Question {
   const source = sourceName(connection);
@@ -876,18 +897,21 @@ export function serverAsksQuestion(
   const saysLine = said
     ? [{ label: `${source} says`.slice(0, LABEL_MAX), value: cut(said, VALUE_MAX * 2) }]
     : [];
+  const clean = (t: string | undefined) => (t ? flat(t.replace(PICTOGRAPHS, " ")) : "");
   if (call) {
     const q = toolQuestion(connection, call.tool, call.args, o);
     const lead = `${source}: `;
-    const phrase = q.headline.startsWith(lead)
-      ? q.headline.slice(lead.length)
-      : q.headline.charAt(0).toLowerCase() + q.headline.slice(1);
-    const asks = `${source} asks: ${phrase}`;
-    const headline = asks.length <= HEADLINE_MAX ? asks : `${cut(source, 30)} asks: go ahead?`;
-    // The server's message (its title repeats what the headline says now), without pictographs.
-    const quote = flat((call.message ? flat(call.message) : said).replace(PICTOGRAPHS, " "));
-    const room = Math.min(SERVER_QUOTE_MAX, TALK_TEXT_MAX - headline.length - 3);
-    const text = quote && room >= 12 ? `${headline} ${quoted(quote, room)}` : headline;
+    const bare = q.headline.replace(/\?$/, "");
+    const phrase = bare.startsWith(lead)
+      ? bare.slice(lead.length)
+      : bare.charAt(0).toLowerCase() + bare.slice(1);
+    const words = clean(call.title) || clean(call.message) || clean(said);
+    const frame = `${source} asks: `;
+    const headline = words
+      ? `${frame}${quoted(words, HEADLINE_MAX - frame.length - 2)}`
+      : `${frame}go ahead?`;
+    const asked = words ? `${frame}${quoted(words, SERVER_QUOTE_MAX)}` : `${frame}go ahead?`;
+    const text = cut(`${asked} For: ${phrase}`, TALK_TEXT_MAX);
     const detail = [...saysLine, ...q.detail].slice(0, DETAIL_LINES);
     return { source, headline, detail, text };
   }

@@ -63,6 +63,10 @@ export function serveFakeOAuth(o: FakeOAuthOptions = {}) {
     lastCapabilities: null as unknown,
     /** While set, a call of `send_mail` waits for it before it answers (a call held in flight). */
     hold: null as Promise<void> | null,
+    /** `send_mail` asks two questions in one round (its confirmation and an empty one). */
+    twoQuestions: false,
+    /** The answers the last `send_mail` round brought. */
+    lastResponses: null as unknown,
   };
 
   const as = Bun.serve({
@@ -320,10 +324,25 @@ export function serveFakeOAuth(o: FakeOAuthOptions = {}) {
                 },
               });
             const r = responses?.approval_choice;
+            if (responses) state.lastResponses = responses;
+            if (state.twoQuestions && r && responses?.second?.action !== "accept")
+              return rpc(msg.id, text("Action canceled: the second question was declined.", true));
             if (!r)
               return rpc(msg.id, {
                 resultType: "input_required",
                 inputRequests: {
+                  ...(state.twoQuestions
+                    ? {
+                        second: {
+                          method: "elicitation/create",
+                          params: {
+                            mode: "form",
+                            message: "And send a copy to the shared inbox?",
+                            requestedSchema: { type: "object", properties: {} },
+                          },
+                        },
+                      }
+                    : {}),
                   approval_choice: {
                     method: "elicitation/create",
                     params: {

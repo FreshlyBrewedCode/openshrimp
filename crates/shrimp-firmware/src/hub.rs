@@ -244,6 +244,9 @@ impl Hub {
             HubMessage::Talk(t) => Effect::Talk(t),
             HubMessage::Stop(r) => Effect::Stop(r),
             HubMessage::Pairing { open } => Effect::Pairing(open),
+            // Updates over the air (ADR 0015): the receiver on the board is epic #174's next
+            // task; until then an offer is ignored like a message this firmware does not know.
+            HubMessage::Update(_) | HubMessage::UpdateCancel { .. } => Effect::None,
             HubMessage::Unknown => Effect::None,
             HubMessage::Error {
                 code,

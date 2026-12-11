@@ -7,6 +7,7 @@ import {
 } from "../secrets/index.ts";
 import { checkName } from "../secrets/store.ts";
 import { ConnectionProblem } from "./client.ts";
+import { oneLine } from "./elicit.ts";
 import { LOGIN_HELP, loginCommand, logoutCommand } from "./oauth/cli.ts";
 import { readSignIn, stateOf, type SignInState } from "./oauth/signin.ts";
 import { Connections } from "./proxy.ts";
@@ -326,9 +327,12 @@ function printTools(name: string, tools: readonly ToolInfo[], o: ConnectionCliOp
   o.out(`${tools.length} tool${tools.length === 1 ? "" : "s"}:`);
   for (const t of tools)
     o.out(
-      `  ${t.name.padEnd(w)}  ${KIND_WORDS[kindOf(t)].padEnd(14)}  ${conn ? settingOf(conn, t) : "?"}${t.description ? `  ${t.description.slice(0, 70)}` : ""}`,
+      `  ${oneLine(t.name).padEnd(w)}  ${KIND_WORDS[kindOf(t)].padEnd(14)}  ${conn ? settingOf(conn, t) : "?"}${t.description ? `  ${short(oneLine(t.description), 70)}` : ""}`,
     );
 }
+
+/** A server's text for one row of the table: at most `n` characters. */
+const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 async function tools(name: string, o: ConnectionCliOptions): Promise<number> {
   if (!readConnections(o.configDir).connections[name]) {

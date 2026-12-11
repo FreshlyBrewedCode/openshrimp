@@ -60,8 +60,21 @@ export interface UpstreamOptions {
   idleMs?: number;
   /** An `oauth` connection's sign-in (the hub's, shared with the login flow). */
   oauth?: OAuthSession;
-  /** Ask the person what the server asks mid-call; without it the client offers no elicitation. */
-  elicit?: (call: { tool: string | null }, params: ElicitParams) => Promise<ElicitAnswer>;
+  /**
+   * Ask the person what the server asks mid-call; without it the client offers no elicitation.
+   * `call` is the one call in flight on this connection (its tool, and the id its caller gave
+   * it), or nulls when none or several are: then nobody can say which call the question is for.
+   */
+  elicit?: (
+    call: { tool: string | null; id: string | null },
+    params: ElicitParams,
+  ) => Promise<ElicitAnswer>;
+}
+
+/** A tool call in flight on one connection: `id` is its caller's (`call`'s `id` option). */
+interface InFlight {
+  tool: string;
+  id: string | null;
 }
 
 export class Upstream {
@@ -69,7 +82,7 @@ export class Upstream {
   private transport: Transport | null = null;
   private idle: ReturnType<typeof setTimeout> | null = null;
   /** The tool calls in flight: a server's question belongs to the one call, when there is one. */
-  private readonly inFlight: string[] = [];
+  private readonly inFlight: InFlight[] = [];
 
   constructor(
     readonly name: string,
@@ -93,13 +106,18 @@ export class Upstream {
     });
   }
 
-  /** Call one tool; its result as the server gave it (a tool's error included). */
+  /**
+   * Call one tool; its result as the server gave it (a tool's error included). `id` names this
+   * call for a question the server asks during it (`elicit`'s `call.id`).
+   */
   async call(
     tool: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
+    id: string | null = null,
   ): Promise<CallToolResult> {
-    this.inFlight.push(tool);
+    const entry: InFlight = { tool, id };
+    this.inFlight.push(entry);
     try {
       return await this.use(
         async (c) =>
@@ -115,7 +133,7 @@ export class Upstream {
           )) as CallToolResult,
       );
     } finally {
-      this.inFlight.splice(this.inFlight.indexOf(tool), 1);
+      this.inFlight.splice(this.inFlight.indexOf(entry), 1);
     }
   }
 
@@ -181,8 +199,9 @@ export class Upstream {
     if (elicit)
       client.setRequestHandler("elicitation/create", async (req) => {
         const params = req.params as ElicitParams;
-        const tool = this.inFlight.length === 1 ? this.inFlight[0]! : null;
-        return (await elicit({ tool }, params)) as never;
+        // Only a call alone in flight is the question's call: with two, it could be either.
+        const one = this.inFlight.length === 1 ? this.inFlight[0]! : null;
+        return (await elicit({ tool: one?.tool ?? null, id: one?.id ?? null }, params)) as never;
       });
     const timeout = this.o.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
     transport.onclose = () => {

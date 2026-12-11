@@ -394,6 +394,7 @@ export function serve(opts: ServeOptions): Serving {
     log,
     version: hub.version,
     asker: talk,
+    ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
     upstream: opts.connections?.upstream,
   });
   // The connections' sign-ins (#137), read once so /health and the brain know them.

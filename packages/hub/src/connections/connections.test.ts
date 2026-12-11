@@ -8,6 +8,7 @@ import { deviceIsEncryptedAndPaired, mayApproveOutside, type AnswerSource } from
 import { connectionCommand, type ConnectionCliOptions } from "./cli.ts";
 import { FAKE_TOOLS } from "./fake-server.ts";
 import { CONNECTION_TOOLS, Connections } from "./proxy.ts";
+import { RECENT_MAX, RecentItems } from "./recent.ts";
 import { toolQuestion } from "../question.ts";
 import {
   checkConnectionName,
@@ -229,6 +230,11 @@ describe("openshrimp connection", () => {
       /send_mail\s+changes things\s+asks/,
     );
     expect(c.out.find((l) => l.includes(" list_unread "))).toMatch(/list_unread\s+read\s+runs/);
+    // A description with line breaks is one line in the table.
+    expect(c.out.find((l) => l.includes(" archive_mail "))).toMatch(
+      /archive_mail\s+changes things\s+asks\s+Archive a message\. It leaves the inbox\.$/,
+    );
+    expect(c.out.some((l) => /[\n\r]/.test(l))).toBe(false);
     const conn = readConnections(d.config).connections.mail!;
     expect(conn).toMatchObject({
       transport: "stdio",
@@ -367,5 +373,70 @@ describe("the connections in the hub", () => {
       /signing in \(OAuth\) is for connections over HTTP/,
     );
     expect(conns.oauthNames()).toEqual(["gmail", "local"]);
+  });
+});
+
+describe("what the brain's results named lately (recent.ts)", () => {
+  const text = (v: unknown) => ({ content: [{ type: "text", text: JSON.stringify(v) }] });
+  test("Google's shapes: an event's summary and start, a mail's subject; by the id the call names", () => {
+    const r = new RecentItems();
+    r.seen(
+      "calendar",
+      text({
+        items: [
+          {
+            id: "ev1",
+            summary: "Dentist",
+            start: { dateTime: "2026-12-11T15:00:00+01:00", timeZone: "UTC" },
+          },
+          { id: "ev2", start: { date: "2026-12-12" } },
+        ],
+      }),
+    );
+    r.seen("gmail", {
+      content: [],
+      structuredContent: {
+        threads: [{ id: "t1", messages: [{ messageId: "m1", subject: "Lunch" }] }],
+      },
+    });
+    expect(r.known("calendar", { eventId: "ev1", calendarId: "primary" })).toEqual({
+      title: "Dentist",
+      when: { dateTime: "2026-12-11T15:00:00+01:00" },
+    });
+    expect(r.known("calendar", { event_id: "ev2" })).toEqual({ when: { date: "2026-12-12" } });
+    expect(r.known("gmail", { messageId: "m1" })).toEqual({ title: "Lunch" });
+    // Per connection: another connection's ids are not known; nor an unknown id, nor text.
+    expect(r.known("gmail", { eventId: "ev1" })).toBeUndefined();
+    expect(r.known("calendar", { eventId: "nope" })).toBeUndefined();
+    r.seen("calendar", { content: [{ type: "text", text: "Deleted." }] });
+    r.forget("calendar");
+    expect(r.known("calendar", { eventId: "ev1" })).toBeUndefined();
+  });
+
+  test("small: the newest RECENT_MAX per connection", () => {
+    const r = new RecentItems();
+    r.seen(
+      "c",
+      text(Array.from({ length: RECENT_MAX + 5 }, (_, i) => ({ id: `e${i}`, title: `T${i}` }))),
+    );
+    expect(r.known("c", { id: "e0" })).toBeUndefined();
+    expect(r.known("c", { id: `e${RECENT_MAX + 4}` })).toEqual({ title: `T${RECENT_MAX + 4}` });
+  });
+});
+
+describe("the brain's time line (connection_tools)", () => {
+  test("the user's zone, day, time and offset, at the rotation's minute and in summer", () => {
+    const at = (iso: string) =>
+      new Connections({
+        configDir: tmp("osh-time-"),
+        dataDir: null,
+        secrets: null,
+        timeZone: "Europe/Berlin",
+        now: () => Date.parse(iso),
+      }).timeLine();
+    expect(at("2026-12-11T23:00:39Z")).toBe(
+      "Times: the user is in Europe/Berlin (UTC+01:00); now Sat 2026-12-12 00:00. Send times with this offset, e.g. 2026-12-12T15:00:00+01:00.",
+    );
+    expect(at("2026-07-01T10:00:00Z")).toContain("(UTC+02:00); now Wed 2026-07-01 12:00");
   });
 });

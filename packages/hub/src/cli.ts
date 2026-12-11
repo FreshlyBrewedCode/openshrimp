@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { parseArgs } from "node:util";
 import {
   allowedHosts,
   configDir,
@@ -29,6 +28,9 @@ import {
 import { appCommand } from "./cli-apps.ts";
 import { brainCommand, cheapCommand, sayCommand, TALK_HELP } from "./cli-talk.ts";
 import { VOICE_HELP, voiceCommand } from "./cli-voice.ts";
+import { parseCli } from "./cli-options.ts";
+import { FIRMWARE_HELP, FIRMWARE_USAGE, firmwareCommand } from "./update/cli-firmware.ts";
+import { loopbackCaller, updateCommand } from "./update/cli-update.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { pairCommand } from "./cli-pair.ts";
 import { PHONE_HELP, phoneCommand } from "./cli-phone.ts";
@@ -65,7 +67,7 @@ ${DEVICE_HELP}${PHONE_HELP}  connect claude-code [--role assistant|watched]
                                  Answer an app's open ask for a connection's tool that asks first
                                  Changes reach a running hub within a second; without one they
                                  are applied when it starts
-${TALK_HELP}${VOICE_HELP}${SECRET_HELP}${CONNECTION_HELP}
+${TALK_HELP}${VOICE_HELP}${SECRET_HELP}${FIRMWARE_HELP}${CONNECTION_HELP}
 Options:
   --port <n>          Port on 127.0.0.1 (default ${DEFAULT_PORT}, env OPENSHRIMP_PORT; 0 = any free port)
   --allow-host <name> Also answer to this host name (repeatable, env OPENSHRIMP_ALLOW_HOSTS): for a
@@ -134,94 +136,14 @@ Options:
   -h, --help          This help
 `;
 
-const STRING_OPTIONS = new Set([
-  "port",
-  "config-dir",
-  "data-dir",
-  "name",
-  "role",
-  "allow-host",
-  "lan",
-  "agents-done-after",
-  "agents-order",
-  "headline",
-  "lines",
-  "limit",
-  "job",
-  "voice-idle",
-  "format",
-  "language",
-  "secrets",
-  "url",
-  "command",
-  "bearer",
-  "secret-header",
-  "env",
-  "secret-env",
-  "oauth-client",
-  "oauth-client-metadata",
-  "scope",
-  "public-url",
-  "serial",
-  "wifi-ssid",
-  "wifi-password-file",
-  "hub",
-]);
-const BOOLEAN_OPTIONS = new Set([
-  "no-mcp",
-  "no-plugin",
-  "lan-allow-unsigned",
-  "remote-talk",
-  "mcp-full-schema",
-  "help",
-  "yes",
-  "no",
-  "dismiss",
-  "no-wait",
-  "keep-open",
-  "dev",
-  "oauth",
-  "no-browser",
-  "app-plain-http",
-  "no-pair",
-  "keep-wifi",
-  "status",
-]);
-const LITERAL = "\u0000literal:";
-
-/**
- * `device add <name> <key>`: a base64url key can start with `-`, which parseArgs reads as an
- * option. In the device commands, a dash argument that is not one of our options is a positional.
- */
-function protectDashPositionals(argv: string[]): {
-  args: string[];
-  restore: (s: string) => string;
-} {
-  const literals: string[] = [];
-  if (argv[0] !== "device") return { args: argv, restore: (s) => s };
-  const args: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]!;
-    if (a === "--") {
-      args.push(...argv.slice(i));
-      break;
-    }
-    const m = /^--([^=]+)(=.*)?$/.exec(a);
-    const known = m
-      ? STRING_OPTIONS.has(m[1]!) || BOOLEAN_OPTIONS.has(m[1]!)
-      : a === "-h" || !a.startsWith("-") || a === "-";
-    if (!known) {
-      args.push(LITERAL + literals.length);
-      literals.push(a);
-      continue;
-    }
-    args.push(a);
-    if (m && !m[2] && STRING_OPTIONS.has(m[1]!) && i + 1 < argv.length) args.push(argv[++i]!);
-  }
-  return {
-    args,
-    restore: (s) => (s.startsWith(LITERAL) ? literals[Number(s.slice(LITERAL.length))]! : s),
-  };
+/** The secret store as `serve` and `secret` open it (ADR 0013). */
+async function openStoreFor(values: { "config-dir"?: string; secrets?: string }) {
+  const opened = await openSecretStore({
+    configDir: configDir(values["config-dir"]),
+    stateDir: stateDir(),
+    ...(values.secrets !== undefined ? { force: values.secrets } : {}),
+  });
+  return opened.store;
 }
 
 const onOff = (flag: string, v: string | undefined): boolean | undefined => {
@@ -231,63 +153,7 @@ const onOff = (flag: string, v: string | undefined): boolean | undefined => {
 };
 
 async function main(argv: string[]): Promise<number> {
-  const guarded = protectDashPositionals(argv);
-  const { values, positionals: parsed } = parseArgs({
-    args: guarded.args,
-    allowPositionals: true,
-    options: {
-      port: { type: "string" },
-      "config-dir": { type: "string" },
-      "data-dir": { type: "string" },
-      name: { type: "string" },
-      role: { type: "string" },
-      "no-mcp": { type: "boolean", default: false },
-      "no-plugin": { type: "boolean", default: false },
-      "allow-host": { type: "string", multiple: true },
-      "mcp-full-schema": { type: "boolean", default: false },
-      lan: { type: "string" },
-      "agents-done-after": { type: "string" },
-      "agents-order": { type: "string" },
-      headline: { type: "string" },
-      "lan-allow-unsigned": { type: "boolean", default: false },
-      "remote-talk": { type: "boolean", default: false },
-      yes: { type: "boolean", default: false },
-      no: { type: "boolean", default: false },
-      dismiss: { type: "boolean", default: false },
-      "no-wait": { type: "boolean", default: false },
-      "keep-open": { type: "boolean", default: false },
-      dev: { type: "boolean", default: false },
-      lines: { type: "string", short: "n" },
-      limit: { type: "string" },
-      job: { type: "string" },
-      "voice-idle": { type: "string" },
-      format: { type: "string" },
-      language: { type: "string" },
-      secrets: { type: "string" },
-      url: { type: "string" },
-      command: { type: "string" },
-      bearer: { type: "string" },
-      "secret-header": { type: "string", multiple: true },
-      env: { type: "string", multiple: true },
-      "secret-env": { type: "string", multiple: true },
-      oauth: { type: "boolean", default: false },
-      "oauth-client": { type: "string" },
-      "oauth-client-metadata": { type: "string" },
-      scope: { type: "string", multiple: true },
-      "no-browser": { type: "boolean", default: false },
-      "public-url": { type: "string" },
-      "app-plain-http": { type: "boolean", default: false },
-      serial: { type: "string" },
-      "wifi-ssid": { type: "string" },
-      "wifi-password-file": { type: "string" },
-      hub: { type: "string" },
-      "no-pair": { type: "boolean", default: false },
-      "keep-wifi": { type: "boolean", default: false },
-      status: { type: "boolean", default: false },
-      help: { type: "boolean", short: "h", default: false },
-    },
-  });
-  const positionals = parsed.map(guarded.restore);
+  const { values, positionals } = parseCli(argv);
   const [command, action, arg] = positionals;
   if (values.help || !command) {
     console.log(HELP);
@@ -409,6 +275,36 @@ async function main(argv: string[]): Promise<number> {
     });
   }
 
+  if (command === "device" && action === "update" && arg && positionals.length === 4) {
+    if (port === 0) throw new Error("device update needs the hub's real port (not 0)");
+    const call = loopbackCaller(port, dataDir(values["data-dir"]));
+    if (typeof call === "string") {
+      console.error(call);
+      return 1;
+    }
+    let cancel: (() => Promise<void>) | null = null;
+    const onSigint = () => {
+      if (!cancel) process.exit(130);
+      void cancel().then(() => process.exit(130));
+    };
+    process.on("SIGINT", onSigint);
+    try {
+      return await updateCommand({
+        name: arg,
+        file: positionals[3]!,
+        ...(values.manifest !== undefined ? { manifest: values.manifest } : {}),
+        allowDowngrade: values["allow-downgrade"],
+        noWait: values["no-wait"],
+        version: values.release ?? `${pkg.version}-dev`,
+        openStore: () => openStoreFor(values),
+        call,
+        onCancel: (fn) => (cancel = fn),
+      });
+    } finally {
+      process.removeListener("SIGINT", onSigint);
+    }
+  }
+
   if (command === "device") {
     const store = new DeviceStore(configDir(values["config-dir"]));
     const code = deviceCommand(store, action, arg, positionals.slice(3), (l) => console.log(l));
@@ -494,6 +390,24 @@ async function main(argv: string[]): Promise<number> {
     console.error(
       "usage: openshrimp voice setup | status | language [auto|de|en|de,en] | transcribe <file.wav> | say <file.wav> [--format ima-adpcm]",
     );
+    return 1;
+  }
+
+  if (command === "firmware") {
+    const code = await firmwareCommand(action, positionals.slice(2), {
+      openStore: () => openStoreFor(values),
+      create: values.create,
+      ...(values.out !== undefined ? { out: values.out } : {}),
+      ...(values.release !== undefined ? { release: values.release } : {}),
+      defaultVersion: `${pkg.version}-dev`,
+      ...(values.order !== undefined ? { order: values.order } : {}),
+      ...(values.floor !== undefined ? { floor: values.floor } : {}),
+      ...(values["min-order"] !== undefined ? { minOrder: values["min-order"] } : {}),
+      say: (l) => console.log(l),
+      err: (l) => console.error(l),
+    });
+    if (code !== null) return code;
+    console.error(FIRMWARE_USAGE);
     return 1;
   }
 

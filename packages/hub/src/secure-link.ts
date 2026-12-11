@@ -251,6 +251,10 @@ export class HubLinkSession {
       send: (text) => {
         if (!this.done) s.sendBinary(secure.sealText(text));
       },
+      // The link's binary kind: firmware image chunks (ADR 0015).
+      sendBinary: (bytes) => {
+        if (!this.done) s.sendBinary(secure.sealBinary(bytes));
+      },
       close: (code, reason) => {
         this.done = true;
         s.close(code, reason);

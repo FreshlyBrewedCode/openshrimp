@@ -32,6 +32,9 @@ Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in
 | `stop`      | hub → device | stop streaming audio: `reason` `cap`, `refused`, `unavailable` or `busy` (see [Voice](#voice))                                                                                                                                                          |
 | `pairing`   | hub → device | `open`: a pairing window opened (`true`) or closed; to signed version 2 devices only (see [Pairing](#pairing-version-3), "Migrating a device paired the old way")                                                                                       |
 
+Version 3 adds the firmware update messages (`update`, `update-state`, `update-cancel`, the
+image chunk): see [Firmware updates](#firmware-updates-version-3-the-lifeline).
+
 A connection: the hub sends `challenge` as soon as the link is open; the device's first message is
 `hello` (signed with the challenge, if the device has a key); the hub answers `welcome`, then a
 `define` for every live widget and the `scene`. From then on: `define`/`patch`/`scene`/`forget` as
@@ -672,6 +675,46 @@ pair signature      f01ec3a10e210a3cc07c9cb0193e50ad3d2f11bc9ab3813e5a382d6820e1
                     8357deb70a6026e7a5f4ea5455615beec4c2b5214c4705060a9f68b859c5db02
 ```
 
+## Firmware updates (version 3, the lifeline)
+
+A shrimp's firmware is updated over the air inside the encrypted link
+([ADR 0015](../../docs/adr/0015-firmware-updates-over-the-air.md); `update.ts`). The hub never
+offers an update on a version 2 link, and answers an `update-state` there with `invalid`.
+
+| `t` / frame     | Direction    | Says                                                                                                                                                                                    |
+| --------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `update`        | hub → device | `id` (1 to 2³²−1), `manifest` (the signed 256-byte manifest, base64url), `origin` (`owner`, `approved` or `auto`: who asked, in the hub's word)                                         |
+| `update-state`  | device → hub | `state`: `pull` (`offset`, `credit` ≤ 8), `verifying`, `done`, `refused` / `failed` (`reason`); after the restart `proven` or `rolled-back` (`image`: the SHA-256 tried, hex; `reason`) |
+| `update-cancel` | hub → device | `id`: the offer is withdrawn; the device gives up what it wrote                                                                                                                         |
+| (binary)        | hub → device | an image chunk: kind `0x02`, the offer's `id` (u32 LE), the `offset` (u32 LE), then up to 4096 bytes of the image                                                                       |
+
+- **The manifest carries the trust**, not the link: the device checks its Ed25519 signature
+  against the keys it trusts (the release keys, its own hub's firmware key) **before it writes a
+  byte**, and the image's SHA-256 against it **before the slot can boot**. Its byte layout is
+  [`crates/shrimp-manifest`](../../crates/shrimp-manifest/README.md)'s.
+- **The device pulls:** it asks for 8 chunks from the first byte it does not have, and again
+  after every 4 written, so at most 32 KB wait in its memory. The hub sends only what a `pull`
+  asked for, each chunk at most once per connection. A chunk with a gap before it makes the
+  device ask again from the gap.
+- **A dropped link** (the same boot): the hub offers again with the same `id` and manifest, and
+  the device continues where it stopped. **A restart:** the device starts again at 0.
+- **After `done`** the device restarts into the new image, which must prove itself within two
+  minutes (a frame drawn, 60 s up, a full `welcome` from its own hub over `NK`); then it says
+  `proven`, or the slot before runs and says `rolled-back` (`timeout`, or `reset` when it
+  restarted before the proof).
+- **Reasons** (`UPDATE_REASONS`, the names of `shrimp_core::update::Reason`): `busy`, `pending`
+  (what runs has not proved itself yet), `same`, `size`, `battery` (not on USB and at 50 % or
+  below), `slot` (no second slot: a USB flash first), `header`, `manifest`, `signature`, `board`,
+  `chip`, `layout`, `floor`, `replaces`, `downgrade` and `sideways` (only by the owner's command),
+  `approval` (needs a Yes on the panel, not built yet), `write`, `hash`, `image`, `cancelled`,
+  `timeout`, `reset`.
+
+**These are the lifeline messages: they must stay stable** (ADR 0015, section 5). A shrimp the
+hub refuses for everything else (another protocol version) must still be updatable through
+them, so they change only additively, never in meaning; `fw-v1` stays the manifest's format.
+The rule that the hub speaks protocol N and N−1 fully and keeps the lifeline open for any other
+version is a later task (epic #174); today the hub still refuses another version in `hello`.
+
 ## The owner role
 
 The phone app's vocabulary (ADR 0014; `owner.ts`, exported from the package, version
@@ -773,7 +816,9 @@ sign-in (`src/sign-in.ts`, no crypto library): `signInPayload` (with `context` f
 separator; `nonce` is `h` in version 3), `toBase64url`/`fromBase64url`, `formatFingerprint` (of a
 SHA-256 digest) and the byte lengths. The link itself (handshakes, sealing, the PAKE) is
 `@openshrimp/link`. The hub's verifier and a reference
-signing client are in `packages/hub` (`device-auth.ts`, `test-kit.ts`). The firmware manifest
+signing client are in `packages/hub` (`device-auth.ts`, `test-kit.ts`). The update messages
+(`src/update.ts`): `UpdateOffer`, `UpdateState`, `UpdateCancel`, `encodeImageChunk` /
+`decodeImageChunk`, `UPDATE_ORIGINS`, `UPDATE_STATES`, `UPDATE_REASONS`. The firmware manifest
 (`src/manifest.ts`, ADR 0015, no crypto library): `encodeManifest`, `readManifest` (with the
 reason bytes are not one), `decodeManifest`, `manifestSignedBytes`, the byte lengths, the board,
 layout and chip names; signing and checking it are the hub's (`packages/hub/src/update/manifest.ts`).

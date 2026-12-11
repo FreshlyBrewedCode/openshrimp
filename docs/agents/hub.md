@@ -328,6 +328,35 @@ transport). Tests: `pairing.test.ts` and, end to end with the simulator's client
   (`w-1a2b: "yes" chosen on device desk (21fe-31df-a154)`), dismissed or toggled; an `ask`'s
   answer keeps the device that gave it (`Outcome.by`).
 
+## Firmware over the air (`device update`, ADR 0015)
+
+```sh
+nix develop -c bun run hub firmware key                    # this hub's firmware key: key id and public key
+nix develop -c bun run hub firmware sign shrimp.bin        # writes shrimp.bin.manifest, signed with it
+nix develop -c bun run hub firmware verify shrimp.bin shrimp.bin.manifest
+nix develop -c bun run hub device update desk shrimp.bin   # sign, send, follow to "Done: desk runs …"
+```
+
+- **The hub's firmware key** is its own Ed25519 key, separate from the link key, in the secret
+  store (`hub/firmware-key`, ADR 0013). It is made on first use (`firmware key --create`, `firmware
+sign` or `device update`) and never printed: only its key id and public key are shown.
+- **`device update <name> <image.bin>`** takes the image from `espflash save-image`, checks it,
+  signs its manifest with the hub's key (or sends the manifest given with `--manifest`, which must
+  be this image's and signed by a release key or this hub's key), and hands both to the running
+  hub over loopback with the local key, like `device pair`. It follows the update: the progress,
+  the restart, and either `Done: desk runs 0.3.0-dev · firmware 5c25cc2` or the reason in words
+  (the shrimp refused it, the transfer failed, or the new firmware did not prove itself and the
+  shrimp went back). There is no unsigned update.
+- **Only a paired shrimp on the encrypted link** (protocol version 3) is offered one, never a
+  device on the clear-text version 2 link.
+- **A downgrade** (a lower order number than what the hub installed there last; the hub keeps that
+  in `<data dir>/firmware.json`) needs `--allow-downgrade`; the shrimp never goes below its floor.
+  `--release <version>` names the release a build belongs to (default: the hub's version with
+  `-dev`); `firmware sign` also takes `--order`, `--floor` and `--min-order`.
+- A shrimp takes a hub-signed image only once it trusts the hub's key (a Yes on its screen, a later
+  task of epic #174), and needs the two-slot layout and firmware with the receiver (the next task).
+  Until then the update ends with a refusal in words.
+
 ## Phones: enrolment and the owner role (ADR 0014)
 
 A phone is **a paired peer of kind `phone`**: its own Ed25519 key (WebCrypto, not extractable),

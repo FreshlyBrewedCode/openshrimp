@@ -416,6 +416,79 @@
           "additionalProperties": false
         }
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "update-state"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pull",
+            "verifying",
+            "done",
+            "refused",
+            "failed",
+            "proven",
+            "rolled-back"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777216
+        },
+        "credit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "busy",
+            "pending",
+            "same",
+            "size",
+            "battery",
+            "slot",
+            "header",
+            "manifest",
+            "signature",
+            "board",
+            "chip",
+            "layout",
+            "floor",
+            "replaces",
+            "downgrade",
+            "sideways",
+            "approval",
+            "write",
+            "hash",
+            "image",
+            "cancelled",
+            "timeout",
+            "reset"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "state"
+      ],
+      "additionalProperties": false
     }
   ]
 }

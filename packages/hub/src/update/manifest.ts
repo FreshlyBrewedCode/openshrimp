@@ -1,12 +1,18 @@
 import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto";
 import {
+  BOARD_C6,
+  CHIP_C6,
   encodeManifest,
+  FIRMWARE_NAME,
+  LAYOUT_OTA_7M,
   manifestSignedBytes,
+  PROTOCOL_VERSION,
   readManifest,
   type FirmwareManifest,
   type ManifestError,
 } from "@openshrimp/protocol";
 import { verifyEd25519 } from "../device-auth.ts";
+import type { FirmwareImage } from "./image.ts";
 
 /**
  * Making and checking firmware manifests on the hub (ADR 0015, section 3): the encoding is
@@ -92,4 +98,74 @@ export function checkManifest(bytes: Uint8Array, keys: ManifestKeys): ManifestCh
       ? "the manifest is not signed"
       : `the manifest is signed by key ${hex(r.manifest.keyId)}, which is neither a release key nor this hub's, or the signature does not verify`,
   };
+}
+
+/**
+ * The project's release keys (public halves), as the firmware compiles them in. None exists yet:
+ * release signing in CI is a later task (epic #174, task 9), so the list is empty and every
+ * manifest a hub offers today is signed by its own firmware key.
+ */
+export const RELEASE_KEYS: readonly Uint8Array[] = [];
+
+/** The board and partition layout an image is made for, by its chip. */
+export const BOARDS: Record<number, { board: string; layout: string }> = {
+  [CHIP_C6]: { board: BOARD_C6, layout: LAYOUT_OTA_7M },
+};
+
+/**
+ * The order of a build that is not a release: the order of the release it is based on (ADR 0015,
+ * open point 9, not decided: its recommendation). There is no release yet, so 0: a hub-signed
+ * build is a sideways install over a cable-flashed image (order 0) or another build, which a
+ * shrimp takes by the owner's command only.
+ */
+export const BUILD_ORDER = 0;
+
+export interface ManifestOptions {
+  /** The release the image belongs to (shown, never compared). */
+  version: string;
+  order?: number;
+  minOrder?: number;
+  floor?: number;
+}
+
+/** The manifest's fields for an image (to be signed), or why there are none. */
+export function manifestFor(
+  image: FirmwareImage,
+  o: ManifestOptions,
+): { ok: true; fields: ManifestFields } | { ok: false; error: string } {
+  const b = BOARDS[image.chip];
+  if (!b) return { ok: false, error: `no shrimp board for chip id ${image.chip} yet` };
+  const order = o.order ?? BUILD_ORDER;
+  const floor = o.floor ?? 0;
+  if (floor > order)
+    return { ok: false, error: `the floor (${floor}) is above the image's own order (${order})` };
+  const fields: ManifestFields = {
+    name: FIRMWARE_NAME,
+    version: o.version,
+    order,
+    minOrder: o.minOrder ?? 0,
+    floor,
+    protocol: PROTOCOL_VERSION,
+    chip: image.chip,
+    board: b.board,
+    layout: b.layout,
+    size: image.size,
+    sha256: new Uint8Array(Buffer.from(image.sha256, "hex")),
+  };
+  try {
+    encodeManifest({ ...fields, keyId: new Uint8Array(8), signature: new Uint8Array(64) });
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+  return { ok: true, fields };
+}
+
+/** Why a manifest is not this image's (in words), or null when it is. */
+export function mismatch(m: FirmwareManifest, image: FirmwareImage): string | null {
+  if (m.name !== FIRMWARE_NAME) return `the manifest is for "${m.name}", not ShrimpOS`;
+  if (m.size !== image.size || hex(m.sha256) !== image.sha256)
+    return "the manifest is for another image (its size or SHA-256 differs)";
+  if (m.chip !== image.chip) return "the manifest is for another chip than the image";
+  if (m.floor > m.order) return "the manifest's floor is above its own order";
+  return null;
 }

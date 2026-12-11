@@ -1,0 +1,514 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import {
+  encodeImageChunk,
+  IMAGE_CHUNK_BYTES,
+  IMAGE_PULL_CREDIT,
+  readManifest,
+  toBase64url,
+  type FirmwareManifest,
+  type UpdateCancel,
+  type UpdateOffer,
+  type UpdateReason,
+  type UpdateState,
+} from "@openshrimp/protocol";
+import type { Clock, Log } from "../hub.ts";
+import type { FirmwareImage } from "./image.ts";
+
+/**
+ * Firmware updates over the air, the hub's side (ADR 0015; rebuilt from spike #155): one update
+ * per device at a time, offered over the device's encrypted link, its image sent as binary
+ * chunks when the device pulls them, offered again when the device comes back, and followed
+ * through the restart until the device says the new image proved itself, or that it rolled back.
+ *
+ * Transport-free: the hub core hands it an [`UpdatePeer`] per signed-in connection on the
+ * encrypted link (never on version 2), and every `update-state` the device sends. The CLI
+ * (`openshrimp device update`) starts one through the loopback API (update-api.ts) and follows
+ * its events.
+ *
+ * The hub's half of the owner's rules (the device checks everything again, and is the authority):
+ * - only a paired device on the encrypted link, and only while it is connected;
+ * - only an image whose manifest the hub checked (signed by a release key or its own key);
+ * - not the image the device runs, and an older order only with `allowDowngrade`.
+ */
+
+/** What the hub core gives for one connected device (protocol version 3, signed in, paired). */
+export interface UpdatePeer {
+  connection: number;
+  /** The device's public key: who it is across connections. */
+  key: string;
+  name: string;
+  /** What its `hello` said (for words only: images carry no version). */
+  firmware: string;
+  send(message: UpdateOffer | UpdateCancel): void;
+  /** One binary frame inside the link (its binary kind). */
+  sendBinary(bytes: Uint8Array): void;
+}
+
+/** What the hub knows a device runs: the manifest of the last image the device proved here. */
+export interface Installed {
+  order: number;
+  /** SHA-256, hex. */
+  sha256: string;
+  version: string;
+}
+
+/**
+ * Per device (by key): what it runs, as far as this hub knows. A device whose image was flashed
+ * by cable, or that has never been updated by this hub, is unknown, and counts as order 0, as
+ * the device counts itself (ADR 0015, 3).
+ *
+ * Until `hello` carries the running image's order and hash (epic #174, task 5), this record is
+ * how the hub sees a downgrade before it offers one; the device decides in the end.
+ */
+export interface InstalledRecords {
+  get(key: string): Installed | null;
+  set(key: string, installed: Installed): void;
+}
+
+export function memoryRecords(): InstalledRecords {
+  const m = new Map<string, Installed>();
+  return { get: (k) => m.get(k) ?? null, set: (k, v) => void m.set(k, v) };
+}
+
+/** The records in a JSON file (`<data dir>/firmware.json`), written whole on every change. */
+export function fileRecords(path: string): InstalledRecords {
+  let all: Record<string, Installed> = {};
+  if (existsSync(path)) {
+    try {
+      all = JSON.parse(readFileSync(path, "utf8")) as Record<string, Installed>;
+    } catch {
+      all = {};
+    }
+  }
+  return {
+    get: (k) => all[k] ?? null,
+    set: (k, v) => {
+      all = { ...all, [k]: v };
+      mkdirSync(dirname(path), { recursive: true });
+      const tmp = `${path}.tmp`;
+      writeFileSync(tmp, `${JSON.stringify(all, null, 2)}\n`, { mode: 0o600 });
+      renameSync(tmp, path);
+    },
+  };
+}
+
+export type UpdatePhase =
+  | "offered"
+  | "sending"
+  | "verifying"
+  | "restarting"
+  | "proven"
+  | "rolled-back"
+  | "refused"
+  | "failed"
+  | "cancelled";
+
+/** The hub's own reasons, next to the device's. */
+export type HubReason = "no-answer" | "gone" | "stalled" | "restarts";
+
+export type UpdateEvent =
+  | { kind: "offered"; version: string; size: number; again: boolean }
+  /** The device restarted mid-transfer: the image goes over again from byte 0. */
+  | { kind: "from-start"; attempt: number }
+  | { kind: "progress"; sent: number; size: number; percent: number }
+  | { kind: "away"; at: number }
+  | { kind: "resumed"; offset: number }
+  | { kind: "verifying" }
+  | { kind: "restarting"; seconds: number }
+  | { kind: "back" }
+  | { kind: "proven"; version: string; image: string; seconds: number }
+  | { kind: "rolled-back"; version: string; reason?: UpdateReason }
+  | { kind: "refused"; reason: UpdateReason; message: string }
+  | { kind: "failed"; reason: UpdateReason | HubReason; message: string }
+  | { kind: "cancelled" };
+
+export type NumberedUpdateEvent = UpdateEvent & { n: number };
+
+/** No `update-state` for an offer within this long: the firmware does not know updates. */
+export const ANSWER_MS = 20_000;
+/** No pull for this long while connected and sending: the device stalled. */
+export const STALL_MS = 60_000;
+/** A device away during a transfer this long: the update fails (it may be off). */
+export const AWAY_MS = 10 * 60_000;
+/** After `done`, the device must be back and say `proven` or `rolled-back` within this long. */
+export const PROOF_WAIT_MS = 4 * 60_000;
+/** A transfer that starts again from byte 0 (the device restarted) at most this often. */
+export const MAX_ATTEMPTS = 3;
+/** Progress events every this many percent. */
+const PROGRESS_STEP = 5;
+
+/** Each reason in plain words, for the owner: what happened, and what to do. */
+const REASONS: Record<UpdateReason | HubReason, string> = {
+  busy: "it is busy with another update",
+  pending:
+    "its own firmware has not proved itself yet (it restarted moments ago); try again in two minutes",
+  same: "it runs this image already",
+  size: "the image does not fit its free slot",
+  battery: "its battery is at 50 % or below; plug it in",
+  slot: "it has no second slot for firmware: it needs the one-time USB flash with the two-slot layout",
+  header: "the image's first bytes are not ShrimpOS for its chip",
+  manifest: "it could not read the manifest",
+  signature:
+    "it does not trust the key that signed the image (it trusts the release keys, and this hub's firmware key once you said Yes to it on the shrimp)",
+  board: "the image is for another board",
+  chip: "the image is for another chip",
+  layout: "the image expects another partition layout (a USB flash first)",
+  floor: "the image is below its floor: an image it ran raised the floor, and it never goes below",
+  replaces: "the image cannot replace the firmware it runs (it needs a newer one first)",
+  downgrade: "the image is older than what it runs, and only your own command may downgrade",
+  sideways:
+    "the image is another build of the same order, and only your own command may install it",
+  approval: "the image needs a Yes on the shrimp's panel (not built yet)",
+  write: "writing its flash failed",
+  hash: "the image arrived damaged (its SHA-256 did not match the manifest)",
+  image: "ESP-IDF's own check of the image failed",
+  cancelled: "the update was cancelled",
+  timeout: "the new firmware did not reach this hub within two minutes",
+  reset: "the new firmware restarted before it proved itself",
+  "no-answer":
+    "it did not answer the offer: its firmware is older than updates over the air (flash it once by USB)",
+  gone: "it did not come back",
+  stalled: "it stopped asking for the image",
+  restarts: `the transfer started over ${MAX_ATTEMPTS} times`,
+};
+export const reasonText = (r: UpdateReason | HubReason): string => REASONS[r] ?? r;
+
+/** The short image hash people see ("firmware 5c25cc2", ADR 0015, 5.5). */
+export const shortHash = (sha256: string) => sha256.slice(0, 7);
+
+const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+
+class Session {
+  phase: UpdatePhase = "offered";
+  readonly events: NumberedUpdateEvent[] = [];
+  private waiters: (() => void)[] = [];
+  peer: UpdatePeer | null;
+  /** Bytes sent on the current connection (a chunk goes at most once per connection). */
+  sentTo = 0;
+  /** The highest offset the device asked from: what it has. */
+  have = 0;
+  attempt = 1;
+  lastPercent = -PROGRESS_STEP;
+  startedAt: number;
+  doneAt = 0;
+  cancelTimer: () => void = () => {};
+
+  constructor(
+    readonly id: number,
+    readonly key: string,
+    readonly name: string,
+    readonly image: FirmwareImage,
+    readonly manifest: FirmwareManifest,
+    /** The signed manifest's bytes: they go with every offer. */
+    readonly manifestBytes: Uint8Array,
+    peer: UpdatePeer,
+    now: number,
+  ) {
+    this.peer = peer;
+    this.startedAt = now;
+  }
+
+  get over(): boolean {
+    return ["proven", "rolled-back", "refused", "failed", "cancelled"].includes(this.phase);
+  }
+
+  report(e: UpdateEvent) {
+    this.events.push({ ...e, n: this.events.length + 1 });
+    for (const w of this.waiters.splice(0)) w();
+  }
+
+  async since(after: number, waitMs: number): Promise<NumberedUpdateEvent[]> {
+    const ready = () => this.events.filter((e) => e.n > after);
+    if (ready().length || this.over || waitMs <= 0) return ready();
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, waitMs);
+      this.waiters.push(() => {
+        clearTimeout(t);
+        resolve();
+      });
+    });
+    return ready();
+  }
+
+  offer(): UpdateOffer {
+    // The CLI is the owner's own command for this image (ADR 0015, 2).
+    return { t: "update", id: this.id, manifest: toBase64url(this.manifestBytes), origin: "owner" };
+  }
+}
+
+export type StartResult = { ok: true; id: number } | { ok: false; error: string; status: number };
+
+export class Updates {
+  private peers = new Map<number, UpdatePeer>();
+  private byKey = new Map<string, Session>();
+  private byId = new Map<number, Session>();
+  private nextId: number;
+
+  constructor(
+    private readonly clock: Clock,
+    private readonly log: Log,
+    readonly records: InstalledRecords = memoryRecords(),
+    /** The first offer's id (tests fix it; the hub starts somewhere random). */
+    firstId = 1 + Math.floor(Math.random() * 0x7fff_ffff),
+  ) {
+    this.nextId = firstId;
+  }
+
+  /** A connected device that can take an update, by name. */
+  peerByName(name: string): UpdatePeer | null {
+    for (const p of this.peers.values()) if (p.name === name) return p;
+    return null;
+  }
+
+  session(id: number): Session | undefined {
+    return this.byId.get(id);
+  }
+
+  /**
+   * Start an update of the device named `name` (the CLI). The manifest must have been checked
+   * against the image and the keys before (update-api.ts).
+   */
+  start(
+    name: string,
+    image: FirmwareImage,
+    manifestBytes: Uint8Array,
+    o: { allowDowngrade?: boolean } = {},
+  ): StartResult {
+    const read = readManifest(manifestBytes);
+    if (!read.ok) return { ok: false, status: 400, error: "not a firmware manifest" };
+    const m = read.manifest;
+    const peer = this.peerByName(name);
+    if (!peer)
+      return {
+        ok: false,
+        status: 409,
+        error: `${name} is not connected on the encrypted link; updates go to a paired shrimp that is connected now, on protocol version 3`,
+      };
+    const running = this.byKey.get(peer.key);
+    if (running && !running.over)
+      return {
+        ok: false,
+        status: 409,
+        error: `${name} is being updated already (${running.phase})`,
+      };
+    const now = this.records.get(peer.key);
+    if (now?.sha256 === image.sha256)
+      return {
+        ok: false,
+        status: 409,
+        error: `${name} runs this image already (firmware ${shortHash(image.sha256)})`,
+      };
+    const nowOrder = now?.order ?? 0;
+    if (m.order < nowOrder && !o.allowDowngrade)
+      return {
+        ok: false,
+        status: 409,
+        error: `this image (${m.version}, order ${m.order}) is older than what ${name} runs (${now?.version ?? "?"}, order ${nowOrder}); --allow-downgrade if you mean it (never below the shrimp's floor)`,
+      };
+    const id = this.nextId++ >>> 0 || 1;
+    const s = new Session(id, peer.key, name, image, m, manifestBytes, peer, this.clock.now());
+    this.byKey.set(peer.key, s);
+    this.byId.set(id, s);
+    this.log(
+      `update #${id}: offering ${m.version} (firmware ${shortHash(image.sha256)}, order ${m.order}, ${image.size} bytes) to ${name}, which runs ${peer.firmware}`,
+    );
+    this.offer(s);
+    return { ok: true, id };
+  }
+
+  /** Withdraw an update (before the device restarts into it). */
+  cancel(id: number): boolean {
+    const s = this.byId.get(id);
+    if (!s || s.over) return false;
+    if (s.phase === "restarting") return false; // too late: the slot is chosen
+    s.peer?.send({ t: "update-cancel", id });
+    this.end(s, "cancelled", { kind: "cancelled" });
+    return true;
+  }
+
+  // ---------- the hub core's side ----------
+
+  /** A device signed in on the encrypted link. */
+  connected(peer: UpdatePeer) {
+    this.peers.set(peer.connection, peer);
+    const s = this.byKey.get(peer.key);
+    if (!s || s.over) return;
+    s.peer = peer;
+    s.sentTo = 0;
+    s.cancelTimer();
+    if (s.phase === "restarting") {
+      // It reports `proven` or `rolled-back` itself; the proof's wait runs on.
+      s.report({ kind: "back" });
+      this.waitProof(s);
+      return;
+    }
+    // Back during the transfer: offer again with the same id; the device continues from what
+    // it has (the same boot), or starts at 0 (it restarted).
+    this.log(`update #${s.id}: ${s.name} is back: offering again`);
+    this.offer(s);
+  }
+
+  disconnected(connection: number) {
+    const peer = this.peers.get(connection);
+    this.peers.delete(connection);
+    if (!peer) return;
+    const s = this.byKey.get(peer.key);
+    if (!s || s.over || s.peer !== peer) return;
+    s.peer = null;
+    if (s.phase === "restarting") return;
+    s.cancelTimer();
+    s.report({ kind: "away", at: s.have });
+    s.cancelTimer = this.clock.later(AWAY_MS, () => this.fail(s, "gone"));
+  }
+
+  /** An `update-state` from a connected device. */
+  state(connection: number, m: UpdateState) {
+    const peer = this.peers.get(connection);
+    if (!peer) return;
+    const s = this.byKey.get(peer.key);
+    if (m.state === "proven" || m.state === "rolled-back") return this.report(peer, s, m);
+    if (!s || s.over || m.id !== s.id || s.peer !== peer) return;
+    s.cancelTimer();
+    switch (m.state) {
+      case "pull":
+        return this.pull(s, m.offset ?? 0, m.credit ?? 1);
+      case "verifying":
+        s.phase = "verifying";
+        s.report({ kind: "verifying" });
+        return;
+      case "done": {
+        s.phase = "restarting";
+        s.doneAt = this.clock.now();
+        const seconds = Math.round((s.doneAt - s.startedAt) / 1000);
+        s.report({ kind: "restarting", seconds });
+        this.log(
+          `update #${s.id}: ${s.name} has the image (${s.image.size} bytes in ${seconds} s) and restarts into it`,
+        );
+        this.waitProof(s);
+        return;
+      }
+      case "refused": {
+        const reason = m.reason ?? "busy";
+        return this.end(s, "refused", { kind: "refused", reason, message: reasonText(reason) });
+      }
+      case "failed":
+        return this.fail(s, m.reason ?? "write");
+    }
+  }
+
+  // ---------- inside ----------
+
+  /** After a restart: what became of the last update. */
+  private report(peer: UpdatePeer, s: Session | undefined, m: UpdateState) {
+    const ours = s && !s.over && m.image === hex(s.manifest.sha256) ? s : null;
+    if (!ours) {
+      this.log(
+        `device ${peer.name}: ${m.state} (image ${m.image ? shortHash(m.image) : "?"}); no update of this hub waits for it`,
+      );
+      return;
+    }
+    if (m.state === "proven") {
+      const seconds = Math.round((this.clock.now() - ours.doneAt) / 1000);
+      this.records.set(ours.key, {
+        order: ours.manifest.order,
+        sha256: ours.image.sha256,
+        version: ours.manifest.version,
+      });
+      return this.end(ours, "proven", {
+        kind: "proven",
+        version: ours.manifest.version,
+        image: shortHash(ours.image.sha256),
+        seconds,
+      });
+    }
+    return this.end(ours, "rolled-back", {
+      kind: "rolled-back",
+      version: ours.manifest.version,
+      ...(m.reason ? { reason: m.reason } : {}),
+    });
+  }
+
+  private offer(s: Session) {
+    s.phase = "offered";
+    s.report({
+      kind: "offered",
+      version: s.manifest.version,
+      size: s.image.size,
+      again: s.events.some((e) => e.kind === "offered"),
+    });
+    s.peer?.send(s.offer());
+    s.cancelTimer = this.clock.later(ANSWER_MS, () => {
+      if (s.phase === "offered") this.fail(s, "no-answer");
+    });
+  }
+
+  private pull(s: Session, offset: number, credit: number) {
+    if (!s.peer) return;
+    const size = s.image.size;
+    if (offset > size) return;
+    if (s.phase === "offered") {
+      // The first pull of this offer on this connection: from 0 after progress is a fresh start
+      // (the device restarted: another attempt); from further on, it continues.
+      if (offset === 0 && s.have > 0) {
+        s.attempt++;
+        if (s.attempt > MAX_ATTEMPTS) {
+          s.peer.send({ t: "update-cancel", id: s.id });
+          return this.fail(s, "restarts");
+        }
+        s.lastPercent = -PROGRESS_STEP;
+        s.report({ kind: "from-start", attempt: s.attempt });
+      } else if (offset > 0) s.report({ kind: "resumed", offset });
+      s.phase = "sending";
+    }
+    s.have = offset;
+    const want = Math.min(credit, IMAGE_PULL_CREDIT);
+    const end = Math.min(size, offset + want * IMAGE_CHUNK_BYTES);
+    // The window runs from `offset`; what is already on its way (sent on this connection, the
+    // link keeps order) is not sent again.
+    let at = Math.max(offset, s.sentTo);
+    while (at < end) {
+      const n = Math.min(IMAGE_CHUNK_BYTES, size - at);
+      s.peer.sendBinary(encodeImageChunk(s.id, at, s.image.bytes.subarray(at, at + n)));
+      at += n;
+    }
+    s.sentTo = Math.max(s.sentTo, at);
+    const percent = Math.floor((offset / size) * 100);
+    if (percent >= s.lastPercent + PROGRESS_STEP) {
+      s.lastPercent = percent - (percent % PROGRESS_STEP);
+      s.report({ kind: "progress", sent: offset, size, percent });
+    }
+    s.cancelTimer = this.clock.later(STALL_MS, () => {
+      if (s.phase === "sending" && s.peer) {
+        s.peer.send({ t: "update-cancel", id: s.id });
+        this.fail(s, "stalled");
+      }
+    });
+  }
+
+  private waitProof(s: Session) {
+    s.cancelTimer();
+    const left = Math.max(0, s.doneAt + PROOF_WAIT_MS - this.clock.now());
+    s.cancelTimer = this.clock.later(left, () => this.fail(s, "gone"));
+  }
+
+  private fail(s: Session, reason: UpdateReason | HubReason) {
+    this.end(s, "failed", { kind: "failed", reason, message: reasonText(reason) });
+  }
+
+  private end(s: Session, phase: UpdatePhase, e: UpdateEvent) {
+    if (s.over) return;
+    s.cancelTimer();
+    s.phase = phase;
+    s.report(e);
+    const what =
+      e.kind === "proven"
+        ? `${s.name} runs ${e.version} (firmware ${e.image}), proven ${e.seconds} s after the restart`
+        : e.kind === "rolled-back"
+          ? `${s.name} went back from ${e.version}${e.reason ? ` (${reasonText(e.reason)})` : ""}`
+          : e.kind === "cancelled"
+            ? "cancelled"
+            : `${e.kind}: ${"message" in e ? e.message : ""}`;
+    this.log(`update #${s.id}: ${what}`);
+  }
+}

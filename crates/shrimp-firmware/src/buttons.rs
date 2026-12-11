@@ -66,6 +66,19 @@ impl Pin {
     }
 }
 
+/// Sets a button's pin up as this module reads it: an input, no internal pull (BOOT and KEY
+/// have external pull-ups, PWR is driven by the buffer). Whoever borrows a pin while the thread
+/// runs (`key_held_at_boot`) hands it back with this, never with `gpio_reset_pin` alone: that
+/// switches the input off, and a pin without input reads 0 for good, which is "pressed" for
+/// KEY (the right button never went down or up again after the safe-mode boot order).
+pub fn input(gpio: i32) {
+    unsafe {
+        sys::gpio_reset_pin(gpio);
+        sys::gpio_set_direction(gpio, sys::gpio_mode_t_GPIO_MODE_INPUT);
+        sys::gpio_set_pull_mode(gpio, sys::gpio_pull_mode_t_GPIO_FLOATING);
+    }
+}
+
 /// Starts the polling thread; edges reach the main loop as [`Event::Edge`].
 pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
     let mut pins = [
@@ -74,12 +87,7 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
         Pin::new(Physical::Right, 10, 0),  // KEY
     ];
     for p in &pins {
-        unsafe {
-            sys::gpio_reset_pin(p.gpio);
-            sys::gpio_set_direction(p.gpio, sys::gpio_mode_t_GPIO_MODE_INPUT);
-            // BOOT and KEY have external pull-ups, PWR is driven by the buffer.
-            sys::gpio_set_pull_mode(p.gpio, sys::gpio_pull_mode_t_GPIO_FLOATING);
-        }
+        input(p.gpio);
     }
     std::thread::Builder::new()
         .name("buttons".into())

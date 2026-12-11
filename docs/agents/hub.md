@@ -1514,11 +1514,17 @@ nix develop -c bun run hub connection logout gmail       # revoke at the server,
   own process group (stopping it stops what it started: TERM, then KILL after 2 s), stopped
   with the hub. If the hub dies without stopping, the server's stdin closes (a well-behaved
   stdio server ends); under systemd the unit's control group ends the rest.
-- **The brain's tools** (only its token sees them, and only when a connection exists; a new
-  connection reaches a session at its next start):
+- **The brain's tools** (only its token sees them; **always listed**, also before the first
+  connection, so a connection added while a session runs is usable in it at once, no restart:
+  the hub's MCP server is stateless, with no stream to announce a changed tool list on, and a
+  harness keeps a session's list. Without a connection they say so, and that the user adds one
+  at the hub):
   - `connection_tools {query?, connection?}`: tools by words (name and title count most), each
     with what it does, `runs` or `asks`, and its input (at most 8 with their input; without a
-    query, all of them without). Also the answer to "what may you do?".
+    query, all of them without). Also the answer to "what may you do?". Its last line gives the
+    user's zone, day, time and offset ("Times: the user is in Europe/Berlin (UTC+01:00); now Sat
+    2026-12-12 09:30. Send times with this offset, …"): a calendar's own zone may be UTC, and a
+    time without an offset is read in it. The brain's instructions say to send times with it.
   - `connection_call {connection, tool, arguments}`: its description names every connection's
     tools (from the kept list), so a known tool needs no search first.
   - `connection_set {connection, tool, setting}`: `asks` applies at once; `runs` needs the
@@ -1535,7 +1541,14 @@ nix develop -c bun run hub connection logout gmail       # revoke at the server,
   tool set to `asks`, the hub itself shows the overlay's approval (the question written from the
   tool and its arguments, "Approval questions" above: `Send mail to robin@example.com? Body:
 “I'm late”`, with the headline and the labelled detail) and waits; no answer in 120 s is a No. One question at a time; a turn the brain
-  started by itself does not interrupt the user's exchange (the call is refused as busy).
+  started by itself does not interrupt the user's exchange (the call is refused as busy). A No
+  ends it at the hub: the server never hears of the call.
+  **A thing named only by id** (`delete_event {eventId}`, `trash_message {messageId}`) is named
+  from what the brain's results showed of it lately (`connections/recent.ts`: up to 200 items per
+  connection, in memory, an id next to a title, subject or start): `Delete from Calendar:
+Dentist, Fri 15:00?`, the id below it in the detail. Never by asking the server first (a call
+  the person did not approve); unknown, it says what it can: `Delete an event from Calendar,
+Sat 12 Dec?` with a day among the arguments, else `Delete an event from Calendar?`.
 - **Who may say Yes to an outside action** (one call of a connection's tool): **this
   machine's CLI key** (`openshrimp say --yes`) and a shrimp on an **encrypted (version 3),
   paired link**, on loopback or the LAN (one predicate, `mayApproveOutside` in
@@ -1561,15 +1574,32 @@ nix develop -c bun run hub connection logout gmail       # revoke at the server,
   with a yes and only no or "always" others, or an empty form) **becomes an approval on the
   overlay by the same rule as a tool set to ask:** only a Yes from a source that may approve an
   outside action accepts; No, no answer in 120 s, a busy overlay or nobody to ask declines. The
-  question is the server's words **as data in the hub's frame**, Markdown and control and
-  direction characters out, cut to the bubble: `gmail asks: Allow … to send this email? — To:
-robin@example.com …`. **A Yes picks the "once" choice**, never a standing "always" at the
+  question is **the call in the hub's words with a short quote of the server's**, when the hub
+  knows the call (the one call in flight on that connection): `Gmail asks: look up is:unread in
+Gmail? “To answer your request, this agent needs permission to read…”` (at most 60 characters
+  quoted, no pictographs: the device's font has none); the server's whole text is in the
+  question's detail and the brain log. Without a call to tell (an app's call, two in flight), the
+  server's words **as data in the hub's frame**, Markdown and control and direction characters
+  out, cut to the bubble: `gmail asks: Allow … to send this email? — To: robin@example.com …`.
+  **A Yes picks the "once" choice**, never a standing "always" at the
   server (whether a tool runs unasked is the hub's setting). **Anything richer** (text, several
   fields, an address to open) is declined, and the call's result tells the brain: "(The hub:
   gmail asked the user for more than a yes or no (name); the hub can't ask that yet, so it
-  declined.)". A tool set to ask on a server that also confirms asks twice (the hub's question,
-  then the server's). Audit: `audit: connection gmail/send_message (the server asks): yes (the
+  declined.)". Audit: `audit: connection gmail/send_message (the server asks): yes (the
 CLI) → accepted`.
+- **One Yes, not two** (the user's decision after the first real use, 2026-12-10): a tool set to
+  ask on a server that also confirms asks **once**. When the hub asked its own question for a
+  call and the person's Yes counted, the server's yes/no question during **that same call** is
+  answered by that Yes, and its text goes to the brain log only (audit: `… (the server asks):
+answered by the yes to the hub's question for this call (device desk) → accepted`). "That same
+  call" is bound to the call, never to the tool's name: each `connection_call` gets an id that
+  its connection's client carries while the call runs, and the server's question counts as the
+  call's only when that call is the one call in flight on that connection, for that tool, and
+  the Yes has not answered a question of the call's already. A question with no call in flight,
+  with several, after the call ended, on another connection, or a second question in the same
+  call is asked as above. The Yes is the hub's own approval's (`askOutside`): its rules (an
+  answer names the ask and its revision; only a source that may approve an outside action
+  counts) are unchanged.
 - **Errors:** one a person fixes at the hub (a missing secret, a refused credential, a server
   that is down, a program that is not there, not signed in, sign in again) comes back to the brain as "_name_
   can't be used right now: _problem_. The user fixes this at the hub (_how_). Tell them in a few

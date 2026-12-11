@@ -185,7 +185,8 @@ agents API keeps working as it is. The MCP client, gateway and secrets come afte
 >   cut to the bubble; only a counted Yes accepts, and it picks the server's "once" choice,
 >   never a standing "always" there. Anything richer is declined, and the brain is told why.
 >   A tool set to ask on such a server asks twice for now (the hub's question, then the
->   server's); whether to merge them is decided after the first real use.
+>   server's); whether to merge them is decided after the first real use. (Decided: one Yes,
+>   see the amendment after the first real account below.)
 > - **A fix to #129:** the client's protocol negotiation was passed to `connect`, which ignores
 >   it: every connection spoke 2025-11-25. It is now in the client's options; Google's servers
 >   answer 2026-07-28, which their confirmations need (a client that declares no elicitation
@@ -217,3 +218,26 @@ agents API keeps working as it is. The MCP client, gateway and secrets come afte
 > Google's servers, a pre-registered client's secret only to its own issuer, a token only to the
 > address it was issued for, and never `https://mail.google.com/` from a server's own list.
 > Details: [agents/hub.md](../agents/hub.md), [agents/apps.md](../agents/apps.md).
+
+> **Amended 2026-12-11 (after the first real account: Gmail and Calendar on the desk hub).**
+>
+> - **One Yes, not two** (the user's decision): Google's servers confirm a create or a delete,
+>   and a read of many items, with their own question, which came after the hub's own question
+>   was answered; the second question was awkward and its text long. Now a Yes that counts to
+>   the hub's question for a call answers a yes/no question of the server's during **that same
+>   call**, once; the server's text goes to the brain log. The binding is by the call (an id
+>   the connection's client carries while it runs, the one call in flight on that connection),
+>   never by the tool's name; anything else is asked as before, a No never reaches the server.
+>   When the hub did not ask (a tool on `runs`), the server's question is asked once, as the call
+>   in the hub's words with a short quote of the server's.
+> - **The brain's three connection tools are always listed:** the hub's MCP server is stateless
+>   (no stream for `notifications/tools/list_changed`) and a harness keeps a session's tool list,
+>   so a session opened before the first `connection add` never saw them until a restart.
+> - **A thing named by id is named in the question** from what the brain's results showed of it
+>   lately (in memory, per connection), never by an extra call to the service.
+> - **Times:** a calendar's zone may be UTC; `connection_tools` gives the user's zone, day and
+>   offset, and the brain's instructions say to send times with the offset.
+> - **Answered:** Google's authorization server accepts the `resource` parameter. A personal-mode
+>   client's Audience page shows type "personal" and no Testing or Production status; whether
+>   its refresh token lasts 7 days is still to be seen (a "sign in again" a week after the first
+>   sign-in would say so).

@@ -524,7 +524,8 @@ the person pastes the address it ended on); the tokens are one value in the secr
 renewed before expiry and once on a 401, and a renewal the server refuses shows as "sign in
 again", never a retry loop. **A server's own confirmation mid-call** (MCP form elicitation, how
 Google's servers confirm sending) becomes an approval on the overlay by the same rule, in the
-hub's frame; anything richer than a yes or no is declined. Apps reach the same connections
+hub's frame, and is answered by the person's Yes to the hub's own question when it comes during
+that same call (one Yes, not two); anything richer than a yes or no is declined. Apps reach the same connections
 through `tools.mcp` (#139, [Apps](#apps)), with a grant per tool and the same per-tool setting;
 other clients (the gateway, per-token grants) come next.
 Credentials live in the hub's secret store: one interface, the strongest backend the platform

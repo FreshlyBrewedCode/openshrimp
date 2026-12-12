@@ -765,3 +765,16 @@ describe("review r8: the approval's header", () => {
     expect(t).toContain("…");
   });
 });
+
+describe("the second review of round 8: the header cannot be taken by a server's name", () => {
+  test("a harness server named hub does not read as the hub", () => {
+    const own = approvalQuestion("install_app", { id: "x" }, { own: true });
+    const other = approvalQuestion("mcp__hub__install_app", { id: "x" });
+    expect(`${other.server} · ${other.tool}`).not.toBe(`${own.server} · ${own.tool}`);
+  });
+  test("a harness server named assistant does not read as the assistant's own command", () => {
+    const own = approvalQuestion("Bash", { command: "ls" });
+    const other = approvalQuestion("mcp__assistant__bash", { command: "ls" });
+    expect(`${other.server} · ${other.tool}`).not.toBe(`${own.server} · ${own.tool}`);
+  });
+});

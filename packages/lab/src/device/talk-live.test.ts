@@ -7,7 +7,7 @@ import {
   FakeBrain,
   FakeSpeech,
   MAX_UTTERANCE_MS,
-  NOTE_MS,
+  noteMs,
   replyAwaitsMs,
   serve,
   TokenStore,
@@ -22,6 +22,7 @@ import {
   hubTalk,
   poll,
   press,
+  SECOND_PRESS_MS,
   SILENCE_MS,
   stop,
   welcome,
@@ -223,7 +224,7 @@ describe("the device and the hub together: the first spoken playtest's listens",
     hear.text = "ask me something";
     act((o) => begin(o, clock.now()));
     await frames(0, 50);
-    act((o) => press(o, "middle", clock.now()));
+    act((o) => press(o, "middle", clock.now() + SECOND_PRESS_MS));
     await until("the reply that awaits", () => device.o.talk.state === "reply");
     expect(device.o.talk.awaits).toBe(true);
     // The hub arms the reply's timer once it has seen the turn end (after the fake brain is ready).
@@ -237,7 +238,7 @@ describe("the device and the hub together: the first spoken playtest's listens",
     expect(device.seen.filter((s) => s === "listening")).toHaveLength(2);
     hear.text = "the blue one";
     await frames(0, 50);
-    act((o) => press(o, "middle", clock.now()));
+    act((o) => press(o, "middle", clock.now() + SECOND_PRESS_MS));
     await until("the second sentence", () => brain().sent.length === 2);
     expect(spoken(brain().sent)).toEqual(["ask me something", "the blue one"]);
     await until("the last reply", () => device.o.talk.text === "Heard: the blue one.");
@@ -249,7 +250,7 @@ describe("the device and the hub together: the first spoken playtest's listens",
     hear.text = "work on the list";
     act((o) => begin(o, clock.now()));
     await frames(0, 50);
-    act((o) => press(o, "middle", clock.now()));
+    act((o) => press(o, "middle", clock.now() + SECOND_PRESS_MS));
     await until("the first reply", () => device.o.talk.text === "On it.");
     // Left closes the bubble (the device says dismiss); the hub lets the turn work on.
     act((o) => press(o, "top", clock.now()));
@@ -262,7 +263,7 @@ describe("the device and the hub together: the first spoken playtest's listens",
     expect(device.said.at(-1)).toEqual({ kind: "listen-start" });
     hear.text = "the shopping list";
     await frames(0, 50);
-    act((o) => press(o, "middle", clock.now()));
+    act((o) => press(o, "middle", clock.now() + SECOND_PRESS_MS));
     await until("the answer", () => brain().sent.length === 2);
     expect(spoken(brain().sent)).toEqual(["work on the list", "the shopping list"]);
   }, 10_000);
@@ -280,14 +281,15 @@ describe("the device and the hub together: the first spoken playtest's listens",
     // Nothing but the listen's start went out: no listen-end, no dismiss.
     expect(device.said.map((e) => e.kind)).toEqual(["listen-start"]);
     expect(spoken(brain().sent)).toEqual(["a long story"]);
-    // No silence timer runs after it.
-    expect(poll(device.o, clock.now() + SILENCE_MS * 2)[1]).toBe(null);
+    // No silence timer runs after it (the reply's own clock only says it was shown).
+    const late = poll(device.o, clock.now() + SILENCE_MS * 2)[1];
+    expect(late === null || (late.kind === "talk" && late.answer === "shown")).toBe(true);
     // The next listen works, once the turn is over (a listen while it runs is refused as busy).
     await until("the brain's turn ended", () => !serving.talk.busy);
     hear.text = "and then";
     act((o) => begin(o, clock.now()));
     await frames(0, 50);
-    act((o) => press(o, "middle", clock.now()));
+    act((o) => press(o, "middle", clock.now() + SECOND_PRESS_MS));
     await until("the second sentence", () => brain().sent.length === 2);
     expect(spoken(brain().sent)[1]).toBe("and then");
   }, 15_000);
@@ -304,7 +306,7 @@ describe("two devices on one hub: whose exchange it is (#100)", () => {
     hear.text = "ask me something";
     act((o) => begin(o, clock.now()));
     await frames(0, 50);
-    act((o) => press(o, "middle", clock.now()));
+    act((o) => press(o, "middle", clock.now() + SECOND_PRESS_MS));
     await until(
       "the reply that awaits, on both",
       () => device.o.talk.state === "reply" && other.device.o.talk.state === "reply",
@@ -315,7 +317,7 @@ describe("two devices on one hub: whose exchange it is (#100)", () => {
     other.act((o) => begin(o, clock.now()));
     await until("the calm bubble", () => other.device.o.talk.text === BUBBLES.elsewhere);
     expect(other.client.getState().stopped?.reason).toBe("busy");
-    clock.advance(NOTE_MS);
+    clock.advance(noteMs(BUBBLES.elsewhere));
     await until("the reply again", () => other.device.o.talk.state === "reply");
     // The reply's time: the hub listens; only the owner's microphone opens.
     clock.advance(replyAwaitsMs("Which one?"));
@@ -328,7 +330,7 @@ describe("two devices on one hub: whose exchange it is (#100)", () => {
     expect(poll(other.device.o, clock.now() + 2 * SILENCE_MS)[1]).toBeNull();
     hear.text = "the blue one";
     await frames(0, 50);
-    act((o) => press(o, "middle", clock.now()));
+    act((o) => press(o, "middle", clock.now() + SECOND_PRESS_MS));
     await until("the answer", () => brain().sent.length === 2);
     expect(spoken(brain().sent)).toEqual(["ask me something", "the blue one"]);
   }, 15_000);

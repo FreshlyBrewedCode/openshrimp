@@ -14,6 +14,9 @@ import type { BrainRole } from "./brain.ts";
  *     "cheap": { "acp": { "agent": "claude-code", "model": "haiku" } }
  *   }
  *
+ * `"agentHeadlines": false` (top level) keeps the cheap role from writing the watched agents'
+ * headlines (`headlines.ts`; on by default when a cheap role is configured).
+ *
  * Per ACP role, `tools` says which of the harness's own tools the session gets: `"default"`
  * (all of them, as the harness ships them; the assistant's default), `"none"` (only the hub's
  * tools; the cheap role's only choice) or a list of the harness's tool names (`["WebSearch",
@@ -23,7 +26,8 @@ import type { BrainRole } from "./brain.ts";
  * the user's account or outlive the session).
  *
  * **No keys in it** (ADR 0013): a field that looks like a key, a token or an environment is
- * refused, and so is any unknown field. **The login belongs to the harness** (ADR 0012): a Claude
+ * refused, and so is any unknown field inside a role; an unknown top-level field is ignored with
+ * a line in the log (a newer hub's setting), since #188's review (older hubs refused it). **The login belongs to the harness** (ADR 0012): a Claude
  * Code brain runs on whatever Claude Code on this computer is signed in with (or an
  * `ANTHROPIC_API_KEY` in the hub's environment, which Claude Code reads itself); the hub never
  * reads, copies, stores or asks for either.
@@ -136,10 +140,18 @@ export type ProviderConfig =
   | { acp: z.infer<typeof AcpProvider> }
   | { api: z.infer<typeof ApiProvider> };
 
+/** The top-level fields this hub knows; others are ignored (with one log line), see `parseRoles`. */
+const KNOWN_FIELDS = ["assistant", "cheap", "agentHeadlines"];
+
 const RolesFile = z
-  .strictObject({
+  .object({
     assistant: Provider.optional(),
     cheap: Provider.optional(),
+    /**
+     * Short headlines for the watched agents from the cheap role (#185, `headlines.ts`): on
+     * whenever a cheap role is configured; `false` switches them off (the reports' own text shows).
+     */
+    agentHeadlines: z.boolean().optional(),
   })
   .superRefine((r, ctx) => {
     // The cheap role does one-off text jobs: no tools at all, not even the hub's.
@@ -154,7 +166,19 @@ const RolesFile = z
 export type Roles = Partial<Record<BrainRole, ProviderConfig>>;
 
 export type LoadedRoles =
-  | { ok: true; file: string; exists: boolean; roles: Roles }
+  | {
+      ok: true;
+      file: string;
+      exists: boolean;
+      roles: Roles;
+      /** `agentHeadlines` as the file says it (absent: on). */
+      agentHeadlines?: boolean;
+      /**
+       * Top-level fields this hub does not know (a newer hub's settings): ignored, named here
+       * for one log line, and kept with their values when the hub rewrites the file.
+       */
+      ignored?: Record<string, unknown>;
+    }
   | { ok: false; file: string; error: string };
 
 /** Field names that would hold a secret. Refused with a message that says where keys go. */
@@ -198,7 +222,20 @@ export function parseRoles(raw: unknown, file = ROLES_FILE): LoadedRoles {
         .map((i) => `${i.path.join(".") || "(top)"}: ${i.message}`)
         .join("; ")}`,
     };
-  return { ok: true, file, exists: true, roles: r.data };
+  const { agentHeadlines, assistant, cheap } = r.data;
+  // Unknown top-level fields are ignored (since #188's review): a file written for a newer hub
+  // keeps its roles working here. Hubs before that refused them, and so turned the brain off.
+  const ignored = Object.fromEntries(
+    Object.entries(raw as Record<string, unknown>).filter(([k]) => !KNOWN_FIELDS.includes(k)),
+  );
+  return {
+    ok: true,
+    file,
+    exists: true,
+    roles: { ...(assistant ? { assistant } : {}), ...(cheap ? { cheap } : {}) },
+    ...(agentHeadlines !== undefined ? { agentHeadlines } : {}),
+    ...(Object.keys(ignored).length ? { ignored } : {}),
+  };
 }
 
 /**

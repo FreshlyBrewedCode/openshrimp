@@ -1,0 +1,94 @@
+---
+// The same arcs as the ShrimpOS splash glyph, with a second ink pass and
+// halftone shading. Keep the unshaded mark in the header.
+const arcs = [
+  [174, 58, 22],
+  [236, 34, 20],
+  [274, 34, 19],
+  [312, 34, 17],
+  [350, 32, 15],
+  [26, 30, 13],
+  [60, 26, 11],
+] as const;
+function point(angle: number, r: number) {
+  const radians = (angle * Math.PI) / 180;
+  return [50 + r * Math.cos(radians), 50 + r * Math.sin(radians)].join(" ");
+}
+function ring(start: number, sweep: number, width: number) {
+  const outer = 26 + width / 2,
+    inner = 26 - width / 2,
+    end = start + sweep;
+  return `M${point(start, outer)} A${outer} ${outer} 0 0 1 ${point(end, outer)} L${point(end, inner)} A${inner} ${inner} 0 0 0 ${point(start, inner)} Z`;
+}
+const shape =
+  arcs.map(([start, sweep, width]) => ring(start, sweep, width)).join(" ") +
+  " M50 71L33 64L37 76L32 88L50 81Z";
+const highlights = arcs.slice(0, 4).map(([start, sweep, width]) => {
+  const r = 26 + width / 2 - 2;
+  return `M${point(start + 6, r)} A${r} ${r} 0 0 1 ${point(start + sweep * 0.62, r)}`;
+});
+---
+
+<svg
+  class="portrait"
+  viewBox="-4 -5 108 108"
+  role="img"
+  aria-label="The segmented OpenShrimp with a single dot eye and trailing antennae"
+>
+  <defs>
+    <pattern
+      id="screen"
+      width="1.04"
+      height="1.04"
+      patternUnits="userSpaceOnUse"
+      patternTransform="rotate(27)"
+    >
+      <circle cx=".52" cy=".52" r=".21" fill="#762306" />
+    </pattern>
+    <linearGradient id="tint" x1="0" x2=".28" y1="0" y2="1">
+      <stop stop-color="#ff9e68" />
+      <stop offset=".44" stop-color="#ff6a3d" />
+      <stop offset="1" stop-color="#fa5122" />
+    </linearGradient>
+    <linearGradient id="falloff" x1="0" x2=".32" y1="0" y2="1">
+      <stop stop-color="black" />
+      <stop offset=".45" stop-color="#111" />
+      <stop offset="1" stop-color="white" />
+    </linearGradient>
+    <mask id="print">
+      <rect width="100" height="100" fill="url(#falloff)" />
+    </mask>
+  </defs>
+  <g class="float">
+    <g class="shell">
+      <path
+        d={shape}
+        transform="translate(1 1.65)"
+        fill="#bd3a1a"
+        stroke="black"
+        stroke-width=".6"
+      />
+      <path d={shape} fill="url(#tint)" stroke="black" stroke-width=".6" />
+      <path d={shape} fill="url(#screen)" mask="url(#print)" />
+      {highlights.map((d) => (
+        <path d={d} fill="none" stroke="#ffb68a" stroke-width=".9" stroke-linecap="round" />
+      ))}
+    </g>
+    <g class="feelers" fill="none" stroke="#ff6a3d" stroke-width="2.35" stroke-linecap="round">
+      <path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" />
+    </g>
+    <circle class="eye" cx="23" cy="37" r="3.2" />
+  </g>
+  <g class="bubbles" stroke="#ff6a3d" stroke-width=".58" fill="none">
+    <circle cx="4" cy="39" r="1.55" />
+    <circle cx="1" cy="32" r=".7" />
+    <circle cx="90" cy="71" r="2" />
+    <circle cx="95" cy="63" r=".84" />
+    <circle cx="61" cy="5" r="1.1" />
+  </g>
+  <g class="stars" color="#f4efe8">
+    <use href="#spark" x="9" y="11" width="6" height="6" />
+    <use href="#spark" x="84" y="14" width="4" height="4" />
+    <use href="#spark" x="70" y="84" width="6" height="6" />
+  </g>
+</svg>

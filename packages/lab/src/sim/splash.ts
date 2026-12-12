@@ -2,7 +2,7 @@ import { encode } from "uqr";
 import type { Talk } from "@openshrimp/protocol";
 import { metric } from "../render/tokens.ts";
 import type { Measure } from "../render/measure.ts";
-import { O as OV, createOverlay, fromHub, type OverlayState } from "./overlay.ts";
+import { O as OV, createOverlay, fromHub, showMs, type OverlayState } from "./overlay.ts";
 
 /**
  * The device's own moments (design round 7, #147), as the board draws them
@@ -22,8 +22,9 @@ export const LINE_WIDTH = metric("Splash", "lineWidth");
 export const MARK = metric("Splash", "mark");
 export const MARK_TOP = metric("Splash", "markTop");
 export const RISE_MS = OV.riseMs;
-export const HERE_MS = OV.messageMs;
 export const HERE = "Here I am.";
+/** "Here I am." stays its time on screen (design round 8: 1 s and 70 ms a character, at least 2 s). */
+export const HERE_MS = showMs(HERE);
 
 /** The title card's states (`R7Splash`). */
 export type Card =

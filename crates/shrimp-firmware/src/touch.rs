@@ -1,4 +1,4 @@
-//! The touch panel (#145): the board's Hynitron CST9217 (`shrimp_core::touch::cst92xx` has the
+//! The touch panel (#145): the board's Hynitron CST9220 (`shrimp_core::touch::cst92xx` has the
 //! part, its report and the sources) on the PMIC's I2C bus, read on its interrupt.
 //!
 //! | Line   | GPIO | Use                                                             |
@@ -20,7 +20,7 @@
 //! - **Sleep:** the control centre's Sleep tile puts the controller to sleep ([`Cmd::Sleep`]:
 //!   the command mode, then sleep; only a button wakes that screen); [`Cmd::Wake`] resets it.
 //!   A screen that dimmed or went dark by itself keeps touch on, for the wake.
-//! - **The log:** `touch: CST9217 …` at start (the chip, its resolution, its check code);
+//! - **The log:** `touch: CST9220 …` at start (the chip, its resolution, its check code);
 //!   `NUM|touch|down|…` for every contact (x, y in units, the raw report), the counters in
 //!   `status` ([`counters`]); `tune touch_log=on` logs every report.
 //!
@@ -330,6 +330,7 @@ fn feed(
             s.y
         );
     }
+    let was_down = rec.down();
     if let Some(out) = rec.feed(s, ms) {
         if let shrimp_core::touch::Touch::Down { x, y } = out {
             DOWNS.fetch_add(1, Ordering::Relaxed);
@@ -340,5 +341,9 @@ fn feed(
             );
         }
         let _ = tx.send(Event::Touch(out, t));
+    }
+    // The last finger left (after its gesture): a reply it held goes on (design round 8).
+    if was_down && !rec.down() {
+        let _ = tx.send(Event::TouchLift(t));
     }
 }

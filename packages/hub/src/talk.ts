@@ -1,3 +1,4 @@
+import { errorMs, READ_MS, showMs } from "./bubble-time.ts";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,7 +7,14 @@ import { APPROVAL_TIMEOUT_MS, type Brain, type BrainEvent } from "./brain/brain.
 import { toolName } from "./brain/claude-code.ts";
 import { cut, LOG_CUT, writeHandover, type BrainLog } from "./brain/log.ts";
 import { policyFor, TOOL_POLICY } from "./brain/policy.ts";
-import { approvalQuestion, plainQuestion, type DetailLine, type Question } from "./question.ts";
+import {
+  approvalQuestion,
+  plainQuestion,
+  SERVER_MAX,
+  TOOL_MAX,
+  type DetailLine,
+  type Question,
+} from "./question.ts";
 import {
   mayApproveOutside,
   mayConfirmLoosening,
@@ -23,11 +31,26 @@ import {
   type Hub,
   type Log,
   type TalkParty,
+  revBefore,
 } from "./hub.ts";
-import { localTimeZone, wallTime } from "./wallclock.ts";
+import { localTimeZone, timeLine, wallTime } from "./wallclock.ts";
 
-/** The context line after a spoken sentence, at most (characters). */
+/** The context line after a sentence, at most (characters). */
 export const CONTEXT_MAX = 300;
+
+/**
+ * The line the brain gets after every sentence: how it came (spoken or typed), the user's local
+ * time (`timeLine`: weekday, date, time, zone, offset) and, after a spoken one, the apps' names
+ * voice adds (`(spoken; apps: Pomodoro, Reminders)`, hotwords.ts). The time came after the
+ * spoken playtest: without it the brain asked to run `date` to set a timer.
+ */
+export function contextLine(time: string, spoken?: string): string {
+  const base =
+    spoken?.replace(/\s+/g, " ").trim() || (spoken === undefined ? "(typed)" : "(spoken)");
+  const m = /^\((spoken|typed)(?=[;)])/.exec(base);
+  const line = m ? `(${m[1]}; ${time}${base.slice(m[0].length)}` : `${base} (${time})`;
+  return line.slice(0, CONTEXT_MAX);
+}
 
 /**
  * The talk flow (#108, #115, epic #100): a sentence in, a bubble out.
@@ -94,9 +117,19 @@ export const REPLY_LIMIT = TALK_TEXT_MAX;
  * `REPLY_LIMIT` is enforced.
  */
 export const REPLY_AIM = 80;
+/**
+ * A reply that awaits is one bubble (design round 8, W2): at most this many characters (four
+ * lines of 15), so the question and the microphone at its bar's end are read at once.
+ */
+export const QUESTION_LIMIT = 85;
+/** A reply with no text is a nod (design round 8, N1): the check, this long. */
+export const NOD_MS = 1200;
 /** A reply that ends stays this long after the turn ends, then the overlay closes. */
 export const REPLY_ENDS_MS = 4000;
-/** A message's time on screen: this for the first line … */
+/**
+ * A message's time on screen on firmware before design round 8 (no `paced`): this for the first
+ * line …
+ */
 export const MESSAGE_MS = 4000;
 /** … and this for every further line (the overlay's pacing, #101). */
 export const MESSAGE_LINE_MS = 1500;
@@ -106,8 +139,16 @@ export const CHARS_PER_LINE = 17;
 export const LISTEN_MS = 30_000;
 /** @deprecated the listening time-out; use `LISTEN_MS`. */
 export const AWAIT_MS = LISTEN_MS;
-/** An error bubble stays this long. */
+/** An error bubble stayed this long before design round 8 (firmware before it still closes then). */
 export const ERROR_MS = 5000;
+
+/**
+ * How long the hub keeps an error up: the device's own time for its words (`errorMs`, the
+ * round-8 rule), and never less than older firmware's `ERROR_MS`.
+ */
+export function errorTime(text: string): number {
+  return Math.max(ERROR_MS, errorMs(text));
+}
 /** Bubbles the brain says by itself while the user is in an exchange wait; at most this many. */
 export const SAY_QUEUE_MAX = 3;
 /**
@@ -133,10 +174,35 @@ export const SUMMARY_TIMEOUT_MS = 60_000;
 /** The handed-over summary is cut to this many characters. */
 export const SUMMARY_MAX = 1000;
 
-/** How long a message stays on screen: 4 s, plus 1.5 s for each line after the first. */
+/**
+ * How long a message stays on screen on firmware before design round 8: 4 s, plus 1.5 s for
+ * each line after the first.
+ */
 export function messageMs(text: string): number {
   const lines = Math.max(1, Math.ceil(text.length / CHARS_PER_LINE));
   return MESSAGE_MS + MESSAGE_LINE_MS * (lines - 1);
+}
+
+/** Design round 8: a bubble's time on the device (`showMs`, `errorMs`): `bubble-time.ts`. */
+export { CHAR_MS, errorMs, MIN_MS, READ_MS, showMs } from "./bubble-time.ts";
+/** A reply in more parts than one bubble has at most this many (each its own time). */
+export const PARTS = 3;
+/** A held bubble (a finger on the glass, the middle button) runs on by itself after this. */
+export const HOLD_MS = 30_000;
+/** About this many characters fit one bubble at the floor (four lines of 15, round 5). */
+export const FLOOR_CHARS = 85;
+/** About this many characters fill one part of a reply in parts (three lines of 17). */
+export const PART_CHARS = 50;
+
+/**
+ * How long a device on its own clock needs for `text`, every part once: `showMs` of all of it,
+ * and a second more for each part after the first (each part's own `READ_MS`). The parts are
+ * estimated from the length; the hub's timer is only the backstop for a lost `shown`.
+ */
+export function pacedMs(text: string): number {
+  const n = [...text].length;
+  const parts = n <= FLOOR_CHARS ? 1 : Math.min(PARTS, Math.ceil(n / PART_CHARS));
+  return showMs(text) + READ_MS * (parts - 1);
 }
 
 /** About this many characters fill one bubble (three lines of 17, the round-5 boards). */
@@ -170,12 +236,18 @@ export function pagesMs(text: string): number {
  * on the board before this (the device turns a page of four lines after 8.5 s).
  */
 export function replyEndsMs(text: string): number {
-  return text.length <= BUBBLE_CHARS ? REPLY_ENDS_MS : Math.max(REPLY_ENDS_MS, pagesMs(text));
+  if (!text) return NOD_MS;
+  const old = text.length <= BUBBLE_CHARS ? REPLY_ENDS_MS : Math.max(REPLY_ENDS_MS, pagesMs(text));
+  // Firmware on its own clock says `shown` sooner; the timer is its backstop and the old rule.
+  return Math.max(old, pacedMs(text));
 }
 
-/** How long a reply that awaits shows before the shrimp listens: all its pages, once. */
+/**
+ * How long a reply that awaits shows before the shrimp listens: all its pages, once (and at
+ * least its time on the device's own clock).
+ */
 export function replyAwaitsMs(text: string): number {
-  return pagesMs(text);
+  return Math.max(pagesMs(text), pacedMs(text));
 }
 
 /** What the old session is asked at the daily rotation. */
@@ -192,14 +264,29 @@ export const BUBBLES = {
   noBrain: "I have no brain set up yet.",
   resting: "I'm resting for now. Try me again later.",
   refusal: "I can't help with that one.",
-  failed: "Sorry, that didn't work. Try again?",
-  voiceOff: "Voice isn't set up on my hub yet.",
-  voiceFailed: "Sorry, I couldn't listen just now. Try again?",
+  /** The brain failed, timed out or was never there (design round 8, R8Errors). */
+  failed: "My brain didn't answer. Try again?",
+  voiceOff: "Voice isn't set up yet.",
+  /** Under `voiceOff`: where to set it up (the error's dim line, `talk.note`). */
+  voiceSetup: "openshrimp voice setup",
+  voiceFailed: "I couldn't hear you just now. Try again?",
   /** Another device's listen or answer while this exchange is on show (talk ownership, #100). */
   elsewhere: "I'm talking on your other shrimp.",
   /** A sentence that could not be taken (before the first reply, or one waits already). */
   notNow: "I'm still on the last one. Say it again in a moment.",
+  /** The person pressed send and no words were found: it listens once more (design round 8). */
+  missed: "I didn't catch that.",
 } as const;
+
+/** The talk state of a reply: no text is a nod (design round 8, N1). */
+export function replyTalk(text: string, done: boolean): Talk {
+  return {
+    t: "talk",
+    state: "reply",
+    ...(text ? { text } : {}),
+    ...(done ? {} : { awaits: true }),
+  };
+}
 
 /** The approval on show (`TalkFlow.openApproval`). */
 export interface OpenApproval {
@@ -282,6 +369,8 @@ interface Waiting {
   from: string;
   source?: "voice";
   party?: Party;
+  /** The apps' line voice added (the time is added when it goes). */
+  context?: string;
 }
 
 interface Exchange {
@@ -346,6 +435,24 @@ const HUB_PREFIX = toolName("");
 export class TalkFlow {
   private turn: Exchange | null = null;
   private cancelTimer: (() => void) | null = null;
+  /** What the timer does when it runs, and after how long it was set (`shown`, `hold`). */
+  private due: (() => void) | null = null;
+  private dueAt: number | null = null;
+  /** The reply on show (its words and whether it awaits; "" for none), for its own clock. */
+  private replyWords = "";
+  /** The talk revision its words first came with: a `shown` from before is an earlier bubble's. */
+  private replyFrom: number | null = null;
+  /** Held on the device until then (`hold`): the timer waits as long. */
+  private heldUntil = 0;
+  /**
+   * The reply's timer as the first `hold` moved it: one extension of `HOLD_MS` from where it
+   * was due, never more (the review of round 8: holds did not stack up).
+   */
+  private holdCap: number | null = null;
+  /** A reply that awaits was read before its turn ended: it listens as soon as it does. */
+  private shownEarly = false;
+  /** "I didn't catch that." was said in this exchange: a second miss closes quietly. */
+  private missedOnce = false;
   /** Bubbles the brain said by itself while the overlay was taken, in order. */
   private readonly waiting: Bubble[] = [];
   private readonly log: Log;
@@ -581,9 +688,10 @@ export class TalkFlow {
 
   /**
    * A sentence from the user (`POST /api/say`, `openshrimp say`, a device's `say` event, or a
-   * device's voice: `source: "voice"`, the transcript of what it heard). `context` is one short
-   * line the brain gets after a spoken sentence (`(spoken; apps: Pomodoro, Reminders)`), so it
-   * can read through a misheard name ("Pomodoro ab"); a typed sentence never has one.
+   * device's voice: `source: "voice"`, the transcript of what it heard). The brain gets it with
+   * one short line after it (`contextLine`): spoken or typed, the user's local time, and after a
+   * spoken one the apps' names voice gives as `context` (`(spoken; apps: Pomodoro, Reminders)`),
+   * so it can read through a misheard name ("Pomodoro ab").
    */
   async say(
     raw: string,
@@ -607,7 +715,7 @@ export class TalkFlow {
         this.viewOwner = null;
         this.viewPicked = false;
       }
-      this.show({ t: "talk", state: "error", text: BUBBLES.noBrain }, ERROR_MS);
+      this.show({ t: "talk", state: "error", text: BUBBLES.noBrain }, errorTime(BUBBLES.noBrain));
       return {
         ok: false,
         status: 503,
@@ -639,10 +747,10 @@ export class TalkFlow {
     this.spoke(opts.party);
     this.viewOwner = x.owner;
     this.viewPicked = false;
-    const context =
-      opts.source === "voice" && opts.context
-        ? opts.context.replace(/\s+/g, " ").trim().slice(0, CONTEXT_MAX)
-        : "";
+    const context = contextLine(
+      timeLine(this.opts.clock.now(), this.opts.timeZone ?? localTimeZone()),
+      opts.source === "voice" ? (opts.context ?? "") : undefined,
+    );
     this.opts.brainLog?.append({
       kind: "say",
       text,
@@ -655,7 +763,7 @@ export class TalkFlow {
     );
     this.show({ t: "talk", state: "thinking" });
     void (async () => {
-      const sentence = context ? `${text}\n${context}` : text;
+      const sentence = `${text}\n${context}`;
       const prompt = rotate ? await this.rotate(x, sentence) : sentence;
       if (x.dismissed || this.closed) return this.endExchange(x);
       await this.run(x, brain.send(prompt));
@@ -693,6 +801,7 @@ export class TalkFlow {
     this.log(`talk: the turn before it ended; the sentence from ${w.from} goes now`);
     void this.say(w.text, w.from, {
       ...(w.source ? { source: w.source } : {}),
+      ...(w.context ? { context: w.context } : {}),
       party: w.party,
     }).then((r) => {
       if (r.ok) return;
@@ -739,24 +848,40 @@ export class TalkFlow {
     this.log(`talk: ${from}'s voice becomes text`);
   }
 
-  /** Nothing was said (silence, noise, an empty transcript): the overlay closes quietly. */
-  quiet(from: string, why: string) {
+  /**
+   * Nothing was said (silence, noise, an empty transcript): the overlay closes quietly. With
+   * `missed` (the person pressed send and no words were found, design round 8's H2) the shrimp
+   * says "I didn't catch that." and listens once more, once: a second miss closes quietly.
+   */
+  quiet(from: string, why: string, missed = false) {
     this.log(`talk: nothing to send from ${from} (${why})`);
     if ((this.busy && !this.following) || this.closed) return;
     const s = this.view().state;
-    if (s === "listening" || s === "thinking") this.toIdle();
+    if (s !== "listening" && s !== "thinking") return;
+    if (missed && !this.missedOnce && !this.following) {
+      this.missedOnce = true;
+      this.log(`talk: ${from}: "${BUBBLES.missed}", it listens once more`);
+      return this.showSettled({ text: BUBBLES.missed, done: false });
+    }
+    this.toIdle();
   }
 
   /** A device wanted to talk, but voice is not set up on this hub: a short error bubble. */
   voiceUnavailable() {
     if ((this.busy && !this.following) || this.closed) return;
-    this.show({ t: "talk", state: "error", text: BUBBLES.voiceOff }, ERROR_MS);
+    this.show(
+      { t: "talk", state: "error", text: BUBBLES.voiceOff, note: BUBBLES.voiceSetup },
+      errorTime(BUBBLES.voiceOff),
+    );
   }
 
   /** Speech to text failed: a short error bubble. */
   voiceFailed() {
     if ((this.busy && !this.following) || this.closed) return;
-    this.show({ t: "talk", state: "error", text: BUBBLES.voiceFailed }, ERROR_MS);
+    this.show(
+      { t: "talk", state: "error", text: BUBBLES.voiceFailed },
+      errorTime(BUBBLES.voiceFailed),
+    );
   }
 
   /**
@@ -1071,6 +1196,62 @@ export class TalkFlow {
     this.opts.brainLog?.append({ kind: "dismiss", by });
   }
 
+  /**
+   * The device's own clock (design round 8): the reply on show has been read there, every part
+   * once (`talk` `shown`). Only the owner's view counts (anyone's when nobody owns it), and only
+   * for the reply on show now (a `rev` from before its words came is an earlier bubble's). What
+   * the timer would do happens now: a reply that ends closes (the brain works on), one that
+   * awaits listens. While its turn still runs, one that ends closes and the brain works on; one
+   * that awaits listens as soon as the turn ends.
+   */
+  shown(by: string, party?: Party, rev?: number): void {
+    const t = this.opts.hub.talkState();
+    if (t.state !== "reply") return;
+    if (party && this.viewOwner !== null && this.viewOwner !== party.who) return;
+    if (rev !== undefined && this.replyFrom !== null && revBefore(rev, this.replyFrom)) return;
+    if (this.due) {
+      const due = this.due;
+      this.clearTimer();
+      due();
+      return;
+    }
+    if (t.awaits) {
+      this.shownEarly = true;
+      return;
+    }
+    const x = this.turn;
+    if (x && !x.dismissed && !x.closed && !x.approval && x.reply?.done) {
+      x.closed = true;
+      this.log(`talk: the bubble was read on ${by}; the brain works on`);
+      this.toIdle();
+    }
+  }
+
+  /**
+   * The person holds the reply on show (`talk` `hold`: a finger on the glass, the middle
+   * button): the hub waits `HOLD_MS` longer than it would (the device runs on by itself after
+   * that long and then says `shown`). Once per reply: the timer moves to `HOLD_MS` after
+   * where it was due, and later holds keep it there. Like `shown`, only the device that shows
+   * the reply as its own counts (anyone's when nobody owns it), and only for the words on show.
+   */
+  hold(by: string, party?: Party, rev?: number): void {
+    if (this.opts.hub.talkState().state !== "reply") return;
+    if (party && this.viewOwner !== null && this.viewOwner !== party.who) return;
+    if (rev !== undefined && this.replyFrom !== null && revBefore(rev, this.replyFrom)) return;
+    const now = this.opts.clock.now();
+    if (!this.due || this.dueAt === null) {
+      if (this.heldUntil === 0) this.heldUntil = now + HOLD_MS;
+      return;
+    }
+    this.holdCap ??= this.dueAt + HOLD_MS;
+    this.heldUntil = this.holdCap;
+    if (this.dueAt >= this.holdCap) return;
+    const due = this.due;
+    this.clearTimer();
+    this.log(`talk: the bubble is held on ${by}`);
+    this.arm(this.holdCap - now, due);
+  }
+
   /** The `reply` tool, called by the hub's own brain over MCP. */
   reply(rawText: unknown, done: unknown): CallToolResult {
     return this.speak(rawText, done, "reply");
@@ -1088,7 +1269,19 @@ export class TalkFlow {
     if (typeof rawText !== "string" || typeof done !== "boolean")
       return result(`${via} needs text (a string) and done (true or false).`, true);
     const text = rawText.trim();
-    if (!text) return result("The text is empty: say something.", true);
+    // An empty reply that ends is a nod (design round 8, N1): the result shows on screen.
+    if (!text && (via === "say" || !done))
+      return result(
+        via === "say"
+          ? "The text is empty: say something."
+          : "A question needs words: an empty reply is only for done true (a nod).",
+        true,
+      );
+    if (!done && text.length > QUESTION_LIMIT)
+      return result(
+        `Too long for a question: ${text.length} characters. A reply that waits for the user's answer is one bubble, at most ${QUESTION_LIMIT}; ask it shorter and call ${via} again.`,
+        true,
+      );
     if (text.length > REPLY_LIMIT)
       return result(
         `Too long: ${text.length} characters. The bubble holds ${REPLY_LIMIT}; say it shorter and call ${via} again.`,
@@ -1129,8 +1322,7 @@ export class TalkFlow {
     x.reply = bubble;
     this.viewOf(x);
     this.opts.brainLog?.append({ kind: "reply", text, done, ...(via === "say" ? { via } : {}) });
-    if (!x.approval)
-      this.show({ t: "talk", state: "reply", text, ...(done ? {} : { awaits: true }) });
+    if (!x.approval) this.show(replyTalk(text, done));
     return result(
       done
         ? "Shown. The bubble closes by itself; end your turn (or keep working and come back later)."
@@ -1246,7 +1438,10 @@ export class TalkFlow {
     }
     if (x.reply) return this.showSettled(x.reply);
     if (end.reason === "limit")
-      return this.show({ t: "talk", state: "error", text: BUBBLES.resting }, ERROR_MS);
+      return this.show(
+        { t: "talk", state: "error", text: BUBBLES.resting },
+        errorTime(BUBBLES.resting),
+      );
     if (end.reason === "cancelled") return this.toIdle();
     const fallback = x.text.replace(/\s+/g, " ").trim();
     if (fallback) {
@@ -1260,7 +1455,7 @@ export class TalkFlow {
         state: "error",
         text: end.reason === "refusal" ? BUBBLES.refusal : BUBBLES.failed,
       },
-      ERROR_MS,
+      errorTime(end.reason === "refusal" ? BUBBLES.refusal : BUBBLES.failed),
     );
   }
 
@@ -1329,6 +1524,7 @@ export class TalkFlow {
     x.closed = false;
     this.viewOf(x);
     const q = approvalQuestion(tool, e.input, {
+      own: e.tool.startsWith(HUB_PREFIX) || !!this.opts.isAppAction?.(tool),
       now: this.opts.clock.now(),
       ...(this.opts.timeZone ? { timeZone: this.opts.timeZone } : {}),
     });
@@ -1369,14 +1565,7 @@ export class TalkFlow {
     this.opts.brainLog?.append({ kind: "answer", tool: a.tool, answer: yes ? "yes" : "no", by });
     this.log(`talk: ${a.tool} ${yes ? "allowed" : "refused"} (${by})`);
     this.show(
-      x.reply && !x.next
-        ? {
-            t: "talk",
-            state: "reply",
-            text: x.reply.text,
-            ...(x.reply.done ? {} : { awaits: true }),
-          }
-        : { t: "talk", state: "thinking" },
+      x.reply && !x.next ? replyTalk(x.reply.text, x.reply.done) : { t: "talk", state: "thinking" },
     );
   }
 
@@ -1487,23 +1676,19 @@ export class TalkFlow {
    */
   private showSettled(b: Bubble) {
     if (b.done) {
-      this.show({ t: "talk", state: "reply", text: b.text }, replyEndsMs(b.text));
+      this.show(replyTalk(b.text, true), replyEndsMs(b.text));
       return;
     }
-    this.show(
-      { t: "talk", state: "reply", text: b.text, awaits: true },
-      replyAwaitsMs(b.text),
-      () => {
-        // What the brain said by itself, with no device acting on it since: its listening is
-        // nobody's, so no microphone opens by itself; the first device to press takes it.
-        if (this.viewPicked && this.viewOwner !== null) {
-          this.log("talk: the brain asked by itself: nobody's microphone opens for the answer");
-          this.viewOwner = null;
-        }
-        this.viewPicked = false;
-        this.show({ t: "talk", state: "listening" }, LISTEN_MS);
-      },
-    );
+    this.show(replyTalk(b.text, false), replyAwaitsMs(b.text), () => {
+      // What the brain said by itself, with no device acting on it since: its listening is
+      // nobody's, so no microphone opens by itself; the first device to press takes it.
+      if (this.viewPicked && this.viewOwner !== null) {
+        this.log("talk: the brain asked by itself: nobody's microphone opens for the answer");
+        this.viewOwner = null;
+      }
+      this.viewPicked = false;
+      this.show({ t: "talk", state: "listening" }, LISTEN_MS);
+    });
   }
 
   /**
@@ -1512,14 +1697,40 @@ export class TalkFlow {
    */
   private show(talk: Talk, closeAfter?: number, next?: () => void) {
     this.clearTimer();
-    this.opts.hub.setTalk(talk, this.viewOwner);
-    if (closeAfter !== undefined && !this.closed)
-      this.cancelTimer = this.opts.clock.later(closeAfter, () => {
-        this.cancelTimer = null;
+    // A reply runs on the device's clock (design round 8): it says `shown` and `hold`. The same
+    // words again keep that clock (and the hold and an early `shown`); new words start afresh.
+    const words = talk.state === "reply" ? `${talk.awaits ? "?" : "."}${talk.text ?? ""}` : "";
+    const fresh = words !== this.replyWords;
+    if (fresh) {
+      this.heldUntil = 0;
+      this.holdCap = null;
+      this.shownEarly = false;
+    }
+    this.opts.hub.setTalk(talk.state === "reply" ? { ...talk, paced: true } : talk, this.viewOwner);
+    this.replyWords = words;
+    if (fresh) this.replyFrom = words ? this.opts.hub.talkRev().now : null;
+    if (closeAfter !== undefined && !this.closed) {
+      let ms = closeAfter;
+      if (words && this.shownEarly) ms = 0;
+      else if (words) ms += Math.max(0, this.heldUntil - this.opts.clock.now());
+      this.arm(ms, () => {
         if (this.busy && !this.following) return;
         if (next) next();
         else this.toIdle();
       });
+    }
+  }
+
+  /** The timer: `due` after `ms` (`shown` runs it at once, `hold` puts it off). */
+  private arm(ms: number, due: () => void) {
+    this.due = due;
+    this.dueAt = this.opts.clock.now() + ms;
+    this.cancelTimer = this.opts.clock.later(ms, () => {
+      this.cancelTimer = null;
+      this.due = null;
+      this.dueAt = null;
+      due();
+    });
   }
 
   /** The overlay closes; a bubble the brain said meanwhile shows now. */
@@ -1535,6 +1746,7 @@ export class TalkFlow {
     }
     this.viewOwner = null;
     this.viewPicked = false;
+    this.missedOnce = false;
     this.opts.hub.setTalk({ t: "talk", state: "idle" });
     const next = this.closed || this.busy ? undefined : this.waiting.shift();
     if (next) {
@@ -1547,6 +1759,8 @@ export class TalkFlow {
   private clearTimer() {
     this.cancelTimer?.();
     this.cancelTimer = null;
+    this.due = null;
+    this.dueAt = null;
   }
 }
 
@@ -1559,6 +1773,10 @@ function approvalTalk(q: Question, id: string): Talk {
     approval: id,
     headline: q.headline,
     ...(q.detail.length ? { detail: q.detail } : {}),
+    // Who asks (design round 8, S2): the device's header. Never a third answer: an approval is
+    // Yes or No for this call only (no "always allow" offer, round 8's I3 not built).
+    ...(q.server ? { server: q.server.slice(0, SERVER_MAX) } : {}),
+    ...(q.tool ? { tool: q.tool.slice(0, TOOL_MAX) } : {}),
     no: "No",
     yes: "Yes",
   };

@@ -108,3 +108,21 @@ export function nextWallTime(
   }
   throw new Error("unreachable: no matching day within a week");
 }
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const two = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * The time the brain gets with every sentence (talk.ts, the context line): the weekday, the
+ * local date and time to the minute, the zone and its offset now, e.g.
+ * `Friday 2026-12-11 20:24, Europe/Berlin, UTC+01:00`. With it the brain answers "what time is
+ * it" and computes a timer's end without asking to run a command (the spoken playtest).
+ */
+export function timeLine(ms: number, zone: string): string {
+  const w = wallTime(ms, zone);
+  const off = Math.round(offsetAt(ms, zone) / 60_000);
+  const sign = off < 0 ? "-" : "+";
+  const abs = Math.abs(off);
+  const weekday = WEEKDAYS[new Date(Date.UTC(w.year, w.month - 1, w.day)).getUTCDay()];
+  return `${weekday} ${w.year}-${two(w.month)}-${two(w.day)} ${two(w.hour)}:${two(w.minute)}, ${zone}, UTC${sign}${two(Math.floor(abs / 60))}:${two(abs % 60)}`;
+}

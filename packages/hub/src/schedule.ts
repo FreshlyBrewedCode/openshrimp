@@ -20,7 +20,7 @@ import { checkTimeZone, fromWallTime, localTimeZone, nextWallTime } from "./wall
  *
  *   at: 1765130400000                 once, at this instant (epoch ms)
  *   at: "2026-12-08T19:00:00+01:00"   once, ISO 8601; without an offset it is wall-clock time
- *   at: "+30m"                        once, from now (s, m, h, d)
+ *   at: "+30m" | "+1h30m"             once, from now (s, m, h, d; several add up)
  *   at: "19:00"                       once, the next time the clock shows 19:00
  *   at: "19:00", repeat: "daily"      every day at 19:00 (or "weekdays": Monday to Friday)
  *   every: 300 | "5m"                 every 5 minutes from now (seconds, or s/m/h; at least 10 s)
@@ -49,7 +49,7 @@ import { checkTimeZone, fromWallTime, localTimeZone, nextWallTime } from "./wall
  * the handler left it.
  *
  * **Rate:** a one-off fires at least `MIN_ONCE_MS` after it was added (an app that schedules
- * itself "+0s" runs once a second, not a hundred times), and one owner starts at most
+ * itself for now or a past time runs once a second, not a hundred times), and one owner starts at most
  * `MAX_RUNS_PER_MINUTE` firings a minute: the rest wait (delayed, not dropped) and the owner's
  * `notice` hears it once.
  *
@@ -102,7 +102,15 @@ const HHMM = /^([01][0-9]|2[0-3]):([0-5][0-9])$/;
 const ISO =
   /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
-const RELATIVE = /^\+(\d{1,7})([smhd])$/;
+/**
+ * From now: one or more amounts with their units, largest first and each unit once, spaces
+ * between them allowed: "+30m", "+1h30m", "+1h 30m", "+2d". More than nothing, a year at most.
+ */
+const RELATIVE = /^\+\s*(?:(\d{1,7})d\s*)?(?:(\d{1,7})h\s*)?(?:(\d{1,7})m\s*)?(?:(\d{1,7})s)?$/;
+const RELATIVE_UNITS = ["d", "h", "m", "s"] as const;
+const MAX_RELATIVE_MS = 366 * UNIT_MS.d;
+/** The forms of `at`, as the errors name them. */
+const AT_FORMS = 'epoch ms, an ISO time, "+30m" / "+1h30m" or "19:00"';
 const DURATION = /^(\d{1,7})([smh])$/;
 
 /** What `add` takes. */
@@ -434,8 +442,16 @@ export class Scheduler {
       if (!Number.isFinite(at)) throw new Error("at is not a time");
       return Math.round(at);
     }
-    const rel = RELATIVE.exec(at);
-    if (rel) return now + Number(rel[1]) * UNIT_MS[rel[2] as keyof typeof UNIT_MS];
+    const rel = RELATIVE.exec(at.trim());
+    if (rel && rel.slice(1).some((n) => n !== undefined)) {
+      let ms = 0;
+      RELATIVE_UNITS.forEach((unit, i) => (ms += Number(rel[i + 1] ?? 0) * UNIT_MS[unit]));
+      if (ms <= 0 || ms > MAX_RELATIVE_MS)
+        throw new Error(
+          `a time from now is more than 0 and at most a year, not ${JSON.stringify(at)}`,
+        );
+      return now + ms;
+    }
     const iso = ISO.exec(at);
     if (iso) {
       if (iso[7]) {
@@ -457,7 +473,7 @@ export class Scheduler {
           );
       }
     }
-    throw new Error(`at is epoch ms, an ISO time, "+30m" or "19:00", not ${JSON.stringify(at)}`);
+    throw new Error(`at is ${AT_FORMS}, not ${JSON.stringify(at)}`);
   }
 
   /** An entry from a file, or undefined (logged) when it is not one. */

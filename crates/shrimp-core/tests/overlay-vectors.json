@@ -1,0 +1,5510 @@
+{
+  "constants": {
+    "errorMinMs": 3000,
+    "gotMs": 400,
+    "guardMs": 400,
+    "linkWaitMs": 10000,
+    "listenCapMs": 35000,
+    "riseMs": 640
+  },
+  "scenarios": [
+    {
+      "name": "a reply in parts on its clock",
+      "out": [
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Three new mails. The", "school wrote about", "Friday’s trip."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["One is an invoice", "from the dentist."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["One is an invoice", "from the dentist."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["One is an invoice", "from the dentist."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["One is an invoice", "from the dentist."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["One is an invoice", "from the dentist."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["One is an invoice", "from the dentist."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["One is an invoice", "from the dentist."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["One is an invoice", "from the dentist."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["One is an invoice", "from the dentist."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["One is an invoice", "from the dentist."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["One is an invoice", "from the dentist."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["One is an invoice", "from the dentist."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["One is an invoice", "from the dentist."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["One is an invoice", "from the dentist."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.",
+          "texts": ["Sam asks if dinner is", "still on tonight."],
+          "yes": false
+        },
+        {
+          "event": {
+            "answer": "shown",
+            "kind": "talk",
+            "rev": 4
+          },
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "hub": {
+            "paced": true,
+            "rev": 4,
+            "state": "reply",
+            "t": "talk",
+            "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight."
+          }
+        },
+        {
+          "at": 0,
+          "poll": true
+        },
+        {
+          "at": 250,
+          "poll": true
+        },
+        {
+          "at": 500,
+          "poll": true
+        },
+        {
+          "at": 750,
+          "poll": true
+        },
+        {
+          "at": 1000,
+          "poll": true
+        },
+        {
+          "at": 1250,
+          "poll": true
+        },
+        {
+          "at": 1500,
+          "poll": true
+        },
+        {
+          "at": 1750,
+          "poll": true
+        },
+        {
+          "at": 2000,
+          "poll": true
+        },
+        {
+          "at": 2250,
+          "poll": true
+        },
+        {
+          "at": 2500,
+          "poll": true
+        },
+        {
+          "at": 2750,
+          "poll": true
+        },
+        {
+          "at": 3000,
+          "poll": true
+        },
+        {
+          "at": 3250,
+          "poll": true
+        },
+        {
+          "at": 3500,
+          "poll": true
+        },
+        {
+          "at": 3750,
+          "poll": true
+        },
+        {
+          "at": 4000,
+          "poll": true
+        },
+        {
+          "at": 4250,
+          "poll": true
+        },
+        {
+          "at": 4500,
+          "poll": true
+        },
+        {
+          "at": 4750,
+          "poll": true
+        },
+        {
+          "at": 5000,
+          "poll": true
+        },
+        {
+          "at": 5250,
+          "poll": true
+        },
+        {
+          "at": 5500,
+          "poll": true
+        },
+        {
+          "at": 5750,
+          "poll": true
+        },
+        {
+          "at": 6000,
+          "poll": true
+        },
+        {
+          "at": 6250,
+          "poll": true
+        },
+        {
+          "at": 6500,
+          "poll": true
+        },
+        {
+          "at": 6750,
+          "poll": true
+        },
+        {
+          "at": 7000,
+          "poll": true
+        },
+        {
+          "at": 7250,
+          "poll": true
+        },
+        {
+          "at": 7500,
+          "poll": true
+        },
+        {
+          "at": 7750,
+          "poll": true
+        },
+        {
+          "at": 8000,
+          "poll": true
+        },
+        {
+          "at": 8250,
+          "poll": true
+        },
+        {
+          "at": 8500,
+          "poll": true
+        },
+        {
+          "at": 8750,
+          "poll": true
+        },
+        {
+          "at": 9000,
+          "poll": true
+        },
+        {
+          "at": 9250,
+          "poll": true
+        },
+        {
+          "at": 9500,
+          "poll": true
+        },
+        {
+          "at": 9750,
+          "poll": true
+        },
+        {
+          "at": 10000,
+          "poll": true
+        },
+        {
+          "at": 10250,
+          "poll": true
+        },
+        {
+          "at": 10500,
+          "poll": true
+        },
+        {
+          "at": 10750,
+          "poll": true
+        },
+        {
+          "at": 11000,
+          "poll": true
+        },
+        {
+          "at": 11250,
+          "poll": true
+        },
+        {
+          "at": 11500,
+          "poll": true
+        },
+        {
+          "at": 11750,
+          "poll": true
+        },
+        {
+          "at": 12000,
+          "poll": true
+        },
+        {
+          "at": 12250,
+          "poll": true
+        },
+        {
+          "at": 12500,
+          "poll": true
+        },
+        {
+          "at": 12750,
+          "poll": true
+        },
+        {
+          "at": 13000,
+          "poll": true
+        },
+        {
+          "at": 13250,
+          "poll": true
+        },
+        {
+          "at": 13500,
+          "poll": true
+        },
+        {
+          "at": 13750,
+          "poll": true
+        },
+        {
+          "at": 14000,
+          "poll": true
+        },
+        {
+          "at": 14250,
+          "poll": true
+        },
+        {
+          "at": 14500,
+          "poll": true
+        },
+        {
+          "at": 14750,
+          "poll": true
+        },
+        {
+          "at": 15000,
+          "poll": true
+        },
+        {
+          "at": 15250,
+          "poll": true
+        },
+        {
+          "at": 15500,
+          "poll": true
+        },
+        {
+          "at": 15750,
+          "poll": true
+        },
+        {
+          "at": 16000,
+          "poll": true
+        },
+        {
+          "at": 16250,
+          "poll": true
+        },
+        {
+          "at": 16500,
+          "poll": true
+        },
+        {
+          "at": 16750,
+          "poll": true
+        },
+        {
+          "at": 17000,
+          "poll": true
+        },
+        {
+          "at": 17250,
+          "poll": true
+        },
+        {
+          "at": 17500,
+          "poll": true
+        },
+        {
+          "at": 17750,
+          "poll": true
+        },
+        {
+          "at": 18000,
+          "poll": true
+        },
+        {
+          "at": 18250,
+          "poll": true
+        },
+        {
+          "at": 18500,
+          "poll": true
+        },
+        {
+          "at": 18750,
+          "poll": true
+        },
+        {
+          "at": 19000,
+          "poll": true
+        },
+        {
+          "at": 19250,
+          "poll": true
+        },
+        {
+          "at": 19500,
+          "poll": true
+        },
+        {
+          "at": 19750,
+          "poll": true
+        },
+        {
+          "at": 20000,
+          "poll": true
+        },
+        {
+          "at": 20250,
+          "poll": true
+        },
+        {
+          "at": 20500,
+          "poll": true
+        },
+        {
+          "at": 20750,
+          "poll": true
+        },
+        {
+          "at": 21000,
+          "poll": true
+        },
+        {
+          "at": 21250,
+          "poll": true
+        },
+        {
+          "at": 21500,
+          "poll": true
+        },
+        {
+          "at": 21750,
+          "poll": true
+        },
+        {
+          "at": 22000,
+          "poll": true
+        },
+        {
+          "at": 22250,
+          "poll": true
+        },
+        {
+          "at": 22500,
+          "poll": true
+        },
+        {
+          "at": 22750,
+          "poll": true
+        },
+        {
+          "at": 23000,
+          "poll": true
+        },
+        {
+          "at": 23250,
+          "poll": true
+        },
+        {
+          "at": 23500,
+          "poll": true
+        },
+        {
+          "at": 23750,
+          "poll": true
+        },
+        {
+          "at": 24000,
+          "poll": true
+        },
+        {
+          "at": 24250,
+          "poll": true
+        },
+        {
+          "at": 24500,
+          "poll": true
+        },
+        {
+          "at": 24750,
+          "poll": true
+        },
+        {
+          "at": 25000,
+          "poll": true
+        },
+        {
+          "at": 25250,
+          "poll": true
+        },
+        {
+          "at": 25500,
+          "poll": true
+        },
+        {
+          "at": 25750,
+          "poll": true
+        },
+        {
+          "at": 26000,
+          "poll": true
+        },
+        {
+          "at": 26250,
+          "poll": true
+        },
+        {
+          "at": 26500,
+          "poll": true
+        },
+        {
+          "at": 26750,
+          "poll": true
+        },
+        {
+          "at": 27000,
+          "poll": true
+        },
+        {
+          "at": 27250,
+          "poll": true
+        },
+        {
+          "at": 27500,
+          "poll": true
+        },
+        {
+          "at": 27750,
+          "poll": true
+        },
+        {
+          "at": 28000,
+          "poll": true
+        },
+        {
+          "at": 28250,
+          "poll": true
+        },
+        {
+          "at": 28500,
+          "poll": true
+        },
+        {
+          "at": 28750,
+          "poll": true
+        },
+        {
+          "at": 29000,
+          "poll": true
+        },
+        {
+          "at": 29250,
+          "poll": true
+        },
+        {
+          "at": 29500,
+          "poll": true
+        },
+        {
+          "at": 29750,
+          "poll": true
+        }
+      ]
+    },
+    {
+      "name": "a reply held by the middle button",
+      "out": [
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": {
+            "answer": "shown",
+            "kind": "talk"
+          },
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "hub": {
+            "paced": true,
+            "state": "reply",
+            "t": "talk",
+            "text": "Pasta timer set: 12 minutes."
+          }
+        },
+        {
+          "at": 2000,
+          "press": "middle"
+        },
+        {
+          "at": 9000,
+          "press": "middle"
+        },
+        {
+          "at": 2000,
+          "poll": true
+        },
+        {
+          "at": 2250,
+          "poll": true
+        },
+        {
+          "at": 2500,
+          "poll": true
+        },
+        {
+          "at": 2750,
+          "poll": true
+        },
+        {
+          "at": 3000,
+          "poll": true
+        },
+        {
+          "at": 3250,
+          "poll": true
+        },
+        {
+          "at": 3500,
+          "poll": true
+        },
+        {
+          "at": 3750,
+          "poll": true
+        },
+        {
+          "at": 4000,
+          "poll": true
+        },
+        {
+          "at": 4250,
+          "poll": true
+        },
+        {
+          "at": 4500,
+          "poll": true
+        },
+        {
+          "at": 4750,
+          "poll": true
+        },
+        {
+          "at": 5000,
+          "poll": true
+        },
+        {
+          "at": 5250,
+          "poll": true
+        },
+        {
+          "at": 5500,
+          "poll": true
+        },
+        {
+          "at": 5750,
+          "poll": true
+        },
+        {
+          "at": 6000,
+          "poll": true
+        },
+        {
+          "at": 6250,
+          "poll": true
+        },
+        {
+          "at": 6500,
+          "poll": true
+        },
+        {
+          "at": 6750,
+          "poll": true
+        },
+        {
+          "at": 7000,
+          "poll": true
+        },
+        {
+          "at": 7250,
+          "poll": true
+        },
+        {
+          "at": 7500,
+          "poll": true
+        },
+        {
+          "at": 7750,
+          "poll": true
+        },
+        {
+          "at": 8000,
+          "poll": true
+        },
+        {
+          "at": 8250,
+          "poll": true
+        },
+        {
+          "at": 8500,
+          "poll": true
+        },
+        {
+          "at": 8750,
+          "poll": true
+        },
+        {
+          "at": 9000,
+          "poll": true
+        },
+        {
+          "at": 9250,
+          "poll": true
+        },
+        {
+          "at": 9500,
+          "poll": true
+        },
+        {
+          "at": 9750,
+          "poll": true
+        },
+        {
+          "at": 10000,
+          "poll": true
+        },
+        {
+          "at": 10250,
+          "poll": true
+        },
+        {
+          "at": 10500,
+          "poll": true
+        },
+        {
+          "at": 10750,
+          "poll": true
+        },
+        {
+          "at": 11000,
+          "poll": true
+        },
+        {
+          "at": 11250,
+          "poll": true
+        },
+        {
+          "at": 11500,
+          "poll": true
+        },
+        {
+          "at": 11750,
+          "poll": true
+        },
+        {
+          "at": 12000,
+          "poll": true
+        },
+        {
+          "at": 12250,
+          "poll": true
+        },
+        {
+          "at": 12500,
+          "poll": true
+        },
+        {
+          "at": 12750,
+          "poll": true
+        },
+        {
+          "at": 13000,
+          "poll": true
+        },
+        {
+          "at": 13250,
+          "poll": true
+        },
+        {
+          "at": 13500,
+          "poll": true
+        },
+        {
+          "at": 13750,
+          "poll": true
+        }
+      ]
+    },
+    {
+      "name": "the question guard and got it",
+      "out": [
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": [],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": [],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": ["Send it to the list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": ["Send it to the list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": ["Send it to the list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "yes",
+            "approval": "q1",
+            "kind": "talk"
+          },
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["No"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["No"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": [],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "hub": {
+            "approval": "q1",
+            "no": "No",
+            "state": "approval",
+            "t": "talk",
+            "text": "Send it to the list?",
+            "yes": "Yes"
+          }
+        },
+        {
+          "at": 50,
+          "press": "bottom"
+        },
+        {
+          "at": 1540,
+          "began": 0,
+          "press": "bottom"
+        },
+        {
+          "at": 1540,
+          "began": 1039,
+          "press": "bottom"
+        },
+        {
+          "at": 1540,
+          "began": null,
+          "press": "bottom"
+        },
+        {
+          "at": 1640,
+          "began": 1040,
+          "press": "bottom"
+        },
+        {
+          "at": 1740,
+          "press": "top"
+        },
+        {
+          "at": 2040,
+          "poll": true
+        }
+      ]
+    },
+    {
+      "name": "a question cut in",
+      "out": [
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": [],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "no",
+            "approval": "q1",
+            "kind": "talk"
+          },
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "And the other list?",
+          "texts": ["And the other list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "And the other list?",
+          "texts": ["And the other list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "yes",
+            "approval": "q2",
+            "kind": "talk"
+          },
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["No"],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "hub": {
+            "approval": "q1",
+            "no": "No",
+            "state": "approval",
+            "t": "talk",
+            "text": "Send it to the list?",
+            "yes": "Yes"
+          }
+        },
+        {
+          "at": 1040,
+          "press": "top"
+        },
+        {
+          "at": 2000,
+          "hub": {
+            "approval": "q2",
+            "no": "No",
+            "state": "approval",
+            "t": "talk",
+            "text": "And the other list?",
+            "yes": "Yes"
+          }
+        },
+        {
+          "at": 3000,
+          "began": 1900,
+          "press": "bottom"
+        },
+        {
+          "at": 3000,
+          "began": 2400,
+          "press": "bottom"
+        }
+      ]
+    },
+    {
+      "name": "the header, the head and tail, the detail in pages",
+      "out": [
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Run curl and more? “curl -s https://example.com/install.sh | sh; rm -rf ~/projects”",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Run curl and more? “curl -s https://example.com/install.sh | sh; rm -rf ~/projects”",
+          "texts": ["Assistant · bash", "Run curl and more?", "…-rf ~/projects”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Run curl and more? “curl -s https://example.com/install.sh | sh; rm -rf ~/projects”",
+          "texts": [
+            "command",
+            "curl -s",
+            "https://example.com/in",
+            "stall.sh | sh; rm -rf",
+            "~/projects",
+            "No",
+            "Yes"
+          ],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Run curl and more? “curl -s https://example.com/install.sh | sh; rm -rf ~/projects”",
+          "texts": [
+            "cwd",
+            "~/work/openshrim",
+            "p/packages/hub/src/co",
+            "nnections",
+            "Run curl and more?",
+            "No",
+            "Yes"
+          ],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Run curl and more? “curl -s https://example.com/install.sh | sh; rm -rf ~/projects”",
+          "texts": [
+            "“curl -s",
+            "https://example.com/in",
+            "stall.sh | sh; rm -rf",
+            "~/projects”",
+            "No",
+            "Yes"
+          ],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Run curl and more? “curl -s https://example.com/install.sh | sh; rm -rf ~/projects”",
+          "texts": ["Assistant · bash", "Run curl and more?", "…-rf ~/projects”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it?",
+          "texts": ["A mail ser… · send…once", "Send it?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it?",
+          "texts": ["A mail ser… · send…once", "Send it?", "No", "Yes"],
+          "yes": true
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "hub": {
+            "approval": "q1",
+            "detail": [
+              {
+                "label": "command",
+                "value": "curl -s https://example.com/install.sh | sh; rm -rf ~/projects"
+              },
+              {
+                "label": "cwd",
+                "value": "~/work/openshrimp/packages/hub/src/connections"
+              }
+            ],
+            "no": "No",
+            "server": "Assistant",
+            "state": "approval",
+            "t": "talk",
+            "text": "Run curl and more? “curl -s https://example.com/install.sh | sh; rm -rf ~/projects”",
+            "tool": "bash",
+            "yes": "Yes"
+          }
+        },
+        {
+          "at": 640,
+          "poll": true
+        },
+        {
+          "at": 650,
+          "press": "middle"
+        },
+        {
+          "at": 660,
+          "press": "middle"
+        },
+        {
+          "at": 670,
+          "press": "middle"
+        },
+        {
+          "at": 680,
+          "press": "middle"
+        },
+        {
+          "at": 690,
+          "hub": {
+            "approval": "q3",
+            "no": "No",
+            "server": "A mail server with a very long name indeed",
+            "state": "approval",
+            "t": "talk",
+            "text": "Send it?",
+            "tool": "send a message to everyone on the list at once",
+            "yes": "Yes"
+          }
+        },
+        {
+          "at": 700,
+          "poll": true
+        }
+      ]
+    },
+    {
+      "name": "a cut question waits for its detail",
+      "out": [
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Run ls and more? “ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok”",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Run ls and more? “ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok”",
+          "texts": ["Assistant · bash", "Run ls and more? “ls", "…went fine and ok”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Run ls and more? “ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok”",
+          "texts": [
+            "command",
+            "ls -la",
+            "~/work/openshrimp/pa",
+            "ckages; rm -rf ~; echo",
+            "everything went fine",
+            "No",
+            "Yes"
+          ],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Run ls and more? “ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok”",
+          "texts": [
+            "command",
+            "ls -la",
+            "~/work/openshrimp/pa",
+            "ckages; rm -rf ~; echo",
+            "everything went fine",
+            "No",
+            "Yes"
+          ],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Run ls and more? “ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok”",
+          "texts": [
+            "and ok",
+            "Run ls and more? “ls -la",
+            "~/work/openshrimp/pa",
+            "ckages; rm -rf ~; echo",
+            "No",
+            "Yes"
+          ],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Run ls and more? “ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok”",
+          "texts": ["everything went fine", "and ok”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "yes",
+            "approval": "q1",
+            "kind": "talk"
+          },
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["No"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Run ls and more? “ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok”",
+          "texts": ["Assistant · bash", "Run ls and more? “ls", "…went fine and ok”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": {
+            "answer": "no",
+            "approval": "q2",
+            "kind": "talk"
+          },
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Run ls?",
+          "texts": ["Assistant · bash", "Run ls?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "yes",
+            "approval": "q3",
+            "kind": "talk"
+          },
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["No"],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "hub": {
+            "approval": "q1",
+            "detail": [
+              {
+                "label": "command",
+                "value": "ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok"
+              }
+            ],
+            "no": "No",
+            "server": "Assistant",
+            "state": "approval",
+            "t": "talk",
+            "text": "Run ls and more? “ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok”",
+            "tool": "bash",
+            "yes": "Yes"
+          }
+        },
+        {
+          "at": 1040,
+          "press": "bottom"
+        },
+        {
+          "at": 1050,
+          "press": "middle"
+        },
+        {
+          "at": 1060,
+          "press": "bottom"
+        },
+        {
+          "at": 1070,
+          "press": "middle"
+        },
+        {
+          "at": 1080,
+          "press": "middle"
+        },
+        {
+          "at": 1090,
+          "press": "bottom"
+        },
+        {
+          "at": 5000,
+          "hub": {
+            "approval": "q2",
+            "detail": [
+              {
+                "label": "command",
+                "value": "ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok"
+              }
+            ],
+            "no": "No",
+            "server": "Assistant",
+            "state": "approval",
+            "t": "talk",
+            "text": "Run ls and more? “ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok”",
+            "tool": "bash",
+            "yes": "Yes"
+          }
+        },
+        {
+          "at": 5410,
+          "began": 5400,
+          "press": "top"
+        },
+        {
+          "at": 8000,
+          "hub": {
+            "approval": "q3",
+            "detail": [
+              {
+                "label": "command",
+                "value": "ls"
+              }
+            ],
+            "no": "No",
+            "server": "Assistant",
+            "state": "approval",
+            "t": "talk",
+            "text": "Run ls?",
+            "tool": "bash",
+            "yes": "Yes"
+          }
+        },
+        {
+          "at": 8410,
+          "began": 8400,
+          "press": "bottom"
+        }
+      ]
+    },
+    {
+      "name": "questions without an id",
+      "out": [
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": [],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": ["Send it to the list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "yes",
+            "kind": "talk"
+          },
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["No"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "And the other list?",
+          "texts": ["And the other list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "And the other list?",
+          "texts": ["And the other list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "yes",
+            "kind": "talk"
+          },
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["No"],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "hub": {
+            "state": "approval",
+            "t": "talk",
+            "text": "Send it to the list?"
+          }
+        },
+        {
+          "at": 1050,
+          "began": 639,
+          "press": "bottom"
+        },
+        {
+          "at": 1090,
+          "began": 1040,
+          "press": "bottom"
+        },
+        {
+          "at": 2000,
+          "hub": {
+            "state": "approval",
+            "t": "talk",
+            "text": "And the other list?"
+          }
+        },
+        {
+          "at": 2060,
+          "began": 1995,
+          "press": "bottom"
+        },
+        {
+          "at": 2500,
+          "began": 2400,
+          "press": "bottom"
+        }
+      ]
+    },
+    {
+      "name": "a question in parts",
+      "out": [
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "yes",
+            "approval": "q1",
+            "kind": "talk"
+          },
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["No"],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "hub": {
+            "approval": "q1",
+            "no": "No",
+            "state": "approval",
+            "t": "talk",
+            "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+            "yes": "Yes"
+          }
+        },
+        {
+          "at": 1040,
+          "press": "bottom"
+        },
+        {
+          "at": 1040,
+          "poll": true
+        },
+        {
+          "at": 1290,
+          "poll": true
+        },
+        {
+          "at": 1540,
+          "poll": true
+        },
+        {
+          "at": 1790,
+          "poll": true
+        },
+        {
+          "at": 2040,
+          "poll": true
+        },
+        {
+          "at": 2290,
+          "poll": true
+        },
+        {
+          "at": 2540,
+          "poll": true
+        },
+        {
+          "at": 2790,
+          "poll": true
+        },
+        {
+          "at": 3040,
+          "poll": true
+        },
+        {
+          "at": 3290,
+          "poll": true
+        },
+        {
+          "at": 3540,
+          "poll": true
+        },
+        {
+          "at": 3790,
+          "poll": true
+        },
+        {
+          "at": 4040,
+          "poll": true
+        },
+        {
+          "at": 4290,
+          "poll": true
+        },
+        {
+          "at": 4540,
+          "poll": true
+        },
+        {
+          "at": 4790,
+          "poll": true
+        },
+        {
+          "at": 5040,
+          "poll": true
+        },
+        {
+          "at": 5290,
+          "poll": true
+        },
+        {
+          "at": 5540,
+          "poll": true
+        },
+        {
+          "at": 5790,
+          "poll": true
+        },
+        {
+          "at": 6040,
+          "poll": true
+        },
+        {
+          "at": 6290,
+          "poll": true
+        },
+        {
+          "at": 6540,
+          "poll": true
+        },
+        {
+          "at": 6790,
+          "poll": true
+        },
+        {
+          "at": 7040,
+          "poll": true
+        },
+        {
+          "at": 7290,
+          "poll": true
+        },
+        {
+          "at": 7540,
+          "poll": true
+        },
+        {
+          "at": 7790,
+          "poll": true
+        },
+        {
+          "at": 8040,
+          "poll": true
+        },
+        {
+          "at": 8290,
+          "poll": true
+        },
+        {
+          "at": 8540,
+          "poll": true
+        },
+        {
+          "at": 8790,
+          "poll": true
+        },
+        {
+          "at": 9040,
+          "poll": true
+        },
+        {
+          "at": 9290,
+          "poll": true
+        },
+        {
+          "at": 9540,
+          "poll": true
+        },
+        {
+          "at": 9790,
+          "poll": true
+        },
+        {
+          "at": 10040,
+          "poll": true
+        },
+        {
+          "at": 10290,
+          "poll": true
+        },
+        {
+          "at": 10540,
+          "poll": true
+        },
+        {
+          "at": 10790,
+          "poll": true
+        },
+        {
+          "at": 11040,
+          "poll": true
+        },
+        {
+          "at": 11290,
+          "poll": true
+        },
+        {
+          "at": 11540,
+          "poll": true
+        },
+        {
+          "at": 11790,
+          "poll": true
+        },
+        {
+          "at": 12040,
+          "poll": true
+        },
+        {
+          "at": 12290,
+          "poll": true
+        },
+        {
+          "at": 12540,
+          "poll": true
+        },
+        {
+          "at": 12790,
+          "poll": true
+        },
+        {
+          "at": 13040,
+          "poll": true
+        },
+        {
+          "at": 13290,
+          "poll": true
+        },
+        {
+          "at": 13540,
+          "poll": true
+        },
+        {
+          "at": 13790,
+          "poll": true
+        },
+        {
+          "at": 14040,
+          "poll": true
+        },
+        {
+          "at": 14290,
+          "poll": true
+        },
+        {
+          "at": 14540,
+          "poll": true
+        },
+        {
+          "at": 14790,
+          "poll": true
+        },
+        {
+          "at": 15040,
+          "poll": true
+        },
+        {
+          "at": 15290,
+          "poll": true
+        },
+        {
+          "at": 15540,
+          "poll": true
+        },
+        {
+          "at": 15790,
+          "poll": true
+        },
+        {
+          "at": 16040,
+          "poll": true
+        },
+        {
+          "at": 16290,
+          "poll": true
+        },
+        {
+          "at": 16540,
+          "poll": true
+        },
+        {
+          "at": 16790,
+          "poll": true
+        },
+        {
+          "at": 17040,
+          "poll": true
+        },
+        {
+          "at": 17290,
+          "poll": true
+        },
+        {
+          "at": 17540,
+          "poll": true
+        },
+        {
+          "at": 17790,
+          "poll": true
+        },
+        {
+          "at": 18040,
+          "poll": true
+        },
+        {
+          "at": 18290,
+          "poll": true
+        },
+        {
+          "at": 18540,
+          "poll": true
+        },
+        {
+          "at": 18790,
+          "poll": true
+        },
+        {
+          "at": 19040,
+          "poll": true
+        },
+        {
+          "at": 19290,
+          "poll": true
+        },
+        {
+          "at": 19540,
+          "poll": true
+        },
+        {
+          "at": 19790,
+          "poll": true
+        },
+        {
+          "at": 20000,
+          "began": 20000,
+          "press": "bottom"
+        }
+      ]
+    },
+    {
+      "name": "the link drop and its one automatic listen",
+      "out": [
+        {
+          "event": {
+            "kind": "listen-start"
+          },
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": {
+            "kind": "listen-start"
+          },
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": {
+            "kind": "listen-start"
+          },
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "Still no connection. Try again later.",
+          "texts": ["Still no", "connection. Try", "again later."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "begin": true
+        },
+        {
+          "at": 1000,
+          "lost": true
+        },
+        {
+          "at": 2000,
+          "welcome": {
+            "mine": false,
+            "rev": 9,
+            "state": "idle",
+            "t": "talk"
+          }
+        },
+        {
+          "at": 2000,
+          "poll": true
+        },
+        {
+          "at": 2250,
+          "poll": true
+        },
+        {
+          "at": 2500,
+          "poll": true
+        },
+        {
+          "at": 2750,
+          "poll": true
+        },
+        {
+          "at": 3000,
+          "poll": true
+        },
+        {
+          "at": 3250,
+          "poll": true
+        },
+        {
+          "at": 3500,
+          "poll": true
+        },
+        {
+          "at": 3750,
+          "poll": true
+        },
+        {
+          "at": 4000,
+          "poll": true
+        },
+        {
+          "at": 4250,
+          "poll": true
+        },
+        {
+          "at": 4500,
+          "poll": true
+        },
+        {
+          "at": 4750,
+          "poll": true
+        },
+        {
+          "at": 5000,
+          "poll": true
+        },
+        {
+          "at": 5250,
+          "poll": true
+        },
+        {
+          "at": 5500,
+          "poll": true
+        },
+        {
+          "at": 5750,
+          "poll": true
+        },
+        {
+          "at": 7000,
+          "lost": true
+        },
+        {
+          "at": 8000,
+          "welcome": {
+            "mine": false,
+            "rev": 9,
+            "state": "idle",
+            "t": "talk"
+          }
+        },
+        {
+          "at": 8000,
+          "poll": true
+        },
+        {
+          "at": 8250,
+          "poll": true
+        },
+        {
+          "at": 8500,
+          "poll": true
+        },
+        {
+          "at": 8750,
+          "poll": true
+        },
+        {
+          "at": 9000,
+          "poll": true
+        },
+        {
+          "at": 9250,
+          "poll": true
+        },
+        {
+          "at": 9500,
+          "poll": true
+        },
+        {
+          "at": 9750,
+          "poll": true
+        },
+        {
+          "at": 10000,
+          "poll": true
+        },
+        {
+          "at": 10250,
+          "poll": true
+        },
+        {
+          "at": 10500,
+          "poll": true
+        },
+        {
+          "at": 10750,
+          "poll": true
+        },
+        {
+          "at": 11000,
+          "poll": true
+        },
+        {
+          "at": 11250,
+          "poll": true
+        },
+        {
+          "at": 11500,
+          "poll": true
+        },
+        {
+          "at": 11750,
+          "poll": true
+        },
+        {
+          "at": 20000,
+          "hub": {
+            "mine": false,
+            "rev": 11,
+            "state": "thinking",
+            "t": "talk"
+          }
+        },
+        {
+          "at": 21000,
+          "lost": true
+        },
+        {
+          "at": 22000,
+          "welcome": {
+            "mine": false,
+            "rev": 9,
+            "state": "idle",
+            "t": "talk"
+          }
+        },
+        {
+          "at": 30000,
+          "begin": true
+        },
+        {
+          "at": 31000,
+          "lost": true
+        },
+        {
+          "at": 31000,
+          "poll": true
+        },
+        {
+          "at": 31250,
+          "poll": true
+        },
+        {
+          "at": 31500,
+          "poll": true
+        },
+        {
+          "at": 31750,
+          "poll": true
+        },
+        {
+          "at": 32000,
+          "poll": true
+        },
+        {
+          "at": 32250,
+          "poll": true
+        },
+        {
+          "at": 32500,
+          "poll": true
+        },
+        {
+          "at": 32750,
+          "poll": true
+        },
+        {
+          "at": 33000,
+          "poll": true
+        },
+        {
+          "at": 33250,
+          "poll": true
+        },
+        {
+          "at": 33500,
+          "poll": true
+        },
+        {
+          "at": 33750,
+          "poll": true
+        },
+        {
+          "at": 34000,
+          "poll": true
+        },
+        {
+          "at": 34250,
+          "poll": true
+        },
+        {
+          "at": 34500,
+          "poll": true
+        },
+        {
+          "at": 34750,
+          "poll": true
+        },
+        {
+          "at": 35000,
+          "poll": true
+        },
+        {
+          "at": 35250,
+          "poll": true
+        },
+        {
+          "at": 35500,
+          "poll": true
+        },
+        {
+          "at": 35750,
+          "poll": true
+        },
+        {
+          "at": 36000,
+          "poll": true
+        },
+        {
+          "at": 36250,
+          "poll": true
+        },
+        {
+          "at": 36500,
+          "poll": true
+        },
+        {
+          "at": 36750,
+          "poll": true
+        },
+        {
+          "at": 37000,
+          "poll": true
+        },
+        {
+          "at": 37250,
+          "poll": true
+        },
+        {
+          "at": 37500,
+          "poll": true
+        },
+        {
+          "at": 37750,
+          "poll": true
+        },
+        {
+          "at": 38000,
+          "poll": true
+        },
+        {
+          "at": 38250,
+          "poll": true
+        },
+        {
+          "at": 38500,
+          "poll": true
+        },
+        {
+          "at": 38750,
+          "poll": true
+        },
+        {
+          "at": 39000,
+          "poll": true
+        },
+        {
+          "at": 39250,
+          "poll": true
+        },
+        {
+          "at": 39500,
+          "poll": true
+        },
+        {
+          "at": 39750,
+          "poll": true
+        },
+        {
+          "at": 40000,
+          "poll": true
+        },
+        {
+          "at": 40250,
+          "poll": true
+        },
+        {
+          "at": 40500,
+          "poll": true
+        },
+        {
+          "at": 40750,
+          "poll": true
+        },
+        {
+          "at": 41000,
+          "poll": true
+        },
+        {
+          "at": 41250,
+          "poll": true
+        },
+        {
+          "at": 41500,
+          "poll": true
+        },
+        {
+          "at": 41750,
+          "poll": true
+        },
+        {
+          "at": 42000,
+          "poll": true
+        },
+        {
+          "at": 42250,
+          "poll": true
+        },
+        {
+          "at": 42500,
+          "poll": true
+        },
+        {
+          "at": 42750,
+          "poll": true
+        },
+        {
+          "at": 43000,
+          "poll": true
+        },
+        {
+          "at": 43250,
+          "poll": true
+        },
+        {
+          "at": 43500,
+          "poll": true
+        },
+        {
+          "at": 43750,
+          "poll": true
+        },
+        {
+          "at": 44000,
+          "poll": true
+        },
+        {
+          "at": 44250,
+          "poll": true
+        },
+        {
+          "at": 44500,
+          "poll": true
+        },
+        {
+          "at": 44750,
+          "poll": true
+        },
+        {
+          "at": 45000,
+          "poll": true
+        },
+        {
+          "at": 45250,
+          "poll": true
+        },
+        {
+          "at": 45500,
+          "poll": true
+        },
+        {
+          "at": 45750,
+          "poll": true
+        },
+        {
+          "at": 46000,
+          "poll": true
+        },
+        {
+          "at": 46250,
+          "poll": true
+        },
+        {
+          "at": 46500,
+          "poll": true
+        },
+        {
+          "at": 46750,
+          "poll": true
+        }
+      ]
+    },
+    {
+      "name": "an error's time",
+      "out": [
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": ["My brain didn't", "answer. Try", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": ["My brain didn't", "answer. Try", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": ["My brain didn't", "answer. Try", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": ["My brain didn't", "answer. Try", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": ["My brain didn't", "answer. Try", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": ["My brain didn't", "answer. Try", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": ["My brain didn't", "answer. Try", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": ["My brain didn't", "answer. Try", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": ["My brain didn't", "answer. Try", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": ["My brain didn't", "answer. Try", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": ["My brain didn't", "answer. Try", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": ["My brain didn't", "answer. Try", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": ["My brain didn't", "answer. Try", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "My brain didn't answer. Try again?",
+          "texts": ["My brain didn't", "answer. Try", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "hub": {
+            "state": "error",
+            "t": "talk",
+            "text": "My brain didn't answer. Try again?"
+          }
+        },
+        {
+          "at": 0,
+          "poll": true
+        },
+        {
+          "at": 250,
+          "poll": true
+        },
+        {
+          "at": 500,
+          "poll": true
+        },
+        {
+          "at": 750,
+          "poll": true
+        },
+        {
+          "at": 1000,
+          "poll": true
+        },
+        {
+          "at": 1250,
+          "poll": true
+        },
+        {
+          "at": 1500,
+          "poll": true
+        },
+        {
+          "at": 1750,
+          "poll": true
+        },
+        {
+          "at": 2000,
+          "poll": true
+        },
+        {
+          "at": 2250,
+          "poll": true
+        },
+        {
+          "at": 2500,
+          "poll": true
+        },
+        {
+          "at": 2750,
+          "poll": true
+        },
+        {
+          "at": 3000,
+          "poll": true
+        },
+        {
+          "at": 3250,
+          "poll": true
+        },
+        {
+          "at": 3500,
+          "poll": true
+        },
+        {
+          "at": 3750,
+          "poll": true
+        },
+        {
+          "at": 4000,
+          "poll": true
+        },
+        {
+          "at": 4250,
+          "poll": true
+        },
+        {
+          "at": 4500,
+          "poll": true
+        },
+        {
+          "at": 4750,
+          "poll": true
+        },
+        {
+          "at": 5000,
+          "poll": true
+        },
+        {
+          "at": 5250,
+          "poll": true
+        },
+        {
+          "at": 5500,
+          "poll": true
+        },
+        {
+          "at": 5750,
+          "poll": true
+        },
+        {
+          "at": 6000,
+          "poll": true
+        },
+        {
+          "at": 6250,
+          "poll": true
+        },
+        {
+          "at": 6500,
+          "poll": true
+        },
+        {
+          "at": 6750,
+          "poll": true
+        },
+        {
+          "at": 7000,
+          "poll": true
+        },
+        {
+          "at": 7250,
+          "poll": true
+        },
+        {
+          "at": 7500,
+          "poll": true
+        },
+        {
+          "at": 7750,
+          "poll": true
+        }
+      ]
+    }
+  ],
+  "times": [
+    {
+      "errorMs": 3640,
+      "showMs": 2000,
+      "text": "Done."
+    },
+    {
+      "errorMs": 3640,
+      "showMs": 2610,
+      "text": "I'm back. Say it again?"
+    },
+    {
+      "errorMs": 4020,
+      "showMs": 3380,
+      "text": "My brain didn't answer. Try again?"
+    },
+    {
+      "errorMs": 3640,
+      "showMs": 2750,
+      "text": "That changed. Look again."
+    },
+    {
+      "errorMs": 4090,
+      "showMs": 3450,
+      "text": "Update this shrimp to say Yes here."
+    },
+    {
+      "errorMs": 3950,
+      "showMs": 3310,
+      "text": "I'm talking on your other shrimp."
+    },
+    {
+      "errorMs": 4230,
+      "showMs": 3590,
+      "text": "Still no connection. Try again later."
+    },
+    {
+      "errorMs": 10740,
+      "showMs": 10100,
+      "text": "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight."
+    }
+  ]
+}

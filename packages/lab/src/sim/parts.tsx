@@ -127,6 +127,7 @@ export function Screens({
   onButtonDown,
   onTouch,
   onGesture,
+  onContact,
   contentMotion = "morph",
   captions = true,
   bare = false,
@@ -151,6 +152,8 @@ export function Screens({
    * directly (the older stand-in).
    */
   onGesture?: (touch: Touch) => void;
+  /** A finger came down on the glass (`true`) or the last one left it (a resting finger holds a reply). */
+  onContact?: (down: boolean) => void;
   captions?: boolean;
   /** Only the 480 px screen, no captions (`?bare`, for screenshots). */
   bare?: boolean;
@@ -178,7 +181,7 @@ export function Screens({
         under={under}
       />
       {overlay}
-      {onGesture && <TouchSurface onTouch={onGesture} />}
+      {onGesture && <TouchSurface onTouch={onGesture} onContact={onContact} />}
     </Device>
   );
   if (bare) return screen(PANEL_UNIT);
@@ -216,7 +219,14 @@ export function Screens({
  * gesture is decided on release or on crossing a flick's distance, then the page acts on it.
  * In design units, inside the device's scaled screen, over everything drawn there.
  */
-export function TouchSurface({ onTouch }: { onTouch: (touch: Touch) => void }) {
+export function TouchSurface({
+  onTouch,
+  onContact,
+}: {
+  onTouch: (touch: Touch) => void;
+  /** The first finger came down (`true`), the last one left (after the gesture it made). */
+  onContact?: (down: boolean) => void;
+}) {
   const rec = useRef(new Recogniser());
   const contacts = useRef(new Map<number, { x: number; y: number }>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -253,6 +263,7 @@ export function TouchSurface({ onTouch }: { onTouch: (touch: Touch) => void }) {
   const lift = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!contacts.current.delete(e.pointerId)) return;
     feed();
+    if (contacts.current.size === 0) onContact?.(false);
   };
   return (
     <div
@@ -261,7 +272,9 @@ export function TouchSurface({ onTouch }: { onTouch: (touch: Touch) => void }) {
       onPointerDown={(e) => {
         if (e.pointerType === "mouse" && e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
+        const first = contacts.current.size === 0;
         contacts.current.set(e.pointerId, at(e));
+        if (first) onContact?.(true);
         feed();
       }}
       onPointerMove={(e) => {

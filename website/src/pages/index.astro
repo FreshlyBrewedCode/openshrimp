@@ -1,0 +1,228 @@
+---
+import Icons from "../components/Icons.astro";
+import Shrimp from "../components/Shrimp.astro";
+import Reveal from "../components/Reveal.astro";
+import "../styles/landing.css";
+
+const repository = "https://github.com/FreshlyBrewedCode/openshrimp";
+const title = "OpenShrimp — An AI assistant on your desk";
+const description =
+  "Connect your apps, ask by voice, and see live widgets on a tiny desk display. Choose your AI and host it yourself.";
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const temperatures = [31, 27, 42, 38, 53, 64, 61, 73, 84, 98, 89, 82];
+const wave = Array.from(
+  { length: 33 },
+  (_, i) => 15 + 82 * Math.abs(Math.sin(i * 0.65) * Math.sin(i * 0.27)),
+);
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#000000" />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" type="image/svg+xml" href={new URL("favicon.svg", canonical).pathname} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={new URL("social.png", canonical)} />
+    <meta
+      property="og:image:alt"
+      content="Imagine there was a shrimp… The orange OpenShrimp mascot on black."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body>
+    <Icons />
+    <a class="skip" href="#meet">
+      Skip to OpenShrimp
+    </a>
+    <header>
+      <a href="#imagine" class="brand">
+        <svg>
+          <use href="#mark" />
+        </svg>
+        OpenShrimp
+      </a>
+      <a href={repository}>
+        GitHub{" "}
+        <svg>
+          <use href="#out" />
+        </svg>
+      </a>
+    </header>
+    <main>
+      <section id="imagine">
+        <h1>
+          Imagine
+          <br />
+          there was
+          <br />a <em>shrimp...</em>
+        </h1>
+        <div class="art origin">
+          <Shrimp />
+        </div>
+      </section>
+      <section id="connect" class="light">
+        <h2>
+          that brought
+          <br />
+          your apps
+          <br />
+          <em>together,</em>
+        </h2>
+        <div
+          class="art network"
+          role="img"
+          aria-label="Calendar, weather and public transit connect to OpenShrimp"
+        >
+          <svg viewBox="0 0 500 500" class="routes" fill="none" stroke="black" stroke-width="3">
+            <defs>
+              <path
+                id="lines"
+                d="M110 100H213Q250 100 250 137V250H365Q402 250 402 213V151M250 250V368Q250 405 287 405H351M250 250H139Q102 250 102 287V360"
+              />
+            </defs>
+            <use href="#lines" />
+            <use
+              href="#lines"
+              class="flow"
+              stroke="#ff6a3d"
+              stroke-width="8"
+              stroke-linecap="round"
+              stroke-dasharray="1 56"
+            />
+          </svg>
+          <div class="tile date" data-depth=".14">
+            <svg class="icon">
+              <use href="#calendar" />
+            </svg>
+          </div>
+          <div class="tile sky" data-depth="-.08">
+            <svg class="icon">
+              <use href="#weather" />
+            </svg>
+          </div>
+          <div class="tile rail" data-depth=".08">
+            <svg class="icon">
+              <use href="#train" />
+            </svg>
+          </div>
+          <div class="tile time" data-depth="-.12">
+            <svg class="icon">
+              <use href="#clock" />
+            </svg>
+          </div>
+          <div class="tile core">
+            <svg class="static-mark">
+              <use href="#mark" />
+            </svg>
+          </div>
+        </div>
+      </section>
+      <section id="widgets">
+        <h2>
+          turned your
+          <br />
+          morning into
+          <br />
+          <em>live widgets,</em>
+        </h2>
+        <div class="art stack">
+          <div class="pane forecast" data-depth=".26">
+            <div class="label">
+              <svg class="icon">
+                <use href="#weather" />
+              </svg>
+              Weather <small>Now</small>
+            </div>
+            <div class="forecast-value">
+              <strong>16°</strong>
+              <div class="trend" aria-label="Rising temperatures" role="img">
+                {temperatures.map((height) => (
+                  <i style={{ height: height + "%" }} />
+                ))}
+              </div>
+            </div>
+          </div>
+          <div class="pane appointment" data-depth=".04">
+            <div class="label">
+              <svg class="icon">
+                <use href="#calendar" />
+              </svg>
+              Calendar <small>09:00</small>
+            </div>
+            <strong>Design review</strong>
+          </div>
+          <div class="pane departure" data-depth="-.19">
+            <div class="label">
+              <svg class="icon">
+                <use href="#train" />
+              </svg>
+              Next train <small>Platform 2</small>
+            </div>
+            <div class="line">
+              <strong>08:32</strong> <span>Central</span>
+            </div>
+            <div class="stops">
+              <i></i>
+              <i></i>
+              <i></i>
+              <i></i>
+              <i></i>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="voice" class="light">
+        <h2>
+          listened
+          <br />
+          when you
+          <br />
+          <em>spoke,</em>
+        </h2>
+        <div class="art voice">
+          <div class="speech">
+            <div class="request">
+              <svg class="icon" viewBox="0 0 32 32" aria-hidden="true">
+                <rect x="11" y="2" width="10" height="19" rx="5" />
+                <path d="M6 14v2a10 10 0 0 0 20 0v-2M16 26v4M12 30h8" />
+              </svg>
+              <span>
+                “Tell me when to
+                <br />
+                leave for work.”
+              </span>
+            </div>
+            <div class="wave" aria-hidden="true">
+              {wave.map((height, i) => (
+                <i style={{ height: height + "%", animationDelay: -i * 0.19 + "s" }} />
+              ))}
+            </div>
+          </div>
+          <svg
+            class="echo"
+            viewBox="0 0 100 100"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M25 67q-5 7 0 14M19 63q-8 11 0 22M75 67q5 7 0 14M81 63q8 11 0 22" />
+          </svg>
+        </div>
+      </section>
+      <Reveal repository={repository} />
+    </main>
+    <script>
+      import "../scripts/story";
+    </script>
+  </body>
+</html>

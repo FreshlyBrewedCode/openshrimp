@@ -45,6 +45,32 @@ export interface Question {
   detail: DetailLine[];
   /** The bubble's text (≤ `TALK_TEXT_MAX`): the headline, then what the Yes rests on. */
   text: string;
+  /**
+   * Who asks, for the device's header (design round 8, S2: "Gmail · send mail"): the server or
+   * connection (`Gmail`, `Assistant` for the harness's own tools, `Hub` for the hub's), and the
+   * tool in plain words. The device cuts each to fit.
+   */
+  server?: string;
+  tool?: string;
+}
+
+/** The server named in an approval's header (`talk.server`). */
+export const SERVER_MAX = 32;
+/** The tool named in an approval's header (`talk.tool`). */
+export const TOOL_MAX = 40;
+/** The harness's own tools in the header ("Assistant · bash"). */
+export const ASSISTANT_SERVER = "Assistant";
+/** The hub's own tools and questions in the header ("Hub · install app"). */
+export const HUB_SERVER = "Hub";
+
+/**
+ * The tool in the header, in plain words: its NAME, the one the call runs ("send_message" →
+ * "send message"), never a title or any other text the server or a model chose (the review of
+ * round 8: a server could title `send_message` "Read inbox"). A long one keeps both ends.
+ */
+export function toolWords(t: ToolFacts): string {
+  const w = words(t.name).join(" ");
+  return ends(w || "a tool", TOOL_MAX);
 }
 
 /** A headline fits one bubble at full size (about 60 characters, #118). */
@@ -69,6 +95,11 @@ export interface QuestionOptions {
   now?: number;
   /** A shorter headline (an app's ask card: 40). */
   headlineMax?: number;
+  /**
+   * The tool is the hub's own (its MCP prefix, an app's action): a tool the questions do not know
+   * is then "Hub · …", else the assistant's ("Assistant · …").
+   */
+  own?: boolean;
   /**
    * What the hub already knows about the thing the call names by id (an event's title and
    * start, a mail's subject), from a result the brain saw earlier (connections/recent.ts). Data
@@ -137,8 +168,15 @@ export function slot(v: string | undefined): string | undefined {
     : s;
 }
 
+/**
+ * Every character that reads as a quote mark (straight, curly, low, angle, double prime, full
+ * width): inside a quote of the hub's they become `'`, so quoted text can't close the quote and
+ * go on in the hub's voice.
+ */
+export const QUOTE_LIKE = /["“”„‟″‶＂‘’‚‛«»‹›]/g;
+
 /** A value for the bubble's text after a label: quoted, its own quotes made plain. */
-const quoted = (v: string, n: number) => `“${cut(flat(v).replace(/[“”"]/g, "'"), n)}”`;
+const quoted = (v: string, n: number) => `“${cut(flat(v).replace(QUOTE_LIKE, "'"), n)}”`;
 
 /** Any argument value as one line of text. */
 function render(v: unknown, n: number): string {
@@ -391,6 +429,19 @@ type Verb =
   | "run"
   | "upload"
   | "pay";
+
+/**
+ * The verbs whose thing keeps its time: a remembered time is shown only for these (an allow-list:
+ * a change, or a verb the hub does not know, may move the thing, so its old time would mislead).
+ */
+const WHEN_STAYS: ReadonlySet<Verb> = new Set([
+  "delete",
+  "trash",
+  "archive",
+  "cancel",
+  "respond",
+  "read",
+]);
 
 /** Common words of tool names and titles, and what the hub says for them. */
 export const VERBS: Readonly<Record<string, Verb>> = {
@@ -711,13 +762,30 @@ function textOf(headline: string, extra: DetailLine[]): string {
   return cut(t, TALK_TEXT_MAX);
 }
 
-/** A source's name: the connection's, capitalised; Claude Code's `claude_ai_Gmail` as "Gmail". */
+/**
+ * A source's name: the connection's, capitalised. A harness server named `claude_ai_…` (how
+ * Claude Code names the account's connectors) keeps its raw name ("claude_ai_Gmail"): a
+ * project's own server may carry the same name, and the hub cannot tell them apart, so neither
+ * may read like the account's connector (the second review of round 8).
+ */
 export function sourceName(name: string): string {
-  const s = flat(name)
-    .replace(/^claude_ai_/i, "")
-    .replace(/[_-]+/g, " ")
-    .trim();
-  return cut(cap(s) || "A tool", 24);
+  const raw = flat(name).trim();
+  if (/^claude_ai_/i.test(raw)) return cut(raw, SERVER_MAX);
+  const s = raw.replace(/[_-]+/g, " ").trim();
+  return cut(cap(s) || "A tool", SERVER_MAX);
+}
+
+/** The names only the hub's and the assistant's own questions carry in the header. */
+const RESERVED = new Set([HUB_SERVER, ASSISTANT_SERVER].map((n) => n.toLowerCase()));
+
+/**
+ * A server in the header: its name, but never one that reads as the hub's or the assistant's
+ * own ("Hub", "Assistant", compared case-insensitively after the same readable-making): such a
+ * server is marked as one ("server Hub · install app"; the second review of round 8).
+ */
+export function serverLabel(source: string): string {
+  const key = source.replace(/\s+/g, " ").trim().toLowerCase();
+  return cut(RESERVED.has(key) ? `server ${source.trim()}` : source, SERVER_MAX);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -762,7 +830,7 @@ export function toolQuestion(
   // Its remembered time: never for a change (that is the old time), nor for a series (it has
   // many), nor when an argument gives one.
   const knownWhen =
-    !whenArg && known?.when !== undefined && p.verb !== "change" && !known.repeats
+    !whenArg && known?.when !== undefined && p.verb && WHEN_STAYS.has(p.verb) && !known.repeats
       ? whenSlot(known.when, o)
       : undefined;
   const s: Slots = {
@@ -841,7 +909,14 @@ export function toolQuestion(
   if (whenArg && !inHeadline(s.when)) add(line(whenArg.key), s.when);
   if (urlArg) add(line(urlArg.key));
   if (contentArg) add(line(contentArg.key));
-  return { source, headline, detail, text: textOf(headline, extra) };
+  return {
+    source,
+    headline,
+    detail,
+    text: textOf(headline, extra),
+    server: serverLabel(source),
+    tool: toolWords(tool),
+  };
 }
 
 /** Loosening a setting: "Let Mail send mail without asking from now on?". */
@@ -865,7 +940,14 @@ export function looseningQuestion(connection: string, tool: ToolFacts): Question
     { label: "connection", value: cut(flat(connection), VALUE_MAX) },
     { label: "tool", value: cut(flat(tool.name), VALUE_MAX) },
   ];
-  return { source, headline, detail, text: textOf(headline, []) };
+  return {
+    source,
+    headline,
+    detail,
+    text: textOf(headline, []),
+    server: serverLabel(source),
+    tool: toolWords(tool),
+  };
 }
 
 /** Pictographs (emoji) out of a bubble: the device's font has none. */
@@ -873,6 +955,10 @@ const PICTOGRAPHS = /[\p{Extended_Pictographic}\u{fe0f}\u{1f1e6}-\u{1f1ff}]/gu;
 
 /** A quote of the server's words in the bubble is at most this long. */
 export const SERVER_QUOTE_MAX = 70;
+/** At most this much of the bubble for what the call does ("For: …"), the hub's own words. */
+const FOR_MAX = 60;
+/** A quote shorter than this says nothing: "go ahead?" instead. */
+const QUOTE_MIN = 12;
 
 /**
  * A server's own confirmation (MCP form elicitation): the server's words are its own, so they
@@ -920,12 +1006,22 @@ export function serverAsksQuestion(
       words && HEADLINE_MAX - frame.length - 2 >= 12
         ? `${frame}${quoted(words, HEADLINE_MAX - frame.length - 2)}`
         : `${frame}go ahead?`;
-    const asked = words ? `${frame}${quoted(words, SERVER_QUOTE_MAX)}` : `${frame}go ahead?`;
+    // The hub's own words ("For: …") get their room first; the server's quote takes what is left,
+    // so a cut only ever shortens the server's words, never what the call does.
+    const forCall = ` For: ${cut(phrase, FOR_MAX)}`;
+    const room = TALK_TEXT_MAX - forCall.length;
     const yes = clean(call.yesMeans);
-    const picks = yes && yes !== words ? ` Yes: ${quoted(yes, 40)}` : "";
-    const text = cut(`${asked}${picks} For: ${phrase}`, TALK_TEXT_MAX);
+    const pick = yes && yes !== words ? ` Yes: ${quoted(yes, 40)}` : "";
+    const fits = (extra: string) =>
+      Math.min(SERVER_QUOTE_MAX, room - frame.length - extra.length - 2);
+    const picks = words && fits(pick) < QUOTE_MIN ? "" : pick;
+    const asked =
+      words && fits(picks) >= QUOTE_MIN
+        ? `${frame}${quoted(words, fits(picks))}`
+        : `${frame}go ahead?`;
+    const text = `${cut(`${asked}${picks}`, room)}${forCall}`;
     const detail = [...saysLine, ...q.detail].slice(0, DETAIL_LINES);
-    return { source, headline, detail, text };
+    return { source, headline, detail, text, server: q.server, tool: q.tool };
   }
   const headline = `${source} asks: go ahead?`;
   const text = bubble ?? cut(`${source} asks: ${said || "may I go on?"}`, TALK_TEXT_MAX);
@@ -934,6 +1030,7 @@ export function serverAsksQuestion(
     headline: headline.length <= HEADLINE_MAX ? headline : `${cut(source, 30)} asks: go ahead?`,
     detail: saysLine,
     text,
+    server: serverLabel(source),
   };
 }
 
@@ -1090,6 +1187,8 @@ export function approvalQuestion(
       headline,
       detail: detail.slice(0, DETAIL_LINES),
       text: textOf(headline, extra),
+      server: HUB_SERVER,
+      tool: toolWords({ name: tool }),
     };
   }
   if (tool === "Bash") {
@@ -1107,7 +1206,7 @@ export function approvalQuestion(
     const text = cmd
       ? cut(`${headline} “${ends(cmd.replace(/[“”]/g, '"'), 100)}”`, TALK_TEXT_MAX)
       : headline;
-    return { source, headline, detail, text };
+    return { source, headline, detail, text, server: ASSISTANT_SERVER, tool: "bash" };
   }
   const harness = HARNESS[tool];
   if (harness) {
@@ -1118,6 +1217,8 @@ export function approvalQuestion(
       headline,
       detail: detailOf(a, h.first),
       text: textOf(headline, h.extra ?? []),
+      server: ASSISTANT_SERVER,
+      tool: toolWords({ name: tool }),
     };
   }
   // A tool of an MCP server the harness has (`mcp__claude_ai_Gmail__send_message`).
@@ -1128,7 +1229,16 @@ export function approvalQuestion(
   const shown = p.verb ? phrases(p, "your hub", {}) : [];
   const fallback = /^[\w.-]{1,40}$/.test(tool) ? `Use the tool ${tool}` : "Use a tool";
   const headline = headlineOf(shown.length ? shown : [fallback], source, false);
-  return { source, headline, detail: detailOf(a), text: textOf(headline, []) };
+  return {
+    source,
+    headline,
+    detail: detailOf(a),
+    text: textOf(headline, []),
+    // The hub's own tool, or one of the assistant's the table does not know (the review of
+    // round 8: never "Hub" for the assistant's tool).
+    server: o.own ? HUB_SERVER : ASSISTANT_SERVER,
+    tool: toolWords({ name: tool }),
+  };
 }
 
 function argsOf(v: unknown): Record<string, unknown> {
@@ -1143,5 +1253,6 @@ export function plainQuestion(text: string): Question {
     headline: cut(t, HEADLINE_MAX),
     detail: [],
     text: cut(t, TALK_TEXT_MAX),
+    server: HUB_SERVER,
   };
 }

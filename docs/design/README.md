@@ -179,7 +179,8 @@ draw and time them alike.
 
 Round 5's "Stage" (O3, [round 5, grid and overlay](rounds/round-5-grid-overlay.md#decided),
 boards `R5dStage`, `R5dTalkFlow`, `R5dTalk`), **built basic in #118**; a design round follows
-after a few days of use. Its own category: not a widget and not a way for one to arrive, but a
+after a few days of use. (That round is round 8, [round-8-overlay.md](rounds/round-8-overlay.md),
+decided on 2026-12-12; its build, epic #101, folds it in below part by part: the replies, #200; listening, #201; approvals, #202; errors, #203.) Its own category: not a widget and not a way for one to arrive, but a
 layer the OS draws over everything in the widget UI (asks included) from the hub's `talk` state.
 The core (`shrimp_core::overlay`) and the simulator (`sim/overlay.ts`, `Overlay.tsx`) draw it
 from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and `mic`).
@@ -197,25 +198,163 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   up. Listening: a **microphone** (the glyph `mic`, 30, black, in the middle) until the first
   speech, then the level of the voice (the waves; flat dots in a pause, never the microphone
   again in that listen; the playtest: "a microphone first that transitions to the waves when you
-  start speaking"); thinking: three dots, one lifting
-  2 and turning black every 300 ms, then a beat with none; a reply, an approval's question or an
-  error: the text, with a **tail** down to the shrimp (only when the shrimp speaks).
+  start speaking"). **The waves grow out of the microphone** (`R8Listen`, M2): three steps of
+  80 ms, the middle pair at 16, then the next ring at 10, then the outer ring at 6 (`grow`), then
+  the live level; no easing. **Nothing heard** (H2): with no speech the microphone turns `pale`
+  at 6 s and the bubble sinks at 8 s, without a word; when a sentence was sent and no words were
+  found the hub says "I didn't catch that." as a reply that awaits, once, and listens again.
+  Thinking: three dots, one lifting
+  2 and turning black every 300 ms, then a beat with none; after the hub's cap cut the listen,
+  one dim line under them, **"Stopped at 30 s"** (15 / 600, `dimOnWhite`), for as long as it
+  thinks. A reply, an approval's question or an
+  error: the text, with a **tail** down to the shrimp (only when the shrimp speaks). **A reply
+  with no text is the nod** (`R8Done`, N1): a check (`markCheck`, 34) in the dots' box (46 × 24),
+  no tail, for 1.2 s; left and right send it away, middle does nothing. The scene underneath
+  stays as it is (the widget the reply made is already there).
 - **Text:** 17 / 600 (line 21), up to three lines in 176 units; longer, **15 (the floor, line
-  19), up to four lines**; longer still, **pages of four lines at 15** that turn by themselves
-  at reading pace (each page a message's time: 4 s + 1.5 s per further line) and start again; a
-  page that goes on ends in " …". The bubble keeps the width of its widest page.
+  19), up to four lines**; longer still, **parts of three lines at 17** (design round 8's F2),
+  at most three: a part ends where a sentence ends when the rest still fits the parts that are
+  left, else it holds as many words as its lines take; a last part that cannot hold the rest ends
+  in " …". Each part shows once (they never start again). The bubble keeps the size of its
+  largest part, so its bottom edge and the bar never move; the text sits at its top.
+- **Time on screen** (`R8Reply`): **1 s + 70 ms a character, at least 2 s**, each part its own
+  (German or English, the rule counts characters; an error the same, at least 3 s). A reply shows it as **the bar**: 4 high
+  (radius 2), 8 under the text, as wide as the text (at least 60), track `trackOnWhite`, fill
+  black, filling in steps of 100 ms. A reply in parts has **one segment a part** (4 apart; P2:
+  the earlier full, the one on show filling, the later empty; no "2/3": three segments are
+  counted at a glance). After the last part a reply that ends closes; one that awaits waits for
+  the hub (which turns it to listening). **A reply that awaits** (W2) ends its bar in the small
+  microphone (`mic`, 14, `micSmall`): the row is 14 high, the bar centred in it and 7 short of
+  the microphone; when the bar is full the microphone opens. It is one bubble: the reply tool
+  refuses an awaiting text over 85 characters.
+- **Hold to pause:** a finger resting on the glass holds the bubble (from the moment it lands;
+  a tap still acts on release), and so does the middle button (press again: it goes on). Let
+  go, the bar runs on with at least 1 s left. Nothing marks the pause (a mark would make the
+  layout jump): the bar stands still. A held bubble runs on by itself after 30 s.
+- **Icons in a bubble** sit centred between the bubble's top edge and the bar's top (its bottom
+  edge when it has no bar): one rule for the microphone, the warning mark and the rest.
 - **An approval:** **No** (outlined) under the left button and **Yes** (filled) under the right,
-  pills of 56 × 28 at the top edge (centred at 60 and 180, 6 from the top).
+  pills of 56 × 28 at the top edge (centred at 60 and 180, 6 from the top). Since round 8
+  (`R8Approve`, S2) the bubble that asks is **orange** (the "needs you" surface; its tail too),
+  the text black, and it leads with **who asks**: "Gmail · send mail" (the server or connection
+  and the tool in plain words; the harness's own tools as "Assistant · bash", the hub's as
+  "Hub · …") at 15 / 600 in `orangeHalf`, 4, then the question at 17 on two lines. **The
+  header names the tool the call runs:** its words come from the tool's own name (separators
+  to spaces, lower case), never from a title or a description the server or a model chose, so
+  a server that calls `send_message` "Read inbox" still shows "send message". A tool the hub
+  does not know keeps the name "Assistant". **"Hub" and "Assistant" are reserved** for the
+  hub's and the assistant's own questions: a server whose name reads so (any case) is marked
+  as one, "server hub · install app" (the second review of round 8). A server whose name
+  starts with `claude_ai_` keeps its raw name, "claude_ai_Gmail": the hub cannot tell the
+  account's connector from a project's own server of the same name. Each part of the header fits 176: the shorter whole when it takes
+  at most half, else each to half; the server is cut at its end, the tool **in the middle**
+  (both its ends stay, as a command's). **Nothing the hub put into an approval is out of
+  reach:** a question longer than two lines shows its **head and its tail** (the start, then
+  … and the longest end that fits, from a word's start: "Run curl and more?", "…rm -rf
+  ~/projects"), and the whole of it is in the detail. **Yes waits for what was cut** (the second
+  review of round 8: the words a Yes rests on belong on the screen that asks for it): a
+  question the bubble cut has a bar under it, one segment for the bubble (full) and one for
+  each page of the detail, filled as each page is shown; the middle pill (more) is the way
+  there. Yes is off (as for a question in parts) until the detail's last page has been on
+  show; No answers always. Nothing cut, no bar, and Yes answers as before. Where a count of a turn's approvals would go
+  (round 8's I1, not built) is before that header. **The detail:** when the hub has labelled
+  lines (or the bubble had to cut the question), a third, quiet pill (40 × 28 at x 120, black,
+  a 2-unit border in `off`, three dots in `dim`) sits under the middle button; the middle
+  button or a tap on the bubble opens the detail: lines of 15, the label in `orangeHalf` (cut
+  to half the width), 8, the value in black, all of it as the device received it, wrapped
+  onto as many rows as it needs; then the cut question, whole. (The hub bounds what it sends:
+  a value at 200 characters, a command at 600 keeping both ends, and at most 8 lines, the
+  eighth "N more" when there are more; the phone and the CLI show the same question with
+  every line.) Four rows make a page; when there is more than one the
+  bar's segments count them, and the middle button (or the tap) turns to the next. On the last
+  page the pill turns to a back arrow (`holdBack`); again: back. Yes and No answer from either
+  view. **Got it:** the chosen pill fills with a check (the other goes `off`) for 400 ms over
+  the thinking dots, and **no press acts** while it shows (a second left press would cancel
+  the turn). **The question guard** (`QuestionGuard`, round 8's review): a question takes an
+  answer only from an input that **began** (the button went down, the finger landed) once it
+  had been on screen 400 ms: after the shrimp is up when it opens the overlay, from the moment
+  it cut in when it follows another. A new question is one with another id, other words, or
+  one that follows anything but a question (a hub that names no id included). The hub keeps a
+  backstop: a device's Yes or No that arrives sooner than the rise and 400 ms after the
+  question was sent to that device is refused and logged, and the question shows there again
+  (the phone app and the CLI are not devices: their answers are not held back). A press or a touch that began before does nothing, even
+  when it is let go later; an input whose start is unknown answers nothing. The middle button
+  (more) is no answer and works at once. A second button going down while one is held cancels
+  the first if nothing has acted yet (so a stray press never becomes an answer). **One rhythm**
+  (I2): the turn's next question cuts into the bubble that is up (the shrimp does not sink
+  between them). An approval is Yes or No for this call only: no "always allow" is offered (I3),
+  nothing answers for you (I4, I5); the brain is handed the time so it never asks to run a
+  command for it (I6).
+  **A question longer
+  than one bubble** (laid out like a reply: parts of three lines of 17) turns its parts by
+  itself, each its time on screen and then from the first again, the bar's segments counting
+  them; the middle button (or a tap on the bubble) turns to the next at once when there is no
+  detail. **Yes is off**
+  (black, its border and label in `dimOnWhite`) and answers nothing until the last part has been
+  on show; No answers always. (The review of round 8: a hub without round 8's header sends the
+  whole question as the bubble's text, and its end is what the Yes rests on.) Past three parts
+  the last ends in …; the whole question is then in the detail, and Yes waits for that too.
+- **An error** (`R8Errors`, E2 and E3's eye): the shrimp's short sentence (what happened, then
+  what to do; no codes, no "error"), led by the system's **warning mark** (`badgeWarning`, 20,
+  white ring, black triangle, white "!"; 8 before the words, which wrap in 146), the bar under
+  it across the bubble's content, and the shrimp's eye a **cross** (two strokes of 4, 3.2 wide).
+  No red, no orange. It stays its words' time (the reply rule, at least 3 s) and goes by itself,
+  saying nothing; left and right close it, the middle button listens again at once (not where
+  listening cannot help: a refused listen, voice not set up, the link still down). Where the fix
+  is elsewhere a dim line under the words says where (15, `dimOnWhite`, 4 below): voice not set
+  up names `openshrimp voice setup`. The texts (the hub's, and the device's own for the link):
+
+  | What happened                           | The bubble says                          | Then                                   |
+  | --------------------------------------- | ---------------------------------------- | -------------------------------------- |
+  | the link dropped, listening or thinking | I lost the connection. One moment.       | waits up to 10 s, no bar               |
+  | the link is back in time (own press)    | I'm back. Say it again?                  | a reply that awaits; listens by itself |
+  | the link stays down                     | Still no connection. Try again later.    | its time with the bar, then closes     |
+  | voice is not set up                     | Voice isn't set up yet. (and where)      | closes                                 |
+  | voice failed this once                  | I couldn't hear you just now. Try again? | closes; middle listens                 |
+  | sent, but no words in it                | I didn't catch that.                     | a reply that awaits: listens again     |
+  | the brain failed or timed out           | My brain didn't answer. Try again?       | closes; middle listens                 |
+  | the cap cut the sentence                | (the dots) Stopped at 30 s               | thinks on                              |
+
+  **The link drop in two steps:** the device shows "I lost the connection. One moment." and
+  waits (its buttons close it, nothing more). When the hub comes back within 10 s and has
+  nothing going on, the device itself says "I'm back. Say it again?" as a reply that awaits,
+  and at its end opens its microphone (left closes it and tells the hub nothing); when the hub
+  has something on, that shows instead. After 10 s it says "Still no connection. Try again
+  later." and goes. **The microphone that opens by itself is bounded** (the review of round 8):
+  - **Who:** only the device whose own press started the listen (the double press, the middle
+    button) or ended it and sent the sentence. A device that only showed the exchange (another
+    device's listen or sentence, a typed one) shows the first step and, when the link is back,
+    lets it go: no microphone nobody here pressed for.
+  - **When:** only if the link dropped while that listen was on, or after the person sent it and
+    before the hub answered anything (a reply, a question, an error spends the press); and only
+    when the link is back within the 10 s wait.
+  - **Once:** at most one automatic listen per press of the person. The automatic listen arms
+    nothing (nor does the device's own 35 s cap ending it), so a link that drops again ends in
+    words only, however often it flaps; the person's next press arms it again.
+  - **Where the audio goes:** the automatic listen is an ordinary `listen-start` on the new link,
+    to the hub that just welcomed the device, and streams only while the overlay shows it
+    listening, as any listen. Nothing from before the drop is kept or sent again (what was said
+    is gone, and the bubble says so by asking).
+
 - **Buttons while it is open** (they never reach the scene; a hold means nothing there):
 
-  | The overlay               | Left          | Middle               | Right         |
-  | ------------------------- | ------------- | -------------------- | ------------- |
-  | listens                   | dismisses     | sends (`listen-end`) | —             |
-  | thinks                    | dismisses     | —                    | —             |
-  | shows a reply that ends   | sends it away | sends it away        | sends it away |
-  | shows a reply that awaits | dismisses     | listens now          | —             |
-  | asks for approval         | No            | —                    | Yes           |
-  | shows an error            | closes        | closes               | closes        |
+  | The overlay               | Left          | Middle                                   | Right                                     |
+  | ------------------------- | ------------- | ---------------------------------------- | ----------------------------------------- |
+  | listens                   | dismisses     | sends (`listen-end`)                     | —                                         |
+  | thinks                    | dismisses     | —                                        | —                                         |
+  | shows a reply that ends   | sends it away | holds it (again: on)                     | the next part; on the last, sends it away |
+  | shows a reply that awaits | dismisses     | listens now                              | —                                         |
+  | asks for approval         | No            | more / back (detail), else the next part | Yes (once every part has shown)           |
+  | shows an error            | closes        | listens again                            | closes                                    |
+
+  Touch while a reply that ends shows: a tap turns to the next part (on the last it sends it
+  away), a flick down sends it away; a finger that rests holds it (above).
+
+  After the spoken playtest: a middle press within 500 ms of this device's listen opening is the
+  second press of a double press (the person's habit to talk) and does nothing, so a double press
+  on a reply that awaits listens instead of sending an empty listen; and on a listening this
+  device only shows (another device's, or the hub's after the link came back) the middle press
+  listens here, as the double press does: it never sends a listen nothing was recorded for.
 
 - **Opening:** a double press of the middle button (the second press within 250 ms of the first
   one's release) opens it listening as the second press goes down; every single middle press
@@ -225,12 +364,20 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   message's time), the device the exchange belongs to (it opened it or sent the last sentence)
   opens its microphone by itself, as after the double press (the microphone again, the same 8 s).
 - **The microphone closes:** after 30 s of listening (the hub's cap) the overlay shows the dots
-  at once, as after the middle press, so nobody talks on into a closed microphone. When the link
-  drops while it listens or thinks, the error bubble says "I lost the connection. Try again."
-  and closes after 5 s; anything else just closes.
-- **Timing:** a listening overlay closes after 8 s without speech (on the device that opened it);
-  an error bubble after 5 s; a reply that ends after 4 s (a longer one: a message's time); a reply
-  that awaits turns to listening after a message's time.
+  at once, as after the middle press, so nobody talks on into a closed microphone, with
+  "Stopped at 30 s" under them (above). **The cap coming** (`R8Listen`, C1): from 25 s a bar
+  fills under the waves, full at 30 s: the same bar as a reply's (4 high, 8 under the level, its
+  width), so the bubble grows by 12 while it shows; the waves stay black and keep following the
+  voice. It steps every 100 ms. (Built first as the bars going pale one by one; round 8 chose
+  the bar, the overlay's one word for time.) When the link
+  drops while it listens or thinks, the link drop's two steps follow (above); anything else just
+  closes.
+- **Timing:** a listening overlay turns its microphone pale at 6 s and closes after 8 s without
+  speech (on the device that opened it);
+  an error and a reply by their time on screen (above), on the device's own clock: it
+  tells the hub (`shown`, `hold`; packages/protocol, "The reply's clock"), whose own timer stays
+  as the backstop (and the timing for firmware before round 8: 4 s, a longer one a message's
+  time of 4 s + 1.5 s a further line).
 - **Open, for the design round:** the right button while it listens or thinks; sending after a
   pause; the level without a microphone; the dim at half on the AMOLED; moves under the overlay
   on a faster board (the S3; the C6 cuts).
@@ -882,8 +1029,8 @@ is superseded by ADR 0010).
 
 The phone app's language: design round 6, **A · Ember refined**, chosen on 2026-12-09 and
 confirmed on 2026-12-10 ([#106](https://github.com/FreshlyBrewedCode/openshrimp/issues/106);
-the round and its boards `R6rLight`, `R6rDark`, `R6rOnboarding`, `R6rHome`, `R6rOpen` on the
-branch `design/round-6-mobile`, PR #112). The user's later changes win over the boards: no copy
+[round-6-mobile.md](rounds/round-6-mobile.md) and its boards `R6rLight`, `R6rDark`,
+`R6rOnboarding`, `R6rHome`, `R6rOpen`). The user's later changes win over the boards: no copy
 of the shrimp's screen after pairing; a shrimp's screen as a thumbnail only on Shrimps and the
 home stack; a loosening on the phone applies at once with an undo, and one the agent asks for is
 an ordinary ask (#104). Built in `packages/app` ([agents/app.md](../agents/app.md)).
@@ -922,9 +1069,19 @@ an ordinary ask (#104). Built in `packages/app` ([agents/app.md](../agents/app.m
 
 ## Board index
 
-Most relevant first: round 7 (`R7Build`, `R7Splash`, `R7Pair`, `R7Empty`, `R7TouchRules`,
+Most relevant first. Decided, not built yet (the round documents say what the user decided,
+which wins over their boards): round 9, widgets (`R9Life`, `R9Dismiss`, `R9Clear`, `R9Shelf`,
+`R9Pile`; [round-9-widgets.md](rounds/round-9-widgets.md); the boards are not yet reworked for
+the user's changes), round 8, the overlay (`R8Listen`, `R8Behind`, `R8Reply`, `R8Approve`,
+`R8Errors`, `R8Done`, `R8Build`; [round-8-overlay.md](rounds/round-8-overlay.md)). In this
+language: round 7 (`R7Build`, `R7Splash`, `R7Pair`, `R7Empty`, `R7TouchRules`,
 `R7TouchTargets`, `R7TouchOptions`; [round-7-touch-splash-pairing.md](rounds/round-7-touch-splash-pairing.md)), round 5 refined (`R5bSizes`, `R5bLen*`, `R5bCompare`, `R5bOutcomes`,
 `R5bMixed`, `R5bIcons`, `R5bMoments`; [round-5.md](rounds/round-5.md)), round 4 (`R4Outcome`, `R4Handoff`, `R4Elements`, `R4Motion-frame1..4`),
 round 3 (`R3Stack`, `R3Ladder`, `R3Elements`, `R3Motion-frame1..5`), round 2 (`R2Split`,
 `R2Motion-frame1..5`, `R2Status` (palette A chosen), `R2Shrimp`), round 1 (`Main`,
 `Perimeter`, `Signal`, `Mascot`, `DotMatrix`, `Terminal`, `Instrument`, `Headline`).
+
+The phone ([Phone](#phone)): round 6 (`R6rLight`, `R6rDark`, `R6rOnboarding`, `R6rHome`,
+`R6rOpen`, `R6rTrueLight`, `R6rTrueDark`; the first pass's four directions `R6aEmber`,
+`R6bGlass`, `R6cMaterial`, `R6dHybrid` and `R6Screen1..5` as history;
+[round-6-mobile.md](rounds/round-6-mobile.md)).

@@ -73,6 +73,7 @@
         default = pkgs.mkShell {
           packages = [
             (mkBun pkgs)
+            pkgs.nodejs_24 # Astro CLI
             # Channel, components and targets come from rust-toolchain.toml, so
             # the shell and anything else reading that file stay in step.
             (pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml)

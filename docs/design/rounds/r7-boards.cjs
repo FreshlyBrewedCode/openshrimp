@@ -795,4 +795,5 @@ if (require.main === module) {
   }
   console.log(all.length, 'boards written:', all.map((b) => b.file).join(' '));
 }
-module.exports = { PAIR_URI, qr, frames: { e1: e1(), e2: e2(), e3: e3() } };
+// The pieces round 8 builds on (r8-boards.cjs): the blue annotations and the page furniture.
+module.exports = { PAIR_URI, qr, frames: { e1: e1(), e2: e2(), e3: e3() }, BLUE, ann, finger, chip, zone, flick, rows3, h2, rules, R7CSS };

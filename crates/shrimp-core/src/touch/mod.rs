@@ -14,7 +14,7 @@
 //!   the picture is smaller), a pane, the roster of the grid (not built yet), or nothing.
 //! - [`rules`]: the round's table, a gesture and what is on screen to an [`rules::Action`] (the
 //!   scene, the control centre); the overlay's share is [`crate::overlay::Overlay::touch`].
-//! - [`cst92xx`]: the C6 board's touch controller (Hynitron CST9217 / CST9220): its report
+//! - [`cst92xx`]: the C6 board's touch controller (a Hynitron CST9220, CST92xx family): its report
 //!   parsed and placed on the screen. The firmware's driver does the bus.
 //!
 //! The simulator follows the same numbers (`metrics.Touch` in `tokens.json`) and the same

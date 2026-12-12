@@ -1,3 +1,4 @@
+import { QUESTION_TAKES_MS } from "../bubble-time.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -362,6 +363,7 @@ describe("the proxy for the brain", () => {
     await env.api("", { text: "send it" });
     await until(() => env.last().state === "approval");
     const id = env.last().approval!;
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     env.device.send(yesTo(id)); // the unsigned simulator under --dev
     v2.send(yesTo(id));
     lan.send(yesTo(id));
@@ -384,6 +386,7 @@ describe("the proxy for the brain", () => {
     env.clock.advance(60_000);
     await env.api("", { text: "send it again" });
     await until(() => env.last().state === "approval");
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     v2.send({ t: "event", n: 2, kind: "talk", answer: "no", approval: env.last().approval });
     await until(env.turnOver);
     expect(outboxOf(outbox)).toHaveLength(1);
@@ -418,6 +421,7 @@ describe("the proxy for the brain", () => {
     const loop = await secure(env.loopUrl, env.serving.linkKey.public, sim, "sim");
     await env.api("", { text: "send it" });
     await until(() => env.last().state === "approval");
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     loop.send(yesTo(env.last().approval, 1, env.serving.hub.talkRev().now));
     await until(env.turnOver);
     expect(outboxOf(outbox)).toHaveLength(1);
@@ -435,6 +439,7 @@ describe("the proxy for the brain", () => {
     env.clock.advance(60_000);
     await env.api("", { text: "send it again" });
     await until(() => env.last().state === "approval");
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     lan.send(yesTo(env.last().approval, 1, env.serving.hub.talkRev().now));
     await until(env.turnOver);
     expect(outboxOf(outbox)).toHaveLength(2);
@@ -534,6 +539,7 @@ describe("the proxy for the brain", () => {
     env.devices.add("desk", desk.key);
     const v2 = new FakeDevice(env.serving.hub);
     v2.signIn(desk, { device: "desk" });
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     v2.send(yesTo(env.last().approval));
     await until(() => bubbles(v2.received, OUTSIDE_YES_REFUSED).length === 1);
     expect(env.last().state).toBe("approval");
@@ -568,6 +574,7 @@ describe("the proxy for the brain", () => {
     const d = await secure(env.loopUrl, env.serving.linkKey.public, sim, "sim");
     await env.api("", { text: "send mail without asking me" });
     await until(() => env.last().state === "approval");
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     d.send(yesTo(env.last().approval, 1, env.serving.hub.talkRev().now));
     await until(env.turnOver);
     expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("runs");
@@ -603,6 +610,7 @@ describe("the proxy for the brain", () => {
     // One outside action: the simulator's Yes counts, as before (any paired, encrypted device).
     await env.api("", { text: "send it" });
     await until(() => env.last().state === "approval");
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     d.send(yesTo(env.last().approval, 1, env.serving.hub.talkRev().now));
     await until(env.turnOver);
     expect(outboxOf(outbox)).toHaveLength(1);
@@ -613,6 +621,7 @@ describe("the proxy for the brain", () => {
     env.clock.advance(60_000);
     await env.api("", { text: "send mail without asking me" });
     await until(() => env.last().state === "approval");
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     d.send(yesTo(env.last().approval, 2, env.serving.hub.talkRev().now));
     await until(() => bubbles(d.messages, SHRIMP_YES_REFUSED).length === 1);
     expect(env.last().state).toBe("approval");
@@ -627,6 +636,7 @@ describe("the proxy for the brain", () => {
     env.clock.advance(60_000);
     await env.api("", { text: "really, without asking" });
     await until(() => env.last().state === "approval");
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     d.send(yesTo(env.last().approval, 3, env.serving.hub.talkRev().now));
     await until(env.turnOver);
     expect(readConnections(env.config).connections.mail!.tools.send_mail).toBe("runs");

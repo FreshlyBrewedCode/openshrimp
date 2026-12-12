@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Piling up</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:22px;width:240px}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background:#000;color:#F4EFE8;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'Space Grotesk',sans-serif}
+.full{position:absolute;inset:0;box-sizing:border-box;padding:0 30px;display:flex;flex-direction:column;justify-content:center}
+.stack{position:absolute;inset:0;display:flex;flex-direction:column;gap:2px;background:#000}
+.pane{box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;padding:0 30px;flex:none}
+.r{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 30px;flex:none}
+.k{font-size:15px;font-weight:600;line-height:1.25}
+.v{font-weight:700;letter-spacing:-0.03em}
+.lab{font-size:12px;line-height:15px;font-weight:700;letter-spacing:0.08em}
+.det{font-size:16px;line-height:22px;font-weight:500}
+.m{display:flex;align-items:center;gap:7px}
+.r .k,.r .v{white-space:nowrap}
+.el{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.btns{display:flex;gap:10px}
+.btn{flex:1;height:46px;box-sizing:border-box;border-radius:23px;border:2px solid;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:17px}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{font-weight:400;color:#5a5a5a}
+.tag{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A}
+.grid{display:grid;grid-template-columns:240px 240px;gap:52px 88px;padding:0 20px}
+.q{font:400 14px/20px Inter,sans-serif;color:#3a3a3a;margin:0}
+.q b{color:#111;font-weight:600}
+.nm{font-size:15px;line-height:19px;font-weight:600;white-space:nowrap;min-width:0}
+.tm{font-size:14px;line-height:18px;font-weight:500;white-space:nowrap;flex:none}
+.btn{white-space:nowrap}
+.sp{box-shadow:0 0 0 1px #0a0a0b;font-family:'Space Grotesk',sans-serif}
+.note{font:400 12px/16px Inter,sans-serif;color:#5a5a5a;width:240px;margin-top:7px;min-height:32px}
+.note b{font-weight:600;color:#161616}
+.rowlab{font:700 11px/15px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A;width:64px;flex:none;padding-top:4px}
+.rowlab span{display:block;font-weight:500;color:#5a5a5a;letter-spacing:0}
+.mx{display:flex;flex-direction:column;gap:16px}
+.mxr{display:flex;gap:32px;align-items:flex-start}
+.colh{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#161616;width:240px}
+.colh span{display:block;font-weight:400;letter-spacing:0;color:#5a5a5a}
+.h2{font:600 20px/26px 'Space Grotesk',sans-serif;color:#111;margin:0}
+.rules{display:flex;flex-direction:column;gap:8px}
+.wide{display:grid;gap:44px 40px}
+table.t{border-collapse:collapse;font:400 13px/18px Inter,sans-serif;color:#3a3a3a}
+table.t th{font-weight:600;color:#111;text-align:left;padding:6px 14px 6px 0;border-bottom:1px solid #bdbdbd}
+table.t td{padding:6px 14px 6px 0;border-bottom:1px solid #d4d4d2;vertical-align:middle}
+.yes{font-weight:700;color:#111}.no{color:#a0a0a0}
+.tile{display:flex;align-items:center;justify-content:center;flex:none;position:relative}
+.gn{font-weight:700;letter-spacing:-0.02em;white-space:nowrap}
+.gt{font-weight:500;white-space:nowrap}
+.leg{display:flex;gap:8px 22px;align-items:center;flex-wrap:wrap;font:400 13px/18px Inter,sans-serif;color:#3a3a3a}
+.lg{display:inline-block;width:14px;height:14px;box-sizing:border-box;vertical-align:-2px;margin-right:6px}
+table.t td{vertical-align:top}
+code{font:500 12px/18px ui-monospace,Menlo,monospace;color:#111}
+.lives{display:flex;flex-direction:column;gap:30px}
+.lf{display:flex;flex-direction:column;gap:12px}
+.lf h3{font:600 16px/22px 'Space Grotesk',sans-serif;color:#111;margin:0;padding:0 20px}
+.lc{display:flex;flex-direction:column;gap:8px;width:240px}
+.lc .cap{margin-top:2px}
+.gone{width:240px;box-sizing:border-box;border:2px dashed #b4b4b1;border-radius:14px;display:flex;align-items:center;justify-content:center;text-align:center;font:500 13px/18px Inter,sans-serif;color:#5a5a5a;padding:0 20px}
+.tl{display:flex;flex-direction:column;gap:8px;padding:0 20px}
+.tlr{display:flex;align-items:center;gap:14px}
+.tll{width:132px;flex:none;font:600 12px/16px Inter,sans-serif;color:#111}
+.tlb{flex:1;display:flex;gap:2px;min-width:0}
+.tls{height:36px;min-width:0;box-sizing:border-box;border-radius:5px;display:flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;overflow:hidden;font:600 11px/13px Inter,sans-serif;background:#111;color:#F4EFE8;padding:0 6px}
+.tls.o{background:#FF6A3D;color:#000}
+.tls.w{background:#F4EFE8;color:#111;box-shadow:inset 0 0 0 1px #bdbdbd}
+.tls.g{background:#2A2826;color:#F4EFE8}
+.tls.x{background:transparent;color:#5a5a5a;box-shadow:inset 0 0 0 1px #c4c4c2}
+</style>
+</helmet>
+<div style="width: 920px; height: 2522px; box-sizing: border-box; padding: 56px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 40px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ROUND 9 · WIDGETS · 5 · LIMITS AND AGEING</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">Piling up</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">Most of what piled up was already over: an answer from an hour ago, a countdown at zero, the check of a reminder. So the first answer to piling up is ageing, not a smaller limit. Then: how many panes, who gives way first, and how this meets the grid "Hero and roster".</p>
+</div>
+<h2 class="h2">The same afternoon, twice</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">AS BUILT</div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="r" style="background:#000;color:#F4EFE8;height:30px;position:relative;padding-top:8px;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="weather"><circle cx="8" cy="8" r="5" fill="#F4EFE8"/><path d="M8 21.4a4.6 4.6 0 0 1-.6-9.2 6.2 6.2 0 0 1 11.8 1.5 3.9 3.9 0 0 1-.6 7.7z" fill="#F4EFE8" stroke="#000" stroke-width="1.8"/></svg></div><div class="nm">Weather</div></div><div class="v" style="font-size:15px;letter-spacing:-0.01em">7° and lig…</div></div><div class="r" style="background:#1A1816;color:#F4EFE8;height:30px;position:relative;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="weather"><circle cx="8" cy="8" r="5" fill="#F4EFE8"/><path d="M8 21.4a4.6 4.6 0 0 1-.6-9.2 6.2 6.2 0 0 1 11.8 1.5 3.9 3.9 0 0 1-.6 7.7z" fill="#F4EFE8" stroke="#1A1816" stroke-width="1.8"/></svg></div><div class="nm">Weather</div></div><div class="tm" style="color:#8A8580">3m</div></div><div class="r" style="background:#000;color:#F4EFE8;height:30px;position:relative;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#F4EFE8"/><circle cx="12" cy="13.6" r="8.6" fill="#F4EFE8"/><path d="M12 9v5l3.2 2" stroke="#000" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm">Pasta</div></div><div class="v" style="font-size:15px;letter-spacing:-0.01em">0:00</div><div style="position:absolute;left:0;bottom:0;height:3px;width:100%;background:#F4EFE8"></div></div><div class="r" style="background:#1A1816;color:#F4EFE8;height:30px;position:relative;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="reminder"><path d="M12 2.2a6.6 6.6 0 0 1 6.6 6.6v4.6l2 3.4a1 1 0 0 1-.9 1.5H4.3a1 1 0 0 1-.9-1.5l2-3.4V8.8A6.6 6.6 0 0 1 12 2.2z" fill="#F4EFE8"/><path d="M9.2 20h5.6a2.9 2.9 0 0 1-5.6 0z" fill="#F4EFE8"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#1A1816"/><circle cx="24" cy="24" r="24" fill="#F4EFE8"/><path d="M14 25l7 7 13-15" fill="none" stroke="#1A1816" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div class="nm">Reminders</div></div><div class="tm" style="color:#8A8580">2m</div></div><div class="r" style="background:#2A2826;color:#F4EFE8;height:80px;position:relative;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#F4EFE8"/><circle cx="12" cy="13.6" r="8.6" fill="#F4EFE8"/><path d="M12 9v5l3.2 2" stroke="#2A2826" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm">Pomodoro</div></div><div class="v" style="font-size:28px;">18:20</div><div style="position:absolute;left:0;bottom:0;height:3px;width:27%;background:#F4EFE8"></div></div><div class="r" style="background:#000;color:#F4EFE8;height:30px;position:relative;padding-bottom:8px;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="mail"><rect x="2.2" y="4.6" width="19.6" height="14.8" rx="3.4" fill="#F4EFE8"/><path d="M5.6 8.6l6.4 5 6.4-5" stroke="#000" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm">Mail</div></div><div class="v" style="font-size:15px;letter-spacing:-0.01em">3 unread</div></div></div></div><div class="cap">Today <span>· the weather, the weather again for tomorrow, a countdown at zero, its reminder's check, Pomodoro, the mail count. Four of six are over; a seventh widget would wait unseen</span></div></div>
+<div class="cell"><div class="tag">PROPOSED · THE SAME MOMENT</div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="pane" style="background:#2A2826;color:#F4EFE8;height:119px;position:relative;padding-top:8px;"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#F4EFE8"/><circle cx="12" cy="13.6" r="8.6" fill="#F4EFE8"/><path d="M12 9v5l3.2 2" stroke="#2A2826" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm" style="flex:1">Pomodoro</div></div><div class="v" style="font-size:48px;line-height:50px;margin-top:3px;white-space:nowrap">18:20</div></div><div class="pane" style="background:#000;color:#F4EFE8;height:119px;position:relative;padding-bottom:8px;"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="mail"><rect x="2.2" y="4.6" width="19.6" height="14.8" rx="3.4" fill="#F4EFE8"/><path d="M5.6 8.6l6.4 5 6.4-5" stroke="#000" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm" style="flex:1">Mail</div></div><div class="v" style="font-size:48px;line-height:50px;margin-top:3px;white-space:nowrap">3<span style="font-size:0.5em;margin-left:5px;letter-spacing:0">unread</span></div></div></div></div><div class="cap">With the rules <span>· the second weather replaced the first and both aged out; the timer left with its "Done". What is left is what is alive</span></div></div>
+<div class="cell"><div class="tag">PROPOSED · A RESULT ARRIVES</div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="r" style="background:#2A2826;color:#F4EFE8;height:78.67px;position:relative;padding-top:8px;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#F4EFE8"/><circle cx="12" cy="13.6" r="8.6" fill="#F4EFE8"/><path d="M12 9v5l3.2 2" stroke="#2A2826" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm">Pomodoro</div></div><div class="v" style="font-size:28px;">18:20</div><div style="position:absolute;left:0;bottom:0;height:3px;width:27%;background:#F4EFE8"></div></div><div class="r" style="background:#000;color:#F4EFE8;height:78.67px;position:relative;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="mail"><rect x="2.2" y="4.6" width="19.6" height="14.8" rx="3.4" fill="#F4EFE8"/><path d="M5.6 8.6l6.4 5 6.4-5" stroke="#000" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm">Mail</div></div><div class="v" style="font-size:28px;">3<span style="font-size:0.5em;margin-left:5px;letter-spacing:0">unread</span></div></div><div class="pane" style="background:#F4EFE8;color:#000;height:78.67px;position:relative;padding-bottom:8px;"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="weather"><circle cx="8" cy="8" r="5" fill="#000"/><path d="M8 21.4a4.6 4.6 0 0 1-.6-9.2 6.2 6.2 0 0 1 11.8 1.5 3.9 3.9 0 0 1-.6 7.7z" fill="#000" stroke="#F4EFE8" stroke-width="1.8"/></svg></div><div class="nm" style="flex:1">Weather</div><div class="tm" style="color:#5A5652">now</div></div><div style="height:3px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">4° and clear</div></div></div></div><div class="cap">And a minute after an answer <span>· a result is news, then quiet, then gone: one more pane for ten minutes</span></div></div></div>
+<h2 class="h2">Ageing: when each kind leaves by itself</h2>
+<div class="tl">
+<div class="tlr"><div class="tll">agent that finished</div><div class="tlb"><div class="tls w" style="flex:5">news · until seen, 5 min at most</div><div class="tls " style="flex:5">quiet</div><div class="tls x" style="flex:3">gone at 10 min</div></div></div>
+<div class="tlr"><div class="tll">a result</div><div class="tlb"><div class="tls w" style="flex:5">news · until seen, 5 min at most</div><div class="tls " style="flex:5">quiet</div><div class="tls x" style="flex:3">10 min after shown</div></div></div>
+<div class="tlr"><div class="tll">an answered question</div><div class="tlb"><div class="tls o" style="flex:1">1 s</div><div class="tls " style="flex:9">an agent's: settled, quiet · any other: gone</div><div class="tls x" style="flex:3">gone at 10 min</div></div></div>
+<div class="tlr"><div class="tll">a timer</div><div class="tlb"><div class="tls " style="flex:6">runs: as long as its job</div><div class="tls o" style="flex:4">rings until answered</div><div class="tls x" style="flex:3">gone 1 s after "Done"</div></div></div>
+<div class="tlr"><div class="tll">a session, an app</div><div class="tlb"><div class="tls g" style="flex:10">alive: as long as its job · an agent silent for 6 h goes</div><div class="tls x" style="flex:3">gone with its job</div></div></div>
+<div class="tlr"><div class="tll">an open question</div><div class="tlb"><div class="tls o" style="flex:13">until it is answered or its asker gives up: the screen never times it out</div></div></div>
+</div>
+<h2 class="h2">Limits: how many panes, and who gives way</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">FOUR</div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="pane" style="background:#2A2826;color:#F4EFE8;height:58.5px;position:relative;padding-top:8px;"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm" style="flex:1">api</div><div class="tm" style="color:#A39E98">2m 14s</div></div><div style="height:1px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Fixing the login redir…</div></div><div class="pane" style="background:#F4EFE8;color:#000;height:58.5px;position:relative;"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#F4EFE8"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M14 25l7 7 13-15" fill="none" stroke="#F4EFE8" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div class="nm" style="flex:1">shrimp-firmware</div><div class="tm" style="color:#5A5652">4m</div></div><div style="height:1px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Display driver ported</div></div><div class="r" style="background:#000;color:#F4EFE8;height:58.5px;position:relative;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#F4EFE8"/><circle cx="12" cy="13.6" r="8.6" fill="#F4EFE8"/><path d="M12 9v5l3.2 2" stroke="#000" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm">Pasta</div></div><div class="v" style="font-size:24px;">12:40</div><div style="position:absolute;left:0;bottom:0;height:3px;width:37%;background:#F4EFE8"></div></div><div class="r" style="background:#1A1816;color:#F4EFE8;height:58.5px;position:relative;padding-bottom:8px;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="mail"><rect x="2.2" y="4.6" width="19.6" height="14.8" rx="3.4" fill="#F4EFE8"/><path d="M5.6 8.6l6.4 5 6.4-5" stroke="#1A1816" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm">Mail</div></div><div class="v" style="font-size:24px;">3<span style="font-size:0.5em;margin-left:5px;letter-spacing:0">unread</span></div></div></div></div><div class="cap">Up to four: equal panes <span>· as built</span></div></div>
+<div class="cell"><div class="tag">SIX</div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="r" style="background:#2A2826;color:#F4EFE8;height:30px;position:relative;padding-top:8px;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm">api</div></div><div class="v" style="font-size:15px;letter-spacing:-0.01em">Fixing the logi…</div></div><div class="r" style="background:#F4EFE8;color:#000;height:30px;position:relative;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#F4EFE8"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M14 25l7 7 13-15" fill="none" stroke="#F4EFE8" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div class="nm">shrimp-firmware</div></div></div><div class="pane" style="background:{{accent}};color:#000;height:80px;position:relative;"><div style="display:flex;align-items:center;gap:12px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="{{accent}}" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="{{accent}}"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="{{accent}}" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="v" style="font-size:15px;line-height:16px;white-space:nowrap;letter-spacing:-0.01em">Delete the dist fol…</div></div><div style="height:2px"></div><div class="btns" style="gap:8px"><div class="btn" style="height:34px;border-radius:17px;font-size:15px;gap:5px;border-color:#000">Keep</div><div class="btn" style="height:34px;border-radius:17px;font-size:15px;gap:5px;border-color:#000;background:#000;color:{{accent}}">Delete</div></div></div><div class="r" style="background:#000;color:#F4EFE8;height:30px;position:relative;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#F4EFE8"/><circle cx="12" cy="13.6" r="8.6" fill="#F4EFE8"/><path d="M12 9v5l3.2 2" stroke="#000" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm">Pasta</div></div><div class="v" style="font-size:15px;letter-spacing:-0.01em">12:40</div><div style="position:absolute;left:0;bottom:0;height:3px;width:37%;background:#F4EFE8"></div></div><div class="r" style="background:#2A2826;color:#F4EFE8;height:30px;position:relative;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm">web</div></div><div class="v" style="font-size:15px;letter-spacing:-0.01em">Updating the…</div></div><div class="r" style="background:#000;color:#F4EFE8;height:30px;position:relative;padding-bottom:8px;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="mail"><rect x="2.2" y="4.6" width="19.6" height="14.8" rx="3.4" fill="#F4EFE8"/><path d="M5.6 8.6l6.4 5 6.4-5" stroke="#000" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm">Mail</div></div><div class="v" style="font-size:15px;letter-spacing:-0.01em">3 unread</div></div></div></div><div class="cap">Five and six: the accordion <span>· one open pane and strips, as built; an open question keeps its third</span></div></div>
+<div class="cell"><div class="tag">TEN</div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="r" style="background:#2A2826;color:#F4EFE8;height:30px;position:relative;padding-top:8px;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm">api</div></div><div class="v" style="font-size:15px;letter-spacing:-0.01em">Fixing the logi…</div></div><div class="r" style="background:#F4EFE8;color:#000;height:30px;position:relative;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#F4EFE8" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#F4EFE8"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M14 25l7 7 13-15" fill="none" stroke="#F4EFE8" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div class="nm">shrimp-firmware</div></div></div><div class="pane" style="background:{{accent}};color:#000;height:80px;position:relative;"><div style="display:flex;align-items:center;gap:12px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="{{accent}}" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="{{accent}}"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="{{accent}}" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="v" style="font-size:15px;line-height:16px;white-space:nowrap;letter-spacing:-0.01em">Delete the dist fol…</div></div><div style="height:2px"></div><div class="btns" style="gap:8px"><div class="btn" style="height:34px;border-radius:17px;font-size:15px;gap:5px;border-color:#000">Keep</div><div class="btn" style="height:34px;border-radius:17px;font-size:15px;gap:5px;border-color:#000;background:#000;color:{{accent}}">Delete</div></div></div><div class="r" style="background:#000;color:#F4EFE8;height:30px;position:relative;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#F4EFE8"/><circle cx="12" cy="13.6" r="8.6" fill="#F4EFE8"/><path d="M12 9v5l3.2 2" stroke="#000" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm">Pasta</div></div><div class="v" style="font-size:15px;letter-spacing:-0.01em">12:40</div><div style="position:absolute;left:0;bottom:0;height:3px;width:37%;background:#F4EFE8"></div></div><div class="r" style="background:#2A2826;color:#F4EFE8;height:30px;position:relative;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm">web</div></div><div class="v" style="font-size:15px;letter-spacing:-0.01em">Updating the…</div></div><div class="r" style="background:#1A1816;color:#F4EFE8;height:30px;padding-bottom:8px;justify-content:flex-start"><div style="display:grid;grid-template-columns:repeat(6,30px);justify-items:center;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#F4EFE8"/><circle cx="12" cy="13.6" r="8.6" fill="#F4EFE8"/><path d="M12 9v5l3.2 2" stroke="#000" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#000" stroke="none"/></svg></div><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="mail"><rect x="2.2" y="4.6" width="19.6" height="14.8" rx="3.4" fill="#F4EFE8"/><path d="M5.6 8.6l6.4 5 6.4-5" stroke="#000" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="weather"><circle cx="8" cy="8" r="5" fill="#F4EFE8"/><path d="M8 21.4a4.6 4.6 0 0 1-.6-9.2 6.2 6.2 0 0 1 11.8 1.5 3.9 3.9 0 0 1-.6 7.7z" fill="#F4EFE8" stroke="#000" stroke-width="1.8"/></svg></div></div></div></div></div><div class="cap">Seven and more: five and the roster <span>· new: the sixth row shows the rest as icons instead of hiding it. Six rows stay the limit</span></div></div></div>
+<table class="t" style="width:100%"><tr><th style="width:60px">Goes below</th><th style="width:250px">Who</th><th>Why</th></tr>
+<tr><td><b>first</b></td><td>quiet endings (a finished agent you saw, an old result)</td><td>they leave within ten minutes anyway</td></tr>
+<tr><td><b>then</b></td><td>calm standing widgets (a count, a clock), the oldest first</td><td>nothing happens to them while they are away</td></tr>
+<tr><td><b>then</b></td><td>widgets at work, the oldest first</td><td>they come back the moment they finish or ask</td></tr>
+<tr><td><b>last</b></td><td>news you have not seen</td><td>only for something that needs you</td></tr>
+<tr><td><b>never</b></td><td>an open question, the widget you look at, the open pane</td><td>as built</td></tr></table>
+<h2 class="h2">The grid, Hero and roster: what the shelf takes, what must change</h2>
+<table class="t" style="width:100%"><tr><th style="width:190px">In the grid as decided</th><th>For the shelf</th></tr>
+<tr><td><b>hero and roster, icons of 22, six to a row</b></td><td>the same, unchanged</td></tr>
+<tr><td><b>sorted by attention, "+N" last</b></td><td>the same order; no asks in it, because a question never goes below</td></tr>
+<tr><td><b>left and right step the bar and fall through at the ends</b></td><td>the same; the shelf is entered from above only</td></tr>
+<tr><td><b>middle opens the entity full screen</b></td><td>the same press: here it also gives the widget its pane back</td></tr>
+<tr><td><b>entities are one integration's items</b></td><td class="yes">changes: an entity may be a whole widget of any kind; the hero is that widget's own half form (a timer shows its time)</td></tr>
+<tr><td><b>one to three: rows with state shrimps</b></td><td class="yes">changes: hero and roster from the first widget, so the bar is always there to step</td></tr>
+<tr><td><b>below a half: a count and badges</b></td><td class="yes">adds: the roster as a strip, five icons and "+N" (the sixth row of a full screen)</td></tr></table>
+<div class="rules"><p class="q"><b>Ageing first, the grid second.</b> The rules of R9Life and R9Dismiss stand without the grid, and they are what empties the screen: build them first (a hidden widget then comes back by itself, by a sentence, or from the phone). The shelf is the grid's first and smallest use; build the roster once and the agents' grid gets it for free.</p><p class="q"><b>The limit stays six rows.</b> Nothing gets smaller. What changes is that the seventh widget is no longer invisible.</p><p class="q"><b>The hub keeps the clocks,</b> not the model: a result leaves without a model call (principle 4), and the device only draws what it is sent.</p></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#FF6A3D","options":["#FF6A3D","#FF8FA3","#FFD23F","#7CE0C3"]},"$preview":{"width":920,"height":2522}}'>
+class Component extends DCLogic {
+renderVals() {
+return { accent: this.props.accent ?? '#FF6A3D' };
+}
+}
+</script>
+</body>
+</html>

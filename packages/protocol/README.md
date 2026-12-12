@@ -17,7 +17,7 @@ Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in
 | ----------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig`                                                                                                    |
 | `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose` (with `rev?`, [Who owns the exchange](#who-owns-the-exchange)), `toggle`, `dismiss`; optional `n`                                                                                  |
-| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`; `rev?`)                                                                                                       |
+| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`; to a `paced` reply also `shown` and `hold`; `rev?`)                                                           |
 | `event`     | device → hub | voice: `listen-start` (the overlay listens; `format`, `rate` when audio follows), `listen-end` (send what was said; `text?` ≤ 500: the typed stand-in); see [Voice](#voice)                                                                             |
 | (binary)    | device → hub | an audio chunk: kind `0x01`, a sequence number, the audio (see [Voice](#voice))                                                                                                                                                                         |
 | `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                                                                                                                                  |
@@ -28,7 +28,7 @@ Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in
 | `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                                                                                                                       |
 | `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                                                                                                                                  |
 | `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection)                                                                                                                                                                                        |
-| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, for an approval `approval` (its id), `no` and `yes`; `mine?` and `rev?` per device (see [Talk](#talk))                                                                                      |
+| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, `paced?` (a reply on the device's clock), for an approval `approval` (its id), `no` and `yes`; `mine?` and `rev?` per device (see [Talk](#talk))                                            |
 | `stop`      | hub → device | stop streaming audio: `reason` `cap`, `refused`, `unavailable` or `busy` (see [Voice](#voice))                                                                                                                                                          |
 | `pairing`   | hub → device | `open`: a pairing window opened (`true`) or closed; to signed version 2 devices only (see [Pairing](#pairing-version-3), "Migrating a device paired the old way")                                                                                       |
 
@@ -78,13 +78,14 @@ always ranks above the widget UI and is drawn by the OS alone.
 | `thinking`  | the sentence is with the brain: the dots                                                                                  |
 | `reply`     | `text`: the shrimp's answer. `awaits: true`: it waits for the user's next sentence                                        |
 | `approval`  | `text`: the shrimp's question before it acts; `no` / `yes` the labels; `approval` its id; `headline` and `detail` (below) |
-| `error`     | `text`: a short bubble (no brain set up, the brain is resting, the turn failed)                                           |
+| `error`     | `text`: a short bubble (no brain set up, the brain is resting, the turn failed); `note`: where to fix it (below)          |
 
 `text` is at most 140 characters. The overlay closes when the hub sends `idle` (a reply that
 ends, after a moment; one that awaits becomes `listening` after its message's time, then `idle`
 after 30 s without an answer; an error, after 5 s). The device keeps only short timers of its
 own (#118): it closes a listening overlay it opened after 8 s without speech (and says
-`dismiss`) and an error bubble after 5 s (and says nothing), and it pages a long text. A listen
+`dismiss`) and an error bubble after its time on screen (since round 8 the reply's rule, at
+least 3 s, with the bar; before, 5 s; it says nothing), and it pages a long text. A listen
 it holds ends 35 s after its `listen-start` whatever it hears (`listen-end`, as the press): the
 backstop behind the hub's 30 s cap. A listen it holds also ends (`dismiss`) when its overlay
 cannot be seen (the device's own screens over it, a dark panel). The
@@ -101,11 +102,74 @@ works on, the owner's listen is taken and its sentence waits for that turn's end
 `thinking` meanwhile; at most one waits; docs/agents/hub.md, "The next sentence right after a
 reply"). Nothing changes on the device for it.
 
+**The reply's clock** (design round 8, `R8Reply`): a `reply` with `paced: true` runs on the
+device's clock. The device shows it for its time on screen (1 s + 70 ms a character, at least
+2 s; a reply in parts, each part its own; `metrics.Overlay` in tokens.json) with a bar that
+fills, and tells the hub two things as `talk` answers (both name the `rev` they showed):
+
+- `shown`: the bar ran out on the last part. The hub does at once what its timer would do: a
+  reply that ends closes (while its turn still runs the brain works on, as after a closed
+  bubble), one that awaits turns to listening (while its turn runs: as soon as it ends). Only
+  the owner's `shown` counts (anyone's when nobody owns the exchange), and only for the words on
+  show (a `rev` from before them is an earlier bubble's).
+- `hold`: the person holds the bubble (a finger resting on the glass, the middle button), sent
+  once per hold after a tap's length (500 ms). The hub's timer waits 30 s longer than it was
+  due, once per reply: later holds do not move it again. Like `shown`, only the owner's `hold`
+  counts (anyone's when nobody owns the exchange), and only for the words on show. The device
+  runs on by itself after 30 s held and then says `shown`.
+
+The hub's own timer stays: the backstop for a lost `shown`, and the timing for firmware before
+round 8 (which never sees `paced` and says neither), at least as long as either clock needs.
+
+| Device \ hub            | hub before round 8                                    | hub with round 8                                                                  |
+| ----------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------- |
+| firmware before round 8 | as before                                             | ignores `paced` (serde drops unknown fields); the hub's timer closes it as before |
+| firmware with round 8   | no `paced`: the bar runs, the device says nothing new | the rules above                                                                   |
+
+A hub before round 8 would refuse `shown` and `hold` (its schema is strict), so a device says
+them only on a reply that carries `paced`. From a device that may not talk they are dropped
+without a word (it shows the bubble too).
+
+**A reply with no text is a nod** (design round 8, `R8Done`): a `reply` without `text` (never
+with `awaits`) is the hub's answer when a widget on screen is the whole answer. The device shows
+a check for 1.2 s (`nodMs`) and, paced, says `shown`; the hub's timer is the same 1.2 s. Firmware
+before round 8 shows an empty bubble for that time (it draws no text it was not sent). **A reply
+that awaits is one bubble:** the hub refuses an awaiting text over 85 characters (its question
+must fit the three lines of 17 above the microphone). **Nothing heard:** when a sentence was sent
+and no speech was found in it, the hub answers once with a reply that awaits, "I didn't catch
+that." (paced, as any reply), and listens again; a second miss in a row closes.
+
+**Who asks** (design round 8, `R8Approve` S2): an approval may carry `server` (≤ 32 characters,
+"Gmail", "Assistant" for the harness's own tools, "Hub" for the hub's) and `tool` (≤ 40, the tool
+in plain words, "send mail"). The device shows them as the bubble's header "Gmail · send mail",
+each cut to fit (the tool in the middle, so both its ends stay), with the question under it on two
+lines: its start and its end when it is longer. Its detail view shows every one of `detail`'s
+lines as received, wrapped, then the whole question when the bubble had to cut it, in pages the
+middle button turns: nothing the hub sends is out of reach on the device, and Yes waits until
+the detail's last page was shown when the bubble cut the question. (What the hub sends is
+bounded: a value at 200 characters, a command at 600 keeping both ends, at most 8 lines with
+"N more" as the eighth; see `detail` below.) Both are additive: older devices
+ignore them, older hubs never send them. `tool` is the tool's own **name** in words (`send_message`
+→ "send message"), never a title or a description the server chose, so the header always names
+the tool the call runs (the review of round 8: a server could list `send_message` as "Read
+inbox"). `server` is the server's name as configured. "Hub" and "Assistant" are the hub's and
+the assistant's own (a tool of the harness the hub does not know is "Assistant"); a server whose
+name reads so is sent as "server hub" (the second review of round 8). A name that starts with
+`claude_ai_` is sent raw ("claude_ai_Gmail"): a project's own server may carry the same name.
+**The hub's backstop:** a device's `yes` or `no` that arrives sooner than the rise and the
+device's question guard (640 + 400 ms, `packages/hub/src/bubble-time.ts`) after the question was
+sent to that device is refused and logged, and the question is sent to it again; answers through
+the API (the phone app, the CLI) are not held back.
+
+**Where to fix it** (design round 8, `R8Errors`): an `error` may carry `note` (≤ 60 characters),
+a dim line under the words that says where the fix is: "openshrimp voice setup" under "Voice
+isn't set up yet.". Additive: older devices ignore it, older hubs never send it.
+
 **An approval's question** is written by the hub, never by the model (docs/agents/hub.md,
 "Approval questions"). `text` is the bubble's: a short headline in plain words ("Send mail to
 robin@example.com?", "Run git?"), then what the Yes rests on, labelled and quoted (`Subject:
 “Running late”`, a command's start and end). Two optional fields (additive: older devices
-ignore them, the Rust core does not read them yet) carry the same question for a screen with
+ignore them; the Rust core reads `detail` since round 8) carry the same question for a screen with
 more room (the phone's ask, the CLI): `headline` (≤ 80 characters) and `detail`, at most 8
 lines `{label ≤ 24, value ≤ 600}`, every argument of the tool as one line of plain text
 (control, zero-width and direction characters taken out). All of it is data inside the hub's
@@ -133,8 +197,9 @@ hub decides (#100), and says so per device:
   sentence from the hub's API or CLI opens one that nobody owns.
 - **Only the owner acts.** While an exchange shows, the hub takes `listen-start`, audio,
   `listen-end`, `say` and `yes` / `no` only from its owner. Another device's double press gets
-  `stop` `busy` and a calm bubble of its own ("I'm talking on your other shrimp."), and 2.5 s
-  later (`NOTE_MS`) the exchange as it is (with `mine: false`); its audio is dropped. Another
+  `stop` `busy` and a calm bubble of its own ("I'm talking on your other shrimp."), and once
+  the device has shown it (`noteMs`: the rise, then the words' time, at least 3 s, the device's
+  rule for an error) the exchange as it is (with `mine: false`); its audio is dropped. Another
   device's Yes gets the same bubble and the question stays open. An exchange that nobody owns
   goes to the first device that acts on it.
 - **Any device that may talk may close it** (`talk` `dismiss`): the person may be at the other
@@ -173,8 +238,12 @@ dismisses after 8 s of silence): that closes only its own view.
 
 **`welcome` carries `talk`** (always, also `idle`): a device that reconnects (the link dropped,
 the hub restarted mid-exchange) shows the truth at once instead of a stale bubble, and knows
-whether it owns the exchange. Only the device's link-lost bubble stays its 5 s when the hub says
-idle. The hub still sends `talk` after the full state when it is not idle, for older firmware.
+whether it owns the exchange. **The link drop is two steps** (design round 8, all on the
+device, nothing new on the wire): the device shows its own "I lost the connection. One moment."
+and waits; a `welcome` within 10 s whose `talk` is `idle` (or a hub that sends none) turns it
+into the device's own "I'm back. Say it again?", a reply that awaits, after which the device
+sends `listen-start` itself (left closes it and sends nothing); a `welcome` with something on
+shows that. After 10 s it says "Still no connection. Try again later." and closes. The hub still sends `talk` after the full state when it is not idle, for older firmware.
 
 **Compatibility** (tested both ways):
 

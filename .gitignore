@@ -7,3 +7,6 @@ result
 *.log
 LOCAL.md
 .local/
+
+# Astro build metadata
+website/.astro/

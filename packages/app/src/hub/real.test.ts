@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { linkSync } from "@openshrimp/link/bun";
 import { parseJoin } from "@openshrimp/protocol";
+import { QUESTION_TAKES_MS } from "@openshrimp/hub";
 import { startKit, until, type Kit } from "../../scripts/hub-kit.ts";
 import { clientFor, enrolPhone, enrolWords, type PhoneDeps } from "../phone/enrol.ts";
 import { memoryStore } from "../phone/store.ts";
@@ -148,7 +149,9 @@ describe("the state, from the hub's topics", () => {
     k.ask();
     await until(() => client.asks.get().some((a) => !a.answered));
     const a = client.asks.get()[0]!;
-    // The simulator says No on its own screen first.
+    // The simulator says No on its own screen first, once a person could have read it (the
+    // hub refuses a device's answer sooner: the second review of round 8).
+    await Bun.sleep(QUESTION_TAKES_MS);
     k.sim!.answerTalk("no");
     await until(() => client.asks.get()[0]?.answered !== undefined);
     expect(client.asks.get()[0]!.answered).toMatchObject({ by: "shrimp", value: "no" });

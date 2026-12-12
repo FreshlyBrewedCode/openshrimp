@@ -87,7 +87,7 @@ describe("validate", () => {
       deps(),
     );
     expect(v.errors).toEqual([
-      `/triggers/0: at is epoch ms, an ISO time, "+30m" or "19:00", not "7pm".`,
+      `/triggers/0: at is epoch ms, an ISO time, "+30m" / "+1h30m" or "19:00", not "7pm".`,
       "/loads/0: every is 10 seconds to a year, in whole seconds.",
       "/functions/fire/code: SyntaxError: unexpected token in expression: ';' (line 2, column 11).",
     ]);

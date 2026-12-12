@@ -138,6 +138,10 @@ export class Brains {
       for (const r of BRAIN_ROLES) this.reasons.set(r, this.roles.error);
       return;
     }
+    if (this.roles.ignored)
+      log(
+        `brain: ${this.roles.file}: ignored the fields this hub does not know: ${Object.keys(this.roles.ignored).join(", ")}`,
+      );
     for (const role of BRAIN_ROLES) {
       const config = this.roles.roles[role];
       if (!config) {

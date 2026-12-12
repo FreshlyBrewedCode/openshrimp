@@ -302,6 +302,26 @@ pub struct Talk {
     pub mine: Option<bool>,
     /// The talk state's revision (#100): answers name it. None from a hub before that.
     pub rev: Option<u32>,
+    /// The device runs this bubble's clock (design round 8): it tells the hub when the reply
+    /// has been shown (`talk` `shown`) and when a person holds it (`talk` `hold`). False from a
+    /// hub before that, which reads neither: the hub's own timer closes the bubble then.
+    pub paced: bool,
+    /// Who asks for an approval (design round 8, S2): the server ("Gmail") and its tool ("send
+    /// mail"), the bubble's header. None from a hub before that.
+    pub server: Option<String>,
+    pub tool: Option<String>,
+    /// An approval's labelled lines (the hub's `detail`): the detail view.
+    pub detail: Vec<DetailLine>,
+    /// An error's dim line under its words (design round 8: where to fix it, "openshrimp voice
+    /// setup"). None from a hub before that.
+    pub note: Option<String>,
+}
+
+/// One labelled line of an approval's detail (`talk.detail`).
+#[derive(Clone, Debug, PartialEq, Eq, Default, Deserialize)]
+pub struct DetailLine {
+    pub label: String,
+    pub value: String,
 }
 
 /// A `talk` as it comes (also inside `welcome`).
@@ -322,6 +342,16 @@ struct RawTalk {
     mine: Option<bool>,
     #[serde(default)]
     rev: Option<u32>,
+    #[serde(default)]
+    paced: bool,
+    #[serde(default)]
+    server: Option<String>,
+    #[serde(default)]
+    tool: Option<String>,
+    #[serde(default)]
+    detail: Vec<DetailLine>,
+    #[serde(default)]
+    note: Option<String>,
 }
 
 impl RawTalk {
@@ -336,6 +366,11 @@ impl RawTalk {
             yes: self.yes,
             mine: self.mine,
             rev: self.rev,
+            paced: self.paced,
+            server: self.server,
+            tool: self.tool,
+            detail: self.detail,
+            note: self.note,
         })
     }
 }
@@ -625,7 +660,8 @@ pub enum Event {
         text: Option<String>,
     },
     /// The overlay was answered: `dismiss` closes it (and cancels the shrimp's work), `yes` /
-    /// `no` answer the approval `approval` names. `rev`: the hub's talk state the device showed
+    /// `no` answer the approval `approval` names; `shown` (the reply's bar ran out) and `hold`
+    /// (a person holds the bubble) go only to a hub whose `talk` said `paced`. `rev`: the hub's talk state the device showed
     /// (#100; None when the hub sent none).
     Talk {
         answer: &'static str,
@@ -849,6 +885,35 @@ mod tests {
                 yes: Some("Yes".into()),
                 mine: None,
                 rev: None,
+                paced: false,
+                server: None,
+                tool: None,
+                detail: alloc::vec![],
+                note: None,
+            })
+        );
+        // Design round 8: who asks (server · tool) and the detail lines.
+        assert_eq!(
+            HubMessage::parse(
+                r#"{"t":"talk","state":"approval","text":"Send mail?","server":"Gmail","tool":"send mail","detail":[{"label":"To","value":"robin@example.com"}],"headline":"Send mail?"}"#
+            )
+            .unwrap(),
+            HubMessage::Talk(Talk {
+                server: Some("Gmail".into()),
+                tool: Some("send mail".into()),
+                detail: alloc::vec![DetailLine {
+                    label: "To".into(),
+                    value: "robin@example.com".into()
+                }],
+                ..Talk::with_text(TalkState::Approval, "Send mail?")
+            })
+        );
+        // Design round 8: the device runs a reply's clock for a hub that says so.
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"talk","state":"reply","text":"Hi.","paced":true}"#).unwrap(),
+            HubMessage::Talk(Talk {
+                paced: true,
+                ..Talk::with_text(TalkState::Reply, "Hi.")
             })
         );
         // Talk ownership (#100): whose exchange it is, and the revision answers name.

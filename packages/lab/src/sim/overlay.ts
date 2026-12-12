@@ -74,8 +74,17 @@ type Num =
   | "partGap"
   | "barStepMs"
   | "holdMs"
-  | "holdLeftMs";
-type List = "textSizes" | "lineHeights" | "lines" | "level" | "pillX";
+  | "holdLeftMs"
+  | "growStepMs"
+  | "paleMs"
+  | "micSmall"
+  | "micGap"
+  | "nodMs"
+  | "nodW"
+  | "nodH"
+  | "nodCheck"
+  | "noteGap";
+type List = "textSizes" | "lineHeights" | "lines" | "level" | "pillX" | "grow";
 export const O = P.metrics.Overlay as Record<Num, number> & Record<List, number[]>;
 
 export const DOUBLE_MS = O.doubleMs;
@@ -102,6 +111,14 @@ export const HOLD_MS = O.holdMs;
 export const HOLD_LEFT_MS = O.holdLeftMs;
 /** A hold is told to the hub after a tap's length (`shrimp_core::touch::TAP_MS`). */
 export const HOLD_SAID_MS = 500;
+/** The microphone becomes the waves (M2): three steps this long, then the live level. */
+export const GROW_STEP_MS = O.growStepMs;
+/** No speech this long: the microphone goes pale (H2), before it closes at `SILENCE_MS`. */
+export const PALE_MS = O.paleMs;
+/** A reply with no text is a nod (N1): the check, this long. */
+export const NOD_MS = O.nodMs;
+/** Under the thinking dots after the hub's cap cut the listen. */
+export const STOPPED = "Stopped at 30 s";
 /** What a last part that cannot hold the rest ends with. */
 export const MORE = " …";
 
@@ -109,6 +126,7 @@ const W = color("warmWhite");
 const K = color("black");
 const PALE = color("pale");
 const TRACK = color("trackOnWhite");
+const DIM_ON_WHITE = color("dimOnWhite");
 const ORANGE = color("orange");
 const SCREEN = P.canvas.width;
 
@@ -280,8 +298,12 @@ export interface OverlayState {
    * after a reconnect): a middle press there listens here (`shrimp_core::overlay::Overlay::own`).
    */
   own: boolean;
-  /** When this device's listen began (the cap's cue counts from here). */
+  /** When this device's listen began (the cap's bar counts from here). */
   listenAt: number;
+  /** When the first speech of this listen was heard (the waves grow out of the microphone). */
+  heardAt: number;
+  /** The hub's cap cut this device's listen: "Stopped at 30 s" while it thinks (its width). */
+  capped: number | null;
   /** The revision of the hub's last `talk` (#100): answers name it. Null from an older hub. */
   hubRev: number | null;
   /** A reply's clock (design round 8): its parts, its bar, the hold. */
@@ -342,6 +364,8 @@ export function createOverlay(): OverlayState {
     heard: false,
     own: false,
     listenAt: 0,
+    heardAt: 0,
+    capped: null,
     hubRev: null,
     clock: CLOCK,
   };
@@ -388,6 +412,7 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
     since: now,
     heard: stays ? o.heard : false,
     own: stays ? o.own : false,
+    capped: o.talk.state === "thinking" && t.state === "thinking" ? o.capped : null,
     fit: t.text && m && textual ? fit(t.text, m) : null,
     pills:
       t.state === "approval" && m
@@ -409,15 +434,17 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
 
 // ---------- a reply's clock (design round 8) ----------
 
-/** The bubble goes on by itself, with its bar: a reply with words. */
-export const timed = (o: OverlayState) => o.talk.state === "reply" && o.fit !== null;
+/** A reply with no text: the nod (N1). */
+export const nod = (o: OverlayState) => o.talk.state === "reply" && !o.talk.text;
+/** The bubble goes on by itself: a reply with words (with its bar), or the nod. */
+export const timed = (o: OverlayState) => o.talk.state === "reply" && (o.fit !== null || nod(o));
 const parts = (o: OverlayState) => o.fit?.parts.length ?? 0;
-const partNow = (o: OverlayState) => (o.fit ? partMs(o.fit, o.clock.part) : 0);
+const partNow = (o: OverlayState) => (o.fit ? partMs(o.fit, o.clock.part) : NOD_MS);
 const elapsed = (o: OverlayState, now: number) => Math.max(0, (o.clock.held ?? now) - o.clock.at);
 
 /** How far the bar of the part on show has filled at `now` (0…1, in 100 ms steps), or null. */
 export function bar(o: OverlayState, now: number): number | null {
-  if (!timed(o)) return null;
+  if (!timed(o) || nod(o)) return null;
   const d = partNow(o);
   const e = Math.min(d, Math.floor(elapsed(o, now) / BAR_STEP_MS) * BAR_STEP_MS);
   return d > 0 ? e / d : 1;
@@ -446,7 +473,8 @@ function holdOff(o: OverlayState, now: number): OverlayState {
  * that rests holds it (`shrimp_core::overlay::Overlay::finger`).
  */
 export function finger(o: OverlayState, down: boolean, now: number): OverlayState {
-  if (down && timed(o)) return holdOn({ ...o, clock: { ...o.clock, finger: true } }, now);
+  if (down && timed(o) && !nod(o))
+    return holdOn({ ...o, clock: { ...o.clock, finger: true } }, now);
   if (!down && o.clock.finger) return holdOff({ ...o, clock: { ...o.clock, finger: false } }, now);
   return o;
 }
@@ -603,10 +631,14 @@ export function stop(
 ): OverlayState {
   const quiet = { ...o, speech: false };
   const s = o.talk.state;
-  if (reason === "cap" || reason === "busy")
-    return s === "listening" && o.mine
-      ? set(quiet, { t: "talk", state: "thinking" }, now, m)
-      : quiet;
+  if (reason === "cap" || reason === "busy") {
+    if (s !== "listening" || !o.mine) return quiet;
+    const thinking = set(quiet, { t: "talk", state: "thinking" }, now, m);
+    // The cap: what was said goes as it is, and the bubble says so.
+    return reason === "cap"
+      ? { ...thinking, capped: measured(m, O.textSizes[1]!)(STOPPED) }
+      : thinking;
+  }
   const text = reason === "refused" ? STOP_REFUSED : STOP_UNAVAILABLE;
   if (s !== "listening" && s !== "thinking") return quiet;
   return set(quiet, { t: "talk", state: "error", text }, now, m);
@@ -617,35 +649,45 @@ export function hear(o: OverlayState, speech: boolean, now: number): OverlayStat
   if (speech === o.speech) return o;
   const listening = o.talk.state === "listening";
   const since = o.speech && !speech && listening ? now : o.since;
-  return { ...o, speech, since, heard: o.heard || (listening && speech) };
+  const first = listening && speech && !o.heard;
+  return { ...o, speech, since, heard: o.heard || first, heardAt: first ? now : o.heardAt };
 }
+
+/** The step of the waves growing out of the microphone (M2): 0 to 2, null once they are live. */
+export function grow(o: OverlayState, now: number): number | null {
+  if (o.talk.state !== "listening" || !o.heard) return null;
+  const g = now - o.heardAt;
+  return g >= 0 && g < O.grow.length * GROW_STEP_MS ? Math.floor(g / GROW_STEP_MS) : null;
+}
+
+/** The microphone is pale (H2): no speech for `PALE_MS` on the device whose silence closes it. */
+export const micPale = (o: OverlayState, now: number) =>
+  micShows(o) && o.mine && !o.speech && now - o.since >= PALE_MS;
 
 /** The bubble shows the microphone (listening, no speech yet in this listen). */
 export const micShows = (o: OverlayState) => o.talk.state === "listening" && !o.heard;
 
 /**
- * The cap's cue at `now` (`shrimp_core::overlay::Overlay::cue`): how many of the level's bars
- * are still dark, the rest pale; null outside the last `CAP_CUE_MS` before the cap of this
- * device's own listen, or before the level shows.
+ * The cap's bar at `now` (`shrimp_core::overlay::Overlay::cue`, C1): how far it has filled
+ * (0…1, in 100 ms steps) in the last `CAP_CUE_MS` before the cap of this device's own listen;
+ * null before, or before any speech.
  */
 export function cue(o: OverlayState, now: number): number | null {
   if (o.talk.state !== "listening" || !o.own || !o.heard) return null;
   const into = now - o.listenAt - (CAP_MS - CAP_CUE_MS);
-  // Past the cap with no cut (no hub cuts here, and the sim has no 35 s backstop): the bars
-  // come back rather than stay pale. The core keeps them pale until its backstop ends the listen.
-  if (into < 0 || into >= CAP_CUE_MS) return null;
-  const n = O.level.length;
-  return n - Math.min(n, Math.floor(into / (CAP_CUE_MS / n)));
+  // Past the cap with no cut (no hub cuts here, and the sim has no 35 s backstop): the bar
+  // goes rather than stay full. The core keeps it full until its backstop ends the listen.
+  if (into < 0 || into > CAP_CUE_MS) return null;
+  return (Math.floor(into / BAR_STEP_MS) * BAR_STEP_MS) / CAP_CUE_MS;
 }
 
-/** When the cue's next bar goes pale after `now`, if one does. */
+/** When the cap's bar steps next after `now`, if it does. */
 function cueStepAfter(o: OverlayState, now: number): number | null {
   if (o.talk.state !== "listening" || !o.own || !o.heard) return null;
   const start = o.listenAt + CAP_MS - CAP_CUE_MS;
-  const step = CAP_CUE_MS / O.level.length;
   if (now >= o.listenAt + CAP_MS) return null;
-  if (now < start) return start + step;
-  return start + (Math.floor((now - start) / step) + 1) * step;
+  if (now < start) return start;
+  return start + (Math.floor((now - start) / BAR_STEP_MS) + 1) * BAR_STEP_MS;
 }
 
 /** The hub's revision of what showed, for an answer (none from an older hub). */
@@ -687,6 +729,8 @@ export function press(
     case "reply":
       if (b === "top") return dismiss(o, now);
       if (awaits) return b === "middle" ? begin(o, now) : [o, null];
+      // The nod: left and right send it away, middle does nothing.
+      if (b === "middle" && nod(o)) return [o, null];
       // Design round 8: the middle button holds a reply (again: it goes on)…
       if (b === "middle" && timed(o)) {
         const button = !o.clock.button;
@@ -713,9 +757,9 @@ export function press(
 }
 
 /** The bubble while listening (its rectangle without the ring): a tap on it sends. */
-export function listeningBubble(): { x: number; y: number; w: number; h: number } {
+export function listeningBubble(capBar = false): { x: number; y: number; w: number; h: number } {
   const w = Math.round(levelW()) + 2 * O.padX;
-  const h = O.levelH + 2 * O.padY;
+  const h = O.levelH + 2 * O.padY + (capBar ? O.barGap + O.barH : 0);
   return { x: Math.round(SCREEN / 2 - w / 2), y: SCREEN - O.bubbleBottom - h, w, h };
 }
 
@@ -745,7 +789,7 @@ export function touch(
       break;
     }
     case "listening":
-      b = inside(listeningBubble()) ? "middle" : down ? "top" : null;
+      b = inside(listeningBubble(cue(o, now) !== null)) ? "middle" : down ? "top" : null;
       break;
     case "thinking":
       b = down ? "top" : null;
@@ -790,7 +834,13 @@ export function nextAt(o: OverlayState, now: number): number | null {
     case "thinking":
       return o.since + (Math.floor(t / DOT_STEP_MS) + 1) * DOT_STEP_MS;
     case "listening": {
-      const times = [o.mine && !o.speech ? o.since + SILENCE_MS : null, cueStepAfter(o, now)];
+      const g = grow(o, now);
+      const times = [
+        o.mine && !o.speech ? o.since + SILENCE_MS : null,
+        micShows(o) && o.mine && !o.speech && now < o.since + PALE_MS ? o.since + PALE_MS : null,
+        cueStepAfter(o, now),
+        g !== null ? o.heardAt + (g + 1) * GROW_STEP_MS : null,
+      ];
       const due = times.filter((x): x is number => x !== null);
       return due.length ? Math.min(...due) : null;
     }
@@ -805,7 +855,15 @@ export function nextAt(o: OverlayState, now: number): number | null {
 
 /** A draw in design units, in paint order. */
 export type OverlayDraw =
-  | { kind: "glyph"; glyph: "assistant" | "talkTail" | "mic"; x: number; y: number; size: number }
+  | {
+      kind: "glyph";
+      glyph: "assistant" | "talkTail" | "mic" | "markCheck";
+      x: number;
+      y: number;
+      size: number;
+      /** The microphone's colour when not black (pale). */
+      color?: string;
+    }
   | { kind: "rect"; x: number; y: number; w: number; h: number; r: number; fill: string }
   | { kind: "stroke"; x: number; y: number; w: number; h: number; r: number; width: number }
   | {
@@ -839,15 +897,25 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
 
   const t = now - o.since;
   const state = o.talk.state;
-  const withBar = timed(o);
-  const [cw, ch] =
+  const nodding = nod(o);
+  const withBar = timed(o) && !nodding;
+  const capBar = cue(o, now);
+  // A reply that awaits ends its bar in the small microphone (W2): the row is its height.
+  const row = o.talk.awaits ? O.micSmall : O.barH;
+  const [cw, ch]: [number, number] =
     state === "listening"
-      ? [levelW(), O.levelH]
-      : state === "thinking" || !o.fit
-        ? [O.dotsW, O.dotsH]
-        : withBar
-          ? [Math.max(o.fit.w, O.barMinW), fitLines(o.fit) * o.fit.lineHeight + O.barGap + O.barH]
-          : [o.fit.w, fitLines(o.fit) * o.fit.lineHeight];
+      ? [levelW(), O.levelH + (capBar !== null ? O.barGap + O.barH : 0)]
+      : state === "thinking"
+        ? o.capped !== null
+          ? [Math.max(O.dotsW, o.capped), O.dotsH + O.noteGap + O.lineHeights[1]!]
+          : [O.dotsW, O.dotsH]
+        : nodding
+          ? [O.nodW, O.nodH]
+          : !o.fit
+            ? [O.dotsW, O.dotsH]
+            : withBar
+              ? [Math.max(o.fit.w, O.barMinW), fitLines(o.fit) * o.fit.lineHeight + O.barGap + row]
+              : [o.fit.w, fitLines(o.fit) * o.fit.lineHeight];
   const w = Math.round(cw) + 2 * O.padX;
   const h = ch + 2 * O.padY;
   const x = Math.round(SCREEN / 2 - w / 2);
@@ -864,7 +932,7 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
     r: r + ring,
     fill: K,
   });
-  if (state === "reply" || state === "approval" || state === "error")
+  if ((state === "reply" && !nodding) || state === "approval" || state === "error")
     out.push({ kind: "glyph", glyph: "talkTail", x: O.tailX, y: bottom + O.tailTop, size: O.tail });
   out.push({ kind: "rect", x, y, w, h, r, fill: W });
   const ix = x + O.padX;
@@ -872,18 +940,23 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
   if (state === "listening" && !o.heard) {
     // No speech yet in this listen: the microphone, in the middle of the level's bubble (the
     // icon rule: between the top edge and the bottom edge, no bar).
+    // Pale for the last 2 s before it closes for want of speech (H2).
     out.push({
       kind: "glyph",
       glyph: "mic",
       x: ix + (levelW() - O.mic) / 2,
       y: iconY(y, y + h, O.mic),
       size: O.mic,
+      ...(micPale(o, now) ? { color: PALE } : {}),
     });
   } else if (state === "listening") {
-    // The cap coming: from the right, the bars go pale one by one.
-    const dark = cue(o, now) ?? O.level.length;
+    // The waves grow out of the microphone (M2): the middle pair, then the rings out.
+    const g = grow(o, now);
+    const n = O.level.length;
     O.level.forEach((bar, i) => {
-      const bh = o.speech ? bar : O.levelBar;
+      const ring = i < n / 2 ? n / 2 - 1 - i : i - n / 2;
+      if (g !== null && ring > g) return;
+      const bh = g !== null ? O.grow[ring]! : o.speech ? bar : O.levelBar;
       out.push({
         kind: "rect",
         x: ix + i * O.levelStep,
@@ -891,15 +964,18 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         w: O.levelBar,
         h: bh,
         r: O.levelBar / 2,
-        fill: i < dark ? K : PALE,
+        fill: K,
       });
     });
+    // The cap coming (C1): a bar fills under the waves.
+    if (capBar !== null) segments(out, ix, iy + O.levelH + O.barGap, cw, 1, 0, capBar);
   } else if (state === "thinking") {
     const step = Math.floor(t / DOT_STEP_MS) % 4;
+    const dx = ix + (cw - O.dotsW) / 2;
     for (let i = 0; i < 3; i++) {
       const on = i === step;
       const d = O.dot;
-      const cx = ix + d + 1 + i * O.dotGap;
+      const cx = dx + d + 1 + i * O.dotGap;
       const cy = iy + O.dotsH / 2 - (on ? O.dotLift : 0);
       out.push({
         kind: "rect",
@@ -911,6 +987,26 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         fill: on ? K : PALE,
       });
     }
+    if (o.capped !== null)
+      out.push({
+        kind: "text",
+        text: STOPPED,
+        x: ix + (cw - o.capped) / 2,
+        y: iy + O.dotsH + O.noteGap,
+        size: O.textSizes[1]!,
+        lineHeight: O.lineHeights[1]!,
+        color: DIM_ON_WHITE,
+      });
+  } else if (nodding) {
+    // The nod: a check in the dots' box, centred (the icon rule, no bar).
+    const s = O.nodCheck;
+    out.push({
+      kind: "glyph",
+      glyph: "markCheck",
+      x: ix + (cw - s) / 2,
+      y: iconY(y, y + h, s),
+      size: s,
+    });
   } else if (o.fit) {
     const f = o.fit;
     const p = Math.min(o.clock.part, f.parts.length - 1);
@@ -933,17 +1029,14 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
       // One segment a part: the earlier ones full, the one on show filling, the later empty.
       const by = iy + fitLines(f) * f.lineHeight + O.barGap;
       const n = Math.max(1, f.parts.length);
-      const sw = (w - 2 * O.padX - O.partGap * (n - 1)) / n;
+      const bw = w - 2 * O.padX;
       const k = bar(o, now) ?? 0;
-      const snap = (v: number) => Math.round(v * 2) / 2;
-      for (let i = 0; i < n; i++) {
-        const sx = snap(ix + i * (sw + O.partGap));
-        const ww = snap(ix + i * (sw + O.partGap) + sw) - sx;
-        const r = O.barH / 2;
-        out.push({ kind: "rect", x: sx, y: by, w: ww, h: O.barH, r, fill: TRACK });
-        const fw = snap(ww * (i < o.clock.part ? 1 : i === o.clock.part ? k : 0));
-        if (fw >= 1) out.push({ kind: "rect", x: sx, y: by, w: fw, h: O.barH, r, fill: K });
-      }
+      if (o.talk.awaits) {
+        // W2: the bar runs into the small microphone, the bar in the middle of the row.
+        const s = O.micSmall;
+        segments(out, ix, by + (s - O.barH) / 2, bw - s - O.micGap, n, o.clock.part, k);
+        out.push({ kind: "glyph", glyph: "mic", x: ix + bw - s, y: by, size: s });
+      } else segments(out, ix, by, bw, n, o.clock.part, k);
     }
   }
   if (state === "approval" && o.pills) {
@@ -980,6 +1073,28 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
     });
   }
   return out;
+}
+
+/** A bar of `n` segments: those before `part` full, `part` filled to `k`, the later empty. */
+function segments(
+  out: OverlayDraw[],
+  x: number,
+  y: number,
+  w: number,
+  n: number,
+  part: number,
+  k: number,
+) {
+  const sw = (w - O.partGap * (n - 1)) / n;
+  const snap = (v: number) => Math.round(v * 2) / 2;
+  const r = O.barH / 2;
+  for (let i = 0; i < n; i++) {
+    const sx = snap(x + i * (sw + O.partGap));
+    const ww = snap(x + i * (sw + O.partGap) + sw) - sx;
+    out.push({ kind: "rect", x: sx, y, w: ww, h: O.barH, r, fill: TRACK });
+    const fw = snap(ww * (i < part ? 1 : i === part ? k : 0));
+    if (fw >= 1) out.push({ kind: "rect", x: sx, y, w: fw, h: O.barH, r, fill: K });
+  }
 }
 
 /** The colours the overlay draws with (the dim is the scene's, `dim` of each colour). */

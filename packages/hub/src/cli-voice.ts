@@ -37,6 +37,7 @@ import {
   voiceDir,
 } from "./voice/model.ts";
 import { WorkerSpeech } from "./voice/speech.ts";
+import { BUBBLES } from "./talk.ts";
 import { readWav } from "./voice/wav.ts";
 
 /**
@@ -340,6 +341,10 @@ async function sayFile(
       if (m.state === "thinking" && !thinking) {
         thinking = true;
         out("thinking…");
+      } else if (m.state === "reply" && m.text === BUBBLES.missed) {
+        // No words were found: the shrimp asks once more (design round 8, H2).
+        out(`(nothing heard: no sentence was sent; "${m.text}"; ${secs})`);
+        return 0;
       } else if (m.state === "reply") {
         out(`> ${m.text}  (${secs})`);
         if (!m.awaits) return 0;

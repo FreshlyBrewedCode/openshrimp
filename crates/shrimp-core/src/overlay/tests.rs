@@ -207,7 +207,8 @@ fn the_hub_is_the_truth_again_after_a_press() {
 fn listening_without_speech_closes_after_8_s_on_the_device_that_opened_it() {
     let mut o = Overlay::default();
     o.begin(1000);
-    assert_eq!(o.next_at(1000 + RISE_MS), Some(1000 + SILENCE_MS));
+    assert_eq!(o.next_at(1000 + RISE_MS), Some(1000 + PALE_MS));
+    assert_eq!(o.next_at(1000 + PALE_MS), Some(1000 + SILENCE_MS));
     assert_eq!(o.poll(1000 + SILENCE_MS - 1), None);
     assert_eq!(o.poll(1000 + SILENCE_MS), dismiss());
     assert!(!o.open());
@@ -220,11 +221,8 @@ fn speech_holds_the_silence_and_it_counts_again_when_speech_stops() {
     o.begin(0);
     o.hear(true, 2000);
     assert_eq!(o.poll(20_000), None);
-    // Speech holds the silence, not the cap (the next change: the cap's cue begins).
-    assert_eq!(
-        o.next_at(20_000),
-        Some(CAP_MS - CAP_CUE_MS + CAP_CUE_MS / 10)
-    );
+    // Speech holds the silence, not the cap (the next change: the cap's bar shows).
+    assert_eq!(o.next_at(20_000), Some(CAP_MS - CAP_CUE_MS));
     o.hear(false, 20_000);
     assert_eq!(o.poll(20_000 + SILENCE_MS - 1), None);
     assert_eq!(o.poll(20_000 + SILENCE_MS), dismiss());
@@ -973,7 +971,8 @@ fn the_hub_turning_this_devices_exchange_to_listening_starts_a_listen() {
     // The hub saying listening again (after its `ack`, a resend) starts nothing more.
     assert_eq!(o.hub(Talk::of(TalkState::Listening), 9100, &M), None);
     // Its silence closes it like the device's own listen: 8 s without speech says dismiss.
-    assert_eq!(o.next_at(9100), Some(9000 + SILENCE_MS));
+    assert_eq!(o.next_at(9100), Some(9000 + PALE_MS));
+    assert_eq!(o.next_at(9000 + PALE_MS), Some(9000 + SILENCE_MS));
     assert_eq!(o.poll(9000 + SILENCE_MS), dismiss());
     assert!(!o.open());
 }
@@ -1120,7 +1119,7 @@ fn listening_shows_the_microphone_until_the_first_speech_then_the_level() {
             _ => None,
         })
         .unwrap();
-    let bubble = o.bubble().1;
+    let bubble = o.bubble(up).1;
     assert_eq!(mic.w, to_fx(O.mic, SCALE));
     assert_eq!(
         (mic.x + mic.w / 2) * 2,
@@ -1350,7 +1349,8 @@ fn a_listening_shown_after_a_reconnect_listens_here_on_a_press_never_sends_nothi
     assert_eq!(o.talk().state, TalkState::Listening);
     assert!(o.mine() && !o.own(), "shown, not recorded");
     // Its silence closes it as before; no cap runs for a listen that is not this device's own.
-    assert_eq!(o.next_at(7000 + RISE_MS), Some(7000 + SILENCE_MS));
+    assert_eq!(o.next_at(7000 + RISE_MS), Some(7000 + PALE_MS));
+    assert_eq!(o.next_at(7000 + PALE_MS), Some(7000 + SILENCE_MS));
     let mut o = Overlay::default();
     o.welcome(
         Some(owned(Talk::of(TalkState::Listening), true, 6)),
@@ -1372,7 +1372,7 @@ fn an_approval_arriving_mid_listen_ends_the_listen_here_and_takes_the_buttons() 
     let mut o = Overlay::default();
     o.begin(0);
     o.hear(true, 1000);
-    assert_eq!(o.cue(CAP_MS - 1000), Some(2));
+    assert_eq!(o.cue(CAP_MS - 1000), Some(0.8));
     assert_eq!(o.hub(owned(approval(), true, 5), 3000, &M), None);
     assert_eq!(o.talk().state, TalkState::Approval);
     assert!(o.mine() && !o.own());
@@ -1446,43 +1446,201 @@ fn the_link_lost_while_listening_says_so_and_a_double_press_listens_again_once_i
     assert!(o.own());
 }
 
-fn pale_bars(o: &Overlay, now: Ms) -> usize {
+/// The cap's bar under the waves: its track and fill (4 high), as (x, w) in 1/16 px.
+fn cap_bar(o: &Overlay, now: Ms) -> Vec<(i32, i32, Color)> {
     drawn(o, now)
         .cmds
         .iter()
-        .filter(|c| {
-            matches!(c, Cmd::Fill { rect, color, .. }
-                if *color == PALE && rect.w == to_fx(O.level_bar, SCALE))
+        .filter_map(|c| match c {
+            Cmd::Fill { rect, color, .. } if rect.h == to_fx(O.bar_h, SCALE) => {
+                Some((rect.x, rect.w, *color))
+            }
+            _ => None,
         })
-        .count()
+        .collect()
 }
 
 #[test]
-fn the_bars_go_pale_one_by_one_in_the_last_5_s_before_the_cap() {
+fn a_bar_fills_under_the_waves_in_the_last_5_s_before_the_cap() {
     assert_eq!((CAP_MS, CAP_CUE_MS), (30_000, 5000));
-    let n = O.level.len();
     let mut o = Overlay::default();
     o.begin(1000);
     o.hear(true, 2000);
+    let h0 = o.bubble(1000 + 20_000).1.h;
     assert_eq!(o.cue(1000 + 25_000 - 1), None);
-    assert_eq!(pale_bars(&o, 1000 + 20_000), 0);
-    assert_eq!(o.cue(1000 + 25_000), Some(n));
-    assert_eq!(o.next_at(1000 + 25_000), Some(1000 + 25_500));
-    assert_eq!(o.cue(1000 + 25_500), Some(n - 1));
-    assert_eq!(pale_bars(&o, 1000 + 27_500), 5);
-    assert_eq!(bars(&o, 1000 + 27_500).len(), 5);
-    assert_eq!(o.cue(1000 + 29_999), Some(1));
-    assert_eq!(o.cue(1000 + 30_000), Some(0));
-    assert_eq!(pale_bars(&o, 1000 + 30_000), n);
-    // The hub's cap: the dots, as today; the cue is gone with the listen.
+    assert!(cap_bar(&o, 1000 + 20_000).is_empty());
+    // From 25 s: the bubble grows by the bar's row; the track is the level's width.
+    assert_eq!(o.cue(1000 + 25_000), Some(0.0));
+    assert_eq!(o.bubble(1000 + 25_000).1.h, h0 + O.bar_gap + O.bar_h);
+    assert_eq!(cap_bar(&o, 1000 + 25_000).len(), 1, "the track only");
+    assert_eq!(o.next_at(1000 + 25_000), Some(1000 + 25_100));
+    // It steps every 100 ms, linear; full at 30 s.
+    assert_eq!(o.cue(1000 + 27_550), Some(0.5));
+    let half = cap_bar(&o, 1000 + 27_550);
+    assert_eq!(half.len(), 2);
+    assert_eq!(half[1].2, K);
+    assert_eq!(half[0].1, to_fx(level_w(), SCALE));
+    assert!((half[1].1 * 2 - half[0].1).abs() <= 16, "{half:?}");
+    assert_eq!(o.cue(1000 + 30_000), Some(1.0));
+    // All ten bars stay dark: the bar is the cue, not the waves.
+    assert_eq!(bars(&o, 1000 + 29_000).len(), O.level.len());
+    // The hub's cap: the dots; the bar is gone with the listen.
     o.stop(StopReason::Cap, 1000 + 30_050, &M);
     assert_eq!(o.talk().state, TalkState::Thinking);
     assert_eq!(o.cue(1000 + 30_050), None);
-    // Only on this device's own listen, and only once the level shows.
+    // Only on this device's own listen, and only once it has heard speech.
     let mut o = showing(Talk::of(TalkState::Listening));
     o.hear(true, 100);
     assert_eq!(o.cue(28_000), None);
     let mut o = Overlay::default();
     o.begin(0);
     assert_eq!(o.cue(28_000), None, "the microphone, no bars yet");
+}
+
+#[test]
+fn the_waves_grow_out_of_the_microphone_in_three_steps_of_80_ms() {
+    assert_eq!(GROW_STEP_MS, 80);
+    let mut o = Overlay::default();
+    o.begin(0);
+    let up = RISE_MS + 10;
+    assert!(o.hear(true, up));
+    let px = |v: f32| to_fx(v, SCALE);
+    // The middle pair at 16, then the next ring at 10, then the outer at 6: the board's frame.
+    assert_eq!(o.grow(up), Some(0));
+    assert_eq!(bars(&o, up), vec![px(16.0); 2]);
+    assert_eq!(o.next_at(up), Some(up + 80));
+    assert_eq!(
+        bars(&o, up + 80),
+        vec![px(10.0), px(16.0), px(16.0), px(10.0)]
+    );
+    assert_eq!(
+        bars(&o, up + 160),
+        vec![px(6.0), px(10.0), px(16.0), px(16.0), px(10.0), px(6.0)]
+    );
+    // Then the live level, all ten, and no more redraws for the grow.
+    assert_eq!(o.grow(up + 240), None);
+    assert_eq!(bars(&o, up + 240).len(), O.level.len());
+    assert!(o.next_at(up + 240).is_none_or(|t| t > up + 240 + 1000));
+    // A pause in the sentence does not grow it again.
+    o.hear(false, up + 500);
+    o.hear(true, up + 900);
+    assert_eq!(o.grow(up + 900), None);
+}
+
+#[test]
+fn the_microphone_goes_pale_at_6_s_without_speech_and_closes_at_8() {
+    assert_eq!((PALE_MS, SILENCE_MS), (6000, 8000));
+    let mut o = Overlay::default();
+    o.begin(0);
+    let mic = |o: &Overlay, now: Ms| {
+        drawn(o, now).cmds.iter().find_map(|c| match c {
+            Cmd::Glyph {
+                glyph: GlyphId::Mic,
+                colors,
+                ..
+            } => Some(colors[0]),
+            _ => None,
+        })
+    };
+    assert_eq!(mic(&o, PALE_MS - 1), Some(K));
+    assert!(!o.mic_pale(PALE_MS - 1));
+    assert_eq!(mic(&o, PALE_MS), Some(PALE));
+    assert_eq!(o.poll(SILENCE_MS), dismiss());
+    // Only on the device whose silence closes the listen.
+    let o = showing(Talk::of(TalkState::Listening));
+    assert!(!o.mic_pale(PALE_MS + 100));
+}
+
+#[test]
+fn a_reply_that_awaits_ends_its_bar_in_a_small_microphone() {
+    let o = showing(reply("Which city do you mean?", true));
+    let l = drawn(&o, RISE_MS + 10);
+    let mic = l
+        .cmds
+        .iter()
+        .find_map(|c| match c {
+            Cmd::Glyph {
+                glyph: GlyphId::Mic,
+                rect,
+                ..
+            } => Some(*rect),
+            _ => None,
+        })
+        .expect("the small microphone");
+    assert_eq!(mic.w, to_fx(O.mic_small, SCALE));
+    let ((cw, _), b) = o.bubble(RISE_MS + 10);
+    // At the right end of the text's width; the bar ends 7 before it, centred in its row.
+    assert!((mic.x + mic.w - to_fx(b.x + O.pad_x + cw, SCALE)).abs() <= 16);
+    let track = cap_bar(&o, RISE_MS + 10)[0];
+    assert!((track.0 + track.1 - (mic.x - to_fx(O.mic_gap, SCALE))).abs() <= 16);
+    // A reply that ends has no microphone.
+    let o = showing(reply("Which city do you mean?", false));
+    assert!(!glyphs(&drawn(&o, RISE_MS + 10)).contains(&GlyphId::Mic));
+}
+
+#[test]
+fn a_reply_with_no_text_is_a_nod_for_1200_ms() {
+    assert_eq!(NOD_MS, 1200);
+    let t = Talk {
+        rev: Some(3),
+        ..Talk::of(TalkState::Reply)
+    };
+    let mut o = showing(Talk {
+        paced: true,
+        ..t.clone()
+    });
+    assert!(o.nod());
+    let l = drawn(&o, RISE_MS + 10);
+    assert_eq!(glyphs(&l), vec![GlyphId::Assistant, GlyphId::MarkCheck]);
+    assert!(texts(&l).is_empty());
+    assert_eq!(o.bubble(0).0, (O.nod_w, O.nod_h));
+    assert_eq!(o.bar(RISE_MS), None, "no bar");
+    // Middle does nothing; the finger holds nothing; it ends by itself and says so.
+    assert_eq!(o.press(Button::Middle, 100), None);
+    o.finger(true, 200);
+    o.finger(false, 300);
+    assert_eq!(o.poll(RISE_MS + NOD_MS - 1), None);
+    assert_eq!(
+        o.poll(RISE_MS + NOD_MS),
+        Some(Event::Talk {
+            answer: "shown",
+            approval: None,
+            rev: Some(3),
+        })
+    );
+    assert!(!o.open());
+    // Left or right sends it away at once.
+    let mut o = showing(t);
+    assert_eq!(
+        o.press(Button::Bottom, 100),
+        Some(Event::Talk {
+            answer: "dismiss",
+            approval: None,
+            rev: Some(3),
+        })
+    );
+}
+
+#[test]
+fn a_stop_at_the_cap_says_stopped_at_30_s_under_the_dots_while_it_thinks() {
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.hear(true, 100);
+    o.stop(StopReason::Cap, 30_000, &M);
+    let l = drawn(&o, 30_000);
+    assert_eq!(texts(&l), vec![STOPPED.to_string()]);
+    let ((cw, ch), _) = o.bubble(30_000);
+    assert!(cw >= O.dots_w);
+    assert_eq!(ch, O.dots_h + O.note_gap + O.line_heights[1]);
+    // While it thinks (the hub saying thinking again keeps it), gone with the reply.
+    o.hub(owned(Talk::of(TalkState::Thinking), true, 4), 30_500, &M);
+    assert_eq!(texts(&drawn(&o, 31_000)), vec![STOPPED.to_string()]);
+    o.hub(owned(reply("Fine.", false), true, 5), 32_000, &M);
+    assert!(!texts(&drawn(&o, 32_000)).contains(&STOPPED.to_string()));
+    // The middle press (not the cap) says nothing.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.hear(true, 100);
+    o.press(Button::Middle, 5000);
+    assert!(texts(&drawn(&o, 5000)).is_empty());
 }

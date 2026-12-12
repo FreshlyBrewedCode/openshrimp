@@ -41,8 +41,10 @@ export function Overlay({ overlay, now }: { overlay: OverlayState; now: number }
                   d.glyph === "assistant"
                     ? { body: ORANGE }
                     : d.glyph === "mic"
-                      ? { mic: K }
-                      : { ring: K, fill: W }
+                      ? { mic: d.color ?? K }
+                      : d.glyph === "markCheck"
+                        ? { mark: K }
+                        : { ring: K, fill: W }
                 }
                 width={d.size}
                 height={d.size}

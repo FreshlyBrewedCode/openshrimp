@@ -44,7 +44,9 @@ import {
   HOLD_MS,
   CHARS_PER_LINE,
   MIN_MS,
+  NOD_MS,
   pacedMs,
+  QUESTION_LIMIT,
   PARTS,
   READ_MS,
   replyAwaitsMs,
@@ -927,7 +929,11 @@ describe("the overlay's events (#118)", () => {
     // 118 characters: two pages on the device (it turns the first after 8.5 s).
     const long =
       "Your pasta timer runs twelve minutes. I will tell you when it is done, and then the sauce needs five minutes on low.";
-    const env = await start([[reply(long)], [reply(long, false)]]);
+    // A question is at most 85 characters (one bubble, four lines of 15).
+    const question =
+      "Your pasta timer runs twelve minutes. Shall I tell you when the water boils as well?";
+    expect(question.length).toBeLessThanOrEqual(QUESTION_LIMIT);
+    const env = await start([[reply(long)], [reply(question, false)]]);
     await env.api("", { text: "set a pasta timer" });
     await until(() => !env.serving.talk.busy);
     expect(env.last()).toMatchObject({ state: "reply", text: long });
@@ -938,7 +944,7 @@ describe("the overlay's events (#118)", () => {
     // A long reply that awaits: the shrimp listens only after its pages.
     await env.api("", { text: "and then?" });
     await until(() => !env.serving.talk.busy);
-    env.clock.advance(pagesMs(long) - 1);
+    env.clock.advance(replyAwaitsMs(question) - 1);
     expect(env.last()).toMatchObject({ state: "reply", awaits: true });
     env.clock.advance(1);
     expect(env.last().state).toBe("listening");
@@ -1018,6 +1024,31 @@ describe("the overlay's events (#118)", () => {
     await until(() => !env.serving.talk.busy);
     env.clock.advance(0);
     expect(env.last().state).toBe("listening");
+  });
+
+  test("a reply with no text is a nod (N1): no text on the bubble, it closes after 1.2 s", async () => {
+    const env = await start([[reply("")], [reply("", false)]]);
+    await env.api("", { text: "set a tea timer" });
+    await until(() => !env.serving.talk.busy);
+    expect(env.last()).toEqual({ t: "talk", state: "reply", paced: true });
+    env.clock.advance(NOD_MS - 1);
+    expect(env.last().state).toBe("reply");
+    env.clock.advance(1);
+    expect(env.last().state).toBe("idle");
+    // A question needs words: an empty reply that awaits is refused, with what to do.
+    await env.api("", { text: "and another" });
+    await until(() => !env.serving.talk.busy);
+    // The brain said nothing else: no nod for a question, its turn ends without a bubble.
+    expect(log(env).filter((e) => e.kind === "reply")).toHaveLength(1);
+  });
+
+  test("a question is one bubble: at most 85 characters", async () => {
+    const long = `${"Which of the many timers do you mean, ".repeat(3)}the tea?`;
+    expect(long.length).toBeGreaterThan(QUESTION_LIMIT);
+    const env = await start([[reply(long, false), reply("Which timer?", false)]]);
+    await env.api("", { text: "stop the timer" });
+    await until(() => !env.serving.talk.busy);
+    expect(env.last()).toMatchObject({ text: "Which timer?", awaits: true });
   });
 
   test("a typed listen-start leaves a question on show alone (a turn the brain started itself)", async () => {

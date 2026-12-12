@@ -1,10 +1,12 @@
 //! `overlay <out-dir>`: the shrimp overlay (#118) as the device draws it, against the round-5
-//! boards `R5dStage` and `R5dTalkFlow` and the round-8 board `R8Reply`: every state over the
-//! boards' Pasta timer (listening: the microphone before the first speech, the waves with speech,
-//! the cap coming; thinking; a reply that ends with its bar empty, half full and held, one that
-//! awaits, three lines, the floor of 15, `R8Reply`'s 130 characters in each of their three parts; an approval, a
-//! long one; an error; the shrimp half-way up), the link lost while listening; then over a split
-//! with an ask. One PNG per screen (`<name>.png`) and `board.png` (four
+//! boards `R5dStage` and `R5dTalkFlow` and the round-8 boards `R8Reply`, `R8Listen` and
+//! `R8Done`: every state over the boards' Pasta timer (listening: the microphone before the
+//! first speech, pale after 6 s of none, the waves growing out of it, the waves, the cap's bar;
+//! thinking, and after the cap; a reply that ends with its bar empty, half full and held, one
+//! that awaits with its bar running into the microphone, three lines, the floor of 15,
+//! `R8Reply`'s 130 characters in each of their three parts, the nod; an approval, a long one;
+//! an error; the shrimp half-way up), the link lost while listening; then over a split with an
+//! ask. One PNG per screen (`<name>.png`) and `board.png` (four
 //! across), drawn in 48-column strips as the firmware does.
 
 use shrimp_core::buttons::Button;
@@ -12,6 +14,7 @@ use shrimp_core::display::{compose, DisplayList};
 use shrimp_core::font::FontMeasure;
 use shrimp_core::frame::frame_of;
 use shrimp_core::overlay::{self, show_ms, Overlay, RISE_MS};
+use shrimp_core::protocol::StopReason;
 use shrimp_core::protocol::{HubMessage, Scene, Talk, TalkState};
 use shrimp_core::raster::{Area, Options};
 use shrimp_core::time::{parse_timestamp, Ms};
@@ -28,6 +31,8 @@ pub const FLOOR: &str =
 /// `R8Reply`'s reply of 130 characters in three parts, cut where its sentences end.
 pub const MAILS: &str = "Three new mails. The school wrote about Friday\u{2019}s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.";
 pub const REFUSED: &str = "I can't talk over this link yet.";
+/// `R8Reply`'s question that awaits an answer.
+pub const AWAIT: &str = "Which city are you in?";
 
 fn defines() -> Vec<Widget> {
     [
@@ -105,23 +110,50 @@ fn main() {
             up,
             true,
         ),
-        // This device's own listen 2.5 s before the hub's cap: half the bars pale (the cue).
+        // This device's own listen, no speech for 6 s: the microphone pale (H2).
         case(
-            "listening-cap-cue",
+            "listening-pale",
             CALM,
             Talk::of(TalkState::Listening),
-            overlay::CAP_MS - overlay::CAP_CUE_MS / 2,
+            overlay::PALE_MS + 100,
+            false,
+        ),
+        // The first speech 160 ms ago: the third step of the waves growing (M2, as drawn).
+        case(
+            "listening-grow",
+            CALM,
+            Talk::of(TalkState::Listening),
+            up + 2 * overlay::GROW_STEP_MS,
+            true,
+        ),
+        // This device's own listen 2 s before the hub's cap: the bar 60 % full (C1).
+        case(
+            "listening-cap-bar",
+            CALM,
+            Talk::of(TalkState::Listening),
+            overlay::CAP_MS - 2000,
             true,
         ),
         case("thinking", CALM, Talk::of(TalkState::Thinking), 1500, false),
+        // The hub's cap cut the listen: the dots and "Stopped at 30 s".
+        case(
+            "thinking-stopped",
+            CALM,
+            Talk::of(TalkState::Thinking),
+            overlay::CAP_MS + 500,
+            true,
+        ),
         case("reply-ends", CALM, reply(ANSWER, false), up, false),
+        // Its bar 60 % full, running into the small microphone (W2).
         case(
             "reply-awaits",
             CALM,
-            reply("For how long?", true),
-            up,
+            reply(AWAIT, true),
+            up + show_ms(AWAIT) * 3 / 5,
             false,
         ),
+        // A reply with no text: the nod (N1).
+        case("nod", CALM, Talk::of(TalkState::Reply), up, false),
         case("reply-one-line", CALM, reply(TEXT1, false), up, false),
         case("reply-three-lines", CALM, reply(TEXT3, false), up, false),
         case("reply-floor-15", CALM, reply(FLOOR, false), up, false),
@@ -198,12 +230,26 @@ fn main() {
         let frame = frame_of(&scene);
         let mut l = compose(&frame, &|id| widgets.iter().find(|w| w.id == id), now, &m);
         let mut o = Overlay::default();
-        if c.name == "listening-cap-cue" {
-            let _ = o.begin(0);
-        } else {
-            let _ = o.hub(c.talk.clone(), 0, &m);
+        match c.name {
+            // This device's own listens (the double press), speech from the start.
+            "listening-pale" | "listening-cap-bar" => {
+                let _ = o.begin(0);
+                o.hear(c.speech, 0);
+            }
+            "listening-grow" => {
+                let _ = o.begin(0);
+                o.hear(true, up);
+            }
+            "thinking-stopped" => {
+                let _ = o.begin(0);
+                o.hear(true, 0);
+                o.stop(StopReason::Cap, overlay::CAP_MS, &m);
+            }
+            _ => {
+                let _ = o.hub(c.talk.clone(), 0, &m);
+                o.hear(c.speech, 0);
+            }
         }
-        o.hear(c.speech, 0);
         // A reply's clock runs as the firmware polls it: each frame up to the drawn time.
         let mut t = 0;
         while c.talk.state == TalkState::Reply && t < c.at {

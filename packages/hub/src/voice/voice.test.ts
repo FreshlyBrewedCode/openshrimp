@@ -200,15 +200,23 @@ describe("voice: a sentence from a device's audio", () => {
     expect(env.speech.calls[0]!.length).toBe(1.5 * AUDIO_RATE);
   });
 
-  test("silence or noise sends no sentence: the overlay closes quietly", async () => {
+  test('a send with no words: "I didn\'t catch that.", it listens once more; a second miss closes quietly', async () => {
     const env = await start();
     env.speak(silence(2000));
-    await until(() => env.talk().state === "idle");
+    await until(() => env.talk().state === "reply");
+    expect(env.talk()).toMatchObject({ text: BUBBLES.missed, awaits: true, paced: true });
     expect(env.speech.calls).toHaveLength(1);
     expect(sentences(env.brain())).toEqual([]);
     expect(
       env.lines.some((l) => l.includes("nothing to send from device desk (unsigned) (no speech)")),
     ).toBe(true);
+    // The device read it: the shrimp listens again (the owner's microphone opens by itself).
+    env.device.send({ t: "event", kind: "talk", answer: "shown" });
+    expect(env.talk().state).toBe("listening");
+    env.speak(silence(2000));
+    await until(() => env.talk().state === "idle");
+    expect(env.speech.calls).toHaveLength(2);
+    expect(sentences(env.brain())).toEqual([]);
   });
 
   test("a press without audio (under 0.3 s) is no sentence, and speech to text is not asked", async () => {

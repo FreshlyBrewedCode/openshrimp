@@ -127,6 +127,15 @@ A hub before round 8 would refuse `shown` and `hold` (its schema is strict), so 
 them only on a reply that carries `paced`. From a device that may not talk they are dropped
 without a word (it shows the bubble too).
 
+**A reply with no text is a nod** (design round 8, `R8Done`): a `reply` without `text` (never
+with `awaits`) is the hub's answer when a widget on screen is the whole answer. The device shows
+a check for 1.2 s (`nodMs`) and, paced, says `shown`; the hub's timer is the same 1.2 s. Firmware
+before round 8 shows an empty bubble for that time (it draws no text it was not sent). **A reply
+that awaits is one bubble:** the hub refuses an awaiting text over 85 characters (its question
+must fit the three lines of 17 above the microphone). **Nothing heard:** when a sentence was sent
+and no speech was found in it, the hub answers once with a reply that awaits, "I didn't catch
+that." (paced, as any reply), and listens again; a second miss in a row closes.
+
 **An approval's question** is written by the hub, never by the model (docs/agents/hub.md,
 "Approval questions"). `text` is the bubble's: a short headline in plain words ("Send mail to
 robin@example.com?", "Run git?"), then what the Yes rests on, labelled and quoted (`Subject:

@@ -12,6 +12,7 @@ import {
 } from "@openshrimp/protocol";
 import { fingerprint, verifyEd25519 } from "./device-auth.ts";
 import type { Clock, Log } from "./hub.ts";
+import { keyFingerprint } from "./update/trust.ts";
 
 /**
  * The pairing core (ADR 0010, section 2; #125): everything that decides whether a new device is
@@ -91,7 +92,9 @@ export type PairingEvent =
   /** The shrimp went away (or stopped answering) before the pairing finished; not counted. */
   | { kind: "dropped" }
   | { kind: "matched"; device: NewDevice }
-  | { kind: "paired"; name: string; fingerprint: string }
+  /** `firmwareKey`: the fingerprint of this hub's firmware key, sent in `paired` (the shrimp's
+   * question shows the same, `update/trust.ts` `keyFingerprint`); absent when there is none. */
+  | { kind: "paired"; name: string; fingerprint: string; firmwareKey?: string }
   | { kind: "closed"; reason: "time" | "failures" | "done" | "ended" };
 
 /** How the secret and the name get from the person to the core (the CLI now, the PWA later). */
@@ -273,9 +276,14 @@ export class Pairing {
   }
 
   /** @internal Paired: the window closes unless kept open. */
-  paired(w: Window, name: string, fp: string) {
+  paired(w: Window, name: string, fp: string, firmwareKey?: string) {
     this.say(`paired ${name} (${fp})`);
-    w.flow.report({ kind: "paired", name, fingerprint: fp });
+    w.flow.report({
+      kind: "paired",
+      name,
+      fingerprint: fp,
+      ...(firmwareKey ? { firmwareKey } : {}),
+    });
     if (!w.keepOpen) this.close("done", w);
   }
 
@@ -292,11 +300,14 @@ export class Pairing {
     this.say(line);
   }
   /** @internal The firmware key `paired` carries, if any; the hub hears that it went out. */
-  firmwareKeyFor(deviceKey: string, name: string): string | undefined {
+  firmwareKeyFor(
+    deviceKey: string,
+    name: string,
+  ): { fwkey: string; fingerprint: string } | undefined {
     const key = this.opts.firmwareKey?.() ?? null;
     if (!key) return undefined;
     this.opts.onFirmwareKey?.(deviceKey, name, key);
-    return toBase64url(key);
+    return { fwkey: toBase64url(key), fingerprint: keyFingerprint(key) };
   }
 
   /** @internal */
@@ -455,13 +466,13 @@ class Session implements PairingSessionHandle {
     // The hub's firmware key rides along (ADR 0015): inside this channel, after both
     // confirmations, so it comes from the hub the person paired with; the shrimp asks before it
     // keeps it.
-    const fwkey = this.core.firmwareKeyFor(device.key, name);
-    this.channel.send({ t: "paired", name, ...(fwkey ? { fwkey } : {}) });
+    const fw = this.core.firmwareKeyFor(device.key, name);
+    this.channel.send({ t: "paired", name, ...(fw ? { fwkey: fw.fwkey } : {}) });
     this.step = "done";
     this.cancelStep = this.core.clock.later(PAIRED_LINGER_MS, () => this.channel.close());
     this.abort.abort();
     this.core.sessionEnded(this.w, this);
-    this.core.paired(this.w, name, device.fingerprint);
+    this.core.paired(this.w, name, device.fingerprint, fw?.fingerprint);
   }
 
   /** Ended without a pairing and without a wrong code (dropped, timed out, out of order). */

@@ -61,6 +61,10 @@ pub const CONFIRM: &str = "~power-off";
 pub const FORGET: &str = "~forget";
 /// The id of the OS's own question "Trust firmware from <hub>?" (`crate::update::trust`).
 pub const TRUST: &str = "~trust-firmware";
+/// The trust question takes an answer only from a press or a touch that began this long after
+/// it appeared ([`Control::accepts`]): one that began before (on another page, or as it opened
+/// under the finger) never answers it, neither Yes nor No.
+pub const TRUST_GUARD_MS: Ms = 500;
 
 const W: Color = Color(0xF4EFE8);
 const K: Color = Color(0x000000);
@@ -104,10 +108,12 @@ pub enum Page {
     Confirm,
     /// "Forget <hub>?", the OS's own question behind "This shrimp".
     Forget,
-    /// "Trust firmware from <hub>?" (`changed`: "Trust the new firmware key from <hub>?"), the OS's own
-    /// question when the pinned hub offers its firmware key (`crate::update::trust`).
+    /// "Trust firmware from <hub>?" (`changed`: "Trust the new firmware key from <hub>?"), the
+    /// OS's own question when the pinned hub offers its firmware key (`crate::update::trust`).
+    /// `key`: the key's id, shown as its fingerprint so the owner can compare it with the CLI's.
     Trust {
         changed: bool,
+        key: crate::update::KeyId,
     },
 }
 
@@ -182,6 +188,8 @@ pub struct Control {
     pub since: Ms,
     /// A widget that asked while the tiles were open: its peek shows over the tiles.
     pub peek: Option<String>,
+    /// When the trust question appeared ([`Control::ask_trust`]).
+    pub shown: Ms,
 }
 
 impl Default for Control {
@@ -192,6 +200,7 @@ impl Default for Control {
             ring: 0,
             since: 0,
             peek: None,
+            shown: 0,
         }
     }
 }
@@ -237,14 +246,26 @@ impl Control {
         self.open && !self.trusting() && now - self.since >= CLOSE_AFTER_MS
     }
 
-    /// Opens "Trust firmware from <hub>?" over whatever shows (the tiles included).
-    pub fn ask_trust(&mut self, changed: bool, now: Ms) {
+    /// Opens "Trust firmware from <hub>?" over whatever shows (the tiles included). The caller
+    /// opens it only while no button is down and no finger is on the glass; a press or a touch
+    /// that began before `now` + [`TRUST_GUARD_MS`] still never answers it ([`Control::accepts`]).
+    pub fn ask_trust(&mut self, changed: bool, key: crate::update::KeyId, now: Ms) {
         *self = Control {
             open: true,
-            page: Page::Trust { changed },
+            page: Page::Trust { changed, key },
             since: now,
+            shown: now,
             ..Control::default()
         };
+    }
+
+    /// Whether a press or a touch that began at `began` may act on what shows. Always, except
+    /// on the trust question: there only one that began [`TRUST_GUARD_MS`] after it appeared, so
+    /// a hold or a tap meant for another page (or under way as it opened) neither says Yes nor
+    /// leaves it (which would be a No). "Power off?" and "Forget <hub>?" need no such rule: they
+    /// open only from the person's own press or tap, which is over by then (a hold fires once).
+    pub fn accepts(&self, began: Ms) -> bool {
+        !self.trusting() || began >= self.shown + TRUST_GUARD_MS
     }
 
     /// The trust question is on screen.
@@ -311,10 +332,20 @@ impl Control {
         }
     }
 
-    /// An answer by a hold (or a tap): on "Power off?" option 0 Cancel, 1 Turn off; on "This
-    /// shrimp" 0 Back, 1 Forget (asks first) or, not paired, Pair; on "Forget <hub>?" 0 Cancel
-    /// (back to "This shrimp"), 1 Forget.
+    /// An answer by a hold that fires `now`, so began a whole hold before
+    /// ([`crate::press::SIDE_MS`]); see [`Control::answer_from`].
     pub fn answer(&mut self, option: u8, now: Ms, st: &Status) -> Effect {
+        self.answer_from(option, now - crate::press::SIDE_MS, now, st)
+    }
+
+    /// An answer by a hold or a tap that began at `began`: on "Power off?" option 0 Cancel, 1
+    /// Turn off; on "This shrimp" 0 Back, 1 Forget (asks first) or, not paired, Pair; on "Forget
+    /// <hub>?" 0 Cancel (back to "This shrimp"), 1 Forget; on the trust question 0 No, 1 Yes,
+    /// only if it [`Control::accepts`] the press (otherwise nothing at all).
+    pub fn answer_from(&mut self, option: u8, began: Ms, now: Ms, st: &Status) -> Effect {
+        if !self.accepts(began) {
+            return Effect::None;
+        }
         self.since = now;
         match (self.page, option) {
             (Page::Confirm, 1) => {
@@ -378,13 +409,18 @@ pub fn confirm_frame() -> Frame {
 /// whole word when there is one, and marked "…" where it was cut), "your hub" when nothing is
 /// left.
 fn plain_hub(hub: &str) -> String {
+    plain_name(hub, 24)
+}
+
+/// [`plain_hub`] with at most `max` characters.
+fn plain_name(hub: &str, max: usize) -> String {
     let plain: alloc::vec::Vec<char> = hub
         .chars()
         .filter(|c| c.is_alphanumeric() || matches!(c, '-' | ' ' | '.' | '_'))
         .collect();
-    let mut hub: String = plain.iter().take(24).collect();
-    let cut = plain.len() > 24 && plain[24..].iter().any(|c| *c != ' ');
-    if cut && plain[24] != ' ' {
+    let mut hub: String = plain.iter().take(max).collect();
+    let cut = plain.len() > max && plain[max..].iter().any(|c| *c != ' ');
+    if cut && plain[max] != ' ' {
         if let Some(i) = hub.rfind(' ') {
             hub.truncate(i);
         }
@@ -415,17 +451,52 @@ pub fn forget_widget(hub: &str) -> Widget {
     }
 }
 
-/// "Trust firmware from <hub>?" (ADR 0015, section 2): the OS's own question on orange, No and
-/// Yes, answered like every ask (hold left for No, hold right for Yes). A plain screen in the
-/// design language; the design round (epic #174's task 6) restyles it. `changed`: the hub
-/// offers another key than the one kept, so the question says so ("Trust <hub>'s new firmware
-/// key?"): the old key is never replaced without this Yes (ADR 0015, open point 2).
-pub fn trust_widget(hub: &str, changed: bool) -> Widget {
-    let hub = plain_hub(hub);
-    let headline = if changed {
-        format!("Trust the new firmware key from {hub}?")
+/// Words a hub's name may not bring to the trust question: a name that reads like the project
+/// or its releases ("OpenShrimp", "ShrimpOS", "release", "official", …) could pass the owner's
+/// own hub off as the source of released firmware, so such a name shows as "your hub". Matched
+/// on the name in lower case with spaces, dots, dashes and underscores left out.
+const TRUST_NAME_REFUSED: [&str; 8] = [
+    "openshrimp",
+    "shrimpos",
+    "release",
+    "official",
+    "verified",
+    "signed",
+    "trusted",
+    "update",
+];
+
+/// The hub's name as the trust question shows it: plain, at most 12 characters (the question
+/// also carries the key's fingerprint), and "your hub" for a name that reads like the project's
+/// own releases ([`TRUST_NAME_REFUSED`]).
+pub fn trust_hub_name(hub: &str) -> String {
+    let squashed: String = hub
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    if TRUST_NAME_REFUSED.iter().any(|w| squashed.contains(w)) {
+        "your hub".into()
     } else {
-        format!("Trust firmware from {hub}?")
+        plain_name(hub, 12)
+    }
+}
+
+/// "Trust firmware from <hub>?" (ADR 0015, section 2): the OS's own question on orange, No and
+/// Yes, answered like every ask (hold left for No, hold right for Yes, or a tap). A plain screen
+/// in the design language; the design round (epic #174's task 6) restyles it. `hub`: the pinned
+/// hub's name ([`trust_hub_name`]). `changed`: the hub offers another key than the one kept, so
+/// the question says so ("Trust the new firmware key from <hub>?"): the old key is never
+/// replaced without this Yes (ADR 0015, open point 2). `key`: the key's id, shown as its
+/// short fingerprint in the question ("Trust firmware key 5bb8 534e from <hub>?"), the same the
+/// CLI prints, so the owner can compare.
+pub fn trust_widget(hub: &str, changed: bool, key: &crate::update::KeyId) -> Widget {
+    let hub = trust_hub_name(hub);
+    let fp = crate::update::trust::fingerprint(key);
+    let headline = if changed {
+        format!("Trust the new firmware key {fp} from {hub}?")
+    } else {
+        format!("Trust firmware key {fp} from {hub}?")
     };
     let define = format!(
         r#"{{"t":"define","id":"{TRUST}","rev":1,"status":"needs-you","kind":"device","surface":"orange","elements":[
@@ -445,7 +516,7 @@ pub fn question_widget(page: Page, hub: Option<&str>) -> Option<Widget> {
     match page {
         Page::Confirm => Some(confirm_widget()),
         Page::Forget => Some(forget_widget(hub.unwrap_or(""))),
-        Page::Trust { changed } => Some(trust_widget(hub.unwrap_or(""), changed)),
+        Page::Trust { changed, key } => Some(trust_widget(hub.unwrap_or(""), changed, &key)),
         _ => None,
     }
 }

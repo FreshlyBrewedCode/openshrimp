@@ -18,7 +18,7 @@ import { shortHash, type Updates } from "./updates.ts";
  *                                                                → {events, phase, over}
  *   DELETE /api/device-update/<id>                               cancel (before the restart)
  *   POST   /api/device-update/trust?device=<name>                ask the shrimp to trust this
- *          hub's firmware key (`device trust-firmware`)           → {id, keyId}
+ *          hub's firmware key (`device trust-firmware`)           → {id, keyId, fingerprint}
  *   GET    /api/device-update/trust/<id>?after=<state>&wait=ms   the ask's state once it changes
  *                                                                → {state, over}
  *
@@ -86,7 +86,7 @@ export async function handleUpdate(
       );
     const r = updates.askTrust(name, hub.key.public);
     if (!r.ok) return json({ error: r.error }, 409);
-    return json({ id: r.id, keyId: r.keyId });
+    return json({ id: r.id, keyId: r.keyId, fingerprint: r.fingerprint });
   }
   const t = new RegExp(`^${TRUST_PATH}/(\\d+)$`).exec(path);
   if (t && req.method === "GET") {

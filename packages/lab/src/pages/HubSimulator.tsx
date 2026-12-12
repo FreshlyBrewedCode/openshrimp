@@ -24,6 +24,7 @@ import { emptyStep, handing, splashStart, stepSplash, type SplashView } from "..
 import { EMPTY_SCENE } from "../device/state.ts";
 import { renderable } from "../device/renderable.ts";
 import { TRUST_ID, TRUST_SCENE, trustDefine } from "../device/trust.ts";
+import { LONG_PRESS_MS } from "../sim/Device.tsx";
 import {
   begin,
   createOverlay,
@@ -92,7 +93,8 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // screen over the hub's scene until a press answers it, as on the board.
   const trust = state.trust;
   const trustSpec = useMemo(
-    () => (trust ? renderable(trustDefine(trust.hub, trust.changed)) : null),
+    () =>
+      trust ? renderable(trustDefine(trust.hub, trust.changed, trust.fingerprint ?? "…")) : null,
     [trust],
   );
   // A choice made here shows confirmed (the "got it") until the hub takes the widget away.
@@ -236,9 +238,11 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       return;
     }
     // The trust question: a hold answers it (left No, right Yes; a middle hold leaves it, a No),
-    // a short press does nothing. Nothing else reaches the hub meanwhile.
+    // if it began after the question appeared (a long press fires LONG_PRESS_MS after it went
+    // down); a short press does nothing. Nothing else reaches the hub meanwhile.
     if (trust && view.kind === "scene") {
-      if (kind === "long") client.answerTrust(button === "bottom");
+      if (kind === "long")
+        client.answerTrust(button === "bottom", performance.now() - LONG_PRESS_MS);
       return;
     }
     if (isOpen(ovRef.current)) {
@@ -259,9 +263,10 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     }
     client.press(button, kind);
   };
+  const touchDown = useRef(0);
   const onTouch = (w: WidgetInput) =>
     w.widget === TRUST_ID
-      ? w.event === "choose" && client.answerTrust(w.value === "yes")
+      ? w.event === "choose" && client.answerTrust(w.value === "yes", touchDown.current)
       : w.event === "choose"
         ? client.choose(w.widget, w.element, String(w.value))
         : client.toggle(w.widget, w.element, w.value === true);
@@ -269,6 +274,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // scene has been at rest for LIVE_MS (on the animation clock).
   const [touchNote, setTouchNote] = useState("");
   const onGesture = (t: Touch) => {
+    if (t.kind === "down") touchDown.current = performance.now();
     if (t.kind === "down" || t.kind === "cancel") return;
     const what = t.kind === "tap" ? "tap" : `flick ${t.dir}`;
     if (state.pairing?.step === "stopped" && t.kind === "tap") {
@@ -293,8 +299,12 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       const live = anim >= tr.start + tr.ms + LIVE_MS;
       const a = sceneAction(t, frameAt(tr, anim), widgets, live, client.now(), canvasMeasure);
       if (a.kind !== "answer" || a.widget !== TRUST_ID) return setTouchNote(`${what}: nothing`);
-      setTouchNote(`${what}: ${a.value === "yes" ? "Yes" : "No"} to the firmware key`);
-      return client.answerTrust(a.value === "yes");
+      const took = client.answerTrust(a.value === "yes", touchDown.current);
+      return setTouchNote(
+        took
+          ? `${what}: ${a.value === "yes" ? "Yes" : "No"} to the firmware key`
+          : `${what}: nothing (it began before the question)`,
+      );
     }
     if (isOpen(ovRef.current)) {
       setTouchNote(`${what}: the overlay's`);
@@ -311,7 +321,8 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
         return client.tap(a.widget);
       case "answer":
         setTouchNote(`${what}: answers ${a.widget} with ${a.value}`);
-        if (a.widget === TRUST_ID) return client.answerTrust(a.value === "yes");
+        if (a.widget === TRUST_ID)
+          return void client.answerTrust(a.value === "yes", touchDown.current);
         return client.choose(a.widget, a.element, a.value);
       case "step":
         setTouchNote(`${what}: ${a.button === "bottom" ? "next (right)" : "previous (left)"}`);

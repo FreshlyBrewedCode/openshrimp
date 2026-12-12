@@ -112,7 +112,7 @@ use shrimp_core::touch::rules::{
 };
 use shrimp_core::touch::target::{self as touch_target, Target as TouchTarget};
 use shrimp_core::touch::{live as touch_live, Gesture, Touch};
-use shrimp_core::update::trust::{Bound, Trust, Via};
+use shrimp_core::update::trust::{self as fw_trust, Bound, Trust, Via};
 use shrimp_core::widget::Widget;
 
 use hub::{Effect, Hub};
@@ -525,8 +525,9 @@ struct Locals {
     confirm: Widget,
     /// "Forget <hub>?" for the hub it names.
     forget: (String, Widget),
-    /// "Trust firmware from <hub>?" (or "Trust the new firmware key from <hub>?") for the hub it names.
-    trust: (String, bool, Widget),
+    /// "Trust firmware key <fingerprint> from <hub>?" (or "… new firmware key …") for the hub
+    /// and the page (its key) it names.
+    trust: (String, Page, Widget),
 }
 
 impl Locals {
@@ -550,9 +551,11 @@ impl Locals {
         &self.forget.1
     }
 
-    fn trust(&mut self, hub: &str, changed: bool) -> &Widget {
-        if self.trust.0 != hub || self.trust.1 != changed {
-            self.trust = (hub.into(), changed, control::trust_widget(hub, changed));
+    fn trust(&mut self, hub: &str, page: Page) -> &Widget {
+        if let Page::Trust { changed, key } = page {
+            if self.trust.0 != hub || self.trust.1 != page {
+                self.trust = (hub.into(), page, control::trust_widget(hub, changed, &key));
+            }
         }
         &self.trust.2
     }
@@ -561,7 +564,7 @@ impl Locals {
     fn question(&mut self, page: Page, hub: &str) -> &Widget {
         match page {
             Page::Forget => self.forget(hub),
-            Page::Trust { changed } => self.trust(hub, changed),
+            Page::Trust { .. } => self.trust(hub, page),
             _ => &self.confirm,
         }
     }
@@ -761,7 +764,11 @@ fn main() -> anyhow::Result<()> {
         link: (Why::Hub, None, screens::link(&Why::Hub, None)),
         confirm: control::confirm_widget(),
         forget: (String::new(), control::forget_widget("")),
-        trust: (String::new(), false, control::trust_widget("", false)),
+        trust: (
+            String::new(),
+            Page::Tiles,
+            control::trust_widget("", false, &[0; 8]),
+        ),
     };
     // The title card (#147): the orange shrimp and the word, before anything is connected. In
     // safe mode its safe state (#105), for the whole boot.
@@ -2502,17 +2509,16 @@ fn main() -> anyhow::Result<()> {
                         Effect::FirmwareKey(k) => {
                             // Heard from the pinned hub over the encrypted link (`NK`) only; the
                             // rest is `Via::Other`, which the trust question never hears.
-                            let via = if g != LOCAL
-                                && n.encrypted()
-                                && n.asks == Attempt::Connect
-                                && keys.pin.is_some()
-                            {
-                                Via::Pinned
-                            } else {
-                                Via::Other
-                            };
-                            if !with_bound!(b => trust.offer(via, b, k)) {
+                            let via = fw_trust::via(fw_trust::Link {
+                                local: g == LOCAL,
+                                encrypted: n.encrypted(),
+                                to_pin: n.asks == Attempt::Connect,
+                                pinned: keys.pin.is_some(),
+                            });
+                            if via == Via::Other {
                                 log::warn!("trust: a firmware key outside the encrypted link to the pinned hub; ignored");
+                            } else if !with_bound!(b => trust.offer(via, b, k)) {
+                                log::info!("trust: the hub's firmware key: answered without a question (kept, busy, or a No this boot)");
                             }
                             dirty = true;
                         }
@@ -2937,6 +2943,7 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 Touch::Cancel => {
+                    touch_t0 = None;
                     if touch_fill.take().is_some() {
                         dirty = true;
                     }
@@ -2966,7 +2973,8 @@ fn main() -> anyhow::Result<()> {
                     let what: &'static str;
                     if cc.open {
                         let st = cc_status!();
-                        let eff = touch_rules::control(&mut cc, &g, ms, &st, &FontMeasure);
+                        let eff =
+                            touch_rules::control(&mut cc, &g, t0 / 1000, ms, &st, &FontMeasure);
                         log::info!("control: touch on {:?} -> {eff:?}", cc.page);
                         match eff {
                             CcEffect::Close => leave!(ms),
@@ -3128,6 +3136,8 @@ fn main() -> anyhow::Result<()> {
         }
         // The trust question (ADR 0015): shown as the control centre's page when nothing else of
         // the OS's is asking; leaving it any way but its Yes is a No.
+        // It opens only while no button is down and no finger is on the glass; a press or a touch
+        // that began before it (plus a guard) never answers it (`Control::accepts`).
         if let Some(q) = trust.question() {
             if !trust_shown
                 && handover.is_none()
@@ -3135,14 +3145,19 @@ fn main() -> anyhow::Result<()> {
                 && off_until.is_none()
                 && preview.is_none()
                 && !talk.open()
+                && !presses.busy()
+                // A finger down (a touch that never ended counts as gone after 5 s).
+                && touch_t0.is_none_or(|t| now - t > 5_000_000)
                 && !matches!(cc.page, Page::Confirm | Page::Forget)
             {
+                let id = q.key_id();
                 log::info!(
-                    "trust: asks \"Trust firmware from {}?\" (changed key: {})",
+                    "trust: asks about key {} from {:?} (changed key: {})",
+                    fw_trust::fingerprint(&id),
                     q.hub,
                     q.changed
                 );
-                cc.ask_trust(q.changed, now_ms);
+                cc.ask_trust(q.changed, id, now_ms);
                 idle.news(News::Attention, now_ms);
                 trust_shown = true;
                 dirty = true;
@@ -3263,7 +3278,8 @@ fn main() -> anyhow::Result<()> {
                     Some(Side::Confirm(c)) => {
                         let o = c.options[b.option().unwrap_or(0)].0;
                         let st = cc_status!();
-                        let eff = cc.answer(o, ms, &st);
+                        // A hold that began before the trust question appeared answers nothing.
+                        let eff = cc.answer_from(o, side_at, ms, &st);
                         log::info!("control: confirm answered with option {o} -> {eff:?}");
                         effect!(eff, ms);
                         dirty = true;
@@ -3271,7 +3287,9 @@ fn main() -> anyhow::Result<()> {
                     Some(Side::Shrimp) => {
                         let o = b.option().unwrap_or(0) as u8;
                         let st = cc_status!();
-                        let eff = cc.answer(o, ms, &st);
+                        // Begun on "This shrimp": if the trust question opened under the hold,
+                        // it answers nothing (`Control::accepts`).
+                        let eff = cc.answer_from(o, side_at, ms, &st);
                         log::info!("control: This shrimp answered with {o} -> {eff:?}");
                         effect!(eff, ms);
                         dirty = true;
@@ -3279,7 +3297,9 @@ fn main() -> anyhow::Result<()> {
                     None => {}
                 },
                 Act::Tiles => {
-                    if cc.open {
+                    if !cc.accepts(side_at) {
+                        log::info!("control: a hold begun before the trust question; nothing");
+                    } else if cc.open {
                         log::info!("control: closes (hold)");
                         leave!(ms);
                     } else {

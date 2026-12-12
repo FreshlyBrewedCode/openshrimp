@@ -382,12 +382,22 @@ hub):
 - **1:** the same question and Yes over the pinned `NK` link (`firmware-key`), started by the
   owner only (`openshrimp device trust-firmware <name>`): the hub never asks by itself, not on
   connect and not when an update is refused.
-- **2:** a key that differs from the one kept asks again, worded "Trust the new firmware key from <hub>?"; the old key stays until that Yes, and a No keeps it.
-- **3:** "Forget hub" and `not-paired` drop the key and close an open question; pairing with a
-  hub asks again.
-- Everywhere: only a press on the device answers (no hub message says Yes), leaving the question
-  any other way is a No, it does not time out on the device, and one question is open at a time
-  (another key is answered `busy`).
+- **2:** a key that differs from the one kept asks again, worded "Trust the new firmware key
+  <fingerprint> from <hub>?"; the old key stays until that Yes, and a No keeps it. The question
+  shows the key's short fingerprint, which the CLI prints too, and a hub name that reads like the
+  project's releases ("OpenShrimp", "release", …) shows as "your hub". A suspected compromise
+  still means pairing again.
+- **3:** "Forget hub" and `not-paired` drop the key and close an open question (the key goes
+  first, and writing a pin drops any key left, so a power cut cannot keep it for the next
+  pairing); pairing with a hub asks again.
+- Everywhere: only a press on the device answers (no hub message says Yes), and only one that
+  began on the question (it opens while no button is down and no finger is on the glass, and
+  takes nothing that began before it plus 500 ms); leaving it any other way is a No; it does
+  not time out on the device; one question is open at a time (another key is answered `busy`).
+- **A No holds for the boot** (after the review of #194): the device does not ask that hub again,
+  whatever key it offers, until it restarts or pairs again (`declined-earlier`, nothing shown),
+  so a hub cannot keep the shrimp on the question until it gets a Yes. Someone who said No by
+  mistake restarts the shrimp and the owner asks again.
 
 ## Verified, and to test later
 

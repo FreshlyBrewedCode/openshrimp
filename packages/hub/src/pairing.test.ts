@@ -31,6 +31,7 @@ import {
 import { serve, type ServeOptions } from "./server.ts";
 import { deviceKey, ManualClock, ReferenceDevice, SecureDevice, waitFor } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
+import { keyFingerprint } from "./update/trust.ts";
 
 // The pairing core (#125) on its own, with a scripted flow and the device's side of the PAKE
 // from the same WebAssembly the simulator runs; then the hub's rules around it (--dev, the
@@ -202,6 +203,10 @@ describe("the pairing core: the window, the session, the limits", () => {
     expect(d.last()).toEqual({ t: "paired", name: "desk", fwkey: toBase64url(fw) });
     expect(parsePairHubMessage(JSON.stringify(d.last())).ok).toBe(true);
     expect(offered).toEqual([[d.key.key, "desk", fw]]);
+    // The CLI prints the key's fingerprint, the same the shrimp's question shows.
+    expect(r.flow.events.find((e) => e.kind === "paired")).toMatchObject({
+      firmwareKey: keyFingerprint(fw),
+    });
     // Nothing before both confirmations: a wrong code never hears the key.
     const r2 = rig(new Map(), { firmwareKey: () => fw });
     r2.pairing.open(r2.flow);

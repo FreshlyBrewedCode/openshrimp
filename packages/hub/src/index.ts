@@ -115,4 +115,5 @@ export { SUBMIT_WAIT_MS } from "./owner/pair-flow.ts";
 export { MemorySecretStore } from "./secrets/memory.ts";
 export { loopbackCaller } from "./update/cli-update.ts";
 export { trustFirmwareCommand } from "./update/cli-trust.ts";
+export { keyFingerprint } from "./update/trust.ts";
 export { firmwareKey } from "./update/firmware-key.ts";

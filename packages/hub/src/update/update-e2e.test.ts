@@ -22,6 +22,7 @@ import { FIRMWARE_KEY_SECRET, firmwareKey } from "./firmware-key.ts";
 import { buildTestImage, checkImage } from "./image.ts";
 import { manifestFor, signManifest } from "./manifest.ts";
 import { handleUpdate } from "./update-api.ts";
+import { keyFingerprint, REPLY_MS } from "./trust.ts";
 import { ANSWER_MS, memoryRecords, Updates } from "./updates.ts";
 
 // `openshrimp device update` end to end, with no board and no port: the CLI's calls go straight
@@ -47,6 +48,8 @@ class Board {
   deaf = false;
   /** What the person presses when the panel asks to trust a firmware key (null: nothing). */
   panel: "yes" | "no" | null = "yes";
+  /** Firmware from before trusting the hub's key: `firmware-key` is an unknown message to it. */
+  deafToTrust = false;
   readonly fromHub: HubMessage[] = [];
 
   constructor(
@@ -67,7 +70,7 @@ class Board {
         if (this.deaf) return;
         if (m.t === "update") later(() => this.rx.offer(m));
         if (m.t === "update-cancel") later(() => this.rx.cancel(m.id));
-        if (m.t === "firmware-key")
+        if (m.t === "firmware-key" && !this.deafToTrust)
           later(() => {
             this.rx.firmwareKey(m.key);
             const press = this.panel;
@@ -471,9 +474,10 @@ describe("trusting the hub's firmware key (epic #174's task 4)", () => {
     expect(e.board.fromHub.some((m) => m.t === "update")).toBe(false);
     // The owner asks; the shrimp asks on its panel; Yes.
     expect(await e.trust()).toBe(0);
+    const fp = keyFingerprint(e.hubKey.public);
     expect(e.trustOut).toEqual([
-      `Asking desk to trust this hub's firmware key (key id ${e.hubKey.id}).`,
-      "desk asks on its screen: hold the right button for Yes (the left one for No).",
+      `Asking desk to trust this hub's firmware key ${fp} (key id ${e.hubKey.id}).`,
+      `desk asks on its screen about key ${fp}: if that is the key it shows, hold the right button for Yes (the left one for No).`,
       "desk trusts this hub's firmware key: openshrimp device update desk <image.bin> works now.",
     ]);
     expect(e.rx.hubKey).toEqual(e.hubKey.public);
@@ -492,12 +496,36 @@ describe("trusting the hub's firmware key (epic #174's task 4)", () => {
     e.board.panel = "no";
     expect(await e.trust()).toBe(1);
     expect(e.trustOut.at(-1)).toBe(
-      "ERR desk said No: it installs release firmware only. Ask again with openshrimp device trust-firmware desk.",
+      "ERR desk said No: it installs release firmware only. It does not ask again until it restarts (Power off on its screen, then on); then ask again with openshrimp device trust-firmware desk.",
     );
     expect(e.rx.hubKey).toBeNull();
     expect(e.updates.trust.trusts(e.key.key, e.hubKey.id)).toBe("none");
     expect(await e.run()).toBe(1);
     expect(e.out.at(-1)).toContain("desk does not trust this hub's firmware key");
+    // Asked again at once: the shrimp holds its No, shows nothing, and says why.
+    e.board.panel = "yes";
+    e.trustOut.length = 0;
+    expect(await e.trust()).toBe(1);
+    expect(e.rx.question).toBeNull();
+    expect(e.trustOut.at(-1)).toBe(
+      "ERR desk did not ask: it was told No earlier and asks again only after a restart (Power off on its screen, then on); then run openshrimp device trust-firmware desk again.",
+    );
+    // A restart of the shrimp; the owner asks again; Yes.
+    e.board.restart();
+    e.board.connect();
+    await settle();
+    expect(await e.trust()).toBe(0);
+    expect(e.rx.hubKey).toEqual(e.hubKey.public);
+  });
+
+  test("firmware too old to know firmware-key: the owner hears so at once, not in ten minutes", async () => {
+    const e = await setup({ trustHub: false });
+    e.board.deafToTrust = true;
+    const asking = e.trust();
+    await settle();
+    e.clock.advance(REPLY_MS);
+    expect(await asking).toBe(1);
+    expect(e.trustOut.at(-1)).toContain("ERR desk did not reply: its firmware is likely older");
   });
 
   test("a changed hub key asks again, worded as new; the old one is never replaced silently", async () => {
@@ -536,7 +564,11 @@ describe("trusting the hub's firmware key (epic #174's task 4)", () => {
     e.board.sayRaw({ t: "firmware-trust", key, state: "trusted" });
     await settle();
     expect(e.updates.trust.trusts(e.key.key, e.hubKey.id)).toBe("none");
-    // An answer about another key while an ask is open: nothing either.
+    // An answer about another key while an ask is open: nothing either (after a restart, so the
+    // shrimp asks again).
+    e.board.restart();
+    e.board.connect();
+    await settle();
     e.board.panel = null;
     const asking = e.trust();
     await settle();

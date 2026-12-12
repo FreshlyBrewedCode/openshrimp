@@ -122,9 +122,22 @@ pub fn tile_at(x: f32, y: f32) -> Option<usize> {
     (i < TILES.len()).then_some(i)
 }
 
-/// A gesture in the control centre: what it asks of the firmware (as [`Control::press`] and
-/// [`Control::answer`] say it), [`Effect::Close`] to leave the control centre.
-pub fn control(c: &mut Control, g: &Gesture, now: Ms, st: &Status, m: &dyn Measure) -> Effect {
+/// A gesture in the control centre whose finger went down at `began`: what it asks of the
+/// firmware (as [`Control::press`] and [`Control::answer_from`] say it), [`Effect::Close`] to
+/// leave the control centre.
+pub fn control(
+    c: &mut Control,
+    g: &Gesture,
+    began: Ms,
+    now: Ms,
+    st: &Status,
+    m: &dyn Measure,
+) -> Effect {
+    // A touch that began before the trust question appeared does nothing on it: no answer, and
+    // no leaving it (a No).
+    if !c.accepts(began) {
+        return Effect::None;
+    }
     if let Gesture::Flick { dir: Dir::Up, .. } = g {
         c.since = now;
         return Effect::Close;
@@ -145,7 +158,7 @@ pub fn control(c: &mut Control, g: &Gesture, now: Ms, st: &Status, m: &dyn Measu
             if y < control::SHRIMP_BUTTONS_TOP {
                 return Effect::None;
             }
-            c.answer(u8::from(x >= 120.0), now, st)
+            c.answer_from(u8::from(x >= 120.0), began, now, st)
         }
         Page::Confirm | Page::Forget | Page::Trust { .. } => {
             let Some(w) = control::question_widget(c.page, st.hub.as_deref()) else {
@@ -161,7 +174,9 @@ pub fn control(c: &mut Control, g: &Gesture, now: Ms, st: &Status, m: &dyn Measu
                 x,
                 y,
             ) {
-                Target::Option { choice, index } => c.answer(choice.options[index].0, now, st),
+                Target::Option { choice, index } => {
+                    c.answer_from(choice.options[index].0, began, now, st)
+                }
                 _ => Effect::None,
             }
         }

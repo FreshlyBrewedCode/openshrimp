@@ -21,7 +21,7 @@ import { loadLinkKey } from "./link-key.ts";
 import { OWNER_TICK_MS } from "./owner/service.ts";
 import { serve, type Serving } from "./server.ts";
 import { BUBBLES, OWNER_RECENT_MS, replyAwaitsMs } from "./talk.ts";
-import { deviceKey, ManualClock, SecureDevice } from "./test-kit.ts";
+import { deviceKey, ManualClock, SecureDevice, sentences } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 import { FakeSpeech } from "./voice/fake.ts";
 
@@ -226,7 +226,7 @@ describe("whose exchange it is (gap 1)", () => {
     stream(a, 5);
     event(a, { kind: "listen-end" });
     await Bun.sleep(50);
-    expect(env.brain()?.sent ?? []).toEqual([]);
+    expect(sentences(env.brain())).toEqual([]);
     expect(env.serving.hub.talkState().state).toBe("idle");
   });
 });
@@ -251,11 +251,11 @@ describe("the next sentence right after a reply, with two devices", () => {
     await until("the sentence waits", () =>
       env.lines.some((l) => l.includes("waits for the turn before it to end")),
     );
-    expect(env.brain().sent).toEqual(["brief job"]);
+    expect(sentences(env.brain())).toEqual(["brief job"]);
     await until("thinking on the owner", () => last(a)?.state === "thinking");
     expect(last(a)).toMatchObject({ state: "thinking", mine: true });
     await until("it went", () => env.brain().sent.length === 2, 4000);
-    expect(env.brain().sent).toEqual(["brief job", "and the weather"]);
+    expect(sentences(env.brain())).toEqual(["brief job", "and the weather"]);
     await until("its reply", () => last(a)?.text === "Heard: and the weather.");
     expect(last(a)).toMatchObject({ mine: true });
     expect(last(b)).toMatchObject({ mine: false });
@@ -584,7 +584,7 @@ describe("who owns what the brain says by itself", () => {
     listen(a, 3);
     await until("stop busy", () => stops(a).length === 1);
     event(sim, { kind: "listen-end", text: "yes please" });
-    await until("the answer", () => env.brain().sent.includes("yes please"));
+    await until("the answer", () => sentences(env.brain()).includes("yes please"));
   });
 });
 

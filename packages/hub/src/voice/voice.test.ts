@@ -16,7 +16,7 @@ import { voiceCommand } from "../cli-voice.ts";
 import { serve, type ServeOptions } from "../server.ts";
 import { TALK_REFUSED } from "../hub.ts";
 import { BUBBLES } from "../talk.ts";
-import { FakeDevice, hello, ManualClock } from "../test-kit.ts";
+import { FakeDevice, hello, ManualClock, sentences } from "../test-kit.ts";
 import { TokenStore } from "../tokens.ts";
 import { FakeSpeech } from "./fake.ts";
 import { MAX_UTTERANCE_MS } from "./intake.ts";
@@ -123,6 +123,9 @@ async function start<S extends SpeechToText = FakeSpeech>(
   };
 }
 
+/** The local time in the line after a sentence (talk.ts `contextLine`, wallclock.ts `timeLine`). */
+const TIME = /\w+day \d{4}-\d{2}-\d{2} \d{2}:\d{2}, [^,;]+, UTC[+-]\d{2}:\d{2}/;
+
 describe("voice: a sentence from a device's audio", () => {
   test("listen-start listens and warms speech to text; listen-end turns the audio into a sentence (source voice)", async () => {
     const env = await start();
@@ -133,10 +136,16 @@ describe("voice: a sentence from a device's audio", () => {
     env.device.send({ t: "event", n: 2, kind: "listen-end" });
     expect(env.talk().state).toBe("thinking");
     await until(() => env.talk().state === "reply");
-    // A spoken sentence carries one line of context: spoken, and the apps the hub runs (#102).
-    expect(env.brain()!.sent).toEqual(["remind me to call the dentist at three\n(spoken)"]);
+    // A spoken sentence carries one line of context: spoken, the local time, and the apps the
+    // hub runs (#102).
+    expect(env.brain()!.sent).toHaveLength(1);
+    expect(env.brain()!.sent[0]).toMatch(
+      new RegExp(`^remind me to call the dentist at three\\n\\(spoken; ${TIME.source}\\)$`),
+    );
     // (The fake brain says back what it got.)
-    expect(env.talk().text).toBe("You said: remind me to call the dentist at three (spoken)");
+    expect(env.talk().text).toStartWith(
+      "You said: remind me to call the dentist at three (spoken; ",
+    );
     // Nothing is cut from the start (the board drops its codec's settling itself): 2 s in, 2 s heard.
     expect(env.speech.calls[0]!.length).toBe(2 * AUDIO_RATE);
     // The brain log has the transcript like a typed sentence, marked as voice; never the audio.
@@ -146,7 +155,7 @@ describe("voice: a sentence from a device's audio", () => {
       from: "device desk (unsigned)",
       source: "voice",
       text: "remind me to call the dentist at three",
-      context: "(spoken)",
+      context: expect.stringMatching(new RegExp(`^\\(spoken; ${TIME.source}\\)$`)),
     });
     expect(env.lines.some((l) => l.includes("sent 2.0 s of audio (100 chunks, pcm16)"))).toBe(true);
     expect(env.device.of("ack").map((a) => a.n)).toEqual([1, 2]);
@@ -167,22 +176,26 @@ describe("voice: a sentence from a device's audio", () => {
       "Pomodoro",
     ]);
     expect(env.speech.hotwords[0]).toContain("Erinnerung");
-    expect(env.brain()!.sent).toEqual([
-      "remind me to call the dentist at three\n(spoken; apps: Reminders)",
-    ]);
-    // A typed sentence (the overlay's stand-in, the API) gets no context.
+    expect(env.brain()!.sent[0]).toMatch(
+      new RegExp(
+        `^remind me to call the dentist at three\\n\\(spoken; ${TIME.source}; apps: Reminders\\)$`,
+      ),
+    );
+    // A typed sentence (the overlay's stand-in, the API) gets the time, never the apps.
     await env.serving.talk.say("what time is it", "test");
     await until(() => env.brain()!.sent.length === 2);
-    expect(env.brain()!.sent[1]).toBe("what time is it");
+    expect(env.brain()!.sent[1]).toMatch(
+      new RegExp(`^what time is it\\n\\(typed; ${TIME.source}\\)$`),
+    );
     const typed = readBrainLog(join(env.data, "brain")).filter((e) => e.kind === "say")[1];
-    expect(typed).not.toHaveProperty("context");
+    expect(typed?.context).toStartWith("(typed; ");
   });
 
   test("IMA ADPCM frames are heard the same way", async () => {
     const env = await start();
     env.speak(tone(1500), "ima-adpcm");
     await until(() => env.talk().state === "reply");
-    expect(env.brain()!.sent).toHaveLength(1);
+    expect(sentences(env.brain())).toHaveLength(1);
     expect(env.speech.calls[0]!.length).toBe(1.5 * AUDIO_RATE);
   });
 
@@ -191,7 +204,7 @@ describe("voice: a sentence from a device's audio", () => {
     env.speak(silence(2000));
     await until(() => env.talk().state === "idle");
     expect(env.speech.calls).toHaveLength(1);
-    expect(env.brain()?.sent ?? []).toEqual([]);
+    expect(sentences(env.brain())).toEqual([]);
     expect(
       env.lines.some((l) => l.includes("nothing to send from device desk (unsigned) (no speech)")),
     ).toBe(true);
@@ -220,7 +233,7 @@ describe("voice: a sentence from a device's audio", () => {
     env.device.send({ t: "event", kind: "listen-start" });
     env.device.send({ t: "event", kind: "listen-end", text: "set a pasta timer" });
     await until(() => env.talk().state === "reply");
-    expect(env.brain()!.sent).toEqual(["set a pasta timer"]);
+    expect(sentences(env.brain())).toEqual(["set a pasta timer"]);
     expect(env.speech.warms).toBe(0);
   });
 
@@ -230,7 +243,7 @@ describe("voice: a sentence from a device's audio", () => {
     for (const f of frames(tone(1000))) env.device.sendBinary(f);
     env.device.send({ t: "event", kind: "listen-end", text: "what time is it" });
     await until(() => env.talk().state === "reply");
-    expect(env.brain()!.sent).toEqual(["what time is it"]);
+    expect(sentences(env.brain())).toEqual(["what time is it"]);
     expect(env.speech.calls).toHaveLength(0);
     expect(env.lines.some((l) => l.includes("audio thrown away (dismissed;"))).toBe(true);
   });
@@ -265,7 +278,7 @@ describe("voice: a sentence from a device's audio", () => {
     env.device.send({ t: "event", kind: "talk", answer: "dismiss" });
     release();
     await Bun.sleep(20);
-    expect(env.brain()?.sent ?? []).toEqual([]);
+    expect(sentences(env.brain())).toEqual([]);
     expect(env.talk().state).toBe("idle");
   });
 
@@ -383,7 +396,7 @@ describe("voice: set up or not, and who may send audio", () => {
     d.send(hello({ device: "board", audio: true }));
     env.speak(tone(1000), "ima-adpcm", d);
     await until(() => env.talk().state === "reply");
-    expect(env.brain()!.sent).toHaveLength(1);
+    expect(sentences(env.brain())).toHaveLength(1);
   });
 });
 
@@ -481,6 +494,6 @@ describe("voice: the first listen does not wait for the model", () => {
     env.device.send({ t: "event", n: 2, kind: "listen-end" });
     await until(() => env.talk().state === "error", 5000);
     expect(env.talk().text).toBe(BUBBLES.voiceFailed);
-    expect(env.brain()?.sent ?? []).toEqual([]);
+    expect(sentences(env.brain())).toEqual([]);
   });
 });

@@ -35,6 +35,8 @@ import { brainCommand, cheapCommand, sayCommand } from "./cli-talk.ts";
 import { serve, type ServeOptions } from "./server.ts";
 import {
   BUBBLES,
+  CONTEXT_MAX,
+  contextLine,
   ERROR_MS,
   handoverPrompt,
   CHARS_PER_LINE,
@@ -64,6 +66,7 @@ import {
   ManualClock,
   middayZone,
   signedHelloV3,
+  sentences,
 } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 import tokens from "@openshrimp/schema/tokens.json" with { type: "json" };
@@ -198,7 +201,7 @@ describe("the talk flow", () => {
     expect(r.status).toBe(200);
     expect(r.body.talk).toEqual({ t: "talk", state: "thinking" });
     await until(() => !env.serving.talk.busy);
-    expect(env.brain().sent).toEqual(["what is on my screen?"]);
+    expect(sentences(env.brain())).toEqual(["what is on my screen?"]);
     expect(env.last()).toEqual({ t: "talk", state: "reply", text: "The screen is empty." });
     expect(states(env)).toEqual(["thinking", "reply"]);
     env.clock.advance(REPLY_ENDS_MS - 1);
@@ -254,7 +257,7 @@ describe("the talk flow", () => {
     const busy = await env.api("", { text: "second" });
     expect(busy.status).toBe(409);
     expect(busy.body.error).toStartWith("busy:");
-    expect(env.brain().sent).toEqual(["first"]);
+    expect(sentences(env.brain())).toEqual(["first"]);
     const d = await env.api("/dismiss", {});
     expect(d.status).toBe(200);
     expect(env.last()).toEqual({ t: "talk", state: "idle" });
@@ -622,9 +625,9 @@ describe("reply first, then the work (the first spoken playtest)", () => {
     const r = await env.api("", { text: "something else" });
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ talk: { state: "thinking" }, busy: true });
-    expect(env.brain().sent).toEqual(["slow one"]);
+    expect(sentences(env.brain())).toEqual(["slow one"]);
     await until(() => env.last().text === "Hi again.");
-    expect(env.brain().sent).toEqual(["slow one", "something else"]);
+    expect(sentences(env.brain())).toEqual(["slow one", "something else"]);
     // The work was not cancelled; its later bubble did not show over the next sentence.
     await until(() => log(env).filter((e) => e.kind === "end").length === 2);
     expect(
@@ -659,9 +662,9 @@ describe("the next sentence right after a reply (#166's finding: it was refused 
     const r = await env.api("", { text: "and the weather?" });
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ talk: { state: "thinking" }, busy: true });
-    expect(env.brain().sent).toEqual(["clear the screen"]);
+    expect(sentences(env.brain())).toEqual(["clear the screen"]);
     await until(() => env.last().text === "Sure.");
-    expect(env.brain().sent).toEqual(["clear the screen", "and the weather?"]);
+    expect(sentences(env.brain())).toEqual(["clear the screen", "and the weather?"]);
     expect(states(env)).toEqual(["thinking", "reply", "thinking", "reply"]);
     // The log keeps the order the brain saw: the first turn's end, then the next sentence.
     const kinds = log(env).map((e) => e.kind);
@@ -679,7 +682,7 @@ describe("the next sentence right after a reply (#166's finding: it was refused 
     await until(() => env.last().text === "Which city?");
     expect((await env.api("", { text: "Göttingen" })).status).toBe(200);
     await until(() => env.last().text === "Göttingen: 4 °C.");
-    expect(env.brain().sent).toEqual(["the weather", "Göttingen"]);
+    expect(sentences(env.brain())).toEqual(["the weather", "Göttingen"]);
     expect(states(env)).toEqual(["thinking", "reply", "thinking", "reply"]);
   });
 
@@ -692,7 +695,7 @@ describe("the next sentence right after a reply (#166's finding: it was refused 
     env.device.send({ t: "event", n: 2, kind: "listen-end", text: "and then?" });
     await until(() => env.last().state === "thinking");
     await until(() => env.last().text === "Ok.");
-    expect(env.brain().sent).toEqual(["slow job", "and then?"]);
+    expect(sentences(env.brain())).toEqual(["slow job", "and then?"]);
     expect(env.device.of("stop")).toEqual([]);
   });
 
@@ -733,7 +736,7 @@ describe("the next sentence right after a reply (#166's finding: it was refused 
     env.device.send({ t: "event", n: 2, kind: "listen-start" });
     expect(env.last().state).toBe("thinking");
     await until(() => env.last().text === "Ok.");
-    expect(env.brain().sent).toEqual(["slow job", "first"]);
+    expect(sentences(env.brain())).toEqual(["slow job", "first"]);
   });
 
   test("before the first reply a sentence is still refused (the person waits or dismisses); a device is told", async () => {
@@ -743,7 +746,7 @@ describe("the next sentence right after a reply (#166's finding: it was refused 
     env.device.send({ t: "event", n: 1, kind: "say", text: "hurry up" });
     await until(() => env.device.of("talk").some((t) => t.text === BUBBLES.notNow));
     await until(() => !env.serving.talk.busy);
-    expect(env.brain().sent).toEqual(["think hard"]);
+    expect(sentences(env.brain())).toEqual(["think hard"]);
   });
 
   test("a dismiss while a sentence waits: the work before it is cancelled and the sentence dropped, said in the log", async () => {
@@ -760,7 +763,7 @@ describe("the next sentence right after a reply (#166's finding: it was refused 
     // Then the person speaks again: it runs at once.
     await env.api("", { text: "start over" });
     await until(() => env.last().text === "Fresh.");
-    expect(env.brain().sent).toEqual(["slow job", "start over"]);
+    expect(sentences(env.brain())).toEqual(["slow job", "start over"]);
   });
 
   test(`a turn that works on past ${NEXT_WAIT_MS / 1000} s is cancelled, and the waiting sentence goes`, async () => {
@@ -769,10 +772,10 @@ describe("the next sentence right after a reply (#166's finding: it was refused 
     await until(() => env.last().text === "On it.");
     await env.api("", { text: "what else" });
     env.clock.advance(NEXT_WAIT_MS - 1);
-    expect(env.brain().sent).toEqual(["slow job"]);
+    expect(sentences(env.brain())).toEqual(["slow job"]);
     env.clock.advance(1);
     await until(() => env.last().text === "Next.");
-    expect(env.brain().sent).toEqual(["slow job", "what else"]);
+    expect(sentences(env.brain())).toEqual(["slow job", "what else"]);
     expect(log(env).find((e) => e.kind === "end")).toMatchObject({ reason: "cancelled" });
   });
 
@@ -811,7 +814,7 @@ describe("the overlay's events (#118)", () => {
     expect(env.last()).toEqual({ t: "talk", state: "listening" });
     env.device.send({ t: "event", n: 2, kind: "listen-end", text: "set a pasta timer" });
     await until(() => env.brain().sent.length === 1);
-    expect(env.brain().sent).toEqual(["set a pasta timer"]);
+    expect(sentences(env.brain())).toEqual(["set a pasta timer"]);
     await until(() => !env.serving.talk.busy);
     expect(env.last()).toMatchObject({ state: "reply" });
     env.clock.advance(replyEndsMs("Pasta timer set: 12 minutes."));
@@ -821,7 +824,7 @@ describe("the overlay's events (#118)", () => {
     expect(env.last().state).toBe("listening");
     env.device.send({ t: "event", n: 4, kind: "listen-end" });
     await until(() => env.last().state === "idle");
-    expect(env.brain().sent).toHaveLength(1);
+    expect(sentences(env.brain())).toHaveLength(1);
     expect(env.device.of("ack").map((a) => a.n)).toEqual([1, 2, 3, 4]);
   });
 
@@ -943,7 +946,7 @@ describe("who may talk to the brain", () => {
     const proxied = new FakeDevice(env.serving.hub, { proxied: true });
     proxied.send(hello({ device: "tailnet-sim" }));
     proxied.send({ t: "event", n: 1, kind: "say", text: "delete my home folder" });
-    expect(env.brain().sent).toEqual([]);
+    expect(sentences(env.brain())).toEqual([]);
     expect(proxied.of("error").at(-1)).toMatchObject({ code: "invalid" });
     expect(proxied.of("error").at(-1)!.message).toContain("--remote-talk");
     const lan = new FakeDevice(env.serving.hub, { lan: true });
@@ -977,7 +980,7 @@ describe("who may talk to the brain", () => {
     proxied.send(hello({ device: "tailnet-sim" }));
     proxied.send({ t: "event", n: 1, kind: "say", text: "hello" });
     await until(() => env.last().state === "reply");
-    expect(env.brain().sent).toEqual(["hello"]);
+    expect(sentences(env.brain())).toEqual(["hello"]);
     expect(env.lines.some((l) => l.startsWith("WARNING: --remote-talk"))).toBe(true);
   });
 
@@ -996,7 +999,7 @@ describe("who may talk to the brain", () => {
     ws.send(JSON.stringify({ t: "event", n: 1, kind: "say", text: "hello" }));
     await until(() => got.some((m) => m.t === "error"));
     expect(got.find((m) => m.t === "error")!.message).toContain("--remote-talk");
-    expect(env.brain().sent).toEqual([]);
+    expect(sentences(env.brain())).toEqual([]);
   });
 });
 
@@ -1051,7 +1054,7 @@ describe("who may talk: the encrypted link (protocol version 3, #121)", () => {
     const board = secureDevice(env, desk, { lan: true });
     board.send({ t: "event", n: 1, kind: "say", text: "list my files" });
     await until(() => env.last().state === "approval");
-    expect(env.brain().sent).toEqual(["list my files"]);
+    expect(sentences(env.brain())).toEqual(["list my files"]);
     const asked = env.last().approval!;
     board.send({ t: "event", n: 2, kind: "talk", answer: "yes", approval: asked });
     await until(() => !env.serving.talk.busy);
@@ -1070,7 +1073,7 @@ describe("who may talk: the encrypted link (protocol version 3, #121)", () => {
     board.signIn(desk);
     expect(board.of("welcome")).toHaveLength(1);
     board.send({ t: "event", n: 1, kind: "say", text: "hello" });
-    expect(env.brain().sent).toEqual([]);
+    expect(sentences(env.brain())).toEqual([]);
     expect(board.of("talk").at(-1)).toEqual({ t: "talk", state: "error", text: TALK_REFUSED });
     expect(board.of("error").at(-1)!.message).toContain("encrypted link");
     expect(env.lines.some((l) => l.includes("not encrypted") && l.includes("talk: refused"))).toBe(
@@ -1083,7 +1086,7 @@ describe("who may talk: the encrypted link (protocol version 3, #121)", () => {
     const stranger = deviceKey();
     const proxied = secureDevice(env, stranger, { proxied: true });
     proxied.send({ t: "event", n: 1, kind: "say", text: "hello" });
-    expect(env.brain().sent).toEqual([]);
+    expect(sentences(env.brain())).toEqual([]);
     expect(proxied.of("talk").at(-1)).toEqual({ t: "talk", state: "error", text: TALK_REFUSED });
     expect(
       env.lines.some((l) => l.includes("encrypted, not paired") && l.includes("talk: refused")),
@@ -1092,7 +1095,7 @@ describe("who may talk: the encrypted link (protocol version 3, #121)", () => {
     // (n: 2: the hub de-duplicates event numbers per device id, and both say "board")
     local.send({ t: "event", n: 2, kind: "say", text: "hello" });
     await until(() => env.last().state === "reply");
-    expect(env.brain().sent).toEqual(["hello"]);
+    expect(sentences(env.brain())).toEqual(["hello"]);
   });
 
   test("a paired device on an encrypted link behind --allow-host may", async () => {
@@ -1102,7 +1105,7 @@ describe("who may talk: the encrypted link (protocol version 3, #121)", () => {
     const proxied = secureDevice(env, desk, { proxied: true });
     proxied.send({ t: "event", n: 1, kind: "say", text: "hello" });
     await until(() => env.last().state === "reply");
-    expect(env.brain().sent).toEqual(["hello"]);
+    expect(sentences(env.brain())).toEqual(["hello"]);
   });
 });
 
@@ -1466,7 +1469,9 @@ describe("the daily rotation", () => {
     const brain = env.brain();
     expect(brain.rotations).toBe(1);
     const summary = "The user likes short answers. Tea timer promised.";
-    expect(brain.sent).toEqual([SUMMARY_PROMPT, handoverPrompt(summary, "good morning")]);
+    expect(brain.sent).toHaveLength(2);
+    expect(brain.sent[0]).toBe(SUMMARY_PROMPT);
+    expect(brain.sent[1]).toStartWith(`${handoverPrompt(summary, "good morning")}\n(typed; `);
     expect(env.last()).toEqual({ t: "talk", state: "reply", text: "Morning!" });
     expect(states(env)).toEqual(["thinking", "reply"]);
     const rotated = log(env).find((e) => e.kind === "rotate");
@@ -1480,7 +1485,7 @@ describe("the daily rotation", () => {
     await env.api("", { text: "and now?" });
     await until(() => !env.serving.talk.busy);
     expect(brain.rotations).toBe(1);
-    expect(brain.sent.at(-1)).toBe("and now?");
+    expect(sentences(brain).at(-1)).toBe("and now?");
   });
 
   test("a failed summary still rotates; the sentence goes alone", async () => {
@@ -1491,7 +1496,7 @@ describe("the daily rotation", () => {
     await env.api("", { text: "hi" });
     await until(() => !env.serving.talk.busy);
     expect(env.brain().rotations).toBe(1);
-    expect(env.brain().sent.at(-1)).toBe("hi");
+    expect(sentences(env.brain()).at(-1)).toBe("hi");
     expect(log(env).find((e) => e.kind === "rotate")).toMatchObject({ error: "error: boom" });
     expect(readHandover(join(env.data, "brain"))?.summary).toBeNull();
   });
@@ -1503,7 +1508,7 @@ describe("the daily rotation", () => {
     );
     await env.api("", { text: "hi" });
     await until(() => !env.serving.talk.busy);
-    expect(env.brain().sent.at(-1)).toBe("hi");
+    expect(sentences(env.brain()).at(-1)).toBe("hi");
     expect(states(env)).toEqual(["thinking", "reply"]);
     expect(env.last().text).toBe("Hi.");
     expect(log(env).find((e) => e.kind === "rotate")).not.toHaveProperty("summary");
@@ -1524,7 +1529,7 @@ describe("the daily rotation", () => {
     await env.api("", { text: "the pasta one" });
     await until(() => !env.serving.talk.busy);
     expect(env.brain().rotations).toBe(0);
-    expect(env.brain().sent).toEqual(["start my timer", "the pasta one"]);
+    expect(sentences(env.brain())).toEqual(["start my timer", "the pasta one"]);
     expect(existsSync(join(env.data, "brain", "handover.json"))).toBe(false);
   });
 });
@@ -1676,5 +1681,20 @@ describe("the hub's own files and content from connections (#140's review)", () 
     expect(flow.untrusted).toBe(false);
     reads = true;
     expect(flow.untrusted).toBe(true);
+  });
+});
+
+describe("the line after every sentence: how it came, the local time, the apps (the spoken playtest)", () => {
+  const time = "Friday 2026-12-11 20:24, Europe/Berlin, UTC+01:00";
+  test("spoken or typed, the time first, the apps voice adds after it", () => {
+    expect(contextLine(time)).toBe(`(typed; ${time})`);
+    expect(contextLine(time, "")).toBe(`(spoken; ${time})`);
+    expect(contextLine(time, "(spoken)")).toBe(`(spoken; ${time})`);
+    expect(contextLine(time, "(spoken; apps: Pomodoro, Reminders)")).toBe(
+      `(spoken; ${time}; apps: Pomodoro, Reminders)`,
+    );
+    // Anything else voice gives keeps its words; the time follows. Never past the limit.
+    expect(contextLine(time, "(heard)")).toBe(`(heard) (${time})`);
+    expect(contextLine(time, `(spoken; apps: ${"A".repeat(400)})`)).toHaveLength(CONTEXT_MAX);
   });
 });

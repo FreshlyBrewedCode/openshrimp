@@ -462,3 +462,10 @@ export class SecureDevice {
 }
 
 export { MODE };
+
+/**
+ * What the brain got, each sentence without the line the hub adds after it (talk.ts
+ * `contextLine`: spoken or typed, the local time, the apps).
+ */
+export const sentences = (brain: { sent: readonly string[] } | null | undefined): string[] =>
+  (brain?.sent ?? []).map((s) => s.split("\n")[0]!);

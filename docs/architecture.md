@@ -455,8 +455,13 @@ comes back as the **talk state**, one per hub, which every device gets as the `t
   shrimp waits for an answer) first asks the old session for a short summary, then the session
   rotates and the summary goes to the new one with that sentence.
 - **The persona** for the overlay is one small file (`brain/instructions.md`): the shrimp on the
-  desk, speech to text, answer through `reply`, short and spoken, do rather than describe, a
-  widget for what should stay.
+  desk, speech to text, answer through `reply`, short and spoken, never an echo of the request,
+  do rather than describe, a widget for what should stay.
+- **The line after every sentence** (`contextLine`): spoken or typed, the user's local time
+  (weekday, date, time, zone, offset) and after a spoken one the apps' names, e.g.
+  `(spoken; Friday 2026-12-11 20:24, Europe/Berlin, UTC+01:00; apps: Pomodoro, Reminders)`. The
+  brain reads the time there (a timer's end, "in 15 minutes" as `+15m` to the reminders) instead
+  of asking to run a command.
 - **The brain log:** what was sent to the brain and what came back (sentences, tool calls with
   their results, approvals, replies, how each turn ended; no tokens), an append-only file in the
   data dir, read with `openshrimp brain log`.

@@ -79,7 +79,15 @@
     "R7Splash.dc.html": {"h": 6274, "title": "The splash and boot screen (A chosen)", "w": 920, "x": 3000, "y": 0, "page": "r7"},
     "R7Pair.dc.html": {"h": 5047, "title": "The pairing moment (P2 chosen)", "w": 920, "x": 4000, "y": 0, "page": "r7"},
     "R7Empty.dc.html": {"h": 4969, "title": "The empty state", "w": 920, "x": 5000, "y": 0, "page": "r7"},
-    "R7Build.dc.html": {"h": 6453, "title": "The builders' sheet", "w": 920, "x": 6000, "y": 0, "page": "r7"}
+    "R7Build.dc.html": {"h": 6453, "title": "The builders' sheet", "w": 920, "x": 6000, "y": 0, "page": "r7"},
+    "R10Question.dc.html": {"h": 4852, "title": "The update question", "w": 920, "x": 0, "y": 0, "page": "r10"},
+    "R10Progress.dc.html": {"h": 3530, "title": "Progress", "w": 920, "x": 1000, "y": 0, "page": "r10"},
+    "R10After.dc.html": {"h": 4091, "title": "Restarting, updated, went back", "w": 920, "x": 2000, "y": 0, "page": "r10"},
+    "R10Hub.dc.html": {"h": 3107, "title": "The hub is older than this shrimp", "w": 920, "x": 3000, "y": 0, "page": "r10"},
+    "R10Trust.dc.html": {"h": 2898, "title": "Trusting the hub's firmware", "w": 920, "x": 4000, "y": 0, "page": "r10"},
+    "R10Control.dc.html": {"h": 2760, "title": "The control centre: version and check", "w": 920, "x": 5000, "y": 0, "page": "r10"},
+    "R10Phone.dc.html": {"h": 2300, "title": "The phone app's side", "w": 920, "x": 6000, "y": 0, "page": "r10"},
+    "R10Build.dc.html": {"h": 3560, "title": "The builders' sheet", "w": 920, "x": 7000, "y": 0, "page": "r10"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
@@ -165,8 +173,16 @@
     "R7Splash.dc.html",
     "R7Pair.dc.html",
     "R7Empty.dc.html",
-    "R7Build.dc.html"
+    "R7Build.dc.html",
+    "R10Question.dc.html",
+    "R10Progress.dc.html",
+    "R10After.dc.html",
+    "R10Hub.dc.html",
+    "R10Trust.dc.html",
+    "R10Control.dc.html",
+    "R10Phone.dc.html",
+    "R10Build.dc.html"
   ],
-  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r7", "name": "Round 7"}],
+  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r7", "name": "Round 7"}, {"id": "r10", "name": "Round 10"}],
   "title": "OpenShrimp UI Atlases"
 }

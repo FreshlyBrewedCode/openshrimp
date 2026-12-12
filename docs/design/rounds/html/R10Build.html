@@ -1,0 +1,167 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:22px;width:240px}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background:#000;color:#F4EFE8;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'Space Grotesk',sans-serif}
+.full{position:absolute;inset:0;box-sizing:border-box;padding:0 30px;display:flex;flex-direction:column;justify-content:center}
+.stack{position:absolute;inset:0;display:flex;flex-direction:column;gap:2px;background:#000}
+.pane{box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;padding:0 30px;flex:none}
+.r{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 30px;flex:none}
+.k{font-size:15px;font-weight:600;line-height:1.25}
+.v{font-weight:700;letter-spacing:-0.03em}
+.lab{font-size:12px;line-height:15px;font-weight:700;letter-spacing:0.08em}
+.det{font-size:16px;line-height:22px;font-weight:500}
+.m{display:flex;align-items:center;gap:7px}
+.r .k,.r .v{white-space:nowrap}
+.el{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.btns{display:flex;gap:10px}
+.btn{flex:1;height:46px;box-sizing:border-box;border-radius:23px;border:2px solid;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:17px}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{font-weight:400;color:#5a5a5a}
+.tag{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A}
+.grid{display:grid;grid-template-columns:240px 240px;gap:52px 88px;padding:0 20px}
+.q{font:400 14px/20px Inter,sans-serif;color:#3a3a3a;margin:0}
+.q b{color:#111;font-weight:600}
+.nm{font-size:15px;line-height:19px;font-weight:600;white-space:nowrap;min-width:0}
+.tm{font-size:14px;line-height:18px;font-weight:500;white-space:nowrap;flex:none}
+.btn{white-space:nowrap}
+.sp{box-shadow:0 0 0 1px #0a0a0b;font-family:'Space Grotesk',sans-serif}
+.note{font:400 12px/16px Inter,sans-serif;color:#5a5a5a;width:240px;margin-top:7px;min-height:32px}
+.note b{font-weight:600;color:#161616}
+.rowlab{font:700 11px/15px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A;width:64px;flex:none;padding-top:4px}
+.rowlab span{display:block;font-weight:500;color:#5a5a5a;letter-spacing:0}
+.mx{display:flex;flex-direction:column;gap:16px}
+.mxr{display:flex;gap:32px;align-items:flex-start}
+.colh{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#161616;width:240px}
+.colh span{display:block;font-weight:400;letter-spacing:0;color:#5a5a5a}
+.h2{font:600 20px/26px 'Space Grotesk',sans-serif;color:#111;margin:0}
+.rules{display:flex;flex-direction:column;gap:8px}
+.wide{display:grid;gap:44px 40px}
+table.t{border-collapse:collapse;font:400 13px/18px Inter,sans-serif;color:#3a3a3a}
+table.t th{font-weight:600;color:#111;text-align:left;padding:6px 14px 6px 0;border-bottom:1px solid #bdbdbd}
+table.t td{padding:6px 14px 6px 0;border-bottom:1px solid #d4d4d2;vertical-align:middle}
+.yes{font-weight:700;color:#111}.no{color:#a0a0a0}
+.tile{display:flex;align-items:center;justify-content:center;flex:none;position:relative}
+.gn{font-weight:700;letter-spacing:-0.02em;white-space:nowrap}
+.gt{font-weight:500;white-space:nowrap}
+table.t td{vertical-align:top}
+code{font:500 12px/18px ui-monospace,Menlo,monospace;color:#111}
+.cell .tag{min-height:32px;display:flex;align-items:flex-end}
+.keys{display:grid;grid-template-columns:90px 60px 90px;width:240px;margin:-8px 0 -6px;text-align:center;font:600 11px/13px Inter,sans-serif;color:#161616}
+.keys i{display:block;width:26px;height:5px;border-radius:3px;background:#161616;margin:0 auto 4px}
+.keys .n{color:#a6a6a3;font-weight:500}
+.keys .n i{background:#c4c4c2}
+.pairs{display:grid;grid-template-columns:1fr 1fr;gap:36px 32px;padding:0 20px;align-items:start}
+.hf h3{font:600 18px/24px 'Space Grotesk',sans-serif;color:#111;margin:26px 0 6px}
+table.rt-t{width:100%}
+.hf table.rt-t td:first-child{width:84px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}
+.two table.t{width:100%}
+.tl{display:flex;flex-direction:column;gap:8px;padding:0 20px}
+.tlr{display:flex;align-items:center;gap:14px}
+.tll{width:132px;flex:none;font:600 12px/16px Inter,sans-serif;color:#111}
+.tlb{flex:1;display:flex;gap:2px;min-width:0}
+.tls{height:40px;min-width:0;box-sizing:border-box;border-radius:5px;display:flex;align-items:center;justify-content:center;text-align:center;overflow:hidden;font:600 11px/13px Inter,sans-serif;background:#111;color:#F4EFE8;padding:0 4px}
+.tls.o{background:#FF6A3D;color:#000}
+.tls.w{background:#F4EFE8;color:#111;box-shadow:inset 0 0 0 1px #bdbdbd}
+.tls.g{background:#c9c9c6;color:#111}
+.tls.x{background:transparent;color:#5a5a5a;box-shadow:inset 0 0 0 1px #c4c4c2}
+.ph{width:390px;height:844px;border-radius:50px;overflow:hidden;position:relative;flex:none;box-shadow:0 0 0 8px #0a0a0b,0 0 0 9px #bdbdbd;-webkit-font-smoothing:antialiased;text-align:left}
+.phz{zoom:.62;width:390px;height:844px;margin:6px 0 0 0}
+.p-s{position:absolute;inset:0;font-family:'Space Grotesk',sans-serif;color:var(--fg);background:var(--bg);display:flex;flex-direction:column}
+.p-top{padding:66px 28px 0;flex:none}
+.p-by{display:flex;align-items:center;gap:10px;height:26px}
+.p-by b{font-size:17px;line-height:22px;font-weight:600;flex:1;white-space:nowrap}
+.p-by span{font-size:15px;line-height:22px;font-weight:500;color:var(--dim);white-space:nowrap}
+.p-h{font-size:44px;line-height:46px;font-weight:700;letter-spacing:-0.035em;margin:14px 0 0;white-space:nowrap}
+.p-body{flex:1;display:flex;flex-direction:column;margin-top:22px;min-height:0;overflow:hidden}
+.p-pane{box-sizing:border-box;padding:0 28px;display:flex;align-items:center;gap:16px;background:var(--bg);color:var(--fg);flex:none}
+.p-pane.alt{background:var(--bg2)}
+.p-need{--bg:#FF6A3D;--bg2:#C9502C;--fg:#000;--dim:#000;--off:#C9502C;--inv:#000;--oninv:#FF6A3D;background:#FF6A3D;color:#000}
+.p-n{font-size:26px;line-height:30px;font-weight:700;letter-spacing:-0.025em;white-space:nowrap}
+.p-d{font-size:16px;line-height:21px;font-weight:500;color:var(--dim)}
+.p-lab{font-size:12px;line-height:15px;font-weight:700;letter-spacing:.08em;color:var(--dim)}
+.p-t{font-size:18px;line-height:24px;font-weight:600;letter-spacing:-0.01em}
+.p-strip{flex:none;display:flex;align-items:center;gap:10px;padding:12px 24px 30px}
+.p-key{height:56px;min-width:56px;border-radius:28px;border:2px solid var(--fg);display:flex;align-items:center;justify-content:center;gap:8px;font-size:18px;font-weight:600;white-space:nowrap;flex:none}
+.p-key.fill{background:var(--inv);color:var(--oninv);border-color:var(--inv);padding:0 26px}
+.p-key.line{padding:0 22px}
+.p-sp{flex:1}
+.p-seg{display:flex;height:34px;border-radius:17px;border:2px solid var(--fg);padding:2px;flex:none;font-size:15px;line-height:20px;font-weight:600}
+.p-seg span{width:52px;display:flex;align-items:center;justify-content:center;border-radius:13px}
+.p-seg span.on{background:var(--inv);color:var(--oninv)}
+.p-disc{display:flex;align-items:center;justify-content:center;flex:none}
+.p-disc.fill{background:#000}
+</style>
+</head><body>
+
+<div style="width: 920px; height: 3560px; box-sizing: border-box; padding: 56px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 40px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ROUND 10 · FOR THE FIRMWARE, THE HUB AND THE SIMULATOR · THE BUILD SHEET</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">What to build, in units</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">The recommended screens of round 10 on the 240 grid, for whoever builds task 7 once the user has chosen. Positions and sizes in units (one unit is two pixels), type as size / line height and weight, colours by their token, times in milliseconds. A blue line is a guide at that y. Every card stands on the splash's grid of round 7 (R7Build): only the pills and the two-coloured shrimp are new. This sheet repeats the other boards of the round; where they differ, they win.</p>
+</div>
+<h2 class="h2">1 · The card, with pills and as a gauge</h2>
+<div class="pairs"><div class="hf"><div class="tag">YOUR TURN · FULL ORANGE, A BLACK SHRIMP</div><div style="position:relative;width:240px;height:240px;margin:22px 0 0 14px"><div class="dev" style="background:#FF6A3D;color:#000;"><div style="position:absolute;inset:0;box-sizing:border-box;padding-top:32px;display:flex;flex-direction:column;align-items:center"><svg viewBox="0 0 100 100" width="88" height="88" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#FF6A3D" stroke="none"/></svg><div style="height:6px"></div><div class="v" style="font-size:36px;line-height:38px;color:#000;white-space:nowrap">Update?</div><div style="height:4px"></div><div style="font:600 17px/22px 'Space Grotesk',sans-serif;color:#000;white-space:nowrap">OpenShrimp 0.3.0</div><div style="font:500 14px/18px 'Space Grotesk',sans-serif;color:#000;white-space:nowrap">hub + 2 shrimps</div></div><div style="position:absolute;left:26px;top:6px;width:68px;height:28px;box-sizing:border-box;border-radius:14px;border:2px solid;display:flex;align-items:center;justify-content:center;gap:4px;font:600 17px/21px 'Space Grotesk',sans-serif;white-space:nowrap;overflow:hidden;border-color:#000;background:#FF6A3D;color:#000">Later</div><div style="position:absolute;left:137.5px;top:6px;width:85px;height:28px;box-sizing:border-box;border-radius:14px;border:2px solid;display:flex;align-items:center;justify-content:center;gap:4px;font:600 17px/21px 'Space Grotesk',sans-serif;white-space:nowrap;overflow:hidden;border-color:#000;background:#000;color:#FF6A3D">Update</div></div><div style="position:absolute;left:0;top:6px;width:260px;border-top:1px solid #1F6FEB"></div><div style="position:absolute;left:263px;top:-1px;font:600 10px/14px Inter,sans-serif;color:#1F6FEB;white-space:nowrap">6 · the pills, 28 high</div><div style="position:absolute;left:0;top:32px;width:260px;border-top:1px solid #1F6FEB"></div><div style="position:absolute;left:263px;top:25px;font:600 10px/14px Inter,sans-serif;color:#1F6FEB;white-space:nowrap">32</div><div style="position:absolute;left:0;top:126px;width:260px;border-top:1px solid #1F6FEB"></div><div style="position:absolute;left:263px;top:119px;font:600 10px/14px Inter,sans-serif;color:#1F6FEB;white-space:nowrap">126</div><div style="position:absolute;left:0;top:168px;width:260px;border-top:1px solid #1F6FEB"></div><div style="position:absolute;left:263px;top:161px;font:600 10px/14px Inter,sans-serif;color:#1F6FEB;white-space:nowrap">168</div><div style="position:absolute;left:0;top:190px;width:260px;border-top:1px solid #1F6FEB"></div><div style="position:absolute;left:263px;top:183px;font:600 10px/14px Inter,sans-serif;color:#1F6FEB;white-space:nowrap">190</div></div><h3>The question, "Trust?", "New key"</h3><table class="t rt-t"><tr><td><b>Surface</b></td><td><code>orange</code>; everything centred on x = 120</td></tr><tr><td><b>The pills</b></td><td>28 high, top 6, radius 14, a border of 2, centred at x = 60 and x = 180 (under the left and the right button). As wide as the word at 17 / 21, weight 600, plus 24; 56 at least, 86 at most (beyond that the screen's corner cuts the pill's). Left outlined (<code>black</code> on <code>orange</code>), right filled (<code>orange</code> on <code>black</code>)</td></tr><tr><td><b>Hit areas</b></td><td>each pill answers from its half of the top band, 120 × 46, as the overlay's do</td></tr><tr><td><b>The mark</b></td><td>the shrimp glyph, 88 × 88 at (76, 32): <code>black</code>, its eye <code>orange</code>. With a warning: the badge of 39 at its lower right, as on "Hub too old"</td></tr><tr><td><b>The word</b></td><td>36 / 38, weight 700, tracking −0.03 em, <code>black</code>; top 126; at most 184 wide</td></tr><tr><td><b>Line 1</b></td><td>17 / 22, weight 600; top 168. Line 2: 14 / 18, weight 500; top 190. Both <code>black</code>, at most 184 wide; a hub's name is cut with an ellipsis</td></tr><tr><td><b>A hold</b></td><td>from 300 ms the pill under the held button fills from its outer side, the other takes the surface's off colour (<code>trackOnOrange</code>); chosen at 800 ms. A tap: filled on touch-down, chosen on release inside</td></tr><tr><td><b>Got it</b></td><td>the chosen pill filled, a check of 17 before its word; the pill grows by 21 towards the middle, its outer edge stays; 1,000 ms</td></tr></table></div>
+<div class="hf"><div class="tag">BY ITSELF · BLACK, THE SHRIMP AS A GAUGE</div><div style="position:relative;width:240px;height:240px;margin:22px 0 0 14px"><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;inset:0;box-sizing:border-box;padding-top:32px;display:flex;flex-direction:column;align-items:center"><svg viewBox="0 0 100 100" width="88" height="88" fill="none" style="flex:none;display:block" role="img" aria-label="The shrimp, 3 of 8 parts lit">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke="#FF6A3D" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke="#FF6A3D" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke="#FF6A3D" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke="#80351F" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke="#80351F" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke="#80351F" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke="#80351F" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke="#FF6A3D" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000"/></svg><div style="height:6px"></div><div class="v" style="font-size:36px;line-height:38px;color:#F4EFE8;white-space:nowrap">42 %</div><div style="height:4px"></div><div style="display:flex;align-items:center;gap:7px;height:22px;font:600 17px/22px 'Space Grotesk',sans-serif;color:#F4EFE8;white-space:nowrap">0.2.0<svg viewBox="0 0 20 12" width="18" height="10.799999999999999" style="display:block;flex:none" fill="none" stroke="#F4EFE8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h15M12 1.5l5 4.5-5 4.5"/></svg>0.3.0</div><div style="font:500 14px/18px 'Space Grotesk',sans-serif;color:#8A8580;white-space:nowrap">Keep me plugged in</div></div></div><div style="position:absolute;left:0;top:32px;width:260px;border-top:1px solid #1F6FEB"></div><div style="position:absolute;left:263px;top:25px;font:600 10px/14px Inter,sans-serif;color:#1F6FEB;white-space:nowrap">32</div><div style="position:absolute;left:0;top:126px;width:260px;border-top:1px solid #1F6FEB"></div><div style="position:absolute;left:263px;top:119px;font:600 10px/14px Inter,sans-serif;color:#1F6FEB;white-space:nowrap">126</div><div style="position:absolute;left:0;top:168px;width:260px;border-top:1px solid #1F6FEB"></div><div style="position:absolute;left:263px;top:161px;font:600 10px/14px Inter,sans-serif;color:#1F6FEB;white-space:nowrap">168</div><div style="position:absolute;left:0;top:190px;width:260px;border-top:1px solid #1F6FEB"></div><div style="position:absolute;left:263px;top:183px;font:600 10px/14px Inter,sans-serif;color:#1F6FEB;white-space:nowrap">190</div></div><h3>Progress, "Checking", "Restarting"</h3><table class="t rt-t"><tr><td><b>Surface</b></td><td><code>black</code>; no pills, nothing that takes a press</td></tr><tr><td><b>The mark</b></td><td>the same glyph at (76, 32), in two colours. Eight parts in this order: the head segment with the antennae, the six further segments along the back, the tail fan. Lit: <code>orange</code>; not lit: <code>orangeHalf</code>; the eye <code>black</code></td></tr><tr><td><b>Lit parts</b></td><td><code>floor(percent × 8 / 100)</code>: none at 0 %, one from 12.5 %, all eight at 100 %. The mark's box is redrawn only when the count changes</td></tr><tr><td><b>The word</b></td><td>"0 %" to "100 %" (a space before the sign), then "Checking", then "Restarting"; 36 / 38, weight 700, <code>warmWhite</code></td></tr><tr><td><b>Line 1</b></td><td>from, an arrow, to: 17 / 22, weight 600, <code>warmWhite</code>. The arrow is a shape, 18 × 11, a stroke of 2.4, 7 from each number</td></tr><tr><td><b>Line 2</b></td><td>"Keep me plugged in" (on battery "Leave me on"), 14 / 18, weight 500, <code>dim</code>. After a press or a tap: "Buttons pause for now" in <code>warmWhite</code> for 2,000 ms. Link down: "Waiting for <i>hub</i>" in <code>warmWhite</code></td></tr><tr><td><b>The panel</b></td><td>stays on until the restart; it dims on its timer and does not turn off</td></tr></table></div></div>
+<h2 class="h2">2 · Every card</h2>
+<table class="t" style="width:100%"><tr><th>Card</th><th>Surface</th><th>Mark</th><th>Word</th><th>Line 1</th><th>Line 2</th><th>Pills</th><th>Until</th></tr>
+<tr><td><b>the question</b></td><td><code>orange</code></td><td>shrimp, black</td><td>Update?</td><td>OpenShrimp <i>to</i></td><td>what it covers (5 forms)</td><td>Later · Update</td><td>an answer</td></tr>
+<tr><td><b>plug me in</b></td><td><code>black</code></td><td>the battery, its level</td><td>Plug me in</td><td>to update to <i>to</i></td><td><i>n</i> % · it starts above 50 %</td><td></td><td>5,000 ms; again at every wake</td></tr>
+<tr><td><b>hub first</b></td><td><code>black</code></td><td>shrimp, orange</td><td>Hub first</td><td>then this shrimp</td><td><i>hub</i> is updating</td><td></td><td>3,000 ms</td></tr>
+<tr><td><b>progress</b></td><td><code>black</code></td><td>the gauge</td><td><i>n</i> %</td><td><i>from</i> → <i>to</i></td><td>Keep me plugged in</td><td></td><td>100 %</td></tr>
+<tr><td><b>checking</b></td><td><code>black</code></td><td>the gauge, all lit</td><td>Checking</td><td><i>from</i> → <i>to</i></td><td>Keep me plugged in</td><td></td><td>the image is verified</td></tr>
+<tr><td><b>restarting</b></td><td><code>black</code></td><td>shrimp, orange</td><td>Restarting</td><td><i>from</i> → <i>to</i></td><td>Back in a moment</td><td></td><td>1,000 ms, then the restart</td></tr>
+<tr><td><b>the splash, first boot of an image</b></td><td><code>black</code></td><td>shrimp, orange</td><td>ShrimpOS</td><td>Connected · <i>version</i> (16 / 500)</td><td>three dots</td><td></td><td>as every splash</td></tr>
+<tr><td><b>went back</b></td><td><code>black</code></td><td>shrimp, orange, warning</td><td>Went back</td><td>the reason (R10After)</td><td>Still on <i>from</i></td><td></td><td>any press or tap</td></tr>
+<tr><td><b>stopped</b></td><td><code>black</code></td><td>shrimp, orange, warning</td><td>Stopped</td><td>the reason</td><td>Still on <i>from</i></td><td></td><td>any press or tap</td></tr>
+<tr><td><b>older hub</b></td><td><code>black</code></td><td>shrimp, orange, warning</td><td>Older hub</td><td>Update your hub</td><td>hub <i>x</i> · shrimp <i>y</i></td><td>right only: Go back (outlined)</td><td>the hub is updated, or going back</td></tr>
+<tr><td><b>trust</b></td><td><code>orange</code></td><td>shrimp, black</td><td>Trust?</td><td><i>hub</i></td><td>to install firmware here</td><td>No · Yes</td><td>an answer</td></tr>
+<tr><td><b>the key changed</b></td><td><code>orange</code></td><td>shrimp, black, warning</td><td>New key</td><td><i>hub</i></td><td>changed its firmware key</td><td>No · Trust</td><td>an answer</td></tr></table>
+<h2 class="h2">3 · Buttons and touch</h2>
+<table class="t" style="width:100%"><tr><th style="width:170px">Screen</th><th>Left</th><th>Middle</th><th>Right</th><th>Touch</th></tr>
+<tr><td><b>a card with two pills</b></td><td>hold 0.8 s: the left pill</td><td>short: nothing · hold: the control centre · double: the shrimp listens, the card steps back</td><td>hold 0.8 s: the right pill</td><td>tap a pill: answers · the top edge: the tiles</td></tr>
+<tr><td><b>progress, checking, restarting, hub first</b></td><td>—</td><td>— (no control centre, no listening)</td><td>—</td><td>— ; a press or a tap gets the line "Buttons pause for now"</td></tr>
+<tr><td><b>went back, stopped, plug me in</b></td><td>seen</td><td>seen</td><td>seen</td><td>a tap: seen</td></tr>
+<tr><td><b>older hub</b></td><td>—</td><td>hold: the control centre</td><td>short: the question "Back to <i>x</i>?"</td><td>tap the pill: the question</td></tr>
+<tr><td><b>"Back to <i>x</i>?"</b> (an ask in place)</td><td>hold: Cancel</td><td>short: Cancel</td><td>hold: Go back</td><td>tap a button: answers</td></tr>
+<tr><td><b>the "Updated" strip</b></td><td colspan="4">takes nothing: every press and touch goes to the scene under it</td></tr>
+<tr><td><b>"This shrimp"</b></td><td>hold: Back</td><td>short: the version's page</td><td>hold: Forget</td><td>tap a button; tap the version row: its page</td></tr>
+<tr><td><b>the version's page</b></td><td>hold: Back</td><td>short: Back</td><td>hold: Check, or Update when one waits</td><td>tap a button</td></tr></table>
+<h2 class="h2">4 · Times, and what changes hands</h2>
+<div class="two"><table class="t"><tr><th>Time</th><th>ms</th></tr>
+<tr><td><b>idle before the question shows</b></td><td>60,000 without a press, no ask, no talk, the screen on</td></tr>
+<tr><td><b>pills live after the card stands</b></td><td>400</td></tr>
+<tr><td><b>a hold shows · is chosen</b></td><td>300 · 800</td></tr>
+<tr><td><b>got it</b></td><td>1,000</td></tr>
+<tr><td><b>"Later" asks again</b></td><td>the next day, once a day</td></tr>
+<tr><td><b>"Hub first"</b></td><td>3,000</td></tr>
+<tr><td><b>"Plug me in"</b></td><td>5,000</td></tr>
+<tr><td><b>the line after a press</b></td><td>2,000</td></tr>
+<tr><td><b>link down mid-way, until it gives up</b></td><td>600,000 (the core's <code>IDLE_MS</code>)</td></tr>
+<tr><td><b>"Restarting"</b></td><td>1,000</td></tr>
+<tr><td><b>the "Updated" strip</b></td><td>rises as a peek; 6,000; sinks. At the proof, or at the next wake</td></tr>
+<tr><td><b>"Back to <i>x</i>?" unanswered</b></td><td>20,000, then the card</td></tr></table>
+<table class="t"><tr><th>Who</th><th>Knows and does</th></tr>
+<tr><td><b>the hub</b></td><td>finds the release, counts what the Yes covers, decides when a shrimp is idle and whose turn it is, asks again the next day, stops the rollout</td></tr>
+<tr><td><b>the shrimp</b></td><td>draws every card itself, from numbers and names: the question and the trust card must not depend on text the hub composes. It checks the power rule, counts the bytes, and says "Went back" by itself, also with no hub</td></tr>
+<tr><td><b>new from the hub</b></td><td>the question (a version, a scope, a count), that the hub is about to restart for its own update, that an update waits (for the control centre), when it last checked</td></tr>
+<tr><td><b>new from the shrimp</b></td><td>the answer (Later, Update, No, Yes), "check now"</td></tr></table></div>
+<div class="rules"><p class="q"><b>Fonts and glyphs:</b> no new size: 36 / 700, 17 / 600, 16 / 500, 14 / 500 and 15 / 500 are baked. New shapes: the arrow, the check in a pill, the shrimp glyph in two colours (the same paths, a colour per part).</p><p class="q"><b>Colours:</b> all tokens that exist: <code>black</code>, <code>orange</code>, <code>warmWhite</code>, <code>dim</code>, <code>orangeHalf</code> (the gauge's unlit parts), <code>trackOnOrange</code> (the pill not chosen, on orange), <code>dimOnWhite</code> (the dots not lit, the pill not chosen on black).</p><p class="q"><b>On the C6:</b> nothing here moves. A percent redraws the word's box (184 × 38); a new part redraws the mark's box (88 × 88); the strip rises as the "Reconnecting" strip does. The transfer and the flash set the pace, so the screen is drawn between chunks.</p></div>
+</div>
+</body></html>

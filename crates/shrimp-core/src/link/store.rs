@@ -296,6 +296,29 @@ pub(crate) mod tests {
         assert_eq!(added, ["h0_fwkey"]);
     }
 
+    // Review of #194: `forget` removes the pin's id first and the firmware key last; a power cut
+    // in between leaves `h0_fwkey` bound to the old hub id while the board boots unpinned. Pairing
+    // again with the same hub (the ADR's remedy for a suspected key compromise) writes the pin back
+    // without touching `h0_fwkey`, and the old key is trusted again without a Yes.
+    #[test]
+    fn review_a_torn_forget_leaves_no_firmware_key_for_the_next_pairing() {
+        let mut m = desk_board();
+        save(&mut m, &pin()).unwrap();
+        save_fw_key(&mut m, &pin(), &[5; 32]).unwrap();
+        // The power goes after the first removal (`h0_id`).
+        m.fail_after = Some(m.writes + 1);
+        assert!(forget(&mut m).is_err());
+        assert_eq!(load(&m), None, "the board boots unpinned");
+        // Back on: the person pairs again with the same hub.
+        m.fail_after = None;
+        save(&mut m, &pin()).unwrap();
+        assert_eq!(
+            load_fw_key(&m, &pin()),
+            None,
+            "a firmware key from the forgotten binding is trusted again without a Yes"
+        );
+    }
+
     #[test]
     fn forgetting_the_hub_forgets_its_firmware_key() {
         let mut m = desk_board();

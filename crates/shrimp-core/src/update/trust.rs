@@ -385,6 +385,62 @@ mod tests {
         assert!(t.question().is_some());
     }
 
+    // Review of #194: a hold that began on another page ("This shrimp", where a right hold goes on
+    // to "Forget <hub>?") and is still held when the trust question opens over it completes as a
+    // Yes. The firmware keeps the hold's `Side::Shrimp` and calls `Control::answer` on the page
+    // shown at release (main.rs `Act::Long`), and `ask_trust` replaces the page mid-hold. A hold
+    // that completes less than a whole hold (`press::SIDE_MS`) after the question appeared began
+    // before it, so it must not answer it.
+    #[test]
+    fn review_a_hold_begun_before_the_question_does_not_answer_it() {
+        let st = Status {
+            percent: None,
+            charging: false,
+            bright: 1,
+            speed: 1,
+            link: control::Link::Hub,
+            bars: 0,
+            key: String::new(),
+            version: String::new(),
+            time: None,
+            name: None,
+            hub: Some("Den".into()),
+        };
+        let mut c = Control::default();
+        c.open(0);
+        c.page = Page::Shrimp;
+        // t=1000: right goes down on "This shrimp" (to forget the hub).
+        // t=1500: the hub's `firmware-key` arrives; the question opens over the page.
+        c.ask_trust(false, 1500);
+        // t=1800: the hold reaches SIDE_MS and fires on the page shown now.
+        assert_ne!(
+            c.answer(1, 1000 + crate::press::SIDE_MS, &st),
+            Effect::Trust(true),
+            "a hold that began on This shrimp said Yes to the firmware key"
+        );
+    }
+
+    // Review of #194: after a No the hub can offer again at once, and the question reopens over
+    // whatever shows (the tiles, "This shrimp"): every way out of it is a No, so a hub (or anyone
+    // with its link key) can keep the shrimp on the question until it gets a Yes, and the person
+    // cannot reach "Forget <hub>" on the panel. A No should hold for a while (this boot, this
+    // link, or a cool-down) on the device, not only by the hub's good manners.
+    #[test]
+    fn review_a_no_is_not_asked_again_at_once() {
+        let mut t = Trust::default();
+        assert!(t.offer(Via::Pinned, bound(None), K1));
+        assert_eq!(t.answer(false, bound(None)), None);
+        assert!(
+            !t.offer(Via::Pinned, bound(None), K1),
+            "the question reopened right after a No"
+        );
+        // Flipping to another key is the same pressure.
+        assert!(
+            !t.offer(Via::Pinned, bound(None), K2),
+            "another key reopened the question right after a No"
+        );
+    }
+
     #[test]
     fn forgetting_the_hub_closes_the_question_and_a_late_yes_keeps_nothing() {
         let mut t = Trust::default();

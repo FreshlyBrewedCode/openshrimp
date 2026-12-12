@@ -1383,6 +1383,26 @@ drop the key and close the question. Before the Yes a board takes only images si
 **Not tried on the board yet** (task 4 was built and tested on the host and in the simulator).
 There is no developer mode, no unsigned image and no console command that changes trust.
 
+**Versions and the lifeline** (task 5 of epic #174; `shrimp_core::update::lifeline`, the main
+loop in `main.rs`):
+
+- **`hello`.** On `NK` it says the hub's message version when that is this core's N−1, else its
+  own (`hello_version` of the `hub` message's `v`). To a hub whose `hub` message said `lifeline`,
+  it adds `image` and `order`: the running image (`IMAGE`, set at boot from `ota.running()`).
+- **The `lifeline` message**, heard only from the pinned hub over `NK`:
+  - it shows "Your hub is older (x) than this shrimp (y)" (or "This shrimp is older …") as the
+    control centre's `Page::Older`, once nothing else of the OS's is asking;
+  - the link status says `refused: version`;
+  - a short middle press or a tap dismisses it;
+  - when the hub lists an image for `BOARD_C6` at or above the floor that is not the one running,
+    `Page::GoBack` follows: "Go back to the hub's firmware (x)?", answered like every ask.
+- **Its Yes** sends `update-request`, and the hub's offer runs through every check as ever.
+- **An image on the lifeline never gets a `welcome`**, so it never proves itself and goes back
+  by itself.
+- "This shrimp" shows **OpenShrimp** (the release) and **Firmware** (the short hash) from
+  `firmware_text`.
+- **Not tried on the board yet** (task 5 was built and tested on the host and in the simulator).
+
 **The console** (read only): `firmware` prints one `FW|…` line: the running slot and its state,
 the proof, the next slot and its size, the image's SHA-256 and what it says it is, its order,
 the floor, the kept manifest's hash and order, the last try, the trusted key ids (release, test

@@ -23,6 +23,15 @@
 //! (`crate::update::trust`), and only a hold (or a tap) on the device answers it. It does not close
 //! by itself; leaving it any other way is a No.
 //!
+//! **"Your hub is older (0.2.0) than this shrimp (0.3.0)"** (ADR 0015, section 5; epic #174's
+//! task 5; [`crate::update::lifeline`]) is the OS's own full screen too, opened by the firmware
+//! ([`Control::ask_older`]) when its hub keeps it on the lifeline. It names the way out in words
+//! ("Update the hub") and is dismissed by a short middle press or a tap; it does not close by
+//! itself. When the hub has firmware to go back to, the OS's question follows it: "Go back to the
+//! hub's firmware (0.2.0)?", No and Yes, answered like every ask; only a hold (or a tap) on Yes
+//! goes back. A shrimp older than its hub gets the statement the other way round ("This shrimp is
+//! older …"), and no question.
+//!
 //! It opens with the ring on Sleep and closes on the middle hold, after [`CLOSE_AFTER_MS`]
 //! without a press and with Sleep. Besides the tiles it draws the OS's full screens of the hold
 //! ("Keep holding to power off", "Off"), the hold mark under a held button and the fill of an
@@ -32,6 +41,8 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
 
 use crate::buttons::Button;
 use crate::display::{
@@ -61,6 +72,10 @@ pub const CONFIRM: &str = "~power-off";
 pub const FORGET: &str = "~forget";
 /// The id of the OS's own question "Trust firmware from <hub>?" (`crate::update::trust`).
 pub const TRUST: &str = "~trust-firmware";
+/// The id of the OS's own screen "Your hub is older …" (`crate::update::lifeline`).
+pub const OLDER: &str = "~older";
+/// The id of the OS's own question "Go back to the hub's firmware (x)?".
+pub const GO_BACK: &str = "~go-back";
 
 const W: Color = Color(0xF4EFE8);
 const K: Color = Color(0x000000);
@@ -109,6 +124,23 @@ pub enum Page {
     Trust {
         changed: bool,
     },
+    /// "Your hub is older (x) than this shrimp (y)" (or the other way round), the OS's own
+    /// full screen while the hub keeps the shrimp on the lifeline ([`Control::older`] says it).
+    Older,
+    /// "Go back to the hub's firmware (x)?", the OS's own question after [`Page::Older`] when the
+    /// hub has firmware to go back to.
+    GoBack,
+}
+
+impl Page {
+    /// An OS question with two answers (a Choice answered like every ask: hold left, hold
+    /// right): the confirm, Forget, Trust, and "Go back to the hub's firmware?".
+    pub fn asks(self) -> bool {
+        matches!(
+            self,
+            Page::Confirm | Page::Forget | Page::Trust { .. } | Page::GoBack
+        )
+    }
 }
 
 /// How the hub link stands, for the hub tile and "This shrimp".
@@ -138,8 +170,12 @@ pub struct Status {
     pub link: Link,
     /// The Wi-Fi signal, 0…4 bars.
     pub bars: u8,
-    /// The key's fingerprint, the firmware version.
+    /// The key's fingerprint.
     pub key: String,
+    /// The firmware that runs, as `hello` says it ([`crate::update::device::firmware_text`]'s
+    /// form): `0.3.0+5c25cc2`, the release and the short hash; a cable image only its hash. "This
+    /// shrimp" shows it as two rows, OpenShrimp `0.3.0` and Firmware `5c25cc2`
+    /// ([`release_and_hash`]; the hub's `device list` says "OpenShrimp 0.3.0 · firmware 5c25cc2").
     pub version: String,
     /// The local time, `HH:MM` (None while the device does not know its zone: an older hub).
     pub time: Option<String>,
@@ -167,6 +203,9 @@ pub enum Effect {
     /// "Trust firmware from <hub>?" answered: Yes (true) or No. Only a press or a tap on the
     /// device gives it (`crate::update::trust::Trust::answer`).
     Trust(bool),
+    /// "Go back to the hub's firmware (x)?" answered Yes (a hold or a tap): ask the hub for its
+    /// firmware (`update-request`, [`crate::update::lifeline::request_json`]).
+    GoBack,
     /// Left the control centre.
     Close,
 }
@@ -182,6 +221,8 @@ pub struct Control {
     pub since: Ms,
     /// A widget that asked while the tiles were open: its peek shows over the tiles.
     pub peek: Option<String>,
+    /// What "Your hub is older" says ([`Page::Older`]).
+    pub older: Option<crate::update::lifeline::Older>,
 }
 
 impl Default for Control {
@@ -192,6 +233,7 @@ impl Default for Control {
             ring: 0,
             since: 0,
             peek: None,
+            older: None,
         }
     }
 }
@@ -234,7 +276,43 @@ impl Control {
     /// Closed by itself: 20 s without a press. The trust question never closes by itself: it
     /// waits for its answer.
     pub fn expired(&self, now: Ms) -> bool {
-        self.open && !self.trusting() && now - self.since >= CLOSE_AFTER_MS
+        self.open && !self.trusting() && !self.older_open() && now - self.since >= CLOSE_AFTER_MS
+    }
+
+    /// Opens "Your hub is older …" over whatever shows (the tiles included). It stays until it is
+    /// dismissed or answered.
+    pub fn ask_older(&mut self, o: crate::update::lifeline::Older, now: Ms) {
+        *self = Control {
+            open: true,
+            page: Page::Older,
+            since: now,
+            older: Some(o),
+            ..Control::default()
+        };
+    }
+
+    /// "Your hub is older", or the question that follows it, is on screen.
+    pub fn older_open(&self) -> bool {
+        self.open && matches!(self.page, Page::Older | Page::GoBack)
+    }
+
+    /// "Your hub is older" is dismissed: the question follows when there is a way back.
+    fn older_seen(&mut self) {
+        if self.page == Page::Older && self.older.as_ref().is_some_and(|o| o.back.is_some()) {
+            self.page = Page::GoBack;
+        } else {
+            self.close();
+        }
+    }
+
+    /// The OS's question or screen the page shows, if it is one ([`question_widget`], and
+    /// [`older_widget`] and [`go_back_widget`] for "Your hub is older").
+    pub fn question(&self, hub: Option<&str>) -> Option<Widget> {
+        match self.page {
+            Page::Older => self.older.as_ref().map(older_widget),
+            Page::GoBack => self.older.as_ref().and_then(go_back_widget),
+            page => question_widget(page, hub),
+        }
     }
 
     /// Opens "Trust firmware from <hub>?" over whatever shows (the tiles included).
@@ -308,6 +386,20 @@ impl Control {
             // The trust question is answered by a hold (or a tap) only: a short press does
             // nothing, so a press meant for something else never says Yes or No.
             Page::Trust { .. } => Effect::None,
+            // "Your hub is older": a short middle dismisses it (the question follows when there is
+            // a way back); on the question it is No. Going back is a hold or a tap on Yes only.
+            Page::Older => {
+                if b == Button::Middle {
+                    self.older_seen();
+                }
+                Effect::None
+            }
+            Page::GoBack => {
+                if b == Button::Middle {
+                    self.close();
+                }
+                Effect::None
+            }
         }
     }
 
@@ -344,6 +436,21 @@ impl Control {
             (Page::Trust { .. }, o) => {
                 self.close();
                 Effect::Trust(o == 1)
+            }
+            // The statement has nothing to answer: any answer (a tap) dismisses it.
+            (Page::Older, _) => {
+                self.older_seen();
+                Effect::None
+            }
+            // Yes only when there is a way back; No closes.
+            (Page::GoBack, o) => {
+                let back = o == 1 && self.older.as_ref().is_some_and(|x| x.back.is_some());
+                self.close();
+                if back {
+                    Effect::GoBack
+                } else {
+                    Effect::None
+                }
             }
             _ => Effect::None,
         }
@@ -436,6 +543,44 @@ pub fn trust_widget(hub: &str, changed: bool) -> Widget {
     match HubMessage::parse(&define) {
         Ok(HubMessage::Define(w)) => w,
         _ => panic!("control: the trust question does not parse"),
+    }
+}
+
+/// "Your hub is older (0.2.0) than this shrimp (0.3.0)" (ADR 0015, section 5): the OS's own full
+/// screen on orange, the way out in words under it ("Update the hub"; a shrimp older than its
+/// hub: "Your hub updates it"), nothing to answer. A plain screen in the design language; the
+/// design round (epic #174's task 6) restyles it. Versions are kept to plain characters
+/// ([`crate::update::lifeline::plain_version`]).
+pub fn older_widget(o: &crate::update::lifeline::Older) -> Widget {
+    let headline = o.headline();
+    let detail = o.detail();
+    let define = format!(
+        r#"{{"t":"define","id":"{OLDER}","rev":1,"status":"needs-you","kind":"device","surface":"orange","elements":[
+            {{"key":"name","type":"Label","props":{{"text":"ShrimpOS"}}}},
+            {{"key":"state","type":"Headline","props":{{"text":"{headline}"}}}},
+            {{"key":"why","type":"Detail","props":{{"text":"{detail}"}}}}]}}"#
+    );
+    match HubMessage::parse(&define) {
+        Ok(HubMessage::Define(w)) => w,
+        _ => panic!("control: the older screen does not parse"),
+    }
+}
+
+/// "Go back to the hub's firmware (0.2.0)?": the OS's own question on orange after
+/// [`older_widget`], No and Yes, answered like every ask (hold left for No, hold right for Yes).
+/// None when there is no way back.
+pub fn go_back_widget(o: &crate::update::lifeline::Older) -> Option<Widget> {
+    let b = o.back.as_ref()?;
+    let version = crate::update::lifeline::plain_version(&b.version);
+    let define = format!(
+        r#"{{"t":"define","id":"{GO_BACK}","rev":1,"status":"needs-you","kind":"device","surface":"orange","elements":[
+            {{"key":"name","type":"Label","props":{{"text":"ShrimpOS"}}}},
+            {{"key":"state","type":"Headline","props":{{"text":"Go back to the hub's firmware ({version})?"}}}},
+            {{"key":"pick","type":"Choice","props":{{"options":[{{"label":"No","value":"no"}},{{"label":"Yes","value":"yes"}}]}}}}]}}"#
+    );
+    match HubMessage::parse(&define) {
+        Ok(HubMessage::Define(w)) => Some(w),
+        _ => panic!("control: the go-back question does not parse"),
     }
 }
 
@@ -774,8 +919,18 @@ pub fn shrimp_second(st: &Status) -> &'static str {
     }
 }
 
+/// The release and the short hash in [`Status::version`] (`0.3.0+5c25cc2`): the text before the
+/// last `+` and after it; a cable image's (no `+`) has no release.
+pub fn release_and_hash(version: &str) -> (Option<&str>, &str) {
+    match version.rsplit_once('+') {
+        Some((r, h)) if !r.is_empty() => (Some(r), h),
+        _ => (None, version),
+    }
+}
+
 /// "This shrimp" (`R7Pair`): the shrimp and "This shrimp", the device's name as the headline,
-/// its rows (Hub, Key, ShrimpOS), the buttons Back and Forget (or Pair).
+/// its rows (Hub, Key, OpenShrimp and Firmware: the release and the image's short hash; a cable
+/// image has no OpenShrimp row), the buttons Back and Forget (or Pair).
 pub fn shrimp_page(st: &Status, m: &dyn Measure) -> DisplayList {
     let mut l = DisplayList::default();
     begin(&mut l);
@@ -805,16 +960,19 @@ pub fn shrimp_page(st: &Status, m: &dyn Measure) -> DisplayList {
         Link::NotPaired => "not paired".into(),
         Link::Refused(why) => why.clone(),
     };
-    let rows: [(&str, String); 3] = [
-        ("Hub", hub),
-        ("Key", st.key.clone()),
-        ("ShrimpOS", st.version.clone()),
-    ];
-    let mut y = y0 + 70.0;
+    let (release, hash) = release_and_hash(&st.version);
+    let mut rows: Vec<(&str, String)> = vec![("Hub", hub), ("Key", st.key.clone())];
+    if let Some(r) = release {
+        rows.push(("OpenShrimp", crate::update::lifeline::plain_version(r)));
+    }
+    rows.push(("Firmware", hash.into()));
+    // Four rows fit above the buttons at 18 apart (three kept the board's 20).
+    let step = if rows.len() > 3 { 18.0 } else { 20.0 };
+    let mut y = y0 + if rows.len() > 3 { 68.0 } else { 70.0 };
     for (k, v) in &rows {
         text(&mut l, m, k, 30.0, y, 15.0, 500, DIM, false);
         text(&mut l, m, v, 210.0, y, 15.0, 600, W, true);
-        y += 20.0;
+        y += step;
     }
     for (i, word) in ["Back", shrimp_second(st)].iter().enumerate() {
         let x = 30.0 + i as f32 * 95.0;
@@ -1347,7 +1505,7 @@ mod tests {
             "kitchen",
             "Hub",
             "Key",
-            "ShrimpOS",
+            "Firmware",
             "Back",
             "Forget",
         ] {
@@ -1469,5 +1627,112 @@ mod tests {
         assert!((s - 1.0).abs() < 0.01 && c.abs() < 0.01);
         let (s, c) = turn_sin_cos(0.5);
         assert!(s.abs() < 0.01 && (c + 1.0).abs() < 0.01);
+    }
+
+    fn older(back: bool) -> crate::update::lifeline::Older {
+        use crate::update::lifeline::{older, HubImage, Lifeline};
+        let images = if back {
+            vec![HubImage {
+                board: "c6".into(),
+                version: "0.2.0".into(),
+                order: 4,
+                image: [1; 32],
+            }]
+        } else {
+            vec![]
+        };
+        let l = Lifeline {
+            v: 3,
+            oldest: 2,
+            hub: "0.2.0".into(),
+            images,
+        };
+        let running = crate::update::Running {
+            order: 9,
+            sha256: [0x5c; 32],
+        };
+        older(&l, 5, "c6", &running, Some("0.3.0"), 0)
+    }
+
+    #[test]
+    fn the_hub_is_older_screen_is_dismissed_then_asks_before_going_back() {
+        let s = st();
+        let mut c = Control::default();
+        c.ask_older(older(true), 0);
+        assert!(c.older_open());
+        assert_eq!(c.page, Page::Older);
+        // It never closes by itself.
+        assert!(!c.expired(10_000_000));
+        let w = c.question(None).expect("the screen");
+        assert_eq!(w.id, OLDER);
+        // No button on it does anything but the middle, which dismisses it into the question.
+        assert_eq!(c.press(Button::Top, 1, &s), Effect::None);
+        assert_eq!(c.page, Page::Older);
+        assert_eq!(c.press(Button::Middle, 2, &s), Effect::None);
+        assert_eq!(c.page, Page::GoBack);
+        assert_eq!(c.question(None).expect("the question").id, GO_BACK);
+        // A short middle on the question is No: closed, nothing sent.
+        assert_eq!(c.press(Button::Middle, 3, &s), Effect::None);
+        assert!(!c.open);
+        // No (a hold left) closes; Yes (a hold right) goes back.
+        c.ask_older(older(true), 4);
+        assert_eq!(c.answer(0, 5, &s), Effect::None);
+        assert_eq!(c.page, Page::GoBack);
+        assert_eq!(c.answer(0, 6, &s), Effect::None);
+        assert!(!c.open);
+        c.ask_older(older(true), 7);
+        c.answer(0, 8, &s);
+        assert_eq!(c.answer(1, 9, &s), Effect::GoBack);
+        assert!(!c.open);
+    }
+
+    #[test]
+    fn without_a_way_back_the_hub_is_older_screen_only_says_it() {
+        let s = st();
+        let mut c = Control::default();
+        c.ask_older(older(false), 0);
+        assert_eq!(c.question(None).expect("the screen").id, OLDER);
+        // Dismissed, it closes: no question, and no Yes anywhere.
+        assert_eq!(c.answer(1, 1, &s), Effect::None);
+        assert!(!c.open);
+        assert!(go_back_widget(&older(false)).is_none());
+        c.ask_older(older(false), 2);
+        c.press(Button::Middle, 3, &s);
+        assert!(!c.open);
+    }
+
+    #[test]
+    fn this_shrimp_shows_the_release_and_the_firmware() {
+        assert_eq!(
+            release_and_hash("0.3.0+5c25cc2"),
+            (Some("0.3.0"), "5c25cc2")
+        );
+        assert_eq!(
+            release_and_hash("0.3.0-rc.1+b+5c25cc2"),
+            (Some("0.3.0-rc.1+b"), "5c25cc2")
+        );
+        assert_eq!(release_and_hash("5c25cc2"), (None, "5c25cc2"));
+        let m = FontMeasure;
+        let words = |version: &str| -> Vec<String> {
+            let st = Status {
+                version: version.into(),
+                ..st()
+            };
+            shrimp_page(&st, &m)
+                .cmds
+                .iter()
+                .filter_map(|c| match c {
+                    Cmd::Text(t) => Some(t.text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let w = words("0.3.0+5c25cc2");
+        for x in ["OpenShrimp", "0.3.0", "Firmware", "5c25cc2"] {
+            assert!(w.iter().any(|t| t == x), "{x} in {w:?}");
+        }
+        let w = words("5c25cc2");
+        assert!(!w.iter().any(|t| t == "OpenShrimp"), "{w:?}");
+        assert!(w.iter().any(|t| t == "5c25cc2"));
     }
 }

@@ -36,6 +36,8 @@ import { memoryDirectory } from "./device-auth.ts";
 import { handlePair, PAIR_PATH, type LoopbackFlow } from "./pair-api.ts";
 import { handleUpdate, UPDATE_PATH } from "./update/update-api.ts";
 import { fileRecords, memoryRecords, Updates } from "./update/updates.ts";
+import { HubFirmware } from "./update/hub-firmware.ts";
+import { keyIdOf, RELEASE_KEYS } from "./update/manifest.ts";
 import { describeKey, FIRMWARE_KEY_LOCK, firmwareKey } from "./update/firmware-key.ts";
 import { fileTrust, memoryTrust } from "./update/trust.ts";
 import { Pairing } from "./pairing.ts";
@@ -532,12 +534,21 @@ export function serve(opts: ServeOptions): Serving {
   });
   hub.onVoiceInput((input) => voice.input(input));
   // Firmware updates over the air (ADR 0015): offered by `openshrimp device update`.
+  // The hub's own firmware (`<data dir>/firmware/`): what a shrimp newer than the hub may go back
+  // to on the lifeline (ADR 0015, section 5; update/hub-firmware.ts).
+  const hubFirmware = new HubFirmware(
+    opts.dataDir ? join(opts.dataDir, "firmware") : null,
+    () => ({ release: RELEASE_KEYS, hub: hubFirmwareKey }),
+    log,
+  );
   const updates = new Updates(
     clock,
     log,
     opts.dataDir ? fileRecords(join(opts.dataDir, "firmware.json")) : memoryRecords(),
     undefined,
     opts.dataDir ? fileTrust(join(opts.dataDir, "firmware-trust.json")) : memoryTrust(),
+    hubFirmware,
+    () => (hubFirmwareKey ? Buffer.from(keyIdOf(hubFirmwareKey)).toString("hex") : null),
   );
   hub.onUpdates(updates);
   const talkMcp = {

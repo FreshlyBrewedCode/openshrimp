@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { fileRecords } from "./update/updates.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -325,7 +326,16 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "device") {
     const store = new DeviceStore(configDir(values["config-dir"]));
-    const code = deviceCommand(store, action, arg, positionals.slice(3), (l) => console.log(l));
+    // What each shrimp runs, as the hub last heard it (read only: the hub writes the file).
+    const firmware = fileRecords(join(dataDir(values["data-dir"]), "firmware.json"));
+    const code = deviceCommand(
+      store,
+      action,
+      arg,
+      positionals.slice(3),
+      (l) => console.log(l),
+      (key) => firmware.get(key),
+    );
     if (code === null) {
       console.error(DEVICE_USAGE);
       return 1;

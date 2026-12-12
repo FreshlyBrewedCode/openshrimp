@@ -196,6 +196,14 @@ overrides it. `?bare` shows just the screen.
   names of `shrimp-render --bin splash`). **Under
   `serve --dev`** (the lab's dev flow, `bun run demo`) the hub gives its key at `GET /link-key`
   and lets the unpaired key in: no pairing. The page closes its link on `pagehide`.
+- **Another protocol version (`?protocol=5`):** the simulator says that message version in its
+  `hello` (default: this build's), to stand in for a shrimp newer or older than the hub. A hub
+  that does not serve it fully keeps it on the lifeline (ADR 0015, section 5;
+  `device/lifeline.ts`, the core's rules and widgets). The simulator then shows the device's own
+  "Your hub is older (x) than this shrimp" full screen. A short middle press or a tap dismisses
+  it. With an image in the hub's `<data dir>/firmware/`, "Go back to the hub's firmware (x)?"
+  follows, and a hold right (or a tap) on Yes sends `update-request`. The simulator takes no
+  firmware: the offer that follows is ignored.
 - **Status line** (right side): _Connected to the hub · encrypted · n widgets_ (or _not
   encrypted_ on version 2), _Connecting …_, _Lost the hub,
   reconnecting …_ (the last screen stays, time values keep ticking, retries every 0.5–4 s) or _Hub

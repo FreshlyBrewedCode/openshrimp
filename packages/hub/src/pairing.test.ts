@@ -593,6 +593,21 @@ describe("paired by code: the encrypted link only (no way back to clear text)", 
     expect(lines[0]).toContain("encrypted link only");
     expect(lines[1]).toContain("added by hand");
     expect(lines[1]).toContain("old link allowed");
+    // What a shrimp runs, as the hub last heard it (ADR 0015, 5.5): its release and short hash.
+    const fw: string[] = [];
+    deviceCommand(
+      store,
+      "list",
+      undefined,
+      [],
+      (l) => fw.push(l),
+      (key) =>
+        key === board.key
+          ? { order: 7, sha256: `5c25cc2${"0".repeat(57)}`, version: "0.3.0" }
+          : null,
+    );
+    expect(fw[0]).toContain("  OpenShrimp 0.3.0 · firmware 5c25cc2  key ");
+    expect(fw[1]).not.toContain("firmware");
   });
 });
 

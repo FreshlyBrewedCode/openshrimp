@@ -1,6 +1,7 @@
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import {
   formatFingerprint,
+  LINK_VERSION,
   fromBase64url,
   HUB_ID_BYTES,
   KEY_BYTES,
@@ -181,7 +182,8 @@ export type SignInVerdict =
 
 /** Check a `hello` (its version already checked) against this connection's challenge. */
 export function checkSignIn(
-  hello: Hello,
+  /** A `hello`, or the frozen head of one (the lifeline, packages/protocol `lifeline.ts`). */
+  hello: Pick<Hello, "v" | "device" | "key" | "sig">,
   ctx: {
     directory: DeviceDirectory;
     nonce: Uint8Array;
@@ -240,7 +242,15 @@ export function checkSignIn(
       log: "hello with key or sig, not both",
     };
   const fp = fingerprint(key);
-  const payload = signInPayload({ v: hello.v, hubId: ctx.directory.hubId, nonce: ctx.nonce, key });
+  // On the encrypted link the payload carries the link's version (3, frozen: the lifeline), not
+  // `hello.v`: a shrimp of any protocol version signs in the same way (packages/protocol
+  // `lifeline.ts`). On version 2 it is `hello.v`, as it always was.
+  const payload = signInPayload({
+    v: ctx.secure ? LINK_VERSION : hello.v,
+    hubId: ctx.directory.hubId,
+    nonce: ctx.nonce,
+    key,
+  });
   if (!verifyEd25519(payload, key, sig))
     return {
       ok: false,

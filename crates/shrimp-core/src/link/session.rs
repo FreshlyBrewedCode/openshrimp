@@ -35,6 +35,10 @@ pub struct Connected {
     /// Frame 3: the sealed `hello`, to send before anything else.
     pub hello: Vec<u8>,
     pub hub_name: String,
+    /// The newest protocol version the hub said in its `hub` message, and whether it announced
+    /// the lifeline (`crate::update::lifeline`).
+    pub hub_v: u32,
+    pub lifeline: bool,
 }
 
 impl Connect {
@@ -51,12 +55,14 @@ impl Connect {
     }
 
     /// Frame 2 arrived: check it, sign `hello` over `h` and seal it. `hello` makes the JSON from
-    /// the public key and the signature (unpadded base64url), with `v` 3.
+    /// the public key and the signature (unpadded base64url) for the hub's `hub` message (its
+    /// version: [`crate::protocol::hello_version`]; its `lifeline`: `image` and `order` may go).
+    /// The signature carries the link's version, whatever `hello.v` says.
     pub fn finish(
         self,
         frame2: &[u8],
         seed: &[u8; 32],
-        hello: impl FnOnce(&str, &str) -> String,
+        hello: impl FnOnce(&str, &str, &HubIntro) -> String,
     ) -> Result<Connected, Ending> {
         let (payload, mut done) = self.hs.finish(frame2).map_err(|_| Ending::CantVerify)?;
         let intro = HubIntro::parse(&payload).ok_or(Ending::CantVerify)?;
@@ -65,7 +71,7 @@ impl Connect {
             return Err(Ending::CantVerify);
         }
         let (public, sig) = sign::sign(seed, Mode::Connect, &hub_id, &done.hash);
-        let text = hello(&to_base64url(&public), &to_base64url(&sig));
+        let text = hello(&to_base64url(&public), &to_base64url(&sig), &intro);
         let mut frame = Vec::new();
         done.link
             .seal(Kind::Text, text.as_bytes(), &mut frame)
@@ -73,6 +79,8 @@ impl Connect {
         Ok(Connected {
             link: done.link,
             hello: frame,
+            hub_v: intro.v,
+            lifeline: intro.lifeline.is_some(),
             hub_name: intro.name,
         })
     }
@@ -447,7 +455,7 @@ mod tests {
         let (c, f1) = Connect::start(&pin).unwrap();
         let (f2, mut est) = hub.accept(&f1);
         let done = c
-            .finish(&f2, &SEED, |k, s| {
+            .finish(&f2, &SEED, |k, s, _| {
                 format!(r#"{{"t":"hello","v":3,"key":"{k}","sig":"{s}"}}"#)
             })
             .unwrap();
@@ -599,7 +607,7 @@ mod tests {
         // A frame 2 that does not verify.
         let (c, _) = Connect::start(&hub.pin()).unwrap();
         assert!(matches!(
-            c.finish(&[0u8; 64], &SEED, |_, _| String::new()),
+            c.finish(&[0u8; 64], &SEED, |_, _, _| String::new()),
             Err(Ending::CantVerify)
         ));
         // The right key but another hub id in the `hub` message.
@@ -608,7 +616,7 @@ mod tests {
         let (c, f1) = Connect::start(&pin).unwrap();
         let (f2, _) = hub.accept(&f1);
         assert!(matches!(
-            c.finish(&f2, &SEED, |_, _| String::new()),
+            c.finish(&f2, &SEED, |_, _, _| String::new()),
             Err(Ending::CantVerify)
         ));
     }

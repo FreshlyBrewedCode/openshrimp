@@ -1,3 +1,4 @@
+import { firmwareLine, type Installed } from "./update/updates.ts";
 import { isPhone, isSimulator, kindOf, trustOf, type DeviceStore } from "./devices.ts";
 
 /**
@@ -39,6 +40,11 @@ export function deviceCommand(
   arg: string | undefined,
   rest: string[],
   say: (line: string) => void,
+  /**
+   * What a shrimp runs, as the hub last heard it (`<data dir>/firmware.json`, update/updates.ts):
+   * `device list` shows it as "OpenShrimp 0.3.0 · firmware 5c25cc2" (ADR 0015, 5.5).
+   */
+  firmwareOf: (key: string) => Installed | null = () => null,
 ): number | null {
   if (action === "add" && arg && rest.length === 1) {
     const d = store.add(arg, rest[0]!);
@@ -58,8 +64,9 @@ export function deviceCommand(
           ? `paired by ${d.via} ${d.pairedAt ?? d.added}  encrypted link only`
           : `added by hand ${d.added}  old link allowed`;
       const trust = trustOf(d) ? "trusted" : "not trusted";
+      const fw = kindOf(d) === "shrimp" ? firmwareOf(d.key) : null;
       say(
-        `${d.name}  ${d.fingerprint}  ${kindOf(d)}  ${how}  last seen ${d.lastSeen ?? "never"}  ${trust}  key ${d.key}`,
+        `${d.name}  ${d.fingerprint}  ${kindOf(d)}  ${how}  last seen ${d.lastSeen ?? "never"}  ${trust}${fw ? `  ${firmwareLine(fw)}` : ""}  key ${d.key}`,
       );
     }
     // A simulator whose browser storage was cleared paired again under a new key; its old entry

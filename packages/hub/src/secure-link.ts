@@ -1,5 +1,10 @@
 import { linkSync, MODE, SecureLink } from "@openshrimp/link/bun";
-import { PROTOCOL_VERSION, toBase64url, type HubIntro } from "@openshrimp/protocol";
+import {
+  LIFELINE_VERSION,
+  PROTOCOL_VERSION,
+  toBase64url,
+  type HubIntro,
+} from "@openshrimp/protocol";
 import type { Clock, DeviceHandle, DeviceLink, Hub, Log } from "./hub.ts";
 import type { LinkKey } from "./link-key.ts";
 import type { Pairing, PairingSessionHandle } from "./pairing.ts";
@@ -216,6 +221,9 @@ export class HubLinkSession {
       v: PROTOCOL_VERSION,
       hubId: toBase64url(this.opts.hubId),
       name: this.opts.name,
+      // This hub serves N and N−1 and keeps the lifeline for any other version, and reads
+      // `hello`'s `image` and `order` (packages/protocol `lifeline.ts`).
+      lifeline: LIFELINE_VERSION,
     };
     let established;
     try {

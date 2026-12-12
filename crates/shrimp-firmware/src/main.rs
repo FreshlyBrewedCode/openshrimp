@@ -99,8 +99,8 @@ use shrimp_core::overlay::{self as ov, DoublePress, Overlay};
 use shrimp_core::press::{Act, Presses, View};
 use shrimp_core::preview::{Fault, Header, Reply};
 use shrimp_core::protocol::{
-    AudioFormat, Edge, Event as HubEvent, Hello, HubMessage, SceneDots, ScenePeek, StopReason,
-    TalkState, PROTOCOL_VERSION,
+    hello_version, AudioFormat, Edge, Event as HubEvent, Hello, HubIntro, HubMessage, SceneDots,
+    ScenePeek, StopReason, TalkState, MESSAGES_VERSION, PROTOCOL_VERSION,
 };
 use shrimp_core::raster::Filter;
 use shrimp_core::settings::{SetError, Settings};
@@ -112,6 +112,7 @@ use shrimp_core::touch::rules::{
 };
 use shrimp_core::touch::target::{self as touch_target, Target as TouchTarget};
 use shrimp_core::touch::{live as touch_live, Gesture, Touch};
+use shrimp_core::update::lifeline::{self, Older};
 use shrimp_core::update::trust::{Bound, Trust, Via};
 use shrimp_core::widget::Widget;
 
@@ -127,6 +128,11 @@ static FIRMWARE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 fn firmware() -> String {
     FIRMWARE.get().cloned().unwrap_or_else(|| "unknown".into())
 }
+
+/// The running image's SHA-256 (hex) and order, worked out at boot (`ota::Ota::running`): what
+/// `hello` says to a hub that announced the lifeline (ADR 0015, section 5; None when the image
+/// could not be read).
+static IMAGE: std::sync::OnceLock<(String, u32)> = std::sync::OnceLock::new();
 /// How long the restart into an update waits for the hub's echo of the link's close (ms).
 const RESTART_CLOSE_MS: u32 = 3000;
 /// The device id in `hello`: a name, not a serial number (the key identifies the board).
@@ -451,10 +457,16 @@ enum Link {
 
 /// A signed `hello` of protocol version `v`: the public key and the signature, unpadded
 /// base64url.
-fn hello_json(v: u32, key: &str, sig: &str) -> String {
+fn hello_json(v: u32, key: &str, sig: &str, intro: Option<&HubIntro>) -> String {
     let firmware = firmware();
     let mut h = Hello::new(DEVICE, &firmware);
     h.v = v;
+    // The running image and its order, to a hub that reads them (its `hub` message said
+    // `lifeline`); an older hub's `hello` is strict and gets neither.
+    if let (Some(true), Some((image, order))) = (intro.map(|i| i.lifeline.is_some()), IMAGE.get()) {
+        h.image = Some(image.clone());
+        h.order = Some(*order);
+    }
     // Three buttons, no touch: a Choice is answered with the buttons.
     h.touch = false;
     // The microphones (ES7210): voice capture (#123).
@@ -464,9 +476,11 @@ fn hello_json(v: u32, key: &str, sig: &str) -> String {
     h.to_json()
 }
 
-/// The `hello` of version 3 (signed over `h`), for the link thread.
-fn hello_v3(key: &str, sig: &str) -> String {
-    hello_json(shrimp_core::protocol::LINK_PROTOCOL_VERSION, key, sig)
+/// The `hello` on the encrypted link (signed over `h`), for the link thread: the message
+/// version follows the hub's `hub` message ([`hello_version`]: its own when that is this core's
+/// N−1, else this core's N).
+fn hello_v3(key: &str, sig: &str, intro: &HubIntro) -> String {
+    hello_json(hello_version(intro.v), key, sig, Some(intro))
 }
 
 /// The one log line with the whole public key: `flash.sh` turns it into the `device add`
@@ -527,6 +541,9 @@ struct Locals {
     forget: (String, Widget),
     /// "Trust firmware from <hub>?" (or "Trust the new firmware key from <hub>?") for the hub it names.
     trust: (String, bool, Widget),
+    /// "Your hub is older …" or "Go back to the hub's firmware (x)?", as the control centre
+    /// last asked it ([`Control::question`]).
+    older: Option<Widget>,
 }
 
 impl Locals {
@@ -557,11 +574,22 @@ impl Locals {
         &self.trust.2
     }
 
-    /// The OS question `page` asks, made for `hub` if it names one.
-    fn question(&mut self, page: Page, hub: &str) -> &Widget {
-        match page {
+    /// The OS question `cc` asks, made for `hub` if it names one.
+    fn question(&mut self, cc: &Control, hub: &str) -> &Widget {
+        match cc.page {
             Page::Forget => self.forget(hub),
             Page::Trust { changed } => self.trust(hub, changed),
+            Page::Older | Page::GoBack => {
+                let id = if cc.page == Page::Older {
+                    control::OLDER
+                } else {
+                    control::GO_BACK
+                };
+                if self.older.as_ref().is_none_or(|w| w.id != id) {
+                    self.older = cc.question(None);
+                }
+                self.older.as_ref().unwrap_or(&self.confirm)
+            }
             _ => &self.confirm,
         }
     }
@@ -571,6 +599,7 @@ impl Locals {
         match page {
             Page::Forget => &self.forget.1,
             Page::Trust { .. } => &self.trust.2,
+            Page::Older | Page::GoBack => self.older.as_ref().unwrap_or(&self.confirm),
             _ => &self.confirm,
         }
     }
@@ -592,6 +621,7 @@ impl Content for Shown<'_> {
             _ if id == l.confirm.id => Some(&l.confirm),
             _ if id == l.forget.1.id => Some(&l.forget.1),
             _ if id == l.trust.2.id => Some(&l.trust.2),
+            _ if l.older.as_ref().is_some_and(|w| w.id == id) => l.older.as_ref(),
             _ => self.hub.widget(id),
         }
     }
@@ -762,6 +792,7 @@ fn main() -> anyhow::Result<()> {
         confirm: control::confirm_widget(),
         forget: (String::new(), control::forget_widget("")),
         trust: (String::new(), false, control::trust_widget("", false)),
+        older: None,
     };
     // The title card (#147): the orange shrimp and the word, before anything is connected. In
     // safe mode its safe state (#105), for the whole boot.
@@ -1002,6 +1033,11 @@ fn main() -> anyhow::Result<()> {
     // `hello` says what the firmware is.
     let mut ota = ota::Ota::boot(nvs_ota);
     let _ = FIRMWARE.set(ota.firmware());
+    let running = ota.running();
+    if running.sha256 != [0; 32] {
+        let hex: String = running.sha256.iter().map(|b| format!("{b:02x}")).collect();
+        let _ = IMAGE.set((hex, running.order));
+    }
     log::info!("NUM|firmware|{}", firmware());
     ota.publish(keys.pin.as_ref());
     // The encrypted link (#132): what each connection asks for, from the pin (ADR 0010).
@@ -1147,6 +1183,10 @@ fn main() -> anyhow::Result<()> {
     // question, its answers for the hub, and whether the control centre shows it now.
     let mut trust = Trust::default();
     let mut trust_shown = false;
+    // The hub keeps this shrimp on the lifeline (ADR 0015, section 5): the message version said
+    // in this link's `hello`, and "Your hub is older …" waiting to show (once per `lifeline`).
+    let mut spoken = MESSAGES_VERSION;
+    let mut older: Option<Older> = None;
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
     let mut target = empty_frame();
     let mut on_screen = target.clone();
@@ -1568,6 +1608,12 @@ fn main() -> anyhow::Result<()> {
                 CcEffect::Pair => {
                     log::info!("control: Pair: looking for a pairing window");
                     deferred = Some(CcEffect::Pair);
+                }
+                // "Go back to the hub's firmware?" answered Yes on the device: ask the hub for it
+                // (sent once the presses are handled).
+                CcEffect::GoBack => {
+                    log::info!("lifeline: Yes: asking the hub for its firmware");
+                    deferred = Some(CcEffect::GoBack);
                 }
                 // Only a press on the device answers (a hold or a tap): keep the key for the hub
                 // that asked, if it is still the pinned one.
@@ -2042,9 +2088,10 @@ fn main() -> anyhow::Result<()> {
                             } else if cc.open {
                                 let st = cc_status!();
                                 let w = locals
-                                    .question(cc.page, st.hub.as_deref().unwrap_or("your hub"))
+                                    .question(&cc, st.hub.as_deref().unwrap_or("your hub"))
                                     .clone();
-                                matches!(cc.page, Page::Confirm | Page::Forget | Page::Trust { .. })
+                                cc.page
+                                    .asks()
                                     .then(|| {
                                         button_choice(
                                             &control::confirm_frame_of(&w),
@@ -2268,6 +2315,8 @@ fn main() -> anyhow::Result<()> {
                     // The `hello` first (sealed with the link's first nonce), then the link is
                     // the socket's: everything after it is sealed and opened by the main loop.
                     let done = *done;
+                    spoken = hello_version(done.hub_v);
+                    older = None;
                     let sent = net::send_raw(g, &done.hello, 1000);
                     n.install(done.link);
                     link_thread = None;
@@ -2499,6 +2548,41 @@ fn main() -> anyhow::Result<()> {
                                 log::warn!("hub: an update offer outside the encrypted link to the pinned hub; ignored");
                             }
                         }
+                        Effect::Lifeline(l) => {
+                            // The pinned hub does not serve this shrimp's version fully (ADR
+                            // 0015, section 5): it said why in a `version` error; only updates
+                            // travel now. From the pinned hub over the encrypted link only.
+                            if g != LOCAL
+                                && n.encrypted()
+                                && n.asks == Attempt::Connect
+                                && keys.pin.is_some()
+                            {
+                                let o = lifeline::older(
+                                    &l,
+                                    spoken,
+                                    shrimp_core::update::BOARD_C6,
+                                    &ota.running(),
+                                    ota.release(),
+                                    ota.floor(),
+                                );
+                                log::info!(
+                                    "lifeline: hub v={} oldest={} (said v={spoken}): {:?} behind; way back: {}",
+                                    l.v,
+                                    l.oldest,
+                                    o.behind,
+                                    o.back.as_ref().map_or("none".into(), |b| format!(
+                                        "{} order {}",
+                                        lifeline::plain_version(&b.version),
+                                        b.order
+                                    ))
+                                );
+                                why = Why::Refused("version".into());
+                                older = Some(o);
+                                dirty = true;
+                            } else {
+                                log::warn!("lifeline: outside the encrypted link to the pinned hub; ignored");
+                            }
+                        }
                         Effect::FirmwareKey(k) => {
                             // Heard from the pinned hub over the encrypted link (`NK`) only; the
                             // rest is `Via::Other`, which the trust question never hears.
@@ -2621,6 +2705,7 @@ fn main() -> anyhow::Result<()> {
                                 PROTOCOL_VERSION,
                                 &public_key,
                                 &to_base64url(&sig),
+                                None,
                             ));
                             log::info!(
                                 "NUM|signed_hello|sign_us={sign_us}|total_us={}|sent={sent}",
@@ -3126,6 +3211,24 @@ fn main() -> anyhow::Result<()> {
             log::info!("power: dry run over; back to the scene");
             dirty = true;
         }
+        // "Your hub is older …" (ADR 0015, section 5): shown once per `lifeline`, full screen, when
+        // nothing else of the OS's is asking.
+        if older.is_some()
+            && handover.is_none()
+            && power_at.is_none()
+            && off_until.is_none()
+            && preview.is_none()
+            && !talk.open()
+            && !cc.trusting()
+            && !matches!(cc.page, Page::Confirm | Page::Forget)
+        {
+            if let Some(o) = older.take() {
+                log::info!("lifeline: shows \"{}\"", o.headline());
+                cc.ask_older(o, now_ms);
+                idle.news(News::Attention, now_ms);
+                dirty = true;
+            }
+        }
         // The trust question (ADR 0015): shown as the control centre's page when nothing else of
         // the OS's is asking; leaving it any way but its Yes is a No.
         if let Some(q) = trust.question() {
@@ -3136,6 +3239,7 @@ fn main() -> anyhow::Result<()> {
                 && preview.is_none()
                 && !talk.open()
                 && !matches!(cc.page, Page::Confirm | Page::Forget)
+                && !cc.older_open()
             {
                 log::info!(
                     "trust: asks \"Trust firmware from {}?\" (changed key: {})",
@@ -3468,6 +3572,20 @@ fn main() -> anyhow::Result<()> {
 
         match deferred.take() {
             Some(CcEffect::Forget) => forget_hub!("This shrimp"),
+            Some(CcEffect::GoBack) => {
+                let back = cc.older.as_ref().and_then(|o| o.back.as_ref());
+                match (back, net.as_mut()) {
+                    (Some(b), Some(n)) if n.encrypted() && link == Link::Hello => {
+                        let sent = n.send(&lifeline::request_json(&b.image));
+                        log::info!(
+                            "lifeline: update-request for the hub's {} (order {}) sent={sent}",
+                            lifeline::plain_version(&b.version),
+                            b.order
+                        );
+                    }
+                    _ => log::warn!("lifeline: Yes, but the hub that offered its firmware is gone"),
+                }
+            }
             Some(CcEffect::Pair) => {
                 plan.look();
                 why = Why::Looking(fingerprint.clone());
@@ -3827,11 +3945,11 @@ fn main() -> anyhow::Result<()> {
                     "keep",
                     control::finish(control::keep_holding(p, &FontMeasure)),
                 )
-            } else if matches!(cc.page, Page::Confirm | Page::Forget | Page::Trust { .. }) {
+            } else if cc.page.asks() || cc.older_open() {
                 let confirm_frame = if cc.page == Page::Confirm {
                     confirm_frame.clone()
                 } else {
-                    let w = locals.question(cc.page, st.hub.as_deref().unwrap_or("your hub"));
+                    let w = locals.question(&cc, st.hub.as_deref().unwrap_or("your hub"));
                     control::confirm_frame_of(w)
                 };
                 let shown = Shown {

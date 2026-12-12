@@ -1,0 +1,266 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  buildTestImage,
+  checkImage,
+  DeviceStore,
+  firmwareKey,
+  loadLinkKey,
+  manifestFor,
+  MemorySecretStore,
+  pairCommand,
+  serve,
+  signManifest,
+  TokenStore,
+} from "@openshrimp/hub";
+import { linkSync } from "@openshrimp/link/bun";
+import {
+  BOARD_C6,
+  OLDEST_FULL_VERSION,
+  PROTOCOL_VERSION,
+  type Lifeline,
+} from "@openshrimp/protocol";
+import { DeviceClient } from "./client.ts";
+import {
+  answerOlder,
+  GO_BACK_ID,
+  goBackDefine,
+  helloVersion,
+  OLDER_ID,
+  olderDefine,
+  olderHeadline,
+  olderOf,
+  plainVersion,
+} from "./lifeline.ts";
+import { pinStore, simulatorSeed, type SeedStorage } from "./secure.ts";
+import type { DeviceState } from "./state.ts";
+
+// Versions and the lifeline in the simulator (ADR 0015, section 5; epic #174's task 5): the rules
+// and the two screens are the core's (crates/shrimp-core/src/update/lifeline.rs and control.rs),
+// and the whole flow runs against a real hub over real sockets: a simulator that speaks a newer
+// protocol is kept on the lifeline, shows "Your hub is older …", and its Yes asks for the hub's
+// firmware.
+
+const image = (version: string, b: number) => ({
+  board: BOARD_C6,
+  version,
+  order: 4,
+  image: b.toString(16).padStart(2, "0").repeat(32),
+});
+const lifeline = (v: number, firmware = [image("0.2.0", 1)]): Lifeline => ({
+  t: "lifeline",
+  v,
+  oldest: v - 1,
+  hub: "0.2.0",
+  firmware,
+});
+
+describe("the rules (the core's)", () => {
+  test("hello says the hub's version when it is this shrimp's N−1, else its own", () => {
+    expect(helloVersion(3, 3)).toBe(3);
+    expect(helloVersion(2, 3)).toBe(2);
+    expect(helloVersion(1, 3)).toBe(3);
+    expect(helloVersion(9, 3)).toBe(3);
+    expect(helloVersion(PROTOCOL_VERSION)).toBe(PROTOCOL_VERSION);
+  });
+
+  test("a hub older than the shrimp: the statement, then the question, and only Yes asks", () => {
+    const o = olderOf(lifeline(3), 5, "0.3.0");
+    expect(olderHeadline(o)).toBe("Your hub is older (0.2.0) than this shrimp (0.3.0)");
+    const shown = { view: o, page: "older" as const };
+    // Dismissed: the question follows (there is a way back).
+    expect(answerOlder(shown, true)).toEqual({
+      next: { view: o, page: "go-back" },
+      request: null,
+    });
+    const asked = { view: o, page: "go-back" as const };
+    expect(answerOlder(asked, false)).toEqual({ next: null, request: null });
+    expect(answerOlder(asked, true)).toEqual({
+      next: null,
+      request: { t: "update-request", image: "01".repeat(32) },
+    });
+    // No way back: dismissed, it closes.
+    const none = { view: olderOf(lifeline(3, []), 5, null), page: "older" as const };
+    expect(olderHeadline(none.view)).toBe("Your hub is older (0.2.0) than this shrimp");
+    expect(answerOlder(none, true)).toEqual({ next: null, request: null });
+    expect(goBackDefine(none.view)).toBeNull();
+    // A shrimp older than its hub: its hub updates it, nothing to go back to.
+    const behind = olderOf(lifeline(9), 3, "0.1.0");
+    expect(olderHeadline(behind)).toBe("This shrimp (0.1.0) is older than your hub (0.2.0)");
+    expect(behind.back).toBeNull();
+    expect(plainVersion("0.3.0-rc.1+build.77")).toBe("0.3.0-rc.1");
+    expect(plainVersion('<b>"x"</b>')).toBe("bxb");
+  });
+
+  test("the screens are the core's widgets", () => {
+    const control = readFileSync(
+      join(import.meta.dir, "../../../../crates/shrimp-core/src/control.rs"),
+      "utf8",
+    );
+    const core = readFileSync(
+      join(import.meta.dir, "../../../../crates/shrimp-core/src/update/lifeline.rs"),
+      "utf8",
+    );
+    expect(control).toContain(`pub const OLDER: &str = "${OLDER_ID}";`);
+    expect(control).toContain(`pub const GO_BACK: &str = "${GO_BACK_ID}";`);
+    expect(control).toContain("Go back to the hub's firmware ({version})?");
+    expect(core).toContain('format!("Your hub is older ({}) than this shrimp{shrimp}", self.hub)');
+    expect(core).toContain('format!("This shrimp{shrimp} is older than your hub ({})", self.hub)');
+    expect(core).toContain('Behind::Hub => "Update the hub"');
+    expect(core).toContain('Behind::Shrimp => "Your hub updates it"');
+    expect(core).toContain("pub const VERSION_CHARS: usize = 10;");
+    const o = olderOf(lifeline(3), 5, "0.3.0");
+    expect(olderDefine(o).elements.map((e) => e.type)).toEqual(["Label", "Headline", "Detail"]);
+    expect(goBackDefine(o)!.elements.map((e) => e.type)).toEqual(["Label", "Headline", "Choice"]);
+    expect(JSON.stringify(goBackDefine(o))).toContain("Go back to the hub's firmware (0.2.0)?");
+  });
+});
+
+// ---------- against a real hub ----------
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) await fn();
+});
+
+function temp(what: string) {
+  const dir = mkdtempSync(join(tmpdir(), `openshrimp-lifeline-${what}-`));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function memoryStorage(): SeedStorage {
+  const m = new Map<string, string>();
+  return {
+    getItem: (k) => m.get(k) ?? null,
+    setItem: (k, v) => void m.set(k, v),
+    removeItem: (k) => void m.delete(k),
+  };
+}
+
+/** A hub with its own firmware for the C6 board (signed with its firmware key), and a simulator
+ * that speaks `protocol`, paired with it as a person pairs. */
+async function rig(protocol: number) {
+  const dirs = { config: temp("config"), data: temp("data") };
+  const lines: string[] = [];
+  const secrets = new MemorySecretStore();
+  const key = (await firmwareKey(secrets, { create: true }))!.key;
+  const bytes = buildTestImage({ body: new Uint8Array(4096 + 7).fill(5) });
+  const img = checkImage(bytes);
+  if (!img.ok) throw new Error(img.error);
+  const fields = manifestFor(img.image, { version: "0.2.0", order: 4 });
+  if (!fields.ok) throw new Error(fields.error);
+  mkdirSync(join(dirs.data, "firmware"));
+  writeFileSync(join(dirs.data, "firmware", `${BOARD_C6}.bin`), bytes);
+  writeFileSync(
+    join(dirs.data, "firmware", `${BOARD_C6}.manifest`),
+    signManifest({ ...fields.fields, protocol: PROTOCOL_VERSION }, key.seed),
+  );
+  const store = new DeviceStore(dirs.config);
+  const serving = serve({
+    port: 0,
+    tokens: new TokenStore(dirs.config),
+    devices: store,
+    linkKey: loadLinkKey(dirs.config),
+    dataDir: dirs.data,
+    secrets,
+    builtins: false,
+    log: (l) => lines.push(l),
+    version: "0.2.0",
+    signInFailDelayMs: 10,
+  });
+  cleanups.push(() => serving.stop());
+  const url = `ws://127.0.0.1:${serving.port}/device`;
+  const storage = memoryStorage();
+  const client = new DeviceClient({
+    url,
+    backoff: [30],
+    protocol,
+    secure: {
+      link: linkSync,
+      seed: simulatorSeed(storage),
+      pins: pinStore(storage),
+      lookingMs: 30,
+      pairedMs: 20,
+    },
+  });
+  client.start();
+  cleanups.push(() => client.stop());
+  const until = (what: string, pred: (s: DeviceState) => boolean, ms = 5000) =>
+    new Promise<DeviceState>((resolve, reject) => {
+      const check = () => {
+        if (!pred(client.getState())) return;
+        clearTimeout(timer);
+        off();
+        resolve(client.getState());
+      };
+      const off = client.subscribe(check);
+      const timer = setTimeout(() => {
+        off();
+        reject(new Error(`timed out waiting for ${what}`));
+      }, ms);
+      check();
+    });
+  const paired = await pairCommand({
+    port: serving.port,
+    dataDir: dirs.data,
+    store,
+    ask: async (q) => {
+      if (q.startsWith("Name it")) return "desk-sim";
+      const s = await until("a code", (x) => x.pairing?.step === "code");
+      return s.pairing?.step === "code" ? s.pairing.code : null;
+    },
+    out: () => {},
+    err: () => {},
+    pollMs: 50,
+  });
+  expect(paired).toBe(0);
+  return { lines, client, until, sha256: img.image.sha256 };
+}
+
+describe("the simulator against a real hub", () => {
+  test("a newer shrimp is kept on the lifeline: 'Your hub is older', and Yes asks for the hub's firmware", async () => {
+    const r = await rig(PROTOCOL_VERSION + 2);
+    const s = await r.until("the screen", (x) => x.older !== null);
+    // The link stays, refused for normal use in words (non-fatal), never welcomed.
+    expect(s.link).not.toBe("refused");
+    expect(s.link).not.toBe("connected");
+    expect(s.error?.code).toBe("version");
+    expect(s.older!.page).toBe("older");
+    expect(olderHeadline(s.older!.view)).toBe("Your hub is older (0.2.0) than this shrimp");
+    expect(s.older!.view.back).toMatchObject({
+      board: BOARD_C6,
+      version: "0.2.0",
+      image: r.sha256,
+    });
+    expect(
+      r.lines.some(
+        (l) => l.includes("desk-sim") && l.includes("is on the lifeline") && l.includes("newer"),
+      ),
+    ).toBe(true);
+    // Dismissed: the question. Yes (a hold right) asks the hub for its firmware.
+    r.client.answerOlder(false);
+    expect(r.client.getState().older?.page).toBe("go-back");
+    r.client.answerOlder(true);
+    expect(r.client.getState().older).toBeNull();
+    const deadline = Date.now() + 3000;
+    while (
+      !r.lines.some((l) => l.includes("desk-sim asks for the hub's firmware 0.2.0")) &&
+      Date.now() < deadline
+    )
+      await Bun.sleep(20);
+    expect(r.lines.some((l) => l.includes("desk-sim asks for the hub's firmware 0.2.0"))).toBe(
+      true,
+    );
+  });
+
+  test("a shrimp one version off (N−1) is served fully: no screen", async () => {
+    const r = await rig(OLDEST_FULL_VERSION);
+    const s = await r.until("welcome", (x) => x.link === "connected");
+    expect(s.older).toBeNull();
+    expect(s.error).toBeNull();
+    expect(r.lines.some((l) => l.includes("is on the lifeline"))).toBe(false);
+  });
+});

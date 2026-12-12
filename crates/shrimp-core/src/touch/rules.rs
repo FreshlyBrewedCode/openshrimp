@@ -147,8 +147,8 @@ pub fn control(c: &mut Control, g: &Gesture, now: Ms, st: &Status, m: &dyn Measu
             }
             c.answer(u8::from(x >= 120.0), now, st)
         }
-        Page::Confirm | Page::Forget | Page::Trust { .. } => {
-            let Some(w) = control::question_widget(c.page, st.hub.as_deref()) else {
+        Page::Confirm | Page::Forget | Page::Trust { .. } | Page::Older | Page::GoBack => {
+            let Some(w) = c.question(st.hub.as_deref()) else {
                 return Effect::None;
             };
             let frame = control::confirm_frame_of(&w);
@@ -162,6 +162,8 @@ pub fn control(c: &mut Control, g: &Gesture, now: Ms, st: &Status, m: &dyn Measu
                 y,
             ) {
                 Target::Option { choice, index } => c.answer(choice.options[index].0, now, st),
+                // "Your hub is older" has nothing to answer: a tap dismisses it.
+                _ if c.page == Page::Older => c.answer(0, now, st),
                 _ => Effect::None,
             }
         }

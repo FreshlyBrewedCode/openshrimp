@@ -27,6 +27,7 @@ import {
   type PairingView,
 } from "./state.ts";
 import type { Pin, PinStore } from "./secure.ts";
+import { answerOlder, helloVersion, olderOf } from "./lifeline.ts";
 import { answerKey, offerKey, type TrustBound, type TrustVia } from "./trust.ts";
 import { WRONG_MS } from "../sim/splash.ts";
 
@@ -69,6 +70,12 @@ export interface ClientOptions {
   clearTimer?: (id: unknown) => void;
   /** Speak protocol version 3 (encrypted). */
   secure?: SecureOptions;
+  /**
+   * The message version the simulator speaks on the encrypted link (default: this build's
+   * `PROTOCOL_VERSION`). Another one pretends to be an older or newer shrimp (`?protocol=` on the
+   * simulator page): a hub that does not serve it fully keeps it on the lifeline (lifeline.ts).
+   */
+  protocol?: number;
 }
 
 export interface SecureOptions {
@@ -146,6 +153,7 @@ export class DeviceClient {
       backoff: BACKOFF_MS,
       setTimer: (fn, ms) => setTimeout(fn, ms),
       clearTimer: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+      protocol: PROTOCOL_VERSION,
       ...opts,
     };
     this.state = initial(Math.floor(Math.random() * 2 ** 31));
@@ -305,6 +313,8 @@ export class DeviceClient {
     const hs = mod.DeviceHandshake.connect(key);
     let link: SecureLink | null = null;
     let opened = false;
+    // The message version said in this link's `hello` (it follows the hub's `hub` message).
+    let spoken = this.opts.protocol;
     this.transmit = (text) => {
       if (link) socket.send(link.sealText(text));
     };
@@ -331,9 +341,10 @@ export class DeviceClient {
           link = new SecureLink(done.takeLink());
           this.ending = null;
           const sig = mod.sign(seed, MODE.connect, hubId, done.hash);
+          if (intro.ok) spoken = helloVersion(intro.message.v, this.opts.protocol);
           const hello: Hello = {
             ...this.hello(),
-            v: PROTOCOL_VERSION,
+            v: spoken,
             key: toBase64url(mod.devicePublicKey(seed)),
             sig: toBase64url(sig),
           };
@@ -360,6 +371,16 @@ export class DeviceClient {
         this.dropTrust();
         this.ending = { retryMs: 0, pairing: { step: "looking" }, unrefuse: true };
         return socket.close();
+      }
+      // The hub keeps this simulator on the lifeline (ADR 0015, section 5): it said why in a
+      // `version` error (kept as the state's error); the screen says it to the person.
+      if (r.ok && r.message.t === "lifeline") {
+        if (this.socket === socket)
+          this.set({
+            ...this.state,
+            older: { view: olderOf(r.message, spoken, null), page: "older" },
+          });
+        return;
       }
       // The hub's firmware key (ADR 0015): heard only on the NK link to the pinned hub.
       if (r.ok && r.message.t === "firmware-key") {
@@ -552,6 +573,17 @@ export class DeviceClient {
     const pin = this.pinned;
     if (r.keep && pin) this.opts.secure!.pins.set(this.opts.url, { ...pin, fwkey: r.keep });
     if (r.reply) this.queueTrust(r.reply);
+  }
+
+  /**
+   * The person dismissed "Your hub is older …" or answered "Go back to the hub's firmware?" on
+   * the simulator's buttons (or a tap). Only Yes on the question sends `update-request`.
+   */
+  answerOlder(yes: boolean) {
+    const r = answerOlder(this.state.older, yes);
+    if (!this.state.older) return;
+    this.set({ ...this.state, older: r.next });
+    if (r.request) this.transmit?.(encode(r.request));
   }
 
   private queueTrust(m: FirmwareTrust) {

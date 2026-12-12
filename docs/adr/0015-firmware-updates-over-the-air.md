@@ -389,6 +389,28 @@ hub):
   any other way is a No, it does not time out on the device, and one question is open at a time
   (another key is answered `busy`).
 
+### Built on the recommendation of 4, awaiting the decision
+
+Epic #174's task 5 (versions and the lifeline) builds open point 4 as recommended. The frozen
+set lives in one place, `LIFELINE_MESSAGES` in `packages/protocol/src/lifeline.ts`, and is
+pinned in `packages/protocol/lifeline.frozen.json`. A test on each side fails when a frozen
+field, a requirement or a constant changes. A decision changes that one place. Details:
+[the protocol README, "Versions and the lifeline"](../../packages/protocol/README.md#versions-and-the-lifeline).
+
+- **Frozen:**
+  - the link's version (3), the sign-in payload and context, the chunk frame (`0x02`), and
+    manifest `fw-v1`;
+  - the `hub` message;
+  - `hello`'s head (`t`, `v`, `device`, `firmware`, `key`, `sig`, and the new `image` and `order`);
+  - `error`, `lifeline`, `update`, `update-state`, `update-cancel`, `update-request`.
+- **`firmware-key` and `firmware-trust` are in the set.** A hub that moved, or made a new key,
+  must still be able to ask a shrimp on the lifeline to trust its key. Without that, going back
+  to the hub's own (hub-signed) firmware would need a release.
+- **Frozen means additive only:** a reader ignores what it does not know (the readers are
+  `looseObject`s), a writer never removes, renames or changes the meaning of a field.
+- **The message version** (`PROTOCOL_VERSION`, in `hello.v`) moves on while the link's stays 3:
+  the sign-in on the encrypted link signs version 3 whatever `hello.v` says.
+
 ## Verified, and to test later
 
 - **Verified:** ESP-IDF v5.5.2's OTA, rollback and partition documentation for the C6; the source

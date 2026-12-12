@@ -541,6 +541,21 @@ impl Ota {
         dev::firmware_text(self.release.as_deref(), &self.running.sha256)
     }
 
+    /// The image that runs (its SHA-256, zeros when it could not be read, and order).
+    pub fn running(&self) -> Running {
+        self.running
+    }
+
+    /// The release its kept manifest names (None: a cable image).
+    pub fn release(&self) -> Option<&str> {
+        self.release.as_deref()
+    }
+
+    /// The floor this device never goes below.
+    pub fn floor(&self) -> u32 {
+        self.kept.floor
+    }
+
     fn state_name(&self) -> &'static str {
         state_name(self.state)
     }

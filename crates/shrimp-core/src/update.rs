@@ -1003,6 +1003,7 @@ pub fn report_at_boot(
 /// the words); over the link's store, so with the `link` feature (the firmware's).
 #[cfg(feature = "link")]
 pub mod device;
+pub mod lifeline;
 pub mod trust;
 
 #[cfg(test)]

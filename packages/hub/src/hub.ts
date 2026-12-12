@@ -11,7 +11,11 @@ import {
 } from "@openshrimp/os";
 import {
   encode,
+  fullySpoken,
+  HelloHead,
   isPairingType,
+  lifelineFromDevice,
+  OLDEST_FULL_VERSION,
   MAX_DEVICE_MESSAGE,
   parseBinaryFrame,
   parseDeviceMessage,
@@ -24,6 +28,8 @@ import {
   type StopMessage,
   type Talk,
   type FirmwareTrust,
+  type LifelineImage,
+  type UpdateRequest,
   type UpdateState,
 } from "@openshrimp/protocol";
 import {
@@ -187,6 +193,10 @@ export interface UpdateHooks {
   state(connection: number, m: UpdateState): void;
   /** A shrimp's answer about this hub's firmware key (update/trust.ts). */
   firmwareTrust(connection: number, m: FirmwareTrust): void;
+  /** The firmware this hub can offer a shrimp on the lifeline, one per board (none: empty). */
+  lifelineImages?(): LifelineImage[];
+  /** A shrimp asks for the hub's firmware after the owner's Yes on its panel (`update-request`). */
+  request?(connection: number, m: UpdateRequest): void;
 }
 
 /** What the transport calls on the hub for a connection. */
@@ -337,6 +347,12 @@ interface Session {
   id: number;
   link: DeviceLink;
   hello: Hello | null;
+  /**
+   * The lifeline (ADR 0015, section 5; packages/protocol `lifeline.ts`): the device said `hello`
+   * in a protocol version this hub does not serve fully. Signed in, but only the update messages
+   * travel; `hello` stays null, so nothing of the widget UI reaches it.
+   */
+  lifeline: HelloHead | null;
   support: Support;
   /**
    * A device on catalog version 1 (firmware from before #65): served through the compatibility
@@ -349,7 +365,10 @@ interface Session {
   cancelHello: (() => void) | null;
   /** What the sign-in binds to: the challenge's nonce (version 2) or the handshake hash (3). */
   nonce: Uint8Array;
-  /** The protocol version this link speaks: 2 (clear text) or 3 (encrypted). */
+  /**
+   * The protocol version this link speaks: 2 (clear text); on the encrypted link the one its
+   * `hello` said (N or N−1, or another one on the lifeline).
+   */
   version: number;
   /** Who signed in (set with `hello`). */
   who: DeviceIdentity | null;
@@ -397,7 +416,8 @@ const revBefore = (a: number, b: number): boolean => {
 };
 
 /** Who hears about pairing windows: signed devices on the clear-text version 2 link. */
-const wantsPairingNotice = (d: Session): boolean => d.version === 2 && d.who?.key != null;
+const wantsPairingNotice = (d: Session): boolean =>
+  !d.link.secure && d.version === 2 && d.who?.key != null;
 
 /**
  * The hub's core, transport-free: the widget store, compile, the scene policy (the
@@ -1056,6 +1076,7 @@ export class Hub {
       id: this.nextConnection++,
       link,
       hello: null,
+      lifeline: null,
       support: FULL_SUPPORT,
       catalog1: null,
       sent: new Map(),
@@ -1101,11 +1122,31 @@ export class Hub {
     return this.signIn.directory.hubId;
   }
 
-  /** Connected devices that said hello, and who they are (`encrypted`: on protocol version 3). */
-  connectedDevices(): (DeviceIdentity & { profile: string; firmware: string })[] {
+  /**
+   * Connected devices that said hello, and who they are (`encrypted`: on protocol version 3).
+   * `lifeline`: on the lifeline (another protocol version, updates only); `protocol`: the
+   * version its `hello` said; `image`: its running image's SHA-256 when its `hello` said it.
+   */
+  connectedDevices(): (DeviceIdentity & {
+    profile: string;
+    firmware: string;
+    protocol: number;
+    lifeline: boolean;
+    image?: string;
+  })[] {
     return [...this.devices]
-      .filter((d) => d.hello && d.who)
-      .map((d) => ({ ...d.who!, profile: d.hello!.profile, firmware: d.hello!.firmware }));
+      .filter((d) => (d.hello || d.lifeline) && d.who)
+      .map((d) => {
+        const h = (d.hello ?? d.lifeline)!;
+        return {
+          ...d.who!,
+          profile: d.hello?.profile ?? "?",
+          firmware: h.firmware,
+          protocol: h.v,
+          lifeline: d.lifeline !== null,
+          ...(h.image ? { image: h.image } : {}),
+        };
+      });
   }
 
   /**
@@ -1157,6 +1198,15 @@ export class Hub {
   private receive(d: Session, text: string) {
     if (!this.devices.has(d) || d.refusing) return;
     if (text.length > MAX_DEVICE_MESSAGE) return this.error(d, "invalid", "message too large");
+    // The lifeline (ADR 0015, section 5): on the encrypted link a `hello` is read by its frozen
+    // head first, whatever else it carries; a version this hub does not serve fully goes on the
+    // lifeline instead of being refused.
+    const type = peekType(text);
+    if (d.lifeline) return this.lifelineReceive(d, text, type);
+    if (d.link.secure && type === "hello" && !d.hello) {
+      const head = parseHelloHead(text);
+      if (head && !fullySpoken(head.v)) return this.lifelineHello(d, head);
+    }
     const parsed = parseDeviceMessage(text);
     if (!parsed.ok) {
       // A pairing message belongs inside a pair-mode link only (ADR 0010, section 5): fatal.
@@ -1170,7 +1220,77 @@ export class Hub {
     if (!d.hello) return this.fatal(d, "hello-first", "say hello first");
     if (m.t === "update-state") return this.updateState(d, m);
     if (m.t === "firmware-trust") return this.firmwareTrust(d, m);
+    if (m.t === "update-request") return this.updateRequest(d, m);
     this.event(d, m);
+  }
+
+  /**
+   * A `hello` of a protocol version this hub does not serve fully, on the encrypted link (ADR
+   * 0015, section 5): signed in as any other, then on the lifeline. The hub answers with a
+   * non-fatal `version` error in words and a `lifeline` message (its versions, its release, the
+   * firmware it can offer), never `welcome`: an image that runs here on the lifeline never proves
+   * itself, and goes back by itself.
+   */
+  private lifelineHello(d: Session, head: HelloHead) {
+    const verdict = checkSignIn(head, {
+      directory: this.signIn.directory,
+      nonce: d.nonce,
+      via: d.link.lan ? "lan" : "loopback",
+      lanAllowUnsigned: this.signIn.lanAllowUnsigned,
+      secure: true,
+      dev: this.signIn.dev,
+      localTool: d.link.localTool === true,
+    });
+    if (!verdict.ok) return this.refuse(d, verdict.code, verdict.message, verdict.log);
+    if (d.who && d.who.key !== verdict.who.key)
+      return this.refuse(d, "sign-in", "a connection keeps its key", "hello changed the key");
+    d.cancelHello?.();
+    d.cancelHello = null;
+    const again = d.lifeline !== null;
+    d.lifeline = head;
+    d.version = head.v;
+    d.who = verdict.who;
+    this.replaceOlder(d);
+    if (!again) {
+      this.log(
+        `device ${describeDevice(d.who)} is on the lifeline (connection #${d.id}, firmware ${head.firmware}${d.link.remote ? `, from ${d.link.remote}` : ""}): ${versionWords(head.v)}`,
+      );
+      if (d.who.key) this.signIn.directory.seen?.(d.who.key, this.clock.now());
+    }
+    this.error(d, "version", versionWords(head.v));
+    const peer = this.updatePeer(d);
+    this.send(d, {
+      t: "lifeline",
+      v: PROTOCOL_VERSION,
+      oldest: OLDEST_FULL_VERSION,
+      hub: this.version.slice(0, 32) || "?",
+      // Only a paired device can take an update: the others hear the versions alone.
+      firmware: peer ? (this.updateHooks?.lifelineImages?.() ?? []) : [],
+    });
+    if (!again && peer) this.updateHooks?.connected(peer);
+  }
+
+  /**
+   * On the lifeline only the update messages travel (packages/protocol `LIFELINE_FROM_DEVICE`);
+   * every other message is answered with the non-fatal `version` error, and nothing else
+   * happens.
+   */
+  private lifelineReceive(d: Session, text: string, type: unknown) {
+    if (type === "hello") {
+      const head = parseHelloHead(text);
+      if (head && !fullySpoken(head.v) && head.v === d.lifeline!.v)
+        return this.lifelineHello(d, head);
+      return this.fatal(d, "version", "a connection keeps the protocol version of its first hello");
+    }
+    if (type !== "hello" && lifelineFromDevice(typeof type === "string" ? type : null)) {
+      const parsed = parseDeviceMessage(text);
+      if (!parsed.ok) return this.error(d, "invalid", parsed.error);
+      const m = parsed.message;
+      if (m.t === "update-state") return this.updateState(d, m);
+      if (m.t === "firmware-trust") return this.firmwareTrust(d, m);
+      if (m.t === "update-request") return this.updateRequest(d, m);
+    }
+    this.error(d, "version", versionWords(d.lifeline!.v));
   }
 
   /**
@@ -1182,6 +1302,7 @@ export class Hub {
    */
   private receiveBinary(d: Session, bytes: Uint8Array) {
     if (!this.devices.has(d) || d.refusing) return;
+    if (d.lifeline) return this.error(d, "version", versionWords(d.lifeline.v));
     if (!d.hello) return this.fatal(d, "hello-first", "say hello first (a binary frame came)");
     const device = describeDevice(d.who!);
     if (!mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) {
@@ -1204,14 +1325,20 @@ export class Hub {
   }
 
   private hello(d: Session, m: Hello) {
-    if (m.v !== d.version)
+    // The clear-text link speaks version 2 alone; the encrypted one N and N−1 (any other version
+    // went on the lifeline before it got here). A connection keeps the version it said first.
+    const speaks = d.link.secure
+      ? fullySpoken(m.v) && (d.hello === null || m.v === d.version)
+      : m.v === d.version;
+    if (!speaks)
       return this.fatal(
         d,
         "version",
         d.link.secure
-          ? `this link speaks protocol version ${d.version}, not ${m.v}`
+          ? `this link speaks protocol versions ${OLDEST_FULL_VERSION} and ${PROTOCOL_VERSION}, not ${m.v}`
           : `this hub speaks protocol version ${d.version}, not ${m.v}`,
       );
+    if (d.link.secure) d.version = m.v;
     const verdict = checkSignIn(m, {
       directory: this.signIn.directory,
       nonce: d.nonce,
@@ -1245,19 +1372,7 @@ export class Hub {
     const again = d.hello !== null;
     d.hello = m;
     d.who = verdict.who;
-    // After a Wi-Fi drop the board comes back before the hub has noticed that its old socket is
-    // dead. One key is one device: close the older connection first, so its late close is not
-    // read as the board dropping again.
-    if (d.who.key)
-      for (const old of [...this.devices]) {
-        if (old === d || old.who?.key !== d.who.key) continue;
-        this.log(
-          `device ${describeDevice(d.who)} signed in again (connection #${d.id}): closing its earlier connection #${old.id}`,
-        );
-        old.cancelHello?.();
-        this.devices.delete(old);
-        old.link.close(4001, "replaced");
-      }
+    this.replaceOlder(d);
     d.catalog1 = m.catalog === COMPAT_CATALOG ? { elements: m.elements } : null;
     d.support = d.catalog1
       ? catalog1Support(m.elements)
@@ -1305,24 +1420,59 @@ export class Hub {
   }
 
   /**
+   * After a Wi-Fi drop the board comes back before the hub has noticed that its old socket is
+   * dead. One key is one device: close the older connection first, so its late close is not
+   * read as the board dropping again.
+   */
+  private replaceOlder(d: Session) {
+    if (!d.who?.key) return;
+    for (const old of [...this.devices]) {
+      if (old === d || old.who?.key !== d.who.key) continue;
+      this.log(
+        `device ${describeDevice(d.who)} signed in again (connection #${d.id}): closing its earlier connection #${old.id}`,
+      );
+      old.cancelHello?.();
+      this.devices.delete(old);
+      old.link.close(4001, "replaced");
+    }
+  }
+
+  /**
    * A device that may be offered a firmware update over the air (ADR 0015): signed in with a
-   * paired key, on the encrypted link (protocol version 3) that carries binary frames to it.
-   * Never a device on the clear-text version 2 link, never an unpaired one.
+   * paired key, on the encrypted link (protocol version 3) that carries binary frames to it, in
+   * full or on the lifeline. Never a device on the clear-text version 2 link, never an unpaired
+   * one.
    */
   private updatePeer(d: Session): UpdatePeer | null {
     const link = d.link;
     const send = link.sendBinary?.bind(link);
-    if (d.version !== PROTOCOL_VERSION || !link.secure || !send || !d.hello) return null;
+    const h = d.hello ?? d.lifeline;
+    if (!link.secure || !send || !h) return null;
     const paired = d.who?.key ? this.signIn.directory.lookup(d.who.key) : null;
     if (!paired || !d.who?.key) return null;
     return {
       connection: d.id,
       key: d.who.key,
       name: paired.name,
-      firmware: d.hello.firmware,
+      firmware: h.firmware,
+      ...(h.image !== undefined ? { image: h.image } : {}),
+      ...(h.order !== undefined ? { order: h.order } : {}),
+      protocol: h.v,
+      lifeline: d.lifeline !== null,
       send: (m) => this.send(d, m),
       sendBinary: (bytes) => send(bytes),
     };
+  }
+
+  /** The shrimp asks for the hub's firmware (the owner's Yes on its panel): paired, encrypted. */
+  private updateRequest(d: Session, m: UpdateRequest) {
+    if (!this.updatePeer(d))
+      return this.error(
+        d,
+        "invalid",
+        "firmware updates travel on the encrypted link of a paired device only",
+      );
+    this.updateHooks?.request?.(d.id, m);
   }
 
   /** What a device says about a firmware update: on the encrypted link of a paired device only. */
@@ -1711,6 +1861,24 @@ function resolved(value: unknown, state: unknown): unknown {
 }
 
 /** The `t` of a JSON message, if it has one. */
+/** The frozen head of a `hello` (the lifeline), or null when it is not one. */
+function parseHelloHead(text: string): HelloHead | null {
+  try {
+    const r = HelloHead.safeParse(JSON.parse(text));
+    return r.success ? r.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Why a device of protocol version `v` is on the lifeline, and the way out, in words. */
+export function versionWords(v: number): string {
+  const serves = `this hub serves protocol versions ${OLDEST_FULL_VERSION} and ${PROTOCOL_VERSION}`;
+  return v > PROTOCOL_VERSION
+    ? `the shrimp speaks protocol version ${v}, newer than this hub (${serves}): update the hub, or take the hub's firmware on the shrimp; until then, firmware updates only`
+    : `the shrimp speaks protocol version ${v}, older than ${serves}: update its firmware (openshrimp device update); until then, firmware updates only`;
+}
+
 function peekType(text: string): unknown {
   try {
     return (JSON.parse(text) as { t?: unknown } | null)?.t;

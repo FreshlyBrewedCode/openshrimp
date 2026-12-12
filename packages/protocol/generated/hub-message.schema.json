@@ -1420,7 +1420,7 @@
         "code",
         "message"
       ],
-      "additionalProperties": false
+      "additionalProperties": {}
     },
     {
       "type": "object",
@@ -1610,6 +1610,73 @@
       "required": [
         "t",
         "key"
+      ],
+      "additionalProperties": {}
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "lifeline"
+        },
+        "v": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "oldest": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "hub": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "firmware": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "board": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24
+              },
+              "order": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "image": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "board",
+              "version",
+              "order",
+              "image"
+            ],
+            "additionalProperties": {}
+          }
+        }
+      },
+      "required": [
+        "t",
+        "v",
+        "oldest",
+        "hub",
+        "firmware"
       ],
       "additionalProperties": {}
     }

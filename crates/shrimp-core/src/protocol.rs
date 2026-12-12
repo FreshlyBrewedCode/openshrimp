@@ -302,6 +302,10 @@ pub struct Talk {
     pub mine: Option<bool>,
     /// The talk state's revision (#100): answers name it. None from a hub before that.
     pub rev: Option<u32>,
+    /// The device runs this bubble's clock (design round 8): it tells the hub when the reply
+    /// has been shown (`talk` `shown`) and when a person holds it (`talk` `hold`). False from a
+    /// hub before that, which reads neither: the hub's own timer closes the bubble then.
+    pub paced: bool,
 }
 
 /// A `talk` as it comes (also inside `welcome`).
@@ -322,6 +326,8 @@ struct RawTalk {
     mine: Option<bool>,
     #[serde(default)]
     rev: Option<u32>,
+    #[serde(default)]
+    paced: bool,
 }
 
 impl RawTalk {
@@ -336,6 +342,7 @@ impl RawTalk {
             yes: self.yes,
             mine: self.mine,
             rev: self.rev,
+            paced: self.paced,
         })
     }
 }
@@ -625,7 +632,8 @@ pub enum Event {
         text: Option<String>,
     },
     /// The overlay was answered: `dismiss` closes it (and cancels the shrimp's work), `yes` /
-    /// `no` answer the approval `approval` names. `rev`: the hub's talk state the device showed
+    /// `no` answer the approval `approval` names; `shown` (the reply's bar ran out) and `hold`
+    /// (a person holds the bubble) go only to a hub whose `talk` said `paced`. `rev`: the hub's talk state the device showed
     /// (#100; None when the hub sent none).
     Talk {
         answer: &'static str,
@@ -849,6 +857,15 @@ mod tests {
                 yes: Some("Yes".into()),
                 mine: None,
                 rev: None,
+                paced: false,
+            })
+        );
+        // Design round 8: the device runs a reply's clock for a hub that says so.
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"talk","state":"reply","text":"Hi.","paced":true}"#).unwrap(),
+            HubMessage::Talk(Talk {
+                paced: true,
+                ..Talk::with_text(TalkState::Reply, "Hi.")
             })
         );
         // Talk ownership (#100): whose exchange it is, and the revision answers name.

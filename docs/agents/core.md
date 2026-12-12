@@ -27,7 +27,7 @@ the pin in NVS) is `shrimp_core::link` behind the feature `link`, which the firm
 | `idle`                                         | Dim and screen off: `Idle` (active → dimmed → off, fades), news between scenes, countdowns                                                                                                                                                                                                                                                                    | (device only)                         |
 | `dots`                                         | The position dots (#81): the scene's `dots` drawn on the right edge; `Dots`, their clock (all for 2 s after a move or a wake, then only the asks); `DotsMode`                                                                                                                                                                                                 | `sim/dots.ts`                         |
 | `splash`                                       | The device's own moments (#147, design round 7, `R7Build`): the title card (`Card`, `card`), the pairing screens (`Pair`: P2 with the QR code, larger, checking, wrong, paused, the celebration, can't verify), `Qr` (version 6 at M, `qrcodegen-no-heap`), `Handover` (3 s, then "Here I am."), the empty state (`empty_step`, `push_empty`), `insert_under` | `sim/splash.ts`, `Splash.tsx`         |
-| `overlay`                                      | The shrimp overlay (#118): the hub's `talk` state as a state machine (`Overlay`: buttons, the device's timers), `DoublePress`, `fit` (17, the floor of 15, pages), `push` over the scene, `dim`                                                                                                                                                               | `sim/overlay.ts`, `Overlay.tsx`       |
+| `overlay`                                      | The shrimp overlay (#118): the hub's `talk` state as a state machine (`Overlay`: buttons, the device's timers), `DoublePress`, `fit` (17, the floor of 15, parts of three lines of 17), a reply's clock (`show_ms`, the bar, the hold), `push` over the scene, `dim`                                                                                          | `sim/overlay.ts`, `Overlay.tsx`       |
 | `touch`                                        | Touch (#145): `Recogniser` (a tap, a flick in four directions, the top edge; no hold, the grip and palm rules), `target` (hit areas: options grown to 44, panes, the roster), `rules` (the scene, the tiles), `cst92xx` (the C6's touch controller's report and axes)                                                                                         | `sim/touch.ts`                        |
 | `audio`                                        | Voice on the link (#123): the binary audio frame (`encode_frame`), the level of the voice in dBFS (`Meter`), whether a listen hears speech (`SpeechGate`) and the overlay's `level` steps                                                                                                                                                                     | `packages/protocol` `audio.ts`        |
 | `boot`                                         | Safe mode (#105): the boot record kept over a reset (`Record`, 24 bytes with a CRC), the boot's stages (`Stage`), `decide` (reset reason + record → normal, safe mode or a halt), `healthy` and an update's `proven`, `Mode::on`, the serial commands, `Leave` (left + right)                                                                                 | (device only)                         |
@@ -398,12 +398,13 @@ firmware keeps one `Overlay` and one `DoublePress`:
 if let Some(e) = overlay.hub(talk, now, &FontMeasure) { send(e) } // a `talk` from the hub; `listen-start` when it listens again
 if double.second(t_down) { send(overlay.begin(now)) }    // middle down within 250 ms of a single press
 if let Some(e) = overlay.press(button, now) { send(e) }  // a short press while overlay.open()
-if let Some(e) = overlay.poll(now) { send(e) }           // 8 s without speech; an error's 5 s
+if let Some(e) = overlay.poll(now) { send(e) }           // 8 s without speech; an error's 5 s; a reply's clock (`shown`, `hold`)
+overlay.finger(down, now);                               // a finger came down on the glass / the last one left: it holds a reply
 overlay.stop(reason, now, &FontMeasure);                 // the hub's `stop`: a listen ends (`cap`, `busy`: the dots at once)
 overlay.lost(now, &FontMeasure);                         // the link dropped: listening or thinking, "I lost the connection."
 overlay.welcome(talk, now, &FontMeasure);                // `welcome`'s talk state (#100): the truth; None from an older hub
 if overlay.shows(now) { overlay::dim(&mut list); overlay.push(&mut list, now); }  // after compose (and the dots)
-overlay.next_at(now)                                     // the next frame: rise / sink at 30 fps, a dot step, a page
+overlay.next_at(now)                                     // the next frame: rise / sink at 30 fps, a dot step, a bar step, a part
 ```
 
 - **The dim** is `dim`: every colour of the composed scene's commands at `Overlay.dim` (half),
@@ -411,7 +412,15 @@ overlay.next_at(now)                                     // the next frame: rise
   partial redraw draws only what the overlay changes. Opening and closing redraw the scene once
   (its colours change), as a cut.
 - **What changes after the entrance:** the shrimp's eye (listening is wider), the thinking dots
-  (one dot's 10-unit box every 300 ms; two commands change), the level, a page of text.
+  (one dot's 10-unit box every 300 ms; two commands change), the level, the reply's bar (a step
+  every 100 ms, snapped to whole pixels so a step changes one column strip's rows), a part.
+- **A reply's clock** (design round 8, `R8Reply`): `show_ms` (1 s + 70 ms a character, at
+  least 2 s) for each part of `fit` (parts of three lines of 17, at most three, cut at a
+  sentence's end when the rest fits); `bar` how far it has filled; `held` whether a finger
+  (`finger`) or the middle button holds it. `poll` turns the parts and closes a reply that ends;
+  to a hub that sent `paced` it says `shown` at the end and `hold` once a hold has lasted a tap's
+  length. The same words again (a new `rev`, `mine` changing) keep the bubble and its clock.
+  Icons in a bubble follow `icon_y` (centred between the top edge and the bar's top).
 - **Listening again** (the first spoken playtest): `hub` returns `ListenStart` when the hub turns
   a reply that awaits to listening in the exchange this device owns (`mine`: it opened it or
   sent the last sentence); the firmware then captures and streams as after its own double

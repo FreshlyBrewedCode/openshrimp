@@ -1,14 +1,17 @@
 //! `overlay <out-dir>`: the shrimp overlay (#118) as the device draws it, against the round-5
-//! boards `R5dStage` and `R5dTalkFlow`: every state over the boards' Pasta timer (listening:
-//! the microphone before the first speech, the waves with speech, the cap coming; thinking; a reply that ends, one that awaits, three lines, the floor
-//! of 15, a paged one on both pages; an approval, a long one; an error; the shrimp half-way up),
-//! the link lost while listening; then over a split with an ask. One PNG per screen (`<name>.png`) and `board.png` (four
+//! boards `R5dStage` and `R5dTalkFlow` and the round-8 board `R8Reply`: every state over the
+//! boards' Pasta timer (listening: the microphone before the first speech, the waves with speech,
+//! the cap coming; thinking; a reply that ends with its bar empty, half full and held, one that
+//! awaits, three lines, the floor of 15, `R8Reply`'s 130 characters in each of their three parts; an approval, a
+//! long one; an error; the shrimp half-way up), the link lost while listening; then over a split
+//! with an ask. One PNG per screen (`<name>.png`) and `board.png` (four
 //! across), drawn in 48-column strips as the firmware does.
 
+use shrimp_core::buttons::Button;
 use shrimp_core::display::{compose, DisplayList};
 use shrimp_core::font::FontMeasure;
 use shrimp_core::frame::frame_of;
-use shrimp_core::overlay::{self, message_ms, Overlay, RISE_MS};
+use shrimp_core::overlay::{self, show_ms, Overlay, RISE_MS};
 use shrimp_core::protocol::{HubMessage, Scene, Talk, TalkState};
 use shrimp_core::raster::{Area, Options};
 use shrimp_core::time::{parse_timestamp, Ms};
@@ -22,7 +25,8 @@ pub const TEXT3: &str = "Trash goes out at 7. I set a reminder for a quarter to.
 pub const ANSWER: &str = "Pasta timer set: 12 minutes.";
 pub const FLOOR: &str =
     "The pasta timer is set for twelve minutes and I will tell you when the water boils.";
-pub const LONGEST: &str = "I moved the dentist to Thursday at 10, told Sam you will be late, and set a reminder for the train at 8:40 so you have time to pack the bag.";
+/// `R8Reply`'s reply of 130 characters in three parts, cut where its sentences end.
+pub const MAILS: &str = "Three new mails. The school wrote about Friday\u{2019}s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.";
 pub const REFUSED: &str = "I can't talk over this link yet.";
 
 fn defines() -> Vec<Widget> {
@@ -63,13 +67,15 @@ fn approval(text: &str) -> Talk {
     }
 }
 
-/// One screen: the overlay the hub opened in `talk` at 0, drawn at `at` ms.
+/// One screen: the overlay the hub opened in `talk` at 0, drawn at `at` ms; `held` presses
+/// the middle button at that time (the reply holds).
 struct Case {
     name: &'static str,
     scene: &'static str,
     talk: Talk,
     at: Ms,
     speech: bool,
+    held: Option<Ms>,
 }
 
 fn main() {
@@ -79,14 +85,16 @@ fn main() {
     let now = parse_timestamp(NOW).unwrap();
     let m = FontMeasure;
     let up = RISE_MS;
-    let paged = overlay::fit(LONGEST, &m);
-    let page2 = up.max(message_ms(paged.pages[0].len()));
+    let parts = overlay::fit(MAILS, &m);
+    let part2 = up + parts.part_ms(0);
+    let part3 = part2 + parts.part_ms(1);
     let case = |name, scene, talk, at, speech| Case {
         name,
         scene,
         talk,
         at,
         speech,
+        held: None,
     };
     let cases = [
         case("listening", CALM, Talk::of(TalkState::Listening), up, false),
@@ -117,8 +125,34 @@ fn main() {
         case("reply-one-line", CALM, reply(TEXT1, false), up, false),
         case("reply-three-lines", CALM, reply(TEXT3, false), up, false),
         case("reply-floor-15", CALM, reply(FLOOR, false), up, false),
-        case("reply-paged-1", CALM, reply(LONGEST, false), up, false),
-        case("reply-paged-2", CALM, reply(LONGEST, false), page2, false),
+        // Half its time on screen: the bar half full (R8Reply).
+        case(
+            "reply-half-shown",
+            CALM,
+            reply(ANSWER, false),
+            up + show_ms(ANSWER) / 2,
+            false,
+        ),
+        // Held by the middle button a third of the way in, drawn long after: the bar stands.
+        Case {
+            held: Some(up + show_ms(ANSWER) / 3),
+            ..case(
+                "reply-held",
+                CALM,
+                reply(ANSWER, false),
+                up + 3 * show_ms(ANSWER),
+                false,
+            )
+        },
+        case("reply-part-1", CALM, reply(MAILS, false), up, false),
+        case(
+            "reply-part-2",
+            CALM,
+            reply(MAILS, false),
+            part2 + parts.part_ms(1) / 2,
+            false,
+        ),
+        case("reply-part-3", CALM, reply(MAILS, false), part3, false),
         case(
             "approval",
             CALM,
@@ -170,6 +204,20 @@ fn main() {
             let _ = o.hub(c.talk.clone(), 0, &m);
         }
         o.hear(c.speech, 0);
+        // A reply's clock runs as the firmware polls it: each frame up to the drawn time.
+        let mut t = 0;
+        while c.talk.state == TalkState::Reply && t < c.at {
+            if c.held
+                .is_some_and(|h| (t..t + overlay::FRAME_MS).contains(&h))
+            {
+                let _ = o.press(Button::Middle, t);
+            }
+            let _ = o.poll(t);
+            t += overlay::FRAME_MS;
+        }
+        if c.talk.state == TalkState::Reply {
+            let _ = o.poll(c.at);
+        }
         if o.shows(c.at) {
             overlay::dim(&mut l);
             o.push(&mut l, c.at);

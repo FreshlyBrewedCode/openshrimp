@@ -18,18 +18,23 @@ import {
   LINK_LOST,
   lost,
   micShows,
-  messageMs,
   MORE,
   nextAt,
-  nextTurn,
   OVERLAY_COLORS,
   overlayDraws,
-  pageAt,
+  bar,
+  finger,
+  HOLD_MS,
+  iconY,
+  partMs,
+  PARTS,
+  showMs,
   poll,
   press,
   STOP_REFUSED,
   STOP_UNAVAILABLE,
   stop,
+  touch,
   RISE_MS,
   SECOND_PRESS_MS,
   secondPress,
@@ -62,6 +67,25 @@ const showing = (t: Talk) => fromHub(createOverlay(), t, 0, M);
 const dismiss: OverlayEvent = { kind: "talk", answer: "dismiss" };
 const LONGEST =
   "I moved the dentist to Thursday at 10, told Sam you will be late, and set a reminder for the train at 8:40 so you have time to pack the bag.";
+/** `R8Reply`'s reply of 130 characters in three parts. */
+const MAILS =
+  "Three new mails. The school wrote about Friday's trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.";
+const ANSWER = "Pasta timer set: 12 minutes.";
+/** A reply from a hub on the device's clock (design round 8). */
+const pacedReply = (text: string, awaits = false): Talk => ({
+  ...reply(text, awaits),
+  paced: true,
+});
+/** Polls every frame from `from` to `to`; the events said. */
+function run(o: OverlayState, from: number, to: number): [OverlayState, OverlayEvent[]] {
+  const said: OverlayEvent[] = [];
+  for (let t = from; t <= to; t += 33) {
+    const [n, e] = poll(o, t);
+    o = n;
+    if (e) said.push(e);
+  }
+  return [o, said];
+}
 
 describe("the double press", () => {
   test("a second press within 250 ms of the first one's release", () => {
@@ -101,8 +125,8 @@ describe("the state machine and the buttons", () => {
     expect(press(o, "top", 10)[1]).toEqual(dismiss);
   });
 
-  test("a reply that ends goes on any press; one that awaits on left, and middle listens", () => {
-    for (const b of ["top", "middle", "bottom"] as const) {
+  test("a reply that ends goes on left and right, middle holds it; one that awaits on left, and middle listens", () => {
+    for (const b of ["top", "bottom"] as const) {
       const [o, e] = press(showing(reply("Pasta timer set: 12 minutes.")), b, 10);
       expect(e).toEqual(dismiss);
       expect(isOpen(o)).toBe(false);
@@ -177,32 +201,142 @@ describe("the device's timers", () => {
 });
 
 describe("text that does not fit", () => {
-  test("three lines of 17, then four of 15, then pages that say they go on", () => {
+  test("three lines of 17, then four of 15, then parts of three lines of 17, cut at sentences", () => {
     const short = fit("Trash goes out at 7. I set a reminder for a quarter to.", M);
-    expect([short.size, short.lineHeight, short.pages.length]).toEqual([17, 21, 1]);
+    expect([short.size, short.lineHeight, short.parts.length]).toEqual([17, 21, 1]);
     const t = "The pasta timer is set for twelve minutes and I will tell you when the water boils.";
     const floor = fit(t, M);
-    expect([floor.size, floor.lineHeight, floor.pages.length]).toEqual([15, 19, 1]);
-    expect(floor.pages[0]!.join(" ")).toBe(t);
-    const paged = fit(LONGEST, M);
-    expect(paged.size).toBe(15);
-    expect(paged.pages).toHaveLength(2);
-    expect(paged.pages[0]!.at(-1)!.endsWith(MORE)).toBe(true);
-    expect(
-      paged.pages
-        .flat()
-        .map((l) => l.replace(MORE, ""))
-        .join(" "),
-    ).toBe(LONGEST);
-    const first = messageMs(paged.pages[0]!.length);
-    expect(pageAt(paged, first - 1)).toBe(0);
-    expect(pageAt(paged, first)).toBe(1);
-    expect(nextTurn(paged, 10)).toBe(first);
+    expect([floor.size, floor.lineHeight, floor.parts.length]).toEqual([15, 19, 1]);
+    expect(floor.parts[0]!.join(" ")).toBe(t);
+    const f = fit(MAILS, M);
+    expect([f.size, f.lineHeight]).toEqual([17, 21]);
+    expect(f.parts.map((p) => p.join(" "))).toEqual([
+      "Three new mails. The school wrote about Friday's trip.",
+      "One is an invoice from the dentist.",
+      "Sam asks if dinner is still on tonight.",
+    ]);
+    // Each part its own time: 1 s and 70 ms a character (54, 35, 39).
+    expect([0, 1, 2].map((i) => partMs(f, i))).toEqual([4780, 3450, 3730]);
   });
 
   test("the core lays the same text out the same way (its tests' numbers)", () => {
-    // `a_longer_text_takes_the_floor_of_15_in_four_lines` and the paged one, estimate measure.
-    expect(fit(LONGEST, M).pages.map((p) => p.length)).toEqual([4, 3]);
+    // `a_part_takes_as_many_words_as_its_lines_when_no_sentence_ends_in_time`, estimate measure.
+    const f = fit(LONGEST, M);
+    expect(f.parts.map((p) => p.length)).toEqual([3, 3, 2]);
+    expect(f.parts.flat().join(" ")).toBe(LONGEST);
+    // More than three parts: the last ends in " …".
+    const many = fit("one two three four five six seven eight nine ten ".repeat(5), M);
+    expect(many.parts).toHaveLength(PARTS);
+    expect(many.parts.at(-1)!.at(-1)!.endsWith(MORE)).toBe(true);
+  });
+
+  test("a bubble stays 1 s and 70 ms a character, at least 2 s", () => {
+    expect(showMs("Clearing it.")).toBe(2000);
+    expect(showMs("Timer läuft bis 18:52.")).toBe(2540);
+    expect(showMs("Trash goes out at 7. I set a reminder for a quarter to.")).toBe(4850);
+  });
+});
+
+describe("a reply's own clock (design round 8)", () => {
+  test("each part once, then it closes; a paced hub hears shown", () => {
+    let o = fromHub(createOverlay(), pacedReply(MAILS), 0, M);
+    const f = o.fit!;
+    const [p1, p2, p3] = [0, 1, 2].map((i) => partMs(f, i)) as [number, number, number];
+    let said: OverlayEvent[];
+    [o, said] = run(o, 0, RISE_MS + p1 - 1);
+    expect([o.clock.part, said]).toEqual([0, []]);
+    [o, said] = run(o, RISE_MS + p1, RISE_MS + p1 + p2 + p3 - 34);
+    expect(o.clock.part).toBe(2);
+    expect(isOpen(o)).toBe(true);
+    [o, said] = run(o, RISE_MS + p1 + p2 + p3, RISE_MS + p1 + p2 + p3 + 40);
+    expect(isOpen(o)).toBe(false);
+    expect(said).toEqual([{ kind: "talk", answer: "shown" }]);
+    // From an older hub (no `paced`) it closes the same, and says nothing.
+    [o, said] = run(showing(reply(ANSWER)), 0, RISE_MS + showMs(ANSWER) + 40);
+    expect([isOpen(o), said]).toEqual([false, []]);
+  });
+
+  test("the bar fills in steps of 100 ms, one segment a part", () => {
+    const o = showing(reply(ANSWER));
+    const d = showMs(ANSWER);
+    expect(bar(o, RISE_MS)).toBe(0);
+    expect(bar(o, RISE_MS + 99)).toBe(0);
+    expect(bar(o, RISE_MS + 100)).toBeCloseTo(100 / d);
+    expect(bar(o, RISE_MS + d + 500)).toBe(1);
+    const rects = (x: OverlayState, now: number) =>
+      overlayDraws(x, now).filter(
+        (r) => r.kind === "rect" && r.h === 4 && (r.fill === "#DDD7CF" || r.fill === "#000000"),
+      );
+    // One track, nothing filled yet; three tracks for three parts.
+    expect(rects(o, RISE_MS)).toHaveLength(1);
+    expect(rects(showing(reply(MAILS)), RISE_MS)).toHaveLength(3);
+    expect(rects(o, RISE_MS + d / 2)).toHaveLength(2);
+  });
+
+  test("the middle button holds it, again lets it go on with at least a second left", () => {
+    let o = showing(pacedReply(ANSWER));
+    const d = showMs(ANSWER);
+    let e: OverlayEvent | null;
+    [o, e] = press(o, "middle", RISE_MS + d - 300);
+    expect([e, o.clock.held]).toEqual([null, RISE_MS + d - 300]);
+    let said: OverlayEvent[];
+    [o, said] = run(o, RISE_MS + d, RISE_MS + d + 10_000);
+    expect(isOpen(o)).toBe(true);
+    // The hub hears of the hold once, after a tap's length.
+    expect(said).toEqual([{ kind: "talk", answer: "hold" }]);
+    [o, e] = press(o, "middle", RISE_MS + d + 10_000);
+    expect(o.clock.held).toBeNull();
+    [o] = run(o, RISE_MS + d + 10_000, RISE_MS + d + 10_000 + 990);
+    expect(isOpen(o)).toBe(true);
+    [o] = run(o, RISE_MS + d + 11_000, RISE_MS + d + 11_100);
+    expect(isOpen(o)).toBe(false);
+  });
+
+  test("a held bubble runs on by itself after 30 s", () => {
+    let o = finger(showing(reply(ANSWER)), true, RISE_MS);
+    [o] = run(o, RISE_MS, RISE_MS + HOLD_MS - 40);
+    expect(o.clock.held).toBe(RISE_MS);
+    [o] = run(o, RISE_MS + HOLD_MS, RISE_MS + HOLD_MS + showMs(ANSWER) + 40);
+    expect(isOpen(o)).toBe(false);
+  });
+
+  test("right and a tap turn to the next part; on the last they send it away", () => {
+    let o = showing(reply(MAILS));
+    o = press(o, "bottom", RISE_MS + 10)[0];
+    expect(o.clock.part).toBe(1);
+    o = touch(o, { kind: "tap", x: 120, y: 120 }, RISE_MS + 20)[0];
+    expect(o.clock.part).toBe(2);
+    const [c, e] = press(o, "bottom", RISE_MS + 30);
+    expect([isOpen(c), e]).toEqual([false, dismiss]);
+  });
+
+  test("a finger that rests holds it; lifted, it goes on", () => {
+    let o = finger(showing(reply(ANSWER)), true, RISE_MS + 500);
+    const at = bar(o, RISE_MS + 500);
+    expect(bar(o, RISE_MS + 5000)).toBe(at);
+    o = finger(o, false, RISE_MS + 5000);
+    expect(o.clock.held).toBeNull();
+    expect(bar(o, RISE_MS + 5000)).toBe(at);
+    expect(bar(o, RISE_MS + 5100)).toBeGreaterThan(at!);
+  });
+
+  test("one that awaits says shown once at its end and waits for the hub", () => {
+    let o = showing(pacedReply("For how long?", true));
+    let said: OverlayEvent[];
+    [o, said] = run(o, 0, RISE_MS + showMs("For how long?") + 500);
+    expect(isOpen(o)).toBe(true);
+    expect(said).toEqual([{ kind: "talk", answer: "shown" }]);
+  });
+
+  test("the same words again keep the bubble and its clock", () => {
+    let o = showing(reply(MAILS));
+    o = press(o, "bottom", RISE_MS + 10)[0];
+    o = fromHub(o, { ...reply(MAILS), rev: 7 }, RISE_MS + 20, M);
+    expect([o.clock.part, o.hubRev]).toEqual([1, 7]);
+  });
+
+  test("an icon sits between the top edge and the bar", () => {
+    expect(iconY(100, 140, 20)).toBe(110);
   });
 });
 
@@ -250,7 +384,8 @@ describe("what it draws", () => {
     const d = overlayDraws(showing(reply("Trash goes out at 7.")), RISE_MS);
     expect(d[0]).toEqual({ kind: "glyph", glyph: "assistant", x: 70, y: 164, size: 112 });
     const bubble = d.find((x) => x.kind === "rect" && x.fill === "#F4EFE8")!;
-    expect(bubble.kind === "rect" && [bubble.y + bubble.h, bubble.h]).toEqual([168, 43]);
+    // With its bar: one line of 21, 8 to the bar, the bar 4, padding 11 above and below.
+    expect(bubble.kind === "rect" && [bubble.y + bubble.h, bubble.h]).toEqual([168, 55]);
   });
 
   test("an approval's pills under the side buttons", () => {

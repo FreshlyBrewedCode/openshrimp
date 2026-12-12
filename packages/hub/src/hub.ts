@@ -99,7 +99,11 @@ export type TalkInput =
   | ({ kind: "say"; text: string } & TalkParty)
   | ({
       kind: "answer";
-      answer: "yes" | "no" | "dismiss";
+      /**
+       * `shown` and `hold` (design round 8) only from firmware that a `paced` reply told: the
+       * reply's bar ran out; the person holds the bubble.
+       */
+      answer: "yes" | "no" | "dismiss" | "shown" | "hold";
       approval?: string;
       /** The talk state's `rev` the device showed (absent: firmware before talk ownership). */
       rev?: number;
@@ -388,7 +392,7 @@ const asks = (spec: WidgetSpec): boolean =>
 type ErrorCode = (typeof ERROR_CODES)[number];
 
 /** Whether talk revision `a` came before `b` (both from this run's counter, which wraps at 2³²). */
-const revBefore = (a: number, b: number): boolean => {
+export const revBefore = (a: number, b: number): boolean => {
   const ahead = (b - a) >>> 0;
   return ahead !== 0 && ahead < 0x8000_0000;
 };
@@ -1367,6 +1371,10 @@ export class Hub {
     ) {
       const device = describeDevice(d.who!);
       if (!this.talkListener) return this.error(d, "invalid", "this hub has no talk flow");
+      // The reply's own clock (design round 8): `shown` and `hold` answer nothing and change no
+      // listen; from a device that may not talk they are only dropped (it shows the bubble too).
+      const pacing = e.kind === "talk" && (e.answer === "shown" || e.answer === "hold");
+      if (pacing && !mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) return;
       if (!mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) {
         const what = { say: "sentence", talk: "talk answer" }[e.kind as string] ?? e.kind;
         // Once per kind and connection: a refused board double-pressing again and again is not
@@ -1392,6 +1400,19 @@ export class Hub {
         );
       }
       const party: TalkParty = { device, who: talkKey(d.who!), connection: d.id };
+      if (pacing)
+        return this.talkListener({
+          kind: "answer",
+          answer: e.answer,
+          ...(e.rev !== undefined ? { rev: e.rev } : {}),
+          ...party,
+          link: {
+            lan: Boolean(d.link.lan),
+            proxied: Boolean(d.link.proxied),
+            encryptedAndPaired: false,
+            shrimp: false,
+          },
+        });
       // A listen this hub refused (`stop busy`: another device's exchange, or the shrimp is on
       // the last sentence) ends on the device; what it says about it next is about its own view
       // only (firmware before talk ownership closes it after 8 s of silence with `dismiss`, or

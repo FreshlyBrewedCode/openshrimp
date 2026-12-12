@@ -793,11 +793,18 @@ buttons, the link and the frame loop. Flashed and measured on the board in #123 
 a cut under the overlay` / `moves again`). Moves come back once the shrimp has sunk. A move
   already under way when the overlay opens plays to its end; a cut interrupts it.
   `Overlay::next_at` schedules its own frames: 30 fps while the shrimp rises or sinks, then a
-  dot step every 300 ms, a page turn, or nothing.
-- **The log:** `NUM|talk|open|double_press|…`, `NUM|talk|hub|state=…|pages=…|size=…` for each
+  dot step every 300 ms, a step of a reply's bar (100 ms), a part, or nothing.
+- **A reply's clock** (design round 8): the core's `Overlay::poll` turns a reply's parts and
+  closes one that ends; to a hub that sent `paced` it says `shown` and `hold` (`talk: the reply
+was shown (its bar ran out)`, `talk: the reply is held`). A finger resting on the glass holds
+  it: the main loop calls `Overlay::finger(true)` on `Touch::Down` while the overlay is open, and
+  the touch task sends `Event::TouchLift` when the last finger leaves (after its gesture), which
+  calls `Overlay::finger(false)` (the recogniser itself has no hold: a grip still ends in a
+  lift). The serial `touch` stand-in lifts at once.
+- **The log:** `NUM|talk|open|double_press|…`, `NUM|talk|hub|state=…|parts=…|size=…` for each
   `talk`, `talk: <button> on <state> -> <state>`, `talk: <Event> to the hub`, and
   `NUM|talk_frame|<state>|up=<0…100>|level=<bool>|compose_us=…|render_us=…|draw_us=…|strips=…|rows=…`
-  for a redraw only the overlay asked for (a frame of the rise, a dot step, a page, the level).
+  for a redraw only the overlay asked for (a frame of the rise, a dot step, a bar step, a part, the level).
   `NUM|steady` has `talk=<state>` and `capture=<sink>`.
 - **On the user's hub** the board's events are refused (it connects over the LAN listener)
   unless the hub runs with `--remote-talk` or the link is encrypted (epic #103): the board then

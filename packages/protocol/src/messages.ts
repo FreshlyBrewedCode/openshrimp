@@ -183,12 +183,15 @@ export const SayEvent = z.strictObject({
 /**
  * The person answered the talk overlay: `yes` / `no` an approval (`approval` names the one the
  * `talk` message showed, so a late press can't answer a newer one), `dismiss` closes the
- * overlay and cancels what the shrimp is working on.
+ * overlay and cancels what the shrimp is working on. Only to a hub that sends `paced` replies
+ * (design round 8): `shown`, the reply's bar ran out (each part shown once; the bubble closes,
+ * or one that awaits listens next), and `hold`, the person holds the bubble (a finger on the
+ * glass, the middle button): the hub waits longer.
  */
 export const TalkEvent = z.strictObject({
   ...eventBase,
   kind: z.literal("talk"),
-  answer: z.enum(["yes", "no", "dismiss"]),
+  answer: z.enum(["yes", "no", "dismiss", "shown", "hold"]),
   approval: z.string().min(1).max(32).optional(),
   /** The `rev` of the hub's `talk` the device showed (see `Rev`). */
   rev: Rev.optional(),
@@ -266,6 +269,8 @@ export type Challenge = z.infer<typeof Challenge>;
  * - `thinking`: the sentence is with the brain (the dots).
  * - `reply`: the shrimp answers, `text`; `awaits` true: it waits for the person's next sentence
  *   (listening again), else the overlay closes by itself a moment later (the hub sends `idle`).
+ *   With `paced` the device keeps the time: its bar runs, a hold stops it, and it says `shown`
+ *   when the reply has been read (the hub's own timer stays as a backstop).
  * - `approval`: the shrimp asks before it acts: `text` is the question, `no` / `yes` the two
  *   labels, `approval` the id a `talk` event's answer names. The hub writes every question
  *   itself (never the model): `text` is the bubble's (a short headline, then what the Yes rests
@@ -301,6 +306,12 @@ export const Talk = z.strictObject({
   detail: z.array(TalkDetailLine).max(TALK_DETAIL_LINES).optional(),
   no: z.string().min(1).max(10).optional(),
   yes: z.string().min(1).max(10).optional(),
+  /**
+   * A `reply` on the device's clock (design round 8): the device shows it for its time (1 s and
+   * 70 ms a character, at least 2 s, each part its own), with a bar, and says `shown` and `hold`
+   * (`talk` events). Absent from an older hub: the device keeps its bar but says neither.
+   */
+  paced: z.boolean().optional(),
   /**
    * Whether this device owns the exchange (talk ownership, #100): only the owner's listen,
    * audio and answers count, and only the owner's microphone opens by itself (a reply that

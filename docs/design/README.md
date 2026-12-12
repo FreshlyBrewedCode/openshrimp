@@ -180,8 +180,7 @@ draw and time them alike.
 Round 5's "Stage" (O3, [round 5, grid and overlay](rounds/round-5-grid-overlay.md#decided),
 boards `R5dStage`, `R5dTalkFlow`, `R5dTalk`), **built basic in #118**; a design round follows
 after a few days of use. (That round is round 8, [round-8-overlay.md](rounds/round-8-overlay.md),
-decided on 2026-12-12 and not built yet: what is below holds until its build, epic #101, folds
-it in.) Its own category: not a widget and not a way for one to arrive, but a
+decided on 2026-12-12; its build, epic #101, folds it in below part by part: the replies, #200.) Its own category: not a widget and not a way for one to arrive, but a
 layer the OS draws over everything in the widget UI (asks included) from the hub's `talk` state.
 The core (`shrimp_core::overlay`) and the simulator (`sim/overlay.ts`, `Overlay.tsx`) draw it
 from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and `mic`).
@@ -203,21 +202,39 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   2 and turning black every 300 ms, then a beat with none; a reply, an approval's question or an
   error: the text, with a **tail** down to the shrimp (only when the shrimp speaks).
 - **Text:** 17 / 600 (line 21), up to three lines in 176 units; longer, **15 (the floor, line
-  19), up to four lines**; longer still, **pages of four lines at 15** that turn by themselves
-  at reading pace (each page a message's time: 4 s + 1.5 s per further line) and start again; a
-  page that goes on ends in " …". The bubble keeps the width of its widest page.
+  19), up to four lines**; longer still, **parts of three lines at 17** (design round 8's F2),
+  at most three: a part ends where a sentence ends when the rest still fits the parts that are
+  left, else it holds as many words as its lines take; a last part that cannot hold the rest ends
+  in " …". Each part shows once (they never start again). The bubble keeps the size of its
+  largest part, so its bottom edge and the bar never move; the text sits at its top.
+- **Time on screen** (`R8Reply`): **1 s + 70 ms a character, at least 2 s**, each part its own
+  (German or English, the rule counts characters). A reply shows it as **the bar**: 4 high
+  (radius 2), 8 under the text, as wide as the text (at least 60), track `trackOnWhite`, fill
+  black, filling in steps of 100 ms. A reply in parts has **one segment a part** (4 apart; P2:
+  the earlier full, the one on show filling, the later empty; no "2/3": three segments are
+  counted at a glance). After the last part a reply that ends closes; one that awaits waits for
+  the hub (which turns it to listening).
+- **Hold to pause:** a finger resting on the glass holds the bubble (from the moment it lands;
+  a tap still acts on release), and so does the middle button (press again: it goes on). Let
+  go, the bar runs on with at least 1 s left. Nothing marks the pause (a mark would make the
+  layout jump): the bar stands still. A held bubble runs on by itself after 30 s.
+- **Icons in a bubble** sit centred between the bubble's top edge and the bar's top (its bottom
+  edge when it has no bar): one rule for the microphone, the warning mark and the rest.
 - **An approval:** **No** (outlined) under the left button and **Yes** (filled) under the right,
   pills of 56 × 28 at the top edge (centred at 60 and 180, 6 from the top).
 - **Buttons while it is open** (they never reach the scene; a hold means nothing there):
 
-  | The overlay               | Left          | Middle               | Right         |
-  | ------------------------- | ------------- | -------------------- | ------------- |
-  | listens                   | dismisses     | sends (`listen-end`) | —             |
-  | thinks                    | dismisses     | —                    | —             |
-  | shows a reply that ends   | sends it away | sends it away        | sends it away |
-  | shows a reply that awaits | dismisses     | listens now          | —             |
-  | asks for approval         | No            | —                    | Yes           |
-  | shows an error            | closes        | closes               | closes        |
+  | The overlay               | Left          | Middle               | Right                                     |
+  | ------------------------- | ------------- | -------------------- | ----------------------------------------- |
+  | listens                   | dismisses     | sends (`listen-end`) | —                                         |
+  | thinks                    | dismisses     | —                    | —                                         |
+  | shows a reply that ends   | sends it away | holds it (again: on) | the next part; on the last, sends it away |
+  | shows a reply that awaits | dismisses     | listens now          | —                                         |
+  | asks for approval         | No            | —                    | Yes                                       |
+  | shows an error            | closes        | closes               | closes                                    |
+
+  Touch while a reply that ends shows: a tap turns to the next part (on the last it sends it
+  away), a flick down sends it away; a finger that rests holds it (above).
 
   After the spoken playtest: a middle press within 500 ms of this device's listen opening is the
   second press of a double press (the person's habit to talk) and does nothing, so a double press
@@ -241,8 +258,10 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   drops while it listens or thinks, the error bubble says "I lost the connection. Try again."
   and closes after 5 s; anything else just closes.
 - **Timing:** a listening overlay closes after 8 s without speech (on the device that opened it);
-  an error bubble after 5 s; a reply that ends after 4 s (a longer one: a message's time); a reply
-  that awaits turns to listening after a message's time.
+  an error bubble after 5 s; a reply by its time on screen (above), on the device's own clock: it
+  tells the hub (`shown`, `hold`; packages/protocol, "The reply's clock"), whose own timer stays
+  as the backstop (and the timing for firmware before round 8: 4 s, a longer one a message's
+  time of 4 s + 1.5 s a further line).
 - **Open, for the design round:** the right button while it listens or thinks; sending after a
   pause; the level without a microphone; the dim at half on the AMOLED; moves under the overlay
   on a faster board (the S3; the C6 cuts).

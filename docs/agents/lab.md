@@ -170,8 +170,11 @@ overrides it. `?bare` shows just the screen.
   `stop` `cap` shows the dots; the link dropping while it listens or thinks shows "I lost the
   connection. Try again."; and while the shrimp is up, scene changes underneath cut instead of
   moving. Typing and **Say** without opening the overlay sends a
-  `say` as before. The overlay is `sim/overlay.ts` (pure: the state machine, the double press,
-  the timers, the text fit, `overlayDraws`) and `sim/Overlay.tsx` (draws it; the dim is a black
+  `say` as before. A reply keeps its own clock (design round 8): a bar that fills, parts of three
+  lines that turn once each (right or a tap: the next part), held while the mouse button or a
+  finger rests on the screen or after a middle press (again: it goes on); to a hub that sends
+  `paced` it says `shown` and `hold`. The overlay is `sim/overlay.ts` (pure: the state machine,
+  the double press, the timers, the text fit, the reply's clock, `overlayDraws`) and `sim/Overlay.tsx` (draws it; the dim is a black
   layer at half), the same numbers as the core's `overlay`.
 - **The encrypted link (protocol version 3, #121):** the simulator speaks version 3 like a board
   will: `?v=3`, a Noise `NK` handshake through `@openshrimp/link` (the board's Rust as

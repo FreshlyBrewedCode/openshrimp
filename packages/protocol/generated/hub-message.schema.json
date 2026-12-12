@@ -138,6 +138,9 @@
               "minLength": 1,
               "maxLength": 10
             },
+            "paced": {
+              "type": "boolean"
+            },
             "mine": {
               "type": "boolean"
             },
@@ -1491,6 +1494,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 10
+        },
+        "paced": {
+          "type": "boolean"
         },
         "mine": {
           "type": "boolean"

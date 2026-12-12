@@ -7,17 +7,21 @@ import { Overlay } from "../sim/Overlay.tsx";
 import {
   createOverlay,
   fit,
+  FRAME_MS,
   fromHub,
   hear,
   LINK_LOST,
-  messageMs,
+  partMs,
+  poll,
+  press,
   RISE_MS,
+  showMs,
 } from "../sim/overlay.ts";
 import { widget } from "./common.tsx";
 
 /**
  * The shrimp overlay (#118) in every state, as the simulator draws it, over the round-5 boards'
- * Pasta timer (`R5dStage`, `R5dTalkFlow`) and over a split with an ask. The same cases as the
+ * Pasta timer (`R5dStage`, `R5dTalkFlow`, and round 8's `R8Reply`) and over a split with an ask. The same cases as the
  * core's `shrimp-render --bin overlay`, for screenshots side by side. `?bare&state=<name>`:
  * one screen at the panel's 480 × 480 pixels.
  */
@@ -27,9 +31,13 @@ const TEXT1 = "Trash goes out at 7.";
 const TEXT3 = "Trash goes out at 7. I set a reminder for a quarter to.";
 const ANSWER = "Pasta timer set: 12 minutes.";
 const FLOOR = "The pasta timer is set for twelve minutes and I will tell you when the water boils.";
-const LONGEST =
-  "I moved the dentist to Thursday at 10, told Sam you will be late, and set a reminder for the train at 8:40 so you have time to pack the bag.";
+/** `R8Reply`'s reply of 130 characters in three parts, cut where its sentences end. */
+const MAILS =
+  "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.";
 const REFUSED = "I can't talk over this link yet.";
+/** A question longer than one bubble, as a hub without round 8's header sends it. */
+const LONG_ASK =
+  "Calendar asks (maybe for longer than once): \u201cAllow the hub to use createevent?\u201d For: add to Calendar: Dentist, Fri 15:00";
 
 const pasta = widget(
   "calm",
@@ -82,12 +90,18 @@ interface Case {
   at: number;
   speech?: boolean;
   split?: boolean;
+  /** The middle button holds the reply at this time. */
+  held?: number;
 }
 
 function cases(): Case[] {
   const up = RISE_MS;
-  const paged = fit(LONGEST, canvasMeasure);
-  const page2 = Math.max(up, messageMs(paged.pages[0]!.length));
+  const ask = fit(LONG_ASK, canvasMeasure);
+  let askLast = 0;
+  for (let i = 0; i < ask.parts.length - 1; i++) askLast += partMs(ask, i);
+  const parts = fit(MAILS, canvasMeasure);
+  const part2 = up + partMs(parts, 0);
+  const part3 = part2 + partMs(parts, 1);
   return [
     {
       name: "listening",
@@ -113,14 +127,45 @@ function cases(): Case[] {
     { name: "reply-one-line", caption: "One line", talk: reply(TEXT1), at: up },
     { name: "reply-three-lines", caption: "Three lines of 17", talk: reply(TEXT3), at: up },
     { name: "reply-floor-15", caption: "Four lines of 15", talk: reply(FLOOR), at: up },
-    { name: "reply-paged-1", caption: "140 characters, page 1", talk: reply(LONGEST), at: up },
-    { name: "reply-paged-2", caption: "Page 2", talk: reply(LONGEST), at: page2 },
+    {
+      name: "reply-half-shown",
+      caption: "Half its time: the bar half full",
+      talk: reply(ANSWER),
+      at: up + showMs(ANSWER) / 2,
+    },
+    {
+      name: "reply-held",
+      caption: "Held by the middle button",
+      talk: reply(ANSWER),
+      at: up + 3 * showMs(ANSWER),
+      held: up + showMs(ANSWER) / 3,
+    },
+    { name: "reply-part-1", caption: "130 characters, part 1", talk: reply(MAILS), at: up },
+    {
+      name: "reply-part-2",
+      caption: "Part 2, half-way",
+      talk: reply(MAILS),
+      at: part2 + partMs(parts, 1) / 2,
+    },
+    { name: "reply-part-3", caption: "Part 3", talk: reply(MAILS), at: part3 },
     { name: "approval", caption: "An approval", talk: approval("Send it to the list?"), at: up },
     {
       name: "approval-long",
       caption: "A long approval",
       talk: approval("Run the command: git push origin main --force-with-lease?"),
       at: up,
+    },
+    {
+      name: "approval-parts",
+      caption: "An older hub's long question: parts, Yes off",
+      talk: approval(LONG_ASK),
+      at: up + 1500,
+    },
+    {
+      name: "approval-parts-last",
+      caption: "The last part: Yes on",
+      talk: approval(LONG_ASK),
+      at: up + askLast + 500,
     },
     {
       name: "error",
@@ -149,6 +194,12 @@ function cases(): Case[] {
 function Screen({ c, scale }: { c: Case; scale: number }) {
   let o = fromHub(createOverlay(), c.talk, 0, canvasMeasure);
   if (c.speech) o = hear(o, true, 0);
+  // A reply's clock runs as the device polls it: each frame up to the drawn time.
+  for (let t = 0; c.talk.state === "reply" && t < c.at; t += FRAME_MS) {
+    if (c.held !== undefined && c.held >= t && c.held < t + FRAME_MS) o = press(o, "middle", t)[0];
+    o = poll(o, t)[0];
+  }
+  if (c.talk.state === "reply") o = poll(o, c.at)[0];
   return (
     <DeviceFrame scale={scale} bezel={scale < 2}>
       {c.split ? (
@@ -198,8 +249,8 @@ export function Talk() {
       <h1>The shrimp overlay</h1>
       <p className="desc">
         Every state of the overlay (#118) as the simulator draws it, over the round-5 boards' Pasta
-        timer: compare with R5dStage and R5dTalkFlow, and with the core's own render (shrimp-render
-        --bin overlay).
+        timer: compare with R5dStage, R5dTalkFlow and R8Reply, and with the core's own render
+        (shrimp-render --bin overlay).
       </p>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 28 }}>
         {all.map((c) => (

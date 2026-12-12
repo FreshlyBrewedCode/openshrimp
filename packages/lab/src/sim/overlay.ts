@@ -11,7 +11,9 @@ import { pillAreas, type Gesture } from "./touch.ts";
  * talk state over the dimmed scene, the buttons while it is open, the double press that opens
  * it, the device's own timers (no speech for 8 s closes listening on the device that opened it;
  * an error bubble closes after 5 s) and text that does not fit (17, then the floor of 15, then
- * pages). Listening shows a microphone until the first speech (the typed sentence), then the
+ * parts of three lines of 17). A reply keeps its own clock (design round 8, `R8Reply`): 1 s and
+ * 70 ms a character, at least 2 s, each part once, with a bar that fills (one segment a part); a
+ * finger on the glass or the middle button holds it; right turns to the next part. Listening shows a microphone until the first speech (the typed sentence), then the
  * level; the hub turning this device's exchange to listening starts a listen (`hubTalk`); a
  * `stop` ends a listen at once (`cap` and `busy` show the dots); the link dropping while it
  * listens or thinks says so (`lost`); `welcome` shows the truth (`welcome`). A hub that says whose
@@ -62,8 +64,17 @@ type Num =
   | "capMs"
   | "capCueMs"
   | "errorMs"
-  | "messageMs"
-  | "lineMs";
+  | "readMs"
+  | "charMs"
+  | "minMs"
+  | "parts"
+  | "barH"
+  | "barGap"
+  | "barMinW"
+  | "partGap"
+  | "barStepMs"
+  | "holdMs"
+  | "holdLeftMs";
 type List = "textSizes" | "lineHeights" | "lines" | "level" | "pillX";
 export const O = P.metrics.Overlay as Record<Num, number> & Record<List, number[]>;
 
@@ -79,18 +90,37 @@ export const ERROR_MS = O.errorMs;
 export const RISE_MS = O.riseMs;
 export const DOT_STEP_MS = O.dotStepMs;
 export const FRAME_MS = 33;
-/** What a page that goes on ends with. */
+export const READ_MS = O.readMs;
+export const CHAR_MS = O.charMs;
+export const MIN_MS = O.minMs;
+/** A reply in parts has at most this many. */
+export const PARTS = O.parts;
+export const BAR_STEP_MS = O.barStepMs;
+/** A held bubble runs on by itself after this long. */
+export const HOLD_MS = O.holdMs;
+/** Let go, a bubble has at least this long left. */
+export const HOLD_LEFT_MS = O.holdLeftMs;
+/** A hold is told to the hub after a tap's length (`shrimp_core::touch::TAP_MS`). */
+export const HOLD_SAID_MS = 500;
+/** What a last part that cannot hold the rest ends with. */
 export const MORE = " …";
 
 const W = color("warmWhite");
 const K = color("black");
 const PALE = color("pale");
+const TRACK = color("trackOnWhite");
+const DIM_ON_WHITE = color("dimOnWhite");
 const ORANGE = color("orange");
 const SCREEN = P.canvas.width;
 
-/** How long a text of `lines` lines stays on screen (a page of a long one, too). */
-export function messageMs(lines: number): number {
-  return O.messageMs + O.lineMs * (Math.max(1, lines) - 1);
+/** How long a text stays on screen: 1 s and 70 ms a character, at least 2 s (each part its own). */
+export function showMs(text: string): number {
+  return Math.max(MIN_MS, READ_MS + CHAR_MS * [...text].length);
+}
+
+/** Where an icon `size` high sits: centred between the bubble's top edge and its bar's top. */
+export function iconY(top: number, below: number, size: number): number {
+  return (top + below - size) / 2;
 }
 
 // ---------- the double press ----------
@@ -113,10 +143,17 @@ export function windowPassed(first: DoublePress, now: number): boolean {
 export interface Fit {
   size: number;
   lineHeight: number;
-  pages: string[][];
+  /** Parts of lines (one when it fits one bubble). */
+  parts: string[][];
   widths: number[][];
+  /** The widest line of all parts (the bubble keeps it from part to part). */
   w: number;
 }
+
+/** The lines of the part with the most. */
+export const fitLines = (f: Fit) => Math.max(0, ...f.parts.map((p) => p.length));
+/** How long part `i` stays. */
+export const partMs = (f: Fit, i: number) => (f.parts[i] ? showMs(f.parts[i]!.join(" ")) : 0);
 
 const measured = (m: Measure, size: number) => (s: string) => m(s, size, O.weight, 0);
 
@@ -148,15 +185,23 @@ function wrap(text: string, width: (s: string) => number, max: (i: number) => nu
   return lines;
 }
 
-/** Three lines of 17 in 176 units; else four of 15 (the floor); else pages of four of 15. */
+/** A word that ends a sentence (a closing quote or bracket may follow its mark). */
+const endsSentence = (w: string) => /[.!?…]["'”’)]*$/.test(w);
+
+/**
+ * Three lines of 17 in 176 units; else four of 15 (the floor); else parts of three lines of 17
+ * (round 8's F2), at most `PARTS`. A part ends where a sentence ends when the rest still fits the
+ * parts that are left; else it holds as many words as its three lines take. A last part that
+ * cannot hold the rest ends in `MORE` (`shrimp_core::overlay::fit`).
+ */
 export function fit(text: string, m: Measure): Fit {
-  const done = (i: number, pages: string[][]): Fit => {
+  const done = (i: number, parts: string[][]): Fit => {
     const width = measured(m, O.textSizes[i]!);
-    const widths = pages.map((p) => p.map(width));
+    const widths = parts.map((p) => p.map(width));
     return {
       size: O.textSizes[i]!,
       lineHeight: O.lineHeights[i]!,
-      pages,
+      parts,
       widths,
       w: Math.max(0, ...widths.flat()),
     };
@@ -165,40 +210,47 @@ export function fit(text: string, m: Measure): Fit {
     const l = wrap(text, measured(m, O.textSizes[i]!), () => O.textWidth);
     if (l.length <= O.lines[i]!) return done(i, [l]);
   }
-  const last = O.textSizes.length - 1;
-  const per = O.lines[last]!;
-  const width = measured(m, O.textSizes[last]!);
-  const more = width(MORE);
-  const l = wrap(text, width, (i) => (i % per === per - 1 ? O.textWidth - more : O.textWidth));
-  const pages: string[][] = [];
-  for (let i = 0; i < l.length; i += per) pages.push(l.slice(i, i + per));
-  for (const p of pages.slice(0, -1)) p[p.length - 1] += MORE;
-  return done(last, pages);
-}
-
-/** Which page shows `t` ms after the text appeared (each a message's time, then round again). */
-export function pageAt(f: Fit, t: number): number {
-  const total = f.pages.reduce((a, p) => a + messageMs(p.length), 0);
-  if (f.pages.length < 2) return 0;
-  let r = Math.max(0, t) % total;
-  for (let i = 0; i < f.pages.length; i++) {
-    const d = messageMs(f.pages[i]!.length);
-    if (r < d) return i;
-    r -= d;
+  const per = O.lines[0]!;
+  const width = measured(m, O.textSizes[0]!);
+  const words = text.split(/\s+/).filter(Boolean);
+  const linesOf = (w: string[]) => wrap(w.join(" "), width, () => O.textWidth);
+  const parts: string[][] = [];
+  let i = 0;
+  while (i < words.length) {
+    const rest = words.slice(i);
+    const all = linesOf(rest);
+    if (all.length <= per) {
+      parts.push(all);
+      break;
+    }
+    if (parts.length + 1 >= PARTS) {
+      // The last part: as much as three lines hold, then " …".
+      const more = width(MORE);
+      const l = wrap(rest.join(" "), width, (k) =>
+        k + 1 === per ? O.textWidth - more : O.textWidth,
+      ).slice(0, per);
+      l[l.length - 1] += MORE;
+      parts.push(l);
+      break;
+    }
+    // The most words its lines take…
+    let k = 1;
+    for (let j = rest.length - 1; j >= 1; j--)
+      if (linesOf(rest.slice(0, j)).length <= per) {
+        k = j;
+        break;
+      }
+    // …or fewer, to the end of a sentence, when the rest still fits the parts left.
+    const left = (PARTS - parts.length - 1) * per;
+    for (let j = k; j >= 1; j--)
+      if (endsSentence(rest[j - 1]!) && linesOf(rest.slice(j)).length <= left) {
+        k = j;
+        break;
+      }
+    parts.push(linesOf(rest.slice(0, k)));
+    i += k;
   }
-  return 0;
-}
-
-/** When the page after the one at `t` turns (ms after the text appeared). */
-export function nextTurn(f: Fit, t: number): number | null {
-  if (f.pages.length < 2) return null;
-  const total = f.pages.reduce((a, p) => a + messageMs(p.length), 0);
-  let at = Math.max(0, t) - (Math.max(0, t) % total);
-  for (const p of f.pages) {
-    at += messageMs(p.length);
-    if (at > t) return at;
-  }
-  return at;
+  return done(0, parts);
 }
 
 // ---------- the state ----------
@@ -233,13 +285,51 @@ export interface OverlayState {
   listenAt: number;
   /** The revision of the hub's last `talk` (#100): answers name it. Null from an older hub. */
   hubRev: number | null;
+  /** A reply's clock (design round 8): its parts, its bar, the hold. */
+  clock: Clock;
 }
+
+/** A bubble's own clock (`shrimp_core::overlay::Clock`). */
+export interface Clock {
+  /** The part on show. */
+  part: number;
+  /** When the part's time began (moved on by a hold). */
+  at: number;
+  /** Held since then, or null. */
+  held: number | null;
+  /** A finger rests on the glass. */
+  finger: boolean;
+  /** The middle button holds it. */
+  button: boolean;
+  /** The hub was told of this hold (`hold`). */
+  holdSaid: boolean;
+  /** The hub was told the reply was shown (`shown`). */
+  said: boolean;
+  /** An approval in parts: its last part has been on show (Yes answers from then on). */
+  seen: boolean;
+}
+
+const CLOCK: Clock = {
+  part: 0,
+  at: 0,
+  held: null,
+  finger: false,
+  button: false,
+  holdSaid: false,
+  said: false,
+  seen: false,
+};
 
 /** What the device sends the hub. */
 export type OverlayEvent =
   | { kind: "listen-start" }
   | { kind: "listen-end" }
-  | { kind: "talk"; answer: "yes" | "no" | "dismiss"; approval?: string; rev?: number };
+  | {
+      kind: "talk";
+      answer: "yes" | "no" | "dismiss" | "shown" | "hold";
+      approval?: string;
+      rev?: number;
+    };
 
 export const IDLE: Talk = { t: "talk", state: "idle" };
 
@@ -257,6 +347,7 @@ export function createOverlay(): OverlayState {
     own: false,
     listenAt: 0,
     hubRev: null,
+    clock: CLOCK,
   };
 }
 
@@ -279,6 +370,18 @@ const same = (a: Talk, b: Talk) => JSON.stringify(a) === JSON.stringify(b);
 
 function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
   if (same(t, o.talk)) return o;
+  // The same words again (a new revision, the turn's end, `mine` changing): the bubble and its
+  // clock go on as they are.
+  const words = t.state === "reply" || t.state === "approval" || t.state === "error";
+  if (
+    words &&
+    t.state === o.talk.state &&
+    t.text === o.talk.text &&
+    !!t.awaits === !!o.talk.awaits &&
+    t.approval === o.talk.approval &&
+    (o.fit !== null || !m || !t.text)
+  )
+    return { ...o, talk: t };
   const was = isOpen(o);
   const textual = t.state !== "listening" && t.state !== "thinking";
   const stays = o.talk.state === "listening" && t.state === "listening";
@@ -301,7 +404,148 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
   const open = isOpen(next);
   if (open !== was) next.rise = { from: linear(o, now), to: open ? 1 : 0, at: now };
   if (!open) next.mine = false;
+  // The clock starts once the bubble shows (the shrimp up).
+  const { from, to, at } = next.rise;
+  const rising = to > 0 && linear(next, now) !== to;
+  next.clock = { ...CLOCK, at: rising ? at + Math.floor(RISE_MS * (1 - from)) : now };
   return next;
+}
+
+// ---------- a reply's clock (design round 8) ----------
+
+/** The bubble goes on by itself, with its bar: a reply with words. */
+export const timed = (o: OverlayState) => o.talk.state === "reply" && o.fit !== null;
+const parts = (o: OverlayState) => o.fit?.parts.length ?? 0;
+const partNow = (o: OverlayState) => (o.fit ? partMs(o.fit, o.clock.part) : 0);
+const elapsed = (o: OverlayState, now: number) => Math.max(0, (o.clock.held ?? now) - o.clock.at);
+
+/** How far the bar of the part on show has filled at `now` (0…1, in 100 ms steps), or null. */
+export function bar(o: OverlayState, now: number): number | null {
+  if (paged(o)) {
+    const [p, at] = page(o, now);
+    const d = o.fit ? partMs(o.fit, p) : 0;
+    const e = Math.min(d, Math.floor(Math.max(0, now - at) / BAR_STEP_MS) * BAR_STEP_MS);
+    return d > 0 ? e / d : 1;
+  }
+  if (!timed(o)) return null;
+  const d = partNow(o);
+  const e = Math.min(d, Math.floor(elapsed(o, now) / BAR_STEP_MS) * BAR_STEP_MS);
+  return d > 0 ? e / d : 1;
+}
+
+/**
+ * An approval longer than one bubble (an older hub's, without the header; the review of round
+ * 8): its parts turn by themselves, each its time on screen and then from the first again; the
+ * middle button (a tap on the bubble) turns at once. Yes answers only once the last part has
+ * been on show; No always (`shrimp_core::overlay::Overlay::paged`).
+ */
+export const paged = (o: OverlayState) => o.talk.state === "approval" && parts(o) > 1;
+
+/** The approval's part on show at `now`, and when it began. */
+export function page(o: OverlayState, now: number): [number, number] {
+  let p = o.clock.part;
+  let at = o.clock.at;
+  const f = o.fit;
+  if (!f || !paged(o)) return [p, at];
+  const n = f.parts.length;
+  let cycle = 0;
+  for (let i = 0; i < n; i++) cycle += partMs(f, i);
+  if (cycle <= 0) return [p, at];
+  if (now - at >= cycle) at += Math.floor((now - at) / cycle) * cycle;
+  for (;;) {
+    const d = partMs(f, p);
+    if (now < at + d) return [p, at];
+    at += d;
+    p = (p + 1) % n;
+  }
+}
+
+/** Every part of the approval on show has been on screen by `now` (one part: always). */
+export function seenAll(o: OverlayState, now: number): boolean {
+  const f = o.fit;
+  if (!f || !paged(o) || o.clock.seen) return true;
+  let toLast = 0;
+  for (let i = o.clock.part; i < f.parts.length - 1; i++) toLast += partMs(f, i);
+  return now >= o.clock.at + toLast;
+}
+
+/** The person turns the approval to its next part. */
+function turn(o: OverlayState, now: number): OverlayState {
+  const seen = seenAll(o, now);
+  const n = parts(o);
+  const part = (page(o, now)[0] + 1) % n;
+  return { ...o, clock: { ...o.clock, part, at: now, seen: seen || part + 1 === n } };
+}
+
+/** An answer only a hub that runs on the device's clock reads (`paced`). */
+const paced = (o: OverlayState, answer: "shown" | "hold"): OverlayEvent | null =>
+  o.talk.paced ? { kind: "talk", answer, ...named(o) } : null;
+
+const holdOn = (o: OverlayState, now: number): OverlayState =>
+  o.clock.held === null && timed(o)
+    ? { ...o, clock: { ...o.clock, held: now, holdSaid: false } }
+    : o;
+
+/** Lets go unless something still holds it: the bar runs on with at least a second left. */
+function holdOff(o: OverlayState, now: number): OverlayState {
+  const c = o.clock;
+  if (c.finger || c.button || c.held === null) return o;
+  let at = c.at + now - c.held;
+  if (partNow(o) - (now - at) < HOLD_LEFT_MS) at = now + HOLD_LEFT_MS - partNow(o);
+  return { ...o, clock: { ...c, held: null, at } };
+}
+
+/**
+ * A finger came down on the glass (`true`) or left it: while a bubble with a bar shows, a finger
+ * that rests holds it (`shrimp_core::overlay::Overlay::finger`).
+ */
+export function finger(o: OverlayState, down: boolean, now: number): OverlayState {
+  if (down && timed(o)) return holdOn({ ...o, clock: { ...o.clock, finger: true } }, now);
+  if (!down && o.clock.finger) return holdOff({ ...o, clock: { ...o.clock, finger: false } }, now);
+  return o;
+}
+
+const nextPart = (o: OverlayState, now: number): OverlayState => ({
+  ...o,
+  clock: {
+    ...o.clock,
+    part: o.clock.part + 1,
+    at: now,
+    button: false,
+    held: o.clock.finger ? now : null,
+    holdSaid: false,
+  },
+});
+
+/** The reply's clock at `now` (`shrimp_core::overlay::Overlay::tick`). */
+function tick(o: OverlayState, now: number): [OverlayState, OverlayEvent | null] {
+  const h = o.clock.held;
+  if (h !== null) {
+    if (now - h >= HOLD_MS)
+      o = holdOff({ ...o, clock: { ...o.clock, finger: false, button: false } }, now);
+    else if (!o.clock.holdSaid && now - h >= HOLD_SAID_MS)
+      return [{ ...o, clock: { ...o.clock, holdSaid: true } }, paced(o, "hold")];
+    else return [o, null];
+  }
+  const d = partNow(o);
+  if (elapsed(o, now) < d) return [o, null];
+  if (o.clock.part + 1 < parts(o)) return [nextPart(o, o.clock.at + d), null];
+  if (o.talk.awaits) {
+    if (o.clock.said) return [o, null];
+    return [{ ...o, clock: { ...o.clock, said: true } }, paced(o, "shown")];
+  }
+  return [set(o, IDLE, now), paced(o, "shown")];
+}
+
+/** When the reply's clock changes the picture or the state next. */
+function tickAt(o: OverlayState, now: number): number | null {
+  const h = o.clock.held;
+  if (h !== null) return o.clock.holdSaid ? h + HOLD_MS : Math.min(h + HOLD_SAID_MS, h + HOLD_MS);
+  const d = partNow(o);
+  const e = elapsed(o, now);
+  if (e >= d) return o.talk.awaits && o.clock.said ? null : now;
+  const at = Math.max(o.clock.at, now - e);
+  return Math.min(at + (Math.floor(e / BAR_STEP_MS) + 1) * BAR_STEP_MS, at + d);
 }
 
 /** The hub's `talk` (what `hubTalk` does, without its event). */
@@ -497,9 +741,18 @@ export function press(
     case "reply":
       if (b === "top") return dismiss(o, now);
       if (awaits) return b === "middle" ? begin(o, now) : [o, null];
+      // Design round 8: the middle button holds a reply (again: it goes on)…
+      if (b === "middle" && timed(o)) {
+        const button = !o.clock.button;
+        const c = { ...o, clock: { ...o.clock, button } };
+        return [button ? holdOn(c, now) : holdOff(c, now), null];
+      }
+      // …and right turns to the next part while there is one.
+      if (b === "bottom" && o.clock.part + 1 < parts(o)) return [nextPart(o, now), null];
       return dismiss(o, now);
     case "approval":
-      if (b === "middle") return [o, null];
+      if (b === "middle") return [paged(o) ? turn(o, now) : o, null];
+      if (b === "bottom" && !seenAll(o, now)) return [o, null];
       return [
         { ...set(o, { t: "talk", state: "thinking" }, now), mine: true, last: true },
         {
@@ -525,7 +778,8 @@ export function listeningBubble(): { x: number; y: number; w: number; h: number 
  * A gesture while the overlay is open (`shrimp_core::overlay::Overlay::touch`): a pill answers
  * from its half of the top band, the bubble sends while listening, a flick down dismisses (not
  * an approval: a flick never answers), a tap anywhere sends away a reply that ends or closes an
- * error. A reply that awaits listens again only from the button.
+ * error (a part with more to come: a tap turns to the next). A reply that awaits listens again
+ * only from the button.
  */
 export function touch(
   o: OverlayState,
@@ -542,7 +796,15 @@ export function touch(
       break;
     case "approval": {
       const [no, yes] = pillAreas();
-      b = inside(no) ? "top" : inside(yes) ? "bottom" : null;
+      // A tap on the bubble of an approval in parts turns to the next part.
+      b =
+        paged(o) && inside(bubbleRect(o))
+          ? "middle"
+          : inside(no)
+            ? "top"
+            : inside(yes)
+              ? "bottom"
+              : null;
       break;
     }
     case "listening":
@@ -552,7 +814,15 @@ export function touch(
       b = down ? "top" : null;
       break;
     case "reply":
-      b = o.talk.awaits ? (down ? "top" : null) : down || tap ? "top" : null;
+      b = o.talk.awaits
+        ? down
+          ? "top"
+          : null
+        : tap && o.clock.part + 1 < parts(o)
+          ? "bottom"
+          : down || tap
+            ? "top"
+            : null;
       break;
     case "error":
       b = down || tap ? "top" : null;
@@ -561,11 +831,15 @@ export function touch(
   return b ? press(o, b, now) : [o, null];
 }
 
-/** The device's timers: no speech closes listening (dismiss), an error bubble closes. */
+/**
+ * The device's timers: no speech closes listening (dismiss), an error bubble closes, a reply's
+ * clock runs (its parts, its end: `shown` to a paced hub).
+ */
 export function poll(o: OverlayState, now: number): [OverlayState, OverlayEvent | null] {
   if (o.talk.state === "listening" && o.mine && !o.speech && now - o.since >= SILENCE_MS)
     return dismiss(o, now);
   if (o.talk.state === "error" && now - o.since >= ERROR_MS) return [set(o, IDLE, now), null];
+  if (timed(o)) return tick(o, now);
   return [o, null];
 }
 
@@ -585,10 +859,14 @@ export function nextAt(o: OverlayState, now: number): number | null {
     }
     case "error":
       return o.since + ERROR_MS;
-    default: {
-      const turn = o.fit ? nextTurn(o.fit, t) : null;
-      return turn === null ? null : o.since + turn;
-    }
+    default:
+      if (paged(o)) {
+        const [p, at] = page(o, now);
+        const d = o.fit ? partMs(o.fit, p) : 0;
+        const e = Math.max(0, now - at);
+        return Math.min(at + (Math.floor(e / BAR_STEP_MS) + 1) * BAR_STEP_MS, at + d);
+      }
+      return timed(o) ? tickAt(o, now) : null;
   }
 }
 
@@ -598,7 +876,16 @@ export function nextAt(o: OverlayState, now: number): number | null {
 export type OverlayDraw =
   | { kind: "glyph"; glyph: "assistant" | "talkTail" | "mic"; x: number; y: number; size: number }
   | { kind: "rect"; x: number; y: number; w: number; h: number; r: number; fill: string }
-  | { kind: "stroke"; x: number; y: number; w: number; h: number; r: number; width: number }
+  | {
+      kind: "stroke";
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      r: number;
+      width: number;
+      color: string;
+    }
   | {
       kind: "text";
       text: string;
@@ -630,17 +917,10 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
 
   const t = now - o.since;
   const state = o.talk.state;
-  const [cw, ch] =
-    state === "listening"
-      ? [levelW(), O.levelH]
-      : state === "thinking" || !o.fit
-        ? [O.dotsW, O.dotsH]
-        : [o.fit.w, Math.max(...o.fit.pages.map((p) => p.length)) * o.fit.lineHeight];
-  const w = Math.round(cw) + 2 * O.padX;
-  const h = ch + 2 * O.padY;
-  const x = Math.round(SCREEN / 2 - w / 2);
+  const withBar = timed(o) || paged(o);
+  const ch = content(o)[1];
+  const { x, y, w, h } = bubbleRect(o);
   const bottom = SCREEN - O.bubbleBottom;
-  const y = bottom - h;
   const r = Math.min(O.radius, h / 2);
   const ring = O.ring;
   out.push({
@@ -658,12 +938,13 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
   const ix = x + O.padX;
   const iy = y + O.padY;
   if (state === "listening" && !o.heard) {
-    // No speech yet in this listen: the microphone, in the middle of the level's bubble.
+    // No speech yet in this listen: the microphone, in the middle of the level's bubble (the
+    // icon rule: between the top edge and the bottom edge, no bar).
     out.push({
       kind: "glyph",
       glyph: "mic",
       x: ix + (levelW() - O.mic) / 2,
-      y: iy + (O.levelH - O.mic) / 2,
+      y: iconY(y, y + h, O.mic),
       size: O.mic,
     });
   } else if (state === "listening") {
@@ -699,21 +980,43 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
       });
     }
   } else if (o.fit) {
-    const lines = o.fit.pages[pageAt(o.fit, t)]!;
-    const py = iy + (ch - lines.length * o.fit.lineHeight) / 2;
+    const f = o.fit;
+    const p = Math.min(paged(o) ? page(o, now)[0] : o.clock.part, f.parts.length - 1);
+    const lines = f.parts[p]!;
+    // The text at the top when it has a bar (the bubble keeps its largest part's size, so the
+    // bar stays where it is); without one a shorter text sits in the middle.
+    const py = withBar ? iy : iy + (ch - lines.length * f.lineHeight) / 2;
     lines.forEach((text, i) =>
       out.push({
         kind: "text",
         text,
         x: ix,
-        y: py + i * o.fit!.lineHeight,
-        size: o.fit!.size,
-        lineHeight: o.fit!.lineHeight,
+        y: py + i * f.lineHeight,
+        size: f.size,
+        lineHeight: f.lineHeight,
         color: K,
       }),
     );
+    if (withBar) {
+      // One segment a part: the earlier ones full, the one on show filling, the later empty.
+      const by = iy + fitLines(f) * f.lineHeight + O.barGap;
+      const n = Math.max(1, f.parts.length);
+      const sw = (w - 2 * O.padX - O.partGap * (n - 1)) / n;
+      const k = bar(o, now) ?? 0;
+      const snap = (v: number) => Math.round(v * 2) / 2;
+      for (let i = 0; i < n; i++) {
+        const sx = snap(ix + i * (sw + O.partGap));
+        const ww = snap(ix + i * (sw + O.partGap) + sw) - sx;
+        const r = O.barH / 2;
+        out.push({ kind: "rect", x: sx, y: by, w: ww, h: O.barH, r, fill: TRACK });
+        const fw = snap(ww * (i < p ? 1 : i === p ? k : 0));
+        if (fw >= 1) out.push({ kind: "rect", x: sx, y: by, w: fw, h: O.barH, r, fill: K });
+      }
+    }
   }
   if (state === "approval" && o.pills) {
+    // Yes is off until the last part of a question in parts has been on show.
+    const off = (i: number) => i === 1 && !seenAll(o, now);
     o.pills.forEach(({ label, w: tw }, i) => {
       const pw = Math.max(O.pillW, Math.round(tw) + 2 * O.pillPad);
       const px = O.pillX[i]! - pw / 2;
@@ -724,7 +1027,7 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         w: pw,
         h: O.pillH,
         r: O.pillH / 2,
-        fill: i === 0 ? K : W,
+        fill: i === 0 || off(i) ? K : W,
       });
       out.push({
         kind: "stroke",
@@ -734,6 +1037,7 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         h: O.pillH,
         r: O.pillH / 2,
         width: O.pillBorder,
+        color: off(i) ? DIM_ON_WHITE : W,
       });
       out.push({
         kind: "text",
@@ -742,12 +1046,30 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         y: O.pillTop + (O.pillH - O.lineHeights[0]!) / 2,
         size: O.textSizes[0]!,
         lineHeight: O.lineHeights[0]!,
-        color: i === 0 ? W : K,
+        color: off(i) ? DIM_ON_WHITE : i === 0 ? W : K,
       });
     });
   }
   return out;
 }
 
+/** The bubble's content size (`shrimp_core::overlay::Overlay::bubble`). */
+function content(o: OverlayState): [number, number] {
+  const state = o.talk.state;
+  if (state === "listening") return [levelW(), O.levelH];
+  if (state === "thinking" || !o.fit) return [O.dotsW, O.dotsH];
+  if (timed(o) || paged(o))
+    return [Math.max(o.fit.w, O.barMinW), fitLines(o.fit) * o.fit.lineHeight + O.barGap + O.barH];
+  return [o.fit.w, fitLines(o.fit) * o.fit.lineHeight];
+}
+
+/** The bubble's rectangle (without its ring). */
+export function bubbleRect(o: OverlayState) {
+  const [cw, ch] = content(o);
+  const w = Math.round(cw) + 2 * O.padX;
+  const h = ch + 2 * O.padY;
+  return { x: Math.round(SCREEN / 2 - w / 2), y: SCREEN - O.bubbleBottom - h, w, h };
+}
+
 /** The colours the overlay draws with (the dim is the scene's, `dim` of each colour). */
-export const OVERLAY_COLORS = { W, K, PALE, ORANGE, dim: O.dim };
+export const OVERLAY_COLORS = { W, K, PALE, TRACK, ORANGE, dim: O.dim };

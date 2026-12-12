@@ -54,8 +54,17 @@ pub const WRONG_MS: Ms = SPLASH.wrong_ms as Ms;
 pub const CELEBRATE_MS: Ms = SPLASH.celebrate_ms as Ms;
 /// The shrimp rises and sinks in the overlay's time.
 pub const RISE_MS: Ms = OVERLAY.rise_ms as Ms;
-/// "Here I am." stays the overlay's time for one line.
-pub const HERE_MS: Ms = OVERLAY.message_ms as Ms;
+/// "Here I am." stays a bubble's time for its words (design round 8: 1 s plus 70 ms a
+/// character, at least 2 s), as [`crate::overlay::show_ms`] gives it.
+pub const HERE_MS: Ms = {
+    let t = OVERLAY.read_ms as Ms + OVERLAY.char_ms as Ms * HERE.len() as Ms;
+    let min = OVERLAY.min_ms as Ms;
+    if t > min {
+        t
+    } else {
+        min
+    }
+};
 /// What the shrimp says when it arrives.
 pub const HERE: &str = "Here I am.";
 /// The empty state's step.

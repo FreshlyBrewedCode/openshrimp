@@ -17,7 +17,7 @@ Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in
 | ----------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig`                                                                                                    |
 | `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose` (with `rev?`, [Who owns the exchange](#who-owns-the-exchange)), `toggle`, `dismiss`; optional `n`                                                                                  |
-| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`; `rev?`)                                                                                                       |
+| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`; to a `paced` reply also `shown` and `hold`; `rev?`)                                                           |
 | `event`     | device → hub | voice: `listen-start` (the overlay listens; `format`, `rate` when audio follows), `listen-end` (send what was said; `text?` ≤ 500: the typed stand-in); see [Voice](#voice)                                                                             |
 | (binary)    | device → hub | an audio chunk: kind `0x01`, a sequence number, the audio (see [Voice](#voice))                                                                                                                                                                         |
 | `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                                                                                                                                  |
@@ -28,7 +28,7 @@ Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in
 | `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                                                                                                                       |
 | `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                                                                                                                                  |
 | `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection)                                                                                                                                                                                        |
-| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, for an approval `approval` (its id), `no` and `yes`; `mine?` and `rev?` per device (see [Talk](#talk))                                                                                      |
+| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, `paced?` (a reply on the device's clock), for an approval `approval` (its id), `no` and `yes`; `mine?` and `rev?` per device (see [Talk](#talk))                                            |
 | `stop`      | hub → device | stop streaming audio: `reason` `cap`, `refused`, `unavailable` or `busy` (see [Voice](#voice))                                                                                                                                                          |
 | `pairing`   | hub → device | `open`: a pairing window opened (`true`) or closed; to signed version 2 devices only (see [Pairing](#pairing-version-3), "Migrating a device paired the old way")                                                                                       |
 
@@ -100,6 +100,34 @@ bubble to that device alone, so it is never lost silently). Once it has replied 
 works on, the owner's listen is taken and its sentence waits for that turn's end (the hub shows
 `thinking` meanwhile; at most one waits; docs/agents/hub.md, "The next sentence right after a
 reply"). Nothing changes on the device for it.
+
+**The reply's clock** (design round 8, `R8Reply`): a `reply` with `paced: true` runs on the
+device's clock. The device shows it for its time on screen (1 s + 70 ms a character, at least
+2 s; a reply in parts, each part its own; `metrics.Overlay` in tokens.json) with a bar that
+fills, and tells the hub two things as `talk` answers (both name the `rev` they showed):
+
+- `shown`: the bar ran out on the last part. The hub does at once what its timer would do: a
+  reply that ends closes (while its turn still runs the brain works on, as after a closed
+  bubble), one that awaits turns to listening (while its turn runs: as soon as it ends). Only
+  the owner's `shown` counts (anyone's when nobody owns the exchange), and only for the words on
+  show (a `rev` from before them is an earlier bubble's).
+- `hold`: the person holds the bubble (a finger resting on the glass, the middle button), sent
+  once per hold after a tap's length (500 ms). The hub's timer waits 30 s longer than it was
+  due, once per reply: later holds do not move it again. Like `shown`, only the owner's `hold`
+  counts (anyone's when nobody owns the exchange), and only for the words on show. The device
+  runs on by itself after 30 s held and then says `shown`.
+
+The hub's own timer stays: the backstop for a lost `shown`, and the timing for firmware before
+round 8 (which never sees `paced` and says neither), at least as long as either clock needs.
+
+| Device \ hub            | hub before round 8                                    | hub with round 8                                                                  |
+| ----------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------- |
+| firmware before round 8 | as before                                             | ignores `paced` (serde drops unknown fields); the hub's timer closes it as before |
+| firmware with round 8   | no `paced`: the bar runs, the device says nothing new | the rules above                                                                   |
+
+A hub before round 8 would refuse `shown` and `hold` (its schema is strict), so a device says
+them only on a reply that carries `paced`. From a device that may not talk they are dropped
+without a word (it shows the bubble too).
 
 **An approval's question** is written by the hub, never by the model (docs/agents/hub.md,
 "Approval questions"). `text` is the bubble's: a short headline in plain words ("Send mail to

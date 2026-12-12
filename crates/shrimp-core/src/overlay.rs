@@ -14,9 +14,11 @@
 //!   question, No / Yes pills at the top edge under the side buttons) and `error` (a short calm
 //!   bubble), the last three with a tail: the shrimp speaks.
 //! - **Buttons** while it is open ([`Overlay::press`]): listening, left dismisses and middle
-//!   sends (`listen-end`); thinking, left dismisses; a reply that ends goes on any press; a reply
-//!   that awaits goes on left, and middle listens at once; an approval takes left for No and
-//!   right for Yes (middle does nothing); an error goes on any press. Everything else does
+//!   sends (`listen-end`); thinking, left dismisses; a reply that ends goes on left and right,
+//!   and middle holds it (again: it goes on); a part with more to come turns to the next on
+//!   right (design round 8); a reply that awaits goes on left, and middle listens at once; an
+//!   approval takes left for No and right for Yes (middle does nothing); an error goes on any
+//!   press. Everything else does
 //!   nothing: the presses never reach the scene underneath. After the spoken playtest: a middle
 //!   press within [`SECOND_PRESS_MS`] of this device's listen opening is a double press's second
 //!   one and does nothing, and on a listening this device only shows (another device's, or the
@@ -37,12 +39,26 @@
 //!   a listening overlay after `silenceMs` without speech (only on the device that opened it or
 //!   sent last: it says `dismiss`), closing an error bubble after `errorMs` (it says nothing:
 //!   the hub closes its own errors too, and one it sent only to this device, a refusal, must not
-//!   be answered) and paging a long text. The hub owns the exchange: how long a reply stays,
-//!   when a reply that awaits turns to listening, the approval's time-out.
+//!   be answered) and **a reply's clock** (design round 8): the device knows the reply's parts
+//!   and is the one that pauses, so it runs the bar and tells a hub that says `paced` when the
+//!   reply has been shown (`talk` `shown`) and when a person holds it (`talk` `hold`). The hub
+//!   owns the exchange: closing it, turning a reply that awaits to listening (on `shown`, or by
+//!   its own generous timer), the approval's time-out.
+//! - **Time on screen** ([`show_ms`]): `readMs` (1 s, to find the words) plus `charMs` (70 ms)
+//!   a character, never under `minMs` (2 s); in parts, each part its own. A bubble that goes on
+//!   by itself carries **the bar** under its text: `barH` high, filling left to right in steps
+//!   of `barStepMs`, one segment per part (P2: the bar is the count). When it is full the bubble
+//!   closes, turns to the next part, or (a reply that awaits) the hub opens the listen.
+//! - **Hold:** a finger on the glass ([`Overlay::finger`]) or the middle button holds the bar;
+//!   letting go runs it on with at least `holdLeftMs` left; a held bubble runs on by itself after
+//!   `holdMs`. No pause mark (the user's call: it would make the layout jump).
 //! - **Long text** ([`fit`]): three lines of 17 in 176 units; else four lines of 15 (the floor);
-//!   else pages of four lines of 15 that turn by themselves at reading pace (a message's time
-//!   per page: `messageMs` + `lineMs` per further line) and start again, a page that goes on
-//!   ending in " …". The bubble keeps the width of its widest page.
+//!   else parts of three lines of 17 (F2), at most `parts`, each shown once; a part ends where a
+//!   sentence ends when the rest still fits the parts that are left, and a last part that cannot
+//!   hold the rest ends in " …". The bubble keeps the size of its largest part, the text at its
+//!   top, so the bar never moves.
+//! - **Icons in a bubble** ([`icon_y`]): centred between the bubble's top edge and its bar, or
+//!   its bottom edge when it has none.
 //!
 //! Cheap on purpose (the C6): after the entrance only the shrimp's eye, the dots (a 46 × 14 box
 //! three times a second), the level or a page of text change; the firmware redraws only the
@@ -100,22 +116,44 @@ pub const LINK_LOST: &str = "I lost the connection. Try again.";
 pub const RISE_MS: Ms = O.rise_ms as Ms;
 /// The thinking dots step this often (four steps: each dot, then a beat with none).
 pub const DOT_STEP_MS: Ms = O.dot_step_ms as Ms;
-/// A message's time: this for its first line, [`LINE_MS`] for every further one.
-pub const MESSAGE_MS: Ms = O.message_ms as Ms;
-pub const LINE_MS: Ms = O.line_ms as Ms;
+/// A bubble that goes on by itself stays this long to find the words…
+pub const READ_MS: Ms = O.read_ms as Ms;
+/// …plus this for every character…
+pub const CHAR_MS: Ms = O.char_ms as Ms;
+/// …and never less than this (design round 8, "Time on screen").
+pub const MIN_MS: Ms = O.min_ms as Ms;
+/// A reply has at most this many parts (F2: three lines of 17 each).
+pub const PARTS: usize = O.parts as usize;
+/// The bar steps this often (linear).
+pub const BAR_STEP_MS: Ms = O.bar_step_ms as Ms;
+/// A held bubble runs on by itself after this long…
+pub const HOLD_MS: Ms = O.hold_ms as Ms;
+/// …and letting go leaves it at least this long.
+pub const HOLD_LEFT_MS: Ms = O.hold_left_ms as Ms;
+/// A hold is told to the hub once it has lasted a tap's length (a tap holds for a moment too).
+pub const HOLD_SAID_MS: Ms = crate::touch::TAP_MS;
 /// While the shrimp moves, a frame this often (30 fps).
 pub const FRAME_MS: Ms = 33;
 
 const W: Color = color::WARM_WHITE;
 const K: Color = color::BLACK;
 const PALE: Color = color::PALE;
+const TRACK: Color = color::TRACK_ON_WHITE;
 const ORANGE: Color = color::ORANGE;
 /// What a page that goes on ends with.
 pub const MORE: &str = " …";
 
-/// How long a text of `lines` lines stays on screen (a page of a long one, too).
-pub fn message_ms(lines: usize) -> Ms {
-    MESSAGE_MS + LINE_MS * (lines.max(1) as Ms - 1)
+/// How long a text stays on screen: [`READ_MS`] plus [`CHAR_MS`] a character, at least
+/// [`MIN_MS`] (each part of a long reply its own).
+pub fn show_ms(text: &str) -> Ms {
+    (READ_MS + CHAR_MS * text.chars().count() as Ms).max(MIN_MS)
+}
+
+/// Where an icon `size` high sits in a bubble (design round 8's rule): its top, centred between
+/// the bubble's top edge `top` and `below`, the top of its bar (its bottom edge when it has
+/// none).
+pub fn icon_y(top: f32, below: f32, size: f32) -> f32 {
+    (top + below - size) / 2.0
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -178,58 +216,29 @@ impl DoublePress {
 // ---------------------------------------------------------------------------------------------
 // Text that fits the bubble
 
-/// A text laid out for the bubble: its size, and its lines page by page.
+/// A text laid out for the bubble: its size, and its lines part by part.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fit {
     pub size: f32,
     pub line_height: f32,
-    /// Pages of lines (one page when it fits); a page that goes on ends in [`MORE`].
-    pub pages: Vec<Vec<String>>,
-    /// Each line's width, as `pages`.
+    /// Parts of lines (one part when it fits one bubble); a last part that cannot hold the
+    /// rest ends in [`MORE`].
+    pub parts: Vec<Vec<String>>,
+    /// Each line's width, as `parts`.
     pub widths: Vec<Vec<f32>>,
-    /// The widest line of all pages (the bubble keeps it while it pages).
+    /// The widest line of all parts (the bubble keeps it from part to part).
     pub w: f32,
 }
 
 impl Fit {
-    /// The lines of the most lines a page has.
+    /// The lines of the part with the most.
     pub fn lines(&self) -> usize {
-        self.pages.iter().map(Vec::len).max().unwrap_or(0)
+        self.parts.iter().map(Vec::len).max().unwrap_or(0)
     }
 
-    /// Which page shows `t` ms after the text appeared: each stays a message's time of its
-    /// lines, then the next, round again.
-    pub fn page_at(&self, t: Ms) -> usize {
-        let total: Ms = self.pages.iter().map(|p| message_ms(p.len())).sum();
-        if self.pages.len() < 2 || total <= 0 {
-            return 0;
-        }
-        let mut t = t.max(0) % total;
-        for (i, p) in self.pages.iter().enumerate() {
-            let d = message_ms(p.len());
-            if t < d {
-                return i;
-            }
-            t -= d;
-        }
-        0
-    }
-
-    /// When the page after the one at `t` (ms after the text appeared) turns, in the same ms.
-    pub fn next_turn(&self, t: Ms) -> Option<Ms> {
-        if self.pages.len() < 2 {
-            return None;
-        }
-        let total: Ms = self.pages.iter().map(|p| message_ms(p.len())).sum();
-        let round_start = t.max(0) - t.max(0) % total;
-        let mut at = round_start;
-        for p in &self.pages {
-            at += message_ms(p.len());
-            if at > t {
-                return Some(at);
-            }
-        }
-        Some(round_start + total)
+    /// How long part `i` stays ([`show_ms`] of its words).
+    pub fn part_ms(&self, i: usize) -> Ms {
+        self.parts.get(i).map_or(0, |p| show_ms(&p.join(" ")))
     }
 }
 
@@ -280,16 +289,24 @@ fn wrap(text: &str, s: &TextStyle, m: &dyn Measure, max: impl Fn(usize) -> f32) 
     lines
 }
 
+/// A word that ends a sentence (a closing quote or bracket may follow its mark).
+fn ends_sentence(w: &str) -> bool {
+    w.trim_end_matches(['"', '\'', '”', '’', ')'])
+        .ends_with(['.', '!', '?', '…'])
+}
+
 /// Lays a text out for the bubble: three lines of 17 within 176 units; else four of 15 (the
-/// floor); else pages of four lines of 15, each that goes on ending in [`MORE`].
+/// floor); else parts of three lines of 17 (design round 8's F2), at most [`PARTS`]. A part ends
+/// where a sentence ends when the rest still fits the parts that are left; else it holds as many
+/// words as its three lines take. A last part that cannot hold the rest ends in [`MORE`].
 pub fn fit(text: &str, m: &dyn Measure) -> Fit {
     let width = O.text_width;
     let sizes = O.text_sizes;
     let n = sizes.len();
     let at = |i: usize| (sizes[i], O.line_heights[i], O.lines[i] as usize);
-    let done = |size: f32, lh: f32, pages: Vec<Vec<String>>| {
+    let done = |size: f32, lh: f32, parts: Vec<Vec<String>>| {
         let s = style(size);
-        let widths: Vec<Vec<f32>> = pages
+        let widths: Vec<Vec<f32>> = parts
             .iter()
             .map(|p| p.iter().map(|l| m.width(l, &s)).collect())
             .collect();
@@ -297,7 +314,7 @@ pub fn fit(text: &str, m: &dyn Measure) -> Fit {
         Fit {
             size,
             line_height: lh,
-            pages,
+            parts,
             widths,
             w,
         }
@@ -309,31 +326,56 @@ pub fn fit(text: &str, m: &dyn Measure) -> Fit {
             return done(size, lh, alloc::vec![l]);
         }
     }
-    let (size, lh, per) = at(n - 1);
+    let (size, lh, per) = at(0);
     let s = style(size);
-    let more = m.width(MORE, &s);
-    let l = wrap(text, &s, m, |i| {
-        if i % per == per - 1 {
-            width - more
-        } else {
-            width
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let lines_of = |w: &[&str]| wrap(&w.join(" "), &s, m, |_| width);
+    let mut parts: Vec<Vec<String>> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let rest = &words[i..];
+        let all = lines_of(rest);
+        if all.len() <= per {
+            parts.push(all);
+            break;
         }
-    });
-    let count = l.len().div_ceil(per);
-    let pages: Vec<Vec<String>> = l
-        .chunks(per)
-        .enumerate()
-        .map(|(i, c)| {
-            let mut p: Vec<String> = c.to_vec();
-            if i + 1 < count {
-                if let Some(last) = p.last_mut() {
-                    last.push_str(MORE);
+        if parts.len() + 1 >= PARTS {
+            // The last part: as much as three lines hold, then " …".
+            let more = m.width(MORE, &s);
+            let mut l = wrap(&rest.join(" "), &s, m, |k| {
+                if k + 1 == per {
+                    width - more
+                } else {
+                    width
                 }
+            });
+            l.truncate(per);
+            if let Some(last) = l.last_mut() {
+                last.push_str(MORE);
             }
-            p
-        })
-        .collect();
-    done(size, lh, pages)
+            parts.push(l);
+            break;
+        }
+        // The most words its lines take…
+        let mut k = 1;
+        for j in (1..rest.len()).rev() {
+            if lines_of(&rest[..j]).len() <= per {
+                k = j;
+                break;
+            }
+        }
+        // …or fewer, to the end of a sentence, when the rest still fits the parts left.
+        let left = (PARTS - parts.len() - 1) * per;
+        if let Some(j) = (1..=k)
+            .rev()
+            .find(|&j| ends_sentence(rest[j - 1]) && lines_of(&rest[j..]).len() <= left)
+        {
+            k = j;
+        }
+        parts.push(lines_of(&rest[..k]));
+        i += k;
+    }
+    done(size, lh, parts)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -361,6 +403,27 @@ impl Rise {
     fn moving(&self, now: Ms) -> bool {
         self.linear(now) != self.to
     }
+}
+
+/// A bubble's own clock (design round 8): the part on show, its time, the hold.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Clock {
+    /// The part on show.
+    part: usize,
+    /// When the part's time began (moved on by a hold).
+    at: Ms,
+    /// Held since then (a finger on the glass, the middle button).
+    held: Option<Ms>,
+    /// A finger rests on the glass.
+    finger: bool,
+    /// The middle button holds it.
+    button: bool,
+    /// The hub has been told of this hold (`hold`), once a tap's length has passed.
+    hold_said: bool,
+    /// The hub has been told the reply was shown (`shown`).
+    said: bool,
+    /// An approval in parts: its last part has been on show (Yes answers from then on).
+    seen: bool,
 }
 
 /// The overlay as the device shows it: the hub's talk state, or the device's own step ahead of
@@ -403,6 +466,8 @@ pub struct Overlay {
     own: bool,
     /// The revision of the hub's last `talk` (#100): answers name it. None from an older hub.
     hub_rev: Option<u32>,
+    /// A reply's clock: its parts, its bar, the hold (design round 8).
+    clock: Clock,
 }
 
 impl Overlay {
@@ -484,6 +549,22 @@ impl Overlay {
         if t == self.talk {
             return;
         }
+        // The same words again (a new revision, the turn's end, `mine` changing): the bubble and
+        // its clock go on as they are.
+        let words = matches!(
+            t.state,
+            TalkState::Reply | TalkState::Approval | TalkState::Error
+        );
+        if words
+            && t.state == self.talk.state
+            && t.text == self.talk.text
+            && t.awaits == self.talk.awaits
+            && t.approval == self.talk.approval
+            && (self.fit.is_some() || m.is_none() || t.text.is_none())
+        {
+            self.talk = t;
+            return;
+        }
         let was = self.open();
         let listened = self.talk.state == TalkState::Listening;
         self.since = now;
@@ -525,6 +606,169 @@ impl Overlay {
         if !open {
             self.mine = false;
         }
+        // The clock starts once the bubble shows (the shrimp up).
+        let start = if self.rise.moving(now) && self.rise.to > 0.0 {
+            self.rise.at + (RISE_MS as f32 * (1.0 - self.rise.from)) as Ms
+        } else {
+            now
+        };
+        self.clock = Clock {
+            at: start,
+            ..Clock::default()
+        };
+    }
+
+    // ---------- a reply's clock (design round 8) ----------
+
+    /// The bubble goes on by itself, with its bar: a reply with words.
+    fn timed(&self) -> bool {
+        self.talk.state == TalkState::Reply && self.fit.is_some()
+    }
+
+    /// How many parts the text on show has.
+    pub fn parts(&self) -> usize {
+        self.fit.as_ref().map_or(0, |f| f.parts.len())
+    }
+
+    /// The part on show (0 for one bubble).
+    pub fn part(&self) -> usize {
+        self.clock.part
+    }
+
+    fn part_ms(&self) -> Ms {
+        self.fit.as_ref().map_or(0, |f| f.part_ms(self.clock.part))
+    }
+
+    fn elapsed(&self, now: Ms) -> Ms {
+        (self.clock.held.unwrap_or(now) - self.clock.at).max(0)
+    }
+
+    /// The bubble is held (a finger on the glass, the middle button).
+    pub fn held(&self) -> bool {
+        self.clock.held.is_some()
+    }
+
+    /// How far the bar of the part on show has filled at `now` (0…1, in steps of
+    /// [`BAR_STEP_MS`]); None: no bar.
+    pub fn bar(&self, now: Ms) -> Option<f32> {
+        if self.paged() {
+            let (p, at) = self.page(now);
+            let d = self.fit.as_ref().map_or(0, |f| f.part_ms(p));
+            let e = ((now - at).max(0) / BAR_STEP_MS * BAR_STEP_MS).min(d);
+            return Some(if d > 0 { e as f32 / d as f32 } else { 1.0 });
+        }
+        if !self.timed() {
+            return None;
+        }
+        let d = self.part_ms();
+        let e = (self.elapsed(now) / BAR_STEP_MS * BAR_STEP_MS).min(d);
+        Some(if d > 0 { e as f32 / d as f32 } else { 1.0 })
+    }
+
+    /// An answer that only a hub which runs on the device's clock reads (`paced`).
+    fn paced(&self, answer: &'static str) -> Option<Event> {
+        self.talk.paced.then_some(Event::Talk {
+            answer,
+            approval: None,
+            rev: self.hub_rev,
+        })
+    }
+
+    fn hold_on(&mut self, now: Ms) {
+        if self.clock.held.is_none() && self.timed() {
+            self.clock.held = Some(now);
+            self.clock.hold_said = false;
+        }
+    }
+
+    /// Lets go unless something still holds it: the bar runs on with at least
+    /// [`HOLD_LEFT_MS`] left.
+    fn hold_off(&mut self, now: Ms) {
+        if self.clock.finger || self.clock.button {
+            return;
+        }
+        if let Some(h) = self.clock.held.take() {
+            self.clock.at += now - h;
+            if self.part_ms() - (now - self.clock.at) < HOLD_LEFT_MS {
+                self.clock.at = now + HOLD_LEFT_MS - self.part_ms();
+            }
+        }
+    }
+
+    /// A finger came down on the glass (`true`) or left it: while a bubble with a bar shows,
+    /// a finger that rests holds it (round 7's one exception: touch has no hold elsewhere).
+    /// The firmware passes the contact's start and its lift; a tap holds for a moment, then
+    /// acts as its gesture says ([`Overlay::touch`]).
+    pub fn finger(&mut self, down: bool, now: Ms) {
+        if down && self.timed() {
+            self.clock.finger = true;
+            self.hold_on(now);
+        } else if !down {
+            self.clock.finger = false;
+            self.hold_off(now);
+        }
+    }
+
+    fn next_part(&mut self, now: Ms) {
+        self.clock.part += 1;
+        self.clock.at = now;
+        self.clock.button = false;
+        self.clock.held = self.clock.finger.then_some(now);
+        self.clock.hold_said = false;
+    }
+
+    /// The reply's clock at `now`: a hold told to the hub, a hold run out, the next part, the
+    /// end (a reply that ends closes; one that awaits says `shown` and waits for the hub).
+    fn tick(&mut self, now: Ms) -> Option<Event> {
+        if let Some(h) = self.clock.held {
+            if now - h >= HOLD_MS {
+                // Not held forever: it runs on by itself; the finger holds again only after it
+                // has lifted.
+                self.clock.finger = false;
+                self.clock.button = false;
+                self.hold_off(now);
+            } else {
+                if !self.clock.hold_said && now - h >= HOLD_SAID_MS {
+                    self.clock.hold_said = true;
+                    return self.paced("hold");
+                }
+                return None;
+            }
+        }
+        let d = self.part_ms();
+        if self.elapsed(now) < d {
+            return None;
+        }
+        if self.clock.part + 1 < self.parts() {
+            let end = self.clock.at + d;
+            self.next_part(end);
+            return None;
+        }
+        if self.talk.awaits {
+            if self.clock.said {
+                return None;
+            }
+            self.clock.said = true;
+            return self.paced("shown");
+        }
+        let e = self.paced("shown");
+        self.close(now);
+        e
+    }
+
+    /// When the reply's clock changes the picture or the state next.
+    fn tick_at(&self, now: Ms) -> Option<Ms> {
+        if let Some(h) = self.clock.held {
+            let said = (!self.clock.hold_said).then_some(h + HOLD_SAID_MS);
+            return Some(said.map_or(h + HOLD_MS, |s| s.min(h + HOLD_MS)));
+        }
+        let d = self.part_ms();
+        let e = self.elapsed(now);
+        if e >= d {
+            return (!(self.talk.awaits && self.clock.said)).then_some(now);
+        }
+        let at = self.clock.at.max(now - e);
+        Some((at + (e / BAR_STEP_MS + 1) * BAR_STEP_MS).min(at + d))
     }
 
     /// The hub's `talk`. `m` measures the text. Some(`listen-start`) when the hub turned the
@@ -738,8 +982,31 @@ impl Overlay {
             (TalkState::Reply, Top) => self.dismiss(now),
             (TalkState::Reply, Middle) if self.talk.awaits => Some(self.begin(now)),
             (TalkState::Reply, _) if self.talk.awaits => None,
+            // Design round 8: the middle button holds a reply (again: it goes on)…
+            (TalkState::Reply, Middle) if self.timed() => {
+                self.clock.button = !self.clock.button;
+                if self.clock.button {
+                    self.hold_on(now);
+                } else {
+                    self.hold_off(now);
+                }
+                None
+            }
+            // …and right turns to the next part while there is one.
+            (TalkState::Reply, Bottom) if self.clock.part + 1 < self.parts() => {
+                self.next_part(now);
+                None
+            }
             (TalkState::Reply, _) => self.dismiss(now),
-            (TalkState::Approval, Middle) => None,
+            // An approval in parts: the middle button turns to the next (they turn by
+            // themselves too), and Yes answers only once the last part has been on show.
+            (TalkState::Approval, Middle) => {
+                if self.paged() {
+                    self.turn(now);
+                }
+                None
+            }
+            (TalkState::Approval, Bottom) if !self.seen_all(now) => None,
             (TalkState::Approval, b) => {
                 let approval = self.talk.approval.clone();
                 self.set(Talk::of(TalkState::Thinking), now, None);
@@ -773,6 +1040,7 @@ impl Overlay {
                 self.close(now);
                 None
             }
+            TalkState::Reply if self.timed() => self.tick(now),
             _ => None,
         }
     }
@@ -793,11 +1061,14 @@ impl Overlay {
                 [silence, cap, cue].into_iter().flatten().min()
             }
             TalkState::Error => Some(self.since + ERROR_MS),
-            TalkState::Reply | TalkState::Approval => self
-                .fit
-                .as_ref()
-                .and_then(|f| f.next_turn(t))
-                .map(|d| self.since + d),
+            TalkState::Reply if self.timed() => self.tick_at(now),
+            TalkState::Approval if self.paged() => {
+                let (p, at) = self.page(now);
+                let d = self.fit.as_ref().map_or(0, |f| f.part_ms(p));
+                let e = (now - at).max(0);
+                Some((at + (e / BAR_STEP_MS + 1) * BAR_STEP_MS).min(at + d))
+            }
+            TalkState::Reply | TalkState::Approval => None,
         }
     }
 
@@ -841,6 +1112,11 @@ impl Overlay {
             TalkState::Listening => (level_w(), O.level_h),
             TalkState::Thinking => (O.dots_w, O.dots_h),
             _ => match &self.fit {
+                // A reply's bar: under the text, as wide as the text (at least `barMinW`).
+                Some(f) if self.timed() || self.paged() => (
+                    f.w.max(O.bar_min_w),
+                    f.lines() as f32 * f.line_height + O.bar_gap + O.bar_h,
+                ),
                 Some(f) => (f.w, f.lines() as f32 * f.line_height),
                 None => (O.dots_w, O.dots_h),
             },
@@ -860,8 +1136,10 @@ impl Overlay {
     /// | ------------------------- | ------------------------------------------------------------ |
     /// | listens                   | a tap on the bubble sends (middle); a flick down dismisses   |
     /// | thinks                    | a flick down dismisses                                       |
-    /// | shows a reply that ends   | a tap anywhere or a flick down sends it away                 |
+    /// | shows a reply that ends   | a tap anywhere or a flick down sends it away (a part with more to come: a tap turns to the next) |
     /// | shows a reply that awaits | a flick down dismisses (listening again stays on the button) |
+    ///
+    /// A finger that rests on a bubble with a bar holds it ([`Overlay::finger`]).
     /// | asks for approval         | a tap on a pill answers (each pill answers from its half of the top band, 120 × 46) |
     /// | shows an error            | a tap anywhere or a flick down closes it                     |
     ///
@@ -880,7 +1158,10 @@ impl Overlay {
             TalkState::Idle => None,
             TalkState::Approval => tap.and_then(|(x, y)| {
                 let [no, yes] = crate::touch::rules::pill_areas();
-                if no.contains(x, y) {
+                // A tap on the bubble of an approval in parts turns to the next part.
+                if self.paged() && self.bubble().1.contains(x, y) {
+                    Some(Middle)
+                } else if no.contains(x, y) {
                     Some(Top)
                 } else if yes.contains(x, y) {
                     Some(Bottom)
@@ -894,6 +1175,7 @@ impl Overlay {
             },
             TalkState::Reply if self.talk.awaits => down.then_some(Top),
             TalkState::Thinking => down.then_some(Top),
+            TalkState::Reply if tap.is_some() && self.clock.part + 1 < self.parts() => Some(Bottom),
             TalkState::Reply | TalkState::Error => (down || tap.is_some()).then_some(Top),
         }?;
         self.press(b, now)
@@ -933,7 +1215,8 @@ impl Overlay {
                 // No speech yet in this listen: the microphone, in the middle of the bubble
                 // (the same bubble as the level's, so the first word changes only its inside).
                 let mx = ix + (level_w() - O.mic) / 2.0;
-                let my = iy + (O.level_h - O.mic) / 2.0;
+                // The icon rule: centred between the top edge and the bottom edge (no bar).
+                let my = icon_y(y, y + h, O.mic);
                 l.cmds.push(Cmd::Glyph {
                     glyph: GlyphId::Mic,
                     rect: PxRect::from_units(mx, my, O.mic, O.mic),
@@ -969,10 +1252,22 @@ impl Overlay {
             TalkState::Thinking => push_dots(l, ix, iy, ((t / DOT_STEP_MS) % 4) as usize),
             _ => {
                 if let Some(f) = &self.fit {
-                    let p = f.page_at(t);
-                    let lines = &f.pages[p];
-                    // A shorter page (the last) sits in the middle of the bubble.
-                    let iy = iy + (ch - lines.len() as f32 * f.line_height) / 2.0;
+                    let p = if self.paged() {
+                        self.page(now).0
+                    } else {
+                        self.clock.part
+                    };
+                    let p = p.min(f.parts.len().saturating_sub(1));
+                    let lines = &f.parts[p];
+                    // The text at the top: the bubble keeps its largest part's size, so the bar
+                    // stays where it is from part to part. Without a bar a shorter text sits in
+                    // the middle.
+                    let bar = self.timed() || self.paged();
+                    let iy = if bar {
+                        iy
+                    } else {
+                        iy + (ch - lines.len() as f32 * f.line_height) / 2.0
+                    };
                     for (i, s) in lines.iter().enumerate() {
                         push_line(
                             l,
@@ -985,6 +1280,10 @@ impl Overlay {
                             K,
                         );
                     }
+                    if bar {
+                        let by = iy + f.lines() as f32 * f.line_height + O.bar_gap;
+                        self.push_bar(l, ix, by, w - 2.0 * O.pad_x, now);
+                    }
                 }
             }
         }
@@ -992,13 +1291,19 @@ impl Overlay {
             for (i, (label, tw)) in pills.iter().enumerate() {
                 let pw = O.pill_w.max(round(*tw) + 2.0 * O.pill_pad);
                 let px = O.pill_x[i] - pw / 2.0;
-                let (bg, fg) = if i == 0 { (K, W) } else { (W, K) };
+                // Yes is off until the last part of a question in parts has been on show.
+                let off = i == 1 && !self.seen_all(now);
+                let (bg, fg, line) = match i {
+                    _ if off => (K, color::DIM_ON_WHITE, color::DIM_ON_WHITE),
+                    0 => (K, W, W),
+                    _ => (W, K, W),
+                };
                 fill(l, px, O.pill_top, pw, O.pill_h, O.pill_h / 2.0, bg);
                 l.cmds.push(Cmd::Stroke {
                     rect: PxRect::from_units(px, O.pill_top, pw, O.pill_h),
                     radius: to_fx(O.pill_h / 2.0, SCALE),
                     width: to_fx(O.pill_border, SCALE),
-                    color: W,
+                    color: line,
                     alpha: 255,
                 });
                 let size = O.text_sizes[0];
@@ -1013,6 +1318,94 @@ impl Overlay {
                     lh,
                     fg,
                 );
+            }
+        }
+    }
+}
+
+impl Overlay {
+    /// An approval longer than one bubble (an older hub's, without the header; the review of
+    /// round 8): its parts turn by themselves, each its time on screen and then from the first
+    /// again, the bar's segments counting them; the middle button (a tap on the bubble) turns
+    /// to the next at once. Yes answers only once the last part has been on show; No always.
+    fn paged(&self) -> bool {
+        self.talk.state == TalkState::Approval && self.parts() > 1
+    }
+
+    /// The approval's part on show at `now`, and when it began.
+    fn page(&self, now: Ms) -> (usize, Ms) {
+        let (mut p, mut at) = (self.clock.part, self.clock.at);
+        let Some(f) = self.fit.as_ref().filter(|_| self.paged()) else {
+            return (p, at);
+        };
+        let n = f.parts.len();
+        let cycle: Ms = (0..n).map(|i| f.part_ms(i)).sum();
+        if cycle <= 0 {
+            return (p, at);
+        }
+        if now - at >= cycle {
+            at += (now - at) / cycle * cycle;
+        }
+        loop {
+            let d = f.part_ms(p);
+            if now < at + d {
+                return (p, at);
+            }
+            at += d;
+            p = (p + 1) % n;
+        }
+    }
+
+    /// Every part of the approval on show has been on screen by `now` (one part: always).
+    pub fn seen_all(&self, now: Ms) -> bool {
+        let Some(f) = self.fit.as_ref().filter(|_| self.paged()) else {
+            return true;
+        };
+        if self.clock.seen {
+            return true;
+        }
+        let to_last: Ms = (self.clock.part..f.parts.len() - 1)
+            .map(|i| f.part_ms(i))
+            .sum();
+        now >= self.clock.at + to_last
+    }
+
+    /// The person turns the approval to its next part.
+    fn turn(&mut self, now: Ms) {
+        let seen = self.seen_all(now);
+        let n = self.parts();
+        self.clock.part = (self.page(now).0 + 1) % n;
+        self.clock.at = now;
+        self.clock.seen = seen || self.clock.part + 1 == n;
+    }
+
+    /// The reply's bar at (`x`, `y`), `w` wide: one segment per part, the earlier ones full,
+    /// the one on show filling, the later ones empty (P2: the bar is the count).
+    fn push_bar(&self, l: &mut DisplayList, x: f32, y: f32, w: f32, now: Ms) {
+        let n = self.parts().max(1);
+        let gap = O.part_gap;
+        let sw = (w - gap * (n - 1) as f32) / n as f32;
+        let frac = self.bar(now).unwrap_or(0.0);
+        let part = if self.paged() {
+            self.page(now).0
+        } else {
+            self.clock.part
+        };
+        let r = O.bar_h / 2.0;
+        // Whole pixels, so a step of the bar changes one column strip's rows only.
+        let snap = |v: f32| round(v * SCALE) / SCALE;
+        for i in 0..n {
+            let sx = snap(x + i as f32 * (sw + gap));
+            let sw = snap(x + i as f32 * (sw + gap) + sw) - sx;
+            fill(l, sx, y, sw, O.bar_h, r, TRACK);
+            let k = match i.cmp(&part) {
+                core::cmp::Ordering::Less => 1.0,
+                core::cmp::Ordering::Equal => frac,
+                core::cmp::Ordering::Greater => 0.0,
+            };
+            let fw = snap(sw * k);
+            if fw >= 1.0 {
+                fill(l, sx, y, fw, O.bar_h, r, K);
             }
         }
     }

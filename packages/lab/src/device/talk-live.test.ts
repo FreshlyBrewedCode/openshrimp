@@ -281,8 +281,9 @@ describe("the device and the hub together: the first spoken playtest's listens",
     // Nothing but the listen's start went out: no listen-end, no dismiss.
     expect(device.said.map((e) => e.kind)).toEqual(["listen-start"]);
     expect(spoken(brain().sent)).toEqual(["a long story"]);
-    // No silence timer runs after it.
-    expect(poll(device.o, clock.now() + SILENCE_MS * 2)[1]).toBe(null);
+    // No silence timer runs after it (the reply's own clock only says it was shown).
+    const late = poll(device.o, clock.now() + SILENCE_MS * 2)[1];
+    expect(late === null || (late.kind === "talk" && late.answer === "shown")).toBe(true);
     // The next listen works, once the turn is over (a listen while it runs is refused as busy).
     await until("the brain's turn ended", () => !serving.talk.busy);
     hear.text = "and then";

@@ -120,8 +120,11 @@ fn thinking_left_dismisses_and_nothing_else_does_anything() {
 }
 
 #[test]
-fn a_reply_that_ends_goes_on_any_press() {
-    for b in [Button::Top, Button::Middle, Button::Bottom] {
+fn a_reply_that_ends_goes_on_left_and_right_and_middle_holds_it() {
+    let mut o = showing(reply("Pasta timer set: 12 minutes.", false));
+    assert_eq!(o.press(Button::Middle, 10), None);
+    assert!(o.open() && o.held());
+    for b in [Button::Top, Button::Bottom] {
         let mut o = showing(reply("Pasta timer set: 12 minutes.", false));
         assert_eq!(o.press(b, 10), dismiss(), "{b:?}");
         assert!(!o.open());
@@ -287,8 +290,8 @@ fn a_short_text_is_three_lines_of_17_or_fewer() {
     );
     assert_eq!(f.size, 17.0);
     assert_eq!(f.line_height, 21.0);
-    assert_eq!(f.pages.len(), 1);
-    assert!(f.lines() <= 3, "{:?}", f.pages);
+    assert_eq!(f.parts.len(), 1);
+    assert!(f.lines() <= 3, "{:?}", f.parts);
     assert!(f.w <= 176.0);
 }
 
@@ -298,59 +301,97 @@ fn a_longer_text_takes_the_floor_of_15_in_four_lines() {
     let f = fit(t, &M);
     assert_eq!(f.size, 15.0);
     assert_eq!(f.line_height, 19.0);
-    assert_eq!(f.pages.len(), 1, "{:?}", f.pages);
+    assert_eq!(f.parts.len(), 1, "{:?}", f.parts);
     assert!(f.lines() <= 4);
-    assert_eq!(f.pages[0].join(" "), t);
+    assert_eq!(f.parts[0].join(" "), t);
 }
 
 #[test]
-fn the_longest_text_pages_and_each_page_that_goes_on_says_so() {
-    let t = "I moved the dentist to Thursday at 10, told Sam you will be late, and set a reminder for the train at 8:40 so you have time to pack the bag.";
-    assert!(t.len() <= 140);
+fn the_longest_text_comes_in_parts_of_three_lines_of_17_cut_at_sentences() {
+    // Design round 8's F2 board: the reply of 130 characters in three parts.
+    let t = "Three new mails. The school wrote about Friday's trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.";
     let f = fit(t, &M);
-    assert_eq!(f.size, 15.0);
-    assert_eq!(f.pages.len(), 2, "{:?}", f.pages);
-    // The lab's `overlay.test.ts` lays it out the same.
-    assert_eq!(f.pages.iter().map(Vec::len).collect::<Vec<_>>(), vec![4, 3]);
-    assert!(f.pages.iter().all(|p| p.len() <= 4));
-    assert!(f.pages[0].last().unwrap().ends_with(MORE));
-    assert!(!f.pages[1].last().unwrap().ends_with(MORE));
-    let joined = f
-        .pages
-        .iter()
-        .flatten()
-        .map(|l| l.trim_end_matches(MORE).to_string())
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert_eq!(joined, t);
-    for (p, ws) in f.pages.iter().zip(&f.widths) {
+    assert_eq!(f.size, 17.0);
+    assert_eq!(f.line_height, 21.0);
+    let parts: Vec<String> = f.parts.iter().map(|p| p.join(" ")).collect();
+    assert_eq!(
+        parts,
+        vec![
+            "Three new mails. The school wrote about Friday's trip.",
+            "One is an invoice from the dentist.",
+            "Sam asks if dinner is still on tonight.",
+        ]
+    );
+    assert!(f.parts.iter().all(|p| p.len() <= 3));
+    for (p, ws) in f.parts.iter().zip(&f.widths) {
         for (l, w) in p.iter().zip(ws) {
             assert!(*w <= 176.0 + 0.01, "{l}: {w}");
         }
     }
-    // Each page stays a message's time of its lines, then round again.
-    let first = message_ms(f.pages[0].len());
-    assert_eq!(f.page_at(0), 0);
-    assert_eq!(f.page_at(first - 1), 0);
-    assert_eq!(f.page_at(first), 1);
-    let total = first + message_ms(f.pages[1].len());
-    assert_eq!(f.page_at(total), 0);
-    assert_eq!(f.next_turn(10), Some(first));
-    assert_eq!(f.next_turn(first), Some(total));
+    // Each part its own time: 1 s + 70 ms a character.
+    assert_eq!(f.part_ms(0), 1000 + 70 * 54);
+    assert_eq!(f.part_ms(1), 1000 + 70 * 35);
+    assert_eq!(f.part_ms(2), 1000 + 70 * 39);
+}
+
+#[test]
+fn a_part_takes_as_many_words_as_its_lines_when_no_sentence_ends_in_time() {
+    let t = "I moved the dentist to Thursday at 10, told Sam you will be late, and set a reminder for the train at 8:40 so you have time to pack the bag.";
+    assert!(t.len() <= 140);
+    let f = fit(t, &M);
+    assert_eq!(f.size, 17.0);
+    assert!(
+        f.parts.len() >= 2 && f.parts.len() <= PARTS,
+        "{:?}",
+        f.parts
+    );
+    assert!(f.parts.iter().all(|p| p.len() <= 3));
+    // Every word once, in order, nothing lost.
+    let joined = f
+        .parts
+        .iter()
+        .flatten()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(joined, t);
+    // The lab's `overlay.test.ts` lays it out the same.
+    assert_eq!(
+        f.parts.iter().map(Vec::len).collect::<Vec<_>>(),
+        vec![3, 3, 2]
+    );
+}
+
+#[test]
+fn more_than_three_parts_ends_the_last_in_more() {
+    let t = "one two three four five six seven eight nine ten ".repeat(5);
+    let f = fit(&t, &M);
+    assert_eq!(f.parts.len(), PARTS);
+    assert!(f.parts[2].last().unwrap().ends_with(MORE));
+    assert!(!f.parts[0].last().unwrap().ends_with(MORE));
+}
+
+#[test]
+fn a_bubble_stays_1_s_and_70_ms_a_character_at_least_2_s() {
+    // The round's table (R8Reply).
+    assert_eq!(show_ms("Clearing it."), 2000);
+    assert_eq!(show_ms("Timer läuft bis 18:52."), 2540);
+    assert_eq!(show_ms(&"x".repeat(55)), 4850);
+    assert_eq!(show_ms(&"x".repeat(80)), 6600);
+    assert_eq!(show_ms(""), 2000);
+}
+
+#[test]
+fn an_icon_sits_between_the_top_edge_and_the_bar() {
+    assert_eq!(icon_y(100.0, 160.0, 20.0), 120.0);
+    assert_eq!(icon_y(0.0, 30.0, 30.0), 0.0);
 }
 
 #[test]
 fn a_word_wider_than_the_bubble_breaks() {
     let f = fit("Supercalifragilisticexpialidociousandthensome", &M);
-    assert!(f.pages.iter().flatten().count() >= 2);
+    assert!(f.parts.iter().flatten().count() >= 2);
     assert!(f.w <= 176.0);
-}
-
-#[test]
-fn a_message_lasts_4_s_and_1_5_s_a_further_line() {
-    assert_eq!(message_ms(1), 4000);
-    assert_eq!(message_ms(3), 7000);
-    assert_eq!(message_ms(0), 4000);
 }
 
 // ---------- what it draws ----------
@@ -401,7 +442,8 @@ fn the_shrimp_sits_36_below_the_edge_and_the_bubble_72_above_it() {
         panic!("no shrimp")
     };
     assert_eq!(*rect, PxRect::from_units(70.0, 164.0, 112.0, 112.0));
-    // The bubble: warm white, its bottom at 168, one line of 21 and 11 above and below.
+    // The bubble: warm white, its bottom at 168, one line of 21, the bar (8 under the text, 4
+    // high) and 11 above and below.
     let bubble = l
         .cmds
         .iter()
@@ -411,7 +453,7 @@ fn the_shrimp_sits_36_below_the_edge_and_the_bubble_72_above_it() {
         })
         .unwrap();
     assert_eq!(bubble.y + bubble.h, to_fx(168.0, SCALE));
-    assert_eq!(bubble.h, to_fx(43.0, SCALE));
+    assert_eq!(bubble.h, to_fx(55.0, SCALE));
 }
 
 #[test]
@@ -464,15 +506,201 @@ fn an_approval_draws_no_and_yes_under_the_side_buttons() {
 }
 
 #[test]
-fn a_long_reply_turns_its_pages() {
-    let t = "I moved the dentist to Thursday at 10, told Sam you will be late, and set a reminder for the train at 8:40 so you have time to pack the bag.";
-    let o = showing(reply(t, false));
+fn a_reply_in_parts_turns_each_part_once_then_closes() {
+    let t = "Three new mails. The school wrote about Friday's trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.";
+    let mut o = showing(reply(t, false));
     let f = o.fit().unwrap().clone();
-    let first = texts(&drawn(&o, RISE_MS));
-    assert_eq!(first, f.pages[0]);
-    let turn = message_ms(f.pages[0].len());
-    assert_eq!(texts(&drawn(&o, turn)), f.pages[1]);
-    assert_eq!(o.next_at(RISE_MS), Some(turn));
+    assert_eq!(f.parts.len(), 3);
+    // The clock starts once the shrimp is up.
+    assert_eq!(texts(&drawn(&o, RISE_MS)), f.parts[0]);
+    let p1 = RISE_MS + f.part_ms(0);
+    assert_eq!(o.poll(p1 - 1), None);
+    assert_eq!(o.part(), 0);
+    assert_eq!(o.poll(p1), None);
+    assert_eq!(o.part(), 1);
+    assert_eq!(texts(&drawn(&o, p1)), f.parts[1]);
+    let p2 = p1 + f.part_ms(1);
+    o.poll(p2);
+    assert_eq!(o.part(), 2);
+    let end = p2 + f.part_ms(2);
+    // A hub that does not say `paced` hears nothing; the bubble closes by itself.
+    assert_eq!(o.poll(end), None);
+    assert!(!o.open());
+}
+
+#[test]
+fn the_bar_fills_in_steps_of_100_ms() {
+    let o = showing(reply("Clearing it.", false));
+    assert_eq!(o.bar(RISE_MS), Some(0.0));
+    assert_eq!(o.bar(RISE_MS + 99), Some(0.0));
+    assert_eq!(o.bar(RISE_MS + 100), Some(0.05));
+    assert_eq!(o.bar(RISE_MS + 1000), Some(0.5));
+    assert_eq!(o.bar(RISE_MS + 5000), Some(1.0));
+    assert_eq!(o.next_at(RISE_MS + 30), Some(RISE_MS + 100));
+    // An approval waits for you: no bar.
+    assert_eq!(showing(approval()).bar(RISE_MS), None);
+}
+
+#[test]
+fn the_bar_has_one_segment_per_part_under_the_text() {
+    let t = "Three new mails. The school wrote about Friday's trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.";
+    let o = showing(reply(t, false));
+    let l = drawn(&o, RISE_MS + 1000);
+    let track = PxRect::from_units(0.0, 0.0, 0.0, O.bar_h).h;
+    let segs: Vec<PxRect> = l
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Fill { rect, color, .. } if *color == color::TRACK_ON_WHITE && rect.h == track => {
+                Some(*rect)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(segs.len(), 3);
+    // Same row, 4 apart.
+    assert!(segs.iter().all(|r| r.y == segs[0].y));
+    let gap = PxRect::from_units(0.0, 0.0, O.part_gap, 0.0).w;
+    assert!((segs[1].x - (segs[0].x + segs[0].w) - gap).abs() <= 1);
+    // The bubble's bottom edge stays 72 above the screen's: the bar is 11 above it.
+    let bottom = PxRect::from_units(0.0, 240.0 - O.bubble_bottom - O.pad_y - O.bar_h, 0.0, 0.0).y;
+    assert_eq!(segs[0].y, bottom);
+}
+
+#[test]
+fn the_middle_button_holds_a_reply_and_again_lets_it_go_on() {
+    let mut o = showing(reply(
+        "Trash goes out at 7. I set a reminder for a quarter to.",
+        false,
+    ));
+    let d = o.fit().unwrap().part_ms(0);
+    let t0 = RISE_MS + 1000;
+    assert_eq!(o.press(Button::Middle, t0), None);
+    assert!(o.open() && o.held());
+    let bar = o.bar(t0);
+    // Held: nothing moves, however long (below the 30 s).
+    assert_eq!(o.poll(t0 + 20_000), None);
+    assert_eq!(o.bar(t0 + 20_000), bar);
+    assert!(o.open());
+    assert_eq!(o.press(Button::Middle, t0 + 20_000), None);
+    assert!(!o.held());
+    // It goes on from where it stood.
+    assert!(o.poll(RISE_MS + d + 20_000 - 1).is_none() && o.open());
+    o.poll(RISE_MS + d + 20_000);
+    assert!(!o.open());
+}
+
+#[test]
+fn letting_go_leaves_at_least_a_second() {
+    let mut o = showing(reply("Clearing it.", false));
+    let t0 = RISE_MS + 1950;
+    o.finger(true, t0);
+    o.finger(false, t0 + 3000);
+    assert!(o.open());
+    o.poll(t0 + 3000 + HOLD_LEFT_MS - 1);
+    assert!(o.open());
+    o.poll(t0 + 3000 + HOLD_LEFT_MS);
+    assert!(!o.open());
+}
+
+#[test]
+fn a_held_bubble_runs_on_after_30_s() {
+    let mut o = showing(reply("Clearing it.", false));
+    let t0 = RISE_MS + 500;
+    o.finger(true, t0);
+    o.poll(t0 + HOLD_MS - 1);
+    assert!(o.held());
+    o.poll(t0 + HOLD_MS);
+    assert!(!o.held());
+    assert!(o.open());
+    // The finger still rests, but holds no more until it lifts.
+    o.poll(t0 + HOLD_MS + 1500);
+    assert!(!o.open());
+}
+
+#[test]
+fn right_turns_to_the_next_part_and_on_the_last_sends_it_away() {
+    let t = "Three new mails. The school wrote about Friday's trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.";
+    let mut o = showing(reply(t, false));
+    assert_eq!(o.press(Button::Bottom, RISE_MS + 10), None);
+    assert_eq!(o.part(), 1);
+    assert_eq!(o.bar(RISE_MS + 10), Some(0.0));
+    assert_eq!(o.press(Button::Bottom, RISE_MS + 20), None);
+    assert_eq!(o.part(), 2);
+    assert_eq!(o.press(Button::Bottom, RISE_MS + 30), dismiss());
+    assert!(!o.open());
+    // Left is the way out of any part.
+    let mut o = showing(reply(t, false));
+    assert_eq!(o.press(Button::Top, RISE_MS + 10), dismiss());
+}
+
+#[test]
+fn a_tap_turns_a_part_and_a_resting_finger_holds_it() {
+    let t = "Three new mails. The school wrote about Friday's trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.";
+    let mut o = showing(reply(t, false));
+    let tap = Gesture::Tap { x: 120.0, y: 120.0 };
+    o.finger(true, RISE_MS + 100);
+    assert!(o.held());
+    o.finger(false, RISE_MS + 200);
+    assert_eq!(o.touch(&tap, RISE_MS + 200), None);
+    assert_eq!(o.part(), 1);
+    o.touch(&tap, RISE_MS + 300);
+    assert_eq!(o.part(), 2);
+    assert_eq!(o.touch(&tap, RISE_MS + 400), dismiss());
+}
+
+#[test]
+fn a_paced_hub_hears_shown_at_the_end_and_hold_after_a_taps_length() {
+    let paced = |t: Talk| Talk {
+        paced: true,
+        rev: Some(7),
+        ..t
+    };
+    let mut o = showing(paced(reply("Clearing it.", false)));
+    let said = |a: &'static str| {
+        Some(Event::Talk {
+            answer: a,
+            approval: None,
+            rev: Some(7),
+        })
+    };
+    o.finger(true, RISE_MS + 100);
+    assert_eq!(o.poll(RISE_MS + 100 + HOLD_SAID_MS - 1), None);
+    assert_eq!(o.poll(RISE_MS + 100 + HOLD_SAID_MS), said("hold"));
+    assert_eq!(o.poll(RISE_MS + 100 + HOLD_SAID_MS + 1), None);
+    o.finger(false, RISE_MS + 1000);
+    assert_eq!(o.poll(RISE_MS + 1000 + 2000), said("shown"));
+    assert!(!o.open());
+    // A reply that awaits says `shown` once and waits for the hub's listening.
+    let mut o = showing(paced(reply("For how long?", true)));
+    let end = RISE_MS + show_ms("For how long?");
+    assert_eq!(o.poll(end), said("shown"));
+    assert!(o.open());
+    assert_eq!(o.poll(end + 500), None);
+    assert_eq!(o.next_at(end + 500), None);
+}
+
+#[test]
+fn the_same_words_again_keep_the_bubble_and_its_clock() {
+    let mut o = showing(reply(
+        "Trash goes out at 7. I set a reminder for a quarter to.",
+        false,
+    ));
+    let t = RISE_MS + 1500;
+    let bar = o.bar(t);
+    // The turn ended: the hub sends the same reply with a new revision.
+    o.hub(
+        Talk {
+            rev: Some(3),
+            ..reply(
+                "Trash goes out at 7. I set a reminder for a quarter to.",
+                false,
+            )
+        },
+        t,
+        &M,
+    );
+    assert_eq!(o.bar(t), bar);
 }
 
 #[test]
@@ -1257,4 +1485,74 @@ fn the_bars_go_pale_one_by_one_in_the_last_5_s_before_the_cap() {
     let mut o = Overlay::default();
     o.begin(0);
     assert_eq!(o.cue(28_000), None, "the microphone, no bars yet");
+}
+
+// ---------- the review of round 8 ----------
+
+#[test]
+fn review_r8_an_older_hubs_long_question_shows_all_its_words() {
+    // An older hub sends no header: the question is laid out by `fit`, which makes parts past
+    // four lines of 15; an approval has no clock, so only the first part ever shows (on main the
+    // pages turned). The hub puts what the call does at the end ("For: …") on purpose.
+    let text = "Calendar asks (maybe for longer than once): \u{201c}Allow the hub to use createevent?\u{201d} For: add to Calendar: Dentist, Fri 15:00";
+    assert!(text.chars().count() <= 140);
+    let o = showing(Talk {
+        approval: Some("q1".into()),
+        no: Some("No".into()),
+        yes: Some("Yes".into()),
+        ..Talk::with_text(TalkState::Approval, text)
+    });
+    let mut seen = alloc::string::String::new();
+    for t in (0..60_000).step_by(500) {
+        seen.push_str(&texts(&drawn(&o, t)).join(" "));
+    }
+    assert!(seen.contains("Fri 15:00"), "never shown: {seen:?}");
+}
+
+#[test]
+fn an_approval_in_parts_takes_yes_only_once_its_last_part_was_on_show() {
+    let text = "Calendar asks (maybe for longer than once): \u{201c}Allow the hub to use createevent?\u{201d} For: add to Calendar: Dentist, Fri 15:00";
+    let ask = || Talk {
+        approval: Some("q1".into()),
+        no: Some("No".into()),
+        yes: Some("Yes".into()),
+        ..Talk::with_text(TalkState::Approval, text)
+    };
+    let mut o = showing(ask());
+    let n = o.parts();
+    assert!(n > 1);
+    let up = RISE_MS;
+    // The first part, with the bar's segments: Yes does nothing yet, No answers.
+    assert_eq!(o.bar(up), Some(0.0));
+    assert_eq!(o.press(Button::Bottom, up + 100), None);
+    assert!(!o.seen_all(up + 100));
+    // The parts turn by themselves; once the last has shown, Yes answers.
+    let f = o.fit().cloned().unwrap();
+    let last = up + (0..n - 1).map(|i| f.part_ms(i)).sum::<Ms>();
+    assert!(!o.seen_all(last - 1));
+    assert!(o.seen_all(last));
+    assert_eq!(o.next_at(last - 1), Some(last));
+    assert!(matches!(
+        o.press(Button::Bottom, last),
+        Some(Event::Talk { answer: "yes", .. })
+    ));
+    // The middle button turns at once (and a tap on the bubble does the same).
+    let mut o = showing(ask());
+    for _ in 0..n - 1 {
+        assert_eq!(o.press(Button::Middle, up + 10), None);
+    }
+    assert!(o.seen_all(up + 10));
+    let mut o = showing(ask());
+    assert!(matches!(
+        o.press(Button::Top, up + 10),
+        Some(Event::Talk { answer: "no", .. })
+    ));
+    let mut o = showing(ask());
+    let r = o.bubble().1;
+    let tap = Gesture::Tap {
+        x: r.x + r.w / 2.0,
+        y: r.y + r.h / 2.0,
+    };
+    assert_eq!(o.touch(&tap, up + 10), None);
+    assert_eq!(o.clock.part, 1);
 }

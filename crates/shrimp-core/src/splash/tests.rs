@@ -273,8 +273,9 @@ fn the_hand_over_celebrates_then_the_shrimp_says_here_i_am() {
     assert_eq!(h.talk(3999).state, TalkState::Idle);
     let t = h.talk(4000);
     assert_eq!((t.state, t.text.as_deref()), (TalkState::Reply, Some(HERE)));
-    // It rises in 640 ms, stays 4 s, sinks in 640 ms.
-    assert_eq!(h.sinks(), 1000 + 3000 + 640 + 4000);
+    // It rises in 640 ms, stays its words' time (2 s, design round 8), sinks in 640 ms.
+    assert_eq!(HERE_MS, crate::overlay::show_ms(HERE));
+    assert_eq!(h.sinks(), 1000 + 3000 + 640 + 2000);
     assert_eq!(h.talk(h.sinks() - 1).state, TalkState::Reply);
     assert_eq!(h.talk(h.sinks()).state, TalkState::Idle);
     assert_eq!(h.ends(), h.sinks() + 640);

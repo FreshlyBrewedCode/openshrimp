@@ -23,6 +23,7 @@ import {
   type Hub,
   type Log,
   type TalkParty,
+  revBefore,
 } from "./hub.ts";
 import { localTimeZone, timeLine, wallTime } from "./wallclock.ts";
 
@@ -110,7 +111,10 @@ export const REPLY_LIMIT = TALK_TEXT_MAX;
 export const REPLY_AIM = 80;
 /** A reply that ends stays this long after the turn ends, then the overlay closes. */
 export const REPLY_ENDS_MS = 4000;
-/** A message's time on screen: this for the first line … */
+/**
+ * A message's time on screen on firmware before design round 8 (no `paced`): this for the first
+ * line …
+ */
 export const MESSAGE_MS = 4000;
 /** … and this for every further line (the overlay's pacing, #101). */
 export const MESSAGE_LINE_MS = 1500;
@@ -147,10 +151,43 @@ export const SUMMARY_TIMEOUT_MS = 60_000;
 /** The handed-over summary is cut to this many characters. */
 export const SUMMARY_MAX = 1000;
 
-/** How long a message stays on screen: 4 s, plus 1.5 s for each line after the first. */
+/**
+ * How long a message stays on screen on firmware before design round 8: 4 s, plus 1.5 s for
+ * each line after the first.
+ */
 export function messageMs(text: string): number {
   const lines = Math.max(1, Math.ceil(text.length / CHARS_PER_LINE));
   return MESSAGE_MS + MESSAGE_LINE_MS * (lines - 1);
+}
+
+/** Design round 8: a bubble stays this long, plus `CHAR_MS` a character … */
+export const READ_MS = 1000;
+export const CHAR_MS = 70;
+/** … and at least this long (`shrimp_core::overlay::show_ms`; `metrics.Overlay` in tokens.json). */
+export const MIN_MS = 2000;
+/** A reply in more parts than one bubble has at most this many (each its own time). */
+export const PARTS = 3;
+/** A held bubble (a finger on the glass, the middle button) runs on by itself after this. */
+export const HOLD_MS = 30_000;
+/** About this many characters fit one bubble at the floor (four lines of 15, round 5). */
+export const FLOOR_CHARS = 85;
+/** About this many characters fill one part of a reply in parts (three lines of 17). */
+export const PART_CHARS = 50;
+
+/** How long the device shows `text` on its own clock (design round 8): 1 s and 70 ms a character. */
+export function showMs(text: string): number {
+  return Math.max(MIN_MS, READ_MS + CHAR_MS * [...text].length);
+}
+
+/**
+ * How long a device on its own clock needs for `text`, every part once: `showMs` of all of it,
+ * and a second more for each part after the first (each part's own `READ_MS`). The parts are
+ * estimated from the length; the hub's timer is only the backstop for a lost `shown`.
+ */
+export function pacedMs(text: string): number {
+  const n = [...text].length;
+  const parts = n <= FLOOR_CHARS ? 1 : Math.min(PARTS, Math.ceil(n / PART_CHARS));
+  return showMs(text) + READ_MS * (parts - 1);
 }
 
 /** About this many characters fill one bubble (three lines of 17, the round-5 boards). */
@@ -184,12 +221,17 @@ export function pagesMs(text: string): number {
  * on the board before this (the device turns a page of four lines after 8.5 s).
  */
 export function replyEndsMs(text: string): number {
-  return text.length <= BUBBLE_CHARS ? REPLY_ENDS_MS : Math.max(REPLY_ENDS_MS, pagesMs(text));
+  const old = text.length <= BUBBLE_CHARS ? REPLY_ENDS_MS : Math.max(REPLY_ENDS_MS, pagesMs(text));
+  // Firmware on its own clock says `shown` sooner; the timer is its backstop and the old rule.
+  return Math.max(old, pacedMs(text));
 }
 
-/** How long a reply that awaits shows before the shrimp listens: all its pages, once. */
+/**
+ * How long a reply that awaits shows before the shrimp listens: all its pages, once (and at
+ * least its time on the device's own clock).
+ */
 export function replyAwaitsMs(text: string): number {
-  return pagesMs(text);
+  return Math.max(pagesMs(text), pacedMs(text));
 }
 
 /** What the old session is asked at the daily rotation. */
@@ -362,6 +404,22 @@ const HUB_PREFIX = toolName("");
 export class TalkFlow {
   private turn: Exchange | null = null;
   private cancelTimer: (() => void) | null = null;
+  /** What the timer does when it runs, and after how long it was set (`shown`, `hold`). */
+  private due: (() => void) | null = null;
+  private dueAt: number | null = null;
+  /** The reply on show (its words and whether it awaits; "" for none), for its own clock. */
+  private replyWords = "";
+  /** The talk revision its words first came with: a `shown` from before is an earlier bubble's. */
+  private replyFrom: number | null = null;
+  /** Held on the device until then (`hold`): the timer waits as long. */
+  private heldUntil = 0;
+  /**
+   * The reply's timer as the first `hold` moved it: one extension of `HOLD_MS` from where it
+   * was due, never more (the review of round 8: holds did not stack up).
+   */
+  private holdCap: number | null = null;
+  /** A reply that awaits was read before its turn ended: it listens as soon as it does. */
+  private shownEarly = false;
   /** Bubbles the brain said by itself while the overlay was taken, in order. */
   private readonly waiting: Bubble[] = [];
   private readonly log: Log;
@@ -1089,6 +1147,62 @@ export class TalkFlow {
     this.opts.brainLog?.append({ kind: "dismiss", by });
   }
 
+  /**
+   * The device's own clock (design round 8): the reply on show has been read there, every part
+   * once (`talk` `shown`). Only the owner's view counts (anyone's when nobody owns it), and only
+   * for the reply on show now (a `rev` from before its words came is an earlier bubble's). What
+   * the timer would do happens now: a reply that ends closes (the brain works on), one that
+   * awaits listens. While its turn still runs, one that ends closes and the brain works on; one
+   * that awaits listens as soon as the turn ends.
+   */
+  shown(by: string, party?: Party, rev?: number): void {
+    const t = this.opts.hub.talkState();
+    if (t.state !== "reply") return;
+    if (party && this.viewOwner !== null && this.viewOwner !== party.who) return;
+    if (rev !== undefined && this.replyFrom !== null && revBefore(rev, this.replyFrom)) return;
+    if (this.due) {
+      const due = this.due;
+      this.clearTimer();
+      due();
+      return;
+    }
+    if (t.awaits) {
+      this.shownEarly = true;
+      return;
+    }
+    const x = this.turn;
+    if (x && !x.dismissed && !x.closed && !x.approval && x.reply?.done) {
+      x.closed = true;
+      this.log(`talk: the bubble was read on ${by}; the brain works on`);
+      this.toIdle();
+    }
+  }
+
+  /**
+   * The person holds the reply on show (`talk` `hold`: a finger on the glass, the middle
+   * button): the hub waits `HOLD_MS` longer than it would (the device runs on by itself after
+   * that long and then says `shown`). Once per reply: the timer moves to `HOLD_MS` after
+   * where it was due, and later holds keep it there. Like `shown`, only the device that shows
+   * the reply as its own counts (anyone's when nobody owns it), and only for the words on show.
+   */
+  hold(by: string, party?: Party, rev?: number): void {
+    if (this.opts.hub.talkState().state !== "reply") return;
+    if (party && this.viewOwner !== null && this.viewOwner !== party.who) return;
+    if (rev !== undefined && this.replyFrom !== null && revBefore(rev, this.replyFrom)) return;
+    const now = this.opts.clock.now();
+    if (!this.due || this.dueAt === null) {
+      if (this.heldUntil === 0) this.heldUntil = now + HOLD_MS;
+      return;
+    }
+    this.holdCap ??= this.dueAt + HOLD_MS;
+    this.heldUntil = this.holdCap;
+    if (this.dueAt >= this.holdCap) return;
+    const due = this.due;
+    this.clearTimer();
+    this.log(`talk: the bubble is held on ${by}`);
+    this.arm(this.holdCap - now, due);
+  }
+
   /** The `reply` tool, called by the hub's own brain over MCP. */
   reply(rawText: unknown, done: unknown): CallToolResult {
     return this.speak(rawText, done, "reply");
@@ -1530,14 +1644,40 @@ export class TalkFlow {
    */
   private show(talk: Talk, closeAfter?: number, next?: () => void) {
     this.clearTimer();
-    this.opts.hub.setTalk(talk, this.viewOwner);
-    if (closeAfter !== undefined && !this.closed)
-      this.cancelTimer = this.opts.clock.later(closeAfter, () => {
-        this.cancelTimer = null;
+    // A reply runs on the device's clock (design round 8): it says `shown` and `hold`. The same
+    // words again keep that clock (and the hold and an early `shown`); new words start afresh.
+    const words = talk.state === "reply" ? `${talk.awaits ? "?" : "."}${talk.text ?? ""}` : "";
+    const fresh = words !== this.replyWords;
+    if (fresh) {
+      this.heldUntil = 0;
+      this.holdCap = null;
+      this.shownEarly = false;
+    }
+    this.opts.hub.setTalk(talk.state === "reply" ? { ...talk, paced: true } : talk, this.viewOwner);
+    this.replyWords = words;
+    if (fresh) this.replyFrom = words ? this.opts.hub.talkRev().now : null;
+    if (closeAfter !== undefined && !this.closed) {
+      let ms = closeAfter;
+      if (words && this.shownEarly) ms = 0;
+      else if (words) ms += Math.max(0, this.heldUntil - this.opts.clock.now());
+      this.arm(ms, () => {
         if (this.busy && !this.following) return;
         if (next) next();
         else this.toIdle();
       });
+    }
+  }
+
+  /** The timer: `due` after `ms` (`shown` runs it at once, `hold` puts it off). */
+  private arm(ms: number, due: () => void) {
+    this.due = due;
+    this.dueAt = this.opts.clock.now() + ms;
+    this.cancelTimer = this.opts.clock.later(ms, () => {
+      this.cancelTimer = null;
+      this.due = null;
+      this.dueAt = null;
+      due();
+    });
   }
 
   /** The overlay closes; a bubble the brain said meanwhile shows now. */
@@ -1565,6 +1705,8 @@ export class TalkFlow {
   private clearTimer() {
     this.cancelTimer?.();
     this.cancelTimer = null;
+    this.due = null;
+    this.dueAt = null;
   }
 }
 

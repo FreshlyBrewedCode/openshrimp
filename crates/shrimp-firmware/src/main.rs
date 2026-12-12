@@ -3154,6 +3154,9 @@ fn main() -> anyhow::Result<()> {
                     answer: "shown", ..
                 } => log::info!("talk: the reply was shown (its bar ran out)"),
                 HubEvent::Talk { answer: "hold", .. } => log::info!("talk: the reply is held"),
+                HubEvent::ListenStart { .. } => {
+                    log::info!("talk: the link is back, it listens again (design round 8)")
+                }
                 _ => log::info!("talk: closes (no speech for {} s)", ov::SILENCE_MS / 1000),
             }
             to_talk!(e, now_ms);

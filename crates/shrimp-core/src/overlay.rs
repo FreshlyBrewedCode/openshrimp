@@ -84,8 +84,13 @@ use crate::touch::{Dir, Gesture};
 pub const DOUBLE_MS: Ms = O.double_ms as Ms;
 /// Listening without speech closes after this long.
 pub const SILENCE_MS: Ms = O.silence_ms as Ms;
-/// An error bubble closes after this long.
+/// An error bubble closed after this long before design round 8 (the hub's backstop still).
 pub const ERROR_MS: Ms = O.error_ms as Ms;
+/// An error stays its words' time ([`show_ms`]) with a bar, at least this long (design round 8).
+pub const ERROR_MIN_MS: Ms = O.error_min_ms as Ms;
+/// The link dropped while it listened or thought: the device waits this long for it (design
+/// round 8, the link drop in two steps).
+pub const LINK_WAIT_MS: Ms = O.link_wait_ms as Ms;
 /// A listen this device holds ends here by itself, speech or not (the device review): the hub
 /// caps a listen at 30 s of audio (`stop` `cap`, protocol README, "The cap"); should that
 /// `stop` never come (a hub that hangs, a hub without the cap), the device ends the listen
@@ -121,11 +126,18 @@ pub const CUT: &str = "\u{2026}";
 pub const SECOND_PRESS_MS: Ms = 2 * DOUBLE_MS;
 /// The bubble for a `stop` `refused` (the hub's `TALK_REFUSED`, `packages/hub/src/hub.ts`).
 pub const STOP_REFUSED: &str = "I can't talk over this link yet.";
-/// The bubble for a `stop` `unavailable` (the hub's `voiceOff`, `packages/hub/src/talk.ts`).
-pub const STOP_UNAVAILABLE: &str = "Voice isn't set up on my hub yet.";
+/// The bubble for a `stop` `unavailable` (the hub's `voiceOff`, `packages/hub/src/talk.ts`),
+/// with [`VOICE_SETUP`] under it.
+pub const STOP_UNAVAILABLE: &str = "Voice isn't set up yet.";
+/// Where to set voice up: the dim line under [`STOP_UNAVAILABLE`].
+pub const VOICE_SETUP: &str = "openshrimp voice setup";
 /// The bubble when the link drops while the shrimp listens or thinks (the device's own: the
-/// hub is not there to say anything).
-pub const LINK_LOST: &str = "I lost the connection. Try again.";
+/// hub is not there to say anything). It waits for the link, [`LINK_WAIT_MS`] at most.
+pub const LINK_LOST: &str = "I lost the connection. One moment.";
+/// The link came back in time: a reply that awaits, then the microphone opens by itself.
+pub const LINK_BACK: &str = "I'm back. Say it again?";
+/// The link stayed down: an error that goes by itself.
+pub const LINK_DOWN: &str = "Still no connection. Try again later.";
 /// The shrimp rises (and sinks) in this long.
 pub const RISE_MS: Ms = O.rise_ms as Ms;
 /// The thinking dots step this often (four steps: each dot, then a beat with none).
@@ -345,7 +357,11 @@ fn ends_sentence(w: &str) -> bool {
 /// where a sentence ends when the rest still fits the parts that are left; else it holds as many
 /// words as its three lines take. A last part that cannot hold the rest ends in [`MORE`].
 pub fn fit(text: &str, m: &dyn Measure) -> Fit {
-    let width = O.text_width;
+    fit_width(text, m, O.text_width)
+}
+
+/// [`fit`] within `width` (an error's words beside its mark: 146).
+pub fn fit_width(text: &str, m: &dyn Measure, width: f32) -> Fit {
     let sizes = O.text_sizes;
     let n = sizes.len();
     let at = |i: usize| (sizes[i], O.line_heights[i], O.lines[i] as usize);
@@ -492,6 +508,15 @@ pub struct Overlay {
     /// The question on show takes an answer only from an input that began after it was on
     /// screen for a moment (round 8's I2, and the review of round 8).
     guard: QuestionGuard,
+    /// The link-lost bubble waits for the link ([`LINK_LOST`], no bar).
+    waiting: bool,
+    /// The bubble is the device's own reply that awaits ([`LINK_BACK`]): at its end it listens
+    /// by itself (no hub said it).
+    local: bool,
+    /// An error's dim line, laid out.
+    note: Option<(String, f32)>,
+    /// [`LINK_DOWN`] laid out when the link dropped (the wait's end has no measure at hand).
+    down_fit: Option<Fit>,
     rise: Rise,
     /// This device opened the conversation or sent last: its silence closes the listening.
     mine: bool,
@@ -652,6 +677,14 @@ impl Overlay {
             .then_some(self.capped)
             .flatten();
         self.capped = capped;
+        self.waiting = false;
+        self.local = false;
+        self.note = match (&t.note, m) {
+            (Some(n), Some(m)) if t.state == TalkState::Error => {
+                Some(cut_to(n, O.text_width, &style(O.text_sizes[1]), m))
+            }
+            _ => None,
+        };
         self.since = now;
         self.level = None;
         if !(listened && t.state == TalkState::Listening) {
@@ -659,6 +692,10 @@ impl Overlay {
             self.own = false;
         }
         self.fit = match (&t.text, m) {
+            // An error's words beside its warning mark (E2).
+            (Some(s), Some(m)) if t.state == TalkState::Error => {
+                Some(fit_width(s, m, O.error_text_w))
+            }
             (Some(s), Some(m))
                 if t.state != TalkState::Listening && t.state != TalkState::Thinking =>
             {
@@ -733,7 +770,12 @@ impl Overlay {
 
     /// The bubble goes on by itself: a reply with words (with its bar), or the nod.
     fn timed(&self) -> bool {
-        self.talk.state == TalkState::Reply && (self.fit.is_some() || self.talk.text.is_none())
+        match self.talk.state {
+            TalkState::Reply => self.fit.is_some() || self.talk.text.is_none(),
+            // An error goes by itself with its bar (design round 8), but the link-lost wait.
+            TalkState::Error => self.fit.is_some() && !self.waiting,
+            _ => false,
+        }
     }
 
     /// How many parts the text on show has.
@@ -747,6 +789,10 @@ impl Overlay {
     }
 
     fn part_ms(&self) -> Ms {
+        if self.talk.state == TalkState::Error {
+            let t = self.talk.text.as_deref().unwrap_or("");
+            return show_ms(t).max(ERROR_MIN_MS);
+        }
         self.fit
             .as_ref()
             .map_or(NOD_MS, |f| f.part_ms(self.clock.part))
@@ -813,7 +859,7 @@ impl Overlay {
     /// The firmware passes the contact's start and its lift; a tap holds for a moment, then
     /// acts as its gesture says ([`Overlay::touch`]).
     pub fn finger(&mut self, down: bool, now: Ms) {
-        if down && self.timed() && !self.nod() {
+        if down && self.timed() && !self.nod() && self.talk.state == TalkState::Reply {
             self.clock.finger = true;
             self.hold_on(now);
         } else if !down {
@@ -856,6 +902,15 @@ impl Overlay {
             let end = self.clock.at + d;
             self.next_part(end);
             return None;
+        }
+        // An error goes, saying nothing.
+        if self.talk.state == TalkState::Error {
+            self.close(now);
+            return None;
+        }
+        // The device's own "I'm back": the microphone opens by itself.
+        if self.local {
+            return Some(self.begin(now));
         }
         if self.talk.awaits {
             if self.clock.said {
@@ -939,6 +994,18 @@ impl Overlay {
     pub fn welcome(&mut self, t: Option<Talk>, now: Ms, m: &dyn Measure) {
         let lost = self.talk.state == TalkState::Error;
         self.hub_rev = t.as_ref().and_then(|t| t.rev);
+        // Back within the wait, and the hub has nothing on: "I'm back. Say it again?", then the
+        // microphone (design round 8). What was said is gone, and it says so by asking.
+        if self.waiting && t.as_ref().is_none_or(|t| t.state == TalkState::Idle) {
+            let back = Talk {
+                awaits: true,
+                ..Talk::with_text(TalkState::Reply, LINK_BACK)
+            };
+            self.set(back, now, Some(m));
+            self.local = true;
+            self.mine = true;
+            return;
+        }
         match t {
             Some(t) if !(lost && t.state == TalkState::Idle) => {
                 // From the link lost (idle) to a reply that awaits: nothing to follow.
@@ -1044,17 +1111,26 @@ impl Overlay {
             }
         };
         if matches!(self.talk.state, TalkState::Listening | TalkState::Thinking) {
-            self.set(Talk::with_text(TalkState::Error, text), now, Some(m));
+            let note = (reason == StopReason::Unavailable).then(|| VOICE_SETUP.into());
+            let t = Talk {
+                note,
+                ..Talk::with_text(TalkState::Error, text)
+            };
+            self.set(t, now, Some(m));
         }
     }
 
     /// The link to the hub dropped. Listening or thinking (the person waits for the shrimp),
-    /// the calm error bubble says so ([`LINK_LOST`]) and closes after [`ERROR_MS`] by itself;
-    /// anything else closes (the hub sends its state again after the next `welcome`).
+    /// the bubble says so ([`LINK_LOST`]) and waits for the link, [`LINK_WAIT_MS`] at most
+    /// (design round 8): back in time, [`LINK_BACK`] and the microphone; else [`LINK_DOWN`],
+    /// which goes by itself. Anything else closes (the hub sends its state again after the next
+    /// `welcome`).
     pub fn lost(&mut self, now: Ms, m: &dyn Measure) {
         self.speech = false;
         if matches!(self.talk.state, TalkState::Listening | TalkState::Thinking) {
             self.set(Talk::with_text(TalkState::Error, LINK_LOST), now, Some(m));
+            self.waiting = true;
+            self.down_fit = Some(fit_width(LINK_DOWN, m, O.error_text_w));
             self.mine = false;
         } else {
             self.close(now);
@@ -1111,6 +1187,11 @@ impl Overlay {
                 Some(Event::ListenEnd { text: None })
             }
             (TalkState::Listening, Bottom) | (TalkState::Thinking, _) => None,
+            // The device's own "I'm back": nothing to tell the hub.
+            (TalkState::Reply, Top) if self.local => {
+                self.close(now);
+                None
+            }
             (TalkState::Reply, Top) => self.dismiss(now),
             (TalkState::Reply, Middle) if self.talk.awaits => Some(self.begin(now)),
             (TalkState::Reply, _) if self.talk.awaits => None,
@@ -1167,6 +1248,11 @@ impl Overlay {
                     rev: self.hub_rev,
                 })
             }
+            // The link-lost wait: middle does nothing; a bubble that says listening cannot
+            // work either. Else the middle button listens again (nearly every error ends in "try
+            // again"); left and right close.
+            (TalkState::Error, Middle) if !self.listens_again() => None,
+            (TalkState::Error, Middle) => Some(self.begin(now)),
             (TalkState::Error, _) => {
                 self.close(now);
                 None
@@ -1185,7 +1271,13 @@ impl Overlay {
             TalkState::Listening if self.mine && !self.speech && now - self.since >= SILENCE_MS => {
                 self.dismiss(now)
             }
-            TalkState::Error if now - self.since >= ERROR_MS => {
+            // The link stayed down for the wait: the second step, which goes by itself.
+            TalkState::Error if self.waiting && now - self.since >= LINK_WAIT_MS => {
+                self.link_down(now);
+                None
+            }
+            TalkState::Error if self.timed() => self.tick(now),
+            TalkState::Error if !self.waiting && now - self.since >= self.part_ms() => {
                 self.close(now);
                 None
             }
@@ -1218,7 +1310,9 @@ impl Overlay {
                     .map(|s| self.heard_at + (s as Ms + 1) * GROW_STEP_MS);
                 [silence, pale, cap, cue, grow].into_iter().flatten().min()
             }
-            TalkState::Error => Some(self.since + ERROR_MS),
+            TalkState::Error if self.waiting => Some(self.since + LINK_WAIT_MS),
+            TalkState::Error if self.timed() => self.tick_at(now),
+            TalkState::Error => Some(self.since + self.part_ms()),
             TalkState::Reply if self.timed() => self.tick_at(now),
             TalkState::Approval if self.paged() => {
                 let (p, at) = self.page(now);
@@ -1254,7 +1348,15 @@ impl Overlay {
                 O.eye_talk
             };
             let (cx, cy) = (O.shrimp_x + O.eye_x * k, top + O.eye_y * k);
-            fill(l, cx - r, cy - r, 2.0 * r, 2.0 * r, r, K);
+            if self.talk.state == TalkState::Error {
+                // Oops (E3): the eye is the kit's cross.
+                let (a, w) = (O.oops_arm * k, O.oops_w * k);
+                let seg = crate::splash::segment;
+                seg(l, (cx - a, cy - a), (cx + a, cy + a), w, K);
+                seg(l, (cx + a, cy - a), (cx - a, cy + a), w, K);
+            } else {
+                fill(l, cx - r, cy - r, 2.0 * r, 2.0 * r, r, K);
+            }
         }
         if self.open() && up >= 1.0 {
             self.push_bubble(l, now);
@@ -1278,6 +1380,30 @@ impl Overlay {
                 None => (O.dots_w, O.dots_h),
             },
             TalkState::Reply if self.nod() => (O.nod_w, O.nod_h),
+            // E2: the warning mark, 8, the words; the dim line; the bar (not while it waits).
+            TalkState::Error if self.fit.is_some() => {
+                let f = self.fit.as_ref().unwrap_or_else(|| unreachable!());
+                let note = self.note.as_ref().map_or(0.0, |n| n.1);
+                let bar = if self.timed() {
+                    O.bar_gap + O.bar_h
+                } else {
+                    0.0
+                };
+                let lines = f.lines() as f32 * f.line_height;
+                let below = if self.note.is_some() {
+                    O.ask_gap + O.line_heights[1]
+                } else {
+                    0.0
+                };
+                (
+                    (O.warn + O.warn_gap + f.w).max(note).max(if bar > 0.0 {
+                        O.bar_min_w
+                    } else {
+                        0.0
+                    }),
+                    lines + below + bar,
+                )
+            }
             // The detail: as many rows as its fullest page; a bar counts its pages.
             TalkState::Approval if self.detail.is_some() => {
                 let n = self.detail_rows() as f32;
@@ -1517,6 +1643,40 @@ impl Overlay {
                     }
                 }
             }
+            TalkState::Error if self.fit.is_some() => {
+                // E2: the warning mark leads the words, centred between the top edge and the bar
+                // (the bottom edge while it waits: no bar).
+                let f = self.fit.as_ref().unwrap_or_else(|| unreachable!());
+                let tx = ix + O.warn + O.warn_gap;
+                let lines = &f.parts[0];
+                for (i, s) in lines.iter().enumerate() {
+                    let ly = iy + i as f32 * f.line_height;
+                    push_line(l, s, f.widths[0][i], tx, ly, f.size, f.line_height, K);
+                }
+                let mut below = iy + f.lines() as f32 * f.line_height;
+                if let Some((n, nw)) = &self.note {
+                    let (size, lh) = (O.text_sizes[1], O.line_heights[1]);
+                    below += O.ask_gap;
+                    // Under the words, from the mark's edge: the whole width (a command).
+                    push_line(l, n, *nw, ix, below, size, lh, DIM_ON_WHITE);
+                    below += lh;
+                }
+                let bar_top = if self.timed() {
+                    below + O.bar_gap
+                } else {
+                    y + h
+                };
+                let s = O.warn;
+                l.cmds.push(Cmd::Glyph {
+                    glyph: GlyphId::BadgeWarning,
+                    rect: PxRect::from_units(ix, icon_y(y, bar_top, s), s, s),
+                    colors: [W, K, W],
+                    alpha: 255,
+                });
+                if self.timed() {
+                    self.push_bar(l, ix, bar_top, cw, now);
+                }
+            }
             TalkState::Reply if self.nod() => {
                 // The nod: a check in the dots' box, centred (the icon rule, no bar).
                 let s = O.nod_check;
@@ -1723,6 +1883,26 @@ impl Overlay {
         self.clock.part = (self.page(now).0 + 1) % n;
         self.clock.at = now;
         self.clock.seen = seen || self.clock.part + 1 == n;
+    }
+
+    /// The middle button listens again on this error: not while the link-lost bubble waits,
+    /// nor on a bubble that says listening cannot work (this link may not talk, voice is not
+    /// set up, the link stayed down).
+    fn listens_again(&self) -> bool {
+        let t = self.talk.text.as_deref().unwrap_or("");
+        !self.waiting && ![STOP_REFUSED, STOP_UNAVAILABLE, LINK_DOWN].contains(&t)
+    }
+
+    /// The link stayed down for [`LINK_WAIT_MS`]: [`LINK_DOWN`], which goes by itself.
+    fn link_down(&mut self, now: Ms) {
+        let f = self.down_fit.take();
+        self.set(Talk::with_text(TalkState::Error, LINK_DOWN), now, None);
+        self.fit = f;
+    }
+
+    /// The link-lost bubble waits for the link.
+    pub fn waiting(&self) -> bool {
+        self.waiting
     }
 
     /// The bubble's colour: orange when it asks (an approval, design round 8), else white.

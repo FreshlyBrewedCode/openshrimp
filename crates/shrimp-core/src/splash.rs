@@ -710,7 +710,7 @@ fn bits(l: &mut DisplayList, qr: &Qr, (x, y, module): (f32, f32, f32)) {
 }
 
 /// A straight stroke from `a` to `b`, `w` wide, with square ends (half its width past each).
-fn segment(l: &mut DisplayList, a: (f32, f32), b: (f32, f32), w: f32, color: Color) {
+pub(crate) fn segment(l: &mut DisplayList, a: (f32, f32), b: (f32, f32), w: f32, color: Color) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len = sqrt(dx * dx + dy * dy).max(1e-3);
     let (ux, uy) = (dx / len * w / 2.0, dy / len * w / 2.0);

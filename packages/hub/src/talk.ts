@@ -263,9 +263,12 @@ export const BUBBLES = {
   noBrain: "I have no brain set up yet.",
   resting: "I'm resting for now. Try me again later.",
   refusal: "I can't help with that one.",
-  failed: "Sorry, that didn't work. Try again?",
-  voiceOff: "Voice isn't set up on my hub yet.",
-  voiceFailed: "Sorry, I couldn't listen just now. Try again?",
+  /** The brain failed, timed out or was never there (design round 8, R8Errors). */
+  failed: "My brain didn't answer. Try again?",
+  voiceOff: "Voice isn't set up yet.",
+  /** Under `voiceOff`: where to set it up (the error's dim line, `talk.note`). */
+  voiceSetup: "openshrimp voice setup",
+  voiceFailed: "I couldn't hear you just now. Try again?",
   /** Another device's listen or answer while this exchange is on show (talk ownership, #100). */
   elsewhere: "I'm talking on your other shrimp.",
   /** A sentence that could not be taken (before the first reply, or one waits already). */
@@ -865,7 +868,10 @@ export class TalkFlow {
   /** A device wanted to talk, but voice is not set up on this hub: a short error bubble. */
   voiceUnavailable() {
     if ((this.busy && !this.following) || this.closed) return;
-    this.show({ t: "talk", state: "error", text: BUBBLES.voiceOff }, ERROR_MS);
+    this.show(
+      { t: "talk", state: "error", text: BUBBLES.voiceOff, note: BUBBLES.voiceSetup },
+      ERROR_MS,
+    );
   }
 
   /** Speech to text failed: a short error bubble. */

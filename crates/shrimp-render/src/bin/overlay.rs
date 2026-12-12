@@ -31,6 +31,8 @@ pub const FLOOR: &str =
 /// `R8Reply`'s reply of 130 characters in three parts, cut where its sentences end.
 pub const MAILS: &str = "Three new mails. The school wrote about Friday\u{2019}s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.";
 pub const REFUSED: &str = "I can't talk over this link yet.";
+/// `R8Errors`: the brain did not answer.
+pub const BRAIN: &str = "My brain didn't answer. Try again?";
 /// `R8Reply`'s question that awaits an answer.
 pub const AWAIT: &str = "Which city are you in?";
 
@@ -270,11 +272,44 @@ fn main() {
             up,
             false,
         ),
+        // The brain did not answer: the mark, the words, the bar 40 % (E2), the oops eye (E3).
+        case(
+            "error-brain",
+            CALM,
+            Talk::with_text(TalkState::Error, BRAIN),
+            up + (overlay::show_ms(BRAIN) * 2 / 5),
+            false,
+        ),
+        // Voice is not set up: where to fix it in the dim line.
+        case(
+            "error-voice-off",
+            CALM,
+            Talk::with_text(TalkState::Error, overlay::STOP_UNAVAILABLE),
+            up + 1200,
+            false,
+        ),
+        // The link drops while it listens: it waits (no bar)…
         case(
             "error-link-lost",
             CALM,
             Talk::with_text(TalkState::Error, overlay::LINK_LOST),
-            up,
+            up + 1000,
+            false,
+        ),
+        // …back in time: it asks again, the bar running into the microphone…
+        case(
+            "error-link-back",
+            CALM,
+            Talk::with_text(TalkState::Reply, overlay::LINK_BACK),
+            3000 + overlay::show_ms(overlay::LINK_BACK) / 2,
+            false,
+        ),
+        // …or still down after 10 s: it says so and goes.
+        case(
+            "error-link-down",
+            CALM,
+            Talk::with_text(TalkState::Error, overlay::LINK_DOWN),
+            1000 + overlay::LINK_WAIT_MS + overlay::show_ms(overlay::LINK_DOWN) * 2 / 5,
             false,
         ),
         case("rising", CALM, reply(ANSWER, false), up / 2, false),
@@ -304,6 +339,19 @@ fn main() {
                 let _ = o.begin(0);
                 o.hear(true, up);
             }
+            "error-voice-off" => {
+                let _ = o.begin(0);
+                o.stop(StopReason::Unavailable, 0, &m);
+            }
+            "error-link-lost" | "error-link-down" => {
+                let _ = o.begin(0);
+                o.lost(1000, &m);
+            }
+            "error-link-back" => {
+                let _ = o.begin(0);
+                o.lost(1000, &m);
+                o.welcome(Some(Talk::idle()), 3000, &m);
+            }
             "thinking-stopped" => {
                 let _ = o.begin(0);
                 o.hear(true, 0);
@@ -331,7 +379,8 @@ fn main() {
         }
         // A reply's clock runs as the firmware polls it: each frame up to the drawn time.
         let mut t = 0;
-        while c.talk.state == TalkState::Reply && t < c.at {
+        let clocked = matches!(c.talk.state, TalkState::Reply | TalkState::Error);
+        while clocked && t < c.at {
             if c.held
                 .is_some_and(|h| (t..t + overlay::FRAME_MS).contains(&h))
             {
@@ -340,7 +389,7 @@ fn main() {
             let _ = o.poll(t);
             t += overlay::FRAME_MS;
         }
-        if c.talk.state == TalkState::Reply {
+        if clocked {
             let _ = o.poll(c.at);
         }
         if o.shows(c.at) {

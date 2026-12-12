@@ -278,6 +278,12 @@ fn glyph_sizes(profile: &Value, glyph: &str, scale: f64) -> Vec<u32> {
             .map(up)
             .collect(),
         g if g.starts_with("kind") => between(icon, large),
+        // The error's warning mark at 20 (design round 8, E2), and the badge sizes.
+        "badgeWarning" => {
+            let mut v = between(ring(num("Badge", "size")), ring(num("Badge", "large")));
+            v.push(up(num("Overlay", "warn")));
+            v
+        }
         g if g.starts_with("badge") => {
             between(ring(num("Badge", "size")), ring(num("Badge", "large")))
         }

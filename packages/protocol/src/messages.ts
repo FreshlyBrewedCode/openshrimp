@@ -292,6 +292,8 @@ export const TALK_DETAIL_VALUE_MAX = 600;
 /** An approval's server and tool (`talk.server`, `talk.tool`): the device cuts each to fit. */
 export const TALK_SERVER_MAX = 32;
 export const TALK_TOOL_MAX = 40;
+/** An error's dim line (`talk.note`). */
+export const TALK_NOTE_MAX = 60;
 export const TalkDetailLine = z.strictObject({
   label: z.string().min(1).max(24),
   value: z.string().min(1).max(TALK_DETAIL_VALUE_MAX),
@@ -314,6 +316,11 @@ export const Talk = z.strictObject({
    */
   server: z.string().min(1).max(TALK_SERVER_MAX).optional(),
   tool: z.string().min(1).max(TALK_TOOL_MAX).optional(),
+  /**
+   * An error's dim line under its words (design round 8): where to fix it ("openshrimp voice
+   * setup"). Absent from an older hub; an older device ignores it.
+   */
+  note: z.string().min(1).max(TALK_NOTE_MAX).optional(),
   no: z.string().min(1).max(10).optional(),
   yes: z.string().min(1).max(10).optional(),
   /**

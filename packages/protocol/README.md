@@ -78,13 +78,14 @@ always ranks above the widget UI and is drawn by the OS alone.
 | `thinking`  | the sentence is with the brain: the dots                                                                                  |
 | `reply`     | `text`: the shrimp's answer. `awaits: true`: it waits for the user's next sentence                                        |
 | `approval`  | `text`: the shrimp's question before it acts; `no` / `yes` the labels; `approval` its id; `headline` and `detail` (below) |
-| `error`     | `text`: a short bubble (no brain set up, the brain is resting, the turn failed)                                           |
+| `error`     | `text`: a short bubble (no brain set up, the brain is resting, the turn failed); `note`: where to fix it (below)          |
 
 `text` is at most 140 characters. The overlay closes when the hub sends `idle` (a reply that
 ends, after a moment; one that awaits becomes `listening` after its message's time, then `idle`
 after 30 s without an answer; an error, after 5 s). The device keeps only short timers of its
 own (#118): it closes a listening overlay it opened after 8 s without speech (and says
-`dismiss`) and an error bubble after 5 s (and says nothing), and it pages a long text. A listen
+`dismiss`) and an error bubble after its time on screen (since round 8 the reply's rule, at
+least 3 s, with the bar; before, 5 s; it says nothing), and it pages a long text. A listen
 it holds ends 35 s after its `listen-start` whatever it hears (`listen-end`, as the press): the
 backstop behind the hub's 30 s cap. A listen it holds also ends (`dismiss`) when its overlay
 cannot be seen (the device's own screens over it, a dark panel). The
@@ -151,6 +152,10 @@ the tool the call runs (the review of round 8: a server could list `send_message
 inbox"). `server` is the server's name as configured; one whose name starts with `claude_ai_` is
 "claude.ai Gmail", so a project's own server cannot pass for the account's connector; a tool of
 the harness the hub does not know is "Assistant".
+
+**Where to fix it** (design round 8, `R8Errors`): an `error` may carry `note` (≤ 60 characters),
+a dim line under the words that says where the fix is: "openshrimp voice setup" under "Voice
+isn't set up yet.". Additive: older devices ignore it, older hubs never send it.
 
 **An approval's question** is written by the hub, never by the model (docs/agents/hub.md,
 "Approval questions"). `text` is the bubble's: a short headline in plain words ("Send mail to
@@ -224,8 +229,12 @@ dismisses after 8 s of silence): that closes only its own view.
 
 **`welcome` carries `talk`** (always, also `idle`): a device that reconnects (the link dropped,
 the hub restarted mid-exchange) shows the truth at once instead of a stale bubble, and knows
-whether it owns the exchange. Only the device's link-lost bubble stays its 5 s when the hub says
-idle. The hub still sends `talk` after the full state when it is not idle, for older firmware.
+whether it owns the exchange. **The link drop is two steps** (design round 8, all on the
+device, nothing new on the wire): the device shows its own "I lost the connection. One moment."
+and waits; a `welcome` within 10 s whose `talk` is `idle` (or a hub that sends none) turns it
+into the device's own "I'm back. Say it again?", a reply that awaits, after which the device
+sends `listen-start` itself (left closes it and sends nothing); a `welcome` with something on
+shows that. After 10 s it says "Still no connection. Try again later." and closes. The hub still sends `talk` after the full state when it is not idle, for older firmware.
 
 **Compatibility** (tested both ways):
 

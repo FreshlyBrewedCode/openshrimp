@@ -160,3 +160,20 @@ test("migrate moves every secret without printing one, and the choice follows", 
   expect(await secretCommand("migrate", ["file"], o)).toBe(0);
   expect(lines.at(-1)).toContain("already");
 });
+
+test("the hub's own secrets (hub/…) are neither set nor removed by hand", async () => {
+  const root = tempDir();
+  const lines: string[] = [];
+  const o: SecretCliOptions = {
+    configDir: join(root, "config"),
+    stateDir: join(root, "state"),
+    env: { OPENSHRIMP_SECRETS: "file" },
+    out: (l) => lines.push(l),
+    err: (l) => lines.push(l),
+    input: { tty: true, read: async () => "", ask: async () => VALUE },
+  };
+  expect(await secretCommand("set", ["hub/firmware-key"], o)).toBe(1);
+  expect(lines.at(-1)).toContain("one of the hub's own secrets");
+  expect(await secretCommand("remove", ["hub/firmware-key"], o)).toBe(1);
+  expect(lines.at(-1)).toContain("one of the hub's own secrets");
+});

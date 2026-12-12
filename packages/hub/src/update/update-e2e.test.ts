@@ -1,0 +1,426 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach } from "bun:test";
+import { encode, parseHubMessage, type HubMessage, type UpdateState } from "@openshrimp/protocol";
+import { memoryDirectory } from "../device-auth.ts";
+import { Hub, type DeviceHandle, type DeviceLink } from "../hub.ts";
+import { MemorySecretStore } from "../secrets/memory.ts";
+import { deviceKey, FakeDevice, ManualClock, signedHelloV3, type DeviceKey } from "../test-kit.ts";
+import { updateCommand, type Caller } from "./cli-update.ts";
+import { FakeReceiver, type FakeReceiverOptions } from "./fake-receiver.ts";
+import { firmwareKey } from "./firmware-key.ts";
+import { buildTestImage, checkImage } from "./image.ts";
+import { manifestFor, signManifest } from "./manifest.ts";
+import { handleUpdate } from "./update-api.ts";
+import { ANSWER_MS, memoryRecords, Updates } from "./updates.ts";
+
+// `openshrimp device update` end to end, with no board and no port: the CLI's calls go straight
+// to the update API (update-api.ts) of a real hub core, which offers the image to a paired
+// device on an encrypted link (as secure-link.ts hands it over) whose firmware is the fake
+// receiver (fake-receiver.ts, the core's rules again). The device side runs on timers of 0 ms,
+// so the hub, the CLI's long poll and the device interleave as they would.
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+/** A board on the encrypted link (protocol version 3), running the fake receiver. */
+class Board {
+  handle: DeviceHandle | null = null;
+  /** Restart by itself after `done` (the real board does). */
+  restartsAfterDone = true;
+  /** Lose image chunks after this many (a stalled board), until set to null. */
+  dropChunksAfter: number | null = null;
+  chunksSeen = 0;
+  /** Do not answer offers (firmware from before updates). */
+  deaf = false;
+  readonly fromHub: HubMessage[] = [];
+
+  constructor(
+    readonly hub: Hub,
+    readonly key: DeviceKey,
+    readonly rx: FakeReceiver,
+  ) {}
+
+  connect(firmware = "0.2.3") {
+    const hash = crypto.getRandomValues(new Uint8Array(32));
+    const link: DeviceLink = {
+      send: (text) => {
+        const r = parseHubMessage(text);
+        if (!r.ok) throw new Error(`the hub sent an invalid message: ${r.error}`);
+        this.fromHub.push(r.message);
+        const m = r.message;
+        if (m.t === "welcome") later(() => this.rx.connected((s) => this.say(s)));
+        if (this.deaf) return;
+        if (m.t === "update") later(() => this.rx.offer(m));
+        if (m.t === "update-cancel") later(() => this.rx.cancel(m.id));
+      },
+      sendBinary: (bytes) => {
+        this.chunksSeen++;
+        if (this.dropChunksAfter !== null && this.chunksSeen > this.dropChunksAfter) return;
+        later(() => this.rx.chunk(bytes));
+      },
+      close: () => this.drop(),
+      secure: { hash },
+    };
+    const handle = this.hub.connect(link);
+    this.handle = handle;
+    handle.receive(
+      encode(signedHelloV3(this.key, this.hub.hubId, hash, { device: "board", firmware })),
+    );
+  }
+
+  private say(s: UpdateState) {
+    const h = this.handle;
+    later(() => h?.receive(encode(s)));
+    if (s.state === "done" && this.restartsAfterDone)
+      later(() => {
+        this.restart();
+        this.connect();
+      });
+  }
+
+  /** The link drops (a Wi-Fi drop: the same boot). */
+  drop() {
+    const h = this.handle;
+    this.handle = null;
+    this.rx.disconnected();
+    h?.closed("1006");
+  }
+
+  /** A restart (a power cut, or into the new image after `done`). */
+  restart() {
+    this.drop();
+    this.rx.restart();
+  }
+}
+
+const later = (fn: () => void) => void setTimeout(fn, 0);
+const settle = async (n = 50) => {
+  for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
+};
+
+async function setup(o: FakeReceiverOptions & { trustHub?: boolean; imageBytes?: number } = {}) {
+  const clock = new ManualClock();
+  const log: string[] = [];
+  const key = deviceKey();
+  const hub = new Hub({
+    clock,
+    log: (l) => log.push(l),
+    devices: memoryDirectory([{ name: "desk", key: key.key }]),
+  });
+  const updates = new Updates(clock, (l) => log.push(l), memoryRecords(), 7);
+  hub.onUpdates(updates);
+  const store = new MemorySecretStore();
+  const hubKey = (await firmwareKey(store, { create: true }))!.key;
+  const rx = new FakeReceiver({
+    hubKey: o.trustHub === false ? null : hubKey.public,
+    ...o,
+  });
+  const board = new Board(hub, key, rx);
+  board.connect();
+  await settle(5);
+
+  const dir = mkdtempSync(join(tmpdir(), "openshrimp-ota-"));
+  dirs.push(dir);
+  const image = buildTestImage({
+    body: crypto.getRandomValues(new Uint8Array(o.imageBytes ?? 20 * 4096 + 77)),
+  });
+  const file = join(dir, "shrimp.bin");
+  writeFileSync(file, image);
+
+  const call: Caller = async (path, init) => {
+    const req = new Request(`http://127.0.0.1/api/device-update${path}`, init);
+    const res = await handleUpdate(req, new URL(req.url).pathname, updates, store);
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+  const out: string[] = [];
+  const run = (extra: Partial<Parameters<typeof updateCommand>[0]> = {}) =>
+    updateCommand({
+      name: "desk",
+      file,
+      version: "0.3.0-dev",
+      openStore: async () => store,
+      call,
+      out: (l) => out.push(l),
+      err: (l) => out.push(`ERR ${l}`),
+      pollMs: 20,
+      ...extra,
+    });
+  const sha256 = checkImage(image).ok
+    ? (checkImage(image) as { image: { sha256: string } }).image.sha256
+    : "";
+  return {
+    clock,
+    log,
+    hub,
+    updates,
+    store,
+    hubKey,
+    rx,
+    board,
+    dir,
+    file,
+    image,
+    sha256,
+    out,
+    run,
+    call,
+    key,
+  };
+}
+
+describe("device update, end to end against the fake receiver", () => {
+  test("accepted: pulled, written, checked, restarted, proven; the hub remembers it", async () => {
+    const e = await setup();
+    expect(await e.run()).toBe(0);
+    const text = e.out.join("\n");
+    expect(text).toContain("Updating desk to 0.3.0-dev");
+    expect(text).toContain("signed by this hub's firmware key");
+    expect(text).toMatch(/ {2}\d+ % {2}/);
+    expect(text).toContain("desk checks the image");
+    expect(text).toContain("restarts into the new firmware");
+    expect(e.out.at(-1)).toBe(
+      `Done: desk runs 0.3.0-dev · firmware ${e.sha256.slice(0, 7)} (proved itself 0 s after the restart).`,
+    );
+    expect(e.rx.running.sha256).toBe(e.sha256);
+    expect(e.updates.records.get(e.key.key)).toEqual({
+      order: 0,
+      sha256: e.sha256,
+      version: "0.3.0-dev",
+    });
+    // The device pulled 8 and again after every 4; the hub never sent more than a pull asked.
+    const pulls = e.rx.said.filter((s) => s.state === "pull");
+    expect(pulls.every((p) => p.credit === 8)).toBe(true);
+    expect(e.board.chunksSeen).toBe(Math.ceil(e.image.length / 4096));
+    // Offered with the owner's command as origin, on the encrypted link.
+    const offer = e.board.fromHub.find((m) => m.t === "update");
+    expect(offer).toMatchObject({ t: "update", id: 7, origin: "owner" });
+    // And the same image again: the hub says it runs it already.
+    expect(await e.run()).toBe(1);
+    expect(e.out.at(-1)).toContain("desk runs this image already");
+  });
+
+  test("a shrimp that does not trust the hub's key refuses: signature, in words", async () => {
+    const e = await setup({ trustHub: false });
+    expect(await e.run()).toBe(1);
+    expect(e.out.at(-1)).toBe(
+      "desk refused the update: it does not trust the key that signed the image (it trusts the release keys, and this hub's firmware key once you said Yes to it on the shrimp).",
+    );
+    expect(e.rx.running.order).toBe(0);
+  });
+
+  test("another board, and the floor: refused before a byte is written", async () => {
+    const b = await setup({ board: "s3-amoled-2.16" });
+    expect(await b.run()).toBe(1);
+    expect(b.out.at(-1)).toBe("desk refused the update: the image is for another board.");
+    expect(b.board.chunksSeen).toBe(0);
+    const f = await setup({ floor: 5 });
+    expect(await f.run()).toBe(1);
+    expect(f.out.at(-1)).toContain("desk refused the update: the image is below its floor");
+    expect(f.board.chunksSeen).toBe(0);
+  });
+
+  test("a downgrade: refused by the hub without --allow-downgrade, installed with it", async () => {
+    const e = await setup({ running: { order: 3, sha256: "11".repeat(32) } });
+    // The hub knows desk runs order 3 (it installed it).
+    e.updates.records.set(e.key.key, { order: 3, sha256: "11".repeat(32), version: "0.3.0" });
+    expect(await e.run()).toBe(1);
+    expect(e.out.at(-1)).toBe(
+      "ERR this image (0.3.0-dev, order 0) is older than what desk runs (0.3.0, order 3); --allow-downgrade if you mean it (never below the shrimp's floor)",
+    );
+    expect(e.board.fromHub.some((m) => m.t === "update")).toBe(false);
+    expect(await e.run({ allowDowngrade: true })).toBe(0);
+    expect(e.out.at(-1)).toContain("Done: desk runs 0.3.0-dev");
+    expect(e.rx.running.order).toBe(0);
+  });
+
+  test("a downgrade never goes below the shrimp's floor, even when allowed", async () => {
+    const e = await setup({ running: { order: 3, sha256: "11".repeat(32) }, floor: 2 });
+    e.updates.records.set(e.key.key, { order: 3, sha256: "11".repeat(32), version: "0.3.0" });
+    expect(await e.run({ allowDowngrade: true })).toBe(1);
+    expect(e.out.at(-1)).toContain("below its floor");
+  });
+
+  test("a given signed manifest is sent as it is; one for another image is refused here", async () => {
+    const e = await setup();
+    const img = checkImage(e.image);
+    if (!img.ok) throw new Error(img.error);
+    const fields = manifestFor(img.image, { version: "0.3.1", order: 4, floor: 2 });
+    if (!fields.ok) throw new Error(fields.error);
+    const path = join(e.dir, "shrimp.bin.manifest");
+    writeFileSync(path, signManifest(fields.fields, e.hubKey.seed));
+    expect(await e.run({ manifest: path })).toBe(0);
+    expect(e.out.at(-1)).toContain("Done: desk runs 0.3.1");
+    // Its manifest says floor 2, but a hub-signed build raises no floor: only a release does.
+    expect(e.rx.floor).toBe(0);
+    // A manifest for other bytes, or signed by a key nobody knows.
+    const other = manifestFor(img.image, { version: "0.3.1" });
+    if (!other.ok) throw new Error(other.error);
+    writeFileSync(path, signManifest({ ...other.fields, size: 99 }, e.hubKey.seed));
+    expect(await e.run({ manifest: path })).toBe(1);
+    expect(e.out.at(-1)).toContain("for another image");
+    writeFileSync(path, signManifest(other.fields, new Uint8Array(32).fill(9)));
+    expect(await e.run({ manifest: path })).toBe(1);
+    expect(e.out.at(-1)).toContain("neither a release key nor this hub's");
+  });
+
+  test("cancelled while the image goes over: the shrimp gives up what it wrote", async () => {
+    const e = await setup();
+    e.board.dropChunksAfter = 6; // the board stalls after six chunks
+    let cancel: (() => Promise<void>) | null = null;
+    let asked = false;
+    const code = await e.run({
+      onCancel: (fn) => (cancel = fn),
+      out: (l) => {
+        e.out.push(l);
+        if (!asked && l.includes("%") && cancel) {
+          asked = true;
+          void cancel();
+        }
+      },
+    });
+    expect(code).toBe(1);
+    expect(e.out.at(-1)).toBe("Cancelled.");
+    await settle();
+    expect(e.board.fromHub.some((m) => m.t === "update-cancel")).toBe(true);
+    expect(e.rx.receiving?.phase).toBe("over");
+    expect(e.rx.said.at(-1)).toMatchObject({ state: "failed", reason: "cancelled" });
+  });
+
+  test("the hub restarts mid-transfer: the shrimp is not busy for good, the next offer takes over", async () => {
+    const e = await setup();
+    e.board.dropChunksAfter = 9;
+    void e.run({ noWait: true });
+    await settle();
+    expect(e.rx.receiving?.written).toBe(9 * 4096);
+    // The hub process goes (the link with it); a new one knows nothing of offer 7.
+    e.board.drop();
+    const clock = new ManualClock();
+    const hub = new Hub({
+      clock,
+      log: () => {},
+      devices: memoryDirectory([{ name: "desk", key: e.key.key }]),
+    });
+    const updates = new Updates(clock, () => {}, memoryRecords(), 20);
+    hub.onUpdates(updates);
+    const board = new Board(hub, e.key, e.rx);
+    board.connect();
+    await settle(5);
+    const img = checkImage(e.image);
+    if (!img.ok) throw new Error(img.error);
+    const fields = manifestFor(img.image, { version: "0.3.0-dev" });
+    if (!fields.ok) throw new Error(fields.error);
+    expect(updates.start("desk", img.image, signManifest(fields.fields, e.hubKey.seed))).toEqual({
+      ok: true,
+      id: 20,
+    });
+    await settle(200);
+    expect(e.rx.said.some((m) => m.reason === "busy")).toBe(false);
+    expect(updates.session(20)!.phase).toBe("proven");
+    expect(e.rx.running.sha256).toBe(e.sha256);
+  });
+
+  test("a dropped link mid-transfer: offered again with the same id, it goes on from where it was", async () => {
+    const e = await setup();
+    e.board.dropChunksAfter = 9;
+    const run = e.run();
+    await settle();
+    expect(e.rx.receiving?.written).toBe(9 * 4096);
+    e.board.drop();
+    await settle();
+    e.board.dropChunksAfter = null;
+    e.board.connect();
+    expect(await run).toBe(0);
+    const text = e.out.join("\n");
+    expect(text).toContain("desk went away at");
+    expect(text).toContain(`Going on from ${((9 * 4096) / 1e6).toFixed(1)} MB.`);
+    const offers = e.board.fromHub.filter((m) => m.t === "update");
+    expect(new Set(offers.map((m) => (m as { id: number }).id)).size).toBe(1);
+    expect(e.out.at(-1)).toContain("Done: desk runs");
+  });
+
+  test("a restart mid-transfer: the shrimp starts again at 0, the hub counts the attempt", async () => {
+    const e = await setup();
+    e.board.dropChunksAfter = 9;
+    const run = e.run();
+    await settle();
+    e.board.restart();
+    await settle();
+    e.board.dropChunksAfter = null;
+    e.board.chunksSeen = 0;
+    e.board.connect();
+    expect(await run).toBe(0);
+    expect(e.out.join("\n")).toContain(
+      "desk restarted, so the image goes over again from the start (attempt 2 of 3).",
+    );
+    expect(e.board.chunksSeen).toBe(Math.ceil(e.image.length / 4096));
+    expect(e.rx.running.sha256).toBe(e.sha256);
+  });
+
+  test("the new firmware does not prove itself: the shrimp goes back, and says why", async () => {
+    const e = await setup({ next: "timeout" });
+    expect(await e.run()).toBe(1);
+    expect(e.out.at(-1)).toBe(
+      "desk went back to the firmware it had: 0.3.0-dev did not prove itself (the new firmware did not reach this hub within two minutes).",
+    );
+    expect(e.updates.records.get(e.key.key)).toBeNull();
+    const r = await setup({ next: "reset" });
+    expect(await r.run()).toBe(1);
+    expect(r.out.at(-1)).toContain("(the new firmware restarted before it proved itself)");
+  });
+
+  test("firmware from before updates does not answer: said in words after 20 s", async () => {
+    const e = await setup();
+    e.board.deaf = true;
+    const run = e.run({ pollMs: 10 });
+    await settle();
+    e.clock.advance(ANSWER_MS);
+    expect(await run).toBe(1);
+    expect(e.out.at(-1)).toContain("its firmware is older than updates over the air");
+  });
+});
+
+describe("never on the old unencrypted link", () => {
+  test("a device on version 2 is not offered an update, and its update-state is refused", async () => {
+    const clock = new ManualClock();
+    const key = deviceKey();
+    const hub = new Hub({
+      clock,
+      log: () => {},
+      devices: memoryDirectory([{ name: "desk", key: key.key }]),
+    });
+    const updates = new Updates(clock, () => {}, memoryRecords(), 7);
+    hub.onUpdates(updates);
+    const d = new FakeDevice(hub, { sendBinary: () => {} });
+    d.signIn(key);
+    expect(d.of("welcome")).toHaveLength(1);
+    expect(updates.peerByName("desk")).toBeNull();
+    const img = checkImage(buildTestImage());
+    if (!img.ok) throw new Error(img.error);
+    const store = new MemorySecretStore();
+    const k = (await firmwareKey(store, { create: true }))!.key;
+    const fields = manifestFor(img.image, { version: "0.3.0" });
+    if (!fields.ok) throw new Error(fields.error);
+    const r = updates.start("desk", img.image, signManifest(fields.fields, k.seed));
+    expect(r).toMatchObject({ ok: false, status: 409 });
+    expect(!r.ok && r.error).toContain("not connected on the encrypted link");
+    d.send({ t: "update-state", id: 1, state: "pull", offset: 0, credit: 8 });
+    expect(d.of("error").at(-1)).toMatchObject({ code: "invalid" });
+    expect(d.of("update")).toHaveLength(0);
+  });
+
+  test("an unpaired device on the encrypted link is not offered one either", async () => {
+    const clock = new ManualClock();
+    const hub = new Hub({ clock, log: () => {}, dev: true, devices: memoryDirectory([]) });
+    const updates = new Updates(clock, () => {}, memoryRecords(), 7);
+    hub.onUpdates(updates);
+    const hash = crypto.getRandomValues(new Uint8Array(32));
+    const d = new FakeDevice(hub, { secure: { hash }, sendBinary: () => {} });
+    d.send(signedHelloV3(deviceKey(), hub.hubId, hash, { device: "stranger" }));
+    expect(updates.peerByName("stranger")).toBeNull();
+  });
+});

@@ -23,6 +23,7 @@ import {
   type HubMessage,
   type StopMessage,
   type Talk,
+  type UpdateState,
 } from "@openshrimp/protocol";
 import {
   formatIssues,
@@ -57,6 +58,7 @@ import { AttentionOrder, DEFAULT_ORDER, type OrderSettings } from "./order.ts";
 import { RefusalLog } from "./refusal-log.ts";
 import { isSimulator } from "./devices.ts";
 import type { VoiceInput } from "./voice/voice.ts";
+import type { UpdatePeer } from "./update/updates.ts";
 
 /** At most one patch per widget per this many ms (≤ 2/s); the last value wins. */
 export const PATCH_INTERVAL_MS = 500;
@@ -149,6 +151,11 @@ export const NOTE_MS = 2500;
 /** One connection to a device (a WebSocket now, a GATT link later). */
 export interface DeviceLink {
   send(text: string): void;
+  /**
+   * One binary frame to the device, sealed as the link's binary kind: the encrypted link only
+   * (version 3). Firmware image chunks travel nowhere else (ADR 0015).
+   */
+  sendBinary?(bytes: Uint8Array): void;
   close(code: number, reason: string): void;
   /** Where it connects from, for the log. */
   remote?: string;
@@ -170,6 +177,13 @@ export interface DeviceLink {
    * key, `openshrimp voice say`): an unsigned device that gets in without `--dev`.
    */
   localTool?: boolean;
+}
+
+/** Firmware updates over the air (ADR 0015): what the hub core tells `update/updates.ts`. */
+export interface UpdateHooks {
+  connected(peer: UpdatePeer): void;
+  disconnected(connection: number): void;
+  state(connection: number, m: UpdateState): void;
 }
 
 /** What the transport calls on the hub for a connection. */
@@ -421,6 +435,8 @@ export class Hub {
   private exchangeRevision = 0;
   private talkListener: ((input: TalkInput) => void) | null = null;
   private voiceListener: ((input: VoiceInput) => void) | null = null;
+  /** Firmware updates over the air (ADR 0015): who may get one, and what devices answer. */
+  private updateHooks: UpdateHooks | null = null;
   private os: OsState = createState({ profile: "square-240" });
   /** The order per owner (order.ts); owners not named keep theirs by arrival. */
   private readonly order: OrderSettings;
@@ -912,6 +928,11 @@ export class Hub {
     this.voiceListener = fn;
   }
 
+  /** Firmware updates over the air (ADR 0015, update/updates.ts): one listener. */
+  onUpdates(hooks: UpdateHooks | null) {
+    this.updateHooks = hooks;
+  }
+
   /** Tell one device connection to stop streaming audio (`stop`). */
   /** A calm error bubble to one device only (its overlay closes by itself after it). */
   talkErrorTo(connection: number, text: string) {
@@ -1061,6 +1082,7 @@ export class Hub {
         d.cancelNote?.();
         if (d.who)
           this.voiceListener?.({ kind: "gone", connection: d.id, device: describeDevice(d.who) });
+        this.updateHooks?.disconnected(d.id);
         if (this.devices.delete(d) && d.who) {
           this.log(
             `device ${describeDevice(d.who)} disconnected (connection #${d.id}${how ? `, ${how}` : ""})`,
@@ -1143,6 +1165,7 @@ export class Hub {
     const m = parsed.message;
     if (m.t === "hello") return this.hello(d, m);
     if (!d.hello) return this.fatal(d, "hello-first", "say hello first");
+    if (m.t === "update-state") return this.updateState(d, m);
     this.event(d, m);
   }
 
@@ -1271,6 +1294,42 @@ export class Hub {
     // Again on its own, for firmware that does not read `welcome`'s `talk`.
     if (this.talk.state !== "idle") this.send(d, this.talkFor(d));
     if (this.pairingOpen && wantsPairingNotice(d)) this.send(d, { t: "pairing", open: true });
+    if (!again) {
+      const peer = this.updatePeer(d);
+      if (peer) this.updateHooks?.connected(peer);
+    }
+  }
+
+  /**
+   * A device that may be offered a firmware update over the air (ADR 0015): signed in with a
+   * paired key, on the encrypted link (protocol version 3) that carries binary frames to it.
+   * Never a device on the clear-text version 2 link, never an unpaired one.
+   */
+  private updatePeer(d: Session): UpdatePeer | null {
+    const link = d.link;
+    const send = link.sendBinary?.bind(link);
+    if (d.version !== PROTOCOL_VERSION || !link.secure || !send || !d.hello) return null;
+    const paired = d.who?.key ? this.signIn.directory.lookup(d.who.key) : null;
+    if (!paired || !d.who?.key) return null;
+    return {
+      connection: d.id,
+      key: d.who.key,
+      name: paired.name,
+      firmware: d.hello.firmware,
+      send: (m) => this.send(d, m),
+      sendBinary: (bytes) => send(bytes),
+    };
+  }
+
+  /** What a device says about a firmware update: on the encrypted link of a paired device only. */
+  private updateState(d: Session, m: UpdateState) {
+    if (!this.updatePeer(d))
+      return this.error(
+        d,
+        "invalid",
+        "firmware updates travel on the encrypted link of a paired device only",
+      );
+    this.updateHooks?.state(d.id, m);
   }
 
   /**

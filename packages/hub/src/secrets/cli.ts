@@ -100,6 +100,19 @@ export async function secretCommand(
   }
 }
 
+/**
+ * The hub's own secrets (`hub/…`, such as its firmware key, ADR 0015) are made and kept by the
+ * hub: replacing or removing one by hand would silently orphan what it signed, so `secret set`
+ * and `secret remove` refuse them (`secret list` shows them).
+ */
+function notTheHubs(name: string): string {
+  if (name === "hub" || name.startsWith("hub/"))
+    throw new SecretError(
+      `"${name}" is one of the hub's own secrets (hub/…): the hub makes and keeps them, and "openshrimp secret" does not set or remove them`,
+    );
+  return name;
+}
+
 async function run(
   action: string | undefined,
   args: string[],
@@ -114,7 +127,7 @@ async function run(
       return 1;
     }
     if (args.length !== 1) return null;
-    const name = checkName(args[0]!);
+    const name = notTheHubs(checkName(args[0]!));
     const value = await readValue(name, o.input ?? defaultInput(), o);
     if (value === null) return 1;
     const { store } = await openSecretStore(o);
@@ -132,7 +145,7 @@ async function run(
     return 0;
   }
   if (action === "remove" && args.length === 1) {
-    const name = checkName(args[0]!);
+    const name = notTheHubs(checkName(args[0]!));
     const { store } = await openSecretStore(o);
     if (!(await store.remove(name))) {
       o.err(`openshrimp: no secret named "${name}"`);

@@ -24,7 +24,11 @@ defaults. The hub must be running: signing in goes through it.
 - Google's servers confirm calls themselves by **form elicitation**: sends, creating and deleting
   events, and also **reads of many items** (a search over twenty threads asked "this agent needs
   permission to read 20 external items: …"). When the hub asked its own question for that call
-  and the user said Yes, that Yes answers Google's question too (one Yes); a read that runs
+  and the user said Yes, that Yes answers Google's question too (one Yes: only Google's own
+  shape, `ALLOW_ONCE` among `ALLOW_…_ALWAYS` and `DENY_ONCE`, and only the call's first
+  question; anything else is asked). Even that `ALLOW_ONCE` may confirm more than the hub's
+  question showed (an attached file shared with the recipient, say): read Google's full
+  question text in the brain log when in doubt. A read that runs
   without the hub asking gets one question on the shrimp: Google's question quoted, then what the
   call is ("Gmail asks: “Allow … to use searchthreads?” For: look up … in Gmail"; the whole text in
   the brain log).

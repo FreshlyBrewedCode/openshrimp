@@ -2,7 +2,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { Log } from "../hub.ts";
 import type { SecretStore } from "../secrets/index.ts";
 import type { OutsideAsker, OutsideAnswer } from "./approver.ts";
-import { ConnectionProblem, Upstream, type UpstreamOptions } from "./client.ts";
+import { ConnectionProblem, Upstream, type ElicitCall, type UpstreamOptions } from "./client.ts";
 import {
   analyse,
   elicitQuestion,
@@ -73,17 +73,16 @@ import {
  * …", the call in the hub's words and a short quote), and only a counted Yes accepts; anything
  * richer is declined and the brain told why. **One Yes, not two** (the user's decision after the
  * first real use, 2026-12-10): when the hub asked its own question for a call and the person said
- * a counted Yes, the server's yes/no question during **that same call** is answered by that Yes,
- * once, and its text goes to the brain log only. "That same call" is bound by the call itself
- * (`PendingCall`, an id the hub gives it and the connection's client carries while it runs),
- * never by the tool's name, and only on a connection that speaks 2026-07-28 or later (a question
- * comes inside the call's own reply there; an older server may send one at any time): a question
- * that comes while no call or several calls are in flight on that connection, after the call
- * ended, from another connection or an older server, or any but the call's first question is
- * asked as usual. Only a plain once-confirmation is answered so (an empty form, or a choice with
- * an explicit once, nothing about it reading as "always": elicit.ts `analyse`); a lone checkbox
- * is asked; a standing permission is declined. A No to the hub's question never reaches the
- * server.
+ * a counted Yes, the server's question during **that same call** is answered by that Yes, once,
+ * and its text goes to the brain log only, when all of these hold: it came in the reply to that
+ * call's own request (2026-07-28 rounds, which client.ts drives per call: `ElicitCall.inReply`),
+ * it is the call's first question, nothing the server asked during the call was answered No or
+ * declined before, and it has the one known shape (elicit.ts `AUTO_SHAPE`, an allow-list). Any
+ * other question is asked. One that can't be tied to a call (an older server's, one in another
+ * request's reply) may be any running call's on that connection: it uses up each one's Yes, and a
+ * No to it voids them. A lasting permission is declined. A No to the hub's question never
+ * reaches the server. The hub's note to the brain about a declined question goes to that
+ * question's call only, in the hub's words; one with no call is dropped.
  *
  * **Sign-ins** (#137, oauth/): an `oauth` connection's token comes from its session in
  * `signIns`; one that must be signed in again says so to the brain and in `/health`.
@@ -129,7 +128,11 @@ export class Connections {
   private readonly refreshing = new Map<string, Promise<ToolInfo[]>>();
   private readonly log: Log;
   private problem: string | null = null;
-  /** Why the hub declined a server's question during a call, for that call's result. */
+  /**
+   * Why the hub declined a server's question during a call, for that call's result, by the
+   * call's id (a question no call can be named for leaves no note: it would land in another
+   * call's result).
+   */
   private readonly notes = new Map<string, string[]>();
   /** The brain's calls in flight, by the id their connection's client carries (`elicit`). */
   private readonly pending = new Map<string, PendingCall>();
@@ -402,6 +405,7 @@ export class Connections {
       args,
       approvedBy: answer?.yes ? answer.by : null,
       used: false,
+      void: false,
     });
     try {
       const up = this.upstream(c, conn);
@@ -415,7 +419,7 @@ export class Connections {
         `${r.isError ? "the tool's error" : "done"} in ${this.now() - started} ms`,
       );
       // Why the hub declined a question the server asked during this call (not the user's No).
-      const notes = this.notes.get(c)?.splice(0) ?? [];
+      const notes = this.notes.get(id) ?? [];
       return {
         content: [
           ...(r.content ?? []),
@@ -434,6 +438,7 @@ export class Connections {
       return result(`${label} failed: ${cut((e as Error).message, 300)}`, true);
     } finally {
       this.pending.delete(id);
+      this.notes.delete(id);
     }
   }
 
@@ -679,35 +684,41 @@ export class Connections {
    * any answer but that Yes, declines. A yes/no during a call the person approved through the
    * hub's own question is answered by that Yes, once (`PendingCall`; see the class comment).
    */
-  private async elicit(
-    c: string,
-    call: { tool: string | null; id: string | null; inReply: boolean },
-    params: ElicitParams,
-  ): Promise<ElicitAnswer> {
+  private async elicit(c: string, call: ElicitCall, params: ElicitParams): Promise<ElicitAnswer> {
     const label = oneLine(`${c}/${call.tool ?? "?"} (the server asks)`);
+    // The call it is for: only one whose own reply brought it (client.ts `ElicitCall`).
+    const p = call.inReply && call.id !== null ? this.pending.get(call.id) : undefined;
+    const mine = p && p.connection === c && p.tool.name === call.tool ? p : undefined;
+    // A question no call can be named for could be any running call's: it uses up each one's
+    // Yes (a No to it voids them below), so no later question takes the Yes after it.
+    const candidates = mine
+      ? [mine]
+      : call.inReply
+        ? []
+        : call.running.flatMap((id) => {
+            const x = this.pending.get(id);
+            return x && x.connection === c ? [x] : [];
+          });
+    const first = mine ? !mine.used : false;
+    for (const x of candidates) x.used = true;
     const asked = analyse(params);
     if (asked.kind !== "confirm") {
-      const why = refusedWhy(c, params);
-      const notes = this.notes.get(c) ?? [];
-      notes.push(why);
-      this.notes.set(c, notes.slice(-3));
+      if (mine && call.id !== null) {
+        const notes = this.notes.get(call.id) ?? [];
+        notes.push(refusedWhy(c, params));
+        this.notes.set(call.id, notes.slice(-3));
+      }
+      for (const x of candidates) x.void = true;
       this.log(
-        `audit: connection ${label}: ${asked.kind === "standing" ? "a standing permission" : "not a yes/no question"} → declined`,
+        `audit: connection ${label}: ${asked.kind === "standing" ? "a lasting permission" : "not a yes/no question"} → declined`,
       );
       return { action: "decline" };
     }
     const confirm = asked.confirm;
     const words = elicitWords(params, confirm);
-    // The call the question is for: certain only when it came inside that call's own reply
-    // (2026-07-28); with an older server, the one call in flight is a guess, never enough to
-    // answer for the person, nor to put that call's words on the question.
-    const p = call.inReply && call.id !== null ? this.pending.get(call.id) : undefined;
-    const mine = p && p.connection === c && p.tool.name === call.tool ? p : undefined;
     // The person's Yes to the hub's question answers the call's first question of the server's,
-    // when that is a plain once-confirmation; any later one, or any other kind, is asked.
-    const first = mine ? !mine.used : false;
-    if (mine) mine.used = true;
-    if (mine?.approvedBy && first && confirm.auto) {
+    // when it has the one known shape (elicit.ts `AUTO_SHAPE`) and nothing was refused before.
+    if (mine?.approvedBy && first && !mine.void && confirm.auto) {
       this.o.asker?.noteServerAsks?.(label, words, mine.approvedBy);
       this.log(
         `audit: connection ${label}: answered by the yes to the hub's question for this call (${oneLine(mine.approvedBy)}) → accepted`,
@@ -725,6 +736,8 @@ export class Connections {
             args: mine.args,
             ...(confirm.title ? { title: plain(confirm.title) } : {}),
             ...(params.message ? { message: plain(params.message) } : {}),
+            ...(confirm.yesMeans ? { yesMeans: plain(confirm.yesMeans) } : {}),
+            warn: confirm.warn,
           },
           this.questionOptions(c, mine.args),
         )
@@ -732,6 +745,9 @@ export class Connections {
     const answer: OutsideAnswer = this.o.asker
       ? await this.o.asker.askOutside({ tool: label, question })
       : { yes: false, why: "nobody" };
+    // A No (or no answer) to any question of the server's voids the Yes of every call it may be
+    // for: the hub never turns it into a Yes later in that call.
+    if (!answer.yes) for (const x of candidates) x.void = true;
     this.log(
       `audit: connection ${label}: ${answerWords(answer)} → ${answer.yes ? "accepted" : "declined"}`,
     );
@@ -763,8 +779,10 @@ interface PendingCall {
   args: Args;
   /** Who said the counted Yes to the hub's own question; null: the hub did not ask. */
   approvedBy: string | null;
-  /** That Yes answered one question of the server's already. */
+  /** A question of the server's came during it (its own, or one no call could be named for). */
   used: boolean;
+  /** The person said No (or did not answer) to a question of the server's during it. */
+  void: boolean;
 }
 
 /** Two definitions reach the server the same way (only the tool settings differ). */

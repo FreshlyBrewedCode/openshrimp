@@ -889,7 +889,16 @@ export function serverAsksQuestion(
   connection: string,
   serverWords: string,
   bubble?: string,
-  call?: { tool: ToolFacts; args: unknown; title?: string; message?: string },
+  call?: {
+    tool: ToolFacts;
+    args: unknown;
+    title?: string;
+    message?: string;
+    /** What a Yes picks or ticks, in the server's words. */
+    yesMeans?: string;
+    /** The server's words read as a lasting permission: the frame says so. */
+    warn?: boolean;
+  },
   o: QuestionOptions = {},
 ): Question {
   const source = sourceName(connection);
@@ -906,12 +915,15 @@ export function serverAsksQuestion(
       ? bare.slice(lead.length)
       : bare.charAt(0).toLowerCase() + bare.slice(1);
     const words = clean(call.title) || clean(call.message) || clean(said);
-    const frame = `${source} asks: `;
-    const headline = words
-      ? `${frame}${quoted(words, HEADLINE_MAX - frame.length - 2)}`
-      : `${frame}go ahead?`;
+    const frame = call.warn ? `${source} asks (maybe for longer than once): ` : `${source} asks: `;
+    const headline =
+      words && HEADLINE_MAX - frame.length - 2 >= 12
+        ? `${frame}${quoted(words, HEADLINE_MAX - frame.length - 2)}`
+        : `${frame}go ahead?`;
     const asked = words ? `${frame}${quoted(words, SERVER_QUOTE_MAX)}` : `${frame}go ahead?`;
-    const text = cut(`${asked} For: ${phrase}`, TALK_TEXT_MAX);
+    const yes = clean(call.yesMeans);
+    const picks = yes && yes !== words ? ` Yes: ${quoted(yes, 40)}` : "";
+    const text = cut(`${asked}${picks} For: ${phrase}`, TALK_TEXT_MAX);
     const detail = [...saysLine, ...q.detail].slice(0, DETAIL_LINES);
     return { source, headline, detail, text };
   }

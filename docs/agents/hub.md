@@ -1539,14 +1539,17 @@ Sat 12 Dec?` with a day among the arguments, else `Delete an event from Calendar
 - **A server's own question mid-call** (MCP form elicitation, #137; `connections/elicit.ts`):
   the client offers it when the hub can ask (the hub's own process, not a CLI command). Google's
   servers confirm sensitive calls this way (an `approval_choice` of `ALLOW_ONCE`, "always"
-  choices, `DENY_ONCE`, the 2026-07-28 stateless way). **A yes/no** (one boolean, one choice
-  with a yes and only no or "always" others, or an empty form) **becomes an approval on the
+  choices, `DENY_ONCE`, the 2026-07-28 stateless way). **A yes/no** (one titled boolean, one
+  choice with a yes and only no or "always" others, or an empty form) **becomes an approval on the
   overlay by the same rule as a tool set to ask:** only a Yes from a source that may approve an
   outside action accepts; No, no answer in 120 s, a busy overlay or nobody to ask declines. The
   question is **the server's question, quoted, then the call in the hub's words**, when the hub
   knows the call (the one call in flight on a 2026-07-28 connection): `Mail asks: “Allow the
 agent to send this email?” For: send mail to robin@example.com` (the server's title first, as
-  it is the part that may say "always"; else its message; at most 70 characters quoted). Without
+  it is the part that may say "always"; else its message; at most 70 characters quoted), then
+  what a Yes picks or ticks when that says more (`Yes: “Allow once”`, a checkbox's description).
+  When the server's words read as lasting, the frame says so: `Mail asks (maybe for longer than
+once): “…”`. Without
   a call to tell (an app's call, two in flight, an older server), the server's words quoted in
   the hub's frame, cut to the bubble: `gmail asks: “Allow … to send this email? — To:
 robin@example.com …”`. Every quote is plain: Markdown, control and direction characters,
@@ -1555,30 +1558,37 @@ robin@example.com …”`. Every quote is plain: Markdown, control and direction
   "always" at the server (whether a tool runs unasked is the hub's setting); **a question whose
   only yes would be standing** (a "don't ask again" box, "Always allow this tool?", a yes
   labelled "Allow forever": always, remember, again, from now on, future, permanent, forever,
-  trust in the field's key, title or description or the yes's label) is declined without
-  asking, and the brain is told why. **Anything richer** (text, several
-  fields, an address to open) is declined, and the call's result tells the brain: "(The hub:
-  gmail asked the user for more than a yes or no (name); the hub can't ask that yet, so it
-  declined.)". Audit: `audit: connection gmail/send_message (the server asks): yes (the
+  trust, until revoked, allowlist, auto-approve, allow all, skip confirmations, full access,
+  immer, dauerhaft, nicht mehr fragen, … in the field's key, title or description, the yes's
+  label, or an empty form's message: `STANDING`) is declined without asking, and the brain is
+  told why. **A checkbox without a title** is declined (what a Yes ticks would be unknown).
+  **Anything richer** (text, several fields, an address to open) is declined, and the call's
+  result tells the brain, in the hub's words only (never the server's field names): "(The hub:
+  gmail asked the user to fill in a form the hub does not answer (more than a yes or no), so it
+  declined.)". That note goes to the call the question came in; one with no call is dropped. Audit: `audit: connection gmail/send_message (the server asks): yes (the
 CLI) → accepted`.
 - **One Yes, not two** (the user's decision after the first real use, 2026-12-10): a tool set to
   ask on a server that also confirms asks **once**. When the hub asked its own question for a
   call and the person's Yes counted, the server's yes/no question during **that same call** is
-  answered by that Yes, and its text goes to the brain log only (audit: `… (the server asks):
+  answered by that Yes, and its full text goes to the brain log only (audit: `… (the server asks):
 answered by the yes to the hub's question for this call (device desk) → accepted`). "That same
-  call" is bound to the call, never to the tool's name: each `connection_call` gets an id that
-  its connection's client carries while the call runs, and the server's question counts as the
-  call's only when the connection speaks 2026-07-28 or later (the question comes inside the
-  call's own reply; an older server may send one at any time, so it is always asked), that
-  call is the one call in flight on that connection, for that tool, and it is the call's first
-  question of the server's. **Only a plain once-confirmation** is answered so: an empty form, or
-  a choice with an explicit once (Google's `ALLOW_ONCE`, or a yes labelled "once"), nothing about
-  it reading as standing; a lone checkbox, a plain "yes", anything else is asked. A question
-  with no call in flight, with several (an app's call beside the brain's), after the call
-  ended, on another connection or an older server, or a second question in the same call (also
-  two in one round) is asked as above. The Yes is the hub's own approval's (`askOutside`): its
-  rules (an answer names the ask and its revision; only a source that may approve an outside
-  action counts) are unchanged.
+  call" is bound to the call, never to the tool's name: the hub's client drives a call's
+  2026-07-28 rounds itself (`allowInputRequired`), so a question that comes **in the reply to
+  that call's own request** is that call's for certain. A question that comes any other way (an
+  older server's request, which may come at any time; one in the reply to another request) can't
+  be tied to a call: it is asked, and it counts against **every** call running on that
+  connection then. Only the call's **first** question is answered so, and only while nothing
+  the server asked during the call was answered No, declined or timed out: **a No is never
+  followed by an automatic Yes**. **The automatic answer is an allow-list of one known shape**
+  (elicit.ts `AUTO_SHAPE`): one string choice whose values all come from `ALLOW_ONCE`,
+  `DENY_ONCE` and `ALLOW_<scope>_ALWAYS` (Google's, as it sent it on 2026-12-10), with
+  `ALLOW_ONCE` and `DENY_ONCE` among them; the answer is `ALLOW_ONCE`. Every other question is
+  asked: an empty form, a checkbox, a plain "yes", a label that says "once", an unknown value.
+  The word list above never makes a question automatic. **The residual risk:** even
+  `ALLOW_ONCE` may confirm a side effect the hub's own question did not show (sharing an
+  attached file, say), so the server's full question text stays in the brain log. The Yes is
+  the hub's own approval's (`askOutside`): its rules (an answer names the ask and its revision;
+  only a source that may approve an outside action counts) are unchanged.
 - **Errors:** one a person fixes at the hub (a missing secret, a refused credential, a server
   that is down, a program that is not there, not signed in, sign in again) comes back to the brain as "_name_
   can't be used right now: _problem_. The user fixes this at the hub (_how_). Tell them in a few

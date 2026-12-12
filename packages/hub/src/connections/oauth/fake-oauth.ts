@@ -331,18 +331,6 @@ export function serveFakeOAuth(o: FakeOAuthOptions = {}) {
               return rpc(msg.id, {
                 resultType: "input_required",
                 inputRequests: {
-                  ...(state.twoQuestions
-                    ? {
-                        second: {
-                          method: "elicitation/create",
-                          params: {
-                            mode: "form",
-                            message: "And send a copy to the shared inbox?",
-                            requestedSchema: { type: "object", properties: {} },
-                          },
-                        },
-                      }
-                    : {}),
                   approval_choice: {
                     method: "elicitation/create",
                     params: {
@@ -372,6 +360,18 @@ export function serveFakeOAuth(o: FakeOAuthOptions = {}) {
                       },
                     },
                   },
+                  ...(state.twoQuestions
+                    ? {
+                        second: {
+                          method: "elicitation/create",
+                          params: {
+                            mode: "form",
+                            message: "And send a copy to the shared inbox?",
+                            requestedSchema: { type: "object", properties: {} },
+                          },
+                        },
+                      }
+                    : {}),
                 },
                 requestState: b64url(Buffer.from(JSON.stringify(args))),
               });

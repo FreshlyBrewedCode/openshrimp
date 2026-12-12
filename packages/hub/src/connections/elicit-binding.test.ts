@@ -152,7 +152,7 @@ describe("the automatic Yes, end to end", () => {
       t.conns as unknown as {
         elicit: (
           c: string,
-          call: { tool: string | null; id: string | null; inReply: boolean },
+          call: { tool: string | null; id: string | null; inReply: boolean; running: string[] },
           p: ElicitParams,
         ) => Promise<unknown>;
       }
@@ -160,7 +160,7 @@ describe("the automatic Yes, end to end", () => {
     const answer = await elicit(
       "mail",
       // As if it came inside the call's own reply (2026-07-28): bound to the approved call.
-      { tool: "send_mail", id: "call-1", inReply: true },
+      { tool: "send_mail", id: "call-1", inReply: true, running: ["call-1"] },
       {
         mode: "form",
         message: "Allow the agent to send this email?",
@@ -178,7 +178,7 @@ describe("the automatic Yes, end to end", () => {
     expect(t.asked.map((a) => a.tool)).toEqual(["mail/send_mail"]);
     // The brain is told why (not the person's No).
     expect(JSON.stringify(sent?.content)).toContain(
-      "mail asked the user for a standing permission (to allow it always or from now on); the hub only gives a yes for one action, so it declined.",
+      "mail asked the user for a lasting permission; the hub only gives a yes for one action, so it declined.",
     );
     // Never { action: "accept", content: { dont_ask_again: true } }: a standing permission at the
     // server, on a Yes to "Send mail to robin@example.com?".

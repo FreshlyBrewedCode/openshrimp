@@ -441,7 +441,9 @@ export const micShows = (o: OverlayState) => o.talk.state === "listening" && !o.
 export function cue(o: OverlayState, now: number): number | null {
   if (o.talk.state !== "listening" || !o.own || !o.heard) return null;
   const into = now - o.listenAt - (CAP_MS - CAP_CUE_MS);
-  if (into < 0) return null;
+  // Past the cap with no cut (no hub cuts here, and the sim has no 35 s backstop): the bars
+  // come back rather than stay pale. The core keeps them pale until its backstop ends the listen.
+  if (into < 0 || into >= CAP_CUE_MS) return null;
   const n = O.level.length;
   return n - Math.min(n, Math.floor(into / (CAP_CUE_MS / n)));
 }

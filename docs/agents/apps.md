@@ -181,7 +181,7 @@ show`, `AppRuntime.list()[i].missed`, `tools.schedule.get/list` (`missed`, `park
   twice). Device events and action calls are not retried: they are answered once.
 
 **No tight loops.** A one-off fires at least **1 s** after it was scheduled (`MIN_ONCE_MS`;
-`schedule.once("+0s", …)` from the function it runs is once a second, not ~110 times), and each
+`schedule.once(0, …)` (a past time) from the function it runs is once a second, not ~110 times), and each
 app starts at most **60 scheduled runs a minute** (`MAX_RUNS_PER_MINUTE`): the rest wait, none
 are dropped, and the app's run log and the hub log get one line ("more than 60 scheduled runs
 within a minute: the next ones wait"), again only after all its due firings have run. `every`

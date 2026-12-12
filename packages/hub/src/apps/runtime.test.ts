@@ -235,7 +235,7 @@ describe("the reminders test app, end to end, no model", () => {
         id: "again",
         target: "fire",
         params: { id: "r1" },
-        at: "+0s",
+        at: 0, // a time long past: at once (a second after it was added)
       });
 
     for (const answer of ["later", "done"]) {
@@ -340,7 +340,7 @@ describe("runs", () => {
       ],
       [
         `await tools.schedule.at("7pm", "fire");`,
-        `at is epoch ms, an ISO time, "+30m" or "19:00", not "7pm"`,
+        `at is epoch ms, an ISO time, "+30m" / "+1h30m" or "19:00", not "7pm"`,
       ],
       [`await tools.schedule.at("19:00", "fyre");`, `"fyre" is not a function of this app`],
       [`await tools.schedule.once("+5m", "fire", {}, { id: "trigger.1" });`, "the manifest's own"],
@@ -877,7 +877,7 @@ describe("hardening (#55)", () => {
     await w2.stop();
   });
 
-  test("no tight self-rescheduling: +0s runs once a second; 60 scheduled runs a minute, the rest wait; actions are not limited", async () => {
+  test("no tight self-rescheduling: a past time runs once a second; 60 scheduled runs a minute, the rest wait; actions are not limited", async () => {
     // Honestly slow by design: over 60 scheduled runs, each a sandbox run (about 1 s on an idle
     // machine); bun's default 5 s is too close for a loaded CI runner.
     const loop = {
@@ -889,7 +889,7 @@ describe("hardening (#55)", () => {
       actions: {
         start: {
           description: "Start.",
-          code: 'await tools.schedule.once("+0s", "tick", {}, { id: "t" });',
+          code: 'await tools.schedule.once(0, "tick", {}, { id: "t" });',
         },
         burst: {
           description: "Many at once.",
@@ -901,7 +901,7 @@ describe("hardening (#55)", () => {
         tick: {
           code: [
             'await tools.store.set("/ticks", (await tools.store.get("/ticks")) + 1);',
-            'if ((await tools.store.get("/ticks")) < 10) await tools.schedule.once("+0s", "tick", {}, { id: "t" });',
+            'if ((await tools.store.get("/ticks")) < 10) await tools.schedule.once(0, "tick", {}, { id: "t" });',
           ].join("\n"),
         },
         noop: { code: "return 1;" },

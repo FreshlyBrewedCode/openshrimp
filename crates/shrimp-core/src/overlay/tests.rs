@@ -1137,6 +1137,70 @@ fn a_listening_shown_after_a_reconnect_listens_here_on_a_press_never_sends_nothi
 }
 
 #[test]
+fn an_approval_arriving_mid_listen_ends_the_listen_here_and_takes_the_buttons() {
+    // The work of an earlier sentence asks for approval while this device listens for the next
+    // one: the approval shows, the listen is over here (the firmware's capture runs only while
+    // listening), no timer of the listen fires later, and the buttons answer the approval.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.hear(true, 1000);
+    assert_eq!(o.cue(CAP_MS - 1000), Some(2));
+    assert_eq!(o.hub(owned(approval(), true, 5), 3000, &M), None);
+    assert_eq!(o.talk().state, TalkState::Approval);
+    assert!(o.mine() && !o.own());
+    assert_eq!(o.cue(CAP_MS - 1000), None, "no cue over an approval");
+    // Neither the silence nor the cap ends anything: no stray `listen-end`.
+    assert_eq!(o.poll(3000 + SILENCE_MS), None);
+    assert_eq!(o.poll(LISTEN_CAP_MS + 1), None);
+    assert!(o
+        .next_at(3000 + RISE_MS)
+        .is_none_or(|t| t > LISTEN_CAP_MS + 1));
+    // Middle does nothing on an approval (not even a listen); right says yes with its id.
+    assert_eq!(o.press(Button::Middle, LISTEN_CAP_MS + 2), None);
+    assert_eq!(
+        o.press(Button::Bottom, LISTEN_CAP_MS + 3),
+        Some(Event::Talk {
+            answer: "yes",
+            approval: Some("q1".into()),
+            rev: Some(5),
+        })
+    );
+    assert_eq!(o.talk().state, TalkState::Thinking);
+}
+
+#[test]
+fn a_press_on_a_listening_the_hub_returned_to_after_an_approval_listens_here() {
+    // The approval cut this device's listen; answered, the hub goes back to listening for the
+    // exchange (this device's). Nothing records here yet: a middle press starts the listen
+    // (never a `listen-end` with no audio), and the double press's second one sends nothing.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.hub(owned(approval(), true, 5), 3000, &M);
+    o.press(Button::Bottom, 4000);
+    assert_eq!(
+        o.hub(owned(Talk::of(TalkState::Listening), true, 6), 4500, &M),
+        None,
+        "the hub's listening after an approval is no reply that awaited: nothing starts by itself"
+    );
+    assert!(o.mine() && !o.own(), "shown, not recorded");
+    assert_eq!(o.cue(4500 + CAP_MS), None);
+    assert_eq!(
+        o.press(Button::Middle, 6000),
+        Some(Event::ListenStart { audio: None })
+    );
+    assert!(o.own());
+    assert_eq!(o.press(Button::Middle, 6000 + DOUBLE_MS), None);
+    assert_eq!(o.talk().state, TalkState::Listening);
+    // Its own listen now: speech, then a press sends it.
+    o.hear(true, 7000);
+    assert_eq!(
+        o.press(Button::Middle, 9000),
+        Some(Event::ListenEnd { text: None })
+    );
+    assert_eq!(o.talk().state, TalkState::Thinking);
+}
+
+#[test]
 fn the_link_lost_while_listening_says_so_and_a_double_press_listens_again_once_it_is_back() {
     let mut o = Overlay::default();
     o.begin(0);

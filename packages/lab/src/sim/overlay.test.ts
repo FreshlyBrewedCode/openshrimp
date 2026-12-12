@@ -499,7 +499,11 @@ describe("after the spoken playtest (the core's tests of the same names)", () =>
     expect(cue(o, 1000 + 25_500)).toBe(9);
     expect(bars(1000 + 27_500, OVERLAY_COLORS.PALE)).toBe(5);
     expect(bars(1000 + 27_500, OVERLAY_COLORS.K)).toBe(5);
-    expect(cue(o, 1000 + 30_000)).toBe(0);
+    expect(cue(o, 1000 + 29_999)).toBe(1);
+    // At the cap with no cut (the sim has no hub cutting): the bars come back, redrawn then.
+    expect(nextAt(o, 1000 + 29_600)).toBe(1000 + 30_000);
+    expect(cue(o, 1000 + 30_000)).toBeNull();
+    expect(bars(1000 + 31_000, OVERLAY_COLORS.PALE)).toBe(0);
     expect(cue(showing({ t: "talk", state: "listening" }), 28_000)).toBeNull();
   });
 

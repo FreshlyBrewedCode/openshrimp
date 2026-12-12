@@ -138,6 +138,39 @@ test("at 19:00 fires once at 19:00 in the hub's zone, then is gone", async () =>
   expect(r.fired).toHaveLength(1);
 });
 
+test("a time from now: more than nothing, a year at most, its units largest first and once", () => {
+  const r = scheduler();
+  const add = (at: string) => r.s.add({ owner: OWNER, target: "f", at });
+  const now = r.clock.now();
+  const NOT_A_FORM = 'at is epoch ms, an ISO time, "+30m" / "+1h30m" or "19:00"';
+  const OUT_OF_RANGE = "a time from now is more than 0 and at most a year";
+  // Spaces between the parts, around them, after the "+".
+  expect(add("  +1h 30m ").next).toBe(now + 5_400_000);
+  expect(add("+ 2d 3h 4m 5s").next).toBe(now + ((2 * 24 + 3) * 60 * 60 + 4 * 60 + 5) * 1000);
+  expect(add("+90m").next).toBe(now + 5_400_000); // a part may overflow the next unit
+  // Zero, in any spelling, is not a time from now.
+  for (const at of ["+0m", "+0s", "+0h0m", "+0d 0s"]) expect(() => add(at)).toThrow(OUT_OF_RANGE);
+  // A year at most (366 days, as `every`).
+  expect(add("+366d").next).toBe(now + 366 * 86_400_000);
+  for (const at of ["+367d", "+366d1s", "+8785h", "+9999999m"])
+    expect(() => add(at)).toThrow(OUT_OF_RANGE);
+  // Mixed order, a unit twice, a sign, nothing after the "+", spaces inside a number.
+  for (const at of [
+    "+30m1h",
+    "+1s1m",
+    "+1h1h",
+    "+30m30m",
+    "+-5m",
+    "-5m",
+    "+",
+    "+ ",
+    "+1 0m",
+    "+1.5h",
+  ])
+    expect(() => add(at)).toThrow(NOT_A_FORM);
+  expect(r.s.list()).toHaveLength(4); // only the four good ones were added;
+});
+
 test("the forms of at and every", () => {
   const r = scheduler();
   const add = (x: object) => r.s.add({ owner: OWNER, target: "f", ...x });
@@ -148,7 +181,7 @@ test("the forms of at and every", () => {
   // A duration as said ("in an hour and a half"): its parts add up.
   expect(add({ at: "+1h30m" }).next).toBe(now + 5_400_000);
   expect(add({ at: "+ 1h 30m" }).next).toBe(now + 5_400_000);
-  expect(() => add({ at: "+1x" })).toThrow('"+30m"');
+  expect(() => add({ at: "+1x" })).toThrow('"+30m" / "+1h30m"');
   expect(add({ at: "2026-12-08T19:00:00Z" }).next).toBe(utc("2026-12-08T19:00:00Z"));
   expect(add({ at: "2026-12-08T19:00+01:00" }).next).toBe(utc("2026-12-08T18:00:00Z"));
   // Without an offset: wall-clock time in the hub's zone.
@@ -696,14 +729,14 @@ test("a run that replaces its own entry keeps the new one; one that cancels it l
   expect(r.s.list(OWNER)).toEqual([]);
 });
 
-test("a one-off fires at least a second after it was added: a +0s self-schedule runs once a second", async () => {
+test("a one-off fires at least a second after it was added: a self-schedule for a past time runs once a second", async () => {
   const r = scheduler({ handle: false });
   let runs = 0;
   r.s.handle(OWNER, (e) => {
     runs++;
-    if (e.id === "loop") r.s.add({ owner: OWNER, id: "loop", target: "loop", at: "+0s" });
+    if (e.id === "loop") r.s.add({ owner: OWNER, id: "loop", target: "loop", at: 0 });
   });
-  r.s.add({ owner: OWNER, id: "loop", target: "loop", at: "+0s" });
+  r.s.add({ owner: OWNER, id: "loop", target: "loop", at: 0 });
   // In the past works the same: due now, but not before a second has passed.
   r.s.add({ owner: OWNER, id: "past", target: "once", at: r.clock.now() - 3_600_000 });
   await r.s.idle();

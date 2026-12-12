@@ -49,7 +49,7 @@ import { checkTimeZone, fromWallTime, localTimeZone, nextWallTime } from "./wall
  * the handler left it.
  *
  * **Rate:** a one-off fires at least `MIN_ONCE_MS` after it was added (an app that schedules
- * itself "+0s" runs once a second, not a hundred times), and one owner starts at most
+ * itself for now or a past time runs once a second, not a hundred times), and one owner starts at most
  * `MAX_RUNS_PER_MINUTE` firings a minute: the rest wait (delayed, not dropped) and the owner's
  * `notice` hears it once.
  *
@@ -102,9 +102,15 @@ const HHMM = /^([01][0-9]|2[0-3]):([0-5][0-9])$/;
 const ISO =
   /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
-/** From now: one or more amounts with their units, largest first: "+30m", "+1h30m", "+2d". */
-const RELATIVE = /^\+((?:\d{1,7}[smhd])+)$/;
-const RELATIVE_PART = /(\d{1,7})([smhd])/g;
+/**
+ * From now: one or more amounts with their units, largest first and each unit once, spaces
+ * between them allowed: "+30m", "+1h30m", "+1h 30m", "+2d". More than nothing, a year at most.
+ */
+const RELATIVE = /^\+\s*(?:(\d{1,7})d\s*)?(?:(\d{1,7})h\s*)?(?:(\d{1,7})m\s*)?(?:(\d{1,7})s)?$/;
+const RELATIVE_UNITS = ["d", "h", "m", "s"] as const;
+const MAX_RELATIVE_MS = 366 * UNIT_MS.d;
+/** The forms of `at`, as the errors name them. */
+const AT_FORMS = 'epoch ms, an ISO time, "+30m" / "+1h30m" or "19:00"';
 const DURATION = /^(\d{1,7})([smh])$/;
 
 /** What `add` takes. */
@@ -436,11 +442,14 @@ export class Scheduler {
       if (!Number.isFinite(at)) throw new Error("at is not a time");
       return Math.round(at);
     }
-    const rel = RELATIVE.exec(at.replace(/\s+/g, ""));
-    if (rel) {
+    const rel = RELATIVE.exec(at.trim());
+    if (rel && rel.slice(1).some((n) => n !== undefined)) {
       let ms = 0;
-      for (const [, n, unit] of rel[1]!.matchAll(RELATIVE_PART))
-        ms += Number(n) * UNIT_MS[unit as keyof typeof UNIT_MS];
+      RELATIVE_UNITS.forEach((unit, i) => (ms += Number(rel[i + 1] ?? 0) * UNIT_MS[unit]));
+      if (ms <= 0 || ms > MAX_RELATIVE_MS)
+        throw new Error(
+          `a time from now is more than 0 and at most a year, not ${JSON.stringify(at)}`,
+        );
       return now + ms;
     }
     const iso = ISO.exec(at);
@@ -464,7 +473,7 @@ export class Scheduler {
           );
       }
     }
-    throw new Error(`at is epoch ms, an ISO time, "+30m" or "19:00", not ${JSON.stringify(at)}`);
+    throw new Error(`at is ${AT_FORMS}, not ${JSON.stringify(at)}`);
   }
 
   /** An entry from a file, or undefined (logged) when it is not one. */

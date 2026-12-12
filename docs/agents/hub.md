@@ -144,14 +144,14 @@ Code: `packages/hub/src/schedule.ts` (`Scheduler`), the times in `wallclock.ts`.
 `{ owner, id, target, params, at | every, repeat? }`; the owner is `app:<id>`, the id is the
 owner's (the same id again replaces the entry).
 
-| Form                           | Means                                                          |
-| ------------------------------ | -------------------------------------------------------------- |
-| `at: 1765130400000`            | once, at this instant (epoch ms)                               |
-| `at: "2026-12-08T19:00+01:00"` | once (ISO 8601; without an offset: wall-clock time, see below) |
-| `at: "+30m"`, `"+1h30m"`       | once, from now (`s`, `m`, `h`, `d`; several parts add up)      |
-| `at: "19:00"`                  | once, the next time the clock shows 19:00                      |
-| `at: "19:00", repeat: "daily"` | every day at 19:00 (`"weekdays"`: Monday to Friday)            |
-| `every: 300` or `"5m"`         | every 5 minutes from now (at least 10 s)                       |
+| Form                           | Means                                                                                      |
+| ------------------------------ | ------------------------------------------------------------------------------------------ |
+| `at: 1765130400000`            | once, at this instant (epoch ms)                                                           |
+| `at: "2026-12-08T19:00+01:00"` | once (ISO 8601; without an offset: wall-clock time, see below)                             |
+| `at: "+30m"`, `"+1h30m"`       | once, from now (`d`, `h`, `m`, `s`, largest first, each once; more than 0, a year at most) |
+| `at: "19:00"`                  | once, the next time the clock shows 19:00                                                  |
+| `at: "19:00", repeat: "daily"` | every day at 19:00 (`"weekdays"`: Monday to Friday)                                        |
+| `every: 300` or `"5m"`         | every 5 minutes from now (at least 10 s)                                                   |
 
 - **Time zone:** wall-clock times are in the hub's local zone (`TZ`); tests pin one. The same
   zone goes to every device in `welcome` (`utcOffset`) for the control centre's clock (#94). A daily

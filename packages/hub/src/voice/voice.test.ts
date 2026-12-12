@@ -10,6 +10,7 @@ import {
   type AudioFormat,
   type Talk,
 } from "@openshrimp/protocol";
+import { tokens } from "@openshrimp/schema";
 import { FakeBrain } from "../brain/fake.ts";
 import { readBrainLog } from "../brain/log.ts";
 import { voiceCommand } from "../cli-voice.ts";
@@ -297,6 +298,17 @@ describe("voice: a sentence from a device's audio", () => {
     env.speak(tone(2000));
     await until(() => env.brain()!.sent.length === 2);
     expect(env.brain()!.sent[1]).not.toContain(CUT_AT_CAP);
+  });
+
+  test("the device's cap (its cue counts down to it) is the hub's cap, on every profile", () => {
+    // Two numbers, one cap: the token drives the bars going pale on the device, MAX_UTTERANCE_MS
+    // the hub's cut. Changing one without the other would cue a cut that comes at another time.
+    for (const [id, profile] of Object.entries(tokens.profiles)) {
+      const O = profile.metrics.Overlay as Record<string, unknown> | undefined;
+      if (!O) continue; // no overlay: the profile cannot talk
+      expect({ id, capMs: O.capMs }).toEqual({ id, capMs: MAX_UTTERANCE_MS });
+      expect(O.capCueMs).toBeLessThan(MAX_UTTERANCE_MS);
+    }
   });
 
   test("cutAtCap: the cut goes into the spoken line, before the apps", () => {

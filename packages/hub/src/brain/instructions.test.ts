@@ -15,10 +15,27 @@ describe("the brain's instructions after the spoken playtest", () => {
     expect(assistantInstructions("none")).not.toContain("{{tools}}");
   });
 
-  test("no echo of the request; a word when the screen says it all", () => {
+  test("no echo of the request", () => {
     expect(ASSISTANT_INSTRUCTIONS).toContain("Never repeat what the user asked");
     expect(REPLY_TOOL.description).toContain("never repeat what the user asked");
-    expect(REPLY_TOOL.description).toContain('"Done." is enough when the screen says it all');
+  });
+
+  test('a reply before the work is "On it.", never "Done."; a failure after it goes out with say', () => {
+    // The reply comes first and the work after, so "Done." there could come before a tool fails.
+    expect(ASSISTANT_INSTRUCTIONS).toContain('A reply before the work says "On it."');
+    expect(ASSISTANT_INSTRUCTIONS).toContain(
+      'never "Done.": "Done." only once the tools have succeeded',
+    );
+    expect(ASSISTANT_INSTRUCTIONS).toContain(
+      "If the work fails after that reply, say so with say.",
+    );
+    expect(REPLY_TOOL.description).toContain(
+      'Before the work "On it." is enough; "Done." only after the tools succeeded.',
+    );
+    expect(REPLY_TOOL.description).toContain("If the work then fails, tell the user with say.");
+    // No line tells it that "Done." may stand in for the work before it ran.
+    expect(ASSISTANT_INSTRUCTIONS).not.toContain('"Done." / "On it."');
+    expect(REPLY_TOOL.description).not.toContain('"Done." is enough');
   });
 
   test('the reminders\' action already takes a relative time ("+30m"): the instructions point to it', () => {

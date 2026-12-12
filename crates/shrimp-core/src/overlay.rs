@@ -606,6 +606,9 @@ pub struct Overlay {
     cover: Cover,
     /// The approval the hub was told this device cannot show (`unshown`), once per approval.
     unshown: Option<Option<String>>,
+    /// Since when it is on screen for input: it opened, or it was seen again after a cover. A
+    /// press or a touch begun before was meant for what was there then, and never reaches it.
+    seen_from: Ms,
 }
 
 impl Overlay {
@@ -737,6 +740,9 @@ impl Overlay {
             return;
         }
         let was = self.open();
+        if !was && t.state != TalkState::Idle {
+            self.seen_from = self.seen_from.max(now);
+        }
         let listened = self.talk.state == TalkState::Listening;
         let capped = (self.talk.state == TalkState::Thinking && t.state == TalkState::Thinking)
             .then_some(self.capped)
@@ -1196,6 +1202,9 @@ impl Overlay {
         let was = self.cover;
         self.cover = c;
         if !c.covered() {
+            if was.covered() {
+                self.seen_from = self.seen_from.max(now);
+            }
             if was.covered() && self.clock.covered {
                 self.clock.covered = false;
                 self.hold_off(now);
@@ -1349,8 +1358,9 @@ impl Overlay {
     /// on screen for a moment ([`QuestionGuard`]); while "got it" shows, no press acts.
     pub fn press_from(&mut self, b: Button, began: Option<Ms>, now: Ms) -> Option<Event> {
         use Button::{Bottom, Middle, Top};
-        // Covered: nothing reaches it (a press there was meant for what covers it).
-        if self.cover.covered() {
+        // Covered, or begun before it was on screen: nothing reaches it (a press then was meant
+        // for what covered it, or for the scene under a closed overlay).
+        if self.cover.covered() || began.is_some_and(|b| b < self.seen_from) {
             return None;
         }
         // Got it: the answer is given; a second press (a habit's double press) does nothing
@@ -1679,7 +1689,7 @@ impl Overlay {
     /// for a moment, as [`Overlay::press_from`].
     pub fn touch_from(&mut self, g: &Gesture, began: Option<Ms>, now: Ms) -> Option<Event> {
         use Button::{Bottom, Middle, Top};
-        if self.cover.covered() {
+        if self.cover.covered() || began.is_some_and(|b| b < self.seen_from) {
             return None;
         }
         let down = matches!(g, Gesture::Flick { dir: Dir::Down, .. });

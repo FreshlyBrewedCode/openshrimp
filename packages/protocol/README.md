@@ -96,7 +96,8 @@ the control centre and its questions, a dark panel), nothing is heard and nothin
 - a listen it holds ends (`talk` `dismiss`, as a flick would) and no listen starts: not its own
   double press, not the one a reply that awaits opens, not the one after a link drop (it waits
   until the overlay is seen again); no audio is streamed;
-- no press and no touch reaches the overlay; an approval's guard counts from when it is seen;
+- no press and no touch reaches the overlay, nor one begun while it was covered (or before it
+  opened) and let go after; an approval's guard counts from when it is seen;
 - a `paced` reply waits: the device says `hold` once (the hub's backstop bounds it, as for a held
   bubble), does not run on by itself after 30 s, and shows the rest of its time (at least 1 s)
   when the overlay is seen again;

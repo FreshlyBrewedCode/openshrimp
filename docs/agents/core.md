@@ -484,7 +484,8 @@ overlay.next_at(now)                                     // the next frame: rise
   The firmware builds the `Panel` every round and hands the answer to `Overlay::cover`, which
   does everything the privacy rule needs: a listen this device holds ends (`talk` `dismiss`),
   `listen`, the hub's listen and the link's listen again start nothing (the last waits), no
-  press, touch or finger reaches it, a paced reply's clock waits (`hold` once, no run-on) and
+  press, touch or finger reaches it (nor, afterwards, one begun while it was covered or before
+  it opened: `seen_from`), a paced reply's clock waits (`hold` once, no run-on) and
   runs at least 1 s more once seen, and under `Above` an approval says `unshown` once (`why`).
   The order of who holds the screen (`screen::Layer::ORDER`) is written there too, once.
 - **An approval's words** (`Ask`): the header cut with `cut_mid` (the tool keeps both ends),

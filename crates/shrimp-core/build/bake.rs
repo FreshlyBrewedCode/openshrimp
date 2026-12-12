@@ -289,7 +289,10 @@ fn glyph_sizes(profile: &Value, glyph: &str, scale: f64) -> Vec<u32> {
                 .flat_map(|l| l.as_array().unwrap())
                 .map(|s| up(num("Choice", "icon").min((s.as_f64().unwrap() * 1.05).round())))
                 // The overlay's nod (design round 8, N1).
-                .chain([up(num("Overlay", "nodCheck"))])
+                .chain([
+                    up(num("Overlay", "nodCheck")),
+                    up(num("Overlay", "pillMark")),
+                ])
                 .collect()
         }
         // The shrimp overlay (#118): the assistant's shrimp and the bubble's tail, each at the
@@ -299,6 +302,8 @@ fn glyph_sizes(profile: &Value, glyph: &str, scale: f64) -> Vec<u32> {
         // Listening before the first speech (#101, the playtest): the microphone; and at the end
         // of an awaiting reply's bar (design round 8, W2).
         "mic" => vec![up(num("Overlay", "mic")), up(num("Overlay", "micSmall"))],
+        // The approval's middle pill in its detail view: back (design round 8).
+        "holdBack" => vec![up(num("Overlay", "pillMark"))],
         _ => Vec::new(),
     };
     // The device's own screens draw these glyphs too (the hold's check at 14 units).

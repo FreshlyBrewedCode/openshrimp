@@ -289,6 +289,9 @@ export const TALK_HEADLINE_MAX = 80;
 /** An approval's detail: at most this many lines, each a label and a value. */
 export const TALK_DETAIL_LINES = 8;
 export const TALK_DETAIL_VALUE_MAX = 600;
+/** An approval's server and tool (`talk.server`, `talk.tool`): the device cuts each to fit. */
+export const TALK_SERVER_MAX = 32;
+export const TALK_TOOL_MAX = 40;
 export const TalkDetailLine = z.strictObject({
   label: z.string().min(1).max(24),
   value: z.string().min(1).max(TALK_DETAIL_VALUE_MAX),
@@ -304,6 +307,13 @@ export const Talk = z.strictObject({
   headline: z.string().min(1).max(TALK_HEADLINE_MAX).optional(),
   /** An approval's arguments as labelled lines (untrusted data, one line each). */
   detail: z.array(TalkDetailLine).max(TALK_DETAIL_LINES).optional(),
+  /**
+   * Who asks for an approval (design round 8, S2), the device's header "Gmail · send mail": the
+   * server or connection and its tool in plain words. Absent from an older hub; an older device
+   * ignores them.
+   */
+  server: z.string().min(1).max(TALK_SERVER_MAX).optional(),
+  tool: z.string().min(1).max(TALK_TOOL_MAX).optional(),
   no: z.string().min(1).max(10).optional(),
   yes: z.string().min(1).max(10).optional(),
   /**

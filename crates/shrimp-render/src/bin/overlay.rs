@@ -14,7 +14,7 @@ use shrimp_core::display::{compose, DisplayList};
 use shrimp_core::font::FontMeasure;
 use shrimp_core::frame::frame_of;
 use shrimp_core::overlay::{self, show_ms, Overlay, RISE_MS};
-use shrimp_core::protocol::StopReason;
+use shrimp_core::protocol::{DetailLine, StopReason};
 use shrimp_core::protocol::{HubMessage, Scene, Talk, TalkState};
 use shrimp_core::raster::{Area, Options};
 use shrimp_core::time::{parse_timestamp, Ms};
@@ -60,6 +60,25 @@ fn reply(text: &str, awaits: bool) -> Talk {
     Talk {
         awaits,
         ..Talk::with_text(TalkState::Reply, text)
+    }
+}
+
+/// `R8Approve`'s S2: a server's own question, who asks above it, and its detail.
+fn gmail() -> Talk {
+    let line = |label: &str, value: &str| DetailLine {
+        label: label.into(),
+        value: value.into(),
+    };
+    Talk {
+        server: Some("Gmail".into()),
+        tool: Some("send mail".into()),
+        detail: vec![
+            line("To", "robin@example.com"),
+            line("Subject", "\u{201c}Friday\u{201d}"),
+            line("Body", "\u{201c}Hi Robin, are we still on for the trip?\u{201d}"),
+            line("File", "trip-plan.pdf"),
+        ],
+        ..approval("\u{201c}Allow the assistant to send this email on your behalf to 1 recipient? This action cannot be undone.\u{201d}")
     }
 }
 
@@ -192,6 +211,10 @@ fn main() {
             up,
             false,
         ),
+        // S2: who asks above the quote, the middle pill; its detail; got it after a Yes.
+        case("approval-server", CALM, gmail(), up, false),
+        case("approval-detail", CALM, gmail(), up + 100, false),
+        case("approval-got-it", CALM, gmail(), up + 200, false),
         case(
             "approval-long",
             CALM,
@@ -244,6 +267,14 @@ fn main() {
                 let _ = o.begin(0);
                 o.hear(true, 0);
                 o.stop(StopReason::Cap, overlay::CAP_MS, &m);
+            }
+            "approval-detail" => {
+                let _ = o.hub(c.talk.clone(), 0, &m);
+                let _ = o.press(Button::Middle, up);
+            }
+            "approval-got-it" => {
+                let _ = o.hub(c.talk.clone(), 0, &m);
+                let _ = o.press(Button::Bottom, up);
             }
             _ => {
                 let _ = o.hub(c.talk.clone(), 0, &m);

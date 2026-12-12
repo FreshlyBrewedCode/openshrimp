@@ -296,6 +296,45 @@ describe("the talk flow", () => {
     expect(log(env).find((e) => e.kind === "end")).toMatchObject({ reason: "cancelled" });
   });
 
+  test("an approval names who asks: the server and the tool, never a third answer", async () => {
+    const env = await start([
+      [
+        {
+          approval: "mcp__claude_ai_Gmail__send_message",
+          input: { to: "robin@example.com", subject: "Friday" },
+        },
+        reply("Sent."),
+      ],
+    ]);
+    await env.api("", { text: "mail robin" });
+    await until(() => env.last().state === "approval");
+    const asked = env.last();
+    // Design round 8, S2: the device's header "Gmail · send message".
+    expect(asked).toMatchObject({ server: "Gmail", tool: "send message", no: "No", yes: "Yes" });
+    // Yes or No for this call only: no "always allow" offer (round 8's I3 is not built).
+    const known = [
+      ...["t", "state", "text", "approval", "headline", "detail", "server", "tool"],
+      ...["no", "yes", "mine", "rev"],
+    ];
+    for (const k of Object.keys(asked)) expect(known).toContain(k);
+    expect(JSON.stringify(asked)).not.toMatch(/always/i);
+  });
+
+  test("the harness's own tools and the hub's are named too", () => {
+    expect(approvalQuestion("Bash", { command: "date" })).toMatchObject({
+      server: "Assistant",
+      tool: "bash",
+    });
+    expect(approvalQuestion("WebFetch", { url: "https://example.com" })).toMatchObject({
+      server: "Assistant",
+      tool: "web fetch",
+    });
+    expect(approvalQuestion("app_define", { manifest: { title: "Pomodoro" } })).toMatchObject({
+      server: "Hub",
+      tool: "app define",
+    });
+  });
+
   test("an approval: the question with No / Yes on the device; Yes from the device runs the tool", async () => {
     const env = await start([
       [

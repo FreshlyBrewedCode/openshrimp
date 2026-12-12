@@ -306,6 +306,19 @@ pub struct Talk {
     /// has been shown (`talk` `shown`) and when a person holds it (`talk` `hold`). False from a
     /// hub before that, which reads neither: the hub's own timer closes the bubble then.
     pub paced: bool,
+    /// Who asks for an approval (design round 8, S2): the server ("Gmail") and its tool ("send
+    /// mail"), the bubble's header. None from a hub before that.
+    pub server: Option<String>,
+    pub tool: Option<String>,
+    /// An approval's labelled lines (the hub's `detail`): the detail view.
+    pub detail: Vec<DetailLine>,
+}
+
+/// One labelled line of an approval's detail (`talk.detail`).
+#[derive(Clone, Debug, PartialEq, Eq, Default, Deserialize)]
+pub struct DetailLine {
+    pub label: String,
+    pub value: String,
 }
 
 /// A `talk` as it comes (also inside `welcome`).
@@ -328,6 +341,12 @@ struct RawTalk {
     rev: Option<u32>,
     #[serde(default)]
     paced: bool,
+    #[serde(default)]
+    server: Option<String>,
+    #[serde(default)]
+    tool: Option<String>,
+    #[serde(default)]
+    detail: Vec<DetailLine>,
 }
 
 impl RawTalk {
@@ -343,6 +362,9 @@ impl RawTalk {
             mine: self.mine,
             rev: self.rev,
             paced: self.paced,
+            server: self.server,
+            tool: self.tool,
+            detail: self.detail,
         })
     }
 }
@@ -858,6 +880,25 @@ mod tests {
                 mine: None,
                 rev: None,
                 paced: false,
+                server: None,
+                tool: None,
+                detail: alloc::vec![],
+            })
+        );
+        // Design round 8: who asks (server · tool) and the detail lines.
+        assert_eq!(
+            HubMessage::parse(
+                r#"{"t":"talk","state":"approval","text":"Send mail?","server":"Gmail","tool":"send mail","detail":[{"label":"To","value":"robin@example.com"}],"headline":"Send mail?"}"#
+            )
+            .unwrap(),
+            HubMessage::Talk(Talk {
+                server: Some("Gmail".into()),
+                tool: Some("send mail".into()),
+                detail: alloc::vec![DetailLine {
+                    label: "To".into(),
+                    value: "robin@example.com".into()
+                }],
+                ..Talk::with_text(TalkState::Approval, "Send mail?")
             })
         );
         // Design round 8: the device runs a reply's clock for a hub that says so.

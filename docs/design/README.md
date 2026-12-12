@@ -180,7 +180,7 @@ draw and time them alike.
 Round 5's "Stage" (O3, [round 5, grid and overlay](rounds/round-5-grid-overlay.md#decided),
 boards `R5dStage`, `R5dTalkFlow`, `R5dTalk`), **built basic in #118**; a design round follows
 after a few days of use. (That round is round 8, [round-8-overlay.md](rounds/round-8-overlay.md),
-decided on 2026-12-12; its build, epic #101, folds it in below part by part: the replies, #200; listening, #201.) Its own category: not a widget and not a way for one to arrive, but a
+decided on 2026-12-12; its build, epic #101, folds it in below part by part: the replies, #200; listening, #201; approvals, #202.) Its own category: not a widget and not a way for one to arrive, but a
 layer the OS draws over everything in the widget UI (asks included) from the hub's `talk` state.
 The core (`shrimp_core::overlay`) and the simulator (`sim/overlay.ts`, `Overlay.tsx`) draw it
 from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and `mic`).
@@ -234,7 +234,23 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
 - **Icons in a bubble** sit centred between the bubble's top edge and the bar's top (its bottom
   edge when it has no bar): one rule for the microphone, the warning mark and the rest.
 - **An approval:** **No** (outlined) under the left button and **Yes** (filled) under the right,
-  pills of 56 × 28 at the top edge (centred at 60 and 180, 6 from the top).
+  pills of 56 × 28 at the top edge (centred at 60 and 180, 6 from the top). Since round 8
+  (`R8Approve`, S2) the bubble that asks is **orange** (the "needs you" surface; its tail too),
+  the text black, and it leads with **who asks**: "Gmail · send mail" (the server or connection
+  and the tool in plain words; the harness's own tools as "Assistant · bash", the hub's as
+  "Hub · …") at 15 / 600 in `orangeHalf`, 4, then the question at 17 on two lines, cut with …
+  (each part of the header is cut at its end to fit 176: the shorter whole when it takes at
+  most half, else each to half). Where a count of a turn's approvals would go (round 8's I1, not
+  built) is before that header. **The detail:** when the hub has labelled lines, a third,
+  quiet pill (40 × 28 at x 120, black, a 2-unit border in `off`, three dots in `dim`) sits under
+  the middle button; the middle button or a tap on the bubble opens up to four lines of 15
+  (the label in `orangeHalf`, 8, the value in black, each cut at its end) and the pill turns to
+  a back arrow (`holdBack`); again: back. Yes and No answer from either view. **Got it:** the
+  chosen pill fills with a check (the other goes `off`) for 400 ms over the thinking dots.
+  **One rhythm** (I2): the turn's next question cuts into the bubble that is up (the shrimp does
+  not sink between them), and its pills take no answer for 400 ms. An approval is Yes or No for
+  this call only: no "always allow" is offered (I3), nothing answers for you (I4, I5); the brain
+  is handed the time so it never asks to run a command for it (I6).
 - **Buttons while it is open** (they never reach the scene; a hold means nothing there):
 
   | The overlay               | Left          | Middle               | Right                                     |
@@ -243,7 +259,7 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   | thinks                    | dismisses     | —                    | —                                         |
   | shows a reply that ends   | sends it away | holds it (again: on) | the next part; on the last, sends it away |
   | shows a reply that awaits | dismisses     | listens now          | —                                         |
-  | asks for approval         | No            | —                    | Yes                                       |
+  | asks for approval         | No            | more / back (detail) | Yes                                       |
   | shows an error            | closes        | closes               | closes                                    |
 
   Touch while a reply that ends shows: a tap turns to the next part (on the last it sends it

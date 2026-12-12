@@ -83,7 +83,18 @@ type Num =
   | "nodW"
   | "nodH"
   | "nodCheck"
-  | "noteGap";
+  | "noteGap"
+  | "askGap"
+  | "quoteLines"
+  | "moreW"
+  | "moreX"
+  | "moreDot"
+  | "moreDotGap"
+  | "pillMark"
+  | "gotMs"
+  | "detailLines"
+  | "detailGap"
+  | "detailRowGap";
 type List = "textSizes" | "lineHeights" | "lines" | "level" | "pillX" | "grow";
 export const O = P.metrics.Overlay as Record<Num, number> & Record<List, number[]>;
 
@@ -119,6 +130,10 @@ export const PALE_MS = O.paleMs;
 export const NOD_MS = O.nodMs;
 /** Under the thinking dots after the hub's cap cut the listen. */
 export const STOPPED = "Stopped at 30 s";
+/** An approval answered: "got it" this long; a question cut in takes no answer as long. */
+export const GOT_MS = O.gotMs;
+/** What a cut header part or detail line ends with. */
+export const CUT = "…";
 /** What a last part that cannot hold the rest ends with. */
 export const MORE = " …";
 
@@ -128,6 +143,9 @@ const PALE = color("pale");
 const TRACK = color("trackOnWhite");
 const DIM_ON_WHITE = color("dimOnWhite");
 const ORANGE = color("orange");
+const ORANGE_HALF = color("orangeHalf");
+const OFF = color("dimOnWhite");
+const DIM = color("dim");
 const SCREEN = P.canvas.width;
 
 /** How long a text stays on screen: 1 s and 70 ms a character, at least 2 s (each part its own). */
@@ -278,6 +296,14 @@ export interface OverlayState {
   since: number;
   fit: Fit | null;
   pills: [{ label: string; w: number }, { label: string; w: number }] | null;
+  /** The approval's header and detail, laid out (design round 8, S2). */
+  ask: Ask | null;
+  /** The approval shows its detail (the middle button, a tap on the bubble). */
+  detailOpen: boolean;
+  /** An approval was just answered: Yes or No, and when ("got it"). */
+  got: { yes: boolean; at: number } | null;
+  /** A question cut into the open overlay takes no answer before this (I2). */
+  deadUntil: number;
   /** The shrimp: from (0 down, 1 up) to, starting at. */
   rise: { from: number; to: number; at: number };
   /** This device opened the conversation or sent last: its silence closes the listening. */
@@ -357,6 +383,10 @@ export function createOverlay(): OverlayState {
     since: 0,
     fit: null,
     pills: null,
+    ask: null,
+    detailOpen: false,
+    got: null,
+    deadUntil: 0,
     rise: { from: 0, to: 0, at: 0 },
     mine: false,
     last: false,
@@ -406,6 +436,8 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
   const textual = t.state !== "listening" && t.state !== "thinking";
   const stays = o.talk.state === "listening" && t.state === "listening";
   const pillW = m ? measured(m, O.textSizes[0]!) : () => 0;
+  const ask = t.state === "approval" && m ? askOf(t, m) : null;
+  const newQuestion = t.state !== "approval" || o.talk.approval !== t.approval;
   const next: OverlayState = {
     ...o,
     talk: t,
@@ -413,7 +445,16 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
     heard: stays ? o.heard : false,
     own: stays ? o.own : false,
     capped: o.talk.state === "thinking" && t.state === "thinking" ? o.capped : null,
-    fit: t.text && m && textual ? fit(t.text, m) : null,
+    fit:
+      t.text && m && textual
+        ? ask?.header
+          ? fitQuote(t.text, m, O.quoteLines)
+          : fit(t.text, m)
+        : null,
+    ask,
+    detailOpen: newQuestion ? false : o.detailOpen,
+    got: t.state === "thinking" ? o.got : null,
+    deadUntil: newQuestion ? (was && t.state === "approval" ? now + GOT_MS : 0) : o.deadUntil,
     pills:
       t.state === "approval" && m
         ? [
@@ -740,10 +781,21 @@ export function press(
       // …and right turns to the next part while there is one.
       if (b === "bottom" && o.clock.part + 1 < parts(o)) return [nextPart(o, now), null];
       return dismiss(o, now);
-    case "approval":
-      if (b === "middle") return [o, null];
+    case "approval": {
+      // The middle button opens the detail and goes back (only when there is one).
+      if (b === "middle") return [hasDetail(o) ? { ...o, detailOpen: !o.detailOpen } : o, null];
+      // A question cut in takes no answer for a moment (a press meant for the last).
+      if (now < o.deadUntil) return [o, null];
+      const thinking = set(o, { t: "talk", state: "thinking" }, now);
       return [
-        { ...set(o, { t: "talk", state: "thinking" }, now), mine: true, last: true },
+        {
+          ...thinking,
+          // Got it: the chosen pill fills with a check over the dots for a moment.
+          pills: o.pills,
+          got: { yes: b === "bottom", at: now },
+          mine: true,
+          last: true,
+        },
         {
           kind: "talk",
           answer: b === "bottom" ? "yes" : "no",
@@ -751,6 +803,7 @@ export function press(
           ...named(o),
         },
       ];
+    }
     case "error":
       return [set(o, IDLE, now), null];
   }
@@ -785,7 +838,12 @@ export function touch(
       break;
     case "approval": {
       const [no, yes] = pillAreas();
-      b = inside(no) ? "top" : inside(yes) ? "bottom" : null;
+      // The middle pill and the bubble: more / back (the halves keep the rest).
+      const more =
+        hasDetail(o) &&
+        (inside({ x: O.moreX - O.moreW / 2, y: 0, w: O.moreW, h: no.h }) ||
+          inside(bubbleRect(o, now)));
+      b = more ? "middle" : inside(no) ? "top" : inside(yes) ? "bottom" : null;
       break;
     }
     case "listening":
@@ -831,8 +889,11 @@ export function nextAt(o: OverlayState, now: number): number | null {
   switch (o.talk.state) {
     case "idle":
       return null;
-    case "thinking":
-      return o.since + (Math.floor(t / DOT_STEP_MS) + 1) * DOT_STEP_MS;
+    case "thinking": {
+      const dots = o.since + (Math.floor(t / DOT_STEP_MS) + 1) * DOT_STEP_MS;
+      const got = o.got && o.got.at + GOT_MS > now ? o.got.at + GOT_MS : null;
+      return got !== null ? Math.min(got, dots) : dots;
+    }
     case "listening": {
       const g = grow(o, now);
       const times = [
@@ -857,7 +918,7 @@ export function nextAt(o: OverlayState, now: number): number | null {
 export type OverlayDraw =
   | {
       kind: "glyph";
-      glyph: "assistant" | "talkTail" | "mic" | "markCheck";
+      glyph: "assistant" | "talkTail" | "mic" | "markCheck" | "holdBack";
       x: number;
       y: number;
       size: number;
@@ -865,7 +926,16 @@ export type OverlayDraw =
       color?: string;
     }
   | { kind: "rect"; x: number; y: number; w: number; h: number; r: number; fill: string }
-  | { kind: "stroke"; x: number; y: number; w: number; h: number; r: number; width: number }
+  | {
+      kind: "stroke";
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      r: number;
+      width: number;
+      color?: string;
+    }
   | {
       kind: "text";
       text: string;
@@ -900,27 +970,11 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
   const nodding = nod(o);
   const withBar = timed(o) && !nodding;
   const capBar = cue(o, now);
-  // A reply that awaits ends its bar in the small microphone (W2): the row is its height.
-  const row = o.talk.awaits ? O.micSmall : O.barH;
-  const [cw, ch]: [number, number] =
-    state === "listening"
-      ? [levelW(), O.levelH + (capBar !== null ? O.barGap + O.barH : 0)]
-      : state === "thinking"
-        ? o.capped !== null
-          ? [Math.max(O.dotsW, o.capped), O.dotsH + O.noteGap + O.lineHeights[1]!]
-          : [O.dotsW, O.dotsH]
-        : nodding
-          ? [O.nodW, O.nodH]
-          : !o.fit
-            ? [O.dotsW, O.dotsH]
-            : withBar
-              ? [Math.max(o.fit.w, O.barMinW), fitLines(o.fit) * o.fit.lineHeight + O.barGap + row]
-              : [o.fit.w, fitLines(o.fit) * o.fit.lineHeight];
-  const w = Math.round(cw) + 2 * O.padX;
-  const h = ch + 2 * O.padY;
-  const x = Math.round(SCREEN / 2 - w / 2);
+  const [cw, ch] = content(o, now);
+  const { x, y, w, h } = bubbleRect(o, now);
   const bottom = SCREEN - O.bubbleBottom;
-  const y = bottom - h;
+  // An approval asks: the orange bubble (design round 8).
+  const surface = state === "approval" ? ORANGE : W;
   const r = Math.min(O.radius, h / 2);
   const ring = O.ring;
   out.push({
@@ -933,8 +987,15 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
     fill: K,
   });
   if ((state === "reply" && !nodding) || state === "approval" || state === "error")
-    out.push({ kind: "glyph", glyph: "talkTail", x: O.tailX, y: bottom + O.tailTop, size: O.tail });
-  out.push({ kind: "rect", x, y, w, h, r, fill: W });
+    out.push({
+      kind: "glyph",
+      glyph: "talkTail",
+      x: O.tailX,
+      y: bottom + O.tailTop,
+      size: O.tail,
+      ...(surface !== W ? { color: surface } : {}),
+    });
+  out.push({ kind: "rect", x, y, w, h, r, fill: surface });
   const ix = x + O.padX;
   const iy = y + O.padY;
   if (state === "listening" && !o.heard) {
@@ -997,6 +1058,40 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         lineHeight: O.lineHeights[1]!,
         color: DIM_ON_WHITE,
       });
+  } else if (state === "approval" && o.detailOpen && o.ask) {
+    // The detail: up to four labelled lines of 15, each cut at its end.
+    const [size, lh] = [O.textSizes[1]!, O.lineHeights[1]!];
+    o.ask.detail.forEach((d, i) => {
+      const ly = iy + i * (lh + O.detailRowGap);
+      out.push({
+        kind: "text",
+        text: d.label,
+        x: ix,
+        y: ly,
+        size,
+        lineHeight: lh,
+        color: ORANGE_HALF,
+      });
+      const vx = ix + d.labelW + O.detailGap;
+      out.push({ kind: "text", text: d.value, x: vx, y: ly, size, lineHeight: lh, color: K });
+    });
+  } else if (state === "approval" && o.ask?.header) {
+    // S2: who asks (server · tool) in the quiet colour at 15, then the question.
+    const [size, lh] = [O.textSizes[1]!, O.lineHeights[1]!];
+    const [hs] = o.ask.header;
+    out.push({ kind: "text", text: hs, x: ix, y: iy, size, lineHeight: lh, color: ORANGE_HALF });
+    const f = o.fit;
+    f?.parts[0]?.forEach((text, i) =>
+      out.push({
+        kind: "text",
+        text,
+        x: ix,
+        y: iy + lh + O.askGap + i * f.lineHeight,
+        size: f.size,
+        lineHeight: f.lineHeight,
+        color: K,
+      }),
+    );
   } else if (nodding) {
     // The nod: a check in the dots' box, centred (the icon rule, no bar).
     const s = O.nodCheck;
@@ -1039,19 +1134,22 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
       } else segments(out, ix, by, bw, n, o.clock.part, k);
     }
   }
-  if (state === "approval" && o.pills) {
+  const got = state === "thinking" && o.got && now - o.got.at < GOT_MS ? o.got.yes : null;
+  if ((state === "approval" || got !== null) && o.pills) {
     o.pills.forEach(({ label, w: tw }, i) => {
       const pw = Math.max(O.pillW, Math.round(tw) + 2 * O.pillPad);
       const px = O.pillX[i]! - pw / 2;
-      out.push({
-        kind: "rect",
-        x: px,
-        y: O.pillTop,
-        w: pw,
-        h: O.pillH,
-        r: O.pillH / 2,
-        fill: i === 0 ? K : W,
-      });
+      // Got it: the chosen pill white with a check, the other in the off colour.
+      const chosen = got === null ? null : got === (i === 1);
+      const [bg, fg, line] =
+        chosen === true
+          ? [W, K, W]
+          : chosen === false
+            ? [K, OFF, OFF]
+            : i === 0
+              ? [K, W, W]
+              : [W, K, W];
+      out.push({ kind: "rect", x: px, y: O.pillTop, w: pw, h: O.pillH, r: O.pillH / 2, fill: bg });
       out.push({
         kind: "stroke",
         x: px,
@@ -1060,7 +1158,19 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         h: O.pillH,
         r: O.pillH / 2,
         width: O.pillBorder,
+        color: line,
       });
+      if (chosen === true) {
+        const s = O.pillMark;
+        out.push({
+          kind: "glyph",
+          glyph: "markCheck",
+          x: O.pillX[i]! - s / 2,
+          y: O.pillTop + (O.pillH - s) / 2,
+          size: s,
+        });
+        return;
+      }
       out.push({
         kind: "text",
         text: label,
@@ -1068,11 +1178,165 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         y: O.pillTop + (O.pillH - O.lineHeights[0]!) / 2,
         size: O.textSizes[0]!,
         lineHeight: O.lineHeights[0]!,
-        color: i === 0 ? W : K,
+        color: fg,
       });
     });
   }
+  if (state === "approval" && hasDetail(o)) {
+    // The middle pill: more (three dots) or, in the detail, back.
+    const [mw, mh] = [O.moreW, O.pillH];
+    const mx = O.moreX - mw / 2;
+    out.push({ kind: "rect", x: mx, y: O.pillTop, w: mw, h: mh, r: mh / 2, fill: K });
+    out.push({
+      kind: "stroke",
+      x: mx,
+      y: O.pillTop,
+      w: mw,
+      h: mh,
+      r: mh / 2,
+      width: O.pillBorder,
+      color: OFF,
+    });
+    const cy = O.pillTop + mh / 2;
+    if (o.detailOpen) {
+      const s = O.pillMark;
+      out.push({
+        kind: "glyph",
+        glyph: "holdBack",
+        x: O.moreX - s / 2,
+        y: cy - s / 2,
+        size: s,
+        color: DIM,
+      });
+    } else {
+      const d = O.moreDot;
+      for (const k of [-1, 0, 1]) {
+        const cx = O.moreX + k * O.moreDotGap;
+        out.push({ kind: "rect", x: cx - d, y: cy - d, w: 2 * d, h: 2 * d, r: d, fill: DIM });
+      }
+    }
+  }
   return out;
+}
+
+/** The size of what the bubble holds at `now` (`shrimp_core::overlay::Overlay::bubble`). */
+function content(o: OverlayState, now: number): [number, number] {
+  const state = o.talk.state;
+  const row = o.talk.awaits ? O.micSmall : O.barH;
+  if (state === "listening")
+    return [levelW(), O.levelH + (cue(o, now) !== null ? O.barGap + O.barH : 0)];
+  if (state === "thinking")
+    return o.capped !== null
+      ? [Math.max(O.dotsW, o.capped), O.dotsH + O.noteGap + O.lineHeights[1]!]
+      : [O.dotsW, O.dotsH];
+  if (nod(o)) return [O.nodW, O.nodH];
+  if (state === "approval" && o.detailOpen && o.ask) {
+    const n = o.ask.detail.length;
+    return [O.textWidth, n * O.lineHeights[1]! + Math.max(0, n - 1) * O.detailRowGap];
+  }
+  if (state === "approval" && o.ask?.header) {
+    const f = o.fit;
+    return [
+      Math.max(f?.w ?? 0, o.ask.header[1]),
+      O.lineHeights[1]! + O.askGap + (f ? fitLines(f) * f.lineHeight : 0),
+    ];
+  }
+  if (!o.fit) return [O.dotsW, O.dotsH];
+  if (timed(o))
+    return [Math.max(o.fit.w, O.barMinW), fitLines(o.fit) * o.fit.lineHeight + O.barGap + row];
+  return [o.fit.w, fitLines(o.fit) * o.fit.lineHeight];
+}
+
+/** The bubble's rectangle (without its ring) at `now`. */
+export function bubbleRect(o: OverlayState, now: number) {
+  const [cw, ch] = content(o, now);
+  const w = Math.round(cw) + 2 * O.padX;
+  const h = ch + 2 * O.padY;
+  return { x: Math.round(SCREEN / 2 - w / 2), y: SCREEN - O.bubbleBottom - h, w, h };
+}
+
+/** The approval has a detail view. */
+export const hasDetail = (o: OverlayState) => (o.ask?.detail.length ?? 0) > 0;
+
+// ---------- approvals (design round 8, S2) ----------
+
+/** An approval laid out: who asks, and the detail view's lines. */
+export interface Ask {
+  /** "Gmail · send mail" at 15, each part cut to fit, and its width (I1's count would lead it). */
+  header: [string, number] | null;
+  detail: { label: string; labelW: number; value: string; valueW: number }[];
+}
+
+function askOf(t: Talk, m: Measure): Ask {
+  const width = measured(m, O.textSizes[1]!);
+  const detail = (t.detail ?? []).slice(0, O.detailLines).map((d) => {
+    const [label, labelW] = cutTo(d.label, O.textWidth / 2, width);
+    const [value, valueW] = cutTo(d.value, O.textWidth - labelW - O.detailGap, width);
+    return { label, labelW, value, valueW };
+  });
+  return { header: header(t.server, t.tool, m), detail };
+}
+
+/**
+ * The header "server · tool" within the text width at 15 (`shrimp_core::overlay::header`): what
+ * fits whole; else the shorter part whole (at most half) and the longer cut; else each to half.
+ */
+export function header(
+  server: string | undefined,
+  tool: string | undefined,
+  m: Measure,
+): [string, number] | null {
+  const width = measured(m, O.textSizes[1]!);
+  const w = O.textWidth;
+  const a = server?.trim() || undefined;
+  const b = tool?.trim() || undefined;
+  if (!a && !b) return null;
+  if (!a || !b) return cutTo((a ?? b)!, w, width);
+  const SEP = " · ";
+  const room = w - width(SEP);
+  const [aw, bw] = [width(a), width(b)];
+  const [ra, rb] =
+    aw + bw <= room
+      ? [aw, bw]
+      : aw <= room / 2
+        ? [aw, room - aw]
+        : bw <= room / 2
+          ? [room - bw, bw]
+          : [room / 2, room / 2];
+  const s = `${cutTo(a, ra, width)[0]}${SEP}${cutTo(b, rb, width)[0]}`;
+  return [s, width(s)];
+}
+
+/** `text` within `w`: whole when it fits, else its longest start that fits with `CUT`. */
+function cutTo(text: string, w: number, width: (s: string) => number): [string, number] {
+  const tw = width(text);
+  if (tw <= w + 0.01) return [text, tw];
+  const chars = [...text];
+  let best = CUT;
+  for (let i = 1; i < chars.length; i++) {
+    const cand = `${chars.slice(0, i).join("").trimEnd()}${CUT}`;
+    if (width(cand) > w) break;
+    best = cand;
+  }
+  return [best, width(best)];
+}
+
+/** A text at 17 on at most `lines` lines, the last cut with `CUT` (`shrimp_core::overlay::fit_lines`). */
+export function fitQuote(text: string, m: Measure, lines: number): Fit {
+  const width = measured(m, O.textSizes[0]!);
+  let l = wrap(text, width, () => O.textWidth);
+  if (l.length > lines) {
+    const rest = l.slice(lines - 1).join(" ");
+    l = [...l.slice(0, lines - 1), cutTo(rest, O.textWidth, width)[0]];
+  }
+  const widths = l.map(width);
+  return {
+    size: O.textSizes[0]!,
+    lineHeight: O.lineHeights[0]!,
+    parts: [l],
+    widths: [widths],
+    w: Math.max(0, ...widths),
+  };
 }
 
 /** A bar of `n` segments: those before `part` full, `part` filled to `k`, the later empty. */

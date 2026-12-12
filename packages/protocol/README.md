@@ -136,11 +136,17 @@ must fit the three lines of 17 above the microphone). **Nothing heard:** when a 
 and no speech was found in it, the hub answers once with a reply that awaits, "I didn't catch
 that." (paced, as any reply), and listens again; a second miss in a row closes.
 
+**Who asks** (design round 8, `R8Approve` S2): an approval may carry `server` (≤ 32 characters,
+"Gmail", "Assistant" for the harness's own tools, "Hub" for the hub's) and `tool` (≤ 40, the tool
+in plain words, "send mail"). The device shows them as the bubble's header "Gmail · send mail",
+each cut to fit, with the question quoted under it on two lines; its detail view shows up to four
+of `detail`'s lines. Both are additive: older devices ignore them, older hubs never send them.
+
 **An approval's question** is written by the hub, never by the model (docs/agents/hub.md,
 "Approval questions"). `text` is the bubble's: a short headline in plain words ("Send mail to
 robin@example.com?", "Run git?"), then what the Yes rests on, labelled and quoted (`Subject:
 “Running late”`, a command's start and end). Two optional fields (additive: older devices
-ignore them, the Rust core does not read them yet) carry the same question for a screen with
+ignore them; the Rust core reads `detail` since round 8) carry the same question for a screen with
 more room (the phone's ask, the CLI): `headline` (≤ 80 characters) and `detail`, at most 8
 lines `{label ≤ 24, value ≤ 600}`, every argument of the tool as one line of plain text
 (control, zero-width and direction characters taken out). All of it is data inside the hub's

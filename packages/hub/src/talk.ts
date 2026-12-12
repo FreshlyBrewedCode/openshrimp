@@ -885,7 +885,14 @@ export class TalkFlow {
     x.phase = "turn";
     // The handover carries what the old session read: the next session starts where it left
     // off (it opens with the next turn).
-    if (wasUntrusted && summary) this.carryUntrusted = old?.id ?? "no-session";
+    if (wasUntrusted && summary) {
+      this.carryUntrusted = old?.id ?? "no-session";
+      // Said now, not when the new session is first checked (its first outbound tool, or its
+      // own first connection result): the mark holds from the handover on.
+      this.log(
+        "talk: the handover comes from a session that read content from a connection; web fetching asks in the next session too",
+      );
+    }
     this.opts.brainLog?.append({
       kind: "rotate",
       ...(old ? { from: old.id } : {}),
@@ -1418,6 +1425,23 @@ export class TalkFlow {
       this.log(`talk: the hub asks before ${ask.tool}`);
       this.show(approvalTalk(q, id));
     });
+  }
+
+  /**
+   * A server's question during a call, in its whole text, into the brain log only (the bubble
+   * shows a short piece of it, or nothing when the Yes to the hub's own question answered it).
+   */
+  noteServerAsks(tool: string, text: string, answeredBy: string | null) {
+    const log = this.opts.brainLog;
+    if (!log) return;
+    log.append({ kind: "approval", tool: `${tool}, its words`, question: cut(text, LOG_CUT) });
+    if (answeredBy)
+      log.append({
+        kind: "answer",
+        tool,
+        answer: "yes",
+        by: `the yes to the hub's question for this call (${answeredBy})`,
+      });
   }
 
   /**

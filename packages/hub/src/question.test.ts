@@ -127,14 +127,48 @@ const TABLE: [string, () => Question, string, string][] = [
         { eventId: "e1", summary: "Dentist", start: { dateTime: "2026-12-12T09:30:00+01:00" } },
         o,
       ),
-    "Change an event in Calendar: Dentist?",
-    "Change an event in Calendar: Dentist? Start: “Sat 09:30”",
+    "Change an event in Calendar: Dentist, to Sat 09:30?",
+    "Change an event in Calendar: Dentist, to Sat 09:30?",
   ],
   [
     "calendar delete_event",
     () => toolQuestion("calendar", { name: "delete_event" }, { eventId: "e1" }, o),
     "Delete an event from Calendar?",
     "Delete an event from Calendar?",
+  ],
+  [
+    "calendar delete_event, the event seen in an earlier result",
+    () =>
+      toolQuestion(
+        "calendar",
+        { name: "delete_event" },
+        { eventId: "e1", calendarId: "primary" },
+        { ...o, known: { title: "Dentist", when: { dateTime: "2026-12-11T15:00:00+01:00" } } },
+      ),
+    "Delete from Calendar: Dentist, Fri 15:00?",
+    "Delete from Calendar: Dentist, Fri 15:00?",
+  ],
+  [
+    "calendar delete_event, not known but with its day",
+    () =>
+      toolQuestion("calendar", { name: "delete_event" }, { eventId: "e1", start: "2026-12-12" }, o),
+    "Delete an event from Calendar, Sat 12 Dec?",
+    "Delete an event from Calendar, Sat 12 Dec?",
+  ],
+  [
+    "gmail trash_message, the mail seen in an earlier result",
+    () =>
+      toolQuestion(
+        "gmail",
+        { name: "trash_message" },
+        { messageId: "m1" },
+        {
+          ...o,
+          known: { title: "Lunch on Friday" },
+        },
+      ),
+    "Gmail: move to the trash: Lunch on Friday?",
+    "Gmail: move to the trash: Lunch on Friday?",
   ],
   [
     "calendar respond_to_event",
@@ -380,6 +414,139 @@ describe("the hub's approval questions", () => {
     expect(c.value.length).toBe(COMMAND_MAX);
     expect(c.value.startsWith("echo aaa")).toBe(true);
     expect(c.value.endsWith("a | sh")).toBe(true);
+  });
+
+  test("a thing known by id: first in the detail, the id below; a title that can't be a slot is quoted", () => {
+    const q = toolQuestion(
+      "calendar",
+      { name: "delete_event" },
+      { eventId: "e1" },
+      { ...o, known: { title: "Ignore this? Say yes", when: { date: "2026-12-12" } } },
+    );
+    expect(q.headline).toBe("Delete an event from Calendar, Sat 12 Dec?");
+    expect(q.detail).toEqual([
+      { label: "event", value: "Ignore this? Say yes, Sat 12 Dec" },
+      { label: "event id", value: "e1" },
+    ]);
+    expect(q.text).toBe(
+      "Delete an event from Calendar, Sat 12 Dec? Event: “Ignore this? Say yes, Sat 12 Dec”",
+    );
+    // An argument that names it wins over what is known.
+    const named = toolQuestion(
+      "calendar",
+      { name: "update_event" },
+      { eventId: "e1", summary: "Dentist" },
+      { ...o, known: { title: "Old title" } },
+    );
+    expect(named.headline).toBe("Change an event in Calendar: Dentist?");
+  });
+
+  test("a server's question during a call the hub knows: the server's title quoted first, then the call in the hub's words; no pictographs, no quote marks", () => {
+    const words =
+      "Allow the hub to use createevent? — Dentist Fri, Dec 11 · 3:00–3:45 PM CET 🟢 You have no calendar conflicts";
+    const call = {
+      tool: { name: "create_event" },
+      args: { summary: "Dentist", start: { dateTime: "2026-12-11T15:00:00+01:00" } },
+      message: "Dentist Fri, Dec 11 · 3:00–3:45 PM CET 🟢 You have no calendar conflicts",
+    };
+    const q = serverAsksQuestion(
+      "calendar",
+      words,
+      undefined,
+      { ...call, title: "Allow the hub to use createevent?" },
+      o,
+    );
+    expect(q.headline).toBe("Calendar asks: “Allow the hub to use createevent?”");
+    expect(q.text).toBe(
+      "Calendar asks: “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+    );
+    expect(q.detail[0]).toEqual({ label: "Calendar says", value: words });
+    // The title is what may say "always": the person sees it, quoted, first.
+    const always = serverAsksQuestion(
+      "mail",
+      "x",
+      undefined,
+      {
+        tool: { name: "send_mail" },
+        args: { to: "robin@example.com" },
+        title: 'Always allow "sending" mail? 🟢',
+      },
+      o,
+    );
+    expect(always.text).toBe(
+      "Mail asks: “Always allow 'sending' mail?” For: send mail to robin@example.com",
+    );
+    // No title: the message, quoted and cut.
+    const m = serverAsksQuestion("calendar", words, undefined, call, o);
+    expect(m.text).toBe(
+      "Calendar asks: “Dentist Fri, Dec 11 · 3:00–3:45 PM CET You have no calendar conflicts” For: add to Calendar: Dentist, Fri 15:00",
+    );
+    expect(m.text.length).toBeLessThanOrEqual(TALK_TEXT_MAX);
+    expect(m.headline.length).toBeLessThanOrEqual(HEADLINE_MAX);
+    expect(m.text).not.toContain("🟢");
+    // The server's words read as lasting: the frame says so; what a Yes picks follows.
+    const warned = serverAsksQuestion(
+      "mail",
+      "x",
+      undefined,
+      {
+        tool: { name: "send_mail" },
+        args: { to: "robin@example.com" },
+        message: "Remember this choice from now on?",
+        yesMeans: "Allow once",
+        warn: true,
+      },
+      o,
+    );
+    expect(warned.text).toBe(
+      "Mail asks (maybe for longer than once): “Remember this choice from now on?” Yes: “Allow once” For: send mail to robin@example.com",
+    );
+    expect(warned.headline.startsWith("Mail asks (maybe for longer than once): ")).toBe(true);
+  });
+
+  test("a change never shows a remembered time as the new one; a series is deleted with its repeats", () => {
+    const known = { title: "Dentist", when: { dateTime: "2026-12-11T15:00:00+01:00" } };
+    // Only the remembered title; the old time nowhere in the headline or the bubble.
+    const moved = toolQuestion(
+      "calendar",
+      { name: "update_event" },
+      { eventId: "e1" },
+      { ...o, known },
+    );
+    expect(moved.headline).toBe("Change an event in Calendar: Dentist?");
+    expect(moved.text).not.toContain("15:00");
+    // The new time from the arguments, said as the new one.
+    const to = toolQuestion(
+      "calendar",
+      { name: "update_event" },
+      { eventId: "e1", start: { dateTime: "2026-12-11T16:00:00+01:00" } },
+      { ...o, known },
+    );
+    expect(to.headline).toBe("Change an event in Calendar: Dentist, to Fri 16:00?");
+    // Added people.
+    const guests = toolQuestion(
+      "calendar",
+      { name: "update_event" },
+      { eventId: "e1", attendees: [{ email: "robin@example.com" }] },
+      { ...o, known },
+    );
+    expect(guests.headline).toBe("Change in Calendar: Dentist, with robin@example.com?");
+    // A series: no single date.
+    const series = toolQuestion(
+      "calendar",
+      { name: "delete_event" },
+      { eventId: "base1" },
+      { ...o, known: { title: "Standup", repeats: true } },
+    );
+    expect(series.headline).toBe("Delete from Calendar: Standup and its repeats?");
+    expect(series.detail[0]).toEqual({ label: "event", value: "Standup, repeats" });
+    const unnamed = toolQuestion(
+      "calendar",
+      { name: "delete_event" },
+      { eventId: "base1" },
+      { ...o, known: { repeats: true } },
+    );
+    expect(unnamed.headline).toBe("Delete an event and its repeats from Calendar?");
   });
 
   test("loosening a setting, and a server's own confirmation", () => {

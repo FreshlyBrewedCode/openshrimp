@@ -139,3 +139,15 @@ describe("the roles config", () => {
     );
   });
 });
+
+describe("the assistant's instructions", () => {
+  test("times to a connected service carry the user's offset (the calendar's zone may be UTC)", async () => {
+    const { assistantInstructions } = await import("./index.ts");
+    for (const tools of ["default", "none"] as const) {
+      const text = assistantInstructions(tools);
+      expect(text).toContain("Times you send to a connected service carry the user's offset");
+      expect(text).toContain("connection_tools gives their zone, today and the offset");
+      expect(text).not.toContain("{{tools}}");
+    }
+  });
+});

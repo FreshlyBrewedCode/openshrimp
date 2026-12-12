@@ -125,4 +125,10 @@ export interface OutsideAsker {
   askOutside(a: OutsideAsk): Promise<OutsideAnswer>;
   /** A connection's result reached the brain: its session now holds content from outside. */
   markUntrusted(): void;
+  /**
+   * A server asked during a call (`tool`: `mail/send_mail (the server asks)`): its whole text,
+   * for the brain log. `answeredBy`: the counted Yes to the hub's own question for that same
+   * call answered it (nobody was asked again); null: the person is asked now.
+   */
+  noteServerAsks?(tool: string, text: string, answeredBy: string | null): void;
 }

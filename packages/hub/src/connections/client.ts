@@ -60,16 +60,59 @@ export interface UpstreamOptions {
   idleMs?: number;
   /** An `oauth` connection's sign-in (the hub's, shared with the login flow). */
   oauth?: OAuthSession;
-  /** Ask the person what the server asks mid-call; without it the client offers no elicitation. */
-  elicit?: (call: { tool: string | null }, params: ElicitParams) => Promise<ElicitAnswer>;
+  /**
+   * Ask the person what the server asks mid-call; without it the client offers no elicitation.
+   * `call` is the one call in flight on this connection (its tool, and the id its caller gave
+   * it), or nulls when none or several are: then nobody can say which call the question is for.
+   * `inReply`: the connection speaks 2026-07-28 or later, where a server's question comes back
+   * inside the call's own reply (an `input_required` result), so it is that call's for certain;
+   * an older server may send a question at any time, so the one call in flight is only a guess.
+   */
+  elicit?: (call: ElicitCall, params: ElicitParams) => Promise<ElicitAnswer>;
+}
+
+/**
+ * Which call a server's question belongs to.
+ *
+ * - `inReply: true`: it came in the reply to that call's own request (a 2026-07-28
+ *   `input_required` result, which this client answers itself, round by round, in `call`): `tool`
+ *   and `id` are that call's for certain (`id` null: a call that has none, an app's).
+ * - `inReply: false`: it came some other way (an older server's request on the link, which may
+ *   come at any time; a question in the reply to another request, a tool list for example): no
+ *   call can be named. `tool` is the one call in flight then, for the log only; `running` the
+ *   ids of every call running on this connection then (any of them could be the one asked about).
+ */
+export interface ElicitCall {
+  tool: string | null;
+  id: string | null;
+  inReply: boolean;
+  running: string[];
+}
+
+/** A 2026-07-28 `input_required` result, as the client hands it back with `allowInputRequired`. */
+interface InputRequired {
+  resultType: "input_required";
+  inputRequests?: Record<string, { method?: unknown; params?: unknown }>;
+  requestState?: string;
+}
+
+/** Rounds of questions one call may bring (the SDK's own default cap). */
+export const INPUT_ROUNDS_MAX = 10;
+
+/** A tool call in flight on one connection: `id` is its caller's (`call`'s `id` option). */
+interface InFlight {
+  tool: string;
+  id: string | null;
 }
 
 export class Upstream {
   private client: Promise<Client> | null = null;
   private transport: Transport | null = null;
   private idle: ReturnType<typeof setTimeout> | null = null;
-  /** The tool calls in flight: a server's question belongs to the one call, when there is one. */
-  private readonly inFlight: string[] = [];
+  /** The tool calls in flight (the log's guess at an older server's question, and `running`). */
+  private readonly inFlight: InFlight[] = [];
+  /** The tools as the server listed them (a call's definition: see `call`). */
+  private readonly defs = new Map<string, Record<string, unknown>>();
 
   constructor(
     readonly name: string,
@@ -86,6 +129,7 @@ export class Upstream {
         const page = await c.listTools(cursor ? { cursor } : undefined, {
           timeout: this.o.callTimeoutMs ?? CALL_TIMEOUT_MS,
         });
+        for (const t of page.tools) this.defs.set(t.name, t as unknown as Record<string, unknown>);
         out.push(...page.tools.map(toolInfo));
         cursor = page.nextCursor;
       } while (cursor);
@@ -93,30 +137,88 @@ export class Upstream {
     });
   }
 
-  /** Call one tool; its result as the server gave it (a tool's error included). */
+  /**
+   * Call one tool; its result as the server gave it (a tool's error included). `id` names this
+   * call for a question the server asks during it (`elicit`'s `call.id`).
+   */
   async call(
     tool: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
+    id: string | null = null,
   ): Promise<CallToolResult> {
-    this.inFlight.push(tool);
+    const entry: InFlight = { tool, id };
+    this.inFlight.push(entry);
     try {
-      return await this.use(
-        async (c) =>
-          (await c.callTool(
-            { name: tool, arguments: args },
+      // The call's definition, as listed, without its output schema: the client would check an
+      // intermediate `input_required` result against it (it has no structured content).
+      if (!this.defs.has(tool)) await this.listTools().catch(() => {});
+      const { outputSchema: _o, ...def } = this.defs.get(tool) ?? {
+        name: tool,
+        inputSchema: { type: "object" },
+      };
+      return await this.use(async (c) => {
+        let params: Record<string, unknown> = { name: tool, arguments: args };
+        for (let round = 1; ; round++) {
+          const r = (await c.callTool(
+            params as never,
             {
-              // A question from the server waits for the person (at most the approval's time).
+              // An older server's question waits inside the request for the person (at most the
+              // approval's time); a 2026-07-28 one is answered between this call's requests.
               timeout:
                 (this.o.callTimeoutMs ?? CALL_TIMEOUT_MS) +
                 (this.o.elicit ? APPROVAL_TIMEOUT_MS : 0),
               ...(signal ? { signal } : {}),
-            },
-          )) as CallToolResult,
-      );
+              allowInputRequired: true,
+              toolDefinition: def,
+            } as never,
+          )) as CallToolResult | InputRequired;
+          if ((r as InputRequired).resultType !== "input_required") return r as CallToolResult;
+          if (round >= INPUT_ROUNDS_MAX)
+            throw new Error(`${tool} still asked questions after ${INPUT_ROUNDS_MAX} rounds`);
+          const ir = r as InputRequired;
+          params = { name: tool, arguments: args, ...(await this.answer(tool, id, ir)) };
+          if (!ir.inputRequests || !Object.keys(ir.inputRequests).length) await Bun.sleep(250);
+        }
+      });
     } finally {
-      this.inFlight.splice(this.inFlight.indexOf(tool), 1);
+      this.inFlight.splice(this.inFlight.indexOf(entry), 1);
     }
+  }
+
+  /**
+   * The answers to one round of a call's questions (2026-07-28: they came in the reply to this
+   * call's own request, so they are this call's), one after the other in the server's order.
+   * Only form questions are answered (the client offers nothing else); without `elicit` every
+   * one is declined.
+   */
+  private async answer(
+    tool: string,
+    id: string | null,
+    ir: InputRequired,
+  ): Promise<{ inputResponses?: Record<string, unknown>; requestState?: string }> {
+    const responses: Record<string, unknown> = {};
+    for (const [key, req] of Object.entries(ir.inputRequests ?? {})) {
+      if (req?.method !== "elicitation/create")
+        throw new Error(
+          `${tool}: the server asked for something the hub does not offer (${String(req?.method).slice(0, 40)})`,
+        );
+      responses[key] = this.o.elicit
+        ? await this.o.elicit(
+            { tool, id, inReply: true, running: this.running() },
+            (req.params ?? {}) as ElicitParams,
+          )
+        : { action: "decline" };
+    }
+    return {
+      ...(Object.keys(responses).length ? { inputResponses: responses } : {}),
+      ...(ir.requestState !== undefined ? { requestState: ir.requestState } : {}),
+    };
+  }
+
+  /** The ids of the calls running on this connection now. */
+  private running(): string[] {
+    return this.inFlight.map((c) => c.id).filter((x): x is string => x !== null);
   }
 
   async close(): Promise<void> {
@@ -181,8 +283,14 @@ export class Upstream {
     if (elicit)
       client.setRequestHandler("elicitation/create", async (req) => {
         const params = req.params as ElicitParams;
-        const tool = this.inFlight.length === 1 ? this.inFlight[0]! : null;
-        return (await elicit({ tool }, params)) as never;
+        // Not in a call's own reply (those `call` answers itself): an older server's request on
+        // the link, or a question in the reply to another request. No call can be named; the
+        // one in flight, if one, only names the log's line.
+        const one = this.inFlight.length === 1 ? this.inFlight[0]! : null;
+        return (await elicit(
+          { tool: one?.tool ?? null, id: null, inReply: false, running: this.running() },
+          params,
+        )) as never;
       });
     const timeout = this.o.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
     transport.onclose = () => {

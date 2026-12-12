@@ -4,7 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemorySecretStore, redactSecrets } from "../../secrets/index.ts";
 import type { OutsideAnswer, OutsideAsk } from "../approver.ts";
-import { confirmationOf, elicitQuestion, plain } from "../elicit.ts";
+import type { ElicitCall } from "../client.ts";
+import {
+  confirmationOf,
+  elicitQuestion,
+  plain,
+  type ElicitAnswer,
+  type ElicitParams,
+} from "../elicit.ts";
+import type { Question } from "../../question.ts";
+import { TALK_TEXT_MAX } from "@openshrimp/protocol";
 import { Connections } from "../proxy.ts";
 import { oauthSecret, type Connection } from "../store.ts";
 import { serveFakeOAuth, type FakeOAuthOptions } from "./fake-oauth.ts";
@@ -19,11 +28,41 @@ import { readSignIn } from "./signin.ts";
 // (elicitation) as approvals. The hub's routes and the CLI: login.test.ts.
 
 const cleanups: (() => unknown)[] = [];
+
+type Elicit = (c: string, call: ElicitCall, params: ElicitParams) => Promise<ElicitAnswer>;
+/** Google's confirmation: the one shape the hub's Yes may answer by itself. */
+const GOOGLE: ElicitParams = {
+  mode: "form",
+  message: "To: robin@example.com",
+  requestedSchema: {
+    properties: {
+      approval_choice: {
+        type: "string",
+        enum: ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
+      },
+    },
+  },
+};
+/** The call a question came in the reply of. */
+const own = (tool: string, id: string): ElicitCall => ({ tool, id, inReply: true, running: [id] });
+
+async function waitFor(what: () => boolean, ms = 5000) {
+  const end = Date.now() + ms;
+  while (!what()) {
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await Bun.sleep(5);
+  }
+}
 afterEach(async () => {
   for (const fn of cleanups.splice(0).reverse()) await fn();
 });
 
-type Asker = { asked: OutsideAsk[]; answer: (a: OutsideAsk) => OutsideAnswer };
+type Asker = {
+  asked: OutsideAsk[];
+  answer: (a: OutsideAsk) => OutsideAnswer;
+  /** What `noteServerAsks` got: the server's whole text, for the brain log. */
+  notes?: { tool: string; text: string; answeredBy: string | null }[];
+};
 
 async function setup(
   o: FakeOAuthOptions & {
@@ -77,6 +116,8 @@ async function setup(
             return asker.answer(a);
           },
           markUntrusted: () => {},
+          noteServerAsks: (tool, text, answeredBy) =>
+            (asker.notes ??= []).push({ tool, text, answeredBy }),
         }
       : null,
   });
@@ -318,31 +359,39 @@ describe("logout", () => {
 describe("a server's own confirmation (elicitation)", () => {
   const yes: OutsideAnswer = { yes: true, by: "the CLI" };
 
-  test("a yes/no becomes an approval in the hub's frame; a counted Yes sends ALLOW_ONCE", async () => {
+  test("a tool that runs, and the server asks: one question, the call in the hub's words and a short quote; a counted Yes sends ALLOW_ONCE", async () => {
     const asker: Asker = { asked: [], answer: () => yes };
     const t = await setup({ asker, conn: { tools: { send_mail: "runs" } } as Partial<Connection> });
     await t.signIn();
-    const r = await t.call("send_mail", { to: "robin@example.com", body: "On my way" });
+    const body = `On my way ${"and a long story ".repeat(20)}🟢`;
+    const r = await t.call("send_mail", { to: "robin@example.com", body });
     expect(r).toEqual({ text: "Sent to robin@example.com.", isError: false });
-    expect(asker.asked).toEqual([
+    expect(asker.asked).toHaveLength(1);
+    const q = asker.asked[0]!;
+    expect(q.tool).toBe("mail/send_mail (the server asks)");
+    const question = q.question as Question;
+    // The server's question (its title) quoted first, then the call in the hub's words.
+    expect(question.headline).toBe("Mail asks: “Allow the agent to send this email?”");
+    expect(question.text).toBe(
+      "Mail asks: “Allow the agent to send this email?” Yes: “Allow once” For: send mail to robin@example.com",
+    );
+    expect(question.text.length).toBeLessThanOrEqual(TALK_TEXT_MAX);
+    expect(question.text).not.toContain("🟢");
+    // The server's whole words: in the detail, and for the brain log.
+    expect(question.detail[0]!.label).toBe("Mail says");
+    expect(
+      question.detail[0]!.value.startsWith(
+        "Allow the agent to send this email? — To: robin@example.com On my way",
+      ),
+    ).toBe(true);
+    expect(asker.notes).toEqual([
       {
         tool: "mail/send_mail (the server asks)",
-        question: {
-          source: "Mail",
-          headline: "Mail asks: go ahead?",
-          detail: [
-            {
-              label: "Mail says",
-              value: "Allow the agent to send this email? — To: robin@example.com On my way",
-            },
-          ],
-          text: "mail asks: Allow the agent to send this email? — To: robin@example.com On my way",
-        },
+        text: expect.stringContaining("🟢"),
+        answeredBy: null,
       },
     ]);
-    expect(t.fake.state.outbox).toEqual([
-      { tool: "send_mail", to: "robin@example.com", body: "On my way" },
-    ]);
+    expect(t.fake.state.outbox).toEqual([{ tool: "send_mail", to: "robin@example.com", body }]);
     expect(t.fake.state.lastCapabilities).toEqual({ elicitation: { form: {} } });
     expect(
       t.lines.some((l) => l.includes("mail/send_mail (the server asks): yes (the CLI) → accepted")),
@@ -367,11 +416,100 @@ describe("a server's own confirmation (elicitation)", () => {
       expect(t.fake.state.outbox).toEqual([]);
     });
 
-  test("a tool set to ask: the hub asks first; then the server's own question", async () => {
+  test("a tool set to ask: one Yes. The hub's question's Yes answers the server's question for that same call", async () => {
     const asker: Asker = { asked: [], answer: () => yes };
     const t = await setup({ asker });
     await t.signIn();
     expect((await t.call("send_mail", { to: "robin@example.com" })).isError).toBe(false);
+    expect(asker.asked.map((a) => a.tool)).toEqual(["mail/send_mail"]);
+    expect(t.fake.state.outbox).toEqual([{ tool: "send_mail", to: "robin@example.com" }]);
+    // The server's text goes to the brain log only; the hub log names whose Yes it was.
+    expect(asker.notes).toEqual([
+      {
+        tool: "mail/send_mail (the server asks)",
+        text: "Allow the agent to send this email? — To: robin@example.com — Yes: Allow once",
+        answeredBy: "the CLI",
+      },
+    ]);
+    expect(t.lines).toContain(
+      "audit: connection mail/send_mail (the server asks): answered by the yes to the hub's question for this call (the CLI) → accepted",
+    );
+    // The next call of the same tool is a new call: the hub asks again (and only once).
+    expect((await t.call("send_mail", { to: "robin@example.com" })).isError).toBe(false);
+    expect(asker.asked.map((a) => a.tool)).toEqual(["mail/send_mail", "mail/send_mail"]);
+  });
+
+  for (const [what, answer] of [
+    ["a No", { yes: false, why: "no", by: "device shrimp" }],
+    ["no answer in time", { yes: false, why: "time-out" }],
+    ["another question open", { yes: false, why: "busy" }],
+  ] as const)
+    test(`a tool set to ask, ${what} to the hub's question: the server never hears of the call`, async () => {
+      const asker: Asker = { asked: [], answer: () => answer as OutsideAnswer };
+      const t = await setup({ asker });
+      await t.signIn();
+      const calls = t.fake.state.counts.calls;
+      const r = await t.call("send_mail", { to: "robin@example.com" });
+      expect(r.isError).toBe(true);
+      expect(t.fake.state.counts.calls).toBe(calls);
+      expect(asker.asked.map((a) => a.tool)).toEqual(["mail/send_mail"]);
+      expect(t.fake.state.outbox).toEqual([]);
+    });
+
+  test("the same call, strictly: another connection, another tool, no call to tell, after the call: asked as usual", async () => {
+    // Only the hub's own question gets a Yes here; every other question is answered No.
+    const asker: Asker = {
+      asked: [],
+      answer: (a) => (a.tool === "mail/send_mail" ? yes : { yes: false, why: "no", by: "x" }),
+    };
+    const t = await setup({ asker });
+    await t.signIn();
+    let release = () => {};
+    t.fake.state.hold = new Promise<void>((r) => (release = r));
+    const calls = t.fake.state.counts.calls;
+    const sending = t.call("send_mail", { to: "robin@example.com" });
+    await waitFor(() => t.fake.state.counts.calls > calls);
+    // The approved call is in flight (id call-1). Questions that are not its own are asked:
+    // (Google's shape each time: one the call's own Yes could answer.)
+    const elicit = (c: string, call: ElicitCall) =>
+      (t.conns as unknown as { elicit: Elicit }).elicit(c, call, GOOGLE);
+    expect(await elicit("calendar", own("send_mail", "call-1"))).toEqual({ action: "decline" });
+    expect(await elicit("mail", own("list_unread", "call-1"))).toEqual({ action: "decline" });
+    expect(await elicit("mail", own("send_mail", "call-2"))).toEqual({ action: "decline" });
+    release();
+    t.fake.state.hold = null;
+    expect((await sending).isError).toBe(false);
+    // After the call ended, its id answers nothing.
+    expect(await elicit("mail", own("send_mail", "call-1"))).toEqual({ action: "decline" });
+    expect(asker.asked.map((a) => a.tool)).toEqual([
+      "mail/send_mail",
+      "calendar/send_mail (the server asks)",
+      "mail/list_unread (the server asks)",
+      "mail/send_mail (the server asks)",
+      "mail/send_mail (the server asks)",
+    ]);
+    expect(t.fake.state.outbox).toEqual([{ tool: "send_mail", to: "robin@example.com" }]);
+  });
+
+  test("the Yes answers one question of the server's per call: a second one is asked", async () => {
+    const asker: Asker = { asked: [], answer: () => yes };
+    const t = await setup({ asker });
+    await t.signIn();
+    let release = () => {};
+    t.fake.state.hold = new Promise<void>((r) => (release = r));
+    const calls = t.fake.state.counts.calls;
+    const sending = t.call("send_mail", { to: "robin@example.com" });
+    await waitFor(() => t.fake.state.counts.calls > calls);
+    const elicit = (t.conns as unknown as { elicit: Elicit }).elicit.bind(t.conns);
+    // A first question during the call takes the Yes (not asked) …
+    expect(await elicit("mail", own("send_mail", "call-1"), GOOGLE)).toEqual({
+      action: "accept",
+      content: { approval_choice: "ALLOW_ONCE" },
+    });
+    release();
+    t.fake.state.hold = null;
+    // … so the server's own question in the same call is asked.
+    expect((await sending).isError).toBe(false);
     expect(asker.asked.map((a) => a.tool)).toEqual([
       "mail/send_mail",
       "mail/send_mail (the server asks)",
@@ -386,7 +524,7 @@ describe("a server's own confirmation (elicitation)", () => {
     expect(r.isError).toBe(true);
     expect(r.text).toContain("No name given.");
     expect(r.text).toContain(
-      "(The hub: mail asked the user for more than a yes or no (name); the hub can't ask that yet, so it declined.)",
+      "(The hub: mail asked the user to fill in a form the hub does not answer (more than a yes or no), so it declined.)",
     );
     expect(asker.asked).toEqual([]);
   });
@@ -418,8 +556,14 @@ describe("the parts", () => {
     expect(confirmationOf(choice(["ALLOW_TOOL_ALWAYS", "DENY_ONCE"]))).toBeNull();
     expect(confirmationOf(choice(["red", "green"]))).toBeNull();
     expect(confirmationOf(choice(["yes", "maybe", "no"]))).toBeNull();
+    // A checkbox: only one it names (what a Yes ticks shows).
     expect(
-      confirmationOf({ requestedSchema: { properties: { ok: { type: "boolean" } } } })?.yes.content,
+      confirmationOf({ requestedSchema: { properties: { ok: { type: "boolean" } } } }),
+    ).toBeNull();
+    expect(
+      confirmationOf({
+        requestedSchema: { properties: { ok: { type: "boolean", title: "Send it?" } } },
+      })?.yes.content,
     ).toEqual({ ok: true });
     expect(confirmationOf({ message: "Go on?", requestedSchema: { properties: {} } })?.yes).toEqual(
       {
@@ -438,11 +582,19 @@ describe("the parts", () => {
     const long = elicitQuestion(
       "mail",
       { message: "x".repeat(500) },
-      { title: null, yes: { action: "accept" } },
+      { title: null, yes: { action: "accept" }, auto: true, warn: false },
     );
-    expect(long.startsWith("mail asks: xxx")).toBe(true);
+    expect(long.startsWith("mail asks: “xxx")).toBe(true);
     expect(long.length).toBeLessThanOrEqual(240);
-    expect(long.endsWith("…")).toBe(true);
+    expect(long.endsWith("…”")).toBe(true);
+    // Cleaned like every quote of the server's: no pictographs, no quote marks of its own.
+    expect(
+      elicitQuestion(
+        "mail",
+        { message: 'Send "now"? 🟢' },
+        { title: null, yes: { action: "accept" }, auto: false, warn: false },
+      ),
+    ).toBe("mail asks: “Send 'now'?”");
   });
 
   test("scopes: the connection's, else Google's documented ones, else the challenge, else the metadata's", () => {
@@ -574,5 +726,51 @@ describe("where a sign-in may go (#140's review)", () => {
     expect(chooseScopes({ url: gmail, configured: ["https://mail.google.com/"] })).toEqual([
       "https://mail.google.com/",
     ]);
+  });
+});
+
+describe("one Yes: more than one question, more than one call", () => {
+  const yes: OutsideAnswer = { yes: true, by: "the CLI" };
+
+  test("two questions in one round (2026-07-28): the Yes answers the first (Google's), the second is asked", async () => {
+    const asker: Asker = { asked: [], answer: () => yes };
+    const t = await setup({ asker });
+    await t.signIn();
+    t.fake.state.twoQuestions = true;
+    const r = await t.call("send_mail", { to: "robin@example.com" });
+    expect(r.isError).toBe(false);
+    expect(asker.asked.map((a) => a.tool)).toEqual([
+      "mail/send_mail",
+      "mail/send_mail (the server asks)",
+    ]);
+    expect(t.fake.state.lastResponses).toMatchObject({
+      approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } },
+      second: { action: "accept" },
+    });
+    expect(t.fake.state.outbox).toEqual([{ tool: "send_mail", to: "robin@example.com" }]);
+  });
+
+  test("an app's call and the brain's approved call in flight together: each question is its own call's (2026-07-28), the app's asked", async () => {
+    const asker: Asker = { asked: [], answer: () => yes };
+    const t = await setup({ asker });
+    await t.signIn();
+    let release = () => {};
+    t.fake.state.hold = new Promise<void>((r) => (release = r));
+    const calls = t.fake.state.counts.calls;
+    const brain = t.call("send_mail", { to: "robin@example.com" });
+    const app = t.conns.callForApp("mail", "send_mail", { to: "sam@example.com" });
+    await waitFor(() => t.fake.state.counts.calls >= calls + 2);
+    release();
+    t.fake.state.hold = null;
+    expect((await brain).isError).toBe(false);
+    expect((await app).isError).toBeFalsy();
+    // The brain's call: its own Yes; the app's: asked (an app's call has no Yes of the hub's).
+    expect(asker.asked.map((a) => a.tool)).toEqual([
+      "mail/send_mail",
+      "mail/send_mail (the server asks)",
+    ]);
+    expect(asker.notes?.map((n) => n.answeredBy)).toEqual(
+      expect.arrayContaining(["the CLI", null]),
+    );
   });
 });

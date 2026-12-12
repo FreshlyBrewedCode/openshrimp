@@ -18,7 +18,8 @@ import { createHash, randomBytes } from "node:crypto";
  *   dynamic registration when asked for.
  *
  * Knobs for the tests: `expireAccess()` (every access token refused: a 401 mid-call),
- * `revokeRefresh()` (renewals refused with `invalid_grant`), `refreshFails500`, `deny`.
+ * `revokeRefresh()` (renewals refused with `invalid_grant`), `refreshFails500`, `deny`, `hold`
+ * (`send_mail` waits: a call in flight).
  *
  * Nothing here reaches a real account or provider.
  */
@@ -60,6 +61,12 @@ export function serveFakeOAuth(o: FakeOAuthOptions = {}) {
     deny: false,
     /** What the client declared it can do, on the last call. */
     lastCapabilities: null as unknown,
+    /** While set, a call of `send_mail` waits for it before it answers (a call held in flight). */
+    hold: null as Promise<void> | null,
+    /** `send_mail` asks two questions in one round (its confirmation and an empty one). */
+    twoQuestions: false,
+    /** The answers the last `send_mail` round brought. */
+    lastResponses: null as unknown,
   };
 
   const as = Bun.serve({
@@ -304,6 +311,7 @@ export function serveFakeOAuth(o: FakeOAuthOptions = {}) {
           if (name === "list_unread")
             return rpc(msg.id, text(JSON.stringify([{ from: "Robin", subject: "Lunch?" }])));
           if (name === "send_mail") {
+            if (state.hold) await state.hold;
             if (!caps?.elicitation)
               return Response.json({
                 jsonrpc: "2.0",
@@ -316,6 +324,9 @@ export function serveFakeOAuth(o: FakeOAuthOptions = {}) {
                 },
               });
             const r = responses?.approval_choice;
+            if (responses) state.lastResponses = responses;
+            if (state.twoQuestions && r && responses?.second?.action !== "accept")
+              return rpc(msg.id, text("Action canceled: the second question was declined.", true));
             if (!r)
               return rpc(msg.id, {
                 resultType: "input_required",
@@ -349,6 +360,18 @@ export function serveFakeOAuth(o: FakeOAuthOptions = {}) {
                       },
                     },
                   },
+                  ...(state.twoQuestions
+                    ? {
+                        second: {
+                          method: "elicitation/create",
+                          params: {
+                            mode: "form",
+                            message: "And send a copy to the shared inbox?",
+                            requestedSchema: { type: "object", properties: {} },
+                          },
+                        },
+                      }
+                    : {}),
                 },
                 requestState: b64url(Buffer.from(JSON.stringify(args))),
               });

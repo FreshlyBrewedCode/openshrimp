@@ -102,7 +102,12 @@
     "R8Approve.dc.html": {"h": 3540, "title": "The overlay: approvals", "w": 920, "x": 3000, "y": 0, "page": "r8"},
     "R8Errors.dc.html": {"h": 3282, "title": "The overlay: errors in plain words", "w": 920, "x": 4000, "y": 0, "page": "r8"},
     "R8Done.dc.html": {"h": 2112, "title": "The overlay: an answer without words", "w": 920, "x": 5000, "y": 0, "page": "r8"},
-    "R8Build.dc.html": {"h": 2468, "title": "The builders' sheet", "w": 920, "x": 6000, "y": 0, "page": "r8"}
+    "R8Build.dc.html": {"h": 2468, "title": "The builders' sheet", "w": 920, "x": 6000, "y": 0, "page": "r8"},
+    "R9Life.dc.html": {"h": 4331, "title": "A widget's life: one job, one widget, one ending", "w": 920, "x": 0, "y": 0, "page": "r9"},
+    "R9Dismiss.dc.html": {"h": 3885, "title": "Dismissing: hidden or stopped (three options)", "w": 920, "x": 1000, "y": 0, "page": "r9"},
+    "R9Clear.dc.html": {"h": 2490, "title": "Clear the screen", "w": 920, "x": 2000, "y": 0, "page": "r9"},
+    "R9Shelf.dc.html": {"h": 2938, "title": "Where hidden widgets go (three places)", "w": 920, "x": 3000, "y": 0, "page": "r9"},
+    "R9Pile.dc.html": {"h": 2522, "title": "Piling up: limits and ageing", "w": 920, "x": 4000, "y": 0, "page": "r9"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
@@ -212,8 +217,13 @@
     "R8Approve.dc.html",
     "R8Errors.dc.html",
     "R8Done.dc.html",
-    "R8Build.dc.html"
+    "R8Build.dc.html",
+    "R9Life.dc.html",
+    "R9Dismiss.dc.html",
+    "R9Clear.dc.html",
+    "R9Shelf.dc.html",
+    "R9Pile.dc.html"
   ],
-  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r6", "name": "Round 6: mobile"}, {"id": "r7", "name": "Round 7"}, {"id": "r8", "name": "Round 8"}],
+  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r6", "name": "Round 6: mobile"}, {"id": "r7", "name": "Round 7"}, {"id": "r8", "name": "Round 8"}, {"id": "r9", "name": "Round 9"}],
   "title": "OpenShrimp UI Atlases"
 }

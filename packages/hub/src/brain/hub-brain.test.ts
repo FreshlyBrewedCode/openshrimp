@@ -193,6 +193,14 @@ describe("the agents' headlines in the hub (#185)", () => {
     expect(made.find((m) => m.role === "cheap")!.brain.sent).toHaveLength(1);
   });
 
+  test("a field this hub does not know: named once in the log, the roles still work", () => {
+    const { serving, lines } = start({ cheap: { acp: { agent: "claude-code" } }, laterSetting: 1 });
+    expect(serving.brains.get("cheap")).not.toBeNull();
+    expect(lines.filter((l) => l.includes("laterSetting"))).toEqual([
+      `brain: ${serving.brains.roles.ok ? serving.brains.roles.file : ""}: ignored the fields this hub does not know: laterSetting`,
+    ]);
+  });
+
   test('"agentHeadlines": false: the report\'s own text stays, nothing is sent', async () => {
     const { made, shown } = await run({
       cheap: { acp: { agent: "claude-code" } },

@@ -64,7 +64,7 @@ describe("the roles config", () => {
     }
   });
 
-  test("unknown agents, fields and roles, a bad address, not JSON: refused with the reason", () => {
+  test("unknown agents and fields inside a role, a bad address, not JSON: refused with the reason", () => {
     const bad = (raw: unknown, part: string) => {
       const r = parseRoles(raw);
       expect(r.ok).toBe(false);
@@ -72,7 +72,12 @@ describe("the roles config", () => {
     };
     bad({ assistant: { acp: { agent: "gemini" } } }, "assistant.acp.agent");
     bad({ assistant: { acp: { agent: "claude-code", command: ["x"] } } }, "assistant.acp");
-    bad({ helper: { acp: { agent: "claude-code" } } }, "helper");
+    // An unknown top-level field (a newer hub's setting) is ignored and named, not refused (#188).
+    expect(parseRoles({ helper: { acp: { agent: "claude-code" } } })).toMatchObject({
+      ok: true,
+      roles: {},
+      ignored: { helper: { acp: { agent: "claude-code" } } },
+    });
     bad({ cheap: { api: { baseUrl: "file:///etc/passwd", model: "m" } } }, "cheap.api.baseUrl");
     bad(
       { assistant: { acp: { agent: "claude-code" }, api: { baseUrl: "http://x", model: "m" } } },

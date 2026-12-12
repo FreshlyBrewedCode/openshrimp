@@ -104,8 +104,8 @@ carries no title field (checked against Claude Code 2.1: the common fields are `
 `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`; UserPromptSubmit adds `prompt`),
 which is why the transcript is read.
 
-**The hub shortens it:** with a cheap role configured (`brain.json`), a headline or question
-longer than 28 characters gets a short one from it, in plain words and the same language, shown
+**The hub shortens it:** with a cheap role configured (`brain.json`), a headline longer than 28
+characters gets a short one from it (never Claude's question: what you answer keeps its words), in plain words and the same language, shown
 once it arrives (a second or two); until then, and whenever the model is slow or not there, the
 text above shows (docs/agents/hub.md, "Agent headlines from the cheap role").
 
@@ -147,8 +147,8 @@ the detail below and, once per turn, the **headline**.
 characters, a URL cut to its host) and Claude's questions now leave the session: they are shown
 on the screen on your desk and to anything that can read the hub's screen (the MCP `list` tool,
 every paired device, the simulator). The hub never writes them to its log. **With a cheap role
-configured on the hub** (`brain.json`), a headline or question longer than 28 characters goes on
-to that model (Claude Code with `haiku` over the hub machine's own Claude Code login: so to its
+configured on the hub** (`brain.json`), a headline longer than 28 characters goes on to that
+model (Claude's questions never do) (Claude Code with `haiku` over the hub machine's own Claude Code login: so to its
 provider) to be shortened, and is kept in the brain log with the answer, like everything else
 that leaves the machine; `"agentHeadlines": false` in `brain.json` stops that and keeps the rest.
 To keep them in the session, turn the headline off: `openshrimp connect claude-code --headline off` (writes

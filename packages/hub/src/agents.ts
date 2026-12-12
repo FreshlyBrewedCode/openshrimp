@@ -7,7 +7,7 @@ import {
 } from "@openshrimp/schema";
 import { ANSWERED_MS } from "@openshrimp/os";
 import { z } from "zod";
-import type { HeadlineKind, Headlines } from "./headlines.ts";
+import type { Headlines } from "./headlines.ts";
 import type { Actor, Clock, Hub, Log, Result } from "./hub.ts";
 import { TooLargeError, type DocStore } from "./store.ts";
 
@@ -47,10 +47,11 @@ import { TooLargeError, type DocStore } from "./store.ts";
  * the agents API changes only its own widgets, and an assistant (compose grant) may dismiss them.
  * The headline and the question are the user's words: they are shown, never logged.
  *
- * A headline or question longer than a pane shows whole gets a short one from the cheap model
- * when one is configured (`headlines.ts`, #185): the report's own text shows at once, the short
- * one replaces it when it arrives, only while the agent still shows the text it was made for
- * (`Known.short`, kept in the agent's document).
+ * A headline longer than a pane shows whole gets a short one from the cheap model when one is
+ * configured (`headlines.ts`, #185): the report's own text shows at once, the short one replaces
+ * it when it arrives, only while the agent still shows the text it was made for (`Known.short`,
+ * kept in the agent's document). **Never a question:** what the user answers keeps its own words
+ * (#188's review: a rewrite above Yes/No turned "Should I NOT push…?" into "Push to main now?").
  *
  * With a data dir the agents survive a hub restart (#84): each one is a document
  * `agents/agent-<id>.json` (what the hub knows, when it last heard from it, when a finished one
@@ -86,12 +87,43 @@ export const AgentId = z
   .regex(/^[A-Za-z0-9._-]{1,57}$/, "an agent id is 1 to 57 letters, digits, dots, dashes or _");
 
 /**
- * Control characters become spaces and lone surrogates U+FFFD: the device draws neither, and so
- * every UTF-16 unit costs at most 3 bytes in a document (the 8 KiB cap holds for any report).
+ * Code points the hub never shows. Control characters (and the Unicode line and paragraph
+ * separators) become a space; invisible and direction characters are removed: they draw nothing
+ * on the device, and a direction override or a tag can make a text read differently from what it
+ * holds (#188's review). Shared by the reports' text and the cheap model's answers (headlines.ts).
+ */
+const CONTROL_RANGES: [number, number][] = [
+  [0x00, 0x1f],
+  [0x7f, 0x9f],
+  [0x2028, 0x2029],
+];
+const INVISIBLE_RANGES: [number, number][] = [
+  [0xad, 0xad], // soft hyphen
+  [0x61c, 0x61c], // Arabic letter mark
+  [0x115f, 0x115f], // Hangul choseong filler
+  [0x180e, 0x180e], // Mongolian vowel separator
+  [0x200b, 0x200f], // zero width space, joiners, left-to-right and right-to-left marks
+  [0x202a, 0x202e], // direction embeddings and overrides
+  [0x2060, 0x206f], // word joiner, invisible operators, direction isolates
+  [0x3164, 0x3164], // Hangul filler
+  [0xfe00, 0xfe0f], // variation selectors
+  [0xfeff, 0xfeff], // zero width no-break space (byte order mark)
+  [0xfff9, 0xfffb], // interlinear annotation marks
+  [0xe0000, 0xe007f], // tag characters
+];
+const codePoint = (n: number) => `\\u{${n.toString(16)}}`;
+const charClass = (ranges: [number, number][]) =>
+  new RegExp(`[${ranges.map(([a, b]) => `${codePoint(a)}-${codePoint(b)}`).join("")}]`, "gu");
+export const CONTROL = charClass(CONTROL_RANGES);
+export const INVISIBLE = charClass(INVISIBLE_RANGES);
+
+/**
+ * Lone surrogates become U+FFFD, invisible and direction characters go, control characters become
+ * spaces: the device draws none of them, and so every UTF-16 unit costs at most 3 bytes in a
+ * document (the 8 KiB cap holds for any report).
  */
 export const cleanText = (s: string) =>
-  // oxlint-disable-next-line no-control-regex -- matching them is the point
-  s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").toWellFormed();
+  s.toWellFormed().replace(INVISIBLE, "").replace(CONTROL, " ");
 const Text = (max: number) => z.string().overwrite(cleanText).trim().max(max);
 
 /** Bounds of any time the hub keeps (ms): the latest a Date can show. */
@@ -193,22 +225,21 @@ export interface AgentView {
   /** The ask's answer, once given on a device. */
   answer?: { label: string };
   /**
-   * A short headline from the cheap model for the text the widget shows (the question while it
-   * needs you with one, else the headline): only ever set for the current text (`sourceOf`).
+   * A short headline from the cheap model for the headline the widget shows: only ever set for
+   * the current headline (`sourceOf`), never while a question is shown.
    */
   short?: string;
 }
 
-/** The text the agent's headline shows (before any short one), and which field it is. */
-export function sourceOf(a: AgentView): { kind: HeadlineKind; text: string } | null {
-  if (a.state === "needs-you" && a.question) return { kind: "question", text: a.question };
-  return a.headline ? { kind: "headline", text: a.headline } : null;
+/**
+ * The headline the cheap model may shorten: the agent's headline, unless the widget shows a
+ * question (it needs you with one, with or without buttons): what the user answers keeps its own
+ * words, cut as any headline is.
+ */
+export function sourceOf(a: AgentView): string | null {
+  if (a.state === "needs-you" && a.question) return null;
+  return a.headline || null;
 }
-const sameSource = (a: AgentView | undefined, b: AgentView) => {
-  const x = a && sourceOf(a);
-  const y = sourceOf(b);
-  return !!x && !!y && x.kind === y.kind && x.text === y.text;
-};
 
 /** An ask the user answered: it is settled (calm, dismissible) until the agent reports again. */
 export const isAnswered = (a: AgentView): boolean =>
@@ -232,7 +263,7 @@ export function agentWidget(a: AgentView): WidgetSpec {
     answered && chosen && !isStateWord(chosen)
       ? chosen
       : cutWords(
-          (a.short && !isStateWord(a.short) ? a.short : ask ? a.question : a.headline) || "",
+          (ask ? a.question : a.short && !isStateWord(a.short) ? a.short : a.headline) || "",
           HEADLINE_MAX,
         );
   if (!headline || isStateWord(headline)) headline = FALLBACK_HEADLINE[a.state];
@@ -397,12 +428,11 @@ export class Agents {
     this.store = opts.store;
     this.headlines = opts.headlines;
     this.headlines?.use({
-      wanted: (id, kind, text) => {
+      wanted: (id, text) => {
         const a = this.known.get(id);
-        const s = a && sourceOf(a);
-        return !!s && !a.hidden && s.kind === kind && s.text === text;
+        return !!a && !a.hidden && sourceOf(a) === text;
       },
-      apply: (id, kind, text, headline) => this.applyShort(id, kind, text, headline),
+      apply: (id, text, headline) => this.applyShort(id, text, headline),
     });
     this.off = hub.onWidgetEvent((e) => {
       if (e.owner !== AGENTS_OWNER || !e.id.startsWith("agent-")) return;
@@ -492,8 +522,8 @@ export class Agents {
     if (prev && sameState && (finished(next.state) || next.answer)) next.left = prev.left;
     // The short headline goes with its text: kept while the text stays, else from the cache.
     const source = sourceOf(next);
-    if (prev?.short && sameSource(prev, next)) next.short = prev.short;
-    else if (source && !old) next.short = this.headlines?.known(source.kind, source.text);
+    if (prev?.short && source !== null && sourceOf(prev) === source) next.short = prev.short;
+    else if (source && !old) next.short = this.headlines?.known(source);
     if (next.short === undefined) delete next.short;
     // Check the widget before keeping anything: a report the screen can't show is refused, never
     // written to the data dir.
@@ -522,8 +552,7 @@ export class Agents {
 
     const shown = this.showNow(id, next, spec);
     // A text too long for the pane: ask for a short headline (never waited for; see headlines.ts).
-    if (shown.ok && source && !old && next.short === undefined)
-      this.headlines?.request(id, source.kind, source.text);
+    if (shown.ok && source && !old && next.short === undefined) this.headlines?.request(id, source);
     return shown.ok ? { ok: true, widget } : shown;
   }
 
@@ -543,10 +572,9 @@ export class Agents {
    * The cheap model's headline arrived (`headlines.ts`): it replaces the shown text only while
    * the agent still shows the text it was made for, and is kept with it in the agent's document.
    */
-  private applyShort(id: string, kind: HeadlineKind, text: string, headline: string) {
+  private applyShort(id: string, text: string, headline: string) {
     const a = this.known.get(id);
-    const s = a && sourceOf(a);
-    if (!a || !s || s.kind !== kind || s.text !== text || a.short === headline) return;
+    if (!a || sourceOf(a) !== text || a.short === headline) return;
     const next: Known = { ...a, short: headline };
     const spec = showable(next);
     if (typeof spec === "string") return;
@@ -744,7 +772,7 @@ export class Agents {
     const source = sourceOf(a);
     if (short && source) {
       a.short = cleanText(short).trim() || undefined;
-      if (a.short) this.headlines?.remember(source.kind, source.text, a.short);
+      if (a.short) this.headlines?.remember(source, a.short);
       else delete a.short;
     }
     if (a.since > now + FUTURE_SLACK_MS || a.heard > now + FUTURE_SLACK_MS)

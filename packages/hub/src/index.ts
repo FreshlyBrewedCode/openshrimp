@@ -40,6 +40,7 @@ export {
   type LinkKey,
 } from "./link-key.ts";
 export { FRAME1_TIMEOUT_MS, HubLinkSession } from "./secure-link.ts";
+export { QUESTION_TAKES_MS } from "./bubble-time.ts";
 export {
   Hub,
   mayTalk,

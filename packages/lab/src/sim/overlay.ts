@@ -83,7 +83,18 @@ type Num =
   | "nodW"
   | "nodH"
   | "nodCheck"
-  | "noteGap";
+  | "noteGap"
+  | "askGap"
+  | "quoteLines"
+  | "moreW"
+  | "moreX"
+  | "moreDot"
+  | "moreDotGap"
+  | "pillMark"
+  | "gotMs"
+  | "detailLines"
+  | "detailGap"
+  | "detailRowGap";
 type List = "textSizes" | "lineHeights" | "lines" | "level" | "pillX" | "grow";
 export const O = P.metrics.Overlay as Record<Num, number> & Record<List, number[]>;
 
@@ -119,6 +130,10 @@ export const PALE_MS = O.paleMs;
 export const NOD_MS = O.nodMs;
 /** Under the thinking dots after the hub's cap cut the listen. */
 export const STOPPED = "Stopped at 30 s";
+/** An approval answered: "got it" this long; a question cut in takes no answer as long. */
+export const GOT_MS = O.gotMs;
+/** What a cut header part or detail line ends with. */
+export const CUT = "…";
 /** What a last part that cannot hold the rest ends with. */
 export const MORE = " …";
 
@@ -128,6 +143,9 @@ const PALE = color("pale");
 const TRACK = color("trackOnWhite");
 const DIM_ON_WHITE = color("dimOnWhite");
 const ORANGE = color("orange");
+const ORANGE_HALF = color("orangeHalf");
+const OFF = color("dimOnWhite");
+const DIM = color("dim");
 const SCREEN = P.canvas.width;
 
 /** How long a text stays on screen: 1 s and 70 ms a character, at least 2 s (each part its own). */
@@ -278,6 +296,22 @@ export interface OverlayState {
   since: number;
   fit: Fit | null;
   pills: [{ label: string; w: number }, { label: string; w: number }] | null;
+  /** The approval's header and detail, laid out (design round 8, S2). */
+  ask: Ask | null;
+  /** The approval's detail page on show (the middle button, a tap on the bubble), or null. */
+  detail: number | null;
+  /** An approval was just answered: Yes or No, and when ("got it"). */
+  got: { yes: boolean; at: number } | null;
+  /**
+   * The question on show was on screen from then: it takes an answer only from an input that
+   * began `QUESTION_GUARD_MS` after (I2, the review of round 8; `QuestionGuard`).
+   */
+  askedAt: number;
+  /**
+   * How many of the detail's pages have been on show for the question on screen (the second
+   * review of round 8: Yes waits for the last when the bubble cut the question).
+   */
+  seenPages: number;
   /** The shrimp: from (0 down, 1 up) to, starting at. */
   rise: { from: number; to: number; at: number };
   /** This device opened the conversation or sent last: its silence closes the listening. */
@@ -360,6 +394,11 @@ export function createOverlay(): OverlayState {
     since: 0,
     fit: null,
     pills: null,
+    ask: null,
+    detail: null,
+    got: null,
+    askedAt: 0,
+    seenPages: 0,
     rise: { from: 0, to: 0, at: 0 },
     mine: false,
     last: false,
@@ -409,6 +448,22 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
   const textual = t.state !== "listening" && t.state !== "thinking";
   const stays = o.talk.state === "listening" && t.state === "listening";
   const pillW = m ? measured(m, O.textSizes[0]!) : () => 0;
+  // S2: under the header the question is quoted on two lines, its start and its end; a
+  // question cut so is whole in the detail.
+  const head = t.state === "approval" && m ? header(t.server, t.tool, m) : null;
+  const quote = head && t.text && m ? fitEnds(t.text, m, O.quoteLines) : null;
+  const plain = t.text && m && textual && !quote ? fit(t.text, m) : null;
+  // Without the header a question past three parts ends in … (an older hub's): its whole is in
+  // the detail too.
+  const more = plain?.parts.at(-1)?.at(-1)?.endsWith(MORE) ?? false;
+  const cut = quote?.[1] || (t.state === "approval" && !head && more);
+  const ask = t.state === "approval" && m ? askOf(t, head, cut ? (t.text ?? null) : null, m) : null;
+  // A new question: another id, or (a hub that names none) another state before it or other
+  // words (the second review of round 8).
+  const asks =
+    t.state === "approval" &&
+    (o.talk.state !== "approval" || o.talk.approval !== t.approval || o.talk.text !== t.text);
+  const newQuestion = t.state !== "approval" || asks;
   const next: OverlayState = {
     ...o,
     talk: t,
@@ -416,7 +471,11 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
     heard: stays ? o.heard : false,
     own: stays ? o.own : false,
     capped: o.talk.state === "thinking" && t.state === "thinking" ? o.capped : null,
-    fit: t.text && m && textual ? fit(t.text, m) : null,
+    fit: t.text && m && textual ? (quote ? quote[0] : plain) : null,
+    ask,
+    detail: newQuestion ? null : o.detail,
+    seenPages: asks ? 0 : o.seenPages,
+    got: t.state === "thinking" ? o.got : null,
     pills:
       t.state === "approval" && m
         ? [
@@ -432,6 +491,9 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
   const { from, to, at } = next.rise;
   const rising = to > 0 && linear(next, now) !== to;
   next.clock = { ...CLOCK, at: rising ? at + Math.floor(RISE_MS * (1 - from)) : now };
+  // A question takes an answer only from an input that began once it was on screen for a
+  // moment (the bubble up, or the one it cut into).
+  if (asks) next.askedAt = next.clock.at;
   return next;
 }
 
@@ -486,8 +548,19 @@ export function page(o: OverlayState, now: number): [number, number] {
   }
 }
 
-/** Every part of the approval on show has been on screen by `now` (one part: always). */
+/**
+ * Everything the approval on show says has been on screen by `now`: each part, and when the
+ * bubble cut the question the detail to its last page (`shrimp_core::overlay::Overlay::seen_all`).
+ */
 export function seenAll(o: OverlayState, now: number): boolean {
+  return partsSeen(o, now) && (!isCut(o) || o.seenPages >= detailPages(o));
+}
+
+/** The bubble cut the question: Yes waits for the detail's last page. */
+export const isCut = (o: OverlayState) => o.ask?.cut ?? false;
+
+/** Every part of the approval on show has been on screen by `now` (one part: always). */
+function partsSeen(o: OverlayState, now: number): boolean {
   const f = o.fit;
   if (!f || !paged(o) || o.clock.seen) return true;
   let toLast = 0;
@@ -497,7 +570,7 @@ export function seenAll(o: OverlayState, now: number): boolean {
 
 /** The person turns the approval to its next part. */
 function turn(o: OverlayState, now: number): OverlayState {
-  const seen = seenAll(o, now);
+  const seen = partsSeen(o, now);
   const n = parts(o);
   const part = (page(o, now)[0] + 1) % n;
   return { ...o, clock: { ...o.clock, part, at: now, seen: seen || part + 1 === n } };
@@ -753,13 +826,27 @@ const dismiss = (o: OverlayState, now: number): [OverlayState, OverlayEvent] => 
 
 export type Button = "top" | "middle" | "bottom";
 
-/** A short press while open: what it does at once, and what goes to the hub. */
+/** How long a question is on screen before an input that begins takes it (`QuestionGuard::MS`). */
+export const QUESTION_GUARD_MS = GOT_MS;
+
+/** "Got it" shows: an answer was just given (no press acts meanwhile). */
+export const gotShows = (o: OverlayState, now: number) =>
+  o.talk.state === "thinking" && o.got !== null && now - o.got.at < GOT_MS;
+
+/**
+ * A short press while open, released at `now` (`began`: when it went down, null if not known;
+ * a click began at `now`): what it does at once, and what goes to the hub. A question answers
+ * only a press that began once it was on screen for a moment; while "got it" shows, no press
+ * acts (`shrimp_core::overlay::Overlay::press_from`).
+ */
 export function press(
   o: OverlayState,
   b: Button,
   now: number,
+  began: number | null = now,
 ): [OverlayState, OverlayEvent | null] {
   const { state, awaits, approval } = o.talk;
+  if (gotShows(o, now)) return [o, null];
   switch (state) {
     case "idle":
       return [o, null];
@@ -793,11 +880,33 @@ export function press(
       // …and right turns to the next part while there is one.
       if (b === "bottom" && o.clock.part + 1 < parts(o)) return [nextPart(o, now), null];
       return dismiss(o, now);
-    case "approval":
-      if (b === "middle") return [paged(o) ? turn(o, now) : o, null];
+    case "approval": {
+      // The middle button opens the detail, turns its pages and goes back (only when there is
+      // one); an approval in parts without one turns to its next part.
+      if (b === "middle") {
+        if (hasDetail(o)) {
+          const last = detailPages(o) - 1;
+          const page = o.detail === null ? 0 : o.detail < last ? o.detail + 1 : null;
+          const seenPages = page === null ? o.seenPages : Math.max(o.seenPages, page + 1);
+          return [{ ...o, detail: page, seenPages }, null];
+        }
+        return [paged(o) ? turn(o, now) : o, null];
+      }
+      // A question takes no answer from a press that began before it was on screen for a
+      // moment (meant for the scene, or for the last question).
+      if (began === null || began < o.askedAt + QUESTION_GUARD_MS) return [o, null];
+      // Yes answers only once the last part of a question in parts has been on show.
       if (b === "bottom" && !seenAll(o, now)) return [o, null];
+      const thinking = set(o, { t: "talk", state: "thinking" }, now);
       return [
-        { ...set(o, { t: "talk", state: "thinking" }, now), mine: true, last: true },
+        {
+          ...thinking,
+          // Got it: the chosen pill fills with a check over the dots for a moment.
+          pills: o.pills,
+          got: { yes: b === "bottom", at: now },
+          mine: true,
+          last: true,
+        },
         {
           kind: "talk",
           answer: b === "bottom" ? "yes" : "no",
@@ -805,6 +914,7 @@ export function press(
           ...named(o),
         },
       ];
+    }
     case "error":
       return [set(o, IDLE, now), null];
   }
@@ -828,6 +938,7 @@ export function touch(
   o: OverlayState,
   g: Gesture,
   now: number,
+  began: number | null = now,
 ): [OverlayState, OverlayEvent | null] {
   const down = g.kind === "flick" && g.dir === "down";
   const tap = g.kind === "tap" ? g : null;
@@ -839,15 +950,14 @@ export function touch(
       break;
     case "approval": {
       const [no, yes] = pillAreas();
-      // A tap on the bubble of an approval in parts turns to the next part.
-      b =
-        paged(o) && inside(bubbleRect(o, now))
-          ? "middle"
-          : inside(no)
-            ? "top"
-            : inside(yes)
-              ? "bottom"
-              : null;
+      // The middle pill and the bubble: more / back (the halves keep the rest); a tap on the
+      // bubble of an approval in parts turns to the next part.
+      const onBubble = inside(bubbleRect(o, now));
+      const more =
+        (hasDetail(o) &&
+          (inside({ x: O.moreX - O.moreW / 2, y: 0, w: O.moreW, h: no.h }) || onBubble)) ||
+        (paged(o) && onBubble);
+      b = more ? "middle" : inside(no) ? "top" : inside(yes) ? "bottom" : null;
       break;
     }
     case "listening":
@@ -871,7 +981,7 @@ export function touch(
       b = down || tap ? "top" : null;
       break;
   }
-  return b ? press(o, b, now) : [o, null];
+  return b ? press(o, b, now, began) : [o, null];
 }
 
 /**
@@ -893,8 +1003,11 @@ export function nextAt(o: OverlayState, now: number): number | null {
   switch (o.talk.state) {
     case "idle":
       return null;
-    case "thinking":
-      return o.since + (Math.floor(t / DOT_STEP_MS) + 1) * DOT_STEP_MS;
+    case "thinking": {
+      const dots = o.since + (Math.floor(t / DOT_STEP_MS) + 1) * DOT_STEP_MS;
+      const got = o.got && o.got.at + GOT_MS > now ? o.got.at + GOT_MS : null;
+      return got !== null ? Math.min(got, dots) : dots;
+    }
     case "listening": {
       const g = grow(o, now);
       const times = [
@@ -925,7 +1038,7 @@ export function nextAt(o: OverlayState, now: number): number | null {
 export type OverlayDraw =
   | {
       kind: "glyph";
-      glyph: "assistant" | "talkTail" | "mic" | "markCheck";
+      glyph: "assistant" | "talkTail" | "mic" | "markCheck" | "holdBack";
       x: number;
       y: number;
       size: number;
@@ -941,7 +1054,7 @@ export type OverlayDraw =
       h: number;
       r: number;
       width: number;
-      color: string;
+      color?: string;
     }
   | {
       kind: "text";
@@ -980,6 +1093,8 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
   const [cw, ch] = content(o, now);
   const { x, y, w, h } = bubbleRect(o, now);
   const bottom = SCREEN - O.bubbleBottom;
+  // An approval asks: the orange bubble (design round 8).
+  const surface = state === "approval" ? ORANGE : W;
   const r = Math.min(O.radius, h / 2);
   const ring = O.ring;
   out.push({
@@ -992,8 +1107,15 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
     fill: K,
   });
   if ((state === "reply" && !nodding) || state === "approval" || state === "error")
-    out.push({ kind: "glyph", glyph: "talkTail", x: O.tailX, y: bottom + O.tailTop, size: O.tail });
-  out.push({ kind: "rect", x, y, w, h, r, fill: W });
+    out.push({
+      kind: "glyph",
+      glyph: "talkTail",
+      x: O.tailX,
+      y: bottom + O.tailTop,
+      size: O.tail,
+      ...(surface !== W ? { color: surface } : {}),
+    });
+  out.push({ kind: "rect", x, y, w, h, r, fill: surface });
   const ix = x + O.padX;
   const iy = y + O.padY;
   if (state === "listening" && !o.heard) {
@@ -1056,6 +1178,53 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         lineHeight: O.lineHeights[1]!,
         color: DIM_ON_WHITE,
       });
+  } else if (state === "approval" && o.detail !== null && o.ask) {
+    // The detail: every labelled line whole at 15, wrapped, in pages of four rows; a bar counts
+    // the pages (the middle button turns them, then goes back).
+    const [size, lh] = [O.textSizes[1]!, O.lineHeights[1]!];
+    (o.ask.pages[o.detail] ?? []).forEach((row, i) => {
+      const ly = iy + i * (lh + O.detailRowGap);
+      let vx = ix;
+      if (row.label) {
+        const [label, lw] = row.label;
+        out.push({
+          kind: "text",
+          text: label,
+          x: ix,
+          y: ly,
+          size,
+          lineHeight: lh,
+          color: ORANGE_HALF,
+        });
+        vx += lw + O.detailGap;
+      }
+      out.push({ kind: "text", text: row.text, x: vx, y: ly, size, lineHeight: lh, color: K });
+    });
+    const n = detailPages(o);
+    if (n > 1) segments(out, ix, y + h - O.padY - O.barH, cw, n, o.detail, 1);
+  } else if (state === "approval" && o.ask?.header) {
+    // S2: who asks (server · tool) in the quiet colour at 15, then the question.
+    const [size, lh] = [O.textSizes[1]!, O.lineHeights[1]!];
+    const [hs] = o.ask.header;
+    out.push({ kind: "text", text: hs, x: ix, y: iy, size, lineHeight: lh, color: ORANGE_HALF });
+    const f = o.fit;
+    f?.parts[0]?.forEach((text, i) =>
+      out.push({
+        kind: "text",
+        text,
+        x: ix,
+        y: iy + lh + O.askGap + i * f.lineHeight,
+        size: f.size,
+        lineHeight: f.lineHeight,
+        color: K,
+      }),
+    );
+    // The bubble cut the question: its bar says there is more (the bubble's segment full, one
+    // per page of the detail, full once on show); the middle pill is the way, Yes waits.
+    if (f && isCut(o)) {
+      const by = iy + lh + O.askGap + fitLines(f) * f.lineHeight + O.barGap;
+      segments(out, ix, by, cw, 1 + detailPages(o), 1 + o.seenPages, 0);
+    }
   } else if (nodding) {
     // The nod: a check in the dots' box, centred (the icon rule, no bar).
     const s = O.nodCheck;
@@ -1098,21 +1267,24 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
       } else segments(out, ix, by, bw, n, p, k);
     }
   }
-  if (state === "approval" && o.pills) {
-    // Yes is off until the last part of a question in parts has been on show.
-    const off = (i: number) => i === 1 && !seenAll(o, now);
+  const got = state === "thinking" && o.got && now - o.got.at < GOT_MS ? o.got.yes : null;
+  if ((state === "approval" || got !== null) && o.pills) {
     o.pills.forEach(({ label, w: tw }, i) => {
       const pw = Math.max(O.pillW, Math.round(tw) + 2 * O.pillPad);
       const px = O.pillX[i]! - pw / 2;
-      out.push({
-        kind: "rect",
-        x: px,
-        y: O.pillTop,
-        w: pw,
-        h: O.pillH,
-        r: O.pillH / 2,
-        fill: i === 0 || off(i) ? K : W,
-      });
+      // Got it: the chosen pill white with a check, the other in the off colour. Yes is off
+      // until the last part of a question in parts has been on show.
+      const chosen = got === null ? null : got === (i === 1);
+      const off = i === 1 && !seenAll(o, now);
+      const [bg, fg, line] =
+        chosen === true
+          ? [W, K, W]
+          : chosen === false || off
+            ? [K, OFF, OFF]
+            : i === 0
+              ? [K, W, W]
+              : [W, K, W];
+      out.push({ kind: "rect", x: px, y: O.pillTop, w: pw, h: O.pillH, r: O.pillH / 2, fill: bg });
       out.push({
         kind: "stroke",
         x: px,
@@ -1121,8 +1293,19 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         h: O.pillH,
         r: O.pillH / 2,
         width: O.pillBorder,
-        color: off(i) ? DIM_ON_WHITE : W,
+        color: line,
       });
+      if (chosen === true) {
+        const s = O.pillMark;
+        out.push({
+          kind: "glyph",
+          glyph: "markCheck",
+          x: O.pillX[i]! - s / 2,
+          y: O.pillTop + (O.pillH - s) / 2,
+          size: s,
+        });
+        return;
+      }
       out.push({
         kind: "text",
         text: label,
@@ -1130,14 +1313,49 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         y: O.pillTop + (O.pillH - O.lineHeights[0]!) / 2,
         size: O.textSizes[0]!,
         lineHeight: O.lineHeights[0]!,
-        color: off(i) ? DIM_ON_WHITE : i === 0 ? W : K,
+        color: fg,
       });
     });
+  }
+  if (state === "approval" && hasDetail(o)) {
+    // The middle pill: more (three dots) or, in the detail, back.
+    const [mw, mh] = [O.moreW, O.pillH];
+    const mx = O.moreX - mw / 2;
+    out.push({ kind: "rect", x: mx, y: O.pillTop, w: mw, h: mh, r: mh / 2, fill: K });
+    out.push({
+      kind: "stroke",
+      x: mx,
+      y: O.pillTop,
+      w: mw,
+      h: mh,
+      r: mh / 2,
+      width: O.pillBorder,
+      color: OFF,
+    });
+    const cy = O.pillTop + mh / 2;
+    // Back on the detail's last page; more before it.
+    if (o.detail !== null && o.detail + 1 >= detailPages(o)) {
+      const s = O.pillMark;
+      out.push({
+        kind: "glyph",
+        glyph: "holdBack",
+        x: O.moreX - s / 2,
+        y: cy - s / 2,
+        size: s,
+        color: DIM,
+      });
+    } else {
+      const d = O.moreDot;
+      for (const k of [-1, 0, 1]) {
+        const cx = O.moreX + k * O.moreDotGap;
+        out.push({ kind: "rect", x: cx - d, y: cy - d, w: 2 * d, h: 2 * d, r: d, fill: DIM });
+      }
+    }
   }
   return out;
 }
 
-/** The bubble's content size (`shrimp_core::overlay::Overlay::bubble`). */
+/** The size of what the bubble holds at `now` (`shrimp_core::overlay::Overlay::bubble`). */
 function content(o: OverlayState, now: number): [number, number] {
   const state = o.talk.state;
   // A reply that awaits ends its bar in the small microphone (W2): the row is its height.
@@ -1149,6 +1367,20 @@ function content(o: OverlayState, now: number): [number, number] {
       ? [Math.max(O.dotsW, o.capped), O.dotsH + O.noteGap + O.lineHeights[1]!]
       : [O.dotsW, O.dotsH];
   if (nod(o)) return [O.nodW, O.nodH];
+  if (state === "approval" && o.detail !== null && o.ask) {
+    // As many rows as the fullest page; a bar counts the pages.
+    const n = Math.max(0, ...o.ask.pages.map((p) => p.length));
+    const bar = o.ask.pages.length > 1 ? O.barGap + O.barH : 0;
+    return [O.textWidth, n * O.lineHeights[1]! + Math.max(0, n - 1) * O.detailRowGap + bar];
+  }
+  if (state === "approval" && o.ask?.header) {
+    const f = o.fit;
+    const bar = isCut(o) ? O.barGap + O.barH : 0;
+    return [
+      Math.max(f?.w ?? 0, o.ask.header[1], isCut(o) ? O.barMinW : 0),
+      O.lineHeights[1]! + O.askGap + (f ? fitLines(f) * f.lineHeight : 0) + bar,
+    ];
+  }
   if (!o.fit) return [O.dotsW, O.dotsH];
   if (timed(o) || paged(o))
     return [Math.max(o.fit.w, O.barMinW), fitLines(o.fit) * o.fit.lineHeight + O.barGap + row];
@@ -1161,6 +1393,157 @@ export function bubbleRect(o: OverlayState, now: number) {
   const w = Math.round(cw) + 2 * O.padX;
   const h = ch + 2 * O.padY;
   return { x: Math.round(SCREEN / 2 - w / 2), y: SCREEN - O.bubbleBottom - h, w, h };
+}
+
+/** The approval has a detail view. */
+export const hasDetail = (o: OverlayState) => detailPages(o) > 0;
+/** How many pages the approval's detail has. */
+export const detailPages = (o: OverlayState) => o.ask?.pages.length ?? 0;
+
+// ---------- approvals (design round 8, S2) ----------
+
+/** An approval laid out: who asks, and the detail view's pages (`shrimp_core::overlay::Ask`). */
+export interface Ask {
+  /** "Gmail · send mail" at 15, each part cut to fit, and its width (I1's count would lead it). */
+  header: [string, number] | null;
+  /**
+   * The detail in pages of up to `detailLines` rows: every labelled line whole, its value wrapped
+   * (the review of round 8), and, when the bubble had to cut the question, the whole question.
+   */
+  pages: AskRow[][];
+  /** The bubble cut the question: its whole is the detail's last page; Yes waits for it. */
+  cut: boolean;
+}
+
+/** A row of the detail: a line's label (on its first row) and a line of its value. */
+export interface AskRow {
+  label: [string, number] | null;
+  text: string;
+  w: number;
+}
+
+function askOf(t: Talk, head: [string, number] | null, question: string | null, m: Measure): Ask {
+  const width = measured(m, O.textSizes[1]!);
+  const w = O.textWidth;
+  const rows: AskRow[] = [];
+  for (const d of t.detail ?? []) {
+    let label: [string, number] | null = cutTo(d.label, w / 2, width);
+    const room = w - label[1] - O.detailGap;
+    const lines = wrap(d.value, width, (i) => (i === 0 ? room : w));
+    if (lines.length === 0) rows.push({ label, text: "", w: 0 });
+    for (const line of lines) {
+      rows.push({ label, text: line, w: width(line) });
+      label = null;
+    }
+  }
+  for (const line of question ? wrap(question, width, () => w) : [])
+    rows.push({ label: null, text: line, w: width(line) });
+  const pages: AskRow[][] = [];
+  const per = Math.max(1, O.detailLines);
+  for (let i = 0; i < rows.length; i += per) pages.push(rows.slice(i, i + per));
+  return { header: head, pages, cut: question !== null };
+}
+
+/**
+ * The header "server · tool" within the text width at 15 (`shrimp_core::overlay::header`): what
+ * fits whole; else the shorter part whole (at most half) and the longer cut; else each to half.
+ */
+export function header(
+  server: string | undefined,
+  tool: string | undefined,
+  m: Measure,
+): [string, number] | null {
+  const width = measured(m, O.textSizes[1]!);
+  const w = O.textWidth;
+  const a = server?.trim() || undefined;
+  const b = tool?.trim() || undefined;
+  if (!a && !b) return null;
+  if (!b) return cutTo(a!, w, width);
+  if (!a) return cutMid(b, w, width);
+  const SEP = " · ";
+  const room = w - width(SEP);
+  const [aw, bw] = [width(a), width(b)];
+  const [ra, rb] =
+    aw + bw <= room
+      ? [aw, bw]
+      : aw <= room / 2
+        ? [aw, room - aw]
+        : bw <= room / 2
+          ? [room - bw, bw]
+          : [room / 2, room / 2];
+  // The tool keeps both its ends (the review of round 8: like a command).
+  const s = `${cutTo(a, ra, width)[0]}${SEP}${cutMid(b, rb, width)[0]}`;
+  return [s, width(s)];
+}
+
+/** `text` within `w`: whole, else its start and its end around `CUT` (`cut_mid`). */
+function cutMid(text: string, w: number, width: (s: string) => number): [string, number] {
+  const tw = width(text);
+  if (tw <= w + 0.01) return [text, tw];
+  const chars = [...text];
+  for (let k = chars.length - 1; k >= 0; k--) {
+    const head = Math.floor((k * 45) / 100);
+    const tail = k - head;
+    const cand = `${chars.slice(0, head).join("").trimEnd()}${CUT}${chars
+      .slice(chars.length - tail)
+      .join("")
+      .trimStart()}`;
+    const cw = width(cand);
+    if (cw <= w) return [cand, cw];
+  }
+  return [CUT, width(CUT)];
+}
+
+/** `text`'s end within `w` after `CUT`, from a word's start when it holds one (`cut_from`). */
+function cutFrom(text: string, w: number, width: (s: string) => number): [string, number] {
+  const chars = [...text];
+  let from = chars.length;
+  for (let i = chars.length - 1; i >= 0; i--) {
+    if (width(`${CUT}${chars.slice(i).join("").trimStart()}`) > w) break;
+    from = i;
+  }
+  let end = chars.slice(from).join("").trimStart();
+  const mid = from > 0 && !/\s/.test(chars[from - 1]!);
+  const sp = end.indexOf(" ");
+  if (mid && sp >= 0) end = end.slice(sp).trimStart();
+  const t = `${CUT}${end}`;
+  return [t, width(t)];
+}
+
+/**
+ * A text at 17 on at most `lines` lines: when it does not fit, its first lines and its END on the
+ * last, after `CUT` (`shrimp_core::overlay::fit_ends`); true when it was cut.
+ */
+export function fitEnds(text: string, m: Measure, lines: number): [Fit, boolean] {
+  const width = measured(m, O.textSizes[0]!);
+  let l = wrap(text, width, () => O.textWidth);
+  const cut = l.length > lines;
+  if (cut) l = [...l.slice(0, Math.max(0, lines - 1)), cutFrom(text, O.textWidth, width)[0]];
+  const widths = l.map(width);
+  return [
+    {
+      size: O.textSizes[0]!,
+      lineHeight: O.lineHeights[0]!,
+      parts: [l],
+      widths: [widths],
+      w: Math.max(0, ...widths),
+    },
+    cut,
+  ];
+}
+
+/** `text` within `w`: whole when it fits, else its longest start that fits with `CUT`. */
+function cutTo(text: string, w: number, width: (s: string) => number): [string, number] {
+  const tw = width(text);
+  if (tw <= w + 0.01) return [text, tw];
+  const chars = [...text];
+  let best = CUT;
+  for (let i = 1; i < chars.length; i++) {
+    const cand = `${chars.slice(0, i).join("").trimEnd()}${CUT}`;
+    if (width(cand) > w) break;
+    best = cand;
+  }
+  return [best, width(best)];
 }
 
 /** A bar of `n` segments: those before `part` full, `part` filled to `k`, the later empty. */

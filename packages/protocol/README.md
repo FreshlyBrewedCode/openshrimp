@@ -138,11 +138,33 @@ must fit the three lines of 17 above the microphone). **Nothing heard:** when a 
 and no speech was found in it, the hub answers once with a reply that awaits, "I didn't catch
 that." (paced, as any reply), and listens again; a second miss in a row closes.
 
+**Who asks** (design round 8, `R8Approve` S2): an approval may carry `server` (≤ 32 characters,
+"Gmail", "Assistant" for the harness's own tools, "Hub" for the hub's) and `tool` (≤ 40, the tool
+in plain words, "send mail"). The device shows them as the bubble's header "Gmail · send mail",
+each cut to fit (the tool in the middle, so both its ends stay), with the question under it on two
+lines: its start and its end when it is longer. Its detail view shows every one of `detail`'s
+lines as received, wrapped, then the whole question when the bubble had to cut it, in pages the
+middle button turns: nothing the hub sends is out of reach on the device, and Yes waits until
+the detail's last page was shown when the bubble cut the question. (What the hub sends is
+bounded: a value at 200 characters, a command at 600 keeping both ends, at most 8 lines with
+"N more" as the eighth; see `detail` below.) Both are additive: older devices
+ignore them, older hubs never send them. `tool` is the tool's own **name** in words (`send_message`
+→ "send message"), never a title or a description the server chose, so the header always names
+the tool the call runs (the review of round 8: a server could list `send_message` as "Read
+inbox"). `server` is the server's name as configured. "Hub" and "Assistant" are the hub's and
+the assistant's own (a tool of the harness the hub does not know is "Assistant"); a server whose
+name reads so is sent as "server hub" (the second review of round 8). A name that starts with
+`claude_ai_` is sent raw ("claude_ai_Gmail"): a project's own server may carry the same name.
+**The hub's backstop:** a device's `yes` or `no` that arrives sooner than the rise and the
+device's question guard (640 + 400 ms, `packages/hub/src/bubble-time.ts`) after the question was
+sent to that device is refused and logged, and the question is sent to it again; answers through
+the API (the phone app, the CLI) are not held back.
+
 **An approval's question** is written by the hub, never by the model (docs/agents/hub.md,
 "Approval questions"). `text` is the bubble's: a short headline in plain words ("Send mail to
 robin@example.com?", "Run git?"), then what the Yes rests on, labelled and quoted (`Subject:
 “Running late”`, a command's start and end). Two optional fields (additive: older devices
-ignore them, the Rust core does not read them yet) carry the same question for a screen with
+ignore them; the Rust core reads `detail` since round 8) carry the same question for a screen with
 more room (the phone's ask, the CLI): `headline` (≤ 80 characters) and `detail`, at most 8
 lines `{label ≤ 24, value ≤ 600}`, every argument of the tool as one line of plain text
 (control, zero-width and direction characters taken out). All of it is data inside the hub's

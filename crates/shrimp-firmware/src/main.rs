@@ -2764,7 +2764,8 @@ fn main() -> anyhow::Result<()> {
                     if pressed.is_some() {
                         dirty = true;
                     }
-                    let t0 = touch_t0.take().unwrap_or(at);
+                    let began = touch_t0.take();
+                    let t0 = began.unwrap_or(at);
                     log::info!(
                         "NUM|touch|gesture|{g:?}|contact_ms={}|uptime_ms={}",
                         (at - t0) / 1000,
@@ -2796,7 +2797,9 @@ fn main() -> anyhow::Result<()> {
                         what = "tiles";
                     } else if talk.open() {
                         let before = talk.talk().state;
-                        let e = talk.touch(&g, ms);
+                        // The contact's start: a question answers only a touch that began
+                        // once it was on screen (the review of round 8).
+                        let e = talk.touch_from(&g, began.map(|t| t / 1000), ms);
                         log::info!(
                             "talk: touch on {} -> {}",
                             before.name(),
@@ -2974,9 +2977,10 @@ fn main() -> anyhow::Result<()> {
                         effect!(eff, ms);
                         dirty = true;
                     } else if talk.open() {
-                        // The overlay takes every press while it is open.
+                        // The overlay takes every press while it is open. A question answers
+                        // only a press that began once it was on screen (the review of round 8).
                         let before = talk.talk().state;
-                        let e = talk.press(b, ms);
+                        let e = talk.press_from(b, presses.began(b), ms);
                         log::info!(
                             "talk: {} on {} -> {}",
                             b.name(),

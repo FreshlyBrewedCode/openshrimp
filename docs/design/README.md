@@ -180,7 +180,7 @@ draw and time them alike.
 Round 5's "Stage" (O3, [round 5, grid and overlay](rounds/round-5-grid-overlay.md#decided),
 boards `R5dStage`, `R5dTalkFlow`, `R5dTalk`), **built basic in #118**; a design round follows
 after a few days of use. (That round is round 8, [round-8-overlay.md](rounds/round-8-overlay.md),
-decided on 2026-12-12; its build, epic #101, folds it in below part by part: the replies, #200; listening, #201.) Its own category: not a widget and not a way for one to arrive, but a
+decided on 2026-12-12; its build, epic #101, folds it in below part by part: the replies, #200; listening, #201; approvals, #202.) Its own category: not a widget and not a way for one to arrive, but a
 layer the OS draws over everything in the widget UI (asks included) from the hub's `talk` state.
 The core (`shrimp_core::overlay`) and the simulator (`sim/overlay.ts`, `Overlay.tsx`) draw it
 from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and `mic`).
@@ -234,23 +234,76 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
 - **Icons in a bubble** sit centred between the bubble's top edge and the bar's top (its bottom
   edge when it has no bar): one rule for the microphone, the warning mark and the rest.
 - **An approval:** **No** (outlined) under the left button and **Yes** (filled) under the right,
-  pills of 56 × 28 at the top edge (centred at 60 and 180, 6 from the top). **A question longer
+  pills of 56 × 28 at the top edge (centred at 60 and 180, 6 from the top). Since round 8
+  (`R8Approve`, S2) the bubble that asks is **orange** (the "needs you" surface; its tail too),
+  the text black, and it leads with **who asks**: "Gmail · send mail" (the server or connection
+  and the tool in plain words; the harness's own tools as "Assistant · bash", the hub's as
+  "Hub · …") at 15 / 600 in `orangeHalf`, 4, then the question at 17 on two lines. **The
+  header names the tool the call runs:** its words come from the tool's own name (separators
+  to spaces, lower case), never from a title or a description the server or a model chose, so
+  a server that calls `send_message` "Read inbox" still shows "send message". A tool the hub
+  does not know keeps the name "Assistant". **"Hub" and "Assistant" are reserved** for the
+  hub's and the assistant's own questions: a server whose name reads so (any case) is marked
+  as one, "server hub · install app" (the second review of round 8). A server whose name
+  starts with `claude_ai_` keeps its raw name, "claude_ai_Gmail": the hub cannot tell the
+  account's connector from a project's own server of the same name. Each part of the header fits 176: the shorter whole when it takes
+  at most half, else each to half; the server is cut at its end, the tool **in the middle**
+  (both its ends stay, as a command's). **Nothing the hub put into an approval is out of
+  reach:** a question longer than two lines shows its **head and its tail** (the start, then
+  … and the longest end that fits, from a word's start: "Run curl and more?", "…rm -rf
+  ~/projects"), and the whole of it is in the detail. **Yes waits for what was cut** (the second
+  review of round 8: the words a Yes rests on belong on the screen that asks for it): a
+  question the bubble cut has a bar under it, one segment for the bubble (full) and one for
+  each page of the detail, filled as each page is shown; the middle pill (more) is the way
+  there. Yes is off (as for a question in parts) until the detail's last page has been on
+  show; No answers always. Nothing cut, no bar, and Yes answers as before. Where a count of a turn's approvals would go
+  (round 8's I1, not built) is before that header. **The detail:** when the hub has labelled
+  lines (or the bubble had to cut the question), a third, quiet pill (40 × 28 at x 120, black,
+  a 2-unit border in `off`, three dots in `dim`) sits under the middle button; the middle
+  button or a tap on the bubble opens the detail: lines of 15, the label in `orangeHalf` (cut
+  to half the width), 8, the value in black, all of it as the device received it, wrapped
+  onto as many rows as it needs; then the cut question, whole. (The hub bounds what it sends:
+  a value at 200 characters, a command at 600 keeping both ends, and at most 8 lines, the
+  eighth "N more" when there are more; the phone and the CLI show the same question with
+  every line.) Four rows make a page; when there is more than one the
+  bar's segments count them, and the middle button (or the tap) turns to the next. On the last
+  page the pill turns to a back arrow (`holdBack`); again: back. Yes and No answer from either
+  view. **Got it:** the chosen pill fills with a check (the other goes `off`) for 400 ms over
+  the thinking dots, and **no press acts** while it shows (a second left press would cancel
+  the turn). **The question guard** (`QuestionGuard`, round 8's review): a question takes an
+  answer only from an input that **began** (the button went down, the finger landed) once it
+  had been on screen 400 ms: after the shrimp is up when it opens the overlay, from the moment
+  it cut in when it follows another. A new question is one with another id, other words, or
+  one that follows anything but a question (a hub that names no id included). The hub keeps a
+  backstop: a device's Yes or No that arrives sooner than the rise and 400 ms after the
+  question was sent to that device is refused and logged, and the question shows there again
+  (the phone app and the CLI are not devices: their answers are not held back). A press or a touch that began before does nothing, even
+  when it is let go later; an input whose start is unknown answers nothing. The middle button
+  (more) is no answer and works at once. A second button going down while one is held cancels
+  the first if nothing has acted yet (so a stray press never becomes an answer). **One rhythm**
+  (I2): the turn's next question cuts into the bubble that is up (the shrimp does not sink
+  between them). An approval is Yes or No for this call only: no "always allow" is offered (I3),
+  nothing answers for you (I4, I5); the brain is handed the time so it never asks to run a
+  command for it (I6).
+  **A question longer
   than one bubble** (laid out like a reply: parts of three lines of 17) turns its parts by
   itself, each its time on screen and then from the first again, the bar's segments counting
-  them; the middle button (or a tap on the bubble) turns to the next at once. **Yes is off**
+  them; the middle button (or a tap on the bubble) turns to the next at once when there is no
+  detail. **Yes is off**
   (black, its border and label in `dimOnWhite`) and answers nothing until the last part has been
   on show; No answers always. (The review of round 8: a hub without round 8's header sends the
-  whole question as the bubble's text, and its end is what the Yes rests on.)
+  whole question as the bubble's text, and its end is what the Yes rests on.) Past three parts
+  the last ends in …; the whole question is then in the detail, and Yes waits for that too.
 - **Buttons while it is open** (they never reach the scene; a hold means nothing there):
 
-  | The overlay               | Left          | Middle               | Right                                     |
-  | ------------------------- | ------------- | -------------------- | ----------------------------------------- |
-  | listens                   | dismisses     | sends (`listen-end`) | —                                         |
-  | thinks                    | dismisses     | —                    | —                                         |
-  | shows a reply that ends   | sends it away | holds it (again: on) | the next part; on the last, sends it away |
-  | shows a reply that awaits | dismisses     | listens now          | —                                         |
-  | asks for approval         | No            | the next part        | Yes (once every part has shown)           |
-  | shows an error            | closes        | closes               | closes                                    |
+  | The overlay               | Left          | Middle                                   | Right                                     |
+  | ------------------------- | ------------- | ---------------------------------------- | ----------------------------------------- |
+  | listens                   | dismisses     | sends (`listen-end`)                     | —                                         |
+  | thinks                    | dismisses     | —                                        | —                                         |
+  | shows a reply that ends   | sends it away | holds it (again: on)                     | the next part; on the last, sends it away |
+  | shows a reply that awaits | dismisses     | listens now                              | —                                         |
+  | asks for approval         | No            | more / back (detail), else the next part | Yes (once every part has shown)           |
+  | shows an error            | closes        | closes                                   | closes                                    |
 
   Touch while a reply that ends shows: a tap turns to the next part (on the last it sends it
   away), a flick down sends it away; a finger that rests holds it (above).

@@ -6,7 +6,14 @@ import { APPROVAL_TIMEOUT_MS, type Brain, type BrainEvent } from "./brain/brain.
 import { toolName } from "./brain/claude-code.ts";
 import { cut, LOG_CUT, writeHandover, type BrainLog } from "./brain/log.ts";
 import { policyFor, TOOL_POLICY } from "./brain/policy.ts";
-import { approvalQuestion, plainQuestion, type DetailLine, type Question } from "./question.ts";
+import {
+  approvalQuestion,
+  plainQuestion,
+  SERVER_MAX,
+  TOOL_MAX,
+  type DetailLine,
+  type Question,
+} from "./question.ts";
 import {
   mayApproveOutside,
   mayConfirmLoosening,
@@ -1504,6 +1511,7 @@ export class TalkFlow {
     x.closed = false;
     this.viewOf(x);
     const q = approvalQuestion(tool, e.input, {
+      own: e.tool.startsWith(HUB_PREFIX) || !!this.opts.isAppAction?.(tool),
       now: this.opts.clock.now(),
       ...(this.opts.timeZone ? { timeZone: this.opts.timeZone } : {}),
     });
@@ -1752,6 +1760,10 @@ function approvalTalk(q: Question, id: string): Talk {
     approval: id,
     headline: q.headline,
     ...(q.detail.length ? { detail: q.detail } : {}),
+    // Who asks (design round 8, S2): the device's header. Never a third answer: an approval is
+    // Yes or No for this call only (no "always allow" offer, round 8's I3 not built).
+    ...(q.server ? { server: q.server.slice(0, SERVER_MAX) } : {}),
+    ...(q.tool ? { tool: q.tool.slice(0, TOOL_MAX) } : {}),
     no: "No",
     yes: "Yes",
   };

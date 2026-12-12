@@ -1,3 +1,4 @@
+import { QUESTION_TAKES_MS } from "./bubble-time.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -296,6 +297,58 @@ describe("the talk flow", () => {
     expect(log(env).find((e) => e.kind === "end")).toMatchObject({ reason: "cancelled" });
   });
 
+  test("an approval names who asks: the server and the tool, never a third answer", async () => {
+    const env = await start([
+      [
+        {
+          approval: "mcp__claude_ai_Gmail__send_message",
+          input: { to: "robin@example.com", subject: "Friday" },
+        },
+        reply("Sent."),
+      ],
+    ]);
+    await env.api("", { text: "mail robin" });
+    await until(() => env.last().state === "approval");
+    const asked = env.last();
+    // Design round 8, S2: the device's header "claude_ai_Gmail · send message" (the harness's
+    // raw server name: a project's own server may be called the same).
+    expect(asked).toMatchObject({
+      server: "claude_ai_Gmail",
+      tool: "send message",
+      no: "No",
+      yes: "Yes",
+    });
+    // Yes or No for this call only: no "always allow" offer (round 8's I3 is not built).
+    const known = [
+      ...["t", "state", "text", "approval", "headline", "detail", "server", "tool"],
+      ...["no", "yes", "mine", "rev"],
+    ];
+    for (const k of Object.keys(asked)) expect(known).toContain(k);
+    expect(JSON.stringify(asked)).not.toMatch(/always/i);
+  });
+
+  test("the harness's own tools and the hub's are named too", () => {
+    expect(approvalQuestion("Bash", { command: "date" })).toMatchObject({
+      server: "Assistant",
+      tool: "bash",
+    });
+    expect(approvalQuestion("WebFetch", { url: "https://example.com" })).toMatchObject({
+      server: "Assistant",
+      tool: "web fetch",
+    });
+    expect(approvalQuestion("app_define", { manifest: { title: "Pomodoro" } })).toMatchObject({
+      server: "Hub",
+      tool: "app define",
+    });
+    // A tool of the assistant's the table does not know is the assistant's, not the hub's; the
+    // hub's own tools say so.
+    expect(approvalQuestion("NotebookEdit", { path: "a.ipynb" })).toMatchObject({
+      server: "Assistant",
+      tool: "notebook edit",
+    });
+    expect(approvalQuestion("reminder_set", {}, { own: true })).toMatchObject({ server: "Hub" });
+  });
+
   test("an approval: the question with No / Yes on the device; Yes from the device runs the tool", async () => {
     const env = await start([
       [
@@ -315,8 +368,10 @@ describe("the talk flow", () => {
       yes: "Yes",
     });
     // A late answer for another question is refused; the right one is taken.
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     env.device.send({ t: "event", kind: "talk", answer: "yes", approval: "ap-999" });
     expect(env.last().state).toBe("approval");
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     env.device.send({ t: "event", kind: "talk", answer: "yes", approval: asked.approval! });
     await until(() => !env.serving.talk.busy);
     expect(env.brain().approvals).toEqual([
@@ -334,6 +389,49 @@ describe("the talk flow", () => {
       "end",
     ]);
     expect(log(env)[2]).toMatchObject({ answer: "yes", by: "device test-device (unsigned)" });
+  });
+
+  test("a device's answer sooner than a person could read the question is refused; the API's is not", async () => {
+    const env = await start([
+      [
+        { approval: "app_define", input: { manifest: { title: "Pomodoro" } } },
+        reply("I drafted it."),
+      ],
+      [{ approval: "app_define", input: { manifest: { title: "Timer" } } }, reply("I drafted it.")],
+    ]);
+    await env.api("", { text: "make me a pomodoro app" });
+    await until(() => env.last().state === "approval");
+    const asked = env.last();
+    const sent = env.talks().length;
+    // At once, and just before the shrimp is up and a moment more: refused, the question stays
+    // and shows on that device again; nothing reaches the brain.
+    env.device.send({ t: "event", kind: "talk", answer: "yes", approval: asked.approval! });
+    env.clock.advance(QUESTION_TAKES_MS - 1);
+    env.device.send({ t: "event", kind: "talk", answer: "no", approval: asked.approval! });
+    expect(env.serving.hub.talkState().state).toBe("approval");
+    expect(env.brain().approvals).toEqual([]);
+    expect(env.lines.filter((l) => l.includes("too soon to have been read"))).toHaveLength(2);
+    expect(
+      env
+        .talks()
+        .slice(sent)
+        .filter((t) => t.state === "approval"),
+    ).toHaveLength(2);
+    // Shown again, the question counts from then: a moment later, the same.
+    env.device.send({ t: "event", kind: "talk", answer: "yes", approval: asked.approval! });
+    expect(env.brain().approvals).toEqual([]);
+    env.clock.advance(QUESTION_TAKES_MS);
+    env.device.send({ t: "event", kind: "talk", answer: "yes", approval: asked.approval! });
+    await until(() => !env.serving.talk.busy);
+    expect(env.brain().approvals).toMatchObject([{ allowed: true }]);
+    // The API (the phone app, the CLI) answers at once: no device guard applies to it.
+    await env.api("", { text: "make me a timer app" });
+    await until(() => env.last().state === "approval");
+    expect((await env.api("/answer", { yes: true, approval: env.last().approval })).status).toBe(
+      200,
+    );
+    await until(() => !env.serving.talk.busy);
+    expect(env.brain().approvals).toHaveLength(2);
   });
 
   test("No from the API refuses it; an unanswered approval is a No after its time", async () => {
@@ -1113,12 +1211,15 @@ describe("who may talk to the brain", () => {
     env.device.send({ t: "event", n: 2, kind: "say", text: "clean up" });
     await until(() => env.last().state === "approval");
     const asked = env.last().approval!;
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     proxied.send({ t: "event", n: 2, kind: "talk", answer: "yes", approval: asked });
     lan.send({ t: "event", n: 2, kind: "talk", answer: "yes", approval: asked });
     expect(env.last()).toMatchObject({ state: "approval", approval: asked });
     // A device's Yes must name the question; a No need not.
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     env.device.send({ t: "event", n: 3, kind: "talk", answer: "yes" });
     expect(env.last()).toMatchObject({ state: "approval", approval: asked });
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     env.device.send({ t: "event", n: 4, kind: "talk", answer: "no" });
     await until(() => !env.serving.talk.busy);
     expect(env.brain().approvals).toEqual([
@@ -1208,6 +1309,7 @@ describe("who may talk: the encrypted link (protocol version 3, #121)", () => {
     await until(() => env.last().state === "approval");
     expect(sentences(env.brain())).toEqual(["list my files"]);
     const asked = env.last().approval!;
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     board.send({ t: "event", n: 2, kind: "talk", answer: "yes", approval: asked });
     await until(() => !env.serving.talk.busy);
     expect(env.brain().approvals).toEqual([

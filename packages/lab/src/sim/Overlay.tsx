@@ -44,7 +44,9 @@ export function Overlay({ overlay, now }: { overlay: OverlayState; now: number }
                       ? { mic: d.color ?? K }
                       : d.glyph === "markCheck"
                         ? { mark: K }
-                        : { ring: K, fill: W }
+                        : d.glyph === "holdBack"
+                          ? { back: d.color ?? K }
+                          : { ring: K, fill: d.color ?? W }
                 }
                 width={d.size}
                 height={d.size}
@@ -78,7 +80,7 @@ export function Overlay({ overlay, now }: { overlay: OverlayState; now: number }
                   height: d.h,
                   borderRadius: d.r,
                   boxSizing: "border-box",
-                  border: `${d.width}px solid ${d.color}`,
+                  border: `${d.width}px solid ${d.color ?? W}`,
                 }}
               />
             );

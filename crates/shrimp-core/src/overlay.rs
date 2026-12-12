@@ -109,6 +109,11 @@ pub const PALE_MS: Ms = O.pale_ms as Ms;
 pub const NOD_MS: Ms = O.nod_ms as Ms;
 /// Under the thinking dots after the hub's cap cut the listen (design round 8).
 pub const STOPPED: &str = "Stopped at 30 s";
+/// An approval answered (design round 8): the chosen pill fills with a check, the other dims,
+/// this long; and a new question's pills take no answer for as long.
+pub const GOT_MS: Ms = O.got_ms as Ms;
+/// What a cut header part or detail line ends with.
+pub const CUT: &str = "\u{2026}";
 /// A middle press this soon after this device's listen began is the second press of a double
 /// press (the person's habit to talk), not a send: nothing that short is a sentence (the hub
 /// takes under 300 ms of audio as nothing said). The first press began the listen on a reply
@@ -150,6 +155,11 @@ const PALE: Color = color::PALE;
 const TRACK: Color = color::TRACK_ON_WHITE;
 const DIM_ON_WHITE: Color = color::DIM_ON_WHITE;
 const ORANGE: Color = color::ORANGE;
+/// The quiet text on the orange bubble (an approval's header and labels).
+const ORANGE_HALF: Color = color::ORANGE_HALF;
+/// The middle pill's border (the `off` role on black) and its marks (`dim`).
+const OFF: Color = color::DIM_ON_WHITE;
+const DIM: Color = color::DIM;
 /// What a page that goes on ends with.
 pub const MORE: &str = " …";
 
@@ -168,6 +178,31 @@ pub fn icon_y(top: f32, below: f32, size: f32) -> f32 {
 
 // ---------------------------------------------------------------------------------------------
 // The double press
+
+/// A question's guard against an answer meant for something else (round 8's I2 and the review
+/// of round 8): an input answers only if it BEGAN (the button or the finger went down) once the
+/// question had been on screen for [`QuestionGuard::MS`]; one that began before, or whose start
+/// is not known, does nothing. Small and on its own, so the update's questions can share it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct QuestionGuard {
+    /// When the question was on screen (the bubble up, or the bubble it cut into).
+    shown_at: Ms,
+}
+
+impl QuestionGuard {
+    /// How long a question is on screen before an input that begins takes it.
+    pub const MS: Ms = GOT_MS;
+
+    /// A question on screen from `at`.
+    pub fn shown(at: Ms) -> QuestionGuard {
+        QuestionGuard { shown_at: at }
+    }
+
+    /// An input that began at `began` (None: not known) answers.
+    pub fn takes(&self, began: Option<Ms>) -> bool {
+        began.is_some_and(|b| b >= self.shown_at + Self::MS)
+    }
+}
 
 /// The double press of the middle button. Where a double press means something (the overlay is
 /// closed and the hub's scene shows), a single middle press waits [`DOUBLE_MS`] after its
@@ -448,6 +483,18 @@ pub struct Overlay {
     fit: Option<Fit>,
     /// The approval's two pills: label and width.
     pills: Option<[(String, f32); 2]>,
+    /// The approval's header and detail, laid out (design round 8, S2).
+    ask: Option<Ask>,
+    /// The approval shows its detail: the page on show (the middle button, a tap on the bubble).
+    detail: Option<usize>,
+    /// An approval was just answered: which pill (true: Yes) and when ("got it").
+    got: Option<(bool, Ms)>,
+    /// The question on show takes an answer only from an input that began after it was on
+    /// screen for a moment (round 8's I2, and the review of round 8).
+    guard: QuestionGuard,
+    /// How many of the detail's pages have been on show for the question on screen (the second
+    /// review of round 8: Yes waits for the last when the bubble cut the question).
+    seen_pages: usize,
     rise: Rise,
     /// This device opened the conversation or sent last: its silence closes the listening.
     mine: bool,
@@ -622,6 +669,45 @@ impl Overlay {
             }
             _ => None,
         };
+        // S2: under the header the question is quoted on two lines, its start and its end
+        // (what the Yes rests on is at its end); a question cut so is whole in the detail.
+        let header = m.and_then(|m| header(t.server.as_deref(), t.tool.as_deref(), m));
+        let mut cut_question = None;
+        if let (TalkState::Approval, Some(_), Some(s), Some(m)) = (t.state, &header, &t.text, m) {
+            let (f, cut) = fit_ends(s, m, O.quote_lines as usize);
+            self.fit = Some(f);
+            cut_question = cut.then_some(s.as_str());
+        }
+        // Without the header a question past three parts ends in … (an older hub's): its whole
+        // is in the detail too, so nothing it says is out of reach.
+        let more = self
+            .fit
+            .as_ref()
+            .and_then(|f| f.parts.last())
+            .and_then(|p| p.last())
+            .is_some_and(|l| l.ends_with(MORE));
+        if let (TalkState::Approval, None, Some(s), true) = (t.state, &header, &t.text, more) {
+            cut_question = Some(s.as_str());
+        }
+        self.ask = match (t.state, m) {
+            (TalkState::Approval, Some(m)) => Some(Ask::of(&t, header, cut_question, m)),
+            _ => None,
+        };
+        // A new question: another id, or (a hub that names none) another state before it or
+        // other words (the second review of round 8: None == None never reset the guard).
+        let asks = t.state == TalkState::Approval
+            && (self.talk.state != TalkState::Approval
+                || self.talk.approval != t.approval
+                || self.talk.text != t.text);
+        if t.state != TalkState::Approval || asks {
+            self.detail = None;
+        }
+        if asks {
+            self.seen_pages = 0;
+        }
+        if t.state != TalkState::Thinking {
+            self.got = None;
+        }
         self.pills = match (t.state, m) {
             (TalkState::Approval, Some(m)) => {
                 let s = style(O.text_sizes[0]);
@@ -657,6 +743,12 @@ impl Overlay {
             at: start,
             ..Clock::default()
         };
+        // One rhythm (I2), and the review of round 8: a question takes an answer only from an
+        // input that began once it was on screen for a moment (the bubble up, or the one it cut
+        // into), never from a press meant for the scene or the last question.
+        if asks {
+            self.guard = QuestionGuard::shown(start);
+        }
     }
 
     // ---------- a reply's clock (design round 8) ----------
@@ -1005,9 +1097,23 @@ impl Overlay {
     }
 
     /// A short press while the overlay is open: what it does on screen at once, and what goes
-    /// to the hub. Presses never pass to the scene while it is open.
+    /// to the hub. Presses never pass to the scene while it is open. The press began (the
+    /// button went down) at `now`: a click, a test; the firmware says when with
+    /// [`Overlay::press_from`].
     pub fn press(&mut self, b: Button, now: Ms) -> Option<Event> {
+        self.press_from(b, Some(now), now)
+    }
+
+    /// A short press released at `now` that began at `began` (the button went down; None: not
+    /// known). An approval takes an answer only from a press that began once the question was
+    /// on screen for a moment ([`QuestionGuard`]); while "got it" shows, no press acts.
+    pub fn press_from(&mut self, b: Button, began: Option<Ms>, now: Ms) -> Option<Event> {
         use Button::{Bottom, Middle, Top};
+        // Got it: the answer is given; a second press (a habit's double press) does nothing
+        // (the review of round 8: it would dismiss the turn).
+        if self.got_shows(now) {
+            return None;
+        }
         match (self.talk.state, b) {
             (TalkState::Idle, _) => None,
             (TalkState::Listening, Top) | (TalkState::Thinking, Top) => self.dismiss(now),
@@ -1048,18 +1154,37 @@ impl Overlay {
                 None
             }
             (TalkState::Reply, _) => self.dismiss(now),
-            // An approval in parts: the middle button turns to the next (they turn by
-            // themselves too), and Yes answers only once the last part has been on show.
+            // The middle button opens the detail, turns its pages and goes back (only when there
+            // is one); an approval in parts without one turns to its next part.
             (TalkState::Approval, Middle) => {
-                if self.paged() {
+                if self.has_detail() {
+                    let last = self.detail_pages().saturating_sub(1);
+                    self.detail = match self.detail {
+                        None => Some(0),
+                        Some(p) if p < last => Some(p + 1),
+                        Some(_) => None,
+                    };
+                    if let Some(p) = self.detail {
+                        self.seen_pages = self.seen_pages.max(p + 1);
+                    }
+                } else if self.paged() {
                     self.turn(now);
                 }
                 None
             }
+            // A question takes no answer from a press that began before it was on screen for a
+            // moment (meant for the scene, or for the last question).
+            (TalkState::Approval, _) if !self.guard.takes(began) => None,
+            // Yes answers only once every part of a question in parts has been on show, and the
+            // detail's last page when the bubble cut the question.
             (TalkState::Approval, Bottom) if !self.seen_all(now) => None,
             (TalkState::Approval, b) => {
                 let approval = self.talk.approval.clone();
+                let pills = self.pills.clone();
                 self.set(Talk::of(TalkState::Thinking), now, None);
+                // Got it: the chosen pill fills with a check for a moment over the dots.
+                self.pills = pills;
+                self.got = Some((b == Bottom, now));
                 self.mine = true;
                 self.last = true;
                 Some(Event::Talk {
@@ -1103,7 +1228,11 @@ impl Overlay {
         let t = now - self.since;
         match self.talk.state {
             TalkState::Idle => None,
-            TalkState::Thinking => Some(self.since + (t / DOT_STEP_MS + 1) * DOT_STEP_MS),
+            TalkState::Thinking => {
+                let dots = self.since + (t / DOT_STEP_MS + 1) * DOT_STEP_MS;
+                let got = self.got.map(|(_, at)| at + GOT_MS).filter(|e| *e > now);
+                Some(got.map_or(dots, |g| g.min(dots)))
+            }
             TalkState::Listening => {
                 let silence = (self.mine && !self.speech).then_some(self.since + SILENCE_MS);
                 let pale = (self.mic() && self.mine && !self.speech && now < self.since + PALE_MS)
@@ -1175,6 +1304,35 @@ impl Overlay {
                 None => (O.dots_w, O.dots_h),
             },
             TalkState::Reply if self.nod() => (O.nod_w, O.nod_h),
+            // The detail: as many rows as its fullest page; a bar counts its pages.
+            TalkState::Approval if self.detail.is_some() => {
+                let n = self.detail_rows() as f32;
+                let bar = if self.detail_pages() > 1 {
+                    O.bar_gap + O.bar_h
+                } else {
+                    0.0
+                };
+                (
+                    O.text_width,
+                    n * O.line_heights[1] + (n - 1.0).max(0.0) * O.detail_row_gap + bar,
+                )
+            }
+            TalkState::Approval if self.header().is_some() => {
+                let (hw, f) = (self.header().map_or(0.0, |h| h.1), self.fit.as_ref());
+                // A cut question has a bar: the bubble and the detail's pages to see.
+                let (bw, bar) = if self.cut() {
+                    (O.bar_min_w, O.bar_gap + O.bar_h)
+                } else {
+                    (0.0, 0.0)
+                };
+                (
+                    f.map_or(0.0, |f| f.w).max(hw).max(bw),
+                    O.line_heights[1]
+                        + O.ask_gap
+                        + f.map_or(0.0, |f| f.lines() as f32 * f.line_height)
+                        + bar,
+                )
+            }
             _ => match &self.fit {
                 // A reply's bar: under the text, as wide as the text (at least `barMinW`); a
                 // reply that awaits ends its bar in the small microphone (W2), the row its height.
@@ -1214,6 +1372,13 @@ impl Overlay {
     /// awaits does nothing (the microphone opens from a button you can feel, never from a brush
     /// of the glass). Other gestures do nothing; opening the overlay stays on the button.
     pub fn touch(&mut self, g: &Gesture, now: Ms) -> Option<Event> {
+        self.touch_from(g, Some(now), now)
+    }
+
+    /// A gesture that ended at `now` whose contact began at `began` (None: not known): an
+    /// approval's pill answers only from a contact that began once the question was on screen
+    /// for a moment, as [`Overlay::press_from`].
+    pub fn touch_from(&mut self, g: &Gesture, began: Option<Ms>, now: Ms) -> Option<Event> {
         use Button::{Bottom, Middle, Top};
         let down = matches!(g, Gesture::Flick { dir: Dir::Down, .. });
         let tap = match *g {
@@ -1224,8 +1389,12 @@ impl Overlay {
             TalkState::Idle => None,
             TalkState::Approval => tap.and_then(|(x, y)| {
                 let [no, yes] = crate::touch::rules::pill_areas();
-                // A tap on the bubble of an approval in parts turns to the next part.
-                if self.paged() && self.bubble(now).1.contains(x, y) {
+                // The middle pill and the bubble: more / back (the halves keep the rest); a tap
+                // on the bubble of an approval in parts turns to the next part.
+                let on_bubble = self.bubble(now).1.contains(x, y);
+                let more = (self.has_detail() && (more_area().contains(x, y) || on_bubble))
+                    || (self.paged() && on_bubble);
+                if more {
                     Some(Middle)
                 } else if no.contains(x, y) {
                     Some(Top)
@@ -1244,7 +1413,7 @@ impl Overlay {
             TalkState::Reply if tap.is_some() && self.clock.part + 1 < self.parts() => Some(Bottom),
             TalkState::Reply | TalkState::Error => (down || tap.is_some()).then_some(Top),
         }?;
-        self.press(b, now)
+        self.press_from(b, began, now)
     }
 
     fn push_bubble(&self, l: &mut DisplayList, now: Ms) {
@@ -1271,11 +1440,11 @@ impl Overlay {
             l.cmds.push(Cmd::Glyph {
                 glyph: GlyphId::TalkTail,
                 rect: PxRect::from_units(O.tail_x, bottom + O.tail_top, O.tail, O.tail),
-                colors: [K, W, W],
+                colors: [K, self.surface(), self.surface()],
                 alpha: 255,
             });
         }
-        fill(l, x, y, w, h, r, W);
+        fill(l, x, y, w, h, r, self.surface());
         let (ix, iy) = (x + O.pad_x, y + O.pad_y);
         match self.talk.state {
             TalkState::Listening if !self.heard => {
@@ -1346,6 +1515,50 @@ impl Overlay {
                     );
                 }
             }
+            TalkState::Approval if self.detail.is_some() => {
+                // The detail: every labelled line whole at 15, wrapped, in pages of four rows;
+                // a bar counts the pages (the middle button turns them, then goes back).
+                let (size, lh) = (O.text_sizes[1], O.line_heights[1]);
+                let page = self.detail.unwrap_or(0);
+                let rows = self.ask.as_ref().and_then(|a| a.pages.get(page));
+                for (i, row) in rows.into_iter().flatten().enumerate() {
+                    let ly = iy + i as f32 * (lh + O.detail_row_gap);
+                    let mut vx = ix;
+                    if let Some((label, lw)) = &row.label {
+                        push_line(l, label, *lw, ix, ly, size, lh, ORANGE_HALF);
+                        vx += lw + O.detail_gap;
+                    }
+                    push_line(l, &row.text, row.w, vx, ly, size, lh, K);
+                }
+                let n = self.detail_pages();
+                if n > 1 {
+                    let by = y + h - O.pad_y - O.bar_h;
+                    push_segments(l, ix, by, cw, n, page, 1.0);
+                }
+            }
+            TalkState::Approval if self.header().is_some() => {
+                // S2: who asks (server · tool) in the quiet colour at 15, then the question.
+                let (size, lh) = (O.text_sizes[1], O.line_heights[1]);
+                if let Some((s, sw)) = self.header() {
+                    push_line(l, s, *sw, ix, iy, size, lh, ORANGE_HALF);
+                }
+                if let Some(f) = &self.fit {
+                    let qy = iy + lh + O.ask_gap;
+                    for (i, s) in f.parts[0].iter().enumerate() {
+                        let ly = qy + i as f32 * f.line_height;
+                        push_line(l, s, f.widths[0][i], ix, ly, f.size, f.line_height, K);
+                    }
+                    // The bubble cut the question (the second review of round 8): its bar says
+                    // there is more to see, as a reply's parts do: the bubble's segment full,
+                    // then one per page of the detail, full once it has been on show. The
+                    // middle pill (more) is the way there; Yes waits for the last.
+                    if self.cut() {
+                        let by = qy + f.lines() as f32 * f.line_height + O.bar_gap;
+                        let n = 1 + self.detail_pages();
+                        push_segments(l, ix, by, cw, n, 1 + self.seen_pages, 0.0);
+                    }
+                }
+            }
             TalkState::Reply if self.nod() => {
                 // The nod: a check in the dots' box, centred (the icon rule, no bar).
                 let s = O.nod_check;
@@ -1408,16 +1621,25 @@ impl Overlay {
                 }
             }
         }
-        if let (TalkState::Approval, Some(pills)) = (self.talk.state, &self.pills) {
+        let got = self
+            .got
+            .filter(|(_, at)| self.talk.state == TalkState::Thinking && now - at < GOT_MS)
+            .map(|(yes, _)| yes);
+        let asks = self.talk.state == TalkState::Approval;
+        if let (true, Some(pills)) = (asks || got.is_some(), &self.pills) {
             for (i, (label, tw)) in pills.iter().enumerate() {
                 let pw = O.pill_w.max(round(*tw) + 2.0 * O.pill_pad);
                 let px = O.pill_x[i] - pw / 2.0;
-                // Yes is off until the last part of a question in parts has been on show.
+                // Got it: the chosen pill white with a check, the other in the off colour. Yes
+                // is off until the last part of a question in parts has been on show.
+                let chosen = got.map(|yes| yes == (i == 1));
                 let off = i == 1 && !self.seen_all(now);
-                let (bg, fg, line) = match i {
-                    _ if off => (K, color::DIM_ON_WHITE, color::DIM_ON_WHITE),
-                    0 => (K, W, W),
-                    _ => (W, K, W),
+                let (bg, fg, line) = match chosen {
+                    Some(true) => (W, K, W),
+                    Some(false) => (K, OFF, OFF),
+                    None if off => (K, OFF, OFF),
+                    None if i == 0 => (K, W, W),
+                    None => (W, K, W),
                 };
                 fill(l, px, O.pill_top, pw, O.pill_h, O.pill_h / 2.0, bg);
                 l.cmds.push(Cmd::Stroke {
@@ -1427,6 +1649,21 @@ impl Overlay {
                     color: line,
                     alpha: 255,
                 });
+                if chosen == Some(true) {
+                    let s = O.pill_mark;
+                    l.cmds.push(Cmd::Glyph {
+                        glyph: GlyphId::MarkCheck,
+                        rect: PxRect::from_units(
+                            O.pill_x[i] - s / 2.0,
+                            O.pill_top + (O.pill_h - s) / 2.0,
+                            s,
+                            s,
+                        ),
+                        colors: [K; 3],
+                        alpha: 255,
+                    });
+                    continue;
+                }
                 let size = O.text_sizes[0];
                 let lh = O.line_heights[0];
                 push_line(
@@ -1439,6 +1676,36 @@ impl Overlay {
                     lh,
                     fg,
                 );
+            }
+        }
+        if asks && self.has_detail() {
+            // The middle pill: more (three dots) or, in the detail, back.
+            let (mw, mh) = (O.more_w, O.pill_h);
+            let mx = O.more_x - mw / 2.0;
+            fill(l, mx, O.pill_top, mw, mh, mh / 2.0, K);
+            l.cmds.push(Cmd::Stroke {
+                rect: PxRect::from_units(mx, O.pill_top, mw, mh),
+                radius: to_fx(mh / 2.0, SCALE),
+                width: to_fx(O.pill_border, SCALE),
+                color: OFF,
+                alpha: 255,
+            });
+            let cy = O.pill_top + mh / 2.0;
+            // Back on the detail's last page; more before it.
+            if self.detail.is_some_and(|p| p + 1 >= self.detail_pages()) {
+                let s = O.pill_mark;
+                l.cmds.push(Cmd::Glyph {
+                    glyph: GlyphId::HoldBack,
+                    rect: PxRect::from_units(O.more_x - s / 2.0, cy - s / 2.0, s, s),
+                    colors: [DIM; 3],
+                    alpha: 255,
+                });
+            } else {
+                let d = O.more_dot;
+                for k in [-1.0, 0.0, 1.0] {
+                    let cx = O.more_x + k * O.more_dot_gap;
+                    fill(l, cx - d, cy - d, 2.0 * d, 2.0 * d, d, DIM);
+                }
             }
         }
     }
@@ -1477,8 +1744,25 @@ impl Overlay {
         }
     }
 
-    /// Every part of the approval on show has been on screen by `now` (one part: always).
+    /// Everything the approval on show says has been on screen by `now`: each of its parts, and
+    /// when the bubble cut the question, the detail to its last page (the second review of
+    /// round 8: the words a Yes rests on belong on the screen that asks for it).
     pub fn seen_all(&self, now: Ms) -> bool {
+        self.parts_seen(now) && self.detail_seen()
+    }
+
+    /// The bubble cut the question: Yes waits for the detail's last page.
+    pub fn cut(&self) -> bool {
+        self.ask.as_ref().is_some_and(|a| a.cut)
+    }
+
+    /// The detail's last page has been on show (or nothing was cut).
+    fn detail_seen(&self) -> bool {
+        !self.cut() || self.seen_pages >= self.detail_pages()
+    }
+
+    /// Every part of the approval on show has been on screen by `now` (one part: always).
+    fn parts_seen(&self, now: Ms) -> bool {
         let Some(f) = self.fit.as_ref().filter(|_| self.paged()) else {
             return true;
         };
@@ -1493,11 +1777,57 @@ impl Overlay {
 
     /// The person turns the approval to its next part.
     fn turn(&mut self, now: Ms) {
-        let seen = self.seen_all(now);
+        let seen = self.parts_seen(now);
         let n = self.parts();
         self.clock.part = (self.page(now).0 + 1) % n;
         self.clock.at = now;
         self.clock.seen = seen || self.clock.part + 1 == n;
+    }
+
+    /// The bubble's colour: orange when it asks (an approval, design round 8), else white.
+    fn surface(&self) -> Color {
+        if self.talk.state == TalkState::Approval {
+            ORANGE
+        } else {
+            W
+        }
+    }
+
+    /// The approval's header (server · tool), laid out.
+    fn header(&self) -> Option<&(String, f32)> {
+        self.ask.as_ref().and_then(|a| a.header.as_ref())
+    }
+
+    /// The approval has a detail view.
+    pub fn has_detail(&self) -> bool {
+        self.detail_pages() > 0
+    }
+
+    /// The approval shows its detail.
+    pub fn detail_open(&self) -> bool {
+        self.detail.is_some()
+    }
+
+    /// The detail's page on show, if it is open.
+    pub fn detail_page(&self) -> Option<usize> {
+        self.detail
+    }
+
+    /// How many pages the detail has.
+    pub fn detail_pages(&self) -> usize {
+        self.ask.as_ref().map_or(0, |a| a.pages.len())
+    }
+
+    /// The rows of the detail's fullest page (the bubble keeps its size from page to page).
+    fn detail_rows(&self) -> usize {
+        self.ask
+            .as_ref()
+            .map_or(0, |a| a.pages.iter().map(Vec::len).max().unwrap_or(0))
+    }
+
+    /// "Got it" shows: an answer was just given (no press acts meanwhile).
+    fn got_shows(&self, now: Ms) -> bool {
+        self.talk.state == TalkState::Thinking && self.got.is_some_and(|(_, at)| now - at < GOT_MS)
     }
 
     /// The reply's bar at (`x`, `y`), `w` wide: one segment per part, the earlier ones full,
@@ -1519,6 +1849,210 @@ impl Overlay {
         } else {
             O.bar_h
         }
+    }
+}
+
+/// An approval laid out (design round 8, S2): who asks, and the detail view's pages.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    /// "Gmail · send mail" at 15, each part cut to fit the bubble (the tool keeps both ends),
+    /// and its width. The place a count of the turn's approvals would lead (round 8's I1: not
+    /// built).
+    pub header: Option<(String, f32)>,
+    /// The detail in pages of up to `detailLines` rows: every labelled line whole, its value
+    /// wrapped (the review of round 8: nothing the hub put into an approval is out of reach),
+    /// and, when the bubble had to cut the question, the whole question last.
+    pub pages: Vec<Vec<AskRow>>,
+    /// The bubble cut the question (its middle, or a tail past three parts): the whole of it is
+    /// the detail's last page, and Yes waits until that page has been on show.
+    pub cut: bool,
+}
+
+/// A row of an approval's detail: a line's label (on its first row) and a line of its value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AskRow {
+    pub label: Option<(String, f32)>,
+    pub text: String,
+    pub w: f32,
+}
+
+impl Ask {
+    fn of(t: &Talk, header: Option<(String, f32)>, question: Option<&str>, m: &dyn Measure) -> Ask {
+        let s = style(O.text_sizes[1]);
+        let w = O.text_width;
+        let mut rows: Vec<AskRow> = Vec::new();
+        for d in &t.detail {
+            let (label, label_w) = cut_to(&d.label, w / 2.0, &s, m);
+            let room = w - label_w - O.detail_gap;
+            let lines = wrap(&d.value, &s, m, |i| if i == 0 { room } else { w });
+            let mut label = Some((label, label_w));
+            if lines.is_empty() {
+                rows.push(AskRow {
+                    label: label.take(),
+                    text: String::new(),
+                    w: 0.0,
+                });
+            }
+            for line in lines {
+                let lw = m.width(&line, &s);
+                rows.push(AskRow {
+                    label: label.take(),
+                    text: line,
+                    w: lw,
+                });
+            }
+        }
+        for line in question.map(|q| wrap(q, &s, m, |_| w)).unwrap_or_default() {
+            let lw = m.width(&line, &s);
+            rows.push(AskRow {
+                label: None,
+                text: line,
+                w: lw,
+            });
+        }
+        let pages = rows
+            .chunks(O.detail_lines.max(1.0) as usize)
+            .map(<[AskRow]>::to_vec)
+            .collect();
+        Ask {
+            header,
+            pages,
+            cut: question.is_some(),
+        }
+    }
+}
+
+/// The header "server · tool" within the bubble's text width at 15: what fits whole; else the
+/// shorter part whole (when it takes at most half) and the longer cut at its end; else each cut
+/// to half. One part alone is cut to the width.
+pub fn header(server: Option<&str>, tool: Option<&str>, m: &dyn Measure) -> Option<(String, f32)> {
+    let s = style(O.text_sizes[1]);
+    let w = O.text_width;
+    fn clean(v: Option<&str>) -> Option<&str> {
+        v.map(str::trim).filter(|v| !v.is_empty())
+    }
+    match (clean(server), clean(tool)) {
+        (None, None) => None,
+        (Some(a), None) => Some(cut_to(a, w, &s, m)),
+        (None, Some(b)) => Some(cut_mid(b, w, &s, m)),
+        (Some(a), Some(b)) => {
+            const SEP: &str = " \u{b7} ";
+            let room = w - m.width(SEP, &s);
+            let (aw, bw) = (m.width(a, &s), m.width(b, &s));
+            let (ra, rb) = if aw + bw <= room {
+                (aw, bw)
+            } else if aw <= room / 2.0 {
+                (aw, room - aw)
+            } else if bw <= room / 2.0 {
+                (room - bw, bw)
+            } else {
+                (room / 2.0, room / 2.0)
+            };
+            let (a, _) = cut_to(a, ra, &s, m);
+            // The tool keeps both its ends (the review of round 8: like a command).
+            let (b, _) = cut_mid(b, rb, &s, m);
+            let t = alloc::format!("{a}{SEP}{b}");
+            let tw = m.width(&t, &s);
+            Some((t, tw))
+        }
+    }
+}
+
+/// `text` within `w`: whole when it fits, else its start and its end around [`CUT`] (the start
+/// a little shorter, as the hub's `ends`).
+fn cut_mid(text: &str, w: f32, s: &TextStyle, m: &dyn Measure) -> (String, f32) {
+    let tw = m.width(text, s);
+    if tw <= w + 0.01 {
+        return (text.into(), tw);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    for k in (0..chars.len()).rev() {
+        let head = k * 45 / 100;
+        let tail = k - head;
+        let a: String = chars[..head].iter().collect();
+        let b: String = chars[chars.len() - tail..].iter().collect();
+        let cand = alloc::format!("{}{CUT}{}", a.trim_end(), b.trim_start());
+        let cw = m.width(&cand, s);
+        if cw <= w {
+            return (cand, cw);
+        }
+    }
+    (CUT.into(), m.width(CUT, s))
+}
+
+/// `text` within `w`: whole when it fits, else its longest start that fits with [`CUT`].
+fn cut_to(text: &str, w: f32, s: &TextStyle, m: &dyn Measure) -> (String, f32) {
+    let tw = m.width(text, s);
+    if tw <= w + 0.01 {
+        return (text.into(), tw);
+    }
+    let mut best = String::from(CUT);
+    for (i, _) in text.char_indices().skip(1) {
+        let cand = alloc::format!("{}{CUT}", text[..i].trim_end());
+        if m.width(&cand, s) > w {
+            break;
+        }
+        best = cand;
+    }
+    let bw = m.width(&best, s);
+    (best, bw)
+}
+
+/// A text at 17 on at most `lines` lines in the text width: when it does not fit, its first
+/// lines and its END on the last, after [`CUT`] (an approval's question under its header, S2;
+/// what the Yes rests on is at the end, as the hub's `ends` keeps a command's tail). True when
+/// it was cut.
+pub fn fit_ends(text: &str, m: &dyn Measure, lines: usize) -> (Fit, bool) {
+    let (size, lh) = (O.text_sizes[0], O.line_heights[0]);
+    let s = style(size);
+    let w = O.text_width;
+    let mut l = wrap(text, &s, m, |_| w);
+    let cut = l.len() > lines;
+    if cut {
+        l.truncate(lines.saturating_sub(1));
+        l.push(cut_from(text, w, &s, m).0);
+    }
+    let widths: Vec<f32> = l.iter().map(|x| m.width(x, &s)).collect();
+    let fw = widths.iter().fold(0.0f32, |a, b| a.max(*b));
+    let f = Fit {
+        size,
+        line_height: lh,
+        parts: alloc::vec![l],
+        widths: alloc::vec![widths],
+        w: fw,
+    };
+    (f, cut)
+}
+
+/// `text`'s end within `w` after [`CUT`]: its longest end that fits, from a word's start when
+/// that end holds a whole word.
+fn cut_from(text: &str, w: f32, s: &TextStyle, m: &dyn Measure) -> (String, f32) {
+    let mut from = text.len();
+    for (i, _) in text.char_indices().rev() {
+        if m.width(&alloc::format!("{CUT}{}", text[i..].trim_start()), s) > w {
+            break;
+        }
+        from = i;
+    }
+    let mut end = text[from..].trim_start();
+    // Mid-word: start at the next word when there is one (no half word after the cut).
+    let mid = from > 0 && !text[..from].ends_with(char::is_whitespace);
+    if let (true, Some(sp)) = (mid, end.find(' ')) {
+        end = end[sp..].trim_start();
+    }
+    let t = alloc::format!("{CUT}{end}");
+    let tw = m.width(&t, s);
+    (t, tw)
+}
+
+/// The middle pill's hit area (more / back): its column of the top band.
+fn more_area() -> Rect {
+    let h = crate::touch::rules::pill_areas()[0].h;
+    Rect {
+        x: O.more_x - O.more_w / 2.0,
+        y: 0.0,
+        w: O.more_w,
+        h,
     }
 }
 

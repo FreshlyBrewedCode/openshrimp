@@ -677,8 +677,8 @@ fn the_overlay_takes_every_touch_as_its_presses() {
             rev: None,
         })
     };
-    assert_eq!(approval().touch(&tap(10.0, 40.0), 900), answer("no"));
-    assert_eq!(approval().touch(&tap(230.0, 5.0), 900), answer("yes"));
+    assert_eq!(approval().touch(&tap(10.0, 40.0), 1100), answer("no"));
+    assert_eq!(approval().touch(&tap(230.0, 5.0), 1100), answer("yes"));
     assert_eq!(approval().touch(&tap(120.0, 120.0), 900), None);
     assert_eq!(approval().touch(&flick(Dir::Down, 120.0, 100.0), 900), None);
     // Listening (this device's own listen): the bubble sends; a flick down dismisses; elsewhere

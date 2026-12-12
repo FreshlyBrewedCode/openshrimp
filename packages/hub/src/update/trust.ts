@@ -17,13 +17,17 @@ import { keyIdOf } from "./manifest.ts";
  *   `firmware-key` over the encrypted link of the connected, paired shrimp. This is how a shrimp
  *   paired before the key existed is asked (open point 1), and how the shrimp hears that the
  *   hub's key changed (open point 2: the shrimp words its question as a new key).
- * - **Only an answer the hub asked for counts** ([`answer`]): a `firmware-trust` with no ask open
- *   for that shrimp and that key (unsolicited, or a repeat of one already taken) changes nothing.
+ * - **Only an answer about a key the hub offered counts** ([`answer`]): the key this hub last
+ *   offered that shrimp (at pairing or by the owner's ask). An answer that comes after the hub
+ *   stopped waiting still counts (a late `asking` opens the ask again; a late `trusted` is
+ *   recorded): the question stays open on the shrimp, and the record follows what the shrimp
+ *   keeps. A `firmware-trust` about any other key changes nothing.
  * - **Pairing again starts over** ([`paired`]): what the shrimp said before is forgotten, as the
- *   shrimp forgot the key with the hub binding (open point 3). So does `device remove`
- *   ([`prune`]).
+ *   shrimp forgot the key with the hub binding (open point 3), also when the hub had no key to
+ *   offer at that pairing. So does `device remove` ([`prune`]).
  * - **The shrimp decides when to ask:** after a No it does not ask again until it restarts or
- *   pairs again, and answers `declined-earlier`; the hub says so in words.
+ *   pairs again, and answers `declined-earlier`; the hub says so in words. After a No to a new
+ *   key it still trusts the earlier one, and the hub says that too.
  * - **A shrimp too old to know `firmware-key`** ignores it: the owner's ask ends at once with
  *   `no-reply` when nothing came back within {@link REPLY_MS} (a shrimp that knows it answers at
  *   once, `asking` at least). `hello` cannot say it: its schema is strict, so a new field there
@@ -101,10 +105,10 @@ export const keyIdHex = (key: Uint8Array) => Buffer.from(keyIdOf(key)).toString(
 
 /** The key's short fingerprint as the shrimp's question shows it (`shrimp_core::update::trust::
  * fingerprint`): the key id's first 8 hex digits in two groups ("5bb8 534e"). */
-export const keyFingerprint = (key: Uint8Array) => {
-  const h = keyIdHex(key);
-  return `${h.slice(0, 4)} ${h.slice(4, 8)}`;
-};
+export const keyFingerprint = (key: Uint8Array) => idFingerprint(keyIdHex(key));
+
+/** {@link keyFingerprint} from a key id (hex). */
+export const idFingerprint = (keyId: string) => `${keyId.slice(0, 4)} ${keyId.slice(4, 8)}`;
 
 /** A string a device sent, for a log line: quoted and escaped (no line breaks), and short. */
 const said = (s: string) => JSON.stringify(s.slice(0, 40));
@@ -119,6 +123,9 @@ export interface TrustPeer {
 
 class Ask {
   state: AskState = "sent";
+  /** On a No: the fingerprint of the other key of this hub the shrimp still trusts (as the hub
+   * knows it), if any. */
+  earlier?: string;
   private waiters: (() => void)[] = [];
   cancelTimer: () => void = () => {};
   constructor(
@@ -161,6 +168,9 @@ export type AskResult =
 export class FirmwareTrustAsks {
   /** The open ask per shrimp (by its device key): one at a time. */
   private open = new Map<string, Ask>();
+  /** The last ask per shrimp, open or over: the key this hub last offered it. Only answers about
+   * that key count; until the shrimp pairs again or is removed. */
+  private last = new Map<string, Ask>();
   private byId = new Map<number, Ask>();
   private nextId = 1;
 
@@ -181,6 +191,7 @@ export class FirmwareTrustAsks {
   paired(deviceKey: string) {
     this.records.set(deviceKey, null);
     this.close(deviceKey);
+    this.last.delete(deviceKey);
   }
 
   /** Drops the records of devices that are no longer paired (`device remove`): `isPaired` says. */
@@ -190,14 +201,27 @@ export class FirmwareTrustAsks {
         this.records.set(k, null);
         this.close(k);
       }
+    for (const k of [...this.last.keys()])
+      if (!isPaired(k)) {
+        this.close(k);
+        this.last.delete(k);
+      }
   }
 
   /**
-   * The pairing core sent this hub's firmware key in `paired` to the shrimp with `deviceKey`: its
-   * answer comes over its first encrypted link, and counts.
+   * The pairing core sent `paired` to the shrimp with `deviceKey`, with this hub's firmware key
+   * (`key`) or without one (null: the hub had none to hand). Either way the shrimp's earlier word
+   * is gone (its new pin dropped the key it kept). With a key, its answer comes over its first
+   * encrypted link, and counts.
    */
-  offeredAtPairing(deviceKey: string, name: string, key: Uint8Array) {
+  offeredAtPairing(deviceKey: string, name: string, key: Uint8Array | null) {
     this.paired(deviceKey);
+    if (!key) {
+      this.log(
+        `firmware key: ${name} paired again with no key offered; it trusts none of this hub's`,
+      );
+      return;
+    }
     this.start(deviceKey, name, key, "pairing");
     this.log(
       `firmware key: offered to ${name} at pairing (key ${keyFingerprint(key)}); it asks on its screen`,
@@ -226,31 +250,49 @@ export class FirmwareTrustAsks {
     return this.byId.get(id);
   }
 
-  /** A `firmware-trust` from a connected shrimp: it counts only for an ask that is open. */
+  /**
+   * A `firmware-trust` from a connected shrimp: it counts only for the key this hub last offered
+   * that shrimp, once. One that comes after the hub stopped waiting (`no-reply`, `timeout`) still
+   * counts: `asking` opens the ask again, `trusted` is recorded, a No is noted.
+   */
   answer(peer: { key: string; name: string }, m: FirmwareTrust) {
-    const a = this.open.get(peer.key);
-    if (!a || a.over || a.key !== m.key) {
+    const a = this.last.get(peer.key);
+    // An ask the shrimp answered already is final: a repeat changes nothing.
+    const answered = a?.over && a.state !== "no-reply" && a.state !== "timeout";
+    if (!a || a.key !== m.key || answered) {
       this.log(
-        `firmware key: ${peer.name} says ${said(m.state)} about a key this hub did not ask about now; ignored`,
+        `firmware key: ${peer.name} says ${said(m.state)} about a key this hub did not offer it, or answered already; ignored`,
       );
       return;
     }
+    const late = a.over ? " (after the hub stopped waiting)" : "";
     switch (m.state) {
       case "asking":
-        if (a.state === "sent") a.set("asking");
+        if (a.over) {
+          this.log(`firmware key: ${peer.name} asks on its screen after all${late}`);
+          this.reopen(a);
+        } else if (a.state === "sent") a.set("asking");
         return;
       case "trusted":
         this.records.set(peer.key, a.keyId);
-        this.log(`firmware key: ${peer.name} trusts key id ${a.keyId} (a Yes on its screen)`);
+        this.log(
+          `firmware key: ${peer.name} trusts key id ${a.keyId} (a Yes on its screen)${late}`,
+        );
         return this.end(a, "trusted");
       case "declined":
-        this.log(`firmware key: ${peer.name} said No; it keeps the release keys only`);
-        return this.end(a, "declined");
-      case "declined-earlier":
+      case "declined-earlier": {
+        const kept = this.records.get(peer.key);
+        a.earlier = kept !== null && kept !== a.keyId ? idFingerprint(kept) : undefined;
+        const still = a.earlier
+          ? `it still trusts this hub's earlier key ${a.earlier}, not the new key ${idFingerprint(a.keyId)}`
+          : "it installs release firmware only";
         this.log(
-          `firmware key: ${peer.name} was not asked: it said No earlier and asks again only after a restart`,
+          m.state === "declined"
+            ? `firmware key: ${peer.name} said No${late}; ${still}, and does not ask again until it restarts`
+            : `firmware key: ${peer.name} was not asked: it said No earlier and asks again only after a restart; ${still}`,
         );
-        return this.end(a, "declined-earlier");
+        return this.end(a, m.state);
+      }
       case "busy":
         return this.end(a, "busy");
       default:
@@ -263,11 +305,22 @@ export class FirmwareTrustAsks {
     this.close(deviceKey);
     const a = new Ask(this.nextId++, deviceKey, name, toBase64url(key), keyIdHex(key), via);
     this.open.set(deviceKey, a);
+    this.last.set(deviceKey, a);
     this.byId.set(a.id, a);
     a.cancelTimer = this.clock.later(ASK_MS, () => {
       if (!a.over) this.end(a, "timeout");
     });
     return a;
+  }
+
+  /** An ask that ended without the shrimp's word (`no-reply`, `timeout`) and that the shrimp now
+   * asks after all: open again, for another {@link ASK_MS}. */
+  private reopen(a: Ask) {
+    this.open.set(a.deviceKey, a);
+    a.set("asking");
+    a.cancelTimer = this.clock.later(ASK_MS, () => {
+      if (!a.over) this.end(a, "timeout");
+    });
   }
 
   private close(deviceKey: string) {
@@ -283,8 +336,18 @@ export class FirmwareTrustAsks {
   }
 }
 
-/** The words for an ask's state, for the owner. `fingerprint`: the key's, as the question shows it. */
-export function askText(state: AskState, name: string, fingerprint = ""): string {
+/** What a shrimp that said No still installs: release firmware, and firmware signed with this
+ * hub's earlier key if it still trusts one (`earlier`: that key's fingerprint). */
+function still(fingerprint: string, earlier?: string): string {
+  return earlier
+    ? `it still trusts this hub's earlier firmware key ${earlier}${fingerprint ? `, not the new key ${fingerprint}` : ""}: firmware signed with the earlier key still installs, as does release firmware.`
+    : "it installs release firmware only.";
+}
+
+/** The words for an ask's state, for the owner. `fingerprint`: the key's, as the question shows
+ * it; `earlier`: after a No, the fingerprint of the earlier key of this hub the shrimp still
+ * trusts. */
+export function askText(state: AskState, name: string, fingerprint = "", earlier?: string): string {
   switch (state) {
     case "sent":
       return `Sent; waiting for ${name}…`;
@@ -293,11 +356,11 @@ export function askText(state: AskState, name: string, fingerprint = ""): string
     case "trusted":
       return `${name} trusts this hub's firmware key: openshrimp device update ${name} <image.bin> works now.`;
     case "declined":
-      return `${name} said No: it installs release firmware only. It does not ask again until it restarts (Power off on its screen, then on); then ask again with openshrimp device trust-firmware ${name}.`;
+      return `${name} said No: ${still(fingerprint, earlier)} It does not ask again until it restarts (Power off on its screen, then on); then ask again with openshrimp device trust-firmware ${name}.`;
     case "declined-earlier":
-      return `${name} did not ask: it was told No earlier and asks again only after a restart (Power off on its screen, then on); then run openshrimp device trust-firmware ${name} again.`;
+      return `${name} did not ask: it was told No earlier and asks again only after a restart (Power off on its screen, then on); then run openshrimp device trust-firmware ${name} again.${earlier ? ` Meanwhile ${still(fingerprint, earlier)}` : ""}`;
     case "no-reply":
-      return `${name} did not reply: its firmware is likely older than trusting the hub's key. Update it with release firmware first (openshrimp device update ${name} <image.bin> --manifest <release manifest>), or by cable.`;
+      return `${name} did not reply: its firmware is likely older than trusting the hub's key. Update it with release firmware first (openshrimp device update ${name} <image.bin> --manifest <release manifest>), or by cable. If it asks on its screen after all, its answer still counts.`;
     case "busy":
       return `${name} is asking another firmware-key question on its screen; answer that one first.`;
     case "timeout":

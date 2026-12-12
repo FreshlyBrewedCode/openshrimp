@@ -1,0 +1,41 @@
+{
+  "_": "What a hub's name shows as on the trust question (control::trust_hub_name, the lab's trustHubName) and a firmware key's fingerprint (update::trust::fingerprint, the hub's and the lab's keyFingerprint): checked by the Rust core, the hub and the lab.",
+  "names": [
+    ["Den", "Den"],
+    ["studio", "studio"],
+    ["hub-2", "hub-2"],
+    ["Studio 5", "Studio 5"],
+    ["Den hub on the desk by the window", "Den hub on\u2026"],
+    ["  Den  ", "Den"],
+    ["", "your hub"],
+    ["OpenShrimp Releases", "your hub"],
+    ["shrimp-os", "your hub"],
+    ["My update box", "your hub"],
+    ["0penShrimp", "your hub"],
+    ["\u041epenShrimp", "your hub"],
+    ["R\u0435lease", "your hub"],
+    ["Shr1mpOS", "your hub"],
+    ["Officia1", "your hub"],
+    ["S1GN3D", "your hub"],
+    ["Caf\u00e9", "your hub"],
+    ["den.hub", "your hub"],
+    ["den_hub", "your hub"],
+    ["the den's hub", "your hub"],
+    ["Den\u200bhub", "your hub"],
+    ["Lab", "Lab"]
+  ],
+  "fingerprints": [
+    {
+      "key": "0707070707070707070707070707070707070707070707070707070707070707",
+      "fingerprint": "4bb0 6f8e"
+    },
+    {
+      "key": "0000000000000000000000000000000000000000000000000000000000000000",
+      "fingerprint": "6668 7aad"
+    },
+    {
+      "key": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "fingerprint": "ae21 6c2e"
+    }
+  ]
+}

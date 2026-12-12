@@ -19,8 +19,11 @@
 //!   ([`Via::Other`]: clear text, a pairing that did not finish, another hub) or with no hub
 //!   pinned does nothing at all.
 //! - **Only a press on the device answers** ([`Trust::answer`]): nothing the hub sends can say
-//!   Yes. The question is the control centre's page ([`crate::control::Page::Trust`]), answered
-//!   by a hold or a tap like "Forget <hub>?"; leaving it any other way is a No.
+//!   Yes. The question is the control centre's page ([`crate::control::Page::Trust`]): the
+//!   right button's whole hold says Yes (a tap never does, `crate::control::TRUST_YES_BY_TAP`);
+//!   the left hold, a tap on No or leaving it on purpose (the middle hold, a flick up:
+//!   `crate::control::Control::leave`) says No. Closed any other way (the screen going off) it
+//!   is not answered and shows again.
 //! - **Never replaced silently** (open point 2, [`Trust::offer`]): a key that differs from the one
 //!   kept asks again, worded so the change shows ("Trust the new firmware key from <hub>?"). Until that
 //!   Yes the old key stays; a No keeps it (nothing changes on a No).
@@ -292,6 +295,7 @@ mod tests {
     use super::*;
     use crate::control::{self, Control, Effect, Page, Status};
     use crate::protocol::HubMessage;
+    use alloc::vec;
 
     const HUB: [u8; 16] = [3; 16];
     const OTHER: [u8; 16] = [4; 16];
@@ -322,9 +326,11 @@ mod tests {
         }
     }
 
-    /// The trust question's page for `K1`, as the firmware opens it.
+    /// The trust question's page for `K1`, as the firmware opens it, seen on a lit screen at
+    /// once.
     fn ask(c: &mut Control, changed: bool, now: crate::time::Ms) {
         c.ask_trust(changed, crate::update::manifest::key_id(&K1), now);
+        c.trust_seen(now);
     }
 
     fn states(t: &mut Trust) -> Vec<(u8, &'static str)> {
@@ -529,7 +535,7 @@ mod tests {
             );
         }
         assert!(c.trusting());
-        // A hold or a tap begun on the question answers it.
+        // A hold begun on the question answers it.
         assert_eq!(
             c.answer_from(1, 1500 + control::TRUST_GUARD_MS, 3000, &st),
             Effect::Trust(true)
@@ -729,8 +735,8 @@ mod tests {
             ("OpenShrimp", false, "from your hub?"),
             ("Open-Shrimp Releases", false, "from your hub?"),
             ("shrimpOS official", true, "from your hub?"),
-            // Odd characters stay out.
-            ("{\"x\"}", false, "from x?"),
+            // A character outside plain letters, digits, space and dash: "your hub".
+            ("{\"x\"}", false, "from your hub?"),
         ] {
             let text = shown(hub, changed);
             assert!(has(&text, want), "{hub}: {text}");
@@ -740,6 +746,265 @@ mod tests {
                 "{hub}: {text}"
             );
             assert!(has(&text, "No") && has(&text, "Yes"), "{text}");
+        }
+    }
+
+    // Second review of #194: the refused-word rule matches the name's letters as typed, so a
+    // release-like name in look-alike letters (a zero for the O, Cyrillic О or е) passes and is
+    // shown on the trust question as the hub's name.
+    #[test]
+    fn review2_a_release_like_name_in_look_alike_letters_shows_as_your_hub() {
+        for hub in [
+            "0penShrimp",
+            "\u{41e}penShrimp",
+            "R\u{435}lease",
+            "Shr1mpOS",
+        ] {
+            assert_eq!(control::trust_hub_name(hub), "your hub", "{hub:?}");
+        }
+    }
+
+    // Second review of #194: the screen going off closed the question and the firmware took any
+    // close as a No, for the whole boot. Now only `Control::leave` (the person's middle hold or
+    // flick up) and the left hold or a tap on No answer it; a close by itself is no answer, the
+    // state machine keeps its question, and when it shows again its guard counts again from
+    // when it is seen, so the press that woke the screen does not answer it either.
+    #[test]
+    fn review2_the_screen_going_off_is_not_a_no() {
+        let st = st();
+        let mut t = Trust::default();
+        assert!(t.offer(Via::Pinned, bound(None), K1));
+        let mut c = Control::default();
+        ask(&mut c, false, 1000);
+        // `off_after` later: the sleep path closes the control centre.
+        c.close();
+        assert!(!c.trusting());
+        // Nothing answered: the question is still the state machine's, nothing to send but the
+        // `asking` of the offer.
+        assert!(t.question().is_some());
+        assert_eq!(states(&mut t), vec![(7, "asking")]);
+        // The firmware opens it again while the screen is dark; the wake press (right, held)
+        // began before it was seen: no answer, no No.
+        ask_unseen(&mut c, 60_000);
+        assert_eq!(c.answer_from(1, 60_100, 60_900, &st), Effect::None);
+        assert_eq!(c.answer_from(0, 60_100, 60_900, &st), Effect::None);
+        // Drawn, and the fade up over, at 60 400: the guard counts from there.
+        c.trust_seen(60_400);
+        c.trust_seen(61_000);
+        assert_eq!(c.seen, Some(60_400), "only the first sight counts");
+        assert_eq!(c.answer_from(1, 60_899, 61_700, &st), Effect::None);
+        assert!(c.trusting());
+        assert_eq!(c.answer_from(1, 60_900, 61_700, &st), Effect::Trust(true));
+    }
+
+    /// [`ask`] without the sight: the question as the firmware opens it on a dark screen.
+    fn ask_unseen(c: &mut Control, now: crate::time::Ms) {
+        c.ask_trust(false, crate::update::manifest::key_id(&K1), now);
+    }
+
+    // Second review of #194, finding 7: the guard starts when the question is seen, not when the
+    // firmware decides to open it.
+    #[test]
+    fn review2_the_guard_counts_from_when_the_question_is_seen() {
+        let st = st();
+        let mut c = Control::default();
+        ask_unseen(&mut c, 1000);
+        // Not seen yet: nothing answers, however late the press began.
+        assert_eq!(c.answer_from(1, 9_000, 9_800, &st), Effect::None);
+        assert_eq!(c.leave(9_000, 9_800), Effect::None);
+        assert!(c.trusting());
+        c.trust_seen(1300);
+        assert_eq!(c.answer_from(0, 1700, 2500, &st), Effect::None);
+        assert_eq!(c.answer_from(0, 1800, 2600, &st), Effect::Trust(false));
+        // Seen is per opening: open again and it is unseen again.
+        ask_unseen(&mut c, 3000);
+        assert_eq!(c.seen, None);
+        // Other pages are not guarded and not touched.
+        let mut c = Control::default();
+        c.open(0);
+        c.trust_seen(5);
+        assert_eq!(c.seen, None);
+        assert!(c.accepts(0));
+    }
+
+    // Second review of #194: what counts as leaving (a No) is decided here, not in the firmware.
+    #[test]
+    fn review2_only_leaving_on_purpose_is_a_no() {
+        use crate::touch::{Dir, Gesture};
+        let m = &crate::font::FontMeasure;
+        let st = st();
+        let mut c = Control::default();
+        // The middle hold (the firmware's `Act::Tiles`), begun on the question.
+        ask(&mut c, false, 1000);
+        assert_eq!(c.leave(1600, 2400), Effect::Trust(false));
+        assert!(!c.open);
+        // Begun before it was seen (or inside the guard): nothing, it stays.
+        ask(&mut c, false, 1000);
+        assert_eq!(c.leave(1400, 2200), Effect::None);
+        assert!(c.trusting());
+        // A flick up begun on the question.
+        let up = Gesture::Flick {
+            dir: Dir::Up,
+            x: 120.0,
+            y: 200.0,
+            edge: false,
+        };
+        assert_eq!(
+            crate::touch::rules::control(&mut c, &up, 1600, 1800, &st, m),
+            Effect::Trust(false)
+        );
+        // Elsewhere leaving is a plain close, carried out by the firmware.
+        c.open(0);
+        assert_eq!(c.leave(0, 900), Effect::Close);
+        c.open(0);
+        assert_eq!(
+            crate::touch::rules::control(&mut c, &up, 0, 100, &st, m),
+            Effect::Close
+        );
+        // A close by itself (the screen off, the firmware putting something else up) is no
+        // answer: there is no effect to give.
+        ask(&mut c, false, 1000);
+        c.close();
+        assert!(!c.open);
+    }
+
+    // Second review of #194, finding 2: on every button-down the firmware set the hold's start
+    // before `Presses::down` decided whether the press was ignored, so a second button moved the
+    // start of a hold the guard had refused. `Control::button_down` keeps that bookkeeping: the
+    // press that is ignored changes nothing, and on the trust question it cancels the hold.
+    #[test]
+    fn review2_a_second_button_does_not_get_around_the_guard() {
+        use crate::buttons::Button;
+        use crate::press::{Act, Presses, SIDE_MS};
+        let st = st();
+        let poll = |p: &mut Presses, from: crate::time::Ms, to: crate::time::Ms| {
+            let mut out = Vec::new();
+            for t in (from..=to).step_by(5) {
+                while let Some(a) = p.poll(t) {
+                    out.push((t, a));
+                }
+            }
+            out
+        };
+        let mut c = Control::default();
+        ask(&mut c, false, 0);
+        let mut p = Presses::new(6000, 800);
+        // Right goes down at +100 ms: inside the guard. The firmware records its start.
+        let mut side_at = 0;
+        if c.button_down(&mut p, Button::Bottom, 100, true, false) {
+            side_at = 100;
+        }
+        // Left at +600 ms (the guard is over): ignored, and the start stays where it was.
+        if c.button_down(&mut p, Button::Top, 600, true, false) {
+            side_at = 600;
+        }
+        assert_eq!(side_at, 100);
+        // The right hold is cancelled: it never fires, its fill does not show, its release does
+        // nothing; even had it fired, its start answers nothing.
+        assert_eq!(poll(&mut p, 600, 3000), vec![]);
+        assert_eq!(p.view(1000).and_then(|v| v.fill), None);
+        assert_eq!(c.answer_from(1, side_at, 900, &st), Effect::None);
+        assert_eq!(p.up(Button::Top, 1200), None);
+        assert_eq!(p.up(Button::Bottom, 3000), None);
+        assert!(!p.busy());
+        assert!(c.trusting());
+        // A whole hold begun on the question after that says Yes.
+        assert!(c.button_down(&mut p, Button::Bottom, 4000, true, false));
+        assert_eq!(
+            poll(&mut p, 4000, 5000),
+            vec![(4000 + SIDE_MS, Act::Long(Button::Bottom))]
+        );
+        assert_eq!(
+            c.answer_from(1, 4000, 4000 + SIDE_MS, &st),
+            Effect::Trust(true)
+        );
+        // Not on the trust question, a second button is only ignored: the first hold goes on.
+        let mut c = Control::default();
+        c.open(0);
+        c.page = Page::Confirm;
+        let mut p = Presses::new(6000, 800);
+        assert!(c.button_down(&mut p, Button::Bottom, 100, true, false));
+        assert!(!c.button_down(&mut p, Button::Top, 600, true, false));
+        assert_eq!(
+            poll(&mut p, 600, 1500),
+            vec![(100 + SIDE_MS, Act::Long(Button::Bottom))]
+        );
+    }
+
+    // Second review of #194, finding 11 (the driver's decision, `control::TRUST_YES_BY_TAP`): a
+    // tap may say No on the trust question but never Yes; Yes is the right button's whole hold.
+    #[test]
+    fn review2_a_tap_says_no_but_never_yes() {
+        use crate::touch::Gesture;
+        let m = &crate::font::FontMeasure;
+        let st = st();
+        let mut c = Control::default();
+        ask(&mut c, false, 0);
+        let w = control::trust_widget("Den", false, &crate::update::manifest::key_id(&K1));
+        let f = control::confirm_frame_of(&w);
+        let (_, [no, yes]) = crate::touch::target::options(&f.panes[0], &w, 0, m).unwrap();
+        let yes = Gesture::Tap {
+            x: yes.x + 10.0,
+            y: yes.y + 10.0,
+        };
+        let no = Gesture::Tap {
+            x: no.x + 10.0,
+            y: no.y + 10.0,
+        };
+        assert_eq!(
+            crate::touch::rules::control(&mut c, &yes, 1000, 1100, &st, m),
+            Effect::None
+        );
+        assert_eq!(c.tap(1, 1000, 1100, &st), Effect::None);
+        assert!(c.trusting());
+        assert_eq!(
+            crate::touch::rules::control(&mut c, &no, 1000, 1100, &st, m),
+            Effect::Trust(false)
+        );
+        ask(&mut c, false, 0);
+        assert_eq!(c.answer_from(1, 1000, 1800, &st), Effect::Trust(true));
+        // The other questions keep their taps.
+        c.open(0);
+        c.page = Page::Forget;
+        assert_eq!(c.tap(1, 0, 100, &st), Effect::Forget);
+    }
+
+    /// The vectors the lab checks too (`packages/lab/src/device/trust.test.ts`) and the hub
+    /// (`keyFingerprint`): what a hub's name shows as on the trust question, and a key's
+    /// fingerprint.
+    #[derive(serde::Deserialize)]
+    struct Vectors {
+        names: Vec<(String, String)>,
+        fingerprints: Vec<Fp>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Fp {
+        key: String,
+        fingerprint: String,
+    }
+
+    // Second review of #194, findings 6 and 10: Rust and the lab agree exactly on a hub's name
+    // on the trust question and on a key's fingerprint, from one shared file.
+    #[test]
+    fn review2_the_shared_trust_vectors_hold() {
+        let v: Vectors = serde_json::from_str(include_str!("trust-vectors.json")).unwrap();
+        assert!(v.names.len() >= 10 && !v.fingerprints.is_empty());
+        for (name, shown) in &v.names {
+            assert_eq!(&control::trust_hub_name(name), shown, "{name:?}");
+        }
+        for f in &v.fingerprints {
+            let key: Vec<u8> = (0..f.key.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&f.key[i..i + 2], 16).unwrap())
+                .collect();
+            let key: [u8; 32] = key.try_into().unwrap();
+            assert_eq!(
+                fingerprint(&crate::update::manifest::key_id(&key)),
+                f.fingerprint,
+                "{}",
+                f.key
+            );
         }
     }
 

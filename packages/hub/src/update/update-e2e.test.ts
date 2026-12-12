@@ -557,7 +557,9 @@ describe("trusting the hub's firmware key (epic #174's task 4)", () => {
     e.board.sayRaw({ t: "firmware-trust", key, state: "trusted" });
     await settle();
     expect(e.updates.trust.trusts(e.key.key, e.hubKey.id)).toBe("none");
-    expect(e.log.some((l) => l.includes("did not ask about now; ignored"))).toBe(true);
+    expect(e.log.some((l) => l.includes("did not offer it, or answered already; ignored"))).toBe(
+      true,
+    );
     // Asked, answered No; then a "trusted" for that key comes again (replayed): nothing.
     e.board.panel = "no";
     expect(await e.trust()).toBe(1);

@@ -31,7 +31,7 @@ import {
 import { serve, type ServeOptions } from "./server.ts";
 import { deviceKey, ManualClock, ReferenceDevice, SecureDevice, waitFor } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
-import { keyFingerprint } from "./update/trust.ts";
+import { FirmwareTrustAsks, keyFingerprint, keyIdHex } from "./update/trust.ts";
 
 // The pairing core (#125) on its own, with a scripted flow and the device's side of the PAKE
 // from the same WebAssembly the simulator runs; then the hub's rules around it (--dev, the
@@ -168,7 +168,12 @@ describe("the pairing core: the window, the session, the limits", () => {
     const matched = r.flow.events.at(-1)!;
     expect(matched).toMatchObject({
       kind: "matched",
-      device: { key: d.key.key, fingerprint: d.key.fingerprint, firmware: "lab-sim", via: "code" },
+      device: {
+        key: d.key.key,
+        fingerprint: d.key.fingerprint,
+        firmware: "lab-sim",
+        via: "code",
+      },
     });
     // The flow stores it (the CLI writes devices.json), then names it.
     r.paired.set(d.key.key, "desk");
@@ -186,7 +191,7 @@ describe("the pairing core: the window, the session, the limits", () => {
 
   test("paired carries the hub's firmware key, inside the channel, and the hub expects the answer", async () => {
     const fw = new Uint8Array(32).fill(5);
-    const offered: [string, string, Uint8Array][] = [];
+    const offered: [string, string, Uint8Array | null][] = [];
     const r = rig(new Map(), {
       firmwareKey: () => fw,
       onFirmwareKey: (k, n, key) => offered.push([k, n, key]),
@@ -200,7 +205,11 @@ describe("the pairing core: the window, the session, the limits", () => {
     r.paired.set(d.key.key, "desk");
     r.flow.names[0]!("desk");
     await tick();
-    expect(d.last()).toEqual({ t: "paired", name: "desk", fwkey: toBase64url(fw) });
+    expect(d.last()).toEqual({
+      t: "paired",
+      name: "desk",
+      fwkey: toBase64url(fw),
+    });
     expect(parsePairHubMessage(JSON.stringify(d.last())).ok).toBe(true);
     expect(offered).toEqual([[d.key.key, "desk", fw]]);
     // The CLI prints the key's fingerprint, the same the shrimp's question shows.
@@ -211,11 +220,41 @@ describe("the pairing core: the window, the session, the limits", () => {
     const r2 = rig(new Map(), { firmwareKey: () => fw });
     r2.pairing.open(r2.flow);
     const d2 = r2.device()!;
-    r2.flow.secrets[0]!({ via: "code", digits: d2.code === "000000" ? "111111" : "000000" });
+    r2.flow.secrets[0]!({
+      via: "code",
+      digits: d2.code === "000000" ? "111111" : "000000",
+    });
     await tick();
     d2.reply();
     expect(d2.sent.some((m) => m.t === "paired")).toBe(false);
     expect(JSON.stringify(d2.sent)).not.toContain(toBase64url(fw));
+  });
+
+  // Second review of #194: the hub forgets what a shrimp said about its firmware key only when
+  // `paired` carried a key (`onFirmwareKey`). A pairing while the hub has no key to hand (no
+  // secret store at that moment, the key not read yet) writes a new pin on the shrimp, which drops
+  // its kept key (`store::save`), but the hub's record still says "trusted": `device update` then
+  // passes the hub's check and the owner hears nothing about trusting again.
+  test("review2: pairing again while the hub has no firmware key still forgets what the shrimp said", async () => {
+    const asks = new FirmwareTrustAsks(new ManualClock(), () => {});
+    const fw = new Uint8Array(32).fill(5);
+    const r = rig(new Map(), {
+      firmwareKey: () => null,
+      onFirmwareKey: (k, n, key) => asks.offeredAtPairing(k, n, key),
+    });
+    r.pairing.open(r.flow);
+    const d = r.device()!;
+    // The shrimp said Yes to the hub's key in an earlier binding.
+    asks.records.set(d.key.key, keyIdHex(fw));
+    r.flow.secrets[0]!({ via: "code", digits: d.code });
+    await tick();
+    d.reply();
+    d.identify();
+    r.paired.set(d.key.key, "desk");
+    r.flow.names[0]!("desk");
+    await tick();
+    expect(d.last()).toEqual({ t: "paired", name: "desk" });
+    expect(asks.trusts(d.key.key, keyIdHex(fw))).toBe("none");
   });
 
   test("one at a time: a second shrimp gets no slot until the first one's session ends", async () => {
@@ -243,7 +282,10 @@ describe("the pairing core: the window, the session, the limits", () => {
         left: MAX_FAILURES - i,
       });
     }
-    expect(r.flow.events.at(-1)).toEqual({ kind: "closed", reason: "failures" });
+    expect(r.flow.events.at(-1)).toEqual({
+      kind: "closed",
+      reason: "failures",
+    });
     expect(r.pairing.isOpen).toBe(false);
     expect(r.device()).toBeNull();
   });
@@ -361,7 +403,14 @@ function hub(opts: Partial<ServeOptions> = {}) {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-  return { serving, devices, lines, key, api, url: `ws://127.0.0.1:${serving.port}/device` };
+  return {
+    serving,
+    devices,
+    lines,
+    key,
+    api,
+    url: `ws://127.0.0.1:${serving.port}/device`,
+  };
 }
 
 describe("without --dev every device pairs (the simulator too)", () => {
@@ -369,7 +418,11 @@ describe("without --dev every device pairs (the simulator too)", () => {
     const h = hub();
     const r = await ReferenceDevice.connect(h.url, null);
     cleanups.push(() => r.device.close());
-    expect(r.verdict).toMatchObject({ t: "error", code: "sign-in", fatal: true });
+    expect(r.verdict).toMatchObject({
+      t: "error",
+      code: "sign-in",
+      fatal: true,
+    });
     expect((r.verdict as { message: string }).message).toContain("openshrimp device pair");
     const dev = hub({ dev: true });
     const ok = await ReferenceDevice.connect(dev.url, null);
@@ -381,8 +434,15 @@ describe("without --dev every device pairs (the simulator too)", () => {
     const h = hub();
     const r = await SecureDevice.connect(h.url, h.serving.linkKey.public, deviceKey());
     cleanups.push(() => r.device.close());
-    expect(r.verdict).toMatchObject({ t: "error", code: "not-paired", fatal: true });
-    expect(await (await fetch(`${h.serving.url}/link-key`)).json()).toEqual({ v: 3, dev: false });
+    expect(r.verdict).toMatchObject({
+      t: "error",
+      code: "not-paired",
+      fatal: true,
+    });
+    expect(await (await fetch(`${h.serving.url}/link-key`)).json()).toEqual({
+      v: 3,
+      dev: false,
+    });
   });
 
   test("a tool on this machine with the local key (voice say) gets in unsigned; a wrong key does not", async () => {
@@ -453,7 +513,10 @@ describe("the window notice (#132): a board paired the old way learns that it ma
     expect(v2.device.messages.some((m) => m.t === "pairing")).toBe(false);
 
     expect((await h.api("", "POST", {})).status).toBe(200);
-    expect(await v2.device.until((m) => m.t === "pairing")).toEqual({ t: "pairing", open: true });
+    expect(await v2.device.until((m) => m.t === "pairing")).toEqual({
+      t: "pairing",
+      open: true,
+    });
     // A version 2 board that connects while the window is open hears it after its welcome.
     await v2.device.close();
     const again = await ReferenceDevice.connect(h.url, desk);
@@ -485,7 +548,12 @@ describe("the window notice (#132): a board paired the old way learns that it ma
 });
 
 describe("paired by code: the encrypted link only (no way back to clear text)", () => {
-  const info = { via: "code" as const, device: "desk", profile: "square-240", firmware: "0.1.0" };
+  const info = {
+    via: "code" as const,
+    device: "desk",
+    profile: "square-240",
+    firmware: "0.1.0",
+  };
 
   test("a key paired by code is refused on version 2 (loopback and LAN) as an unknown key is; version 3 gets in", async () => {
     const h = hub({ lan: { hostname: "127.0.0.1", port: 0 } });
@@ -504,7 +572,11 @@ describe("paired by code: the encrypted link only (no way back to clear text)", 
         message: `not paired: key ${desk.fingerprint}`,
         fatal: true,
       });
-      expect(unknown.verdict).toMatchObject({ t: "error", code: "not-paired", fatal: true });
+      expect(unknown.verdict).toMatchObject({
+        t: "error",
+        code: "not-paired",
+        fatal: true,
+      });
       const v3 = await SecureDevice.connect(url, h.serving.linkKey.public, desk);
       cleanups.push(() => v3.device.close());
       expect(v3.verdict).toMatchObject({ t: "welcome", v: 3, name: "desk" });
@@ -590,7 +662,10 @@ describe("paired by code: the encrypted link only (no way back to clear text)", 
       ["desk", "code"],
       ["old", "hand"],
     ]);
-    expect(store.lookup(board.key)).toMatchObject({ name: "desk", encryptedOnly: true });
+    expect(store.lookup(board.key)).toMatchObject({
+      name: "desk",
+      encryptedOnly: true,
+    });
     expect(store.lookup(hand.key)?.encryptedOnly).toBeUndefined();
     const lines: string[] = [];
     deviceCommand(store, "list", undefined, [], (l) => lines.push(l));
@@ -605,11 +680,21 @@ describe("the CLI's way in: /api/pair on loopback with the local key", () => {
   test("/health behind an --allow-host name says only that this is a hub", async () => {
     const h = hub({ allowHosts: ["shrimp.example.ts.net"] });
     const far = await (
-      await fetch(`${h.serving.url}/health`, { headers: { Host: "shrimp.example.ts.net" } })
+      await fetch(`${h.serving.url}/health`, {
+        headers: { Host: "shrimp.example.ts.net" },
+      })
     ).json();
-    expect(far).toEqual({ ok: true, service: "openshrimp-hub", version: "test" });
+    expect(far).toEqual({
+      ok: true,
+      service: "openshrimp-hub",
+      version: "test",
+    });
     const near = (await (await fetch(`${h.serving.url}/health`)).json()) as Record<string, unknown>;
-    expect(near).toMatchObject({ service: "openshrimp-hub", connections: [], talk: "idle" });
+    expect(near).toMatchObject({
+      service: "openshrimp-hub",
+      connections: [],
+      talk: "idle",
+    });
   });
 
   test("a request through a proxy may not open the window, even with the local key and Host 127.0.0.1", async () => {
@@ -637,7 +722,9 @@ describe("the CLI's way in: /api/pair on loopback with the local key", () => {
     expect((await h.api("", "POST", {}, token)).status).toBe(403);
     const opened = await h.api("", "POST", {});
     expect(opened.status).toBe(200);
-    expect(await opened.json()).toMatchObject({ hubId: toBase64url(h.serving.hub.hubId) });
+    expect(await opened.json()).toMatchObject({
+      hubId: toBase64url(h.serving.hub.hubId),
+    });
     expect((await h.api("", "POST", {})).status).toBe(409);
     expect((await h.api("/code", "POST", { code: "12345" })).status).toBe(400);
     expect((await h.api("/code", "POST", { code: "123 456" })).status).toBe(409);

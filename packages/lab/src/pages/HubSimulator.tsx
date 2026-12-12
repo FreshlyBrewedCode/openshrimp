@@ -23,7 +23,7 @@ import { CardView, EmptyMark, PairView, Strip } from "../sim/Splash.tsx";
 import { emptyStep, handing, splashStart, stepSplash, type SplashView } from "../sim/splash.ts";
 import { EMPTY_SCENE } from "../device/state.ts";
 import { renderable } from "../device/renderable.ts";
-import { TRUST_ID, TRUST_SCENE, trustDefine } from "../device/trust.ts";
+import { TRUST_ID, TRUST_SCENE, TRUST_YES_BY_TAP, trustDefine } from "../device/trust.ts";
 import { LONG_PRESS_MS } from "../sim/Device.tsx";
 import {
   begin,
@@ -242,7 +242,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     // down); a short press does nothing. Nothing else reaches the hub meanwhile.
     if (trust && view.kind === "scene") {
       if (kind === "long")
-        client.answerTrust(button === "bottom", performance.now() - LONG_PRESS_MS);
+        client.answerTrust(button === "bottom", performance.now() - LONG_PRESS_MS, "hold");
       return;
     }
     if (isOpen(ovRef.current)) {
@@ -266,7 +266,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   const touchDown = useRef(0);
   const onTouch = (w: WidgetInput) =>
     w.widget === TRUST_ID
-      ? w.event === "choose" && client.answerTrust(w.value === "yes", touchDown.current)
+      ? w.event === "choose" && client.answerTrust(w.value === "yes", touchDown.current, "tap")
       : w.event === "choose"
         ? client.choose(w.widget, w.element, String(w.value))
         : client.toggle(w.widget, w.element, w.value === true);
@@ -293,17 +293,21 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       return setTouchNote(`${what}: nothing`);
     }
     if (view.kind === "card") return setTouchNote(`${what}: nothing (the splash takes no tap)`);
-    // The trust question: only a tap on No or Yes does something, and it stays on the device.
+    // The trust question: only a tap on No does something (a tap never says Yes:
+    // TRUST_YES_BY_TAP), and it stays on the device.
     if (trust) {
       const tr = motion.transition;
       const live = anim >= tr.start + tr.ms + LIVE_MS;
       const a = sceneAction(t, frameAt(tr, anim), widgets, live, client.now(), canvasMeasure);
       if (a.kind !== "answer" || a.widget !== TRUST_ID) return setTouchNote(`${what}: nothing`);
-      const took = client.answerTrust(a.value === "yes", touchDown.current);
+      const yes = a.value === "yes";
+      const took = client.answerTrust(yes, touchDown.current, "tap");
       return setTouchNote(
         took
-          ? `${what}: ${a.value === "yes" ? "Yes" : "No"} to the firmware key`
-          : `${what}: nothing (it began before the question)`,
+          ? `${what}: ${yes ? "Yes" : "No"} to the firmware key`
+          : yes && !TRUST_YES_BY_TAP
+            ? `${what}: nothing (a tap never says Yes here: hold the right button)`
+            : `${what}: nothing (it began before the question)`,
       );
     }
     if (isOpen(ovRef.current)) {
@@ -322,7 +326,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       case "answer":
         setTouchNote(`${what}: answers ${a.widget} with ${a.value}`);
         if (a.widget === TRUST_ID)
-          return void client.answerTrust(a.value === "yes", touchDown.current);
+          return void client.answerTrust(a.value === "yes", touchDown.current, "tap");
         return client.choose(a.widget, a.element, a.value);
       case "step":
         setTouchNote(`${what}: ${a.button === "bottom" ? "next (right)" : "previous (left)"}`);

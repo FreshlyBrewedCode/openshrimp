@@ -372,13 +372,17 @@ sign` or `device update`, under a lock file in the state dir so two first uses m
   the encrypted link, the shrimp asks on its screen, and the command prints the fingerprint and
   the answer in words (Yes: "desk trusts this hub's firmware key"; No; another question open; not
   connected; no reply within 15 s, which means firmware too old to know the message; or 10
-  minutes without an answer). **A No holds until the shrimp restarts** (or pairs again): asked
-  again before that, it answers "it was told No earlier" and shows nothing; so after a No by
-  mistake, restart the shrimp (Power off on its screen, then on) and ask again. A new key asks
-  "Trust the new firmware key … from <hub>?" and the old one stays until that Yes. "Forget hub"
+  minutes without an answer; the question stays on the shrimp, and an answer it gives later still
+  makes the hub's record). **Yes is the right button's whole hold** (a tap never says Yes). **A
+  No holds until the shrimp restarts** (or pairs again): asked again before that, it answers "it
+  was told No earlier" and shows nothing; so after a No by mistake, restart the shrimp (Power off
+  on its screen, then on) and ask again. A new key asks "Trust the new firmware key … from
+  <hub>?" and the old one stays until that Yes; after a No to it the shrimp still trusts the
+  earlier key, and the command says so. "Forget hub"
   on the shrimp and `device remove` (its `not-paired`) drop the key; `device remove` also drops
   the device's entry in `<data dir>/firmware-trust.json`, the hub's record of the answers, a hint
-  for its words only (the shrimp decides). Until the Yes, `device update` with a hub-signed
+  for its words only (the shrimp decides); pairing again drops it too, with or without a key to
+  offer. Until the Yes, `device update` with a hub-signed
   manifest is refused on the hub in words, naming the command. These rules rest on ADR 0015's
   recommendations for open points 1 to 3, not decided yet.
 - A shrimp needs the two-slot layout and firmware with the receiver (#186, [firmware.md,

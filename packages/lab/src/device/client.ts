@@ -32,6 +32,7 @@ import {
   answerKey,
   keyFingerprint,
   offerKey,
+  TRUST_YES_BY_TAP,
   type TrustBound,
   type TrustVia,
 } from "./trust.ts";
@@ -570,11 +571,13 @@ export class DeviceClient {
    * The person answered "Trust firmware from <hub>?" on the simulator's buttons (or a tap): Yes
    * keeps the key with the pin. Only the page's input calls this; nothing the hub sends does.
    * `began`: when the press or the touch began (`performance.now()`'s clock); one that began
-   * before the question appeared (plus the guard) does nothing. False when it did nothing.
+   * before the question appeared (plus the guard) does nothing. `by`: a hold or a tap; a tap
+   * never says Yes (`TRUST_YES_BY_TAP`). False when it did nothing.
    */
-  answerTrust(yes: boolean, began: number): boolean {
+  answerTrust(yes: boolean, began: number, by: "hold" | "tap"): boolean {
     const q = this.state.trust;
     if (!q || !accepts(q, began)) return false;
+    if (by === "tap" && yes && !TRUST_YES_BY_TAP) return false;
     const r = answerKey({ question: q, declined: this.trustDeclined }, yes, this.bound());
     this.trustDeclined = r.declined;
     this.set({ ...this.state, trust: null });

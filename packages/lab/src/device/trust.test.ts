@@ -28,6 +28,7 @@ import {
   TRUST_GUARD_MS,
   TRUST_ID,
   TRUST_NAME_REFUSED,
+  TRUST_YES_BY_TAP,
   trustDefine,
   trustHubName,
   type TrustBound,
@@ -149,6 +150,27 @@ describe("the rules (the core's)", () => {
     // The fingerprint is the hub's (the CLI prints the same).
     const key = new Uint8Array(32).fill(7);
     expect(await keyFingerprint(toBase64url(key))).toBe(hubKeyFingerprint(key));
+  });
+
+  // Review 2 of #194, findings 6 and 10: the names and the fingerprints the core checks too.
+  test("a hub's name and a key's fingerprint: the core's vectors (trust-vectors.json)", async () => {
+    const v = JSON.parse(
+      readFileSync(
+        join(import.meta.dir, "../../../../crates/shrimp-core/src/update/trust-vectors.json"),
+        "utf8",
+      ),
+    ) as { names: [string, string][]; fingerprints: { key: string; fingerprint: string }[] };
+    for (const [name, shown] of v.names) expect([name, trustHubName(name)]).toEqual([name, shown]);
+    for (const f of v.fingerprints) {
+      const key = toBase64url(new Uint8Array(Buffer.from(f.key, "hex")));
+      expect(await keyFingerprint(key)).toBe(f.fingerprint);
+    }
+    // The tap rule is the core's.
+    const core = readFileSync(
+      join(import.meta.dir, "../../../../crates/shrimp-core/src/control.rs"),
+      "utf8",
+    );
+    expect(core).toContain(`pub const TRUST_YES_BY_TAP: bool = ${TRUST_YES_BY_TAP};`);
   });
 });
 
@@ -286,9 +308,12 @@ describe("the simulator against a real hub", () => {
     expect(fp.trust!.fingerprint).toBe(hubKeyFingerprint(r.hubKey.public));
     // Nothing is kept before the press; a press that began before the question does nothing.
     expect(r.pins.get(r.url)?.fwkey).toBeUndefined();
-    expect(r.client.answerTrust(true, s.trust!.shown - 1)).toBe(false);
+    expect(r.client.answerTrust(true, s.trust!.shown - 1, "hold")).toBe(false);
     expect(r.client.getState().trust).not.toBeNull();
-    expect(r.client.answerTrust(true, onIt(s))).toBe(true);
+    // A tap never says Yes (TRUST_YES_BY_TAP): the right button's whole hold does.
+    expect(r.client.answerTrust(true, onIt(s), "tap")).toBe(false);
+    expect(r.client.getState().trust).not.toBeNull();
+    expect(r.client.answerTrust(true, onIt(s), "hold")).toBe(true);
     expect(r.client.getState().trust).toBeNull();
     expect(r.pins.get(r.url)?.fwkey).toBe(toBase64url(r.hubKey.public));
     await Bun.sleep(100);
@@ -312,7 +337,7 @@ describe("the simulator against a real hub", () => {
   test("No at pairing holds until a restart; then the owner asks again and Yes works", async () => {
     const r = await rig();
     const s = await r.until("the question", (x) => x.trust !== null && x.link === "connected");
-    r.client.answerTrust(false, onIt(s));
+    r.client.answerTrust(false, onIt(s), "hold");
     expect(r.pins.get(r.url)?.fwkey).toBeUndefined();
     await Bun.sleep(100);
     expect(r.lines.some((l) => l.includes("desk-sim said No"))).toBe(true);
@@ -327,7 +352,7 @@ describe("the simulator against a real hub", () => {
     const out: string[] = [];
     const asking = r.trust(out);
     const again = await r.until("asked again", (x) => x.trust !== null);
-    expect(c.answerTrust(true, onIt(again))).toBe(true);
+    expect(c.answerTrust(true, onIt(again), "hold")).toBe(true);
     expect(await asking).toBe(0);
     expect(out.at(-1)).toContain("desk-sim trusts this hub's firmware key");
     expect(r.pins.get(r.url)?.fwkey).toBe(toBase64url(r.hubKey.public));

@@ -65,7 +65,8 @@ export async function trustFirmwareCommand(o: TrustOptions): Promise<number> {
     const now = r.body.state as AskState;
     if (now !== state) {
       state = now;
-      (now === "trusted" || now === "asking" ? out : err)(askText(now, o.name, fp));
+      const earlier = typeof r.body.earlier === "string" ? r.body.earlier : undefined;
+      (now === "trusted" || now === "asking" ? out : err)(askText(now, o.name, fp, earlier));
     }
     if (r.body.over === true) return state === "trusted" ? 0 : 1;
   }

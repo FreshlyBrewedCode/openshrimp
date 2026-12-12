@@ -123,8 +123,8 @@ pub fn tile_at(x: f32, y: f32) -> Option<usize> {
 }
 
 /// A gesture in the control centre whose finger went down at `began`: what it asks of the
-/// firmware (as [`Control::press`] and [`Control::answer_from`] say it), [`Effect::Close`] to
-/// leave the control centre.
+/// firmware (as [`Control::press`], [`Control::tap`] and [`Control::leave`] say it),
+/// [`Effect::Close`] to leave the control centre (on the trust question a flick up is its No).
 pub fn control(
     c: &mut Control,
     g: &Gesture,
@@ -133,14 +133,14 @@ pub fn control(
     st: &Status,
     m: &dyn Measure,
 ) -> Effect {
-    // A touch that began before the trust question appeared does nothing on it: no answer, and
+    // A touch that began before the trust question was seen does nothing on it: no answer, and
     // no leaving it (a No).
     if !c.accepts(began) {
         return Effect::None;
     }
+    // A flick up leaves on purpose: on the trust question that is its No.
     if let Gesture::Flick { dir: Dir::Up, .. } = g {
-        c.since = now;
-        return Effect::Close;
+        return c.leave(began, now);
     }
     let Gesture::Tap { x, y } = *g else {
         return Effect::None;
@@ -158,7 +158,7 @@ pub fn control(
             if y < control::SHRIMP_BUTTONS_TOP {
                 return Effect::None;
             }
-            c.answer_from(u8::from(x >= 120.0), began, now, st)
+            c.tap(u8::from(x >= 120.0), began, now, st)
         }
         Page::Confirm | Page::Forget | Page::Trust { .. } => {
             let Some(w) = control::question_widget(c.page, st.hub.as_deref()) else {
@@ -174,9 +174,8 @@ pub fn control(
                 x,
                 y,
             ) {
-                Target::Option { choice, index } => {
-                    c.answer_from(choice.options[index].0, began, now, st)
-                }
+                // A tap on Yes on the trust question gives nothing (`control::TRUST_YES_BY_TAP`).
+                Target::Option { choice, index } => c.tap(choice.options[index].0, began, now, st),
                 _ => Effect::None,
             }
         }

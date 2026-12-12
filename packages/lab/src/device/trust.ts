@@ -10,9 +10,11 @@ import { fromBase64url, type Define, type FirmwareTrust, type Scene } from "@ope
  *
  * - Only the pinned hub is heard: `paired`'s `fwkey` (inside the pairing channel) or
  *   `firmware-key` on the `NK` link to the hub it pinned. Anything else does nothing.
- * - Only a press on the simulator's buttons (or a tap) answers; nothing the hub sends can, and
- *   a press or touch that began before the question appeared (plus {@link TRUST_GUARD_MS}) does
- *   nothing on it ({@link accepts}).
+ * - Only a press on the simulator's buttons (or a tap on No) answers; nothing the hub sends can,
+ *   a tap never says Yes ({@link TRUST_YES_BY_TAP}), and a press or touch that began before the
+ *   question appeared (plus {@link TRUST_GUARD_MS}) does nothing on it ({@link accepts}). The
+ *   simulator draws the question at once, so it counts as seen when it is offered (the board
+ *   counts from its first lit frame).
  * - A key that differs from the one kept asks again ("Trust the new firmware key … from
  *   <hub>?"); No changes nothing. A key kept already is answered `trusted` at once.
  * - After a No the hub is not asked again until the simulator reloads (its restart) or pairs
@@ -25,6 +27,10 @@ export const TRUST_ID = "~trust-firmware";
 
 /** `shrimp_core::control::TRUST_GUARD_MS`. */
 export const TRUST_GUARD_MS = 500;
+
+/** `shrimp_core::control::TRUST_YES_BY_TAP` (the driver's decision on #194, reversible): a tap
+ * may say No on the trust question but never Yes; Yes is the right button's whole hold. */
+export const TRUST_YES_BY_TAP = false;
 
 export type TrustVia = "pairing" | "pinned" | "other";
 
@@ -145,13 +151,34 @@ export const TRUST_NAME_REFUSED = [
   "update",
 ];
 
-/** The hub's name on the trust question (`control::trust_hub_name`). */
+/** `control::trust_name_char`: the characters a name may bring to the trust question. */
+export const trustNameChar = (c: string) => /^[A-Za-z0-9 -]$/.test(c);
+
+/** `control::trust_fold`: letters and digits, lower case, look-alike digits (and l) folded. */
+const FOLD: Record<string, string> = {
+  "0": "o",
+  "1": "i",
+  l: "i",
+  "3": "e",
+  "4": "a",
+  "5": "s",
+  "7": "t",
+};
+const trustFold = (s: string) =>
+  [...s]
+    .filter((c) => /^[A-Za-z0-9]$/.test(c))
+    .map((c) => FOLD[c.toLowerCase()] ?? c.toLowerCase())
+    .join("");
+
+/** The hub's name on the trust question (`control::trust_hub_name`): "your hub" for a name with
+ * a character outside {@link trustNameChar} or one that reads like a release name. The core and
+ * this both check `crates/shrimp-core/src/update/trust-vectors.json`. */
 export function trustHubName(hub: string): string {
-  const squashed = [...hub]
-    .filter((c) => /[\p{L}\p{N}]/u.test(c))
-    .join("")
-    .toLowerCase();
-  return TRUST_NAME_REFUSED.some((w) => squashed.includes(w)) ? "your hub" : plainHub(hub, 12);
+  const folded = trustFold(hub);
+  return ![...hub].every(trustNameChar) ||
+    TRUST_NAME_REFUSED.some((w) => folded.includes(trustFold(w)))
+    ? "your hub"
+    : plainHub(hub, 12);
 }
 
 /** "Trust firmware key <fingerprint> from <hub>?" (`control::trust_widget`): No / Yes on orange. */

@@ -1154,6 +1154,8 @@ fn main() -> anyhow::Result<()> {
     // question, its answers for the hub, and whether the control centre shows it now.
     let mut trust = Trust::default();
     let mut trust_shown = false;
+    // The question's first showing woke the screen (news); a later one does not.
+    let mut trust_told = false;
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
     let mut target = empty_frame();
     let mut on_screen = target.clone();
@@ -1576,8 +1578,8 @@ fn main() -> anyhow::Result<()> {
                     log::info!("control: Pair: looking for a pairing window");
                     deferred = Some(CcEffect::Pair);
                 }
-                // Only a press on the device answers (a hold or a tap): keep the key for the hub
-                // that asked, if it is still the pinned one.
+                // Only the person on the device answers (a hold, a tap on No, or leaving on
+                // purpose): keep the key for the hub that asked, if it is still the pinned one.
                 CcEffect::Trust(yes) => {
                     trust_shown = false;
                     match with_bound!(b => trust.answer(yes, b)) {
@@ -2027,8 +2029,10 @@ fn main() -> anyhow::Result<()> {
                                 b.name()
                             );
                         }
-                        side = None;
-                        side_at = ms;
+                        // What a hold of this press answers: `side` and `side_at` take it only
+                        // if the press is not ignored (`Control::button_down`), so a second
+                        // button never moves the start of the hold under way.
+                        let mut new_side = None;
                         // The second press of a double press opens the overlay, listening, as
                         // it goes down; the rest of this press does nothing.
                         if b == Button::Middle && !woke && audio_on && double.second(ms) {
@@ -2044,7 +2048,7 @@ fn main() -> anyhow::Result<()> {
                         }
                         // While the overlay is open a hold on left or right answers nothing.
                         if b != Button::Middle && !woke && power_at.is_none() && !talk.open() {
-                            side = if cc.open && cc.page == Page::Shrimp {
+                            new_side = if cc.open && cc.page == Page::Shrimp {
                                 Some(Side::Shrimp)
                             } else if cc.open {
                                 let st = cc_status!();
@@ -2091,7 +2095,9 @@ fn main() -> anyhow::Result<()> {
                                 None
                             };
                         }
-                        if presses.down(b, ms, side.is_some(), woke) {
+                        if cc.button_down(&mut presses, b, ms, new_side.is_some(), woke) {
+                            side = new_side;
+                            side_at = ms;
                             hold_in_tiles = cc.open;
                             log::info!(
                                 "input: {} down{}",
@@ -2105,6 +2111,14 @@ fn main() -> anyhow::Result<()> {
                                     None => String::new(),
                                 }
                             );
+                        } else if cc.trusting() {
+                            // On the trust question a second button ends the hold under way
+                            // with no answer (`Control::button_down`).
+                            log::info!(
+                                "input: {} ignored (another button is down); the hold under way answers nothing",
+                                b.name()
+                            );
+                            dirty = true;
                         } else {
                             log::info!("input: {} ignored (another button is down)", b.name());
                         }
@@ -2953,7 +2967,12 @@ fn main() -> anyhow::Result<()> {
                     if pressed.is_some() {
                         dirty = true;
                     }
-                    let t0 = touch_t0.take().unwrap_or(at);
+                    // A gesture whose finger-down was not seen (it cannot be told from one that
+                    // began before the trust question): nothing at all.
+                    let Some(t0) = touch_t0.take() else {
+                        log::info!("input: touch ignored (its start is unknown)");
+                        continue;
+                    };
                     log::info!(
                         "NUM|touch|gesture|{g:?}|contact_ms={}|uptime_ms={}",
                         (at - t0) / 1000,
@@ -3135,11 +3154,21 @@ fn main() -> anyhow::Result<()> {
             dirty = true;
         }
         // The trust question (ADR 0015): shown as the control centre's page when nothing else of
-        // the OS's is asking; leaving it any way but its Yes is a No.
-        // It opens only while no button is down and no finger is on the glass; a press or a touch
-        // that began before it (plus a guard) never answers it (`Control::accepts`).
+        // the OS's is asking. Only the person answers it (`Control`: the right hold says Yes, the
+        // left hold, a tap on No, the middle hold or a flick up says No; all reach `effect!` as
+        // `CcEffect::Trust`). Closed any other way (the screen going off, the firmware putting
+        // something else up) it is not answered: it shows again, on a lit screen.
+        // It opens only while no button is down and no finger is on the glass; nothing answers it
+        // before its frame is on a lit panel, and then only a press or a touch begun a guard
+        // after that (`Control::trust_seen`, `Control::accepts`).
+        // The screen: its first showing is news (it wakes the screen like any ask); after that
+        // the normal timers, no hold of its own (a screen gone dark shows it on the next wake).
+        if trust.question().is_none() {
+            trust_told = false;
+        }
         if let Some(q) = trust.question() {
             if !trust_shown
+                && (!trust_told || (panel_awake && idle.lit(now_ms)))
                 && handover.is_none()
                 && power_at.is_none()
                 && off_until.is_none()
@@ -3158,16 +3187,18 @@ fn main() -> anyhow::Result<()> {
                     q.changed
                 );
                 cc.ask_trust(q.changed, id, now_ms);
-                idle.news(News::Attention, now_ms);
+                if !trust_told {
+                    idle.news(News::Attention, now_ms);
+                    trust_told = true;
+                }
                 trust_shown = true;
                 dirty = true;
             }
         }
         if trust_shown && !cc.trusting() {
+            // Closed without an answer (answers clear `trust_shown` in `effect!`).
             trust_shown = false;
-            if with_bound!(b => trust.answer(false, b)).is_none() {
-                log::info!("trust: the question was left: No");
-            }
+            log::info!("trust: the question closed unanswered; it shows again on a lit screen");
             dirty = true;
         }
         if cc.expired(now_ms) && !presses.busy() {
@@ -3297,11 +3328,22 @@ fn main() -> anyhow::Result<()> {
                     None => {}
                 },
                 Act::Tiles => {
-                    if !cc.accepts(side_at) {
-                        log::info!("control: a hold begun before the trust question; nothing");
-                    } else if cc.open {
-                        log::info!("control: closes (hold)");
-                        leave!(ms);
+                    if cc.open {
+                        // Leaving on purpose: on the trust question its No (`Control::leave`).
+                        match cc.leave(side_at, ms) {
+                            CcEffect::Close => {
+                                log::info!("control: closes (hold)");
+                                leave!(ms);
+                            }
+                            CcEffect::None => log::info!(
+                                "control: a hold begun before the trust question was seen; nothing"
+                            ),
+                            e => {
+                                log::info!("control: left by the hold -> {e:?}");
+                                effect!(e, ms);
+                                dirty = true;
+                            }
+                        }
                     } else {
                         log::info!("control: opens");
                         cc.open(ms);
@@ -3910,12 +3952,20 @@ fn main() -> anyhow::Result<()> {
             let t1 = now_us();
             let d = screen.show(list, Filter::Bilinear, false, false)?;
             let t2 = now_us();
+            let woke_now = waking;
             if waking {
                 waking = false;
                 if let Err(e) = screen.display_on() {
                     log::warn!("idle: display on failed: {e}");
                 }
                 idle.shown(ms_now());
+            }
+            // The trust question is on the panel: seen now, or once the fade up of a screen
+            // that was dark is over. Its guard counts from there (`Control::trust_seen`).
+            if kind == "confirm" && cc.trusting() && cc.seen.is_none() {
+                let at = ms_now() + if woke_now { idle.settings.fade } else { 0 };
+                cc.trust_seen(at);
+                log::info!("trust: the question is seen from {at} ms");
             }
             os_shown = true;
             dirty = false;

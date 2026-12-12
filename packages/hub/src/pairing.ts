@@ -178,8 +178,12 @@ export class Pairing {
        * asks "Trust firmware from <hub>?" (epic #174's task 4); null: none (no secret store).
        */
       firmwareKey?: () => Uint8Array | null;
-      /** `paired` carried the firmware key to the shrimp with this device key (update/trust.ts). */
-      onFirmwareKey?: (deviceKey: string, name: string, key: Uint8Array) => void;
+      /**
+       * `paired` went out to the shrimp with this device key, carrying this hub's firmware key
+       * (`key`) or none (null): either way what the shrimp said about a key before is gone (its
+       * new pin dropped the key it kept; update/trust.ts).
+       */
+      onFirmwareKey?: (deviceKey: string, name: string, key: Uint8Array | null) => void;
     },
   ) {}
 
@@ -299,14 +303,15 @@ export class Pairing {
   log(line: string) {
     this.say(line);
   }
-  /** @internal The firmware key `paired` carries, if any; the hub hears that it went out. */
+  /** @internal The firmware key `paired` carries, if any; the hub hears that `paired` went out,
+   * with the key or without one. */
   firmwareKeyFor(
     deviceKey: string,
     name: string,
   ): { fwkey: string; fingerprint: string } | undefined {
     const key = this.opts.firmwareKey?.() ?? null;
-    if (!key) return undefined;
     this.opts.onFirmwareKey?.(deviceKey, name, key);
+    if (!key) return undefined;
     return { fwkey: toBase64url(key), fingerprint: keyFingerprint(key) };
   }
 

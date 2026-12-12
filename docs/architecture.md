@@ -43,7 +43,8 @@
 - **Watched agents:** agents doing their own work (coding agents first) **report** their status
   (working, needs you, done, failed), their project and a headline (what they are doing, in plain
   words) through a thin integration per harness to the hub's agents API
-  (`PUT /api/agents/:id`); the hub builds the agent widget, so every harness looks the same. They
+  (`PUT /api/agents/:id`); the hub builds the agent widget, so every harness looks the same, and
+  asks the cheap role for a short headline when the reported one is too long for a pane. They
   don't compose the screen. The first is the Claude Code plugin (`integrations/claude-code/`:
   hooks, one POSIX shell script, no runtime to install; `openshrimp connect claude-code` sets it
   up). See [agents/claude-code.md](agents/claude-code.md).
@@ -405,7 +406,9 @@ configured in `brain.json` in the config dir (no keys in it); no file means no b
   turn like any other, under the same policy, at most 12 an hour. No turn runs longer than 10
   minutes; a cancel a wedged agent ignores stops its process after 10 s.
 - **The cheap role:** Claude Code with `haiku`, no tools and no MCP server at all, a fresh
-  session for every job on a warm process, no transcript kept. No caller in the hub yet;
+  session for every job on a warm process, no transcript kept. Its caller: the watched agents'
+  headlines (a headline or question longer than a pane shows whole gets a short one, never
+  waited for, cached, capped; `"agentHeadlines": false` in `brain.json` turns it off; #185).
   `openshrimp brain cheap` runs one job.
 - **Credentials:** the login belongs to the harness; the hub never reads, copies, stores or asks
   for a login or a key.
@@ -735,4 +738,4 @@ the C6 can't do it reliably). Speech-to-text runs on the hub (above, [Voice](#vo
 - How a watched agent's MCP call names its session (for a note on its own widget).
 - Reef connectivity across the internet (relay, tailnet, …).
 - The brain over a direct API (the `api` provider and the cheap role through it are configured
-  but not built) and a first caller for the cheap role.
+  but not built).

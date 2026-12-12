@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { serve, type ServeOptions } from "../server.ts";
-import { cpuSpec } from "../test-kit.ts";
+import { cpuSpec, FakeDevice, hello, waitFor } from "../test-kit.ts";
 import { TokenStore } from "../tokens.ts";
 import type { BrainEvent } from "./brain.ts";
 import { FakeBrain } from "./fake.ts";
@@ -155,5 +155,51 @@ describe("the brains in the hub", () => {
     const b = start({ assistant: { acp: { agent: "claude-code" } } });
     expect(a.made[0]!.token).not.toBe(b.made[0]!.token);
     expect(a.serving.brains.isBrainToken(b.made[0]!.token)).toBe(false);
+  });
+});
+
+describe("the agents' headlines in the hub (#185)", () => {
+  const LONG = "Can you look into why the login redirect loops on Safari again";
+  async function run(roles: unknown) {
+    const made: { token: string; brain: FakeBrain; role: string }[] = [];
+    const { serving, config, lines } = start(roles, {
+      makeBrain: (role, _config, token) => {
+        const brain = new FakeBrain(() =>
+          role === "cheap" ? [{ text: "Fix Safari login loop" }] : [],
+        );
+        made.push({ token, brain, role });
+        return brain;
+      },
+    });
+    const device = new FakeDevice(serving.hub);
+    device.send(hello());
+    const { token } = new TokenStore(config).create("plugin");
+    const put = await fetch(`${serving.url}/api/agents/s1`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ project: "openshrimp", state: "working", headline: LONG }),
+    });
+    expect(put.status).toBe(200);
+    const shown = () =>
+      (serving.hub.get("agent-s1")!.spec.elements as Record<string, { props: { text?: string } }>)
+        .headline!.props.text;
+    return { serving, made, lines, shown };
+  }
+
+  test("a cheap role: a long report gets a short headline; the reply does not wait for it", async () => {
+    const { made, shown, lines } = await run({ cheap: { acp: { agent: "claude-code" } } });
+    expect(lines.join("\n")).toContain("brain: the cheap role shortens long agent headlines");
+    await waitFor(() => shown() === "Fix Safari login loop", "the short headline");
+    expect(made.find((m) => m.role === "cheap")!.brain.sent).toHaveLength(1);
+  });
+
+  test('"agentHeadlines": false: the report\'s own text stays, nothing is sent', async () => {
+    const { made, shown } = await run({
+      cheap: { acp: { agent: "claude-code" } },
+      agentHeadlines: false,
+    });
+    await Bun.sleep(30);
+    expect(shown()).toBe("Can you look into why the login…");
+    expect(made.find((m) => m.role === "cheap")!.brain.sent).toEqual([]);
   });
 });

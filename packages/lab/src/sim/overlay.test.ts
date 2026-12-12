@@ -27,6 +27,7 @@ import {
   STOP_UNAVAILABLE,
   stop,
   RISE_MS,
+  SECOND_PRESS_MS,
   secondPress,
   shows,
   SILENCE_MS,
@@ -81,7 +82,7 @@ describe("the state machine and the buttons", () => {
   test("listening: middle sends, left dismisses, right does nothing", () => {
     const [o] = begin(createOverlay(), 0);
     expect(press(o, "bottom", 10)).toEqual([o, null]);
-    const [t, e] = press(o, "middle", 20);
+    const [t, e] = press(o, "middle", 2000);
     expect(e).toEqual({ kind: "listen-end" });
     expect(t.talk.state).toBe("thinking");
     const [c, d] = press(o, "top", 20);
@@ -457,5 +458,36 @@ describe("the link drops (the playtest)", () => {
   test("a reply or an approval just closes", () => {
     expect(isOpen(lost(showing(reply("Done.")), 10, M))).toBe(false);
     expect(isOpen(lost(showing(approval), 10, M))).toBe(false);
+  });
+});
+
+describe("after the spoken playtest (the core's tests of the same names)", () => {
+  const mine = (t: Talk): Talk => ({ ...t, mine: true, rev: 3 });
+
+  test("a double press on a reply that awaits listens, and its second press sends nothing", () => {
+    let o = showing(mine(reply("Which city are you in?", true)));
+    let e: OverlayEvent | null;
+    [o, e] = press(o, "middle", 1000);
+    expect(e).toEqual({ kind: "listen-start" });
+    [o, e] = press(o, "middle", 1140);
+    expect(e).toBeNull();
+    expect(o.talk.state).toBe("listening");
+    expect(press(o, "middle", 1000 + SECOND_PRESS_MS - 1)[1]).toBeNull();
+    o = hear(o, true, 1500);
+    expect(press(o, "middle", 4000)[1]).toEqual({ kind: "listen-end" });
+    // Right after the hub's own turn to listening, too.
+    let h = showing(mine(reply("Which city are you in?", true)));
+    [h, e] = hubTalk(h, mine({ t: "talk", state: "listening" }), 5000, M);
+    expect(e).toEqual({ kind: "listen-start" });
+    expect(press(h, "middle", 5200)[1]).toBeNull();
+  });
+
+  test("a listening shown after a reconnect listens here on a press, never sends nothing", () => {
+    const o = welcome(createOverlay(), mine({ t: "talk", state: "listening" }), 7000, M);
+    expect(o.mine).toBe(true);
+    expect(o.own).toBe(false);
+    const [l, e] = press(o, "middle", 8000);
+    expect(e).toEqual({ kind: "listen-start" });
+    expect(l.own).toBe(true);
   });
 });

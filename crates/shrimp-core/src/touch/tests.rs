@@ -681,12 +681,20 @@ fn the_overlay_takes_every_touch_as_its_presses() {
     assert_eq!(approval().touch(&tap(230.0, 5.0), 900), answer("yes"));
     assert_eq!(approval().touch(&tap(120.0, 120.0), 900), None);
     assert_eq!(approval().touch(&flick(Dir::Down, 120.0, 100.0), 900), None);
-    // Listening: the bubble sends; a flick down dismisses; elsewhere nothing.
-    let mut o = overlay(Talk::of(TalkState::Listening));
+    // Listening (this device's own listen): the bubble sends; a flick down dismisses; elsewhere
+    // nothing.
+    let mut o = Overlay::default();
+    o.begin(0);
     assert_eq!(o.touch(&tap(120.0, 20.0), 900), None);
     assert_eq!(
         o.touch(&tap(120.0, 240.0 - 72.0 - 10.0), 900),
         Some(Event::ListenEnd { text: None })
+    );
+    // A listening it only shows (the hub's after a reconnect): the tap listens here.
+    let mut o = overlay(Talk::of(TalkState::Listening));
+    assert_eq!(
+        o.touch(&tap(120.0, 240.0 - 72.0 - 10.0), 900),
+        Some(Event::ListenStart { audio: None })
     );
     let mut o = overlay(Talk::of(TalkState::Listening));
     assert_eq!(o.touch(&flick(Dir::Down, 120.0, 60.0), 900), dismiss);

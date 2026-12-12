@@ -94,7 +94,14 @@ type Num =
   | "gotMs"
   | "detailLines"
   | "detailGap"
-  | "detailRowGap";
+  | "detailRowGap"
+  | "errorMinMs"
+  | "linkWaitMs"
+  | "warn"
+  | "warnGap"
+  | "errorTextW"
+  | "oopsArm"
+  | "oopsW";
 type List = "textSizes" | "lineHeights" | "lines" | "level" | "pillX" | "grow";
 export const O = P.metrics.Overlay as Record<Num, number> & Record<List, number[]>;
 
@@ -107,6 +114,10 @@ export const CAP_CUE_MS = O.capCueMs;
 /** A middle press this soon after this device's listen began is a double press's second one. */
 export const SECOND_PRESS_MS = 2 * O.doubleMs;
 export const ERROR_MS = O.errorMs;
+/** An error stays its words' time with a bar, at least this long (design round 8). */
+export const ERROR_MIN_MS = O.errorMinMs;
+/** The link dropped while it listened or thought: the device waits this long for it. */
+export const LINK_WAIT_MS = O.linkWaitMs;
 export const RISE_MS = O.riseMs;
 export const DOT_STEP_MS = O.dotStepMs;
 export const FRAME_MS = 33;
@@ -230,6 +241,11 @@ const endsSentence = (w: string) => /[.!?…]["'”’)]*$/.test(w);
  * cannot hold the rest ends in `MORE` (`shrimp_core::overlay::fit`).
  */
 export function fit(text: string, m: Measure): Fit {
+  return fitWidth(text, m, O.textWidth);
+}
+
+/** `fit` within `width` (an error's words beside its mark: 146). */
+export function fitWidth(text: string, m: Measure, maxW: number): Fit {
   const done = (i: number, parts: string[][]): Fit => {
     const width = measured(m, O.textSizes[i]!);
     const widths = parts.map((p) => p.map(width));
@@ -242,13 +258,13 @@ export function fit(text: string, m: Measure): Fit {
     };
   };
   for (let i = 0; i < O.textSizes.length; i++) {
-    const l = wrap(text, measured(m, O.textSizes[i]!), () => O.textWidth);
+    const l = wrap(text, measured(m, O.textSizes[i]!), () => maxW);
     if (l.length <= O.lines[i]!) return done(i, [l]);
   }
   const per = O.lines[0]!;
   const width = measured(m, O.textSizes[0]!);
   const words = text.split(/\s+/).filter(Boolean);
-  const linesOf = (w: string[]) => wrap(w.join(" "), width, () => O.textWidth);
+  const linesOf = (w: string[]) => wrap(w.join(" "), width, () => maxW);
   const parts: string[][] = [];
   let i = 0;
   while (i < words.length) {
@@ -261,9 +277,10 @@ export function fit(text: string, m: Measure): Fit {
     if (parts.length + 1 >= PARTS) {
       // The last part: as much as three lines hold, then " …".
       const more = width(MORE);
-      const l = wrap(rest.join(" "), width, (k) =>
-        k + 1 === per ? O.textWidth - more : O.textWidth,
-      ).slice(0, per);
+      const l = wrap(rest.join(" "), width, (k) => (k + 1 === per ? maxW - more : maxW)).slice(
+        0,
+        per,
+      );
       l[l.length - 1] += MORE;
       parts.push(l);
       break;
@@ -312,6 +329,14 @@ export interface OverlayState {
    * review of round 8: Yes waits for the last when the bubble cut the question).
    */
   seenPages: number;
+  /** The link-lost bubble waits for the link (`LINK_LOST`, no bar). */
+  waiting: boolean;
+  /** The device's own reply that awaits (`LINK_BACK`): at its end it listens by itself. */
+  local: boolean;
+  /** An error's dim line, laid out. */
+  note: [string, number] | null;
+  /** `LINK_DOWN` laid out when the link dropped. */
+  downFit?: Fit | null;
   /** The shrimp: from (0 down, 1 up) to, starting at. */
   rise: { from: number; to: number; at: number };
   /** This device opened the conversation or sent last: its silence closes the listening. */
@@ -399,6 +424,9 @@ export function createOverlay(): OverlayState {
     got: null,
     askedAt: 0,
     seenPages: 0,
+    waiting: false,
+    local: false,
+    note: null,
     rise: { from: 0, to: 0, at: 0 },
     mine: false,
     last: false,
@@ -471,8 +499,21 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
     heard: stays ? o.heard : false,
     own: stays ? o.own : false,
     capped: o.talk.state === "thinking" && t.state === "thinking" ? o.capped : null,
-    fit: t.text && m && textual ? (quote ? quote[0] : plain) : null,
+    fit:
+      t.text && m && textual
+        ? t.state === "error"
+          ? fitWidth(t.text, m, O.errorTextW)
+          : quote
+            ? quote[0]
+            : plain
+        : null,
     ask,
+    waiting: false,
+    local: false,
+    note:
+      t.state === "error" && t.note && m
+        ? cutTo(t.note, O.textWidth, measured(m, O.textSizes[1]!))
+        : null,
     detail: newQuestion ? null : o.detail,
     seenPages: asks ? 0 : o.seenPages,
     got: t.state === "thinking" ? o.got : null,
@@ -502,9 +543,17 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
 /** A reply with no text: the nod (N1). */
 export const nod = (o: OverlayState) => o.talk.state === "reply" && !o.talk.text;
 /** The bubble goes on by itself: a reply with words (with its bar), or the nod. */
-export const timed = (o: OverlayState) => o.talk.state === "reply" && (o.fit !== null || nod(o));
+export const timed = (o: OverlayState) =>
+  o.talk.state === "reply"
+    ? o.fit !== null || nod(o)
+    : o.talk.state === "error" && o.fit !== null && !o.waiting;
 const parts = (o: OverlayState) => o.fit?.parts.length ?? 0;
-const partNow = (o: OverlayState) => (o.fit ? partMs(o.fit, o.clock.part) : NOD_MS);
+const partNow = (o: OverlayState) =>
+  o.talk.state === "error"
+    ? Math.max(showMs(o.talk.text ?? ""), ERROR_MIN_MS)
+    : o.fit
+      ? partMs(o.fit, o.clock.part)
+      : NOD_MS;
 const elapsed = (o: OverlayState, now: number) => Math.max(0, (o.clock.held ?? now) - o.clock.at);
 
 /** How far the bar of the part on show has filled at `now` (0…1, in 100 ms steps), or null. */
@@ -599,7 +648,7 @@ function holdOff(o: OverlayState, now: number): OverlayState {
  * that rests holds it (`shrimp_core::overlay::Overlay::finger`).
  */
 export function finger(o: OverlayState, down: boolean, now: number): OverlayState {
-  if (down && timed(o) && !nod(o))
+  if (down && timed(o) && !nod(o) && o.talk.state === "reply")
     return holdOn({ ...o, clock: { ...o.clock, finger: true } }, now);
   if (!down && o.clock.finger) return holdOff({ ...o, clock: { ...o.clock, finger: false } }, now);
   return o;
@@ -630,6 +679,9 @@ function tick(o: OverlayState, now: number): [OverlayState, OverlayEvent | null]
   const d = partNow(o);
   if (elapsed(o, now) < d) return [o, null];
   if (o.clock.part + 1 < parts(o)) return [nextPart(o, o.clock.at + d), null];
+  // An error goes, saying nothing; the device's own "I'm back" opens the microphone itself.
+  if (o.talk.state === "error") return [set(o, IDLE, now), null];
+  if (o.local) return begin(o, now);
   if (o.talk.awaits) {
     if (o.clock.said) return [o, null];
     return [{ ...o, clock: { ...o.clock, said: true } }, paced(o, "shown")];
@@ -691,12 +743,17 @@ export function hubTalk(
   return [next, starts ? { kind: "listen-start" } : null];
 }
 
-/** The bubble when the link drops while the shrimp listens or thinks (`LINK_LOST`). */
-export const LINK_LOST = "I lost the connection. Try again.";
+/** The bubble when the link drops while the shrimp listens or thinks: it waits for the link. */
+export const LINK_LOST = "I lost the connection. One moment.";
+/** The link came back in time: a reply that awaits, then the microphone opens by itself. */
+export const LINK_BACK = "I'm back. Say it again?";
+/** The link stayed down: an error that goes by itself. */
+export const LINK_DOWN = "Still no connection. Try again later.";
 
 /**
- * The link to the hub dropped: listening or thinking, the calm error bubble says so (and closes
- * after `ERROR_MS` by itself); anything else closes (the hub sends its state again).
+ * The link to the hub dropped (`shrimp_core::overlay::Overlay::lost`): listening or thinking,
+ * the bubble says so and waits `LINK_WAIT_MS` (no bar); then `LINK_DOWN` (`poll`), or
+ * `LINK_BACK` when the link is back in time (`welcome`). Anything else closes.
  */
 export function lost(o: OverlayState, now: number, m: Measure): OverlayState {
   const s = o.talk.state;
@@ -704,6 +761,8 @@ export function lost(o: OverlayState, now: number, m: Measure): OverlayState {
     return {
       ...set({ ...o, speech: false }, { t: "talk", state: "error", text: LINK_LOST }, now, m),
       mine: false,
+      waiting: true,
+      downFit: fitWidth(LINK_DOWN, m, O.errorTextW),
     };
   return set({ ...o, speech: false }, IDLE, now, m);
 }
@@ -717,6 +776,13 @@ export function lost(o: OverlayState, now: number, m: Measure): OverlayState {
 export function welcome(o: OverlayState, t: Talk | null, now: number, m: Measure): OverlayState {
   const lost = o.talk.state === "error";
   const base = { ...o, hubRev: t?.rev ?? null };
+  // Back within the wait, the hub with nothing on: "I'm back. Say it again?", then the mic.
+  if (o.waiting && (!t || t.state === "idle"))
+    return {
+      ...set(base, { t: "talk", state: "reply", text: LINK_BACK, awaits: true }, now, m),
+      local: true,
+      mine: true,
+    };
   if (t && !(lost && t.state === "idle")) return hubTalk(base, t, now, m)[0];
   if (t || lost) return base;
   return hubTalk(base, IDLE, now, m)[0];
@@ -738,8 +804,10 @@ export function begin(o: OverlayState, now: number): [OverlayState, OverlayEvent
 
 /** The bubble for a `stop` `refused` (the hub's `TALK_REFUSED`, `shrimp_core::overlay`). */
 export const STOP_REFUSED = "I can't talk over this link yet.";
-/** The bubble for a `stop` `unavailable` (the hub's `voiceOff`, `shrimp_core::overlay`). */
-export const STOP_UNAVAILABLE = "Voice isn't set up on my hub yet.";
+/** The bubble for a `stop` `unavailable` (the hub's `voiceOff`), `VOICE_SETUP` under it. */
+export const STOP_UNAVAILABLE = "Voice isn't set up yet.";
+/** Where to set voice up: the dim line under `STOP_UNAVAILABLE`. */
+export const VOICE_SETUP = "openshrimp voice setup";
 
 /**
  * The hub's `stop` (voice, epic #102; `shrimp_core::overlay::Overlay::stop`): every reason ends a
@@ -767,7 +835,8 @@ export function stop(
   }
   const text = reason === "refused" ? STOP_REFUSED : STOP_UNAVAILABLE;
   if (s !== "listening" && s !== "thinking") return quiet;
-  return set(quiet, { t: "talk", state: "error", text }, now, m);
+  const note = reason === "unavailable" ? { note: VOICE_SETUP } : {};
+  return set(quiet, { t: "talk", state: "error", text, ...note }, now, m);
 }
 
 /** Speech heard or not (the typed sentence); when it stops, the silence counts again. */
@@ -867,6 +936,8 @@ export function press(
     case "thinking":
       return b === "top" ? dismiss(o, now) : [o, null];
     case "reply":
+      // The device's own "I'm back": nothing to tell the hub.
+      if (b === "top" && o.local) return [set(o, IDLE, now), null];
       if (b === "top") return dismiss(o, now);
       if (awaits) return b === "middle" ? begin(o, now) : [o, null];
       // The nod: left and right send it away, middle does nothing.
@@ -916,9 +987,16 @@ export function press(
       ];
     }
     case "error":
+      // Middle listens again, but while the link-lost bubble waits or where listening cannot
+      // work; left and right close.
+      if (b === "middle") return listensAgain(o) ? begin(o, now) : [o, null];
       return [set(o, IDLE, now), null];
   }
 }
+
+/** The middle button listens again on this error (`shrimp_core::overlay`). */
+const listensAgain = (o: OverlayState) =>
+  !o.waiting && ![STOP_REFUSED, STOP_UNAVAILABLE, LINK_DOWN].includes(o.talk.text ?? "");
 
 /** The bubble while listening (its rectangle without the ring): a tap on it sends. */
 export function listeningBubble(capBar = false): { x: number; y: number; w: number; h: number } {
@@ -991,7 +1069,12 @@ export function touch(
 export function poll(o: OverlayState, now: number): [OverlayState, OverlayEvent | null] {
   if (o.talk.state === "listening" && o.mine && !o.speech && now - o.since >= SILENCE_MS)
     return dismiss(o, now);
-  if (o.talk.state === "error" && now - o.since >= ERROR_MS) return [set(o, IDLE, now), null];
+  if (o.talk.state === "error" && o.waiting && now - o.since >= LINK_WAIT_MS) {
+    const down = set(o, { t: "talk", state: "error", text: LINK_DOWN }, now);
+    return [{ ...down, fit: o.downFit ?? null }, null];
+  }
+  if (o.talk.state === "error" && !o.waiting && !timed(o) && now - o.since >= partNow(o))
+    return [set(o, IDLE, now), null];
   if (timed(o)) return tick(o, now);
   return [o, null];
 }
@@ -1020,7 +1103,7 @@ export function nextAt(o: OverlayState, now: number): number | null {
       return due.length ? Math.min(...due) : null;
     }
     case "error":
-      return o.since + ERROR_MS;
+      return o.waiting ? o.since + LINK_WAIT_MS : timed(o) ? tickAt(o, now) : o.since + partNow(o);
     default:
       if (paged(o)) {
         const [p, at] = page(o, now);
@@ -1036,9 +1119,10 @@ export function nextAt(o: OverlayState, now: number): number | null {
 
 /** A draw in design units, in paint order. */
 export type OverlayDraw =
+  | { kind: "line"; x1: number; y1: number; x2: number; y2: number; width: number }
   | {
       kind: "glyph";
-      glyph: "assistant" | "talkTail" | "mic" | "markCheck" | "holdBack";
+      glyph: "assistant" | "talkTail" | "mic" | "markCheck" | "holdBack" | "badgeWarning";
       x: number;
       y: number;
       size: number;
@@ -1081,7 +1165,12 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
     const r = k * (o.talk.state === "listening" ? O.eyeListen : O.eyeTalk);
     const cx = O.shrimpX + O.eyeX * k;
     const cy = top + O.eyeY * k;
-    out.push({ kind: "rect", x: cx - r, y: cy - r, w: 2 * r, h: 2 * r, r, fill: K });
+    if (o.talk.state === "error") {
+      // Oops (E3): the eye is the kit's cross.
+      const [a, lw] = [O.oopsArm * k, O.oopsW * k];
+      out.push({ kind: "line", x1: cx - a, y1: cy - a, x2: cx + a, y2: cy + a, width: lw });
+      out.push({ kind: "line", x1: cx + a, y1: cy - a, x2: cx - a, y2: cy + a, width: lw });
+    } else out.push({ kind: "rect", x: cx - r, y: cy - r, w: 2 * r, h: 2 * r, r, fill: K });
   }
   if (!isOpen(o) || up < 1) return out;
 
@@ -1178,6 +1267,46 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         lineHeight: O.lineHeights[1]!,
         color: DIM_ON_WHITE,
       });
+  } else if (state === "error" && o.fit) {
+    // E2: the warning mark leads the words, centred between the top edge and the bar (the
+    // bottom edge while it waits).
+    const f = o.fit;
+    const tx = ix + O.warn + O.warnGap;
+    f.parts[0]!.forEach((text, i) =>
+      out.push({
+        kind: "text",
+        text,
+        x: tx,
+        y: iy + i * f.lineHeight,
+        size: f.size,
+        lineHeight: f.lineHeight,
+        color: K,
+      }),
+    );
+    let below = iy + fitLines(f) * f.lineHeight;
+    if (o.note) {
+      below += O.askGap;
+      const [size, lh] = [O.textSizes[1]!, O.lineHeights[1]!];
+      out.push({
+        kind: "text",
+        text: o.note[0],
+        x: ix,
+        y: below,
+        size,
+        lineHeight: lh,
+        color: DIM_ON_WHITE,
+      });
+      below += lh;
+    }
+    const barTop = withBar ? below + O.barGap : y + h;
+    out.push({
+      kind: "glyph",
+      glyph: "badgeWarning",
+      x: ix,
+      y: iconY(y, barTop, O.warn),
+      size: O.warn,
+    });
+    if (withBar) segments(out, ix, barTop, cw, 1, 0, bar(o, now) ?? 0);
   } else if (state === "approval" && o.detail !== null && o.ask) {
     // The detail: every labelled line whole at 15, wrapped, in pages of four rows; a bar counts
     // the pages (the middle button turns them, then goes back).
@@ -1367,6 +1496,15 @@ function content(o: OverlayState, now: number): [number, number] {
       ? [Math.max(O.dotsW, o.capped), O.dotsH + O.noteGap + O.lineHeights[1]!]
       : [O.dotsW, O.dotsH];
   if (nod(o)) return [O.nodW, O.nodH];
+  if (state === "error" && o.fit) {
+    const f = o.fit;
+    const bar = timed(o) ? O.barGap + O.barH : 0;
+    const note = o.note ? O.askGap + O.lineHeights[1]! : 0;
+    return [
+      Math.max(O.warn + O.warnGap + f.w, o.note?.[1] ?? 0, bar ? O.barMinW : 0),
+      fitLines(f) * f.lineHeight + note + bar,
+    ];
+  }
   if (state === "approval" && o.detail !== null && o.ask) {
     // As many rows as the fullest page; a bar counts the pages.
     const n = Math.max(0, ...o.ask.pages.map((p) => p.length));

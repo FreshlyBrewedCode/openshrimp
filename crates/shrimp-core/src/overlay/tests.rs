@@ -177,11 +177,32 @@ fn an_approval_takes_left_for_no_and_right_for_yes_with_its_id() {
 }
 
 #[test]
-fn an_error_goes_on_any_press_and_says_nothing() {
-    for b in [Button::Top, Button::Middle, Button::Bottom] {
-        let mut o = showing(Talk::with_text(TalkState::Error, "I can't talk here yet."));
+fn an_error_closes_on_left_and_right_and_middle_listens_again() {
+    // Design round 8: nearly every error ends in "try again"; the middle button is the talk
+    // button.
+    for b in [Button::Top, Button::Bottom] {
+        let mut o = showing(Talk::with_text(
+            TalkState::Error,
+            "My brain didn't answer. Try again?",
+        ));
         assert_eq!(o.press(b, 10), None);
         assert!(!o.open());
+    }
+    let mut o = showing(Talk::with_text(
+        TalkState::Error,
+        "My brain didn't answer. Try again?",
+    ));
+    assert_eq!(
+        o.press(Button::Middle, 10),
+        Some(Event::ListenStart { audio: None })
+    );
+    assert_eq!(o.talk().state, TalkState::Listening);
+    // Not where listening cannot work: this link may not talk, voice is not set up, the link
+    // stayed down.
+    for t in [STOP_REFUSED, STOP_UNAVAILABLE, LINK_DOWN] {
+        let mut o = showing(Talk::with_text(TalkState::Error, t));
+        assert_eq!(o.press(Button::Middle, 10), None);
+        assert_eq!(o.talk().state, TalkState::Error);
     }
 }
 
@@ -251,13 +272,69 @@ fn listening_after_a_reply_that_awaits_times_out_on_the_device_that_sent() {
 }
 
 #[test]
-fn an_error_closes_after_5_s_and_says_nothing() {
-    let mut o = showing(Talk::with_text(TalkState::Error, "I can't talk here yet."));
-    assert_eq!(o.next_at(RISE_MS), Some(ERROR_MS));
-    assert_eq!(o.poll(ERROR_MS - 1), None);
+fn an_error_stays_its_words_time_with_a_bar_at_least_3_s_and_says_nothing() {
+    assert_eq!(ERROR_MIN_MS, 3000);
+    let short = "I can't talk here yet.";
+    assert!(show_ms(short) < ERROR_MIN_MS);
+    let mut o = showing(Talk::with_text(TalkState::Error, short));
+    assert_eq!(o.bar(RISE_MS), Some(0.0));
+    assert_eq!(o.poll(RISE_MS + ERROR_MIN_MS - 1), None);
     assert!(o.open());
-    assert_eq!(o.poll(ERROR_MS), None);
+    assert_eq!(o.poll(RISE_MS + ERROR_MIN_MS), None);
     assert!(!o.open());
+    let long = "Still no connection. Try again later.";
+    let mut o = showing(Talk::with_text(TalkState::Error, long));
+    assert_eq!(o.poll(RISE_MS + show_ms(long) - 1), None);
+    assert!(o.open());
+    assert_eq!(o.poll(RISE_MS + show_ms(long)), None);
+    assert!(!o.open());
+}
+
+#[test]
+fn an_error_leads_with_the_warning_mark_and_the_shrimp_says_oops() {
+    let o = showing(Talk::with_text(
+        TalkState::Error,
+        "My brain didn't answer. Try again?",
+    ));
+    let l = drawn(&o, RISE_MS + 10);
+    assert_eq!(
+        glyphs(&l),
+        vec![GlyphId::Assistant, GlyphId::TalkTail, GlyphId::BadgeWarning]
+    );
+    // The eye is a cross (two strokes), not the round eye.
+    let quads = l
+        .cmds
+        .iter()
+        .filter(|c| matches!(c, Cmd::Quad { .. }))
+        .count();
+    assert_eq!(quads, 2);
+    // The words start 28 right of the text's edge (the mark, 8); the mark sits between the
+    // bubble's top edge and the bar (the icon rule).
+    let ((_, _), b) = o.bubble(RISE_MS + 10);
+    let mark = l
+        .cmds
+        .iter()
+        .find_map(|c| match c {
+            Cmd::Glyph {
+                glyph: GlyphId::BadgeWarning,
+                rect,
+                ..
+            } => Some(*rect),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(mark.x, to_fx(b.x + O.pad_x, SCALE));
+    let f = o.fit().unwrap();
+    let bar_top = b.y + O.pad_y + f.lines() as f32 * f.line_height + O.bar_gap;
+    assert!((mark.y - to_fx(icon_y(b.y, bar_top, O.warn), SCALE)).abs() <= 16);
+    assert!(f.w <= O.error_text_w);
+    // "Voice isn't set up yet." says where to fix it, in the dim line.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.stop(StopReason::Unavailable, 100, &M);
+    let t = texts(&drawn(&o, 100 + RISE_MS));
+    assert_eq!(t.last().map(String::as_str), Some(VOICE_SETUP));
+    assert_eq!(t[..t.len() - 1].join(" "), STOP_UNAVAILABLE);
 }
 
 // ---------- the shrimp's rise ----------
@@ -739,12 +816,16 @@ fn a_stop_refused_or_unavailable_shows_the_calm_error_and_closes_by_itself() {
         assert_eq!(o.begin(0), Event::ListenStart { audio: None });
         o.hear(true, 100);
         o.stop(reason, 200, &M);
-        assert_eq!(o.talk(), &Talk::with_text(TalkState::Error, text));
+        assert_eq!(o.talk().state, TalkState::Error);
+        assert_eq!(o.talk().text.as_deref(), Some(text));
         assert!(o.fit().is_some());
         // Capturing stopped: no speech is heard any more.
         assert!(!o.speech);
-        assert_eq!(o.next_at(1000), Some(200 + ERROR_MS));
-        assert_eq!(o.poll(200 + ERROR_MS), None);
+        // Its clock starts once the bubble shows (the shrimp still rising from the double press).
+        let end = RISE_MS + show_ms(text).max(ERROR_MIN_MS);
+        assert_eq!(o.poll(end - 1), None);
+        assert!(o.open());
+        assert_eq!(o.poll(end), None);
         assert!(!o.open());
     }
 }
@@ -906,13 +987,13 @@ fn welcome_shows_the_truth_after_a_reconnect() {
     o.welcome(Some(owned(Talk::idle(), false, 900)), 100, &M);
     assert!(!o.open());
     assert_eq!(o.hub_rev(), Some(900));
-    // The link lost while thinking: the bubble says so; a hub that says idle leaves it its 5 s.
+    // The link lost while thinking: the bubble waits; back with the hub idle: "I'm back".
     let mut o = Overlay::default();
     o.begin(0);
     o.press(Button::Middle, 100);
     o.lost(200, &M);
     o.welcome(Some(owned(Talk::idle(), false, 5)), 300, &M);
-    assert_eq!(o.talk().text.as_deref(), Some(LINK_LOST));
+    assert_eq!(o.talk().text.as_deref(), Some(LINK_BACK));
     // The hub still on it (the link dropped, not the hub): the truth at once, this device's.
     let mut o = Overlay::default();
     o.begin(0);
@@ -921,7 +1002,7 @@ fn welcome_shows_the_truth_after_a_reconnect() {
     o.welcome(Some(owned(Talk::of(TalkState::Thinking), true, 6)), 300, &M);
     assert_eq!(o.talk().state, TalkState::Thinking);
     assert!(o.mine());
-    // An older hub (no talk in welcome): closes, but the link-lost bubble stays its 5 s.
+    // An older hub (no talk in welcome): closes, but after the link-lost wait it is back too.
     let mut o = showing(reply("On it.", false));
     o.welcome(None, 100, &M);
     assert!(!o.open());
@@ -930,7 +1011,7 @@ fn welcome_shows_the_truth_after_a_reconnect() {
     o.begin(0);
     o.lost(10, &M);
     o.welcome(None, 20, &M);
-    assert_eq!(o.talk().state, TalkState::Error);
+    assert_eq!(o.talk().text.as_deref(), Some(LINK_BACK));
 }
 
 #[test]
@@ -1074,7 +1155,8 @@ fn another_devices_listen_makes_the_exchange_theirs() {
 // ---------- the link drops (the playtest) ----------
 
 #[test]
-fn the_link_dropping_while_listening_or_thinking_says_so_and_closes_by_itself() {
+fn the_link_dropping_while_listening_or_thinking_waits_10_s_then_says_it_is_still_down() {
+    assert_eq!(LINK_WAIT_MS, 10_000);
     for state in [TalkState::Listening, TalkState::Thinking] {
         let mut o = Overlay::default();
         o.begin(0);
@@ -1083,12 +1165,25 @@ fn the_link_dropping_while_listening_or_thinking_says_so_and_closes_by_itself() 
         }
         o.lost(2000, &M);
         assert_eq!(o.talk(), &Talk::with_text(TalkState::Error, LINK_LOST));
-        assert!(o.fit().is_some());
+        assert!(o.waiting());
+        // No bar: it waits. Middle does nothing; the mark leads it.
+        assert_eq!(o.bar(2000 + RISE_MS), None);
+        assert_eq!(o.press(Button::Middle, 2100), None);
         let l = drawn(&o, 2000 + RISE_MS);
-        assert_eq!(glyphs(&l), vec![GlyphId::Assistant, GlyphId::TalkTail]);
-        // It closes by itself after 5 s and says nothing (the hub is not there).
-        assert_eq!(o.next_at(2100), Some(2000 + ERROR_MS));
-        assert_eq!(o.poll(2000 + ERROR_MS), None);
+        assert_eq!(
+            glyphs(&l),
+            vec![GlyphId::Assistant, GlyphId::TalkTail, GlyphId::BadgeWarning]
+        );
+        assert_eq!(o.next_at(2100), Some(2000 + LINK_WAIT_MS));
+        assert_eq!(o.poll(2000 + LINK_WAIT_MS - 1), None);
+        // Still down: the second bubble, with its bar, which goes by itself.
+        assert_eq!(o.poll(2000 + LINK_WAIT_MS), None);
+        assert_eq!(o.talk().text.as_deref(), Some(LINK_DOWN));
+        assert!(!o.waiting());
+        assert!(o.fit().is_some());
+        let t = 2000 + LINK_WAIT_MS;
+        assert_eq!(o.bar(t), Some(0.0));
+        assert_eq!(o.poll(t + show_ms(LINK_DOWN)), None);
         assert!(!o.open());
     }
     // A reply, an approval or an error just closes (the hub sends its state again).
@@ -1436,21 +1531,32 @@ fn a_press_on_a_listening_the_hub_returned_to_after_an_approval_listens_here() {
 }
 
 #[test]
-fn the_link_lost_while_listening_says_so_and_a_double_press_listens_again_once_it_is_back() {
+fn the_link_back_in_time_asks_again_and_the_microphone_opens_by_itself() {
     let mut o = Overlay::default();
     o.begin(0);
     o.hear(true, 1000);
     o.lost(2000, &M);
     assert_eq!(o.talk().text.as_deref(), Some(LINK_LOST));
     assert!(!o.own());
-    // Back: the hub says idle; the bubble stays its 5 s, then closes by itself.
-    o.welcome(Some(owned(Talk::idle(), false, 9)), 3000, &M);
-    assert_eq!(o.talk().text.as_deref(), Some(LINK_LOST));
-    assert_eq!(o.poll(2000 + ERROR_MS), None);
-    assert!(!o.open());
-    // The double press opens it again.
-    assert_eq!(o.begin(8000), Event::ListenStart { audio: None });
+    // Back within the wait, the hub idle: "I'm back. Say it again?", a reply that awaits with
+    // its bar running into the microphone.
+    o.welcome(Some(owned(Talk::idle(), false, 9)), 5000, &M);
+    assert_eq!(o.talk().text.as_deref(), Some(LINK_BACK));
+    assert!(o.talk().awaits);
+    assert!(glyphs(&drawn(&o, 5000)).contains(&GlyphId::Mic));
+    // Its bar runs out: the microphone opens by itself (no hub said it).
+    let end = 5000 + show_ms(LINK_BACK);
+    assert_eq!(o.poll(end - 1), None);
+    assert_eq!(o.poll(end), Some(Event::ListenStart { audio: None }));
     assert!(o.own());
+    assert_eq!(o.talk().state, TalkState::Listening);
+    // Or the middle button at once; left closes it and tells the hub nothing.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.lost(100, &M);
+    o.welcome(Some(owned(Talk::idle(), false, 9)), 500, &M);
+    assert_eq!(o.press(Button::Top, 600), None);
+    assert!(!o.open());
 }
 
 /// The cap's bar under the waves: its track and fill (4 high), as (x, w) in 1/16 px.

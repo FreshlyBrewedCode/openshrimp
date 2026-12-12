@@ -1213,12 +1213,12 @@ language`, read by the hub at start; a bad file is logged and counts as `auto`; 
   disk space first (the download plus 1 GB), checks files already there instead of fetching them
   again, and writes `ready.json` last. The hub never fetches anything itself: without the files
   it starts as before, a device that wants to talk gets `stop` `unavailable` and the bubble
-  "Voice isn't set up on my hub yet.", and the banner and `GET /health` (`voice`) say so. A hub
+  "Voice isn't set up yet." (with the dim line "openshrimp voice setup", `talk.note`), and the banner and `GET /health` (`voice`) say so. A hub
   picks up a new setup at its next start.
 - **The flow:** `listen-start` with a `format` shows `listening` and warms speech to text; the
   hub takes the listen (its `ack`) **at once, never waiting for the model**: the first listen
   after a start or an idle stop loads it while the frames wait in memory, and a model that fails
-  to load is said at `listen-end` ("Sorry, I couldn't listen just now."). The frames go into the
+  to load is said at `listen-end` ("I couldn't hear you just now. Try again?"). The frames go into the
   intake (`intake.ts`: in order, gaps and repeats counted, nothing cut from the start: the board
   drops its codec's settling itself, at most 30 s); `listen-end` shows `thinking`, the voice
   detector finds the speech (none: the overlay closes quietly, nothing goes to the brain; when
@@ -1247,7 +1247,7 @@ language`, read by the hub at start; a bad file is logged and counts as `auto`; 
   as base64 in memory. It **starts on the first `listen-start`** and loads while the person
   speaks (~2.2 s on this machine), stays while used, and **stops after 10 idle minutes**
   (`serve --voice-idle <minutes>`, env `OPENSHRIMP_VOICE_IDLE`). A worker that dies fails its
-  sentence ("Sorry, I couldn't listen just now.") and the next listen starts a new one. 4
+  sentence ("I couldn't hear you just now. Try again?") and the next listen starts a new one. 4
   recognizer threads (fewer on a smaller machine).
 - **Nix:** sherpa-onnx's prebuilt addon (`sherpa-onnx-node`, pinned; its Linux build ships
   `libonnxruntime.so` and `libsherpa-onnx-c-api.so`, ~33 MB in `node_modules`) links

@@ -373,7 +373,11 @@ describe("voice: set up or not, and who may send audio", () => {
     const env = await start({ speech: null });
     env.speak(tone(1000));
     expect(env.device.of("stop")).toEqual([{ t: "stop", reason: "unavailable" }]);
-    expect(env.talk()).toMatchObject({ state: "error", text: BUBBLES.voiceOff });
+    expect(env.talk()).toMatchObject({
+      state: "error",
+      text: BUBBLES.voiceOff,
+      note: BUBBLES.voiceSetup,
+    });
     expect(env.serving.voice.state()).toBe("not-set-up");
     // Everything else works: a typed sentence still reaches the brain.
     env.clock.advance(10_000);

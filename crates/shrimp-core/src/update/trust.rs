@@ -743,6 +743,21 @@ mod tests {
         }
     }
 
+    // Second review of #194: the refused-word rule matches the name's letters as typed, so a
+    // release-like name in look-alike letters (a zero for the O, Cyrillic О or е) passes and is
+    // shown on the trust question as the hub's name.
+    #[test]
+    fn review2_a_release_like_name_in_look_alike_letters_shows_as_your_hub() {
+        for hub in [
+            "0penShrimp",
+            "\u{41e}penShrimp",
+            "R\u{435}lease",
+            "Shr1mpOS",
+        ] {
+            assert_eq!(control::trust_hub_name(hub), "your hub", "{hub:?}");
+        }
+    }
+
     /// One scripted exchange (`trust-exchange.json`), recorded from this machine and the binding
     /// as the firmware keeps it (`h0_fwkey` dropped when a pin is written, kept after a Yes): the
     /// hub's offers (over the pinned link, at pairing, or anywhere else), the panel's presses,

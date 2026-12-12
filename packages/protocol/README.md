@@ -759,6 +759,11 @@ amendment 2). A device that does not know `dots` ignores it. It lives here so th
 Schemas of both directions, generated from the Zod schemas by `bun run generate` (a test fails
 when they are stale).
 
+The firmware manifest's test vectors live with the Rust crate,
+[`crates/shrimp-manifest/tests/vectors.json`](../../crates/shrimp-manifest/tests/vectors.json),
+and `src/manifest.test.ts` reads them (the byte layout: the crate's
+[README](../../crates/shrimp-manifest/README.md)).
+
 ## TypeScript API
 
 `DeviceMessage`, `HubMessage` and each message's Zod schema; `parseDeviceMessage`,
@@ -768,4 +773,7 @@ sign-in (`src/sign-in.ts`, no crypto library): `signInPayload` (with `context` f
 separator; `nonce` is `h` in version 3), `toBase64url`/`fromBase64url`, `formatFingerprint` (of a
 SHA-256 digest) and the byte lengths. The link itself (handshakes, sealing, the PAKE) is
 `@openshrimp/link`. The hub's verifier and a reference
-signing client are in `packages/hub` (`device-auth.ts`, `test-kit.ts`).
+signing client are in `packages/hub` (`device-auth.ts`, `test-kit.ts`). The firmware manifest
+(`src/manifest.ts`, ADR 0015, no crypto library): `encodeManifest`, `readManifest` (with the
+reason bytes are not one), `decodeManifest`, `manifestSignedBytes`, the byte lengths, the board,
+layout and chip names; signing and checking it are the hub's (`packages/hub/src/update/manifest.ts`).

@@ -199,6 +199,18 @@ enum Raw {
     Pairing {
         open: bool,
     },
+    /// A firmware update over the air (ADR 0015): the offer, with the signed manifest.
+    Update {
+        id: u32,
+        #[serde(default)]
+        manifest: String,
+        #[serde(default)]
+        origin: String,
+    },
+    #[serde(rename = "update-cancel")]
+    UpdateCancel {
+        id: u32,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -410,6 +422,14 @@ pub enum HubMessage {
     Pairing {
         open: bool,
     },
+    /// A firmware update over the air (ADR 0015, [`crate::update`]): the hub's offer. It is
+    /// always answered: a manifest that is not base64url reads as no manifest (refused
+    /// `manifest`), an origin this core does not know as `auto` ([`crate::update::Origin::from_wire`]).
+    Update(crate::update::Offer),
+    /// The hub withdrew the offer `id`.
+    UpdateCancel {
+        id: u32,
+    },
     /// A message type this core does not know (a newer hub): ignore it.
     Unknown,
 }
@@ -484,6 +504,16 @@ impl HubMessage {
                 .map(HubMessage::Stop)
                 .unwrap_or(HubMessage::Unknown),
             Raw::Pairing { open } => HubMessage::Pairing { open },
+            Raw::Update {
+                id,
+                manifest,
+                origin,
+            } => HubMessage::Update(crate::update::Offer {
+                id,
+                manifest: crate::sign_in::from_base64url(&manifest).unwrap_or_default(),
+                origin: crate::update::Origin::from_wire(&origin),
+            }),
+            Raw::UpdateCancel { id } => HubMessage::UpdateCancel { id },
             Raw::Unknown => HubMessage::Unknown,
         })
     }

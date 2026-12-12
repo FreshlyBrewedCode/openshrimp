@@ -827,6 +827,70 @@ mod tests {
         assert!(c.accepts(0));
     }
 
+    // The trust question meets round 8's overlay: the firmware opens it only once the overlay is
+    // closed and no button or finger is down, and it counts from when it is seen; a press or a
+    // touch begun while an approval was on screen (meant for it) never answers it, whichever
+    // way it ends. The other way round, an approval under the question: see the overlay's
+    // `a_question_covered_by_another_screen_takes_no_input_begun_while_covered`.
+    #[test]
+    fn an_input_begun_on_an_overlay_approval_never_answers_the_trust_question() {
+        use crate::overlay::{Overlay, QuestionGuard};
+        use crate::protocol::{Talk, TalkState};
+        use crate::touch::Gesture;
+        let m = &crate::font::FontMeasure;
+        let st = st();
+        // An approval up at 0; right goes down on it at 1000 and is still down when the
+        // approval goes (the hub answered it elsewhere) at 1200.
+        let mut o = Overlay::default();
+        let approval = Talk {
+            approval: Some("q1".into()),
+            no: Some("No".into()),
+            yes: Some("Yes".into()),
+            ..Talk::of(TalkState::Approval)
+        };
+        o.hub(approval, 0, m);
+        assert!(o.open());
+        let began = 1000;
+        // The question opens at 1300 and is seen at 1350.
+        let mut c = Control::default();
+        ask_unseen(&mut c, 1300);
+        c.trust_seen(1350);
+        // The hold begun on the approval: neither Yes, nor No, nor leaving.
+        assert_eq!(
+            c.answer_from(1, began, began + crate::press::SIDE_MS, &st),
+            Effect::None
+        );
+        assert_eq!(
+            c.answer_from(0, began, began + crate::press::SIDE_MS, &st),
+            Effect::None
+        );
+        assert_eq!(c.leave(began, 2400), Effect::None);
+        // A finger that landed on the approval's pill and lifted on the question's No: nothing.
+        let w = control::trust_widget("Den", false, &crate::update::manifest::key_id(&K1));
+        let f = control::confirm_frame_of(&w);
+        let (_, [no, _]) = crate::touch::target::options(&f.panes[0], &w, 0, m).unwrap();
+        let no = Gesture::Tap {
+            x: no.x + 10.0,
+            y: no.y + 10.0,
+        };
+        assert_eq!(
+            crate::touch::rules::control(&mut c, &no, began, 1500, &st, m),
+            Effect::None
+        );
+        // Even an input begun after the approval's own guard, but before the question's: nothing.
+        assert!(began + QuestionGuard::MS < 1350 + control::TRUST_GUARD_MS);
+        assert_eq!(
+            c.answer_from(1, 1700, 1700 + crate::press::SIDE_MS, &st),
+            Effect::None
+        );
+        assert!(c.trusting());
+        // Begun on the question, the guard after it was seen: it answers.
+        assert_eq!(
+            c.answer_from(1, 1850, 1850 + crate::press::SIDE_MS, &st),
+            Effect::Trust(true)
+        );
+    }
+
     // Second review of #194: what counts as leaving (a No) is decided here, not in the firmware.
     #[test]
     fn review2_only_leaving_on_purpose_is_a_no() {

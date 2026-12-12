@@ -85,5 +85,12 @@ R7Splash 920 6274
 R7TouchOptions 920 3916
 R7TouchRules 920 4298
 R7TouchTargets 920 2287
+R8Approve 920 3540
+R8Behind 920 3460
+R8Build 920 2468
+R8Done 920 2112
+R8Errors 920 3282
+R8Listen 920 2924
+R8Reply 920 5301
 Signal 992 1240
 Terminal 992 1240

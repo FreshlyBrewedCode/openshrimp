@@ -342,7 +342,9 @@ nix develop -c bun run hub device update desk shrimp.bin   # sign, send, follow 
 sign` or `device update`, under a lock file in the state dir so two first uses make one key) and
   never printed: only its key id and public key are shown. `openshrimp secret` neither sets nor
   removes the hub's own secrets (`hub/…`).
-- **`device update <name> <image.bin>`** takes the image from `espflash save-image`, checks it,
+- **`device update <name> <image.bin>`** takes the image from `espflash save-image`, checks it
+  (nothing may follow the image's end, not even blank padding: the shrimp hashes its running
+  image to that end, and the manifest must bind the same bytes),
   signs its manifest with the hub's key (or sends the manifest given with `--manifest`, which must
   be this image's and signed by a release key or this hub's key), and hands both to the running
   hub over loopback with the local key, like `device pair`. It follows the update: the progress,
@@ -365,7 +367,11 @@ sign` or `device update`, under a lock file in the state dir so two first uses m
   "Updates over the air"](firmware.md#updates-over-the-air-186)). It takes a hub-signed image
   only once it trusts the hub's key (a Yes on its screen, task 4 of epic #174); until then that
   update ends refused (`signature`), and only a manifest signed by a key in `RELEASE_KEYS` (today
-  one TEST key, mirrored from the firmware) installs, given with `--manifest`.
+  one TEST key, behind the development switch `TRUST_TEST_RELEASE_KEY`, mirrored from the
+  firmware's default feature) installs, given with `--manifest`. **A test manifest must have
+  floor 0**: the TEST key counts as a release key, so its floor would hold for good.
+- A shrimp in the middle of a listen or a talk refuses a new offer `busy` (an update waits for
+  idle); offer again once it is idle.
 
 ## Phones: enrolment and the owner role (ADR 0014)
 

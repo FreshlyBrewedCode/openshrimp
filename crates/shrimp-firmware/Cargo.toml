@@ -24,6 +24,14 @@ lto = "fat"
 opt-level = "s"
 debug = true
 
+[features]
+# INSECURE, for development only: trust the TEST release key (ota.rs, #186) for updates over the
+# air. On by default until release CI brings the real keys (epic #174's task 9); a release build
+# (SHRIMP_RELEASE=1) fails with it on (build.rs), and `SHRIMP_RELEASE=1 ./image.sh` refuses an
+# image that carries the key.
+default = ["insecure-test-release-key"]
+insecure-test-release-key = []
+
 [dependencies]
 esp-idf-svc = "=0.54.2"
 log = "0.4"

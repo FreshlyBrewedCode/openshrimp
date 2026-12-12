@@ -66,17 +66,25 @@ use crate::now_us;
 
 /// **TEST KEY, NOT A RELEASE KEY (#186).** The public half of an Ed25519 key made for the first
 /// board run of the receiver (key id `5bb8534e5eeee865`). Its private half is not in this
-/// repository: it lives on the machine that made it. The project's release keys (a primary and an
-/// offline spare) and the revoked list come with release CI (epic #174's task 9), which replaces
-/// this key here and in the hub's `RELEASE_KEYS` (`packages/hub/src/update/manifest.ts`; a hub
-/// test keeps the two lists the same).
+/// repository: it lives on the machine that made it. Trusted only with the cargo feature
+/// `insecure-test-release-key` (a default feature for now: development builds); a release build
+/// (`SHRIMP_RELEASE=1`) refuses to build with it (`build.rs`) and `image.sh` refuses an image
+/// that carries it under the same flag. The project's release keys (a primary and an offline
+/// spare) and the revoked list come with release CI (epic #174's task 9), which drops this key
+/// here and in the hub (`packages/hub/src/update/manifest.ts`, `TRUST_TEST_RELEASE_KEY`; a hub
+/// test keeps the two the same).
+#[allow(dead_code)]
 const TEST_RELEASE_KEY: [u8; 32] = [
     0x34, 0x35, 0x78, 0x0a, 0x4b, 0xf3, 0xe5, 0xa9, 0x4a, 0x13, 0xfc, 0xca, 0x2a, 0x30, 0xe9, 0xaf,
     0x77, 0x80, 0x7e, 0x8a, 0xf2, 0xf4, 0x08, 0xc3, 0x05, 0xb1, 0x0c, 0x11, 0x3a, 0x1c, 0xc0, 0x61,
 ];
 
-/// The project's release keys, compiled in (ADR 0015, section 2).
-pub static RELEASE_KEYS: [[u8; 32]; 1] = [TEST_RELEASE_KEY];
+/// The project's release keys, compiled in (ADR 0015, section 2). None yet but the TEST key, and
+/// that one only in a development build.
+#[cfg(feature = "insecure-test-release-key")]
+pub static RELEASE_KEYS: &[[u8; 32]] = &[TEST_RELEASE_KEY];
+#[cfg(not(feature = "insecure-test-release-key"))]
+pub static RELEASE_KEYS: &[[u8; 32]] = &[];
 /// Release key ids this firmware no longer trusts (a lost or leaked key).
 pub static REVOKED: [KeyId; 0] = [];
 
@@ -88,7 +96,7 @@ fn trusted(nvs: Option<&EspNvs<NvsDefault>>, pin: Option<&Pin>) -> TrustedKeys<'
         _ => None,
     };
     TrustedKeys {
-        release: &RELEASE_KEYS,
+        release: RELEASE_KEYS,
         revoked: &REVOKED,
         hub,
     }
@@ -171,16 +179,19 @@ fn sha256_of(p: *const sys::esp_partition_t, len: u32) -> Option<[u8; 32]> {
     ok.then_some(sha)
 }
 
-/// The running image as a manifest counts it: its SHA-256 over the kept manifest's size when
-/// that hashes to the kept manifest's SHA-256, else over the image's own end.
+/// The running image as a manifest counts it: its SHA-256 over a kept manifest's size (the
+/// running one's, then the tried one's: an image that is to prove itself) when that hashes to
+/// the manifest's SHA-256, else over the image's own end. The hub refuses an image file with
+/// bytes after the image's end (`packages/hub/src/update/image.ts`), so a manifest's size is the
+/// image's end and the two agree; the sizes are tried for a manifest made elsewhere.
 fn running_sha(kept: &Kept) -> Option<[u8; 32]> {
     let p = running_part();
     let end = image_end_of(p)?.len;
     let slot = unsafe { (*p).size };
-    if let Some(m) = kept
-        .running
-        .as_deref()
-        .and_then(|b| Manifest::parse(b).ok())
+    for m in [kept.running.as_deref(), kept.tried.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter_map(|b| Manifest::parse(b).ok())
     {
         let n = dev::hash_len(end, Some(m.size), slot);
         if n != end {
@@ -190,6 +201,55 @@ fn running_sha(kept: &Kept) -> Option<[u8; 32]> {
         }
     }
     sha256_of(p, dev::hash_len(end, None, slot))
+}
+
+/// Makes the running image the one `otadata` names, valid (ADR 0015 §1, review of #191). A
+/// cable flash erases `otadata`, and the bootloader then boots `ota_0` with no entry for it; the
+/// first update would write the only entry, and its rollback would find no slot to go back to.
+/// Adopted at boot, both entries are sane before any update: the update writes the other
+/// sector, and the rollback goes back to this image. Also for an image the bootloader booted
+/// with nothing valid in `otadata` (its entry `aborted` or `invalid`: the fallback after a
+/// failed proof, see [`Ota::decide`]): it is what runs.
+///
+/// A power cut between the two calls leaves this image's entry `new`: the next boot runs it
+/// pending, and it proves itself like an update (or, failing, the bootloader starts it again
+/// with nothing valid, and this adopts it then). A cut while the sector is rewritten leaves it
+/// erased: as after a cable flash. Should either call fail, the image runs unadopted (logged);
+/// its first update's rollback then takes [`Ota::decide`]'s restart and the bootloader's
+/// fallback to `ota_0`.
+fn adopt(p: *const sys::esp_partition_t, state: Option<sys::esp_ota_img_states_t>) -> bool {
+    let t = now_us();
+    let set = unsafe { sys::esp_ota_set_boot_partition(p) };
+    let valid = if set == sys::ESP_OK {
+        unsafe { sys::esp_ota_mark_app_valid_cancel_rollback() }
+    } else {
+        set
+    };
+    log::info!(
+        "NUM|ota|adopt|slot={}|was={}|set={set}|valid={valid}|ms={}",
+        label(p),
+        state_name(state),
+        (now_us() - t) / 1000
+    );
+    set == sys::ESP_OK && valid == sys::ESP_OK
+}
+
+fn state_name(state: Option<sys::esp_ota_img_states_t>) -> &'static str {
+    match state {
+        None => "none",
+        Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_NEW) => "new",
+        Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY) => "pending",
+        Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_VALID) => "valid",
+        Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_INVALID) => "invalid",
+        Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_ABORTED) => "aborted",
+        Some(_) => "undefined",
+    }
+}
+
+fn state_of(p: *const sys::esp_partition_t) -> Option<sys::esp_ota_img_states_t> {
+    let mut st: sys::esp_ota_img_states_t = 0;
+    (!p.is_null() && unsafe { sys::esp_ota_get_state_partition(p, &mut st) } == sys::ESP_OK)
+        .then_some(st)
 }
 
 /// The free app slot, written through `esp_ota_*`.
@@ -417,15 +477,36 @@ impl Ota {
             log::warn!("ota: the running image could not be hashed; it counts as unknown");
         }
         let report = sha.and_then(|s| kept.report(s));
+        let p = running_part();
+        let mut state = state_of(p);
+        let pending = state == Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY);
+        let mut kept = kept;
+        match state {
+            // Proven at an earlier boot: finish keeping that proof if a power cut cut it short
+            // (the mark held, the manifest or floor may not have).
+            Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_VALID) => {
+                if let (Some(n), Some(s)) = (nvs.as_ref(), sha.as_ref()) {
+                    if kept.proof_to_finish(s) {
+                        let keys = trusted(Some(n), None);
+                        match dev::proved(&mut Nvs(n), &kept, s, &keys) {
+                            Ok(floor) => log::info!("NUM|ota|proof_finished|floor={floor}"),
+                            Err(e) => log::warn!("ota: finishing the last proof failed: {e}"),
+                        }
+                        kept = Kept::load(&Nvs(n));
+                    }
+                }
+            }
+            Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY) => {}
+            // A cable image, or one the bootloader fell back to with nothing valid: adopt it.
+            _ if !p.is_null() => {
+                adopt(p, state);
+                state = state_of(p);
+            }
+            _ => {}
+        }
         let sha = sha.unwrap_or([0; 32]);
         let running = kept.running_image(sha);
         let release = kept.release(&sha);
-        let p = running_part();
-        let mut st: sys::esp_ota_img_states_t = 0;
-        let state = (!p.is_null()
-            && unsafe { sys::esp_ota_get_state_partition(p, &mut st) } == sys::ESP_OK)
-            .then_some(st);
-        let pending = state == Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY);
         let o = Ota {
             nvs,
             kept,
@@ -461,15 +542,7 @@ impl Ota {
     }
 
     fn state_name(&self) -> &'static str {
-        match self.state {
-            None => "none",
-            Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_NEW) => "new",
-            Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY) => "pending",
-            Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_VALID) => "valid",
-            Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_INVALID) => "invalid",
-            Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_ABORTED) => "aborted",
-            Some(_) => "undefined",
-        }
+        state_name(self.state)
     }
 
     /// Writes the console's line (after anything that changes it). `pin`: for the hub's key.
@@ -488,7 +561,7 @@ impl Ota {
             .and_then(|b| Manifest::parse(b).ok());
         let next = Slot::next();
         let line = format!(
-            "slot={}|state={}|proof={}|next={}|next_bytes={}|image={}|firmware={}|order={}|floor={}|kept={}|kept_order={}|tried={}|why={}|release_keys={} (TEST)|revoked={}|hub_key={}|transfer={}|report={}",
+            "slot={}|state={}|proof={}|next={}|next_bytes={}|image={}|firmware={}|order={}|floor={}|kept={}|kept_order={}|tried={}|why={}|release_keys={}{}|revoked={}|hub_key={}|transfer={}|report={}",
             self.slot,
             self.state_name(),
             if self.proof.pending() { "pending" } else { "done" },
@@ -502,7 +575,12 @@ impl Ota {
             kept.as_ref().map_or(0, |m| m.order),
             self.kept.tried_id.map_or("none".into(), |i| i.to_string()),
             self.kept.why.as_deref().unwrap_or("none"),
-            ids(&RELEASE_KEYS),
+            ids(RELEASE_KEYS),
+            if cfg!(feature = "insecure-test-release-key") {
+                " (TEST)"
+            } else {
+                ""
+            },
             REVOKED.len(),
             keys.hub.map_or("none".into(), |k| hex(&update::manifest::key_id(&k))),
             self.rx
@@ -548,9 +626,10 @@ impl Ota {
         pin: Option<&Pin>,
         usb: bool,
         battery: Option<u8>,
+        idle: bool,
     ) -> Vec<String> {
         log::info!(
-            "NUM|ota|offer|id={}|manifest_bytes={}|origin={}|usb={usb}|battery={battery:?}",
+            "NUM|ota|offer|id={}|manifest_bytes={}|origin={}|usb={usb}|battery={battery:?}|idle={idle}",
             offer.id,
             offer.manifest.len(),
             offer.origin.name()
@@ -567,6 +646,7 @@ impl Ota {
             battery_percent: battery,
             hub: HubRole::Own,
             keys: &keys,
+            idle,
         };
         let was = self.rx.as_ref().map(|r| r.id);
         let out = on_offer(&mut self.rx, &offer, &ctx, Slot::next);
@@ -601,6 +681,11 @@ impl Ota {
 
     /// One binary frame of the link: an image chunk, or another kind (ignored). Returns the
     /// messages to send; after `done` the restart is due ([`Ota::restart_due`]).
+    ///
+    /// A chunk is matched to the transfer by its offer id, not by the connection it came on:
+    /// after a dropped link a chunk of the old connection could only land at its offset, and the
+    /// SHA-256 over every byte (checked against the signed manifest before the slot is chosen)
+    /// fails a transfer that took a wrong one. Harmless, so not tracked.
     pub fn chunk(&mut self, frame: &[u8], pin: Option<&Pin>) -> Vec<String> {
         if frame.first() != Some(&CHUNK_FRAME) {
             return Vec::new();
@@ -625,12 +710,19 @@ impl Ota {
         let mut msgs: Vec<String> = out.to_json().into_iter().collect();
         match out {
             Out::Verifying { id } => {
-                // What the next boot reports on, kept before the slot is chosen.
+                // What the next boot reports on, kept before the slot is chosen. Not kept (an
+                // NVS write failed, or no storage): the update ends `write` and the slot is never
+                // chosen; one the next boot could not report on does not happen.
                 let kept = match self.nvs.as_ref() {
                     Some(n) => dev::trying(&mut Nvs(n), &rx.accepted.manifest, id).is_ok(),
                     None => false,
                 };
-                let done = rx.verify();
+                let done = if kept {
+                    rx.verify()
+                } else {
+                    log::warn!("ota: the try could not be kept in NVS; the update ends");
+                    rx.abandon(Reason::Write)
+                };
                 log::info!(
                     "NUM|ota|transfer|bytes={}|ms={}|kept={kept}|outcome={done:?}",
                     rx.written(),
@@ -638,11 +730,12 @@ impl Ota {
                 );
                 match done {
                     Out::Done { .. } => self.restart = true,
-                    _ => {
+                    _ if kept => {
                         if let Some(n) = self.nvs.as_ref() {
                             let _ = dev::untry(&mut Nvs(n));
                         }
                     }
+                    _ => {}
                 }
                 msgs.extend(done.to_json());
             }
@@ -732,6 +825,13 @@ impl Ota {
         match v {
             Verdict::Valid => {
                 let r = unsafe { sys::esp_ota_mark_app_valid_cancel_rollback() };
+                if r != sys::ESP_OK {
+                    // Not marked: the bootloader would abort it at the next boot anyway. It
+                    // counts as failed; its manifest is never kept, the rollback follows.
+                    log::warn!("NUM|ota|mark_valid_failed|err={r}");
+                    self.proof.failed(Reason::Write);
+                    return self.decide(Verdict::Invalid(Reason::Write), pin);
+                }
                 let keys = trusted(self.nvs.as_ref(), pin);
                 let floor = match self.nvs.as_ref() {
                     Some(n) => dev::proved(&mut Nvs(n), &self.kept, &self.running.sha256, &keys)
@@ -745,8 +845,7 @@ impl Ota {
                 self.release = self.kept.release(&self.running.sha256);
                 self.state = Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_VALID);
                 log::info!(
-                    "NUM|ota|proven|since_boot_ms={since_boot_ms}|ok={}|order={}|floor={floor}|firmware={}",
-                    r == sys::ESP_OK,
+                    "NUM|ota|proven|since_boot_ms={since_boot_ms}|order={}|floor={floor}|firmware={}",
                     self.running.order,
                     self.firmware()
                 );
@@ -758,11 +857,24 @@ impl Ota {
                     reason.name()
                 );
                 if let Some(n) = self.nvs.as_ref() {
-                    let _ = dev::rolling_back(&mut Nvs(n), reason);
+                    if let Err(e) = dev::rolling_back(&mut Nvs(n), reason) {
+                        log::warn!("ota: keeping why failed ({e}); the report will say `reset`");
+                    }
                 }
-                // Restarts into the slot before; returns only when there is none.
+                // Marks this image invalid and restarts into the slot before. It returns only
+                // when ESP-IDF sees no valid entry to go back to (`ESP_ERR_OTA_ROLLBACK_FAILED`:
+                // an `otadata` with only this image's entry, e.g. a board flashed by cable and
+                // not adopted). The image failed all the same ([`Proof::pending`] stays true:
+                // no `proven`, no offer): restart anyway. The bootloader then marks the pending
+                // entry `aborted` and, with no valid entry left, boots `ota_0` (ESP-IDF 5.5.2,
+                // `bootloader_support/src/bootloader_utility.c`,
+                // `bootloader_utility_get_selected_boot_partition`: the PENDING_VERIFY → ABORTED
+                // loop, then "No factory image, trying OTA 0"; `bootloader_utility_load_boot_image`
+                // tries the other slots if that one does not load). That image boots unadopted
+                // and is adopted then ([`adopt`]); its report says `rolled-back`.
                 let r = unsafe { sys::esp_ota_mark_app_invalid_rollback_and_reboot() };
-                log::warn!("ota: no slot to roll back to ({r}); this image stays");
+                log::warn!("NUM|ota|rollback_refused|err={r}|restarting_anyway=true");
+                unsafe { sys::esp_restart() };
             }
         }
     }
@@ -801,7 +913,14 @@ const fn cstr<const N: usize>(s: &str) -> [core::ffi::c_char; N] {
 /// [`update::check_header`] read. ESP-IDF's own is weak; this one replaces it and names
 /// ShrimpOS's project (`shrimp-firmware`), with **no version, no commit and no build time**
 /// (ADR 0015, 5.4: an unchanged firmware must hash the same; what an image is, its manifest
-/// says). `idf_ver` names the ESP-IDF it is built on, which is part of what it is.
+/// says). `idf_ver` names the ESP-IDF it is built on, which is part of what it is: written by
+/// hand, so the build fails when esp-idf-sys's ESP-IDF is another (the check below).
+const _: () = assert!(
+    sys::ESP_IDF_VERSION_MAJOR == 5
+        && sys::ESP_IDF_VERSION_MINOR == 5
+        && sys::ESP_IDF_VERSION_PATCH == 2,
+    "the app description's idf_ver says v5.5.2: change it with ESP-IDF"
+);
 #[no_mangle]
 #[used]
 #[link_section = ".rodata_desc"]

@@ -162,6 +162,7 @@ fn ctx<'a>(keys: &'a TrustedKeys<'a>) -> Ctx<'a> {
         battery_percent: Some(100),
         hub: HubRole::Own,
         keys,
+        idle: true,
     }
 }
 
@@ -532,6 +533,12 @@ fn the_rest_of_the_offers_checks() {
         ..ctx(&k)
     };
     assert_eq!(refused(&o, &pending), Some(Reason::Pending));
+    // Mid-listen or mid-talk: the update waits for idle.
+    let talking = Ctx {
+        idle: false,
+        ..ctx(&k)
+    };
+    assert_eq!(refused(&o, &talking), Some(Reason::Busy));
     // The power rule: USB, or the battery above 50 %.
     let on = |usb, battery_percent| Ctx {
         usb,
@@ -1252,4 +1259,98 @@ fn the_scripted_exchange_is_what_the_receiver_says() {
     }
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(kept, now);
+}
+
+#[test]
+fn an_image_that_failed_its_proof_never_counts_as_proven() {
+    // Review of #191: ESP-IDF refuses the rollback when the slot before has no `otadata` entry
+    // (the first update after a USB flash, which erases `otadata`:
+    // `esp_ota_check_rollback_is_possible` is false), and the firmware then goes on running the
+    // image. It must not take it for proven: no `proven` report (`Ota::report_due`), no offer
+    // accepted as if from a proven image (`Ctx::proven`).
+    use crate::boot::PROOF_MS;
+    let mut p = Proof::new(true);
+    assert_eq!(
+        p.check(1, PROOF_MS, false),
+        Some(Verdict::Invalid(Reason::Timeout))
+    );
+    assert!(
+        p.pending(),
+        "an image that failed its proof is still unproven, whatever the restart did"
+    );
+    // The verdict is given once: the firmware does not try the rollback on every loop.
+    assert_eq!(p.check(1, PROOF_MS + 1_000, false), None);
+}
+
+#[test]
+fn a_valid_verdict_the_firmware_could_not_mark_counts_as_failed() {
+    use crate::boot::HEALTHY_MS;
+    let mut p = Proof::new(true);
+    p.welcomed(true, true, true);
+    assert_eq!(p.check(1, HEALTHY_MS, false), Some(Verdict::Valid));
+    p.failed(Reason::Write);
+    assert!(p.pending());
+    assert_eq!(p.check(1, HEALTHY_MS + 1, false), None);
+    // Not pending at all: nothing to fail.
+    let mut n = Proof::new(false);
+    n.failed(Reason::Write);
+    assert!(!n.pending());
+}
+
+#[test]
+fn a_tried_image_that_was_given_up_is_reported_rolled_back_even_when_it_runs() {
+    // The bootloader starts the tried image again when nothing else is bootable (it was the
+    // only valid entry): it runs, but it failed its proof.
+    let img = image(6 * 4096);
+    let tried = manifest(&img, m(), Some(&hub_key()));
+    let sha: [u8; 32] = Sha256::digest(&img).into();
+    assert!(matches!(
+        report_at_boot(sha, Some(&tried), Some(4), None),
+        Some(Report::Proven { id: Some(4), .. })
+    ));
+    assert!(matches!(
+        report_at_boot(sha, Some(&tried), Some(4), Some("timeout")),
+        Some(Report::RolledBack {
+            reason: Reason::Timeout,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_transfer_whose_try_could_not_be_kept_fails_write_and_the_slot_is_never_chosen() {
+    // Review of #191: when the firmware cannot keep the tried manifest (an NVS write fails), the
+    // next boot could not report on the update: it ends `failed`, `write`, before the slot is
+    // checked and chosen.
+    let img = image(3 * 4096);
+    let o = offer(manifest(&img, m(), Some(&hub_key())));
+    let k = keys();
+    let mut f = flash();
+    {
+        let (mut r, _) = Receiver::start(&o, &ctx(&k), &mut f).unwrap();
+        let mut last = Out::None;
+        for at in (0..img.len()).step_by(CHUNK_MAX as usize) {
+            let end = (at + CHUNK_MAX as usize).min(img.len());
+            last = r.chunk(&frame(7, at as u32, &img[at..end]), CHIP_C6);
+        }
+        assert_eq!(last, Out::Verifying { id: 7 });
+        assert_eq!(
+            r.abandon(Reason::Write),
+            Out::Failed {
+                id: 7,
+                reason: Reason::Write
+            }
+        );
+        assert!(r.over());
+        assert_eq!(
+            r.verify(),
+            Out::None,
+            "nothing to verify after it was abandoned"
+        );
+        assert_eq!(r.abandon(Reason::Write), Out::None);
+    }
+    assert!(
+        f.aborted && !f.finished,
+        "the slot is aborted, never chosen"
+    );
 }

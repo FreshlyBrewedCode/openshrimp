@@ -98,13 +98,15 @@ pub fn save<S: Store>(s: &mut S, pin: &Pin) -> Result<(), S::Error> {
     s.set(PIN_ID, &pin.hub_id)
 }
 
-/// Forgets the pinned hub (the id first: from then on the pin does not count). True if one was
-/// stored. The other keys stay.
+/// Forgets the pinned hub (the id first: from then on the pin does not count) and the firmware
+/// key kept for it: trust in a hub's firmware goes with the binding (ADR 0015, open point 3,
+/// following its recommendation). True if a pin was stored. The other keys stay.
 pub fn forget<S: Store>(s: &mut S) -> Result<bool, S::Error> {
     let had = load(s).is_some();
     s.remove(PIN_ID)?;
     s.remove(PIN_KEY)?;
     s.remove(PIN_NAME)?;
+    s.remove(PIN_FW_KEY)?;
     Ok(had)
 }
 
@@ -292,5 +294,17 @@ pub(crate) mod tests {
             .filter(|k| !before.contains_key(*k))
             .collect();
         assert_eq!(added, ["h0_fwkey"]);
+    }
+
+    #[test]
+    fn forgetting_the_hub_forgets_its_firmware_key() {
+        let mut m = desk_board();
+        save(&mut m, &pin()).unwrap();
+        save_fw_key(&mut m, &pin(), &[5; 32]).unwrap();
+        assert!(forget(&mut m).unwrap());
+        assert!(!m.blobs.contains_key(PIN_FW_KEY));
+        // Paired again with the same hub: no key until it is trusted again.
+        save(&mut m, &pin()).unwrap();
+        assert_eq!(load_fw_key(&m, &pin()), None);
     }
 }

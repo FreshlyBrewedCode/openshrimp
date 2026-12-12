@@ -3,7 +3,8 @@ name: firmware
 # The firmware crate is outside the root workspace (it needs the ESP toolchain: its own nightly
 # and ESP-IDF, from crates/shrimp-firmware/flake.nix), so the gate in ci.yml never builds it.
 # This job does: a release build and clippy with -D warnings for riscv32imac-esp-espidf, and the
-# app image for updates over the air (image.sh). ESP-IDF comes patched (patches/, ADR 0015).
+# app image for updates over the air (image.sh), and that the release checks refuse the TEST
+# release key. ESP-IDF comes patched (patches/, ADR 0015).
 # Separate from `check`, so the main gate's time stays the same, and only when something the
 # firmware is built from changes: the firmware, its path dependency shrimp-core, or this file.
 
@@ -86,6 +87,22 @@ jobs:
       # Not uploaded (yet): release CI is epic #174's task 9.
       - name: The update image
         run: nix develop -c ./image.sh "$RUNNER_TEMP/shrimp-firmware.bin"
+
+      # The TEST release key (#186) must never reach a release: this development build trusts it
+      # (the default feature `insecure-test-release-key`), so both release checks must refuse it,
+      # each with its own words (not just any failure).
+      - name: The release checks refuse the TEST release key
+        run: |
+          if SHRIMP_RELEASE=1 nix develop -c ./image.sh "$RUNNER_TEMP/release.bin" > "$RUNNER_TEMP/image-release.log" 2>&1; then
+            echo "image.sh took a TEST-key image under SHRIMP_RELEASE=1"; exit 1
+          fi
+          cat "$RUNNER_TEMP/image-release.log"
+          grep -q "the TEST release key 5bb8534e5eeee865 is in the image" "$RUNNER_TEMP/image-release.log"
+          if SHRIMP_RELEASE=1 nix develop -c cargo build --release > "$RUNNER_TEMP/build-release.log" 2>&1; then
+            echo "a release build with the TEST release key succeeded"; exit 1
+          fi
+          grep -q "a release must not trust the TEST release key" "$RUNNER_TEMP/build-release.log"
+          echo "both refuse it"
 
       - name: Save cargo and the build
         if: always() && steps.cache.outputs.cache-hit != 'true'

@@ -3,19 +3,25 @@
 # `openshrimp device update` and `openshrimp firmware sign` take. Inside `nix develop`, from this
 # directory, after `cargo build --release`:
 #   ./image.sh <out.bin>
+#   SHRIMP_RELEASE=1 ./image.sh <out.bin>     # a release's: also no TEST release key
 # Checks what the image must and must not carry, then prints its size and SHA-256 (what a
 # manifest binds; the short hash is how a shrimp shows it):
 # - the app description names the project (`shrimp-firmware`) and has no version, time or date;
 # - no build-time value: the commit it is built from is not in it, nor today's date;
-# - it fits a 7 MB slot.
+# - no build-time Wi-Fi or hub values (setup.rs's marker says `empty`; `with-env.sh` builds
+#   say `baked` and never become update images);
+# - it fits a 7 MB slot;
+# - with SHRIMP_RELEASE=1: no TEST release key (key id 5bb8534e5eeee865, ota.rs) in it.
 # Absolute source paths (panic locations) are still in it: see docs/agents/firmware.md.
 set -euo pipefail
 out=${1:?usage: ./image.sh <out.bin>}
 elf=target/riscv32imac-esp-espidf/release/shrimp-firmware
 espflash save-image --chip esp32c6 --flash-size 16mb --partition-table partitions.csv "$elf" "$out" >/dev/null
-python3 - "$out" "$(git rev-parse --short=7 HEAD 2>/dev/null || true)" <<'PY'
+python3 - "$out" "$(git rev-parse --short=7 HEAD 2>/dev/null || true)" "${SHRIMP_RELEASE:-}" <<'PY'
 import datetime, hashlib, struct, sys
-path, commit = sys.argv[1], sys.argv[2]
+path, commit, release = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+# Test keys that must never reach a release: key id -> public key.
+TEST_KEYS = {"5bb8534e5eeee865": "3435780a4bf3e5a94a13fcca2a30e9af77807e8af2f408c305b10c113a1cc061"}
 b = open(path, "rb").read()
 d = b[32:32 + 256]
 fail = []
@@ -29,6 +35,14 @@ today = datetime.date.today()
 for t in (today.strftime("%b %d %Y"), today.strftime("%b %e %Y"), today.isoformat()):
     if t.encode() in b: fail.append(f"today's date ({t}) is in the image")
 if len(b) > 0x700000: fail.append(f"{len(b)} bytes: larger than a 7 MB slot")
+if b"shrimp-build-setup:baked" in b:
+    fail.append("built with Wi-Fi or hub values (with-env.sh): such an image never leaves the machine")
+elif b"shrimp-build-setup:empty" not in b:
+    fail.append("no build-setup marker (setup.rs): cannot tell whether build-time values are in it")
+for kid, pub in TEST_KEYS.items():
+    assert hashlib.sha256(bytes.fromhex(pub)).hexdigest()[:16] == kid
+    if release and bytes.fromhex(pub) in b:
+        fail.append(f"SHRIMP_RELEASE=1: the TEST release key {kid} is in the image (build with --no-default-features)")
 if fail:
     sys.exit("image.sh: " + "; ".join(fail))
 sha = hashlib.sha256(b).hexdigest()

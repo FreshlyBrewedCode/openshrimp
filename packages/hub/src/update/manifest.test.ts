@@ -6,6 +6,7 @@ import { decodeManifest } from "@openshrimp/protocol";
 import {
   checkManifest,
   RELEASE_KEYS,
+  TRUST_TEST_RELEASE_KEY,
   keyIdOf,
   publicKeyOf,
   signManifest,
@@ -109,29 +110,45 @@ describe("signing and checking manifests (the crate's vectors)", () => {
 });
 
 describe("the release keys", () => {
-  test("are the ones the firmware compiles in", () => {
-    // ota.rs writes each key as 32 byte literals inside `const …: [u8; 32] = [ … ];`.
-    const src = readFileSync(
-      join(import.meta.dir, "../../../../crates/shrimp-firmware/src/ota.rs"),
-      "utf8",
-    );
-    const list = /pub static RELEASE_KEYS: \[\[u8; 32\]; \d+\] = \[([^\]]*)\];/.exec(src);
-    expect(list).not.toBeNull();
-    const names = list![1]!
-      .split(",")
-      .map((n) => n.trim())
-      .filter(Boolean);
-    const firmware = names.map((name) => {
-      const def = new RegExp(`const ${name}: \\[u8; 32\\] = \\[([^\\]]*)\\];`).exec(src);
-      expect(def).not.toBeNull();
-      const bytes = def![1]!
+  test("are the ones the firmware compiles in, the TEST key behind the same switch", () => {
+    const firmwareDir = join(import.meta.dir, "../../../../crates/shrimp-firmware");
+    const src = readFileSync(join(firmwareDir, "src/ota.rs"), "utf8");
+    // ota.rs lists the keys by name, once with the feature and once without; each key is 32
+    // byte literals inside `const …: [u8; 32] = [ … ];`.
+    const keysOf = (cfg: string) => {
+      const list = new RegExp(
+        `#\\[cfg\\(${cfg}\\)\\]\\s*pub static RELEASE_KEYS: &\\[\\[u8; 32\\]\\] = &\\[([^\\]]*)\\];`,
+      ).exec(src);
+      expect(list).not.toBeNull();
+      return list![1]!
         .split(",")
-        .map((b) => b.trim())
+        .map((n) => n.trim())
         .filter(Boolean)
-        .map(Number);
-      expect(bytes).toHaveLength(32);
-      return toHex(new Uint8Array(bytes));
-    });
-    expect(RELEASE_KEYS.map(toHex)).toEqual(firmware);
+        .map((name) => {
+          const def = new RegExp(`const ${name}: \\[u8; 32\\] = \\[([^\\]]*)\\];`).exec(src);
+          expect(def).not.toBeNull();
+          const bytes = def![1]!
+            .split(",")
+            .map((b) => b.trim())
+            .filter(Boolean)
+            .map(Number);
+          expect(bytes).toHaveLength(32);
+          return toHex(new Uint8Array(bytes));
+        });
+    };
+    const feature = 'feature = "insecure-test-release-key"';
+    const withTest = keysOf(feature);
+    const without = keysOf(`not\\(${feature}\\)`);
+    expect(withTest).toContain("3435780a4bf3e5a94a13fcca2a30e9af77807e8af2f408c305b10c113a1cc061");
+    expect(without).not.toContain(
+      "3435780a4bf3e5a94a13fcca2a30e9af77807e8af2f408c305b10c113a1cc061",
+    );
+    // The firmware's default features say whether a development build trusts the TEST key.
+    const cargo = readFileSync(join(firmwareDir, "Cargo.toml"), "utf8");
+    const defaults = /^default = \[([^\]]*)\]/m.exec(cargo);
+    expect(defaults).not.toBeNull();
+    const firmwareTrusts = defaults![1]!.includes('"insecure-test-release-key"');
+    expect(TRUST_TEST_RELEASE_KEY).toBe(firmwareTrusts);
+    expect(RELEASE_KEYS.map(toHex)).toEqual(TRUST_TEST_RELEASE_KEY ? withTest : without);
   });
 });

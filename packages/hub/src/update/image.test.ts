@@ -46,8 +46,12 @@ describe("checkImage", () => {
       expect(!r.ok && r.error).toContain(error);
     });
 
-  test("blank padding after the image is fine", () => {
-    expect(checkImage(new Uint8Array([...ok, 0xff, 0xff, 0, 0])).ok).toBe(true);
+  test("even blank padding after the image is refused: the manifest binds the image's own bytes", () => {
+    for (const pad of [[0xff], [0xff, 0xff, 0, 0]]) {
+      const r = checkImage(new Uint8Array([...ok, ...pad]));
+      expect(r).toMatchObject({ ok: false, error: expect.stringContaining("after the end") });
+    }
+    expect(checkImage(ok).ok).toBe(true);
   });
 
   test("a flipped byte in a segment breaks the checksum; one in the hash breaks the hash", () => {

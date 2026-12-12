@@ -2399,7 +2399,10 @@ fn main() -> anyhow::Result<()> {
                                 // not to lock an update out on a reading error).
                                 let usb = b.as_ref().is_none_or(|b| b.usb);
                                 let pct = b.and_then(|b| b.percent);
-                                for m in ota.offer(offer, keys.pin.as_ref(), usb, pct) {
+                                // An update waits for idle (ADR 0015): not mid-listen or
+                                // mid-talk (a new offer is refused `busy`).
+                                let idle = !talk.open() && capture.sink().is_none();
+                                for m in ota.offer(offer, keys.pin.as_ref(), usb, pct, idle) {
                                     n.send(&m);
                                 }
                             } else {

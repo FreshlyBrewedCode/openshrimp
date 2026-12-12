@@ -147,6 +147,20 @@ impl Kept {
             .map(|m| m.version.into())
     }
 
+    /// Whether a proof of the image that runs may not have been kept in full: the tried manifest
+    /// names this image and no reason says the firmware gave it up. The boot that proved it
+    /// marked it valid with ESP-IDF first, then kept its manifest and floor ([`proved`]); a power
+    /// cut in between would lose them for good. At a boot that is not pending the firmware runs
+    /// [`proved`] again then (it writes only what is missing).
+    pub fn proof_to_finish(&self, sha256: &[u8; 32]) -> bool {
+        self.why.is_none()
+            && self
+                .tried
+                .as_deref()
+                .and_then(|b| Manifest::parse(b).ok())
+                .is_some_and(|m| m.sha256 == *sha256)
+    }
+
     /// The report this boot owes the hub, if the last update's outcome was not told yet.
     pub fn report(&self, sha256: [u8; 32]) -> Option<Report> {
         report_at_boot(
@@ -177,7 +191,8 @@ pub fn untry<S: Store>(s: &mut S) -> Result<(), S::Error> {
 /// This boot's image proved itself. When it is the image tried (its manifest names this
 /// image's SHA-256), that manifest becomes the running one and the floor rises, only from a
 /// release ([`raised_floor`], checked again against the keys this firmware trusts). Returns the
-/// floor now. The try stays until [`reported`].
+/// floor now. The try stays until [`reported`]. Writes only what changes, so running it again
+/// ([`Kept::proof_to_finish`]) costs nothing.
 pub fn proved<S: Store>(
     s: &mut S,
     kept: &Kept,
@@ -191,7 +206,9 @@ pub fn proved<S: Store>(
         Ok(m) if m.sha256 == *sha256 => {}
         _ => return Ok(kept.floor),
     }
-    s.set(NVS_RUNNING, tried)?;
+    if kept.running.as_deref() != Some(tried) {
+        s.set(NVS_RUNNING, tried)?;
+    }
     let floor = raised_floor(kept.floor, tried, keys);
     if floor != kept.floor {
         s.set(NVS_FLOOR, &floor.to_le_bytes())?;
@@ -475,6 +492,41 @@ mod tests {
             .collect();
         added.sort();
         assert_eq!(added, ["fw_floor", "fw_manifest"]);
+    }
+
+    #[test]
+    fn a_proof_cut_short_by_power_is_finished_at_the_next_boot() {
+        // Review of #191: ESP-IDF marked the image valid, then the power went before `proved`
+        // kept its manifest and floor (or between the two).
+        let release = [*key(0x40).verifying_key().as_bytes()];
+        let keys = trusted(&release);
+        let m = manifest(NEW, 40, 30, "0.3.0", &key(0x40));
+        for cut in 0..2 {
+            let mut s = Map::default();
+            trying(&mut s, &m, 9).unwrap();
+            s.fail_after = Some(s.writes + cut);
+            assert!(proved_now(&mut s, &NEW, &keys).is_err(), "cut {cut}");
+            s.fail_after = None;
+            // The next boot: not pending (the mark held), the try names the image that runs.
+            let k = Kept::load(&s);
+            assert!(k.proof_to_finish(&NEW));
+            assert!(
+                !k.proof_to_finish(&OLD),
+                "another image runs: nothing to finish"
+            );
+            assert_eq!(proved(&mut s, &k, &NEW, &keys).unwrap(), 30);
+            let k = Kept::load(&s);
+            assert_eq!((k.running_image(NEW).order, k.floor), (40, 30));
+            // Again: nothing is written.
+            let writes = s.writes;
+            assert_eq!(proved(&mut s, &k, &NEW, &keys).unwrap(), 30);
+            assert_eq!(s.writes, writes);
+        }
+        // An image the firmware gave up has nothing to finish, even if it runs again.
+        let mut s = Map::default();
+        trying(&mut s, &m, 9).unwrap();
+        rolling_back(&mut s, Reason::Timeout).unwrap();
+        assert!(!Kept::load(&s).proof_to_finish(&NEW));
     }
 
     #[test]

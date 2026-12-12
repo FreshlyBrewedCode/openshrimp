@@ -22,7 +22,7 @@ import { FakeSpeech } from "./fake.ts";
 import { MAX_UTTERANCE_MS } from "./intake.ts";
 import { WorkerSpeech, type SpeechToText } from "./speech.ts";
 import { voiceModel } from "./model.ts";
-import { UTTERANCE_TIMEOUT_MS } from "./voice.ts";
+import { CUT_AT_CAP, cutAtCap, UTTERANCE_TIMEOUT_MS } from "./voice.ts";
 import { writeWav } from "./wav.ts";
 
 // Voice end to end against the fake speech to text and the fake brain: a device's listen-start,
@@ -288,6 +288,23 @@ describe("voice: a sentence from a device's audio", () => {
     expect(env.device.of("stop")).toEqual([{ t: "stop", reason: "cap" }]);
     await until(() => env.talk().state === "reply");
     expect(spoken(env.brain()!.sent)).toEqual([`${(MAX_UTTERANCE_MS / 1000) * AUDIO_RATE}`]);
+    // The brain is told the sentence was cut (in the spoken playtest it had to guess).
+    expect(env.brain()!.sent[0]).toMatch(
+      new RegExp(`\\n\\(spoken; ${TIME.source}; cut off at the 30 s limit\\)$`),
+    );
+    // A sentence the person sent themselves says nothing of the kind.
+    await until(() => !env.serving.talk.busy);
+    env.speak(tone(2000));
+    await until(() => env.brain()!.sent.length === 2);
+    expect(env.brain()!.sent[1]).not.toContain(CUT_AT_CAP);
+  });
+
+  test("cutAtCap: the cut goes into the spoken line, before the apps", () => {
+    expect(cutAtCap("")).toBe("(spoken; cut off at the 30 s limit)");
+    expect(cutAtCap("(spoken)")).toBe("(spoken; cut off at the 30 s limit)");
+    expect(cutAtCap("(spoken; apps: Reminders)")).toBe(
+      "(spoken; cut off at the 30 s limit; apps: Reminders)",
+    );
   });
 
   test("no listen-end in time: the audio is thrown away and the overlay closes", async () => {

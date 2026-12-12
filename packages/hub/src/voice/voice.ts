@@ -196,11 +196,12 @@ export class Voice {
       );
       this.opts.stopAudio(i.connection, "cap");
       this.capped.add(i.connection);
-      void this.end({ kind: "end", connection: i.connection, device: i.device });
+      void this.end({ kind: "end", connection: i.connection, device: i.device }, true);
     }
   }
 
-  private async end(i: Extract<VoiceInput, { kind: "end" }>) {
+  /** The listen ended: what was heard becomes the sentence (`capped`: the hub cut it at the cap). */
+  private async end(i: Extract<VoiceInput, { kind: "end" }>, capped = false) {
     const u = this.open.get(i.connection);
     if (!u) return; // a device without audio (the typed stand-in): nothing to hear
     this.open.delete(i.connection);
@@ -242,7 +243,9 @@ export class Voice {
     if (!text) return this.opts.talk.quiet(by, "no speech");
     const who = i.who ?? u.who;
     const party = who ? { device: i.device, who, connection: i.connection } : undefined;
-    const context = this.safe(() => this.opts.context?.() ?? "", "the context line", "");
+    const apps = this.safe(() => this.opts.context?.() ?? "", "the context line", "");
+    // The brain is told the sentence was cut at the cap (it guessed so in the spoken playtest).
+    const context = capped ? cutAtCap(apps) : apps;
     const r = await this.opts.talk.say(text, by, {
       source: "voice",
       party,
@@ -283,4 +286,15 @@ export class Voice {
     this.log(`voice: device ${u.device}'s audio thrown away (${why}; ${into})`);
     return true;
   }
+}
+
+/** What the brain is told after a sentence the cap cut, inside the spoken line. */
+export const CUT_AT_CAP = `cut off at the ${MAX_UTTERANCE_MS / 1000} s limit`;
+
+/** The spoken line with the cap's cut in it: `(spoken; cut off at the 30 s limit; apps: …)`. */
+export function cutAtCap(spoken: string): string {
+  const s = spoken.trim() || "(spoken)";
+  return /^\(spoken(?=[;)])/.test(s)
+    ? s.replace(/^\(spoken/, `(spoken; ${CUT_AT_CAP}`)
+    : `${s} (${CUT_AT_CAP})`;
 }

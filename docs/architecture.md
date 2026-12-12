@@ -458,7 +458,8 @@ comes back as the **talk state**, one per hub, which every device gets as the `t
   desk, speech to text, answer through `reply`, short and spoken, never an echo of the request,
   do rather than describe, a widget for what should stay.
 - **The line after every sentence** (`contextLine`): spoken or typed, the user's local time
-  (weekday, date, time, zone, offset) and after a spoken one the apps' names, e.g.
+  (weekday, date, time, zone, offset), after a spoken one the apps' names, and "cut off at the
+  30 s limit" when the cap cut it, e.g.
   `(spoken; Friday 2026-12-11 20:24, Europe/Berlin, UTC+01:00; apps: Pomodoro, Reminders)`. The
   brain reads the time there (a timer's end, "in 15 minutes" as `+15m` to the reminders) instead
   of asking to run a command.
@@ -493,7 +494,8 @@ leaves the hub and is never written to disk.
 - **Listening the hub opens** (after a reply that awaits): the device that sent the sentence the
   reply answers starts capture for it by itself (`listen-start`, as for a double press); every
   other device shows the bubble and keeps its microphone shut. **The cap:** at 30 s of audio the
-  hub says `stop` (`cap`) and hears what it has at once, without the press. The board keeps the
+  hub says `stop` (`cap`) and hears what it has at once, without the press; the brain is told the
+  sentence was cut, and the device shows the cap coming (the level's bars go pale in its last 5 s). The board keeps the
   first 500 ms of a listen out of the speech check (the codec settling) and sends nothing before
   the hub's `ack` of its `listen-start` ([the protocol README](../packages/protocol/README.md#voice),
   [agents/firmware.md](agents/firmware.md#voice-capture-123)).

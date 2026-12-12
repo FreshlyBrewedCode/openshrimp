@@ -891,6 +891,101 @@ mod tests {
         );
     }
 
+    // The order (`screen::Layer`): an approval outranks the trust question, which never expires.
+    // The question gives way (`Control::give_way`): it closes unanswered, never a No, and comes
+    // back once the overlay has closed, its guard counting again from when it is seen. Neither
+    // takes an input begun on the other.
+    #[test]
+    fn an_approval_takes_the_screen_from_the_trust_question_and_no_press_crosses() {
+        use crate::buttons::Button;
+        use crate::overlay::{Overlay, QuestionGuard, RISE_MS};
+        use crate::protocol::{Talk, TalkState};
+        use crate::screen::{self, Cover, Layer, Panel};
+        let m = &crate::font::FontMeasure;
+        let st = st();
+        let panel = |c: &Control| Panel {
+            control: c.open,
+            lit: true,
+            ..Panel::default()
+        };
+        // Who wants the screen: the overlay, and the trust question while it waits for an answer.
+        let first = |o: &Overlay| {
+            screen::first(&[o.layer(), Some(Layer::Trust)].map(|l| l.unwrap_or(Layer::Widgets)))
+        };
+        let mut c = Control::default();
+        let mut o = Overlay::default();
+        ask(&mut c, false, 1000);
+        assert_eq!(first(&o), Some(Layer::Trust));
+        assert!(!c.give_way(first(&o)));
+        // At 3000 an approval arrives while a right hold begun on the question (2900) is under way.
+        let approval = Talk {
+            approval: Some("q1".into()),
+            no: Some("No".into()),
+            yes: Some("Yes".into()),
+            ..Talk::of(TalkState::Approval)
+        };
+        o.hub(approval, 3000, m);
+        assert_eq!(o.cover(screen::cover(&panel(&c)), 3000), None);
+        assert_eq!(first(&o), Some(Layer::Approval));
+        assert!(c.give_way(first(&o)));
+        // Closed unanswered: no effect was given, so no No; nothing of the control centre shows.
+        assert!(!c.open && !c.trusting());
+        assert_eq!(c.layer(), None);
+        assert_eq!(screen::cover(&panel(&c)), Cover::Seen);
+        assert_eq!(o.cover(Cover::Seen, 3000), None);
+        // The hold begun on the trust question never answers the approval, nor one begun inside
+        // the approval's own guard (counted from when it is seen, after its rise).
+        let shown = 3000 + RISE_MS;
+        for began in [2900, 3000, shown + QuestionGuard::MS - 1] {
+            assert_eq!(
+                o.press_from(Button::Bottom, Some(began), shown + 1000),
+                None,
+                "{began}"
+            );
+            assert_eq!(
+                o.press_from(Button::Top, Some(began), shown + 1000),
+                None,
+                "{began}"
+            );
+        }
+        // Begun on the approval, the guard after: it answers.
+        let yes = o.press_from(
+            Button::Bottom,
+            Some(shown + QuestionGuard::MS),
+            shown + 1000,
+        );
+        assert!(
+            matches!(yes, Some(crate::protocol::Event::Talk { .. })),
+            "{yes:?}"
+        );
+        // The rest of the overlay (thinking now) ranks under the question, but the question does
+        // not cut into a conversation: it opens again only once the overlay has closed (the
+        // firmware's `!talk.open()`); the hub closes it at 6000.
+        assert_eq!(o.layer(), Some(Layer::Talk));
+        assert_eq!(first(&o), Some(Layer::Trust));
+        o.hub(Talk::of(TalkState::Idle), 6000, m);
+        assert_eq!(first(&o), Some(Layer::Trust));
+        // The question comes back (6100), seen at 6150: a left hold begun on the approval (5900)
+        // or inside the question's guard says nothing; one begun on the question answers.
+        ask_unseen(&mut c, 6100);
+        assert_eq!(
+            c.answer_from(0, 5900, 5900 + crate::press::SIDE_MS, &st),
+            Effect::None
+        );
+        c.question_seen(6150);
+        assert_eq!(
+            c.answer_from(0, 6150, 6150 + crate::press::SIDE_MS, &st),
+            Effect::None
+        );
+        assert_eq!(c.leave(6200, 6900), Effect::None);
+        assert!(c.trusting());
+        let began = 6150 + control::QUESTION_GUARD_MS;
+        assert_eq!(
+            c.answer_from(1, began, began + crate::press::SIDE_MS, &st),
+            Effect::Trust(true)
+        );
+    }
+
     // Second review of #194: what counts as leaving (a No) is decided here, not in the firmware.
     #[test]
     fn review2_only_leaving_on_purpose_is_a_no() {

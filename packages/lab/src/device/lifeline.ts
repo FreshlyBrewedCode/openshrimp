@@ -210,16 +210,6 @@ export function outgoing(
   }
 }
 
-/** The device's own full screens in the core's order (`control::FullScreen::ORDER`; the tests
- * check it against `lifeline-vectors.json`): an earlier one wins over a later one. */
-export const FULL_SCREENS = ["safe", "updating", "trust", "older"] as const;
-export type FullScreen = (typeof FULL_SCREENS)[number];
-
-/** Which of the full screens that want the screen shows (`control::full_screen`). */
-export function fullScreen(wanted: readonly FullScreen[]): FullScreen | null {
-  return FULL_SCREENS.find((f) => wanted.includes(f)) ?? null;
-}
-
 const define = (id: string, elements: unknown[]): Define =>
   ({
     t: "define",

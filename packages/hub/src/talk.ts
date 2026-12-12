@@ -124,6 +124,11 @@ export const REPLY_AIM = 80;
 export const QUESTION_LIMIT = 85;
 /** A reply with no text is a nod (design round 8, N1): the check, this long. */
 export const NOD_MS = 1200;
+/** Why a shrimp cannot show an approval (`talk` `unshown`'s `why`), in the hub's words. */
+export const UNSHOWN_WHY = {
+  safe: "it is in safe mode",
+  update: "a firmware update is under way",
+} as const;
 /** A reply that ends stays this long after the turn ends, then the overlay closes. */
 export const REPLY_ENDS_MS = 4000;
 /**
@@ -301,6 +306,8 @@ export interface OpenApproval {
   /** About an outside action (a connection's tool, loosening it): asked by the hub. */
   outside: boolean;
   loosen?: { connection: string; tool: string };
+  /** Shrimps that said they cannot show it now (`TalkFlow.unshown`): not on them. */
+  unshownOn?: string[];
 }
 
 /** An approval that settled: Yes or No, and who (or `time-out`, `dismissed`). */
@@ -410,6 +417,11 @@ interface Exchange {
     /** Asked by the hub itself (an outside action), not the brain. */
     outside?: boolean;
     loosen?: { connection: string; tool: string };
+    /**
+     * Shrimps that cannot show it now (`unshown`: safe mode's card or an update under way stands
+     * above approvals): their names, and why, in the words a time-out gives.
+     */
+    unshown?: { names: string[]; why: string };
   } | null;
   /** Closed by the user (or taken over by the user's sentence): its events are ignored. */
   dismissed: boolean;
@@ -504,6 +516,7 @@ export class TalkFlow {
       at: a.at ?? 0,
       outside: a.outside === true,
       ...(a.loosen ? { loosen: a.loosen } : {}),
+      ...(a.unshown ? { unshownOn: [...a.unshown.names] } : {}),
     };
   }
 
@@ -1252,6 +1265,35 @@ export class TalkFlow {
     this.arm(this.holdCap - now, due);
   }
 
+  /**
+   * A shrimp cannot show the approval on show (`talk` `unshown`, ADR 0015 with design round 8:
+   * safe mode's card or an update under way stands above approvals on the device): the hub
+   * hears it at once instead of waiting out the question's time. The question stays open for
+   * the phone and the CLI (which can answer it now), leaves that shrimp's place in the phone's
+   * list, and a time-out names why (the log, the brain's log, the phone's "who answered").
+   * Only for the approval on show (an older id is ignored), and only once per shrimp.
+   */
+  unshown(
+    by: string,
+    approval: string | undefined,
+    why: "safe" | "update" | null,
+    name: string | null,
+  ): void {
+    const x = this.turn;
+    const a = x && !x.dismissed ? x.approval : null;
+    if (!a || (approval !== undefined && approval !== a.id)) return;
+    const words = UNSHOWN_WHY[why ?? "update"];
+    const who = name ?? by;
+    if (a.unshown?.names.includes(who)) return;
+    a.unshown = {
+      names: [...(a.unshown?.names ?? []), who],
+      why: `${by} could not show it: ${words}`,
+    };
+    this.log(
+      `talk: ${by} cannot show the question about ${a.tool} now (${words}): answer it on the phone or with \`openshrimp say --yes\` / \`--no\` before its time runs out`,
+    );
+  }
+
   /** The `reply` tool, called by the hub's own brain over MCP. */
   reply(rawText: unknown, done: unknown): CallToolResult {
     return this.speak(rawText, done, "reply");
@@ -1552,6 +1594,8 @@ export class TalkFlow {
   private settleApproval(x: Exchange, yes: boolean, by: string) {
     const a = x.approval;
     if (!a) return;
+    // A question no shrimp could show times out with why (`unshown`), not silently.
+    if (by === "time-out" && a.unshown) by = `time-out (${a.unshown.why})`;
     a.cancelTimer();
     x.approval = null;
     for (const fn of [...this.settledListeners])
@@ -1560,7 +1604,7 @@ export class TalkFlow {
       } catch (e) {
         this.log(`talk: a listener failed: ${(e as Error).message}`);
       }
-    if (a.settle) a.settle(yes, by, by === "time-out" ? "time-out" : "no");
+    if (a.settle) a.settle(yes, by, by.startsWith("time-out") ? "time-out" : "no");
     else x.brain.answerApproval(a.id, yes);
     this.opts.brainLog?.append({ kind: "answer", tool: a.tool, answer: yes ? "yes" : "no", by });
     this.log(`talk: ${a.tool} ${yes ? "allowed" : "refused"} (${by})`);

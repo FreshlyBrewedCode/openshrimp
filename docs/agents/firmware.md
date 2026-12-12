@@ -1417,9 +1417,10 @@ loop in `main.rs`):
     question (`Page::matters`, `Control::guarded`). It is seen when drawn (`question_seen`), and
     only input begun 500 ms after that counts. A short press does nothing. A tap may say No,
     never Yes. A second button cancels a hold. Closed by itself, it shows again at that step.
-  - it opens only when it is first in `control::full_screen`: safe mode's card, an update under
-    way, the trust question, then this one. One that is outranked closes unanswered
-    (`Control::give_way`).
+  - it opens only when it is first in the core's one order (`shrimp_core::screen::first` over
+    `Layer::ORDER`): safe mode's card, an update under way, an overlay approval, the trust
+    question, then this one; and only while the overlay is closed. One that is outranked closes
+    unanswered (`Control::give_way`).
   - it also waits until no button is down and no finger is on the glass.
 - **A new `lifeline` while the screen is open** (`lifeline::OlderState`): when what the hub
   says changes, the open screen closes unanswered and the new one shows, with the guard

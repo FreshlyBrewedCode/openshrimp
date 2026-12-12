@@ -216,8 +216,10 @@ overrides it. `?bare` shows just the screen.
   by the hub's key only after its Yes to that key), "Go back to the hub's firmware (x)?"
   follows. The question is guarded like the trust question: nothing begun before it appeared
   plus 500 ms counts. A long press of the right button (the whole hold) sends `update-request`.
-  A tap may say No but never Yes. The long middle press or a flick up says No. The trust question
-  comes first: the core's order of full screens (`FULL_SCREENS`). When the hub turns the Yes
+  A tap may say No but never Yes. The long middle press or a flick up says No. An overlay approval
+  and the trust question come first: the core's one order (`LAYERS` in `sim/screen.ts`, from
+  `shrimp_core::screen::Layer`); the simulator's tick closes an outranked screen unanswered and
+  opens one only while the overlay is closed, its guard restarted (`olderSeen`, `trustSeen`). When the hub turns the Yes
   down, the screen shows again with its words. A new `lifeline` that says something else
   replaces the open screen (the guard restarts). The simulator takes no firmware: the offer that
   follows is ignored. The hub lists no way back to a simulator and refuses its ask unless it runs

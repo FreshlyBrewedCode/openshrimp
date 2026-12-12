@@ -176,48 +176,6 @@ impl Page {
     }
 }
 
-/// The device's own full screens that put themselves up, in the order they take the screen
-/// (ADR 0015; #197's review): an earlier one wins over a later one, a later one opens only while
-/// no earlier one wants the screen, and one that an earlier one outranks closes unanswered (it
-/// shows again when its turn comes). The firmware and the simulator both take the order from
-/// here ([`full_screen`]; `lifeline-vectors.json` carries it to the lab).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum FullScreen {
-    /// Safe mode's card (#105): nothing else shows over it.
-    Safe,
-    /// An update under way: "Updating 42 %", "Restarting".
-    Updating,
-    /// "Trust firmware key … from <hub>?" ([`Page::Trust`]).
-    Trust,
-    /// "Your hub is older …" and the question after it ([`Page::Older`], [`Page::GoBack`]).
-    Older,
-}
-
-impl FullScreen {
-    /// All of them, first to last.
-    pub const ORDER: [FullScreen; 4] = [
-        FullScreen::Safe,
-        FullScreen::Updating,
-        FullScreen::Trust,
-        FullScreen::Older,
-    ];
-
-    /// Its name in `lifeline-vectors.json`.
-    pub fn name(self) -> &'static str {
-        match self {
-            FullScreen::Safe => "safe",
-            FullScreen::Updating => "updating",
-            FullScreen::Trust => "trust",
-            FullScreen::Older => "older",
-        }
-    }
-}
-
-/// Which of the full screens that want the screen shows: the first in [`FullScreen::ORDER`].
-pub fn full_screen(wanted: &[FullScreen]) -> Option<FullScreen> {
-    wanted.iter().copied().min()
-}
-
 /// How the hub link stands, for the hub tile and "This shrimp".
 #[derive(Clone, Debug, PartialEq)]
 pub enum Link {
@@ -522,23 +480,26 @@ impl Control {
         self.open && matches!(self.page, Page::Trust { .. })
     }
 
-    /// The full screen this control centre shows now, if it shows one ([`FullScreen::Trust`]
-    /// or [`FullScreen::Older`]; safe mode's card and an update's are the firmware's own).
-    pub fn full_screen(&self) -> Option<FullScreen> {
+    /// The layer this control centre's question holds in the order of who holds the screen
+    /// ([`crate::screen::Layer`]), if it shows one: the trust question, or "Your hub is older"
+    /// and the question after it. Safe mode's card and an update's are the firmware's own.
+    pub fn layer(&self) -> Option<crate::screen::Layer> {
+        use crate::screen::Layer;
         if self.trusting() {
-            Some(FullScreen::Trust)
+            Some(Layer::Trust)
         } else if self.older_open() {
-            Some(FullScreen::Older)
+            Some(Layer::Older)
         } else {
             None
         }
     }
 
-    /// `first` takes the screen ([`full_screen`] of all that want it): a page of this control
-    /// centre that it outranks closes unanswered (it shows again when its turn comes). True when
-    /// one closed.
-    pub fn give_way(&mut self, first: Option<FullScreen>) -> bool {
-        match self.full_screen() {
+    /// `first` takes the screen ([`crate::screen::first`] of all that want it): a question of
+    /// this control centre that it outranks closes unanswered ([`Control::close`]: never a No),
+    /// and shows again when its turn comes, its guard counting from when it is seen again. True
+    /// when one closed.
+    pub fn give_way(&mut self, first: Option<crate::screen::Layer>) -> bool {
+        match self.layer() {
             Some(mine) if first != Some(mine) => {
                 self.close();
                 true
@@ -1995,29 +1956,184 @@ mod tests {
 
     #[test]
     fn the_full_screens_take_the_screen_in_one_order() {
-        use FullScreen::*;
-        assert_eq!(FullScreen::ORDER, [Safe, Updating, Trust, Older]);
-        assert_eq!(full_screen(&[]), None);
-        assert_eq!(full_screen(&[Older, Trust]), Some(Trust));
-        assert_eq!(full_screen(&[Older, Updating]), Some(Updating));
-        assert_eq!(full_screen(&[Trust, Older, Updating, Safe]), Some(Safe));
+        use crate::screen::{first, Layer, Layer::*};
+        assert_eq!(
+            Layer::ORDER,
+            [Safe, Updating, Approval, Trust, Older, Talk, Widgets]
+        );
+        assert_eq!(first(&[]), None);
+        assert_eq!(first(&[Older, Trust]), Some(Trust));
+        assert_eq!(first(&[Older, Updating]), Some(Updating));
+        assert_eq!(first(&[Trust, Older, Updating, Safe]), Some(Safe));
+        assert_eq!(first(&[Older, Trust, Approval]), Some(Approval));
+        assert_eq!(first(&[Talk, Older]), Some(Older));
         // An open page that an earlier screen outranks closes unanswered; its own turn keeps it.
         let mut c = Control::default();
         c.ask_older(older(true), 0);
-        assert_eq!(c.full_screen(), Some(Older));
+        assert_eq!(c.layer(), Some(Older));
         assert!(!c.give_way(Some(Older)));
         assert!(c.older_open());
         assert!(c.give_way(Some(Updating)));
         assert!(!c.open);
         c.ask_older(older(true), 1);
         assert!(c.give_way(Some(Trust)));
+        c.ask_older(older(true), 1);
+        assert!(c.give_way(Some(Approval)));
+        assert!(!c.older_open());
         c.ask_trust(true, [7; 8], 2);
-        assert_eq!(c.full_screen(), Some(Trust));
+        assert_eq!(c.layer(), Some(Trust));
         assert!(!c.give_way(Some(Trust)));
         assert!(c.give_way(Some(Safe)));
         assert!(!c.trusting());
+        c.ask_trust(true, [7; 8], 3);
+        assert!(c.give_way(Some(Approval)));
+        assert!(!c.trusting());
         // Nothing of its own open: nothing to give.
         assert!(!c.give_way(Some(Safe)));
+    }
+
+    // The order (`screen::Layer::ORDER`), neighbour by neighbour: a press or a touch begun on
+    // one never acts on the next, in either direction, during the change or after it.
+    #[test]
+    fn a_press_never_crosses_between_neighbours() {
+        use crate::buttons::Button as B;
+        use crate::overlay::{Overlay, QuestionGuard, RISE_MS};
+        use crate::protocol::{Talk, TalkState};
+        use crate::screen::{cover, first, Above, Cover, Layer, Layer::*, Panel};
+        use crate::splash::Card;
+        let m = &crate::font::FontMeasure;
+        let s = st();
+        let approval = || Talk {
+            approval: Some("q1".into()),
+            no: Some("No".into()),
+            yes: Some("Yes".into()),
+            ..Talk::of(TalkState::Approval)
+        };
+        let reply = || Talk::with_text(TalkState::Reply, "Pasta timer set: 12 minutes.");
+        let panel = |c: &Control| Panel {
+            control: c.open,
+            lit: true,
+            ..Panel::default()
+        };
+        // Every neighbour pair below, in the order's own order.
+        let pairs: Vec<(Layer, Layer)> = Layer::ORDER.windows(2).map(|w| (w[0], w[1])).collect();
+        assert_eq!(
+            pairs,
+            [
+                (Safe, Updating),
+                (Updating, Approval),
+                (Approval, Trust),
+                (Trust, Older),
+                (Older, Talk),
+                (Talk, Widgets)
+            ]
+        );
+
+        // Safe | Updating: safe mode keeps the screen through an update under way. Neither takes
+        // an answer (in safe mode the buttons only leave it, `boot::Leave`; the update card takes
+        // none), and both cover the overlay above approvals: no press passes to it.
+        assert_eq!(first(&[Updating, Safe]), Some(Safe));
+        let safe = Card::Safe { asked: true };
+        let updating = Card::Updating {
+            percent: 40,
+            from_to: "0.2.0 to 0.3.0".into(),
+        };
+        let on = |c| Panel {
+            card: Some(c),
+            lit: true,
+            ..Panel::default()
+        };
+        assert_eq!(cover(&on(&safe)), Cover::Above(Above::Safe));
+        assert_eq!(cover(&on(&updating)), Cover::Above(Above::Update));
+
+        // Updating | Approval: an approval under the update takes nothing, neither while it is
+        // covered nor afterwards from an input begun under the cover.
+        assert_eq!(first(&[Approval, Updating]), Some(Updating));
+        let mut o = Overlay::default();
+        o.hub(approval(), 0, m);
+        o.cover(cover(&on(&updating)), 0);
+        assert_eq!(o.press_from(B::Bottom, Some(100), 200), None);
+        o.cover(Cover::Seen, 5000);
+        assert_eq!(o.press_from(B::Bottom, Some(4900), 9000), None);
+        assert_eq!(o.press_from(B::Top, Some(4999), 9000), None);
+        let after = 5000 + RISE_MS + QuestionGuard::MS;
+        assert!(o.press_from(B::Bottom, Some(after), after + 100).is_some());
+
+        // Approval | Trust: the question gives way to the approval; neither takes the other's.
+        let mut c = Control::default();
+        let mut o = Overlay::default();
+        c.ask_trust(false, [7; 8], 1000);
+        c.question_seen(1000);
+        o.hub(approval(), 2000, m);
+        o.cover(cover(&panel(&c)), 2000);
+        assert!(c.give_way(first(&[Approval, Trust])));
+        assert!(!c.open);
+        o.cover(cover(&panel(&c)), 2000);
+        assert!(!o.covered());
+        assert_eq!(o.press_from(B::Bottom, Some(1900), 4000), None);
+        let after = 2000 + RISE_MS + QuestionGuard::MS;
+        assert!(o.press_from(B::Bottom, Some(after), after + 100).is_some());
+        o.hub(Talk::of(TalkState::Idle), 6000, m);
+        assert_eq!(first(&[Trust]), Some(Trust));
+        c.ask_trust(false, [7; 8], 6100);
+        c.question_seen(6100);
+        assert_eq!(c.answer_from(1, 5900, 7000, &s), Effect::None);
+        assert_eq!(c.answer_from(0, 5900, 7000, &s), Effect::None);
+        let after = 6100 + QUESTION_GUARD_MS;
+        assert_eq!(
+            c.answer_from(1, after, after + 800, &s),
+            Effect::Trust(true)
+        );
+
+        // Trust | Older: "Go back?" gives way to the trust question; neither takes the other's.
+        let mut c = Control::default();
+        c.ask_go_back(older(true), 1000);
+        c.question_seen(1000);
+        assert!(c.give_way(first(&[Older, Trust])));
+        c.ask_trust(false, [7; 8], 3000);
+        c.question_seen(3000);
+        assert_eq!(c.answer_from(1, 2900, 4000, &s), Effect::None);
+        assert_eq!(c.leave(2900, 4000), Effect::None);
+        let after = 3000 + QUESTION_GUARD_MS;
+        assert_eq!(
+            c.answer_from(0, after, after + 800, &s),
+            Effect::Trust(false)
+        );
+        c.ask_go_back(older(true), 8000);
+        c.question_seen(8000);
+        assert_eq!(c.answer_from(1, 7900, 9000, &s), Effect::None);
+        let after = 8000 + QUESTION_GUARD_MS;
+        assert_eq!(
+            c.answer_from(1, after, after + 800, &s),
+            Effect::GoBack(true)
+        );
+
+        // Older | Talk: a reply that comes while "Go back?" is up waits covered and takes nothing
+        // begun on the question; the question, back once the overlay closed, takes nothing begun
+        // on the reply.
+        let mut c = Control::default();
+        let mut o = Overlay::default();
+        c.ask_go_back(older(true), 1000);
+        c.question_seen(1000);
+        o.hub(reply(), 2000, m);
+        assert_eq!(first(&[Older, Talk]), Some(Older));
+        assert!(!c.give_way(first(&[Older, Talk])));
+        o.cover(cover(&panel(&c)), 2000);
+        assert_eq!(o.press_from(B::Top, Some(2100), 2200), None);
+        let after = 1000 + QUESTION_GUARD_MS;
+        assert_eq!(c.answer_from(0, after, 3000, &s), Effect::GoBack(false));
+        o.cover(cover(&panel(&c)), 3000);
+        assert_eq!(o.press_from(B::Top, Some(2900), 3100), None);
+        assert!(o.press_from(B::Top, Some(3000), 3100).is_some());
+        c.ask_go_back(older(true), 5000);
+        c.question_seen(5000);
+        assert_eq!(c.answer_from(1, 4900, 6000, &s), Effect::None);
+
+        // Talk | Widgets: the overlay takes nothing begun on the scene before it opened.
+        let mut o = Overlay::default();
+        o.hub(reply(), 600, m);
+        assert_eq!(o.press_from(B::Top, Some(500), 700), None);
+        assert!(o.press_from(B::Top, Some(600), 700).is_some());
     }
 
     #[test]

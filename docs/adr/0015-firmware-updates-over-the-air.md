@@ -243,6 +243,18 @@ by the spare. Signing in CI widens who can reach a release key: the guardrails a
   for updates now" is in the phone app and on the shrimp.
 - **What the shrimp shows** while updating: the percentage and, clearly, the version (from → to),
   then "Restarting". The question, the progress and "Your hub is older" need a design round.
+- **Who holds the screen** (written once, `shrimp_core::screen::Layer::ORDER`): safe mode >
+  an update under way ("Updating", "Restarting") > an overlay approval > the trust question >
+  "Your hub is older" / "Go back?" > the rest of the overlay > the widgets. These questions
+  never expire, so an approval that arrives while one is up takes the screen: the question
+  closes unanswered (never a No) and
+  shows again once the overlay has closed, its guard counting from when it is seen again; the
+  approval's guard counts from when it is seen. The question opens only while the overlay is
+  closed (it never cuts into a conversation), and once up the rest of the overlay waits under
+  it. While "Updating", "Restarting" or safe mode shows, the shrimp overlay is
+  covered: a listen ends, none starts, nothing streams, no press reaches it, and an approval
+  that cannot show is answered `unshown` at once so the phone app or the CLI can answer it.
+  An update offer is still refused `busy` mid-listen or mid-talk.
 - **Releases:** semantic-release on GitHub, a **pre-release on every merge to main**, and an
   opt-in pre-release channel in the hub. **Release signing runs in CI**, with these guardrails to
   start with: a protected GitHub environment with a required approval holds the key; releases are
@@ -398,7 +410,7 @@ hub):
   fade up of a dark one) plus 500 ms; a second button during a hold ends that hold with no
   answer. Yes is the right button's whole hold; No is the left hold, a tap on No, or leaving on
   purpose (the middle hold, a flick up). Closed any other way (the screen going off, "Forget
-  hub") it is not answered: it shows again on the next lit screen (the screen keeps its normal
+  hub", an overlay approval taking the screen) it is not answered: it shows again on the next lit screen (the screen keeps its normal
   timers; the question's first showing wakes it like any ask). It does not time out on the
   device; one question is open at a time (another key is answered `busy`). The hub counts a late
   answer about the key it last offered that shrimp (after its 15 s or 10 minutes), once.

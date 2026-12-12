@@ -447,8 +447,8 @@ mod tests {
     /// `SHRIMP_LIFELINE_WRITE=1 cargo test -p shrimp-core lifeline`.
     #[test]
     fn the_lifeline_vectors_are_the_cores() {
-        use crate::control::{full_screen, FullScreen};
         use crate::protocol::{hello_version, HubMessage, MESSAGES_VERSION};
+        use crate::screen::{first, Layer};
         use serde_json::{json, Value};
         extern crate std;
         let n = MESSAGES_VERSION;
@@ -480,8 +480,8 @@ mod tests {
         .map(|w| json!([w, plain_words(w)]))
         .collect();
         let mut screens_wanted = Vec::new();
-        for bits in 0..16u8 {
-            let wanted: Vec<FullScreen> = FullScreen::ORDER
+        for bits in 0..(1u8 << Layer::ORDER.len()) {
+            let wanted: Vec<Layer> = Layer::ORDER
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| bits & (1 << i) != 0)
@@ -489,7 +489,7 @@ mod tests {
                 .collect();
             screens_wanted.push(json!([
                 wanted.iter().map(|f| f.name()).collect::<Vec<_>>(),
-                full_screen(&wanted).map(|f| f.name())
+                first(&wanted).map(|f| f.name())
             ]));
         }
         let img = |board: &str, version: &str, order: u32, b: u8| json!({ "board": board, "version": version, "order": order, "image": hex(&[b; 32]) });
@@ -565,13 +565,13 @@ mod tests {
         }
         let now = json!({
             "outgoing": outgoing,
-            "_": "The device core's lifeline rules (crates/shrimp-core/src/update/lifeline.rs, control::full_screen, update::outgoing::gate as [link, encrypted, pinned, message, send|hold|drop]): checked by the core and the lab (packages/lab/src/device/lifeline.test.ts).",
+            "_": "The device core's lifeline rules (crates/shrimp-core/src/update/lifeline.rs, screen::first, update::outgoing::gate as [link, encrypted, pinned, message, send|hold|drop]): checked by the core and the lab (packages/lab/src/device/lifeline.test.ts).",
             "messagesVersion": n,
             "wordsChars": WORDS_CHARS,
             "helloVersion": hello,
             "plainVersion": versions,
             "plainWords": words,
-            "order": FullScreen::ORDER.iter().map(|f| f.name()).collect::<Vec<_>>(),
+            "order": Layer::ORDER.iter().map(|f| f.name()).collect::<Vec<_>>(),
             "fullScreen": screens_wanted,
             "screens": screens,
         });

@@ -25,8 +25,6 @@ import {
 import { DeviceClient } from "./client.ts";
 import {
   answerOlder,
-  FULL_SCREENS,
-  fullScreen,
   goBackDefine,
   helloVersion,
   olderDefine,
@@ -40,6 +38,7 @@ import {
   refusedOlder,
   type OlderShown,
 } from "./lifeline.ts";
+import { firstLayer, LAYERS } from "../sim/screen.ts";
 import { pinStore, simulatorSeed, type SeedStorage } from "./secure.ts";
 import { QUESTION_GUARD_MS } from "./trust.ts";
 import type { DeviceState } from "./state.ts";
@@ -163,9 +162,9 @@ describe("the rules (the core's)", () => {
         m,
         gate,
       ]);
-    expect(v.order).toEqual([...FULL_SCREENS]);
+    expect(v.order).toEqual([...LAYERS]);
     for (const [wanted, first] of v.fullScreen)
-      expect([wanted, fullScreen(wanted)]).toEqual([wanted, first]);
+      expect([wanted, firstLayer(wanted)]).toEqual([wanted, first]);
     for (const c of v.screens) {
       const o = olderOf(c.lifeline, c.spoken, c.running);
       expect({

@@ -127,7 +127,8 @@ export class OwnerAsks {
         // text; `question` stays the bubble's text (an older app shows that).
         headline: a.headline,
         ...(a.detail.length ? { detail: { fields: a.detail } } : {}),
-        on,
+        // Not on a shrimp that said it cannot show it now (safe mode, an update under way).
+        on: a.unshownOn ? on.filter((n) => !a.unshownOn!.includes(n)) : on,
         at: a.at,
         options: [
           { label: "No", value: "no" },

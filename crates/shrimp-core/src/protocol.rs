@@ -748,6 +748,15 @@ pub enum Event {
         approval: Option<String>,
         rev: Option<u32>,
     },
+    /// The approval `approval` came while a card above approvals shows (`why`: `safe` mode,
+    /// an `update` under way; [`crate::screen::Above`]): this device cannot show it until that
+    /// goes, so the hub lets the phone or the CLI answer it. A `talk` event with the answer
+    /// `unshown` on the wire; once per approval.
+    Unshown {
+        approval: Option<String>,
+        why: &'static str,
+        rev: Option<u32>,
+    },
 }
 
 impl Event {
@@ -822,6 +831,17 @@ impl Event {
                 if let Some(a) = approval {
                     put("approval", a.as_str().into());
                 }
+                if let Some(r) = rev {
+                    put("rev", (*r).into());
+                }
+            }
+            Event::Unshown { approval, why, rev } => {
+                put("kind", "talk".into());
+                put("answer", "unshown".into());
+                if let Some(a) = approval {
+                    put("approval", a.as_str().into());
+                }
+                put("why", (*why).into());
                 if let Some(r) = rev {
                     put("rev", (*r).into());
                 }

@@ -17,7 +17,7 @@ Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in
 | ----------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig`; to a hub that announced the lifeline, `image` and `order` ([Versions](#versions-and-the-lifeline)) |
 | `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose` (with `rev?`, [Who owns the exchange](#who-owns-the-exchange)), `toggle`, `dismiss`; optional `n`                                                                                   |
-| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`; to a `paced` reply also `shown` and `hold`; `rev?`)                                                            |
+| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`; to a `paced` reply also `shown` and `hold`; `unshown` with `why`; `rev?`)                                      |
 | `event`     | device → hub | voice: `listen-start` (the overlay listens; `format`, `rate` when audio follows), `listen-end` (send what was said; `text?` ≤ 500: the typed stand-in); see [Voice](#voice)                                                                              |
 | (binary)    | device → hub | an audio chunk: kind `0x01`, a sequence number, the audio (see [Voice](#voice))                                                                                                                                                                          |
 | `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                                                                                                                                   |
@@ -89,8 +89,28 @@ own (#118): it closes a listening overlay it opened after 8 s without speech (an
 `dismiss`) and an error bubble after its time on screen (since round 8 the reply's rule, at
 least 3 s, with the bar; before, 5 s; it says nothing), and it pages a long text. A listen
 it holds ends 35 s after its `listen-start` whatever it hears (`listen-end`, as the press): the
-backstop behind the hub's 30 s cap. A listen it holds also ends (`dismiss`) when its overlay
-cannot be seen (the device's own screens over it, a dark panel). The
+backstop behind the hub's 30 s cap.
+
+**While the overlay cannot be seen** (one decision in the core, `shrimp_core::screen::cover`:
+any full-screen card of the device's own, the splash, pairing, safe mode, an update under way,
+the control centre and its questions, a dark panel), nothing is heard and nothing answers:
+
+- a listen it holds ends (`talk` `dismiss`, as a flick would) and no listen starts: not its own
+  double press, not the one a reply that awaits opens, not the one after a link drop (it waits
+  until the overlay is seen again); no audio is streamed;
+- no press and no touch reaches the overlay, nor one begun while it was covered (or before it
+  opened) and let go after; an approval's guard counts from when it is seen;
+- a `paced` reply waits: the device says `hold` once (the hub's backstop bounds it, as for a held
+  bubble), does not run on by itself after 30 s, and shows the rest of its time (at least 1 s)
+  when the overlay is seen again;
+- an approval under safe mode or an update under way (cards that rank above approvals) is
+  answered `talk` `unshown` with `why` (`safe` or `update`) and the `approval` id, once per
+  approval: the hub tells the person to answer it on the phone or with the CLI before its time
+  runs out (the approval stays open; the phone app no longer lists that device as showing it),
+  and a time-out after it says why. Under the other screens the approval waits for them to go:
+  they are the person's own and close by themselves.
+
+The
 device answers with events: `listen-start` (the overlay opened listening: the double press;
 the hub shows `listening`), `listen-end` (the middle button sent what was said: `text` is the
 typed stand-in for speech; after audio the hub transcribes it; with neither nothing was said and
@@ -129,7 +149,8 @@ round 8 (which never sees `paced` and says neither), at least as long as either 
 | firmware with round 8   | no `paced`: the bar runs, the device says nothing new | the rules above                                                                   |
 
 A hub before round 8 would refuse `shown` and `hold` (its schema is strict), so a device says
-them only on a reply that carries `paced`. From a device that may not talk they are dropped
+them only on a reply that carries `paced`. `unshown` is additive the same way: a hub that does not know it
+refuses the event (`error`) and the approval times out as before. From a device that may not talk they are dropped
 without a word (it shows the bubble too).
 
 **A reply with no text is a nod** (design round 8, `R8Done`): a `reply` without `text` (never
@@ -921,8 +942,9 @@ ADR 0015, section 5; epic #174's task 5; `src/lifeline.ts`, `crates/shrimp-core/
   and sends `update-request`. A tap may say No but never Yes (`QUESTION_YES_BY_TAP`, the
   driver's choice, **awaiting the user's**). A second button cancels a hold, and the screen
   going off is no answer. It opens only while no button is down and no finger is on the glass,
-  and only when nothing earlier in the core's order of full screens wants the screen: safe mode,
-  an update under way, the trust question, then this one (`control::FullScreen`). Every check
+  and only when nothing earlier in the core's one order wants the screen: safe mode, an update
+  under way, an overlay approval, the trust question, then this one (`shrimp_core::screen::Layer`);
+  an approval that arrives while it is up takes the screen, and it comes back unanswered. Every check
   of the offer that follows runs as ever. When the hub turns the Yes down, the screen shows
   again with the hub's words. A shrimp older than its hub says "This shrimp is older … than your
   hub", and its hub updates it.

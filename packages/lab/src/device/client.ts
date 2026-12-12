@@ -238,11 +238,17 @@ export class DeviceClient {
    * Answer the overlay: Yes / No to the approval on show, or dismiss it; `rev` names the hub's
    * talk state the overlay showed (#100; none from an older hub).
    */
-  answerTalk(answer: "yes" | "no" | "dismiss" | "shown" | "hold", approval?: string, rev?: number) {
+  answerTalk(
+    answer: "yes" | "no" | "dismiss" | "shown" | "hold" | "unshown",
+    approval?: string,
+    rev?: number,
+    why?: "safe" | "update",
+  ) {
     this.send({
       kind: "talk",
       answer,
       ...(approval ? { approval } : {}),
+      ...(why ? { why } : {}),
       ...(rev !== undefined ? { rev } : {}),
     });
   }
@@ -629,6 +635,20 @@ export class DeviceClient {
    * before the question appeared (plus the guard) does nothing. `by`: a hold or a tap; a tap
    * never says Yes (`QUESTION_YES_BY_TAP`). False when it did nothing.
    */
+  /** The trust question is on screen again from `at` (it gave way to an approval and came
+   * back): its guard counts from there, as on the device (`Control::ask_trust`). */
+  trustSeen(at: number) {
+    const q = this.state.trust;
+    if (q && q.shown !== at) this.set({ ...this.state, trust: { ...q, shown: at } });
+  }
+
+  /** "Your hub is older" or "Go back?" is on screen again from `at` (it gave way and came
+   * back): its guard counts from there, as on the device. */
+  olderSeen(at: number) {
+    const o = this.state.older;
+    if (o && o.shown !== at) this.set({ ...this.state, older: { ...o, shown: at } });
+  }
+
   answerTrust(yes: boolean, began: number, by: "hold" | "tap"): boolean {
     const q = this.state.trust;
     if (!q || !accepts(q, began)) return false;

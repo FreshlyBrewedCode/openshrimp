@@ -23,24 +23,19 @@ import { CardView, EmptyMark, PairView, Strip } from "../sim/Splash.tsx";
 import { emptyStep, handing, splashStart, stepSplash, type SplashView } from "../sim/splash.ts";
 import { EMPTY_SCENE } from "../device/state.ts";
 import { renderable } from "../device/renderable.ts";
-import {
-  fullScreen,
-  GO_BACK_ID,
-  goBackDefine,
-  OLDER_ID,
-  olderDefine,
-  olderScene,
-} from "../device/lifeline.ts";
+import { GO_BACK_ID, goBackDefine, OLDER_ID, olderDefine, olderScene } from "../device/lifeline.ts";
 import { TRUST_ID, TRUST_SCENE, QUESTION_YES_BY_TAP, trustDefine } from "../device/trust.ts";
 import { LONG_PRESS_MS } from "../sim/Device.tsx";
 import {
-  begin,
+  cover as coverOverlay,
   createOverlay,
   hear,
   hubTalk,
   finger,
   isOpen,
+  listen,
   lost,
+  overlayLayer,
   poll,
   press,
   shows,
@@ -54,6 +49,7 @@ import {
   type OverlayState,
 } from "../sim/overlay.ts";
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
+import { firstLayer, screenCover, type CardName, type Layer } from "../sim/screen.ts";
 import { LIVE_MS, sceneAction, type Touch } from "../sim/touch.ts";
 
 /**
@@ -107,19 +103,23 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // "Trust firmware from <hub>?" (ADR 0015; device/trust.ts): the device's own question, full
   // screen over the hub's scene until a press answers it, as on the board.
   const trust = state.trust;
+  // The device's own question on screen now (the trust question, or "Your hub is older" and
+  // "Go back?"), in the core's one order (`shrimp_core::screen::Layer`): one opens only while
+  // the overlay is closed and nothing above it wants the screen, and gives way (unanswered) to
+  // what outranks it, an overlay approval included (`Control::give_way`), coming back with its
+  // guard restarted. The tick below decides it.
+  const [up, setUp] = useState<"trust" | "older" | null>(null);
+  const upRef = useRef<"trust" | "older" | null>(null);
+  const trustUp = up === "trust";
   const trustSpec = useMemo(
     () =>
       trust ? renderable(trustDefine(trust.hub, trust.changed, trust.fingerprint ?? "…")) : null,
     [trust],
   );
   // "Your hub is older …", then "Go back to the hub's firmware?" (ADR 0015, section 5;
-  // device/lifeline.ts): the device's own screens, full screen until dismissed or answered, in
-  // the core's order of full screens (`fullScreen`): the trust question goes first.
-  const full = fullScreen([
-    ...(state.trust ? ["trust" as const] : []),
-    ...(state.older ? ["older" as const] : []),
-  ]);
-  const older = full === "older" ? state.older : null;
+  // device/lifeline.ts): the device's own screens, full screen until dismissed or answered, when
+  // the order gives them the screen (`up`, above): the trust question and an approval go first.
+  const older = up === "older" ? state.older : null;
   const olderSpec = useMemo(() => {
     if (!older) return null;
     const d = older.page === "older" ? olderDefine(older.view) : goBackDefine(older.view);
@@ -147,7 +147,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   const shownScene = olderSpec
     ? olderScene(olderSpec.id)
     : view.kind === "scene" && !handingNow
-      ? trust
+      ? trustUp
         ? TRUST_SCENE
         : state.scene
       : EMPTY_SCENE;
@@ -173,7 +173,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     else if (e.kind === "listen-end") {
       client.listenEnd(sentenceRef.current.trim() || undefined);
       setSentence("");
-    } else client.answerTalk(e.answer, e.approval, e.rev);
+    } else client.answerTalk(e.answer, e.approval, e.rev, "why" in e ? e.why : undefined);
   };
   const step = (f: (o: OverlayState) => [OverlayState, OverlayEvent | null]) => {
     const [next, e] = f(ovRef.current);
@@ -244,7 +244,45 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       if (large && !(sp.view.kind === "pair" && sp.view.screen.kind === "large")) {
         if (!(sp.view.kind === "pair" && sp.view.screen.kind === "code")) setLarge(false);
       }
-      const [next, e] = poll(ovRef.current, now);
+      // The device's own questions in the core's order: what outranks one takes the screen
+      // from it (it closes unanswered), and one opens only while the overlay is closed.
+      const wanted = [
+        overlayLayer(ovRef.current),
+        state.trust ? "trust" : null,
+        state.older ? "older" : null,
+      ].filter((l): l is Layer => l !== null);
+      const first = firstLayer(wanted);
+      let mine = upRef.current;
+      if (mine && first !== mine) mine = null;
+      if (
+        !mine &&
+        (first === "trust" || first === "older") &&
+        !isOpen(ovRef.current) &&
+        (first === "older" || sp.view.kind === "scene")
+      ) {
+        mine = first;
+        if (first === "trust") client.trustSeen(now);
+        else client.olderSeen(now);
+      }
+      if (mine !== upRef.current) {
+        upRef.current = mine;
+        setUp(mine);
+      }
+      // Whether the overlay can be seen (`shrimp_core::screen::cover`): a card, a pairing screen
+      // or the trust question covers it; a listen ends, nothing reaches it, and its clock waits.
+      const v = sp.view;
+      const [seen, ce] = coverOverlay(
+        ovRef.current,
+        screenCover({
+          card: v.kind === "card" ? (v.card.kind.replaceAll("-", "_") as CardName) : null,
+          pairing: v.kind === "pair",
+          control: mine !== null,
+          lit: true,
+        }),
+        now,
+      );
+      toHub(ce);
+      const [next, e] = poll(seen, now);
       if (next !== ovRef.current) {
         ovRef.current = next;
         setOv(next);
@@ -263,7 +301,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     // The second press of a double press: the overlay opens as it goes down.
     d.first = null;
     d.swallow = true;
-    step((o) => begin(o, performance.now()));
+    step((o) => listen(o, performance.now()));
   };
   const onButton = (button: DeviceButton, kind: Press) => {
     const d = double.current;
@@ -285,7 +323,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     // The trust question: a hold answers it (left No, right Yes; a middle hold leaves it, a No),
     // if it began after the question appeared (a long press fires LONG_PRESS_MS after it went
     // down); a short press does nothing. Nothing else reaches the hub meanwhile.
-    if (trust && view.kind === "scene") {
+    if (trustUp && view.kind === "scene") {
       if (kind === "long")
         client.answerTrust(button === "bottom", performance.now() - LONG_PRESS_MS, "hold");
       return;
@@ -371,7 +409,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     if (view.kind === "card") return setTouchNote(`${what}: nothing (the splash takes no tap)`);
     // The trust question: only a tap on No does something (a tap never says Yes:
     // QUESTION_YES_BY_TAP), and it stays on the device.
-    if (trust) {
+    if (trustUp) {
       const tr = motion.transition;
       const live = anim >= tr.start + tr.ms + LIVE_MS;
       const a = sceneAction(t, frameAt(tr, anim), widgets, live, client.now(), canvasMeasure);
@@ -433,7 +471,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   ) : (
     <>
       {view.kind === "scene" && view.strip && <Strip hub={client.pinned?.hub ?? null} />}
-      <Overlay overlay={ov} now={wall} />
+      {ov.cover === "seen" && <Overlay overlay={ov} now={wall} />}
     </>
   );
   // Under the panes: the card (the first pane grows over it), or with no widget at all the

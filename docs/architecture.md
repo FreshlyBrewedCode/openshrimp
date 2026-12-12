@@ -442,6 +442,15 @@ comes back as the **talk state**, one per hub, which every device gets as the `t
   a clear-text LAN link, or an unpaired device behind a proxy, without `--remote-talk`;
   docs/agents/hub.md) gets the `error` and, to it alone, a calm error bubble ("I can't talk over this link
   yet."), so its overlay never hangs.
+- **Who holds the device's screen** is one order in the core (`shrimp_core::screen`): safe
+  mode, an update under way, an overlay approval, the trust question, "Your hub is older" and
+  "Go back?" (each gives way unanswered to what ranks above it and comes back), the rest of the
+  overlay, the widgets. While
+  anything covers the overlay (`screen::cover`: those cards, the splash, pairing, the control
+  centre and its questions, a dark panel) a listen ends with `dismiss`, none starts, nothing
+  streams and no input reaches it; an approval under safe mode or an update says `talk`
+  `unshown` (`why`), and the hub points the person to the phone app and the CLI and names the
+  reason if the approval times out (the brain itself only hears No: ACP has no reason).
 - **One exchange at a time:** a sentence while the user's turn runs is refused ("busy"); no
   queue for sentences. The next sentence continues the session from any other state.
 - **The bubble comes from `reply(text, done)`,** a tool the hub's MCP server offers only to its

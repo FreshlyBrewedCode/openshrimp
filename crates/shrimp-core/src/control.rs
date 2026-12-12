@@ -2091,4 +2091,32 @@ mod tests {
             "a hold begun before the go-back question appeared said Yes to a downgrade"
         );
     }
+
+    // The lifeline's question meets round 8's overlay (as the trust question does,
+    // `an_input_begun_on_an_overlay_approval_never_answers_the_trust_question`): "Your hub is
+    // older" opens only once the overlay is closed, and a hold or a touch begun while an
+    // approval was on screen never answers "Go back to the hub's firmware?".
+    #[test]
+    fn an_input_begun_on_an_overlay_approval_never_answers_go_back() {
+        use crate::press::SIDE_MS;
+        let s = st();
+        let mut c = Control::default();
+        // Right went down on an approval at 1000; the approval went; "Your hub is older" opens
+        // at 1300, is dismissed at 1400, and the question is seen at 1450.
+        let began = 1000;
+        c.ask_older(older(true), 1300);
+        c.press(Button::Middle, 1400, &s);
+        assert_eq!(c.page, Page::GoBack);
+        c.question_seen(1450);
+        assert_eq!(c.answer_from(1, began, began + SIDE_MS, &s), Effect::None);
+        assert_eq!(c.answer_from(0, began, began + SIDE_MS, &s), Effect::None);
+        assert_eq!(c.leave(began, 2500), Effect::None);
+        assert_eq!(c.tap(0, began, 1600, &s), Effect::None);
+        assert_eq!(c.page, Page::GoBack);
+        // Begun on the question, the guard after it was seen: it answers.
+        assert_eq!(
+            c.answer_from(1, 1450 + QUESTION_GUARD_MS, 3000, &s),
+            Effect::GoBack(true)
+        );
+    }
 }

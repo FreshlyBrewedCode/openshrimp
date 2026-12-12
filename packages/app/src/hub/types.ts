@@ -49,6 +49,8 @@ export interface Shrimp {
   /** Percent, when it runs on a battery. */
   battery?: number;
   online: boolean;
+  /** Connected for updates only (it speaks another protocol version than the hub). */
+  updatesOnly?: boolean;
   /** One line for its screen: "Pasta timer, 12:40 left", "Asks: Take the trash out". */
   showing: string;
   /** The same in a few words, for two side by side: "Pasta, 12:40 left", "Asks you". */

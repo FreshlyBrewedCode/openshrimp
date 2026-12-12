@@ -520,6 +520,31 @@ impl Control {
         self.open && matches!(self.page, Page::Trust { .. })
     }
 
+    /// The full screen this control centre shows now, if it shows one ([`FullScreen::Trust`]
+    /// or [`FullScreen::Older`]; safe mode's card and an update's are the firmware's own).
+    pub fn full_screen(&self) -> Option<FullScreen> {
+        if self.trusting() {
+            Some(FullScreen::Trust)
+        } else if self.older_open() {
+            Some(FullScreen::Older)
+        } else {
+            None
+        }
+    }
+
+    /// `first` takes the screen ([`full_screen`] of all that want it): a page of this control
+    /// centre that it outranks closes unanswered (it shows again when its turn comes). True when
+    /// one closed.
+    pub fn give_way(&mut self, first: Option<FullScreen>) -> bool {
+        match self.full_screen() {
+            Some(mine) if first != Some(mine) => {
+                self.close();
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The ringed tile.
     pub fn tile(&self) -> Tile {
         TILES[self.ring]
@@ -824,12 +849,11 @@ pub fn older_widget(o: &crate::update::lifeline::Older) -> Widget {
 /// [`older_widget`], No and Yes, answered like every ask (hold left for No, hold right for Yes).
 /// None when there is no way back.
 pub fn go_back_widget(o: &crate::update::lifeline::Older) -> Option<Widget> {
-    let b = o.back.as_ref()?;
-    let version = crate::update::lifeline::plain_version(&b.version);
+    let question = o.question()?;
     let define = format!(
         r#"{{"t":"define","id":"{GO_BACK}","rev":1,"status":"needs-you","kind":"device","surface":"orange","elements":[
             {{"key":"name","type":"Label","props":{{"text":"ShrimpOS"}}}},
-            {{"key":"state","type":"Headline","props":{{"text":"Go back to the hub's firmware ({version})?"}}}},
+            {{"key":"state","type":"Headline","props":{{"text":"{question}"}}}},
             {{"key":"pick","type":"Choice","props":{{"options":[{{"label":"No","value":"no"}},{{"label":"Yes","value":"yes"}}]}}}}]}}"#
     );
     match HubMessage::parse(&define) {
@@ -1968,6 +1992,33 @@ mod tests {
     }
 
     #[test]
+    fn the_full_screens_take_the_screen_in_one_order() {
+        use FullScreen::*;
+        assert_eq!(FullScreen::ORDER, [Safe, Updating, Trust, Older]);
+        assert_eq!(full_screen(&[]), None);
+        assert_eq!(full_screen(&[Older, Trust]), Some(Trust));
+        assert_eq!(full_screen(&[Older, Updating]), Some(Updating));
+        assert_eq!(full_screen(&[Trust, Older, Updating, Safe]), Some(Safe));
+        // An open page that an earlier screen outranks closes unanswered; its own turn keeps it.
+        let mut c = Control::default();
+        c.ask_older(older(true), 0);
+        assert_eq!(c.full_screen(), Some(Older));
+        assert!(!c.give_way(Some(Older)));
+        assert!(c.older_open());
+        assert!(c.give_way(Some(Updating)));
+        assert!(!c.open);
+        c.ask_older(older(true), 1);
+        assert!(c.give_way(Some(Trust)));
+        c.ask_trust(true, [7; 8], 2);
+        assert_eq!(c.full_screen(), Some(Trust));
+        assert!(!c.give_way(Some(Trust)));
+        assert!(c.give_way(Some(Safe)));
+        assert!(!c.trusting());
+        // Nothing of its own open: nothing to give.
+        assert!(!c.give_way(Some(Safe)));
+    }
+
+    #[test]
     fn without_a_way_back_the_hub_is_older_screen_only_says_it() {
         let s = st();
         let mut c = Control::default();
@@ -2017,5 +2068,25 @@ mod tests {
         let w = words("5c25cc2");
         assert!(!w.iter().any(|t| t == "OpenShrimp"), "{w:?}");
         assert!(w.iter().any(|t| t == "5c25cc2"));
+    }
+
+    /// Review of #197: "Go back to the hub's firmware?" appears on a press (a short middle or a
+    /// tap dismisses "Your hub is older"), so like the trust question (#194's review) it must
+    /// take no answer from a hold that began before it appeared: a hold that fires 1 ms after
+    /// the question appeared began a whole hold (`press::SIDE_MS`) before it, on the other page.
+    #[test]
+    fn review_197_go_back_takes_no_yes_from_a_hold_begun_before_it_appeared() {
+        let s = st();
+        let mut c = Control::default();
+        c.ask_older(older(true), 0);
+        // Dismissed at 10 000 ms: the question appears.
+        c.press(Button::Middle, 10_000, &s);
+        assert_eq!(c.page, Page::GoBack);
+        // A hold that fires 1 ms later began before the question was on screen.
+        assert_eq!(
+            c.answer(1, 10_001, &s),
+            Effect::None,
+            "a hold begun before the go-back question appeared said Yes to a downgrade"
+        );
     }
 }

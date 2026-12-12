@@ -207,7 +207,6 @@ export {
   LIFELINE_FROM_DEVICE,
   LIFELINE_MESSAGES,
   LIFELINE_VERSION,
-  LifelineError,
   lifelineFromDevice,
   LINK_VERSION,
   OLDEST_FULL_VERSION,

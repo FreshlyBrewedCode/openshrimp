@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HelloHead, HubIntro, PROTOCOL_VERSION } from "./messages.ts";
+import { ErrorMessage, HelloHead, HubIntro, PROTOCOL_VERSION } from "./messages.ts";
 import {
   FirmwareKeyOffer,
   FirmwareTrust,
@@ -50,14 +50,6 @@ export const OLDEST_FULL_VERSION = PROTOCOL_VERSION - 1;
 export const fullySpoken = (v: number): boolean =>
   v === PROTOCOL_VERSION || v === OLDEST_FULL_VERSION;
 
-/** An `error` as a lifeline reader reads it: any code, as text. */
-export const LifelineError = z.looseObject({
-  t: z.literal("error"),
-  code: z.string().max(64),
-  message: z.string().max(200),
-  fatal: z.boolean().optional(),
-});
-
 /**
  * **The frozen lifeline messages** (ADR 0015, open point 4: its recommendation, not decided):
  * each with the fields that never change. `lifeline.frozen.json` holds their JSON Schemas as
@@ -76,7 +68,9 @@ export const LIFELINE_MESSAGES = {
     from: "device",
     frozen: ["t", "v", "device", "firmware", "key", "sig", "image", "order"],
   },
-  error: { schema: LifelineError, from: "hub", frozen: ["t", "code", "message", "fatal"] },
+  // The hub's own `error` (its codes may grow: a reader shows a code it does not know as words;
+  // the test lets the frozen list of codes widen, never narrow).
+  error: { schema: ErrorMessage, from: "hub", frozen: ["t", "code", "message", "fatal"] },
   lifeline: {
     schema: Lifeline,
     from: "hub",

@@ -17,7 +17,9 @@
 //!   [`crate::control::go_back_widget`], an explicit Yes; offered only when the hub has an image
 //!   for this board, at or above the floor, that is not the one running). The Yes
 //!   sends `update-request` ([`request_json`]); the hub then offers that image as the owner's
-//!   command, and every check of an offer runs as ever ([`super::check_offer`]).
+//!   command, and every check of an offer runs as ever ([`super::check_offer`]). When the hub
+//!   turns it down (a non-fatal `error` `update`), the screen shows again with the hub's words
+//!   ([`Older::refused`]), so a Yes never does nothing in silence.
 
 use alloc::format;
 use alloc::string::String;
@@ -66,6 +68,29 @@ pub struct Older {
     /// The hub's firmware for this board to go back to, when there is one at or above the
     /// floor that is not the image running.
     pub back: Option<HubImage>,
+    /// The hub's words when it turned the owner's Yes down (`error` `update`, [`Older::refused`]):
+    /// the line under the headline says them instead of the way out.
+    pub said: Option<String>,
+}
+
+/// At most this many characters of the hub's words on the screen: one line under the headline
+/// (the hub's words are shorter, `packages/hub/src/update/updates.ts` `REFUSED`).
+pub const WORDS_CHARS: usize = 24;
+
+/// The hub's words for the screen: plain characters only (letters, digits, spaces and
+/// `.,:'-`), at most [`WORDS_CHARS`], "?" when nothing is left.
+pub fn plain_words(w: &str) -> String {
+    let s: String = w
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | ',' | ':' | '\'' | '-'))
+        .take(WORDS_CHARS)
+        .collect();
+    let s = s.trim();
+    if s.is_empty() {
+        "?".into()
+    } else {
+        s.into()
+    }
 }
 
 /// At most this many characters of a version on the screen.
@@ -119,6 +144,7 @@ pub fn older(
         hub: plain_version(&l.hub),
         shrimp: release.filter(|r| !r.is_empty()).map(plain_version),
         back,
+        said: None,
     }
 }
 
@@ -136,11 +162,36 @@ impl Older {
     }
 
     /// The line under it: the way out in words (going back to the hub's firmware is the
-    /// question after it, [`crate::control::go_back_widget`]).
-    pub fn detail(&self) -> &'static str {
+    /// question after it, [`crate::control::go_back_widget`]), or the hub's words when it turned
+    /// the Yes down.
+    pub fn detail(&self) -> String {
+        if let Some(w) = &self.said {
+            return w.clone();
+        }
         match self.behind {
-            Behind::Hub => "Update the hub",
-            Behind::Shrimp => "Your hub updates it",
+            Behind::Hub => "Update the hub".into(),
+            Behind::Shrimp => "Your hub updates it".into(),
+        }
+    }
+
+    /// The question after it ([`crate::control::go_back_widget`]): "Go back to the hub's firmware
+    /// (0.2.0)?"; None without a way back.
+    pub fn question(&self) -> Option<String> {
+        let b = self.back.as_ref()?;
+        Some(format!(
+            "Go back to the hub's firmware ({})?",
+            plain_version(&b.version)
+        ))
+    }
+
+    /// The same screen after the hub turned the owner's Yes to going back down (a non-fatal
+    /// `error` `update` after `update-request`): it says why in the hub's words, and asks no
+    /// more (no way back is offered; a new `lifeline` brings it again).
+    pub fn refused(&self, words: &str) -> Older {
+        Older {
+            back: None,
+            said: Some(plain_words(words)),
+            ..self.clone()
         }
     }
 }
@@ -237,10 +288,160 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_yes_says_the_hubs_words_and_asks_no_more() {
+        let l = lifeline(3, vec![image(4, 1)]);
+        let o = older(&l, 5, "c6-amoled-2.16", &RUNNING, Some("0.3.0"), 0);
+        let r = o.refused("Hub's key not trusted");
+        assert_eq!(r.headline(), o.headline());
+        assert_eq!(r.detail(), "Hub's key not trusted");
+        assert_eq!(r.back, None);
+        // Words for a screen and a JSON string: plain, short, never empty.
+        assert_eq!(plain_words("\"a\\b\" <x>\u{1b}[31m"), "ab x31m");
+        assert_eq!(plain_words(&"w".repeat(99)).len(), WORDS_CHARS);
+        assert_eq!(plain_words("  \n"), "?");
+    }
+
+    #[test]
     fn the_request_names_the_image() {
         assert_eq!(
             request_json(&[0xab; 32]),
             format!(r#"{{"t":"update-request","image":"{}"}}"#, "ab".repeat(32))
         );
+    }
+
+    /// The vectors the lab checks its mirror against (`lifeline-vectors.json`): the version said
+    /// in `hello`, versions and the hub's words for the screen, the order of the full screens,
+    /// and the screen for each `lifeline` (which image is the way back, by board, floor and what
+    /// runs). After a deliberate change:
+    /// `SHRIMP_LIFELINE_WRITE=1 cargo test -p shrimp-core lifeline`.
+    #[test]
+    fn the_lifeline_vectors_are_the_cores() {
+        use crate::control::{full_screen, FullScreen};
+        use crate::protocol::{hello_version, HubMessage, MESSAGES_VERSION};
+        use serde_json::{json, Value};
+        extern crate std;
+        let n = MESSAGES_VERSION;
+        let hello: Vec<Value> = [0, 1, n - 1, n, n + 1, n + 2, u32::MAX]
+            .iter()
+            .map(|&h| json!([h, hello_version(h)]))
+            .collect();
+        let versions: Vec<Value> = [
+            "0.3.0",
+            "0.3.0-rc.1+build.77",
+            "0.3.0-nightly.2026",
+            "<b>\"x\"</b>",
+            "Café 1.0",
+            "  ",
+            "",
+        ]
+        .iter()
+        .map(|v| json!([v, plain_version(v)]))
+        .collect();
+        let words: Vec<Value> = [
+            "Hub's key not trusted",
+            "It does not trust the hub's firmware key",
+            "\"quoted\" \\ <b>bold</b>\u{1b}[31m",
+            "Ünïcödé, then plain",
+            &"long ".repeat(20),
+            " \n\t ",
+        ]
+        .iter()
+        .map(|w| json!([w, plain_words(w)]))
+        .collect();
+        let mut screens_wanted = Vec::new();
+        for bits in 0..16u8 {
+            let wanted: Vec<FullScreen> = FullScreen::ORDER
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| bits & (1 << i) != 0)
+                .map(|(_, f)| *f)
+                .collect();
+            screens_wanted.push(json!([
+                wanted.iter().map(|f| f.name()).collect::<Vec<_>>(),
+                full_screen(&wanted).map(|f| f.name())
+            ]));
+        }
+        let img = |board: &str, version: &str, order: u32, b: u8| json!({ "board": board, "version": version, "order": order, "image": hex(&[b; 32]) });
+        let c6 = "c6-amoled-2.16";
+        let cases = [
+            // hub's v, spoken, images, running image byte, release, floor
+            (1, n, vec![img(c6, "0.2.0", 4, 1)], 0x5c, Some("0.3.0"), 0),
+            // Another board's image first: the way back is this board's.
+            (
+                1,
+                n,
+                vec![img("s3-box", "0.2.0", 9, 2), img(c6, "0.2.0+b.7", 4, 1)],
+                0x5c,
+                Some("0.3.0"),
+                0,
+            ),
+            // Below the floor: none; the image that runs: the next one.
+            (1, n, vec![img(c6, "0.2.0", 4, 1)], 0x5c, None, 5),
+            (
+                1,
+                n,
+                vec![img(c6, "0.2.0", 4, 0x5c), img(c6, "0.1.9", 3, 3)],
+                0x5c,
+                Some(""),
+                0,
+            ),
+            // This shrimp is the older one: its hub updates it, no way back.
+            (
+                n + 2,
+                n,
+                vec![img(c6, "0.2.0", 4, 1)],
+                0x5c,
+                Some("0.3.0"),
+                0,
+            ),
+        ];
+        let screens: Vec<Value> = cases
+            .iter()
+            .map(|(v, spoken, images, running, release, floor)| {
+                let message = json!({
+                    "t": "lifeline", "v": v, "oldest": v.saturating_sub(1), "hub": "0.2.0<x>+77",
+                    "firmware": images,
+                });
+                let l = match HubMessage::parse(&serde_json::to_string(&message).unwrap()) {
+                    Ok(HubMessage::Lifeline(l)) => l,
+                    other => panic!("{other:?}"),
+                };
+                let r = Running {
+                    order: 9,
+                    sha256: [*running; 32],
+                };
+                let o = older(&l, *spoken, c6, &r, *release, *floor);
+                json!({
+                    "lifeline": message,
+                    "spoken": spoken,
+                    "running": { "board": c6, "image": hex(&r.sha256), "release": release, "floor": floor },
+                    "headline": o.headline(),
+                    "detail": o.detail(),
+                    "question": o.question(),
+                    "back": o.back.as_ref().map(|b| hex(&b.image)),
+                })
+            })
+            .collect();
+        let now = json!({
+            "_": "The device core's lifeline rules (crates/shrimp-core/src/update/lifeline.rs, control::full_screen): checked by the core and the lab (packages/lab/src/device/lifeline.test.ts).",
+            "messagesVersion": n,
+            "wordsChars": WORDS_CHARS,
+            "helloVersion": hello,
+            "plainVersion": versions,
+            "plainWords": words,
+            "order": FullScreen::ORDER.iter().map(|f| f.name()).collect::<Vec<_>>(),
+            "fullScreen": screens_wanted,
+            "screens": screens,
+        });
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/update/lifeline-vectors.json"
+        );
+        if std::env::var("SHRIMP_LIFELINE_WRITE").is_ok() {
+            std::fs::write(path, serde_json::to_string_pretty(&now).unwrap() + "\n").unwrap();
+        }
+        let recorded: Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(recorded, now);
     }
 }

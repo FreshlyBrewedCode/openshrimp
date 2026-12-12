@@ -1406,8 +1406,18 @@ loop in `main.rs`):
   - the link status says `refused: version`;
   - a short middle press or a tap dismisses it;
   - when the hub lists an image for `BOARD_C6` at or above the floor that is not the one running,
-    `Page::GoBack` follows: "Go back to the hub's firmware (x)?", answered like every ask.
+    `Page::GoBack` follows: "Go back to the hub's firmware (x)?". It matters like the trust
+    question (`Page::matters`, `Control::guarded`). It is seen when drawn (`question_seen`), and
+    only input begun 500 ms after that counts. A short press does nothing. A tap may say No,
+    never Yes. A second button cancels a hold. Closed by itself, it shows again at that step.
+  - it opens only when it is first in `control::full_screen`: safe mode's card, an update under
+    way, the trust question, then this one. One that is outranked closes unanswered
+    (`Control::give_way`).
+  - it also waits until no button is down and no finger is on the glass.
 - **Its Yes** sends `update-request`, and the hub's offer runs through every check as ever.
+  When the hub turns it down (a non-fatal `error` `update`, `Effect::UpdateRefused`), the
+  statement shows again with the hub's words in place of "Update the hub"
+  (`Older::refused`), with no question.
 - **An image on the lifeline never gets a `welcome`**, so it never proves itself and goes back
   by itself.
 - "This shrimp" shows **OpenShrimp** (the release) and **Firmware** (the short hash) from

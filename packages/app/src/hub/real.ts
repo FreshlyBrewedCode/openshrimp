@@ -147,6 +147,7 @@ export const toShrimp = (s: ShrimpItem): Shrimp => ({
   where: s.where,
   ...(s.battery !== undefined ? { battery: s.battery } : {}),
   online: s.online,
+  ...(s.updatesOnly ? { updatesOnly: true } : {}),
   showing: s.showing || "Nothing on its screen",
   brief: s.brief || "Nothing yet",
   asks: s.asks,

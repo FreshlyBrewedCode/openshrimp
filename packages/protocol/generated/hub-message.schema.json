@@ -1403,7 +1403,8 @@
             "invalid",
             "unknown-widget",
             "sign-in",
-            "not-paired"
+            "not-paired",
+            "update"
           ]
         },
         "message": {

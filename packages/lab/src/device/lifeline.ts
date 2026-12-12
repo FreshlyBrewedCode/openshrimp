@@ -26,7 +26,10 @@ import { QUESTION_GUARD_MS, QUESTION_YES_BY_TAP } from "./trust.ts";
  *   a tap may say No but never Yes ({@link QUESTION_YES_BY_TAP}); only the right button's whole
  *   hold says Yes and sends `update-request`.
  * - The simulator stands in for a board ({@link SIM_BOARD}); it runs no image (no release, floor
- *   0). The tests check these rules against the core's vectors (`lifeline-vectors.json`).
+ *   0). The tests check these rules against the core's vectors (`lifeline-vectors.json`) and
+ *   play the core's recorded exchange (`lifeline-exchange.json`) through them.
+ * - When the hub turns the Yes down (a non-fatal `error` `update`), the statement shows again
+ *   with the hub's words ({@link refusedOlder}): a Yes never does nothing in silence.
  */
 
 /** The board the simulator stands in for when it picks the hub's image to go back to. */
@@ -49,6 +52,8 @@ export interface OlderView {
   shrimp: string | null;
   /** The hub's image to go back to, if any. */
   back: LifelineImage | null;
+  /** The hub's words when it turned the Yes down (`Older::said`, {@link refusedOlder}). */
+  said: string | null;
 }
 
 /** On screen: the statement, then (with a way back) the question; `shown`: when the page
@@ -69,6 +74,25 @@ export function plainVersion(v: string): string {
     .slice(0, VERSION_CHARS)
     .join("");
   return s || "?";
+}
+
+/** At most this many characters of the hub's words on the screen (`lifeline::WORDS_CHARS`). */
+export const WORDS_CHARS = 24;
+
+/** The hub's words for the screen (`lifeline::plain_words`): plain characters, short. */
+export function plainWords(w: string): string {
+  const s = [...w]
+    .filter((c) => /[A-Za-z0-9 .,:'-]/.test(c))
+    .slice(0, WORDS_CHARS)
+    .join("")
+    .trim();
+  return s || "?";
+}
+
+/** The screen again after the hub turned the Yes down (`Older::refused`): its words, and no
+ * way back (a new `lifeline` brings it again). */
+export function refusedOlder(o: OlderView, words: string): OlderView {
+  return { ...o, back: null, said: plainWords(words) };
 }
 
 /** What runs and what may run (`lifeline::older`'s arguments). */
@@ -94,6 +118,7 @@ export function olderOf(l: Lifeline, spoken: number, r: Running): OlderView {
             (i) => i.board === r.board && i.order >= r.floor && i.image !== r.image,
           ) ?? null)
         : null,
+    said: null,
   };
 }
 
@@ -107,7 +132,13 @@ export function olderHeadline(o: OlderView): string {
 
 /** The line under it (`Older::detail`). */
 export function olderDetail(o: OlderView): string {
+  if (o.said !== null) return o.said;
   return o.behind === "hub" ? "Update the hub" : "Your hub updates it";
+}
+
+/** The question after it (`Older::question`); null without a way back. */
+export function olderQuestion(o: OlderView): string | null {
+  return o.back ? `Go back to the hub's firmware (${plainVersion(o.back.version)})?` : null;
 }
 
 /** An input on the screen: a short `press` (the middle button), a whole `hold` (left: No,
@@ -178,13 +209,10 @@ export function olderDefine(o: OlderView): Define {
 
 /** "Go back to the hub's firmware (x)?" (`control::go_back_widget`); null without a way back. */
 export function goBackDefine(o: OlderView): Define | null {
-  if (!o.back) return null;
+  const question = olderQuestion(o);
+  if (!question) return null;
   return define(GO_BACK_ID, [
-    {
-      key: "state",
-      type: "Headline",
-      props: { text: `Go back to the hub's firmware (${plainVersion(o.back.version)})?` },
-    },
+    { key: "state", type: "Headline", props: { text: question } },
     {
       key: "pick",
       type: "Choice",

@@ -104,6 +104,14 @@ export interface DeviceIdentity {
   encrypted?: true;
 }
 
+/**
+ * What a device said about itself (its release, its `firmware` words), for one line of the log
+ * or `device list`: control and line-breaking characters escaped (`\u{1b}`), so a shrimp cannot
+ * draw on the owner's terminal or forge a log line.
+ */
+export const printable = (s: string): string =>
+  s.replace(/[\p{Cc}\u2028\u2029]/gu, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
+
 /** For logs: `desk (21fe-31df-a154)` or `lab-sim-1 (unsigned)`. */
 export const describeDevice = (who: DeviceIdentity): string =>
   who.name

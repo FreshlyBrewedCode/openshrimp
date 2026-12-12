@@ -816,22 +816,46 @@ ADR 0015, section 5; epic #174's task 5; `src/lifeline.ts`, `crates/shrimp-core/
 
   The link stays open. From the shrimp only `update-state`, `update-request` and `firmware-trust`
   are read; anything else, binary frames too, gets the same non-fatal `version` error. From the
-  hub only `update`, `update-cancel`, image chunks and `firmware-key` travel.
+  hub only `update`, `update-cancel`, image chunks and `firmware-key` travel. A shrimp on the
+  lifeline is not online for the hub's screens: the phone app shows it as "connected for updates
+  only" (`ShrimpItem.updatesOnly`), and no ask or hand-over goes to it.
+
+- **Who may ask for the hub's firmware.** The owner's Yes to going back exists only on the
+  lifeline of a shrimp newer than its hub, so the hub takes `update-request` only there, from a
+  paired shrimp. Every refusal reaches the shrimp in a few words, as a **non-fatal `error`
+  `update`** (at most 24 plain characters are shown: one line), and the shrimp's screen says them: from a
+  shrimp it serves fully or one older than it, an image it does not have, an update under way,
+  a request within 10 s of the last (`REQUEST_MS`), an image signed by the hub's key that the
+  shrimp does not trust. The cheap checks come first: the image is read and hashed only after
+  them.
 
 - **The hub never offers firmware newer than it understands.** A manifest whose `protocol` is
   above its N (or below N−1) is refused in words: update the hub first.
 
-| `t`              | Direction    | Says                                                                                                                                                                         |
-| ---------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lifeline`       | hub → device | `v` (the hub's N), `oldest` (its N−1), `hub` (its release), `firmware` (≤ 8: `board`, `version`, `order`, `image` SHA-256 hex: the hub's own images, `<data dir>/firmware/`) |
-| `update-request` | device → hub | `image`: the hub's image the owner said Yes to on the panel; the hub offers it as the owner's command (`origin` `owner`)                                                     |
+| `t`              | Direction    | Says                                                                                                                                                                                                                      |
+| ---------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lifeline`       | hub → device | `v` (the hub's N), `oldest` (its N−1), `hub` (its release), `firmware` (≤ 8: `board`, `version`, `order`, `image` SHA-256 hex: the hub's own images, `<data dir>/firmware/`, only those this shrimp will take; see below) |
+| `update-request` | device → hub | `image`: the hub's image the owner said Yes to on the panel; the hub offers it as the owner's command (`origin` `owner`)                                                                                                  |
 
+- **What `lifeline.firmware` lists**: nothing to a shrimp that is not newer than the hub or not
+  paired; otherwise one image per board, and an image signed by the hub's firmware key only when
+  the shrimp trusts that key as the hub knows it (`firmware-trust`); release-signed images
+  always. When its trust changes on the lifeline, the hub sends `lifeline` again with the new
+  list. A list the shrimp would refuse would make its Yes do nothing.
 - **On the shrimp: "Your hub is older (0.2.0) than this shrimp (0.3.0)"**, full screen. The way
   out is in words: "Update the hub". A short middle press or a tap dismisses it. When the hub
   lists an image for this board that is at or above the floor and is not the one running, a
-  question follows: "Go back to the hub's firmware (0.2.0)?", No and Yes. Only a hold right (or a
-  tap) on Yes sends `update-request`. Every check of the offer that follows runs as ever. A shrimp
-  older than its hub says "This shrimp is older … than your hub", and its hub updates it.
+  question follows: "Go back to the hub's firmware (0.2.0)?", No and Yes. That question matters
+  as the trust question does (the core's `Page::matters`). Nothing begun before it appeared plus
+  500 ms answers it, and a short press does nothing. Only the right button's whole hold says Yes
+  and sends `update-request`. A tap may say No but never Yes (`QUESTION_YES_BY_TAP`, the
+  driver's choice, **awaiting the user's**). A second button cancels a hold, and the screen
+  going off is no answer. It opens only while no button is down and no finger is on the glass,
+  and only when nothing earlier in the core's order of full screens wants the screen: safe mode,
+  an update under way, the trust question, then this one (`control::FullScreen`). Every check
+  of the offer that follows runs as ever. When the hub turns the Yes down, the screen shows
+  again with the hub's words. A shrimp older than its hub says "This shrimp is older … than your
+  hub", and its hub updates it.
 - **The frozen set** (ADR 0015's open point 4, as the ADR recommends; **awaiting the user's
   decision**). These may change only additively:
   - the `hub` message;
@@ -841,10 +865,25 @@ ADR 0015, section 5; epic #174's task 5; `src/lifeline.ts`, `crates/shrimp-core/
   - the link's version, the sign-in payload, the chunk frame, and manifest `fw-v1`.
 
   They live in one place, `LIFELINE_MESSAGES` in `src/lifeline.ts`, and are pinned in
-  `lifeline.frozen.json`. That file has the frozen fields of each, the constants, and a test
-  vector per message that carries a field from the future. `lifeline.test.ts` and the core's
-  `the_frozen_lifeline_reads` fail when a frozen field, a requirement or a constant changes. Its
-  readers are lenient (`looseObject`).
+  `lifeline.frozen.json`. `error` is pinned through the hub's own `ErrorMessage`; its list of
+  codes may grow (a reader shows a code it does not know as words), never shrink. The file has:
+  - the frozen fields of each message;
+  - the constants: the link's version, the Noise protocol names and the prologue, the sign-in's
+    separator and length with one payload byte for byte, the chunk frame, and the manifest's
+    context and lengths;
+  - a test vector per message that carries a field from the future.
+
+  These fail when a frozen field, a requirement, a constant or a message disappears:
+  `lifeline.test.ts`, the core's `the_frozen_lifeline_reads` and the link's `tests/frozen.rs`.
+  Its readers are lenient (`looseObject`).
+
+- **Shared with the device core.** The lab and the hub's test double check their copies of the
+  rules against the core's `crates/shrimp-core/src/update/lifeline-vectors.json`: the version
+  said in `hello`, versions and words for the screen, the order of the full screens, and the way
+  back per board. They also play the core's recorded `lifeline-exchange.json`: lifeline, the
+  guarded question, Yes, `update-request`, the hub's offer and the install, then a refusal in
+  words. To rewrite both after a deliberate change:
+  `SHRIMP_LIFELINE_WRITE=1 cargo test -p shrimp-core lifeline`.
 
 **These are the lifeline messages: they must stay stable** (ADR 0015, section 5). A shrimp the
 hub keeps on the lifeline must still be updatable through them, so they change only additively,

@@ -56,6 +56,7 @@ import {
   checkSignIn,
   describeDevice,
   memoryDirectory,
+  printable,
   SIGN_IN_FAIL_DELAY_MS,
   type DeviceDirectory,
   type DeviceIdentity,
@@ -65,7 +66,7 @@ import { AttentionOrder, DEFAULT_ORDER, type OrderSettings } from "./order.ts";
 import { RefusalLog } from "./refusal-log.ts";
 import { isSimulator } from "./devices.ts";
 import type { VoiceInput } from "./voice/voice.ts";
-import type { UpdatePeer } from "./update/updates.ts";
+import { REFUSED, type UpdatePeer } from "./update/updates.ts";
 
 /** At most one patch per widget per this many ms (≤ 2/s); the last value wins. */
 export const PATCH_INTERVAL_MS = 500;
@@ -155,6 +156,10 @@ export const UNNAMED_YES_REFUSED = "Update this shrimp to say Yes here.";
 /** A note to one device (`talkNoteTo`) shows this long before that device sees the truth again. */
 export const NOTE_MS = 2500;
 
+/** Why a shrimp the hub serves fully (or one older than it) may not ask for the hub's firmware:
+ * the owner's Yes to going back exists only on the lifeline of a shrimp newer than its hub. */
+export const ONLY_NEWER = REFUSED.onlyNewer;
+
 /** One connection to a device (a WebSocket now, a GATT link later). */
 export interface DeviceLink {
   send(text: string): void;
@@ -193,10 +198,17 @@ export interface UpdateHooks {
   state(connection: number, m: UpdateState): void;
   /** A shrimp's answer about this hub's firmware key (update/trust.ts). */
   firmwareTrust(connection: number, m: FirmwareTrust): void;
-  /** The firmware this hub can offer a shrimp on the lifeline, one per board (none: empty). */
-  lifelineImages?(): LifelineImage[];
-  /** A shrimp asks for the hub's firmware after the owner's Yes on its panel (`update-request`). */
-  request?(connection: number, m: UpdateRequest): void;
+  /**
+   * The firmware this hub can offer the shrimp with device key `deviceKey` on the lifeline, one
+   * per board (none: empty): only what that shrimp will take (an image signed by this hub's
+   * firmware key only when it trusts that key, as the hub knows it; release firmware always).
+   */
+  lifelineImages?(deviceKey: string): LifelineImage[];
+  /**
+   * A shrimp asks for the hub's firmware after the owner's Yes on its panel (`update-request`).
+   * Null: offered; else why not, in a few words for its screen (the log has the rest).
+   */
+  request?(connection: number, m: UpdateRequest): string | null;
 }
 
 /** What the transport calls on the hub for a connection. */
@@ -353,6 +365,9 @@ interface Session {
    * travel; `hello` stays null, so nothing of the widget UI reaches it.
    */
   lifeline: HelloHead | null;
+  /** The firmware list of the last `lifeline` message it got (JSON): it hears a new one when its
+   * trust of the hub's key changes the list. */
+  lifelineSent: string | null;
   support: Support;
   /**
    * A device on catalog version 1 (firmware from before #65): served through the compatibility
@@ -1077,6 +1092,7 @@ export class Hub {
       link,
       hello: null,
       lifeline: null,
+      lifelineSent: null,
       support: FULL_SUPPORT,
       catalog1: null,
       sent: new Map(),
@@ -1220,7 +1236,9 @@ export class Hub {
     if (!d.hello) return this.fatal(d, "hello-first", "say hello first");
     if (m.t === "update-state") return this.updateState(d, m);
     if (m.t === "firmware-trust") return this.firmwareTrust(d, m);
-    if (m.t === "update-request") return this.updateRequest(d, m);
+    // The owner's Yes to going back exists only on the lifeline ("Your hub is older", ADR 0015,
+    // sections 2 and 5): a shrimp the hub serves fully has none, and gets no downgrade from it.
+    if (m.t === "update-request") return this.refuseRequest(d, ONLY_NEWER, "it is served fully");
     this.event(d, m);
   }
 
@@ -1253,21 +1271,39 @@ export class Hub {
     this.replaceOlder(d);
     if (!again) {
       this.log(
-        `device ${describeDevice(d.who)} is on the lifeline (connection #${d.id}, firmware ${head.firmware}${d.link.remote ? `, from ${d.link.remote}` : ""}): ${versionWords(head.v)}`,
+        `device ${describeDevice(d.who)} is on the lifeline (connection #${d.id}, firmware ${printable(head.firmware)}${d.link.remote ? `, from ${d.link.remote}` : ""}): ${versionWords(head.v)}`,
       );
       if (d.who.key) this.signIn.directory.seen?.(d.who.key, this.clock.now());
     }
     this.error(d, "version", versionWords(head.v));
     const peer = this.updatePeer(d);
+    this.sendLifeline(d, true);
+    if (!again && peer) this.updateHooks?.connected(peer);
+  }
+
+  /**
+   * The `lifeline` message: the hub's versions, its release, and the firmware this shrimp may go
+   * back to. Only a paired shrimp newer than the hub hears images, and only those it will take
+   * (an image signed by this hub's key only when it trusts that key, as the hub knows it): a
+   * list it refuses would make its Yes do nothing. `always`: also when the list did not change
+   * (its `hello`); else only when it did (its trust of the hub's key changed).
+   */
+  private sendLifeline(d: Session, always: boolean) {
+    const peer = this.updatePeer(d);
+    const firmware =
+      peer && d.lifeline && d.lifeline.v > PROTOCOL_VERSION
+        ? (this.updateHooks?.lifelineImages?.(peer.key) ?? [])
+        : [];
+    const list = JSON.stringify(firmware);
+    if (!always && list === d.lifelineSent) return;
+    d.lifelineSent = list;
     this.send(d, {
       t: "lifeline",
       v: PROTOCOL_VERSION,
       oldest: OLDEST_FULL_VERSION,
       hub: this.version.slice(0, 32) || "?",
-      // Only a paired device can take an update: the others hear the versions alone.
-      firmware: peer ? (this.updateHooks?.lifelineImages?.() ?? []) : [],
+      firmware,
     });
-    if (!again && peer) this.updateHooks?.connected(peer);
   }
 
   /**
@@ -1383,7 +1419,7 @@ export class Hub {
     d.lastScene = "";
     if (!again) {
       this.log(
-        `device ${describeDevice(d.who)} connected (connection #${d.id}, ${m.profile}, firmware ${m.firmware}${d.link.remote ? `, from ${d.link.remote}` : ""}${d.link.lan ? ", LAN" : ""}, ${d.link.secure ? "encrypted" : "not encrypted"})`,
+        `device ${describeDevice(d.who)} connected (connection #${d.id}, ${m.profile}, firmware ${printable(m.firmware)}${d.link.remote ? `, from ${d.link.remote}` : ""}${d.link.lan ? ", LAN" : ""}, ${d.link.secure ? "encrypted" : "not encrypted"})`,
       );
       if (d.catalog1)
         this.log(
@@ -1464,15 +1500,28 @@ export class Hub {
     };
   }
 
-  /** The shrimp asks for the hub's firmware (the owner's Yes on its panel): paired, encrypted. */
+  /**
+   * The shrimp asks for the hub's firmware (the owner's Yes on its panel to "Go back to the
+   * hub's firmware?"): only on the lifeline of a shrimp newer than the hub, paired, encrypted.
+   * Every refusal reaches the shrimp in words (a non-fatal `error` `update`), so its screen says
+   * why the Yes did nothing.
+   */
   private updateRequest(d: Session, m: UpdateRequest) {
-    if (!this.updatePeer(d))
-      return this.error(
-        d,
-        "invalid",
-        "firmware updates travel on the encrypted link of a paired device only",
-      );
-    this.updateHooks?.request?.(d.id, m);
+    if (!d.lifeline || d.lifeline.v <= PROTOCOL_VERSION)
+      return this.refuseRequest(d, ONLY_NEWER, "it is not newer than the hub");
+    if (!this.updatePeer(d)) return this.refuseRequest(d, REFUSED.notPaired, "it is not paired");
+    if (!this.updateHooks?.request)
+      return this.refuseRequest(d, REFUSED.none, "the hub offers none");
+    const why = this.updateHooks.request(d.id, m);
+    if (why) this.error(d, "update", why);
+  }
+
+  /** An `update-request` the hub turns down: the shrimp hears `why`, the log `log`. */
+  private refuseRequest(d: Session, why: string, log: string) {
+    this.log(
+      `device ${d.who ? describeDevice(d.who) : `#${d.id}`} asks for the hub's firmware: refused, ${log}`,
+    );
+    this.error(d, "update", why);
   }
 
   /** What a device says about a firmware update: on the encrypted link of a paired device only. */
@@ -1495,6 +1544,8 @@ export class Hub {
         "the firmware key is answered on the encrypted link of a paired device only",
       );
     this.updateHooks?.firmwareTrust(d.id, m);
+    // On the lifeline, what it may go back to follows what it trusts.
+    if (d.lifeline) this.sendLifeline(d, false);
   }
 
   /**

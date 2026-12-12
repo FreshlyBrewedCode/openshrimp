@@ -2,12 +2,27 @@
   "about": "ADR 0015's frozen lifeline core (open point 4: its recommendation, NOT decided by the user). Never edit a frozen field here to make a test pass: a change here locks shrimps out of their own updates. Add an optional field beside it instead (packages/protocol/src/lifeline.ts).",
   "link": {
     "version": 3,
-    "frame1Byte": 3
+    "frame1Byte": 3,
+    "noise": {
+      "connect": "Noise_NK_25519_ChaChaPoly_SHA256",
+      "pair": "Noise_NX_25519_ChaChaPoly_SHA256"
+    },
+    "prologue": {
+      "connect": "6f70656e736872696d702f6c696e6b000000000301",
+      "pair": "6f70656e736872696d702f6c696e6b000000000302"
+    }
   },
   "signIn": {
     "context": "openshrimp/device-sign-in",
     "payloadBytes": 110,
-    "version": 3
+    "version": 3,
+    "vector": {
+      "v": 3,
+      "hubId": "0102030405060708090a0b0c0d0e0f10",
+      "nonce": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "key": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "payload": "6f70656e736872696d702f6465766963652d7369676e2d696e00000000030102030405060708090a0b0c0d0e0f10202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
+    }
   },
   "lifeline": 1,
   "imageChunk": {
@@ -104,14 +119,25 @@
         },
         "code": {
           "type": "string",
-          "maxLength": 64
+          "enum": [
+            "version",
+            "profile",
+            "catalog",
+            "hello-first",
+            "invalid",
+            "unknown-widget",
+            "sign-in",
+            "not-paired",
+            "update"
+          ]
         },
         "message": {
           "type": "string",
           "maxLength": 200
         },
         "fatal": {
-          "type": "boolean"
+          "type": "boolean",
+          "const": true
         }
       }
     },

@@ -810,7 +810,8 @@ pub const MESSAGES_VERSION: u32 = 3;
 /// own when it is this core's N−1 (this core speaks it too), else this core's N (a hub serves its
 /// N and N−1 fully, and keeps the lifeline for any other).
 pub fn hello_version(hub: u32) -> u32 {
-    if hub + 1 == MESSAGES_VERSION {
+    // Checked: a hub that says u32::MAX is not this core's N−1 (and must not overflow).
+    if hub.checked_add(1) == Some(MESSAGES_VERSION) {
         hub
     } else {
         MESSAGES_VERSION
@@ -1321,21 +1322,67 @@ mod tests {
         );
         assert_eq!(frozen["imageChunk"]["maxData"], crate::update::CHUNK_MAX);
         assert_eq!(frozen["manifest"]["bytes"], shrimp_manifest::BYTES);
+        assert_eq!(
+            frozen["manifest"]["context"],
+            core::str::from_utf8(shrimp_manifest::CONTEXT).unwrap()
+        );
+        assert_eq!(
+            frozen["manifest"]["signedBytes"],
+            shrimp_manifest::SIGNED_BYTES
+        );
+        // The sign-in: its separator, its length, and one payload byte for byte.
+        let si = &frozen["signIn"];
+        assert_eq!(
+            si["context"],
+            core::str::from_utf8(crate::sign_in::DOMAIN).unwrap()
+        );
+        assert_eq!(si["payloadBytes"], crate::sign_in::PAYLOAD_LEN);
+        let bytes = |k: &str| -> Vec<u8> {
+            let h = si["vector"][k]
+                .as_str()
+                .unwrap_or_else(|| panic!("signIn.vector.{k}"));
+            (0..h.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
+                .collect()
+        };
+        let payload = crate::sign_in::payload(
+            si["vector"]["v"].as_u64().unwrap() as u32,
+            &bytes("hubId").try_into().unwrap(),
+            &bytes("nonce").try_into().unwrap(),
+            &bytes("key").try_into().unwrap(),
+        );
+        assert_eq!(payload.to_vec(), bytes("payload"));
+        // Every frozen message is in the file: one that went missing fails, never skips.
+        const HUB_SENDS: [&str; 6] = [
+            "hub",
+            "error",
+            "lifeline",
+            "update",
+            "update-cancel",
+            "firmware-key",
+        ];
+        const DEVICE_SENDS: [&str; 4] =
+            ["hello", "update-state", "update-request", "firmware-trust"];
+        for t in HUB_SENDS.iter().chain(DEVICE_SENDS.iter()) {
+            assert!(
+                frozen["messages"][t]["required"].is_array()
+                    && frozen["messages"][t]["properties"].is_object(),
+                "the frozen message {t} is missing from lifeline.frozen.json"
+            );
+        }
+        let vectors = frozen["vectors"].as_array().unwrap();
+        for t in HUB_SENDS {
+            assert!(
+                vectors.iter().any(|v| v["t"] == t),
+                "no frozen vector for {t}"
+            );
+        }
         // Every hub → device vector reads as what it is, a field nobody knows yet included.
-        for v in frozen["vectors"].as_array().unwrap() {
+        for v in vectors {
             let t = v["t"].as_str().unwrap();
             let text = v.to_string();
-            let from_hub = frozen["messages"][t]["required"].is_array()
-                && [
-                    "hub",
-                    "error",
-                    "lifeline",
-                    "update",
-                    "update-cancel",
-                    "firmware-key",
-                ]
-                .contains(&t);
-            if !from_hub {
+            if !HUB_SENDS.contains(&t) {
                 continue;
             }
             if t == "hub" {
@@ -1430,6 +1477,8 @@ mod tests {
         assert_eq!(hello_version(MESSAGES_VERSION + 1), MESSAGES_VERSION);
         assert_eq!(hello_version(MESSAGES_VERSION - 1), MESSAGES_VERSION - 1);
         assert_eq!(hello_version(MESSAGES_VERSION - 2), MESSAGES_VERSION);
+        assert_eq!(hello_version(u32::MAX), MESSAGES_VERSION);
+        assert_eq!(hello_version(0), MESSAGES_VERSION);
         // Without the lifeline the hub hears neither `image` nor `order` (an older hub's `hello`
         // is strict): the fields are left out when unset.
         let h = Hello::new("desk", "0.0.0").to_json();

@@ -430,7 +430,18 @@ field, a requirement or a constant changes. A decision changes that one place. D
   must still be able to ask a shrimp on the lifeline to trust its key. Without that, going back
   to the hub's own (hub-signed) firmware would need a release.
 - **Frozen means additive only:** a reader ignores what it does not know (the readers are
-  `looseObject`s), a writer never removes, renames or changes the meaning of a field.
+  `looseObject`s), a writer never removes, renames or changes the meaning of a field. A frozen
+  list of values may grow: `error`'s codes (pinned through the hub's own `ErrorMessage`) gained
+  `update`, the hub's refusal of `update-request` in words; a reader shows a code it does not
+  know as words.
+- **Pinned byte for byte too** (after #197's review): the Noise protocol names and the prologue,
+  one sign-in payload, the manifest's context and signed length. A message that disappears from
+  the file fails the test, it is never skipped.
+- **Who may say Yes to going back** (after #197's review): "Go back to the hub's firmware?" is a
+  question that matters, guarded like the trust question (`Page::matters`). A tap may say No but
+  never Yes (`QUESTION_YES_BY_TAP`: **the driver's choice, awaiting the user's**). The hub takes
+  `update-request` only on the lifeline of a shrimp newer than it. It lists only images that
+  shrimp will take, and turns any other request down in words that the shrimp shows.
 - **The message version** (`PROTOCOL_VERSION`, in `hello.v`) moves on while the link's stays 3:
   the sign-in on the encrypted link signs version 3 whatever `hello.v` says.
 

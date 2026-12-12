@@ -62,6 +62,9 @@ pub enum Effect {
     /// The hub keeps this shrimp on the lifeline (ADR 0015, section 5): updates only, and the
     /// firmware it can offer. The main loop shows "Your hub is older …".
     Lifeline(shrimp_core::update::lifeline::Lifeline),
+    /// The hub turned the owner's Yes to going back to its firmware down (a non-fatal `error`
+    /// `update`, after `update-request`): its words, for "Your hub is older …".
+    UpdateRefused(String),
     /// A non-fatal `error` (the code): the link stays. A listen the hub has not taken yet ends
     /// on it (a hub that does not know voice answers `listen-start` this way).
     Error(String),
@@ -271,6 +274,8 @@ impl Hub {
                 );
                 if fatal {
                     Effect::Refused(code)
+                } else if code == "update" {
+                    Effect::UpdateRefused(message)
                 } else {
                     Effect::Error(code)
                 }

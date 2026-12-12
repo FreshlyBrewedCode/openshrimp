@@ -25,14 +25,19 @@ import {
 import { DeviceClient } from "./client.ts";
 import {
   answerOlder,
-  GO_BACK_ID,
+  FULL_SCREENS,
+  fullScreen,
   goBackDefine,
   helloVersion,
-  OLDER_ID,
   olderDefine,
+  olderDetail,
   olderHeadline,
   olderOf,
+  olderQuestion,
   plainVersion,
+  plainWords,
+  refusedOlder,
+  type OlderShown,
 } from "./lifeline.ts";
 import { pinStore, simulatorSeed, type SeedStorage } from "./secure.ts";
 import { QUESTION_GUARD_MS } from "./trust.ts";
@@ -43,6 +48,12 @@ import type { DeviceState } from "./state.ts";
 // and the whole flow runs against a real hub over real sockets: a simulator that speaks a newer
 // protocol is kept on the lifeline, shows "Your hub is older …", and its Yes asks for the hub's
 // firmware.
+
+/** A file the core's tests write (crates/shrimp-core/src/update/). */
+const core = (name: string) =>
+  JSON.parse(
+    readFileSync(join(import.meta.dir, "../../../../crates/shrimp-core/src/update", name), "utf8"),
+  );
 
 const image = (version: string, b: number) => ({
   board: BOARD_C6,
@@ -132,27 +143,97 @@ describe("the rules (the core's)", () => {
     expect(plainVersion('<b>"x"</b>')).toBe("bxb");
   });
 
-  test("the screens are the core's widgets", () => {
-    const control = readFileSync(
-      join(import.meta.dir, "../../../../crates/shrimp-core/src/control.rs"),
-      "utf8",
-    );
-    const core = readFileSync(
-      join(import.meta.dir, "../../../../crates/shrimp-core/src/update/lifeline.rs"),
-      "utf8",
-    );
-    expect(control).toContain(`pub const OLDER: &str = "${OLDER_ID}";`);
-    expect(control).toContain(`pub const GO_BACK: &str = "${GO_BACK_ID}";`);
-    expect(control).toContain("Go back to the hub's firmware ({version})?");
-    expect(core).toContain('format!("Your hub is older ({}) than this shrimp{shrimp}", self.hub)');
-    expect(core).toContain('format!("This shrimp{shrimp} is older than your hub ({})", self.hub)');
-    expect(core).toContain('Behind::Hub => "Update the hub"');
-    expect(core).toContain('Behind::Shrimp => "Your hub updates it"');
-    expect(core).toContain("pub const VERSION_CHARS: usize = 10;");
-    const o = olderOf(lifeline(3), 5, { board: BOARD_C6, image: null, release: "0.3.0", floor: 0 });
-    expect(olderDefine(o).elements.map((e) => e.type)).toEqual(["Label", "Headline", "Detail"]);
-    expect(goBackDefine(o)!.elements.map((e) => e.type)).toEqual(["Label", "Headline", "Choice"]);
-    expect(JSON.stringify(goBackDefine(o))).toContain("Go back to the hub's firmware (0.2.0)?");
+  // The core's vectors (crates/shrimp-core/src/update/lifeline-vectors.json): the version said
+  // in hello, versions and the hub's words for the screen, the order of the full screens, and
+  // the screen for each lifeline. Written by the core's test; the lab's mirror must agree.
+  test("the rules are the core's (lifeline-vectors.json)", () => {
+    const v = core("lifeline-vectors.json");
+    expect(v.messagesVersion).toBe(PROTOCOL_VERSION);
+    for (const [hub, said] of v.helloVersion) expect([hub, helloVersion(hub)]).toEqual([hub, said]);
+    for (const [x, y] of v.plainVersion) expect([x, plainVersion(x)]).toEqual([x, y]);
+    for (const [x, y] of v.plainWords) expect([x, plainWords(x)]).toEqual([x, y]);
+    expect(v.order).toEqual([...FULL_SCREENS]);
+    for (const [wanted, first] of v.fullScreen)
+      expect([wanted, fullScreen(wanted)]).toEqual([wanted, first]);
+    for (const c of v.screens) {
+      const o = olderOf(c.lifeline, c.spoken, c.running);
+      expect({
+        headline: olderHeadline(o),
+        detail: olderDetail(o),
+        question: olderQuestion(o),
+        back: o.back?.image ?? null,
+      }).toEqual({ headline: c.headline, detail: c.detail, question: c.question, back: c.back });
+      // The screens carry these words in the core's elements.
+      expect(olderDefine(o).elements.map((e) => e.type)).toEqual(["Label", "Headline", "Detail"]);
+      if (c.question)
+        expect(goBackDefine(o)!.elements.map((e) => e.type)).toEqual([
+          "Label",
+          "Headline",
+          "Choice",
+        ]);
+    }
+  });
+
+  // The core's recorded exchange (crates/shrimp-core/src/update/lifeline-exchange.json): the
+  // lifeline, the panel's inputs (with the question's guard), the Yes and its request, and the
+  // hub's words when it turns a Yes down. The simulator installs nothing: the offer's steps
+  // leave its screen as it was.
+  test("end every step of the core's recorded lifeline exchange as the core did", () => {
+    const x = core("lifeline-exchange.json");
+    const running = {
+      board: x.device.board,
+      image: x.device.running.sha256,
+      release: x.device.release,
+      floor: x.device.floor,
+    };
+    let s = null as OlderShown | null;
+    let asked = null as OlderShown | null;
+    for (const step of x.steps) {
+      let says: unknown[] = [];
+      switch (step.do) {
+        case "lifeline":
+          s = {
+            view: olderOf(step.message, x.device.spoken, running),
+            page: "older",
+            shown: step.at,
+          };
+          asked = null;
+          break;
+        case "input": {
+          const r = answerOlder(s, { by: step.by, yes: step.yes, began: step.began }, step.at);
+          if (r.request) {
+            says = [r.request];
+            asked = s;
+          }
+          s = r.next;
+          break;
+        }
+        case "refused":
+          if (asked) {
+            s = { view: refusedOlder(asked.view, step.words), page: "older", shown: step.at };
+            asked = null;
+          }
+          break;
+        case "offer":
+        case "chunk":
+          says = step.says; // the receiver's, not the screen's
+          break;
+        default:
+          throw new Error(step.do);
+      }
+      const screen =
+        s === null
+          ? null
+          : s.page === "older"
+            ? { page: "older", headline: olderHeadline(s.view), detail: olderDetail(s.view) }
+            : { page: "go-back", question: olderQuestion(s.view) };
+      expect({ step: step.do, at: step.at, screen, says }).toEqual({
+        step: step.do,
+        at: step.at,
+        screen: step.screen,
+        says: step.says,
+      });
+    }
   });
 });
 
@@ -261,7 +342,12 @@ async function rig(protocol: number) {
 describe("the simulator against a real hub", () => {
   test("a newer shrimp is kept on the lifeline: 'Your hub is older', and Yes asks for the hub's firmware", async () => {
     const r = await rig(PROTOCOL_VERSION + 2);
-    const s = await r.until("the screen", (x) => x.older !== null);
+    // Pairing brought the hub's firmware key: the trust question comes first (the core's order
+    // of the full screens). Until the Yes the hub lists none of the images its key signed.
+    const t = await r.until("the trust question", (x) => x.trust !== null && x.older !== null);
+    expect(t.older!.view.back).toBeNull();
+    expect(r.client.answerTrust(true, t.trust!.shown + QUESTION_GUARD_MS, "hold")).toBe(true);
+    const s = await r.until("the screen with a way back", (x) => x.older?.view.back != null);
     // The link stays, refused for normal use in words (non-fatal), never welcomed.
     expect(s.link).not.toBe("refused");
     expect(s.link).not.toBe("connected");

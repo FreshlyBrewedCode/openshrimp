@@ -176,6 +176,23 @@ fn main() {
         let f = control::confirm_frame_of(&w);
         compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
     };
+    // The statement again after the hub turned the Yes down, in its words.
+    let refused = |words: &str| {
+        let l = Lifeline {
+            v: 3,
+            oldest: 2,
+            hub: "0.2.0".into(),
+            images: vec![],
+        };
+        let running = Running {
+            order: 9,
+            sha256: [0x5c; 32],
+        };
+        let o = lifeline::older(&l, 5, "c6-amoled-2.16", &running, Some("0.3.0"), 0).refused(words);
+        let w = control::older_widget(&o);
+        let f = control::confirm_frame_of(&w);
+        compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
+    };
     let hub_image = HubImage {
         board: "c6-amoled-2.16".into(),
         version: "0.2.0".into(),
@@ -278,6 +295,11 @@ fn main() {
             older(3, vec![hub_image.clone()], None, false),
         ),
         ("cc-shrimp-older", older(9, vec![], Some("0.1.0"), false)),
+        ("cc-hub-older-refused", refused("Hub's key not trusted")),
+        (
+            "cc-hub-older-refused-busy",
+            refused("Being updated already"),
+        ),
         ("cc-tiles-name", tiles),
         ("empty-0", empty_at(0)),
         ("empty-48", empty_at(48)),

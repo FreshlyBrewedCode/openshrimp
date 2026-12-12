@@ -1202,6 +1202,9 @@ fn main() -> anyhow::Result<()> {
     let mut older_told = false;
     // The hub's image the owner said Yes to: `update-request` goes out after the presses.
     let mut go_back: Option<lifeline::HubImage> = None;
+    // The screen the owner said Yes on, until the hub offers the image or turns it down (then it
+    // shows again with the hub's words: a Yes never does nothing in silence).
+    let mut asked_back: Option<Older> = None;
     // The question's first showing woke the screen (news); a later one does not.
     let mut trust_told = false;
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
@@ -1633,6 +1636,7 @@ fn main() -> anyhow::Result<()> {
                     older_shown = false;
                     let o = older.take();
                     if yes {
+                        asked_back = o.clone();
                         go_back = o.and_then(|o| o.back);
                         deferred = Some(CcEffect::GoBack(true));
                     }
@@ -2359,6 +2363,7 @@ fn main() -> anyhow::Result<()> {
                     older = None;
                     older_go_back = false;
                     older_told = false;
+                    asked_back = None;
                     if cc.older_open() {
                         cc.close();
                     }
@@ -2571,6 +2576,8 @@ fn main() -> anyhow::Result<()> {
                             }
                         }
                         Effect::Update(offer) => {
+                            // The Yes to going back was heard: the offer is the answer.
+                            asked_back = None;
                             // Only from the pinned hub over the encrypted link (`NK`): the
                             // device's own hub. The hub never offers on version 2.
                             if g != LOCAL
@@ -2664,6 +2671,18 @@ fn main() -> anyhow::Result<()> {
                                 log::info!("link: leaving version 2 to ask the hub to pair");
                                 n.abandon(now_us(), "leave-v2-to-pair");
                                 link_ended!(n, t, Ending::Lost);
+                            }
+                        }
+                        Effect::UpdateRefused(words) => {
+                            // The hub turned the Yes to going back down: the screen says why.
+                            if let Some(o) = asked_back.take() {
+                                let o = o.refused(&words);
+                                log::info!("lifeline: the hub turned the Yes down: {}", o.detail());
+                                older = Some(o);
+                                older_shown = false;
+                                older_go_back = false;
+                                older_told = false;
+                                dirty = true;
                             }
                         }
                         Effect::Error(code) => {
@@ -3284,11 +3303,9 @@ fn main() -> anyhow::Result<()> {
             }
             control::full_screen(&wanted)
         };
-        if (cc.trusting() && first != Some(control::FullScreen::Trust))
-            || (cc.older_open() && first != Some(control::FullScreen::Older))
-        {
-            log::info!("control: {:?} gives way to {first:?} (unanswered)", cc.page);
-            cc.close();
+        let page = cc.page;
+        if cc.give_way(first) {
+            log::info!("control: {page:?} gives way to {first:?} (unanswered)");
             dirty = true;
         }
         // "Your hub is older …" (ADR 0015, section 5): full screen when it is its turn, only while

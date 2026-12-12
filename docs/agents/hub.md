@@ -397,9 +397,23 @@ sign` or `device update`, under a lock file in the state dir so two first uses m
 than this hub …`.
   - `device update` works on such a shrimp as ever.
   - A shrimp newer than its hub shows "Your hub is older (x) than this shrimp (y)". When
-    `<data dir>/firmware/<board>.manifest` lists an image, the shrimp offers to go back to it.
-    The owner's Yes there sends `update-request`, and the hub offers that image as the owner's
-    command (a downgrade allowed, never below the floor).
+    `<data dir>/firmware/<board>.manifest` lists an image the shrimp will take, the shrimp
+    offers to go back to it. An image signed by the hub's key is listed only once the shrimp
+    trusts that key. The `lifeline` message comes again when that changes. The owner's Yes there
+    sends `update-request`, and the hub offers that image as the owner's command (a downgrade
+    allowed, never below the floor).
+  - The hub takes `update-request` only on the lifeline of a paired shrimp newer than it. Every
+    refusal goes to the shrimp as a non-fatal `error` `update` in a few words, which its screen
+    shows, and to the log as `device desk asks for the hub's firmware: refused, …`.
+    - An update already under way, or a request within 10 s of the last, is turned down before
+      the image is read.
+    - The folder is read through a cache by size and modification time.
+    - Symbolic links are not followed.
+    - A `.manifest` that is not 256 bytes is never read.
+  - A shrimp on the lifeline is not online: no ask and no hand-over go to it. The phone app
+    says "connected for updates only".
+  - What a shrimp says of itself (its release, its `firmware` words) is escaped in `device list`
+    and the log (`\u{1b}`).
   - The hub never offers firmware whose manifest names a protocol above its own (`device update`
     refuses it in words: update the hub first), and it never lists such an image.
   - `hello` tells a hub that reads it the running image and its order, so `device list` and

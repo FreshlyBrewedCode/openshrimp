@@ -777,3 +777,45 @@ fn a_widget_that_changed_in_place_is_not_live_for_a_while() {
     assert!(!live(9000, false, 1000, Some(9100)));
     assert!(live(9000, false, 1000, Some(9000 - LIVE_MS)));
 }
+
+/// Review of #197: a double tap on "Your hub is older": the first tap dismisses it, the second
+/// lands on the question that replaced it under the finger 50 ms later and says Yes (a
+/// downgrade) though the person never saw the question. #194's review fixed exactly this for
+/// the trust question (an input that began before the question appeared, plus 500 ms, never
+/// answers it).
+#[test]
+fn review_197_a_double_tap_on_the_older_screen_does_not_say_yes_to_going_back() {
+    use crate::update::lifeline::{older, HubImage, Lifeline};
+    let st = status();
+    let l = Lifeline {
+        v: 3,
+        oldest: 2,
+        hub: "0.2.0".into(),
+        images: alloc::vec![HubImage {
+            board: "c6".into(),
+            version: "0.2.0".into(),
+            order: 4,
+            image: [1; 32],
+        }],
+    };
+    let running = crate::update::Running {
+        order: 9,
+        sha256: [0x5c; 32],
+    };
+    let o = older(&l, 5, "c6", &running, Some("0.3.0"), 0);
+    let w = crate::control::go_back_widget(&o).unwrap();
+    let f = crate::control::confirm_frame_of(&w);
+    let (_, [_, yes]) = target::options(&f.panes[0], &w, 0, &M).unwrap();
+    let (x, y) = (yes.x + 10.0, yes.y + 10.0);
+    let mut c = Control::default();
+    c.ask_older(o, 0);
+    // First tap (at 10 000 ms) dismisses "Your hub is older"; the question appears.
+    rules::control(&mut c, &tap(x, y), 10_000, 10_000, &st, &M);
+    assert_eq!(c.page, Page::GoBack);
+    // The second tap of the double tap, 50 ms later, on the same spot.
+    assert_eq!(
+        rules::control(&mut c, &tap(x, y), 10_050, 10_050, &st, &M),
+        Effect::None,
+        "the second tap of a double tap said Yes to going back"
+    );
+}

@@ -1354,3 +1354,180 @@ fn a_transfer_whose_try_could_not_be_kept_fails_write_and_the_slot_is_never_chos
         "the slot is aborted, never chosen"
     );
 }
+
+/// One scripted lifeline exchange (`lifeline-exchange.json`), recorded from the device core: the
+/// hub's `lifeline`, the panel's inputs on "Your hub is older" and the question after it (with the
+/// question's guard: inputs begun before it, a tap's Yes), the Yes that sends `update-request`,
+/// the hub's offer of its firmware (as the owner's command, a downgrade) and its chunks up to the
+/// install, then a second Yes the hub turns down in words. After each step: what is on the screen
+/// and what the device says. The lab's simulator (`packages/lab/src/device/lifeline.ts`) and the
+/// hub's test double (`packages/hub/src/update/fake-receiver.ts`) play the same script and must end
+/// each step the same. After a deliberate change:
+/// `SHRIMP_LIFELINE_WRITE=1 cargo test -p shrimp-core lifeline_exchange`.
+#[test]
+fn the_scripted_lifeline_exchange_is_what_the_device_does() {
+    use crate::buttons::Button;
+    use crate::control::{Control, Effect, Link, Page, Status};
+    use crate::protocol::{HubMessage, MESSAGES_VERSION};
+    use crate::update::lifeline::{older, request_json, Older};
+    use serde_json::{json, Value};
+    let st = Status {
+        percent: Some(80),
+        charging: false,
+        bright: 3,
+        speed: 2,
+        link: Link::Hub,
+        bars: 3,
+        key: "0000-0000-0000".into(),
+        version: "0.3.0+1111111".into(),
+        time: None,
+        name: None,
+        hub: Some("Den".into()),
+    };
+    let img = image_of(5, 2 * 4096 + 300, CHIP_C6);
+    // The hub's firmware: older than what runs (order 30), above the floor (20), its key.
+    let man = manifest(&img, M { order: 25, ..m() }, Some(&hub_key()));
+    let sha = hex(&Sha256::digest(&img));
+    let k = keys();
+    let c = ctx(&k);
+    let release = "0.3.0";
+    let spoken = MESSAGES_VERSION;
+    let lifeline = |at: i64| {
+        json!({ "do": "lifeline", "at": at, "message": {
+            "t": "lifeline", "v": 1, "oldest": 0, "hub": "0.2.0+abc",
+            "firmware": [
+                { "board": "s3-box", "version": "0.2.0", "order": 25, "image": "22".repeat(32) },
+                { "board": BOARD_C6, "version": "0.2.0", "order": 25, "image": sha },
+            ],
+        }})
+    };
+    let input = |by: &str, yes: bool, began: i64, at: i64| json!({ "do": "input", "by": by, "yes": yes, "began": began, "at": at });
+    let chunk = |at: u32| json!({ "do": "chunk", "id": 7, "at": at });
+    let mut steps = vec![
+        lifeline(0),
+        input("hold", true, 100, 900), // on the statement: anything dismisses it
+        input("tap", true, 1_000, 1_100), // the question, just seen: a tap never says Yes
+        input("hold", true, 500, 1_700), // begun before it appeared (+ the guard): nothing
+        input("press", true, 1_500, 1_600), // a short press: nothing
+        input("leave", false, 1_200, 1_900), // begun too early: not even a No
+        input("hold", true, 1_400, 2_200), // a whole hold, begun after the guard: Yes
+        json!({ "do": "offer", "id": 7, "origin": "owner" }),
+        chunk(0),
+        chunk(4096),
+        chunk(2 * 4096),
+        // Later, on another link: the hub turns a second Yes down, and the screen says why.
+        lifeline(10_000),
+        input("tap", false, 10_100, 10_200),
+        input("hold", true, 10_800, 11_600),
+        json!({ "do": "refused", "at": 11_700, "words": "Hub's key not trusted" }),
+        input("tap", false, 12_000, 12_100), // the statement again: dismissed, nothing to ask
+    ];
+    let mut cc = Control::default();
+    let mut shown: Option<Older> = None;
+    let mut asked: Option<Older> = None;
+    let mut current: Option<Receiver<&'static mut FakeFlash>> = None;
+    let fresh = || alloc::boxed::Box::leak(alloc::boxed::Box::new(flash()));
+    for step in steps.iter_mut() {
+        let at = |k: &str| step[k].as_i64().unwrap_or(0);
+        let (began, now) = (at("began"), at("at"));
+        let mut says: Vec<String> = Vec::new();
+        match step["do"].as_str().unwrap() {
+            "lifeline" => {
+                let text = serde_json::to_string(&step["message"]).unwrap();
+                let Ok(HubMessage::Lifeline(l)) = HubMessage::parse(&text) else {
+                    panic!("{text}")
+                };
+                let o = older(&l, spoken, BOARD_C6, &c.running, Some(release), c.floor);
+                cc.ask_older(o.clone(), now);
+                shown = Some(o);
+                asked = None;
+            }
+            "input" => {
+                let yes = step["yes"].as_bool().unwrap();
+                let e = match step["by"].as_str().unwrap() {
+                    "press" => cc.press(Button::Middle, now, &st),
+                    "hold" => cc.answer_from(yes as u8, began, now, &st),
+                    "tap" if cc.page == Page::Older => cc.tap(0, began, now, &st),
+                    "tap" => cc.tap(yes as u8, began, now, &st),
+                    "leave" => cc.leave(began, now),
+                    other => panic!("{other}"),
+                };
+                match e {
+                    Effect::GoBack(true) => {
+                        let o = shown.take().unwrap();
+                        says.push(request_json(&o.back.as_ref().unwrap().image));
+                        asked = Some(o);
+                    }
+                    Effect::GoBack(false) | Effect::OlderSeen => shown = None,
+                    _ => {}
+                }
+                // Drawn at `now`: the question's guard counts from there.
+                if cc.guarded() {
+                    cc.question_seen(now);
+                }
+            }
+            "refused" => {
+                if let Some(o) = asked.take() {
+                    let o = o.refused(step["words"].as_str().unwrap());
+                    cc.ask_older(o.clone(), now);
+                    shown = Some(o);
+                }
+            }
+            "offer" => {
+                let o = Offer {
+                    id: 7,
+                    manifest: man.clone(),
+                    origin: Origin::from_wire(step["origin"].as_str().unwrap()),
+                };
+                says.extend(on_offer(&mut current, &o, &c, fresh).to_json());
+            }
+            "chunk" => {
+                let off = step["at"].as_u64().unwrap() as usize;
+                let end = (off + 4096).min(img.len());
+                if let Some(r) = current.as_mut() {
+                    let out = r.chunk(&frame(7, off as u32, &img[off..end]), CHIP_C6);
+                    let verifying = matches!(out, Out::Verifying { .. });
+                    says.extend(out.to_json());
+                    if verifying {
+                        says.extend(r.verify().to_json());
+                    }
+                }
+            }
+            other => panic!("{other}"),
+        }
+        step["says"] = Value::from(
+            says.iter()
+                .map(|j| serde_json::from_str::<Value>(j).unwrap())
+                .collect::<Vec<_>>(),
+        );
+        step["screen"] = match (&shown, cc.older_open()) {
+            (Some(o), true) if cc.page == Page::Older => {
+                json!({ "page": "older", "headline": o.headline(), "detail": o.detail() })
+            }
+            (Some(o), true) => json!({ "page": "go-back", "question": o.question() }),
+            _ => Value::Null,
+        };
+    }
+    let now = json!({
+        "device": {
+            "board": BOARD_C6,
+            "hubKey": hex(hub_key().verifying_key().as_bytes()),
+            "running": { "order": c.running.order, "sha256": hex(&c.running.sha256) },
+            "release": release,
+            "floor": c.floor,
+            "spoken": spoken,
+        },
+        "image": hex(&img),
+        "manifest": hex(&man),
+        "steps": steps,
+    });
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/update/lifeline-exchange.json"
+    );
+    if std::env::var("SHRIMP_LIFELINE_WRITE").is_ok() {
+        std::fs::write(path, serde_json::to_string_pretty(&now).unwrap() + "\n").unwrap();
+    }
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(kept, now);
+}

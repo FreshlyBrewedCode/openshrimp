@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "bun:test";
@@ -17,7 +25,7 @@ import {
   type UpdateState,
 } from "@openshrimp/protocol";
 import { memoryDirectory } from "../device-auth.ts";
-import { Hub, type DeviceHandle, type DeviceLink } from "../hub.ts";
+import { Hub, ONLY_NEWER, type DeviceHandle, type DeviceLink } from "../hub.ts";
 import { MemorySecretStore } from "../secrets/memory.ts";
 import {
   cpuSpec,
@@ -32,11 +40,20 @@ import { updateCommand, type Caller } from "./cli-update.ts";
 import { FakeReceiver, type FakeReceiverOptions } from "./fake-receiver.ts";
 import { FIRMWARE_KEY_SECRET, firmwareKey, type FirmwareKey } from "./firmware-key.ts";
 import { buildTestImage, checkImage } from "./image.ts";
-import { manifestFor, signManifest } from "./manifest.ts";
+import { manifestFor, publicKeyOf, signManifest } from "./manifest.ts";
 import { HubFirmware } from "./hub-firmware.ts";
+import { OwnerState, type StateSources } from "../owner/state.ts";
 import { handleUpdate } from "./update-api.ts";
 import { keyFingerprint, REPLY_MS } from "./trust.ts";
-import { ANSWER_MS, firmwareLine, memoryRecords, Updates } from "./updates.ts";
+import {
+  ANSWER_MS,
+  firmwareLine,
+  memoryRecords,
+  REFUSED,
+  REFUSED_CHARS,
+  REQUEST_MS,
+  Updates,
+} from "./updates.ts";
 
 // `openshrimp device update` end to end, with no board and no port: the CLI's calls go straight
 // to the update API (update-api.ts) of a real hub core, which offers the image to a paired
@@ -121,7 +138,7 @@ class Board {
     later(() => h?.receive(JSON.stringify(m)));
   }
 
-  private say(s: UpdateState | FirmwareTrust) {
+  private say(s: UpdateState | FirmwareTrust | UpdateRequest) {
     const h = this.handle;
     later(() => h?.receive(encode(s)));
     if (s.t === "update-state" && s.state === "done" && this.restartsAfterDone)
@@ -768,12 +785,18 @@ describe("versions and the lifeline", () => {
     });
     const updates = e.updates;
     expect(errorsOf(e.board)[0]?.message).toContain("newer than this hub");
+    // Before its Yes to the hub's key (in setup) it hears no image signed by that key: it would
+    // refuse it, and its Yes to going back would do nothing. After it, the list follows.
+    const versions = {
+      t: "lifeline" as const,
+      v: PROTOCOL_VERSION,
+      oldest: OLDEST_FULL_VERSION,
+      hub: "0.0.0",
+    };
     expect(lifelineOf(e.board)).toEqual([
+      { ...versions, firmware: [] },
       {
-        t: "lifeline",
-        v: PROTOCOL_VERSION,
-        oldest: OLDEST_FULL_VERSION,
-        hub: "0.0.0",
+        ...versions,
         firmware: [{ board: BOARD_C6, version: "0.2.0", order: 0, image: fw.sha256 }],
       },
     ]);
@@ -786,10 +809,20 @@ describe("versions and the lifeline", () => {
     expect(e.log.some((l) => l.includes("asks for the hub's firmware 0.2.0"))).toBe(true);
     expect(e.rx.running).toEqual({ order: 0, sha256: fw.sha256 });
     expect(updates.session(7)?.phase).toBe("proven");
-    // An image the hub does not have: nothing is offered, a line in the log.
+    // An image the hub does not have: nothing is offered, a line in the log, and the shrimp
+    // hears why in words (its screen says it). Asked again at once: not yet, unread.
+    e.clock.advance(REQUEST_MS);
     e.board.sayRaw({ t: "update-request", image: "22".repeat(32) });
     await settle(5);
     expect(e.log.at(-1)).toContain("which this hub does not have to offer");
+    expect(errorsOf(e.board).at(-1)).toEqual({
+      t: "error",
+      code: "update",
+      message: REFUSED.gone,
+    });
+    e.board.sayRaw({ t: "update-request", image: "22".repeat(32) });
+    await settle(5);
+    expect(errorsOf(e.board).at(-1)?.message).toBe(REFUSED.tooSoon);
   });
 
   test("the hub never offers firmware newer than it understands", async () => {
@@ -881,5 +914,166 @@ describe("versions and the lifeline", () => {
       "firmware 5c25cc2",
     );
     expect(firmwareLine({ firmware: "0.2.4+fcc375f" })).toBe('firmware "0.2.4+fcc375f"');
+  });
+});
+
+// ---------- review of #197 (failing tests: each names what it guards) ----------
+
+describe("review #197", () => {
+  /** The hub's firmware on a hub that signs it, and a shrimp that runs something newer. */
+  async function newerShrimp(o: { v?: number; loads?: { n: number } } = {}) {
+    const fw = hubFirmwareDir({ version: "0.2.0", order: 0 });
+    const running = { order: 3, sha256: "11".repeat(32) };
+    const e = await setup({
+      running,
+      helloExtra: {
+        ...(o.v !== undefined ? { v: o.v } : {}),
+        image: running.sha256,
+        order: running.order,
+      },
+      hubFirmware: (k) => {
+        fw.sign(k.seed);
+        const hf = new HubFirmware(fw.dir, () => ({ release: [], hub: k.public }));
+        const images = hf.images.bind(hf);
+        // Count how often the hub reads and hashes the image itself.
+        hf.images = () =>
+          images().map((i) => ({
+            ...i,
+            load: () => {
+              if (o.loads) o.loads.n++;
+              return i.load();
+            },
+          }));
+        return hf;
+      },
+    });
+    return { e, fw };
+  }
+
+  test("update-request from a shrimp the hub serves fully is refused: the owner's Yes exists only on the lifeline", async () => {
+    // ADR 0015, section 2: downgrades only by the CLI or "the explicit Yes of 'Your hub is
+    // older'"; that screen exists only on the lifeline. A fully served shrimp has no such Yes,
+    // yet the hub turns its `update-request` into an `origin: owner` downgrade offer.
+    const { e, fw } = await newerShrimp();
+    expect(lifelineOf(e.board)).toEqual([]);
+    e.board.deaf = true;
+    e.board.sayRaw({ t: "update-request", image: fw.sha256 });
+    await settle(20);
+    expect(e.board.fromHub.some((m) => m.t === "update")).toBe(false);
+  });
+
+  test("a shrimp on the lifeline is not online for asks or a hand-over: it shows none of them", async () => {
+    // The phone app lists an approval as also showing on `desk`, and allows a hand-over to it,
+    // while the lifeline keeps every widget and ask off its screen.
+    const e = await setup({ trustHub: false, helloExtra: { v: PROTOCOL_VERSION + 2 } });
+    expect(e.hub.connectedDevices()).toMatchObject([{ name: "desk", lifeline: true }]);
+    const state = new OwnerState({ hub: e.hub } as unknown as StateSources);
+    expect(state.onlineShrimps()).toEqual([]);
+  });
+
+  test("update-request spam from one shrimp makes the hub read and hash its image once, not per message", async () => {
+    const loads = { n: 0 };
+    const { e, fw } = await newerShrimp({ v: PROTOCOL_VERSION + 2, loads });
+    e.board.deaf = true; // the first offer stays under way
+    for (let i = 0; i < 20; i++) e.board.sayRaw({ t: "update-request", image: fw.sha256 });
+    await settle(30);
+    expect(e.board.fromHub.filter((m) => m.t === "update")).toHaveLength(1);
+    expect(loads.n).toBeLessThanOrEqual(1);
+  });
+  // After the review: what the five tests above do not pin.
+  test("every refusal of update-request reaches the shrimp in words, for its screen", async () => {
+    const full = await newerShrimp();
+    full.e.board.sayRaw({ t: "update-request", image: full.fw.sha256 });
+    await settle(5);
+    expect(errorsOf(full.e.board).at(-1)).toEqual({
+      t: "error",
+      code: "update",
+      message: ONLY_NEWER,
+    });
+    expect(full.e.log.at(-1)).toContain("refused, it is served fully");
+    // On the lifeline but older than the hub: it hears no image, and may not ask for one.
+    const older = await setup({ trustHub: false, helloExtra: { v: OLDEST_FULL_VERSION - 1 } });
+    expect(lifelineOf(older.board).at(-1)?.firmware).toEqual([]);
+    older.board.sayRaw({ t: "update-request", image: "22".repeat(32) });
+    await settle(5);
+    expect(errorsOf(older.board).at(-1)?.message).toBe(ONLY_NEWER);
+  });
+
+  test("a shrimp that does not trust the hub's key hears none of its images, and its ask says why", async () => {
+    const fw = hubFirmwareDir({ version: "0.2.0", order: 0 });
+    const e = await setup({
+      trustHub: false,
+      running: { order: 3, sha256: "11".repeat(32) },
+      helloExtra: { v: PROTOCOL_VERSION + 2, image: "11".repeat(32), order: 3 },
+      hubFirmware: (k) => {
+        fw.sign(k.seed);
+        return new HubFirmware(fw.dir, () => ({ release: [], hub: k.public }));
+      },
+    });
+    expect(lifelineOf(e.board).map((m) => m.firmware)).toEqual([[]]);
+    e.board.sayRaw({ t: "update-request", image: fw.sha256 });
+    await settle(5);
+    expect(errorsOf(e.board).at(-1)?.message).toBe(REFUSED.untrusted);
+    expect(e.board.fromHub.some((m) => m.t === "update")).toBe(false);
+  });
+
+  test("the hub's firmware folder: no links, sizes before bytes, read once while nothing changes", () => {
+    const fw = hubFirmwareDir({ version: "0.2.0" });
+    const key = { seed: new Uint8Array(32).fill(7) };
+    fw.sign(key.seed);
+    const lines: string[] = [];
+    const hf = new HubFirmware(
+      fw.dir,
+      () => ({ release: [publicKeyOf(key.seed)], hub: null }),
+      (l) => lines.push(l),
+    );
+    const first = hf.images();
+    expect(first.map((i) => i.sha256)).toEqual([fw.sha256]);
+    // Nothing changed: the same entry, not read again.
+    expect(hf.images()[0]).toBe(first[0]!);
+    // A newer file: read again.
+    utimesSync(join(fw.dir, `${BOARD_C6}.manifest`), new Date(), new Date(Date.now() + 5000));
+    expect(hf.images()[0]).not.toBe(first[0]!);
+    // A manifest that is a link: not followed.
+    const real = join(fw.dir, "elsewhere");
+    renameSync(join(fw.dir, `${BOARD_C6}.manifest`), real);
+    symlinkSync(real, join(fw.dir, `${BOARD_C6}.manifest`));
+    expect(hf.images()).toEqual([]);
+    expect(lines.at(-1)).toContain("is a symbolic link");
+    // A manifest of the wrong size: not read at all.
+    rmSync(join(fw.dir, `${BOARD_C6}.manifest`));
+    writeFileSync(join(fw.dir, `${BOARD_C6}.manifest`), new Uint8Array(300_000));
+    expect(hf.images()).toEqual([]);
+    expect(lines.at(-1)).toContain("has 300000 bytes, not the 256 of a manifest");
+  });
+
+  test("every refusal fits the line under the headline (the core's WORDS_CHARS)", () => {
+    const vectors = JSON.parse(
+      readFileSync(
+        join(import.meta.dir, "../../../../crates/shrimp-core/src/update/lifeline-vectors.json"),
+        "utf8",
+      ),
+    );
+    expect(REFUSED_CHARS).toBe(vectors.wordsChars);
+    for (const w of Object.values(REFUSED)) {
+      expect(w.length, w).toBeLessThanOrEqual(REFUSED_CHARS);
+      // Plain characters only: the screen shows them as they are.
+      expect(w, w).toMatch(/^[A-Za-z0-9 .,:'-]+$/);
+    }
+  });
+
+  test("what a shrimp says of itself is escaped in device list and the log", () => {
+    expect(firmwareLine({ firmware: "0.2\u001b[31m\nOK+fcc375f" })).toBe(
+      'firmware "0.2\\u{1b}[31m\\u{a}OK+fcc375f"',
+    );
+    expect(firmwareLine({ version: "0.3\u0007", sha256: "5c25cc2" + "0".repeat(57) })).toBe(
+      "OpenShrimp 0.3\\u{7} · firmware 5c25cc2",
+    );
+  });
+
+  test("the phone app shows a shrimp on the lifeline as connected for updates only", async () => {
+    const e = await setup({ trustHub: false, helloExtra: { v: PROTOCOL_VERSION + 2 } });
+    const state = new OwnerState({ hub: e.hub } as unknown as StateSources);
+    expect(state.shrimps()).toMatchObject([{ name: "desk", online: false, updatesOnly: true }]);
   });
 });

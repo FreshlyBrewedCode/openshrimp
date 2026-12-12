@@ -47,6 +47,7 @@ import {
   CUT,
   ERROR_MIN_MS,
   LINK_WAIT_MS,
+  LISTEN_CAP_MS,
   LINK_BACK,
   LINK_DOWN,
   VOICE_SETUP,
@@ -797,6 +798,81 @@ describe("the link drops during a listen and comes back (the spoken playtest)", 
     expect(l.own).toBe(true);
     // Left closes it and tells the hub nothing.
     expect(press(o, "top", 5100)[1]).toBeNull();
+  });
+
+  const idle: Talk = { t: "talk", state: "idle", mine: false, rev: 9 };
+  test("the link back never opens the microphone of a device that only showed it", () => {
+    for (const state of ["listening", "thinking"] as const) {
+      let o = fromHub(createOverlay(), { t: "talk", state, mine: false, rev: 3 }, 0, M);
+      expect(o.mine).toBe(false);
+      o = lost(o, 1000, M);
+      expect(o.talk.text).toBe(LINK_LOST);
+      o = welcome(o, idle, 3000, M);
+      expect(isOpen(o)).toBe(false);
+      expect(poll(o, 3000 + showMs(LINK_BACK))[1]).toBeNull();
+    }
+  });
+
+  test("a flapping link opens the microphone by itself at most once", () => {
+    let o = begin(createOverlay(), 0)[0];
+    o = welcome(lost(o, 1000, M), idle, 2000, M);
+    const end = 2000 + showMs(LINK_BACK);
+    let e;
+    [o, e] = poll(o, end);
+    expect(e).toEqual({ kind: "listen-start" });
+    o = welcome(lost(o, end + 1000, M), idle, end + 2000, M);
+    expect(isOpen(o)).toBe(false);
+    expect(poll(o, end + 2000 + showMs(LINK_BACK))[1]).toBeNull();
+    // Nor when the automatic listen reaches the device's own cap and the link drops then.
+    o = welcome(lost(begin(createOverlay(), 0)[0], 1000, M), idle, 2000, M);
+    [o] = poll(o, end);
+    [o, e] = poll(o, end + LISTEN_CAP_MS);
+    expect(e).toEqual({ kind: "listen-end" });
+    o = welcome(lost(o, end + LISTEN_CAP_MS + 100, M), idle, end + LISTEN_CAP_MS + 200, M);
+    expect(isOpen(o)).toBe(false);
+  });
+
+  test("it listens again only after the person's own press, and before the hub answered", () => {
+    // The person's press ends the listen; the drop while the hub thinks: back, and it asks.
+    let o = press(begin(createOverlay(), 0)[0], "middle", 2000)[0];
+    o = welcome(lost(o, 3000, M), idle, 4000, M);
+    expect(o.talk.text).toBe(LINK_BACK);
+    let e;
+    [o, e] = poll(o, 4000 + showMs(LINK_BACK));
+    expect(e).toEqual({ kind: "listen-start" });
+    // The person ends the automatic listen with a press: that arms it once more.
+    o = press(o, "middle", 9000)[0];
+    o = welcome(lost(o, 9500, M), idle, 9600, M);
+    expect(o.talk.text).toBe(LINK_BACK);
+    // The hub answered (a question, answered Yes): the drop after it ends in words.
+    o = press(begin(createOverlay(), 0)[0], "middle", 2000)[0];
+    o = fromHub(o, approval, 3000, M);
+    [o, e] = press(o, "bottom", 3000 + ASKED);
+    expect(e).toMatchObject({ answer: "yes" });
+    o = welcome(lost(o, 5000, M), idle, 6000, M);
+    expect(isOpen(o)).toBe(false);
+    // Back after the wait: nothing listens.
+    o = lost(begin(createOverlay(), 0)[0], 1000, M);
+    o = poll(o, 1000 + LINK_WAIT_MS)[0];
+    expect(o.talk.text).toBe(LINK_DOWN);
+    o = welcome(o, idle, 1000 + LINK_WAIT_MS + 500, M);
+    expect(o.talk.text).not.toBe(LINK_BACK);
+    for (let t = 1000 + LINK_WAIT_MS; t < 1000 + LINK_WAIT_MS + 20_000; t += 100) {
+      const r = poll(o, t);
+      expect(r[1]).toBeNull();
+      o = r[0];
+    }
+  });
+
+  test("this device's own listen ends by itself at the cap, as the core's does", () => {
+    // Speech goes on (the silence's close never comes), but the microphone stops at the cap.
+    const o = hear(begin(createOverlay(), 0)[0], true, 1000);
+    expect(nextAt(o, 34_990)).toBe(LISTEN_CAP_MS);
+    expect(poll(o, LISTEN_CAP_MS - 1)[1]).toBeNull();
+    expect(poll(o, LISTEN_CAP_MS)[1]).toEqual({ kind: "listen-end" });
+    // Another device's listen has no cap here.
+    const other = fromHub(createOverlay(), { t: "talk", state: "listening", mine: false }, 0, M);
+    expect(poll(other, LISTEN_CAP_MS)[1]).toBeNull();
   });
 });
 

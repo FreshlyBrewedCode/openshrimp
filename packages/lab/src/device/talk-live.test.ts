@@ -7,7 +7,7 @@ import {
   FakeBrain,
   FakeSpeech,
   MAX_UTTERANCE_MS,
-  NOTE_MS,
+  noteMs,
   replyAwaitsMs,
   serve,
   TokenStore,
@@ -317,7 +317,7 @@ describe("two devices on one hub: whose exchange it is (#100)", () => {
     other.act((o) => begin(o, clock.now()));
     await until("the calm bubble", () => other.device.o.talk.text === BUBBLES.elsewhere);
     expect(other.client.getState().stopped?.reason).toBe("busy");
-    clock.advance(NOTE_MS);
+    clock.advance(noteMs(BUBBLES.elsewhere));
     await until("the reply again", () => other.device.o.talk.state === "reply");
     // The reply's time: the hub listens; only the owner's microphone opens.
     clock.advance(replyAwaitsMs("Which one?"));

@@ -181,6 +181,14 @@ pub fn show_ms(text: &str) -> Ms {
     (READ_MS + CHAR_MS * text.chars().count() as Ms).max(MIN_MS)
 }
 
+/// How long an error stays from the moment it opens the overlay: the shrimp rises, then its words'
+/// time ([`show_ms`]) and at least [`ERROR_MIN_MS`] (design round 8). The hub keeps a note to
+/// one device up at least this long (`errorMs`, `packages/hub/src/talk.ts`; the vectors check
+/// they agree).
+pub fn error_ms(text: &str) -> Ms {
+    RISE_MS + show_ms(text).max(ERROR_MIN_MS)
+}
+
 /// Where an icon `size` high sits in a bubble (design round 8's rule): its top, centred between
 /// the bubble's top edge `top` and `below`, the top of its bar (its bottom edge when it has
 /// none).
@@ -520,6 +528,13 @@ pub struct Overlay {
     note: Option<(String, f32)>,
     /// [`LINK_DOWN`] laid out when the link dropped (the wait's end has no measure at hand).
     down_fit: Option<Fit>,
+    /// The person's own press started a listen here, or ended one, and the hub has not answered
+    /// since: a link drop now may end in [`LINK_BACK`] and one listen by itself (the review of
+    /// round 8). The automatic listen does not arm it, so a flapping link opens the microphone
+    /// by itself at most once per press.
+    armed: bool,
+    /// The link dropped while armed: back within the wait, the device asks and listens.
+    back: bool,
     rise: Rise,
     /// This device opened the conversation or sent last: its silence closes the listening.
     mine: bool,
@@ -682,6 +697,14 @@ impl Overlay {
         self.capped = capped;
         self.waiting = false;
         self.local = false;
+        self.back = false;
+        // The hub answered (or the device says something itself): the press is spent.
+        if matches!(
+            t.state,
+            TalkState::Reply | TalkState::Approval | TalkState::Error
+        ) {
+            self.armed = false;
+        }
         self.note = match (&t.note, m) {
             (Some(n), Some(m)) if t.state == TalkState::Error => {
                 Some(cut_to(n, O.text_width, &style(O.text_sizes[1]), m))
@@ -930,9 +953,11 @@ impl Overlay {
             self.close(now);
             return None;
         }
-        // The device's own "I'm back": the microphone opens by itself.
+        // The device's own "I'm back": the microphone opens by itself, once (it arms nothing).
         if self.local {
-            return Some(self.begin(now));
+            let e = self.begin(now);
+            self.armed = false;
+            return Some(e);
         }
         if self.talk.awaits {
             if self.clock.said {
@@ -999,6 +1024,7 @@ impl Overlay {
         }
         if !self.mine {
             self.own = false;
+            self.armed = false;
         }
         let starts = self.mine && follows;
         if starts {
@@ -1012,13 +1038,22 @@ impl Overlay {
     /// overlay shows the truth at once, also over a bubble left from before (the hub restarted
     /// mid-exchange); only the link-lost bubble stays its 5 s when the hub says idle. From an
     /// older hub (None) the overlay closes, but for that error bubble: the hub sends its state
-    /// after `welcome` when it is not idle. A listen never starts here (none after a reconnect).
+    /// after `welcome` when it is not idle. A listen never starts here; [`LINK_BACK`] listens at
+    /// its end only on the device whose own press the drop interrupted ([`Overlay::lost`]).
     pub fn welcome(&mut self, t: Option<Talk>, now: Ms, m: &dyn Measure) {
         let lost = self.talk.state == TalkState::Error;
         self.hub_rev = t.as_ref().and_then(|t| t.rev);
+        let idle = t.as_ref().is_none_or(|t| t.state == TalkState::Idle);
+        // Back within the wait on a device that only showed the exchange, or after its one
+        // automatic listen: the link is back and nothing is on, so the words go (the review of
+        // round 8: no microphone nobody pressed for).
+        if self.waiting && !self.back && idle {
+            self.close(now);
+            return;
+        }
         // Back within the wait, and the hub has nothing on: "I'm back. Say it again?", then the
         // microphone (design round 8). What was said is gone, and it says so by asking.
-        if self.waiting && t.as_ref().is_none_or(|t| t.state == TalkState::Idle) {
+        if self.waiting && idle {
             let back = Talk {
                 awaits: true,
                 ..Talk::with_text(TalkState::Reply, LINK_BACK)
@@ -1044,6 +1079,7 @@ impl Overlay {
     /// The double press: the overlay opens listening (or, open, starts listening again).
     pub fn begin(&mut self, now: Ms) -> Event {
         self.set(Talk::of(TalkState::Listening), now, None);
+        self.armed = true;
         self.mine = true;
         self.last = true;
         self.listen_at = now;
@@ -1144,14 +1180,18 @@ impl Overlay {
 
     /// The link to the hub dropped. Listening or thinking (the person waits for the shrimp),
     /// the bubble says so ([`LINK_LOST`]) and waits for the link, [`LINK_WAIT_MS`] at most
-    /// (design round 8): back in time, [`LINK_BACK`] and the microphone; else [`LINK_DOWN`],
-    /// which goes by itself. Anything else closes (the hub sends its state again after the next
-    /// `welcome`).
+    /// (design round 8): back in time, [`LINK_BACK`] and the microphone, but only on the device
+    /// whose own press started the listen or sent the sentence the hub has not answered yet,
+    /// and once per press (the review of round 8); else the bubble closes when the link is
+    /// back. Still down after the wait: [`LINK_DOWN`], which goes by itself. Anything else
+    /// closes (the hub sends its state again after the next `welcome`).
     pub fn lost(&mut self, now: Ms, m: &dyn Measure) {
         self.speech = false;
         if matches!(self.talk.state, TalkState::Listening | TalkState::Thinking) {
+            let back = self.mine && self.armed;
             self.set(Talk::with_text(TalkState::Error, LINK_LOST), now, Some(m));
             self.waiting = true;
+            self.back = back;
             self.down_fit = Some(fit_width(LINK_DOWN, m, O.error_text_w));
             self.mine = false;
         } else {
@@ -1204,6 +1244,7 @@ impl Overlay {
             (TalkState::Listening, Middle) if now - self.listen_at < SECOND_PRESS_MS => None,
             (TalkState::Listening, Middle) => {
                 self.set(Talk::of(TalkState::Thinking), now, None);
+                self.armed = true;
                 self.mine = true;
                 self.last = true;
                 Some(Event::ListenEnd { text: None })
@@ -1292,7 +1333,11 @@ impl Overlay {
     pub fn poll(&mut self, now: Ms) -> Option<Event> {
         match self.talk.state {
             TalkState::Listening if self.own && now - self.listen_at >= LISTEN_CAP_MS => {
-                self.press(Button::Middle, now)
+                // Ended as the middle press ends it, but nobody pressed: it arms nothing.
+                let armed = self.armed;
+                let e = self.press(Button::Middle, now);
+                self.armed = armed;
+                e
             }
             TalkState::Listening if self.mine && !self.speech && now - self.since >= SILENCE_MS => {
                 self.dismiss(now)

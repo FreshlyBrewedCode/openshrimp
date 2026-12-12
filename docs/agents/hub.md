@@ -866,8 +866,10 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
   listen, sentence or answer opens an exchange owns it; the API and the CLI open one nobody
   owns. While it shows, only the owner's `listen-start`, audio, `listen-end`, `say` and Yes / No
   count: another device's gets `stop busy` (with audio) and the calm bubble "I'm talking on your
-  other shrimp." (`BUBBLES.elsewhere`, `Hub.talkNoteTo`), then the truth again after `NOTE_MS`
-  (2.5 s). **Any device that may talk may dismiss it** (the person may be at the other device;
+  other shrimp." (`BUBBLES.elsewhere`, `Hub.talkNoteTo`), then the truth again after `noteMs(text)`
+  (the device's own time for an error with those words: `errorMs` in `bubble-time.ts`, the rise
+  and `showMs`, at least 3 s; checked against the core's vectors). Errors the talk flow shows
+  stay `errorTime` (that, and never less than older firmware's 5 s). **Any device that may talk may dismiss it** (the person may be at the other device;
   the driver's call): voice then throws every open utterance away (`Voice.dropAll`), and the
   owner's capture ends with its overlay. The brain's own `say` (or a turn of its own) goes to
   the device that spoke last within `OWNER_RECENT_MS` (15 min) and is connected, else the

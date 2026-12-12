@@ -1,4 +1,4 @@
-import { QUESTION_TAKES_MS } from "./bubble-time.ts";
+import { errorMs, QUESTION_TAKES_MS } from "./bubble-time.ts";
 import { randomBytes } from "node:crypto";
 import {
   createState,
@@ -150,8 +150,20 @@ export const STALE_REFUSED = "That changed. Look again.";
  */
 export const UNNAMED_YES_REFUSED = "Update this shrimp to say Yes here.";
 
-/** A note to one device (`talkNoteTo`) shows this long before that device sees the truth again. */
+/**
+ * A note to one device (`talkNoteTo`) shows at least this long before that device sees the
+ * truth again; a longer note its words' time on the device (`noteMs`).
+ */
 export const NOTE_MS = 2500;
+
+/**
+ * How long a note to one device stays: the device's time for an error with these words
+ * (`errorMs`: the rise, then its words' time, at least 3 s; the review of round 8: 2.5 s cut the
+ * bar of "Update this shrimp to say Yes here." short).
+ */
+export function noteMs(text: string): number {
+  return Math.max(NOTE_MS, errorMs(text));
+}
 
 /** One connection to a device (a WebSocket now, a GATT link later). */
 export interface DeviceLink {
@@ -923,7 +935,7 @@ export class Hub {
   }
 
   /**
-   * A calm bubble to one device (a refused answer or listen), then, `NOTE_MS` later, the talk
+   * A calm bubble to one device (a refused answer or listen), then, `noteMs` later, the talk
    * state as it is then: the ask it could not answer stays open, and it shows again.
    */
   talkNoteTo(connection: number, text: string) {
@@ -931,7 +943,7 @@ export class Hub {
       if (d.id === connection && d.hello) {
         d.cancelNote?.();
         this.send(d, { t: "talk", state: "error", text, mine: false, rev: this.talkRevision });
-        d.cancelNote = this.clock.later(NOTE_MS, () => {
+        d.cancelNote = this.clock.later(noteMs(text), () => {
           d.cancelNote = null;
           if (this.devices.has(d)) this.send(d, this.talkFor(d));
         });

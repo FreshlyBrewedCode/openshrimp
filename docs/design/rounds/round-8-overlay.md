@@ -9,9 +9,68 @@
 > behind the bubble, replies and their time, approvals, errors, and an answer without words. A
 > last section says how the overlay grows with the phone app.
 >
-> **Nothing is decided and nothing is implemented.** These are recommendations for the user to
-> judge; the design README, the tokens and the code are untouched. The rendered boards win over
-> this text.
+> **Decided on 2026-12-12: see [What the user decided](#what-the-user-decided)**, which wins
+> over the recommendations further down where they differ. Nothing is implemented here: the
+> design README, the tokens and the code are untouched, and the build follows in epic
+> [#101](https://github.com/FreshlyBrewedCode/openshrimp/issues/101). The rendered boards win
+> over this text on how things look; the decisions win over the boards.
+
+## What the user decided
+
+2026-12-12. The pick for each moment, what changes against the recommendation, and the new
+rules. The boards are not redrawn for the changes; where a change and a board differ, the
+change wins.
+
+| Moment                    | Pick                                                        | Changes against the recommendation                                      |
+| ------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------- |
+| microphone to waves       | **M2**, as recommended                                      | none                                                                    |
+| before the cap            | **C1**, as recommended                                      | only for whatever limit remains: lifting the cap is wanted (below)      |
+| nothing heard             | **H2**, as recommended                                      | none ("I didn't catch that." after a send with no words stays)          |
+| behind the bubble         | **A1**, not A2                                              | what the answer made stays in its place, as today                       |
+| when the bubble closes    | **B1**, as today                                            | B2 falls with A2 (it lights the pane on top); not contested             |
+| time on screen            | **1 s + 70 ms a character, at least 2 s**, a bar that fills | none                                                                    |
+| which part                | **P2**, segments alone                                      | none                                                                    |
+| the type in parts         | **F2**, three lines of 17                                   | none                                                                    |
+| hold to pause             | **yes** (finger on the glass, or the middle button)         | **no pause mark**: it would cause a layout jump                         |
+| a reply that awaits       | **W2**, as recommended                                      | none                                                                    |
+| a server's question       | **S2**, with a change                                       | the header **names the tool, not only the server**: "Gmail · send mail" |
+| the detail of an approval | **as drawn**                                                | to be tried for real; it may not often be useful                        |
+| a row of small approvals  | **I6 and I2**                                               | **I3 not for now**; I1 open (see below); I4 and I5 not built            |
+| what an error looks like  | **E2 plus E3's cross eye**                                  | the warning mark leads the words and the shrimp's eye is a cross        |
+| the two-step link drop    | **yes**                                                     | none                                                                    |
+| a reply with no text      | **N1**                                                      | the check, while the made widget lands in its place (A1), not on top    |
+
+New rules:
+
+- **An approval names its tool at a glance.** The header of a server's question says the server
+  and the tool ("Gmail · send mail"); which tool is called is the most important thing an
+  approval shows.
+- **An approval's bubble is orange**, like the asks on widgets already are.
+- **An icon in a bubble is centred vertically** in the space between the bubble's top edge and
+  the bar, or the bottom edge when there is no bar. This holds for the warning mark (on the
+  board it sits at the first line) and for any icon in a bubble.
+- **Holding a reply shows no mark.** The bar stops; nothing is added that moves the layout.
+
+Not decided:
+
+- **I1, the count** ("1 of 3"): unsure. The tool's header takes the place the count was drawn
+  in, and a line of its own adds empty space to the bubble. To be settled when I2 is built.
+
+Beyond this round:
+
+- **Lifting the 30 s cap.** The audio is already streamed, so the hub could transcribe in chunks
+  in the background and drop the cap; C1 then only matters for whatever limit remains. This is
+  a hub and voice change, not part of this round.
+- **The phone app gets its own design round** for talking to the shrimp. The direction: not
+  another chat or AI thread app; the phone keeps the device's style of conversation, with voice
+  as the first way to talk and typing as an option; with more screen it can show the full
+  transcript to scroll through, and asks can carry more detail. The section "How this grows
+  with the phone app" below is the starting point, not the decision.
+
+The build follows in epic [#101](https://github.com/FreshlyBrewedCode/openshrimp/issues/101):
+the builders' PRs fold these decisions into the design README, the tokens, the core, the
+protocol and the hub, as "What it would change" lists, with A1, B1, the tool's header, the orange
+approval bubble, the cross eye and no pause mark in place of the recommendations they replace.
 
 ## The feedback, restated
 

@@ -5,10 +5,61 @@
 > dedicated design round for the pwa/mobile app … focusing on the general design language for
 > mobile. Exploring e.g. a fully custom vs more native design (iOS liquid glass)."
 >
-> **Decided on 2026-12-09: A · Ember, with changes** (below). The first pass drew four
-> directions and recommended D; that stays here as history. The second pass draws A refined
-> and is with the user to judge. **Nothing is implemented:** the design README, the tokens and
-> the code are untouched. The rendered boards win over this text.
+> **Decided on 2026-12-09: A · Ember, with changes; confirmed on 2026-12-10** (see
+> [What the user decided](#what-the-user-decided)). The first pass drew four directions and
+> recommended D; that stays here as history. The second pass draws A refined. The language has
+> since moved into the design [README](../README.md#phone) and is built in `packages/app`; the
+> user's changes of the second pass win over the boards, which are not redrawn for them.
+
+## What the user decided
+
+**The first pass (2026-12-09):** A · Ember, with changes; the details are in the next section.
+
+**The second pass (2026-12-10): build the phone app's shell in this language, with the changes
+below; no third pass.**
+
+| Point                                                                       | Verdict                                                                                                  |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| refined A as a whole: the shrimp dialled back, A's character                | **yes**, as drawn                                                                                        |
+| the first run: the three bubbles, their timing, the hand-over               | **yes**, with one change: **no copy of the shrimp's screen after pairing** (below)                       |
+| finding the hub: a hub command prints a QR code and a one-time link         | **yes**, as drawn (it was an assumption)                                                                 |
+| the home stack: its order, the state as headline, asks on top               | **yes**, as drawn                                                                                        |
+| an ask opened, not answered in place; phone and shrimp both show it         | **yes**; the first answer counts                                                                         |
+| the one ask the phone cannot answer (loosening only on the shrimp)          | **reversed** (below)                                                                                     |
+| open point 1: approvals in a fixed order                                    | **yes**: two fixed panes, the waiting row orange where it stands                                         |
+| open point 2: names for places, sentences for steps                         | **yes**                                                                                                  |
+| open point 3: Space Grotesk with a floor of 15, the system font as fallback | **yes**; judged on the renders, no verdict recorded from a real phone                                    |
+| "Decided while drawing the second pass"                                     | no verdict recorded point by point; the one on which shrimp confirms a loosening falls with the reversal |
+
+Changes against the boards:
+
+- **No copy of the shrimp's screen after pairing.** "Paired" is a success screen without a
+  thumbnail; once the shrimp has moved over, the phone says "Continue on your shrimp's screen"
+  (the boards say "Look at your shrimp" and show the device).
+- **A shrimp's screen as a thumbnail only on Shrimps and the home stack,** where it is the
+  status. Not on the typed code, the ask on the phone, an approval's row, the pairing or the
+  hand-over.
+
+New rule (reverses the first pass): **the phone is a trusted device.** A loosening (asks to
+runs) made on the phone applies at once, with an undo, and needs no Yes on the shrimp. What
+the guard is really for is the agent loosening its own rules through the hub's MCP server
+(for example after a prompt injection): a loosening the agent asks for is an ordinary orange
+ask, answerable on the phone or the shrimp (epic
+[#104](https://github.com/FreshlyBrewedCode/openshrimp/issues/104)). A passkey or Face ID for
+loosening tools that write to the outside may come later.
+
+Deferred, beyond this round: a wrong code, three shrimps or more, a connection with forty tools,
+notifications, the phone's larger-text setting, talking to the shrimp from the phone (it gets
+its own design round, see [round 8](round-8-overlay.md#what-the-user-decided)), and what
+merging the language with native elements means for native apps later.
+
+Open on the boards, not fixed here: `R6rOnboarding` still shows the device on "Paired" and the
+hand-over, and says "Look at your shrimp"; `R6rHome` section 3 and the approvals screens of
+`R6rLight` and `R6rDark` still draw the loosening that waits for a Yes on the shrimp, with a
+thumbnail in the row; the typed code and the ask on the phone still carry thumbnails. These
+are redrawings rather than small fixes (a success screen, the undo in place of the waiting
+row), and the built app in `packages/app` and the design README's [Phone](../README.md#phone)
+section already follow the decisions, so the boards stay as the record of the second pass.
 
 ## Decided (2026-12-09): A · Ember, refined
 
@@ -39,13 +90,13 @@ first pass. Phones at three quarters, two to a row. Where a frame shows the phon
 shrimp at the same moment, the shrimp is drawn at its own size (240 units, the panel's
 480 × 480 in the image).
 
-| Board                                            | Shows                                                                   |
-| ------------------------------------------------ | ----------------------------------------------------------------------- |
-| [`R6rLight.png`](png/R6rLight.png)               | the first pass's eight screens, redrawn, in light                       |
-| [`R6rDark.png`](png/R6rDark.png)                 | the same in dark                                                        |
-| [`R6rOnboarding.png`](png/R6rOnboarding.png)     | the first run: finding the hub, the shrimp's three bubbles, the hand-over |
-| [`R6rHome.png`](png/R6rHome.png)                 | the home stack (one shrimp, two, with an ask) and answering an ask      |
-| [`R6rOpen.png`](png/R6rOpen.png)                 | three open points, drawn as variants, with a recommendation             |
+| Board                                                                                | Shows                                                                       |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| [`R6rLight.png`](png/R6rLight.png)                                                   | the first pass's eight screens, redrawn, in light                           |
+| [`R6rDark.png`](png/R6rDark.png)                                                     | the same in dark                                                            |
+| [`R6rOnboarding.png`](png/R6rOnboarding.png)                                         | the first run: finding the hub, the shrimp's three bubbles, the hand-over   |
+| [`R6rHome.png`](png/R6rHome.png)                                                     | the home stack (one shrimp, two, with an ask) and answering an ask          |
+| [`R6rOpen.png`](png/R6rOpen.png)                                                     | three open points, drawn as variants, with a recommendation                 |
 | [`R6rTrueLight.png`](png/R6rTrueLight.png), [`R6rTrueDark.png`](png/R6rTrueDark.png) | the densest screen alone, 390 wide: open it on a phone to see the real size |
 
 `node r6r-boards.cjs --check <dir>` writes every frame in light and dark as plain pages.
@@ -178,11 +229,11 @@ something in between? The device's language ([Ember](../README.md)) was made for
 at arm's length that is never held. A phone is held, scrolled and typed on, and it comes with
 its own habits. The four directions:
 
-| Direction                        | The idea in a line                                                                   |
-| -------------------------------- | ------------------------------------------------------------------------------------ |
-| **A · Ember all the way**        | fully custom: the device's language carried to the phone, nothing from a platform    |
-| **B · Liquid glass**             | native-leaning for iOS, in the style of iOS 26                                       |
-| **C · Material Expressive**      | native-leaning for Android, in the style of Material 3 Expressive                    |
+| Direction                        | The idea in a line                                                                        |
+| -------------------------------- | ----------------------------------------------------------------------------------------- |
+| **A · Ember all the way**        | fully custom: the device's language carried to the phone, nothing from a platform         |
+| **B · Liquid glass**             | native-leaning for iOS, in the style of iOS 26                                            |
+| **C · Material Expressive**      | native-leaning for Android, in the style of Material 3 Expressive                         |
 | **D · Shrimp in a system shell** | in between: the system's structure and behaviour, the shrimp's colour, type and character |
 
 The same eight frames in every direction, for five screens:
@@ -211,17 +262,17 @@ shrimp's screen in small, the camera view, the sample data) and one file per dir
 (`r6-a-ember.cjs`, `r6-b-glass.cjs`, `r6-c-material.cjs`, `r6-d-hybrid.cjs`). Phones are 390 × 844,
 drawn at three quarters, two to a row, so a board reads on a phone.
 
-| Board                                                | Shows                                                    |
-| ---------------------------------------------------- | -------------------------------------------------------- |
-| [`R6aEmber.png`](png/R6aEmber.png)                   | A: every frame in light, four in dark                    |
-| [`R6bGlass.png`](png/R6bGlass.png)                   | B: the same                                              |
-| [`R6cMaterial.png`](png/R6cMaterial.png)             | C: the same                                              |
-| [`R6dHybrid.png`](png/R6dHybrid.png)                 | D: the same                                              |
-| [`R6Screen1Pairing.png`](png/R6Screen1Pairing.png)   | the scan and the typed code, the four directions side by side |
-| [`R6Screen2Connect.png`](png/R6Screen2Connect.png)   | choosing a server and the login step                     |
-| [`R6Screen3Approvals.png`](png/R6Screen3Approvals.png) | approvals per tool                                     |
-| [`R6Screen4Lists.png`](png/R6Screen4Lists.png)       | the shrimps and the apps                                 |
-| [`R6Screen5Settings.png`](png/R6Screen5Settings.png) | settings                                                 |
+| Board                                                  | Shows                                                         |
+| ------------------------------------------------------ | ------------------------------------------------------------- |
+| [`R6aEmber.png`](png/R6aEmber.png)                     | A: every frame in light, four in dark                         |
+| [`R6bGlass.png`](png/R6bGlass.png)                     | B: the same                                                   |
+| [`R6cMaterial.png`](png/R6cMaterial.png)               | C: the same                                                   |
+| [`R6dHybrid.png`](png/R6dHybrid.png)                   | D: the same                                                   |
+| [`R6Screen1Pairing.png`](png/R6Screen1Pairing.png)     | the scan and the typed code, the four directions side by side |
+| [`R6Screen2Connect.png`](png/R6Screen2Connect.png)     | choosing a server and the login step                          |
+| [`R6Screen3Approvals.png`](png/R6Screen3Approvals.png) | approvals per tool                                            |
+| [`R6Screen4Lists.png`](png/R6Screen4Lists.png)         | the shrimps and the apps                                      |
+| [`R6Screen5Settings.png`](png/R6Screen5Settings.png)   | settings                                                      |
 
 **Light and dark.** Every direction is drawn in both. The overview boards show all eight frames
 in light and four in dark (the typed code, approvals, the shrimps, settings); the comparison
@@ -330,24 +381,24 @@ platform, and it will never be mistaken for a system app either.
 
 ## Side by side
 
-| Pairing                                 | Connecting                                 | Approvals                                    |
-| --------------------------------------- | ------------------------------------------ | -------------------------------------------- |
-| ![Pairing](png/R6Screen1Pairing.png)    | ![Connecting](png/R6Screen2Connect.png)    | ![Approvals](png/R6Screen3Approvals.png)     |
+| Pairing                              | Connecting                              | Approvals                                |
+| ------------------------------------ | --------------------------------------- | ---------------------------------------- |
+| ![Pairing](png/R6Screen1Pairing.png) | ![Connecting](png/R6Screen2Connect.png) | ![Approvals](png/R6Screen3Approvals.png) |
 
-| Shrimps and apps                              | Settings                                |
-| --------------------------------------------- | --------------------------------------- |
-| ![Shrimps and apps](png/R6Screen4Lists.png)   | ![Settings](png/R6Screen5Settings.png)  |
+| Shrimps and apps                            | Settings                               |
+| ------------------------------------------- | -------------------------------------- |
+| ![Shrimps and apps](png/R6Screen4Lists.png) | ![Settings](png/R6Screen5Settings.png) |
 
-|                                   | A · Ember           | B · Liquid glass            | C · Material                | D · Hybrid              |
-| --------------------------------- | ------------------- | --------------------------- | --------------------------- | ----------------------- |
-| Navigation                        | home stack, a stage | four tabs, sheets           | three destinations, a gear  | four tabs               |
-| Looks to keep, for both platforms | one                 | two (with C), or iOS for all | two (with B), or Android for all | one                |
-| At home on                        | neither, by intent  | iPhone                      | Android                     | both, roughly           |
-| Dates when a platform restyles    | no                  | yes                         | yes                         | no                      |
-| Components we draw ourselves      | all, and the keypad | all, to imitate the system  | all, to imitate the system  | a small set             |
-| What orange means                 | needs you           | anything you can tap        | the brand, with olive       | needs you               |
-| The shrimp on screen              | everywhere          | a thumbnail                 | a thumbnail, one glyph      | thumbnails, icons, hints |
-| Long lists and forms              | hard                | easy                        | easy                        | easy                    |
+|                                   | A · Ember           | B · Liquid glass             | C · Material                     | D · Hybrid               |
+| --------------------------------- | ------------------- | ---------------------------- | -------------------------------- | ------------------------ |
+| Navigation                        | home stack, a stage | four tabs, sheets            | three destinations, a gear       | four tabs                |
+| Looks to keep, for both platforms | one                 | two (with C), or iOS for all | two (with B), or Android for all | one                      |
+| At home on                        | neither, by intent  | iPhone                       | Android                          | both, roughly            |
+| Dates when a platform restyles    | no                  | yes                          | yes                              | no                       |
+| Components we draw ourselves      | all, and the keypad | all, to imitate the system   | all, to imitate the system       | a small set              |
+| What orange means                 | needs you           | anything you can tap         | the brand, with olive            | needs you                |
+| The shrimp on screen              | everywhere          | a thumbnail                  | a thumbnail, one glyph           | thumbnails, icons, hints |
+| Long lists and forms              | hard                | easy                         | easy                             | easy                     |
 
 **On "native" in a PWA.** In a web app, both native-leaning directions are imitations: we
 would draw Apple's and Google's components ourselves and keep them in step with two platforms
@@ -415,9 +466,10 @@ approvals and the settings as D draws them.
 - **Stand-ins.** Inter for SF Pro; the system number pads are drawn roughly. B's glass uses
   only what WebKit can do, although the renderer (Chromium) could do more.
 
-## Still open
+## Still open (at the time of the second pass)
 
-For the user to judge, on the second pass:
+Answered on 2026-12-10, see [What the user decided](#what-the-user-decided). For the user to
+judge, on the second pass:
 
 - **The refined A as a whole:** is the shrimp dialled back far enough, and does A still have
   its character without the stage?
@@ -442,5 +494,4 @@ Not drawn yet:
   round ([#103](https://github.com/FreshlyBrewedCode/openshrimp/issues/103)).
 - What "merge it with some of the native elements" means for native apps later.
 
-When the user has judged the second pass, the mobile language moves into the design
-[README](../README.md) and the tokens (the light surfaces are not tokens yet).
+The mobile language has since moved into the design [README](../README.md#phone) and the tokens.

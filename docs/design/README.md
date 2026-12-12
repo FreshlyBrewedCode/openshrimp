@@ -179,7 +179,9 @@ draw and time them alike.
 
 Round 5's "Stage" (O3, [round 5, grid and overlay](rounds/round-5-grid-overlay.md#decided),
 boards `R5dStage`, `R5dTalkFlow`, `R5dTalk`), **built basic in #118**; a design round follows
-after a few days of use. Its own category: not a widget and not a way for one to arrive, but a
+after a few days of use. (That round is round 8, [round-8-overlay.md](rounds/round-8-overlay.md),
+decided on 2026-12-12 and not built yet: what is below holds until its build, epic #101, folds
+it in.) Its own category: not a widget and not a way for one to arrive, but a
 layer the OS draws over everything in the widget UI (asks included) from the hub's `talk` state.
 The core (`shrimp_core::overlay`) and the simulator (`sim/overlay.ts`, `Overlay.tsx`) draw it
 from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and `mic`).
@@ -892,8 +894,8 @@ is superseded by ADR 0010).
 
 The phone app's language: design round 6, **A · Ember refined**, chosen on 2026-12-09 and
 confirmed on 2026-12-10 ([#106](https://github.com/FreshlyBrewedCode/openshrimp/issues/106);
-the round and its boards `R6rLight`, `R6rDark`, `R6rOnboarding`, `R6rHome`, `R6rOpen` on the
-branch `design/round-6-mobile`, PR #112). The user's later changes win over the boards: no copy
+[round-6-mobile.md](rounds/round-6-mobile.md) and its boards `R6rLight`, `R6rDark`,
+`R6rOnboarding`, `R6rHome`, `R6rOpen`). The user's later changes win over the boards: no copy
 of the shrimp's screen after pairing; a shrimp's screen as a thumbnail only on Shrimps and the
 home stack; a loosening on the phone applies at once with an undo, and one the agent asks for is
 an ordinary ask (#104). Built in `packages/app` ([agents/app.md](../agents/app.md)).
@@ -932,14 +934,19 @@ an ordinary ask (#104). Built in `packages/app` ([agents/app.md](../agents/app.m
 
 ## Board index
 
-Most relevant first: round 7 (`R7Build`, `R7Splash`, `R7Pair`, `R7Empty`, `R7TouchRules`,
+Most relevant first. Decided, not built yet (the round documents say what the user decided,
+which wins over their boards): round 9, widgets (`R9Life`, `R9Dismiss`, `R9Clear`, `R9Shelf`,
+`R9Pile`; [round-9-widgets.md](rounds/round-9-widgets.md); the boards are not yet reworked for
+the user's changes), round 8, the overlay (`R8Listen`, `R8Behind`, `R8Reply`, `R8Approve`,
+`R8Errors`, `R8Done`, `R8Build`; [round-8-overlay.md](rounds/round-8-overlay.md)). In this
+language: round 7 (`R7Build`, `R7Splash`, `R7Pair`, `R7Empty`, `R7TouchRules`,
 `R7TouchTargets`, `R7TouchOptions`; [round-7-touch-splash-pairing.md](rounds/round-7-touch-splash-pairing.md)), round 5 refined (`R5bSizes`, `R5bLen*`, `R5bCompare`, `R5bOutcomes`,
 `R5bMixed`, `R5bIcons`, `R5bMoments`; [round-5.md](rounds/round-5.md)), round 4 (`R4Outcome`, `R4Handoff`, `R4Elements`, `R4Motion-frame1..4`),
 round 3 (`R3Stack`, `R3Ladder`, `R3Elements`, `R3Motion-frame1..5`), round 2 (`R2Split`,
 `R2Motion-frame1..5`, `R2Status` (palette A chosen), `R2Shrimp`), round 1 (`Main`,
 `Perimeter`, `Signal`, `Mascot`, `DotMatrix`, `Terminal`, `Instrument`, `Headline`).
 
-**Not part of this language yet:** round 6, the phone app (`R6*`,
-[round-6-mobile.md](rounds/round-6-mobile.md)): four directions for the design language on
-mobile. The user picked **A · Ember** on 2026-12-09, with changes; the second pass (`R6r*`)
-draws it refined. It moves into this document once the user has judged the second pass.
+The phone ([Phone](#phone)): round 6 (`R6rLight`, `R6rDark`, `R6rOnboarding`, `R6rHome`,
+`R6rOpen`, `R6rTrueLight`, `R6rTrueDark`; the first pass's four directions `R6aEmber`,
+`R6bGlass`, `R6cMaterial`, `R6dHybrid` and `R6Screen1..5` as history;
+[round-6-mobile.md](rounds/round-6-mobile.md)).

@@ -8,9 +8,74 @@
 > recommendation, checked against the [principles](../../principles.md) (earlier ones win) and
 > against what the small board can afford.
 >
-> **Nothing is decided and nothing is implemented.** The design README, the catalog, the scene
-> policy and the code are untouched. The rendered boards win over this text. The questions for
-> the user are at the [end](#for-the-user-to-judge).
+> **Decided on 2026-12-12: see [What the user decided](#what-the-user-decided).** The boards
+> are **not yet reworked** for the user's changes; where the decisions and the boards differ,
+> the decisions win. Nothing is implemented: the design README, the catalog, the scene policy and
+> the code are untouched. The questions the user answered are at the
+> [end](#for-the-user-to-judge).
+
+## What the user decided
+
+2026-12-12. Most of the recommendations stand; the shelf and the assistant's tools change. **The
+boards below are not yet reworked for these changes.** The rework of the boards and the build are
+planned for the next iteration, not this one.
+
+| Point                | Pick                                                               | Changes against the recommendation                                                  |
+| -------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| 1 · Life             | **yes**: one job, one widget, one ending; the Timer app            | none                                                                                |
+| 1 · A ringing timer  | **orange with "Again" and "Done"** until answered                  | none (question 5)                                                                   |
+| 1 · Reminders' check | **the check card goes** after "Done"                               | none (question 6)                                                                   |
+| 1 · Flick on an ask  | **yes**: it folds the ask to its strip                             | an ask can never be dismissed, but it can be moved out of the way                   |
+| 2 · Dismissing       | **C**: hold left or a flick hides, hold right stops                | none (question 1)                                                                   |
+| 3 · Dismiss all      | **A**: the tile "Clear" in the control centre, and B               | "Clear" takes the place of "Speed", Speed moves to the phone (question 3); no C     |
+| 4 · Getting back     | **A**: the shelf                                                   | **reached differently, labelled, never holds a finished widget, and hints** (below) |
+| 5 · Piling up        | **yes**: ageing first, six rows, the roster strip from the seventh | **ten minutes** for endings and for results (question 2)                            |
+| 6 · The assistant    | **yes** to the rules                                               | **one put-away tool with a selection** instead of separate verbs (below)            |
+| With the phone app   | **yes**, as the section says                                       | none                                                                                |
+
+The shelf, changed:
+
+- **Getting there:** a swipe rightwards from the left edge of the screen, or holding left longer.
+  Holding left is a ladder: let go at the first step (about 0.8 s) and the widget you look at is
+  dismissed or hidden; keep holding and the shelf opens. **Not past the last pane:** right past
+  the last pane does not lead to the shelf; the stepping rule stays as it is in force (past the
+  end, back to the even split).
+- **The shelf has a label, "Shelf",** at the top.
+- **A finished widget never goes to the shelf.** It is dismissed for good, also by Clear (which
+  already dismisses what is finished). A "Past" or "History" section on the shelf may come later;
+  not now.
+- **A small hint for what you hid,** instead of no mark (question 4): the screen shows that
+  something is on the shelf.
+- **Clear stays the tile and the voice only.** Keeping left held longer was briefly wanted as a
+  third way to clear (C) and then given to the shelf instead.
+
+The assistant's tools, changed (rules 5 and 6):
+
+- **One state-aware put-away tool, with a selection,** instead of separate tools for hiding,
+  dismissing and clearing. The user's word does not matter ("clear the screen", "hide this",
+  "get rid of this widget" mean the same call); the hub picks by each widget's state: a finished
+  one is dismissed, a living one is hidden (goes to the shelf). The selection is what the
+  assistant chooses: one widget, all of them, all that are done, all running agents, and so on.
+  The assistant still knows the difference between hiding and dismissing, to filter by it.
+- **Stopping stays the owning app's own action,** not part of the put-away tool.
+- The words matter: **dismiss** is for what is finished (gone for good), **hide** is for what is
+  alive (to the shelf, its job runs on). The device and the docs should make that very clear.
+
+Open for the designer, in the rework:
+
+- **Holding left on a question:** the hold answers a question, so the ladder to the shelf needs
+  another way there, or a rule.
+- **Holding left on the even split,** with no pane pointed at: presumably the hold opens the
+  shelf at once.
+- **The edge swipe against a flick to the side:** a swipe from the left edge opens the shelf and
+  a flick to the side hides or folds a pane; the two must be told apart reliably.
+- **The hint for what you hid:** what it is and where it sits, so the screen stays calm.
+- **The ladder's second step:** how long, and what the screen shows between the first step and
+  the shelf.
+- **Leaving the shelf and the roster strip:** the ways in changed, so the ways out and the tap on
+  the roster strip need redrawing to match.
+
+What follows is the round as drawn and recommended, kept as the record.
 
 ## The boards
 

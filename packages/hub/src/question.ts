@@ -137,8 +137,15 @@ export function slot(v: string | undefined): string | undefined {
     : s;
 }
 
+/**
+ * Every character that reads as a quote mark (straight, curly, low, angle, double prime, full
+ * width): inside a quote of the hub's they become `'`, so quoted text can't close the quote and
+ * go on in the hub's voice.
+ */
+export const QUOTE_LIKE = /["“”„‟″‶＂‘’‚‛«»‹›]/g;
+
 /** A value for the bubble's text after a label: quoted, its own quotes made plain. */
-const quoted = (v: string, n: number) => `“${cut(flat(v).replace(/[“”"]/g, "'"), n)}”`;
+const quoted = (v: string, n: number) => `“${cut(flat(v).replace(QUOTE_LIKE, "'"), n)}”`;
 
 /** Any argument value as one line of text. */
 function render(v: unknown, n: number): string {
@@ -391,6 +398,19 @@ type Verb =
   | "run"
   | "upload"
   | "pay";
+
+/**
+ * The verbs whose thing keeps its time: a remembered time is shown only for these (an allow-list:
+ * a change, or a verb the hub does not know, may move the thing, so its old time would mislead).
+ */
+const WHEN_STAYS: ReadonlySet<Verb> = new Set([
+  "delete",
+  "trash",
+  "archive",
+  "cancel",
+  "respond",
+  "read",
+]);
 
 /** Common words of tool names and titles, and what the hub says for them. */
 export const VERBS: Readonly<Record<string, Verb>> = {
@@ -762,7 +782,7 @@ export function toolQuestion(
   // Its remembered time: never for a change (that is the old time), nor for a series (it has
   // many), nor when an argument gives one.
   const knownWhen =
-    !whenArg && known?.when !== undefined && p.verb !== "change" && !known.repeats
+    !whenArg && known?.when !== undefined && p.verb && WHEN_STAYS.has(p.verb) && !known.repeats
       ? whenSlot(known.when, o)
       : undefined;
   const s: Slots = {
@@ -873,6 +893,10 @@ const PICTOGRAPHS = /[\p{Extended_Pictographic}\u{fe0f}\u{1f1e6}-\u{1f1ff}]/gu;
 
 /** A quote of the server's words in the bubble is at most this long. */
 export const SERVER_QUOTE_MAX = 70;
+/** At most this much of the bubble for what the call does ("For: …"), the hub's own words. */
+const FOR_MAX = 60;
+/** A quote shorter than this says nothing: "go ahead?" instead. */
+const QUOTE_MIN = 12;
 
 /**
  * A server's own confirmation (MCP form elicitation): the server's words are its own, so they
@@ -920,10 +944,20 @@ export function serverAsksQuestion(
       words && HEADLINE_MAX - frame.length - 2 >= 12
         ? `${frame}${quoted(words, HEADLINE_MAX - frame.length - 2)}`
         : `${frame}go ahead?`;
-    const asked = words ? `${frame}${quoted(words, SERVER_QUOTE_MAX)}` : `${frame}go ahead?`;
+    // The hub's own words ("For: …") get their room first; the server's quote takes what is left,
+    // so a cut only ever shortens the server's words, never what the call does.
+    const forCall = ` For: ${cut(phrase, FOR_MAX)}`;
+    const room = TALK_TEXT_MAX - forCall.length;
     const yes = clean(call.yesMeans);
-    const picks = yes && yes !== words ? ` Yes: ${quoted(yes, 40)}` : "";
-    const text = cut(`${asked}${picks} For: ${phrase}`, TALK_TEXT_MAX);
+    const pick = yes && yes !== words ? ` Yes: ${quoted(yes, 40)}` : "";
+    const fits = (extra: string) =>
+      Math.min(SERVER_QUOTE_MAX, room - frame.length - extra.length - 2);
+    const picks = words && fits(pick) < QUOTE_MIN ? "" : pick;
+    const asked =
+      words && fits(picks) >= QUOTE_MIN
+        ? `${frame}${quoted(words, fits(picks))}`
+        : `${frame}go ahead?`;
+    const text = `${cut(`${asked}${picks}`, room)}${forCall}`;
     const detail = [...saysLine, ...q.detail].slice(0, DETAIL_LINES);
     return { source, headline, detail, text };
   }

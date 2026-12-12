@@ -1,4 +1,5 @@
 import { TALK_TEXT_MAX as BUBBLE_LIMIT } from "@openshrimp/protocol";
+import { QUOTE_LIKE } from "../question.ts";
 
 /**
  * A connection's server asks the person something mid-call (MCP elicitation, #137). Google's
@@ -171,6 +172,9 @@ export type Asked =
 
 /** Whether the request is a yes/no confirmation, what Yes answers, and whether it may be automatic. */
 export function analyse(params: ElicitParams): Asked {
+  // A question not shaped as the protocol says (a field that is not an object, a message that
+  // is not text) is declined, never a failed call.
+  if (!wellFormed(params)) return { kind: "other" };
   if (params.mode && params.mode !== "form") return { kind: "other" };
   const props = params.requestedSchema?.properties ?? {};
   const keys = Object.keys(props);
@@ -246,6 +250,21 @@ export function analyse(params: ElicitParams): Asked {
   };
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The parts the hub reads have the protocol's types: text where text, objects where objects. */
+function wellFormed(params: unknown): params is ElicitParams {
+  if (!isRecord(params)) return false;
+  for (const k of ["mode", "message", "url"])
+    if (params[k] !== undefined && typeof params[k] !== "string") return false;
+  const schema = params.requestedSchema;
+  if (schema === undefined) return true;
+  if (!isRecord(schema)) return false;
+  if (schema.properties === undefined) return true;
+  return isRecord(schema.properties) && Object.values(schema.properties).every(isRecord);
+}
+
 /** The values are all of the known shape's, with its once and its deny among them. */
 function isAutoShape(values: string[]): boolean {
   return (
@@ -303,11 +322,7 @@ const PICTOGRAPHS = /[\p{Extended_Pictographic}\u{fe0f}\u{1f1e6}-\u{1f1ff}]/gu;
 
 /** The server's words for a quote in the bubble: plain, one line, no pictographs, no quote marks. */
 export function quotable(text: string): string {
-  return oneLine(
-    plain(text)
-      .replace(PICTOGRAPHS, " ")
-      .replace(/[“”"«»„]/g, "'"),
-  );
+  return oneLine(plain(text).replace(PICTOGRAPHS, " ").replace(QUOTE_LIKE, "'"));
 }
 
 /** The frame of a server's question in the bubble: a warning when its words read as lasting. */
@@ -330,7 +345,7 @@ export function elicitQuestion(connection: string, params: ElicitParams, c: Conf
 /** The server's words of a confirmation, as plain data: its title, its message, what Yes picks. */
 export function elicitWords(params: ElicitParams, c: Confirmation): string {
   return [c.title, params.message, c.yesMeans ? `Yes: ${c.yesMeans}` : null]
-    .map((s) => (s ? plain(s) : ""))
+    .map((s) => (typeof s === "string" && s ? plain(s) : ""))
     .filter(Boolean)
     .join(" — ");
 }

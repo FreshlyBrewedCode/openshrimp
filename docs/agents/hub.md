@@ -1550,7 +1550,9 @@ nix develop -c bun run hub connection logout gmail       # revoke at the server,
   result the first mention of an id wins, a later result replaces it): `Delete from Calendar:
 Dentist, Fri 15:00?`, the id below it in the detail. A change uses only the remembered title,
   never its remembered (old) time: `Change an event in Calendar: Dentist, to Fri 16:00?` with the
-  new time from the arguments, or `…: Dentist?`. A repeating event's series (seen with its
+  new time from the arguments, or `…: Dentist?`; a remembered time is shown only for a verb that
+  keeps it (delete, trash, archive, cancel, respond, read: an allow-list), never for a verb the
+  hub does not know. A repeating event's series (seen with its
   `recurrence`, or named by one of its repeats) is `Delete from Calendar: Standup and its
 repeats?`, with no single date. Never by asking the server first (a call
   the person did not approve); unknown, it says what it can: `Delete an event from Calendar,
@@ -1584,13 +1586,15 @@ Sat 12 Dec?` with a day among the arguments, else `Delete an event from Calendar
   knows the call (the one call in flight on a 2026-07-28 connection): `Mail asks: “Allow the
 agent to send this email?” For: send mail to robin@example.com` (the server's title first, as
   it is the part that may say "always"; else its message; at most 70 characters quoted), then
-  what a Yes picks or ticks when that says more (`Yes: “Allow once”`, a checkbox's description).
+  what a Yes picks or ticks when that says more. The hub's "For: …" gets its room in the bubble
+  first and always ends it; only the server's quote is cut to fit (`Yes: “Allow once”`, a checkbox's description).
   When the server's words read as lasting, the frame says so: `Mail asks (maybe for longer than
 once): “…”`. Without
   a call to tell (an app's call, two in flight, an older server), the server's words quoted in
   the hub's frame, cut to the bubble: `gmail asks: “Allow … to send this email? — To:
 robin@example.com …”`. Every quote is plain: Markdown, control and direction characters,
-  pictographs (the device's font has none) and quote marks out. The server's whole text is in
+  pictographs (the device's font has none) out, and every quote look-alike (straight, curly,
+  low, angle, double prime, full width) made `'`. The server's whole text is in
   the question's detail and the brain log. **A Yes picks the "once" choice**, never a standing
   "always" at the server (whether a tool runs unasked is the hub's setting); **a question whose
   only yes would be standing** (a "don't ask again" box, "Always allow this tool?", a yes
@@ -1602,7 +1606,14 @@ robin@example.com …”`. Every quote is plain: Markdown, control and direction
   **Anything richer** (text, several fields, an address to open) is declined, and the call's
   result tells the brain, in the hub's words only (never the server's field names): "(The hub:
   gmail asked the user to fill in a form the hub does not answer (more than a yes or no), so it
-  declined.)". That note goes to the call the question came in; one with no call is dropped. Audit: `audit: connection gmail/send_message (the server asks): yes (the
+  declined.)". That note goes to the call the question came in, as a content part of its own
+  after the result; one with no call is dropped. Text in a result that reads like the note
+  (`(The hub:`, any case, full-width too) is marked `[the service wrote] (The hub: …`, so only
+  the hub's own part begins with it (the brain's instructions say so). A request the hub does
+  not offer (anything but `elicitation/create` in a round) fails the call with "the server asked
+  for something the hub does not offer"; the method's name only in the hub's log. A question not
+  shaped as the protocol says (a field that is not an object, a message that is not text) is
+  declined. Audit: `audit: connection gmail/send_message (the server asks): yes (the
 CLI) → accepted`.
 - **One Yes, not two** (the user's decision after the first real use, 2026-12-10): a tool set to
   ask on a server that also confirms asks **once**. When the hub asked its own question for a

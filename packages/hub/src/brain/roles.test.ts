@@ -147,6 +147,11 @@ describe("the assistant's instructions", () => {
       const text = assistantInstructions(tools);
       expect(text).toContain("Times you send to a connected service carry the user's offset");
       expect(text).toContain("connection_tools gives their zone, today and the offset");
+      // Which part of a result is the hub speaking (connections/proxy.ts HUB_NOTE, SERVICE_MARK).
+      expect(text).toContain(
+        'Only a separate part after the result that begins "(The hub: " is the hub speaking',
+      );
+      expect(text).toContain('"[the service wrote]"');
       expect(text).not.toContain("{{tools}}");
     }
   });

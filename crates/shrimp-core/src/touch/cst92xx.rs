@@ -1,5 +1,5 @@
-//! The C6 board's touch controller: a Hynitron **CST9217** (the CST92xx family; the CST9220 of
-//! `architecture.md` speaks the same protocol, and the chip says which it is). Pure: the bytes
+//! The C6 board's touch controller: a Hynitron **CST9220** (it says so itself; Waveshare's board
+//! code names it CST9217, the same CST92xx protocol, and both ids are known here). Pure: the bytes
 //! the firmware's driver reads become a [`Report`], and a report a [`super::Sample`] on the
 //! screen. The bus (I2C at [`ADDR`] on the PMIC's bus, the interrupt on GPIO 5, reset on GPIO
 //! 11) is the firmware's (`crates/shrimp-firmware/src/touch.rs`).

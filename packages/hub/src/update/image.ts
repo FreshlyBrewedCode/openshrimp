@@ -90,10 +90,13 @@ export function checkImage(bytes: Uint8Array, slotBytes = SLOT_BYTES): ImageChec
       return fail("the appended SHA-256 does not match: the file is damaged");
     at += 32;
   }
-  // Anything after the image is padding an image tool may add; it must be blank.
-  for (let j = at; j < bytes.length; j++)
-    if (bytes[j] !== 0xff && bytes[j] !== 0)
-      return fail("there are bytes after the end of the image");
+  // Nothing after the image, not even blank padding: the manifest binds the file's size and
+  // SHA-256, and the shrimp hashes its running image up to the image's own end, so the two must
+  // be the same bytes (review of #191). `espflash save-image` adds none.
+  if (at !== bytes.length)
+    return fail(
+      `there are ${bytes.length - at} bytes after the end of the image; make it again with espflash save-image (no padding)`,
+    );
   if (bytes.length > slotBytes)
     return fail(
       `the image is ${bytes.length} bytes; a shrimp's slot holds ${slotBytes} (${Math.round((bytes.length / slotBytes) * 100)} %)`,

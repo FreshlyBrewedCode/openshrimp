@@ -147,7 +147,8 @@ macro_rules! reasons {
 }
 
 reasons! {
-    /// Another update is under way.
+    /// Another update is under way, or the owner is in the middle of something (a listen, a
+    /// talk): the update waits for idle.
     Busy = "busy",
     /// The image that runs has not proved itself yet.
     Pending = "pending",
@@ -424,6 +425,10 @@ pub struct Ctx<'a> {
     pub battery_percent: Option<u8>,
     pub hub: HubRole,
     pub keys: &'a TrustedKeys<'a>,
+    /// Nothing the owner is in the middle of (no listen, no talk on the overlay): an update
+    /// waits for idle (ADR 0015). A new offer meanwhile is refused `busy`; the hub's system
+    /// update (a later task) also waits for idle before it offers.
+    pub idle: bool,
 }
 
 /// What the device takes from a manifest that passed: what it needs while writing and after.
@@ -476,6 +481,9 @@ pub fn check_offer(offer: &Offer, ctx: &Ctx, slot: u32) -> Result<Accepted, Reas
     }
     if !ctx.proven {
         return Err(Reason::Pending);
+    }
+    if !ctx.idle {
+        return Err(Reason::Busy);
     }
     if m.sha256 == ctx.running.sha256 {
         return Err(Reason::Same);
@@ -781,6 +789,16 @@ impl<F: Flash> Receiver<F> {
         Out::Done { id }
     }
 
+    /// After [`Out::Verifying`], before [`Receiver::verify`]: the firmware could not keep what
+    /// the next boot reports on (an NVS write failed). The transfer ends `failed` with `reason`
+    /// and the slot is never chosen: an update the device cannot report on does not happen.
+    pub fn abandon(&mut self, reason: Reason) -> Out {
+        if self.phase != Phase::Receiving {
+            return Out::None;
+        }
+        self.fail(reason)
+    }
+
     /// The hub withdrew the offer (`update-cancel`).
     pub fn cancel(&mut self, id: u32) -> Out {
         if id != self.id || self.phase != Phase::Receiving {
@@ -817,7 +835,8 @@ pub fn parse_chunk(frame: &[u8]) -> Option<(u32, u32, &[u8])> {
 /// What the firmware does about a new image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// Keep it: mark the running slot valid, keep its manifest, raise the floor.
+    /// Keep it: mark the running slot valid, keep its manifest, raise the floor. (Should the
+    /// mark fail, the firmware takes it as [`Verdict::Invalid`]: [`Proof::failed`].)
     Valid,
     /// Give it up: mark it invalid and restart into the slot before.
     Invalid(Reason),
@@ -844,9 +863,11 @@ impl Proof {
         }
     }
 
-    /// Still to prove itself.
+    /// Not proven: still to prove itself, or it failed its proof. An image that failed stays
+    /// unproven whatever the rollback did (ESP-IDF refuses a rollback with no slot to go back
+    /// to, and the image then runs on until the restart): no `proven` report, no offer taken.
     pub fn pending(&self) -> bool {
-        self.pending && self.verdict.is_none()
+        self.pending && self.verdict != Some(Verdict::Valid)
     }
 
     /// `welcome` came: only over the encrypted link, from the pinned hub, and a full one.
@@ -857,8 +878,9 @@ impl Proof {
     }
 
     /// Every loop: the frames drawn and the time since boot; `safe`: running in safe mode.
+    /// The verdict comes once: after it, None.
     pub fn check(&mut self, frames: u32, uptime_ms: Ms, safe: bool) -> Option<Verdict> {
-        if !self.pending() {
+        if !self.pending || self.verdict.is_some() {
             return None;
         }
         // Only within the proof's time: a loop that first asks after it (stuck, then recovered)
@@ -870,6 +892,14 @@ impl Proof {
             self.verdict = Some(Verdict::Invalid(Reason::Timeout));
         }
         self.verdict
+    }
+
+    /// The firmware could not act on [`Verdict::Valid`] (ESP-IDF's mark failed): the image
+    /// counts as failed, the rollback follows.
+    pub fn failed(&mut self, reason: Reason) {
+        if self.pending {
+            self.verdict = Some(Verdict::Invalid(reason));
+        }
     }
 }
 
@@ -956,7 +986,9 @@ pub fn report_at_boot(
 ) -> Option<Report> {
     let m = Manifest::parse(tried?).ok()?;
     let (image, order) = (m.sha256, m.order);
-    if image == running {
+    // A reason kept means the firmware gave the tried image up: it failed its proof, even when
+    // the bootloader then found nothing else to boot and started it again.
+    if image == running && why.is_none() {
         return Some(Report::Proven { id, order, image });
     }
     Some(Report::RolledBack {
@@ -966,6 +998,11 @@ pub fn report_at_boot(
         reason: why.and_then(Reason::from_name).unwrap_or(Reason::Reset),
     })
 }
+
+/// What the firmware keeps and works out around the receiver (NVS, the running image's bytes,
+/// the words); over the link's store, so with the `link` feature (the firmware's).
+#[cfg(feature = "link")]
+pub mod device;
 
 #[cfg(test)]
 mod tests;

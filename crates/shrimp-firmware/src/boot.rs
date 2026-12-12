@@ -58,12 +58,12 @@ fn write(r: &Record) {
     unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(RTC.0), b) };
 }
 
-/// The running image: the first four bytes of its ELF's SHA-256 (a flash changes it).
+/// The running image: the first four bytes of the SHA-256 ESP-IDF appends to it, read from its
+/// slot (a flash or an update changes it). Not the app description's ELF hash: espflash leaves
+/// that all zeros, so every image looked the same and a new one never restarted the count
+/// (found by spike #155).
 fn image() -> u32 {
-    // SAFETY: ESP-IDF's app description is a static that lives as long as the image.
-    let d = unsafe { &*sys::esp_app_get_description() };
-    let h = &d.app_elf_sha256;
-    u32::from_le_bytes([h[0], h[1], h[2], h[3]])
+    crate::ota::appended_sha().map_or(0, |h| u32::from_le_bytes([h[0], h[1], h[2], h[3]]))
 }
 
 /// Reads the record the last boot left, decides this boot's mode and writes it back.
@@ -118,11 +118,7 @@ fn with<R>(f: impl FnOnce(&mut Record) -> R) -> Option<R> {
 pub fn enter(stage: Stage) {
     unsafe { sys::esp_task_wdt_reset() };
     let fail = with(|r| r.enter(stage)).unwrap_or(false);
-    log::info!(
-        "NUM|boot|stage|{}|t_ms={}",
-        stage.name(),
-        now_us() / 1000
-    );
+    log::info!("NUM|boot|stage|{}|t_ms={}", stage.name(), now_us() / 1000);
     if fail {
         log::warn!(
             "boot: the {} stage fails now (a test failure: `safe-mode fail`)",
@@ -199,8 +195,8 @@ pub fn restart() -> ! {
 /// Nothing can be shown: keep the console, log why, wait the backoff, then one normal try.
 /// Never returns.
 pub fn halt() -> ! {
-    let (suspect, backoff_ms) = with(|r| (r.mode.suspect(), r.backoff_ms()))
-        .unwrap_or((None, core_boot::BACKOFF_MS[0]));
+    let (suspect, backoff_ms) =
+        with(|r| (r.mode.suspect(), r.backoff_ms())).unwrap_or((None, core_boot::BACKOFF_MS[0]));
     let backoff_ms = backoff_ms as i64;
     let t0 = now_us();
     let mut said: Option<i64> = None;

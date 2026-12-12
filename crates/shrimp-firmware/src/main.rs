@@ -63,6 +63,7 @@ mod keys;
 mod link;
 mod motion;
 mod net;
+mod ota;
 mod panel;
 mod pmic;
 mod screen;
@@ -117,9 +118,16 @@ use hub::{Effect, Hub};
 use motion::{Before, Move, Start};
 use screens::{Ctx, Local, Moment, Why};
 
-/// The firmware's version and the commit it was built from.
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-const BUILD: &str = env!("SHRIMP_BUILD");
+/// What the firmware says it is (`hello`, pairing, the tiles): the release its kept manifest
+/// names and its image's short hash, worked out at boot (`ota::Ota::firmware`). The image itself
+/// carries no version and no commit (ADR 0015, 5.4).
+static FIRMWARE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn firmware() -> String {
+    FIRMWARE.get().cloned().unwrap_or_else(|| "unknown".into())
+}
+/// How long the restart into an update waits for the hub's echo of the link's close (ms).
+const RESTART_CLOSE_MS: u32 = 3000;
 /// The device id in `hello`: a name, not a serial number (the key identifies the board).
 const DEVICE: &str = "shrimp-c6";
 /// QSPI clock: Waveshare's demo value (80 MHz is untested with eyes on the screen).
@@ -404,13 +412,20 @@ enum Showing {
     Hub(Option<Why>),
     /// Safe mode's card, for the whole boot (#105); `true`: the owner asked for it.
     Safe(bool),
+    /// A firmware update over the air (ADR 0015): "Updating 42 %" or "Restarting"
+    /// (`ota::Ota::card`).
+    Updating(Card),
 }
 
 impl Showing {
     /// Drawn by the splash (an empty frame with the card under it), not by a widget.
     fn splash(&self) -> bool {
         match self {
-            Showing::Boot | Showing::Connected | Showing::Handover | Showing::Safe(_) => true,
+            Showing::Boot
+            | Showing::Connected
+            | Showing::Handover
+            | Showing::Safe(_)
+            | Showing::Updating(_) => true,
             Showing::NoHub(w) => !matches!(
                 w,
                 Why::Refused(_) | Why::NotPaired(_) | Why::SignInFailed(_) | Why::OtherHub
@@ -436,7 +451,7 @@ enum Link {
 /// A signed `hello` of protocol version `v`: the public key and the signature, unpadded
 /// base64url.
 fn hello_json(v: u32, key: &str, sig: &str) -> String {
-    let firmware = format!("{VERSION}+{BUILD}");
+    let firmware = firmware();
     let mut h = Hello::new(DEVICE, &firmware);
     h.v = v;
     // Three buttons, no touch: a Choice is answered with the buttons.
@@ -632,7 +647,7 @@ fn empty_frame() -> Frame {
 fn main() -> anyhow::Result<()> {
     sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
-    log::info!("shrimp-firmware {VERSION}+{BUILD}, ESP-IDF {}", unsafe {
+    log::info!("shrimp-firmware, ESP-IDF {}", unsafe {
         core::ffi::CStr::from_ptr(sys::esp_get_idf_version())
             .to_str()
             .unwrap_or("?")
@@ -708,8 +723,7 @@ fn main() -> anyhow::Result<()> {
     if let Err(e) = panel.init() {
         boot::failed(Stage::Panel, &e);
     }
-    let mut screen =
-        screen::Screen::new(panel).unwrap_or_else(|e| boot::failed(Stage::Panel, &e));
+    let mut screen = screen::Screen::new(panel).unwrap_or_else(|e| boot::failed(Stage::Panel, &e));
     log_heap("screen");
     boot::enter(Stage::Splash);
 
@@ -920,7 +934,11 @@ fn main() -> anyhow::Result<()> {
     // The key: drawn after Wi-Fi started, so the RNG has the radio's entropy (without Wi-Fi,
     // `Keys::load` switches the ADC entropy source on for the draw). Without storage, a key for
     // this boot only (it connects to nothing).
-    let mut keys = match nvs.filter(|_| net_on).map(|n| keys::Keys::load(n, net.is_some())) {
+    let nvs_ota = nvs.clone();
+    let mut keys = match nvs
+        .filter(|_| net_on)
+        .map(|n| keys::Keys::load(n, net.is_some()))
+    {
         Some(Ok(k)) => k,
         other => {
             if let Some(Err(e)) = other {
@@ -949,6 +967,13 @@ fn main() -> anyhow::Result<()> {
             .map_or("none yet".to_string(), keys::hub_name)
     );
     log_heap("keys");
+    // Updates over the air (ADR 0015): the running image's hash, what is kept about it, whether
+    // it is to prove itself, and the report the hub is owed. Before the first connection:
+    // `hello` says what the firmware is.
+    let mut ota = ota::Ota::boot(nvs_ota);
+    let _ = FIRMWARE.set(ota.firmware());
+    log::info!("NUM|firmware|{}", firmware());
+    ota.publish(keys.pin.as_ref());
     // The encrypted link (#132): what each connection asks for, from the pin (ADR 0010).
     let mut plan = Plan::new(keys.pin.is_some());
     match &keys.pin {
@@ -1125,6 +1150,7 @@ fn main() -> anyhow::Result<()> {
             }
             link = Link::Down;
             hub.reset();
+            ota.link_lost();
             // Nobody to talk to. Listening or thinking, the overlay says so calmly and closes by
             // itself (the playtest: a listen that just stopped); anything else closes (the hub
             // sends it again after the next `welcome` if it is still open there).
@@ -1427,7 +1453,7 @@ fn main() -> anyhow::Result<()> {
                 link: lk,
                 bars: bars(net.as_ref().and_then(|n| n.rssi())),
                 key: fingerprint.clone(),
-                version: format!("{VERSION}+{BUILD}"),
+                version: firmware(),
                 time: utc_offset
                     .and_then(|z| clock.now().map(|t| shrimp_core::time::clock_text(t, z))),
                 name: device_name.clone(),
@@ -1492,11 +1518,28 @@ fn main() -> anyhow::Result<()> {
     loop {
         unsafe { sys::esp_task_wdt_reset() };
         let now = now_us();
-        if !healthy
-            && shrimp_core::boot::healthy(redraws + os_frames, (now - t_boot) / 1000)
-        {
+        if !healthy && shrimp_core::boot::healthy(redraws + os_frames, (now - t_boot) / 1000) {
             healthy = true;
             boot::mark_healthy(redraws + os_frames);
+        }
+        // Updates (ADR 0015): a transfer the hub left, this image's proof (it may restart into
+        // the slot before here), and the report the hub is owed, on the encrypted link to the
+        // pinned hub only.
+        for m in ota.tick(redraws + os_frames, safe_card.is_some(), keys.pin.as_ref()) {
+            if let Some(n) = net.as_mut() {
+                n.send(&m);
+            }
+        }
+        if let Some(n) = net.as_mut() {
+            let live = link == Link::Live
+                && n.encrypted()
+                && n.asks == Attempt::Connect
+                && keys.pin.is_some();
+            if let Some(r) = ota.report_due(live) {
+                if n.send(&r) {
+                    ota.reported(keys.pin.as_ref());
+                }
+            }
         }
         // Sleep until something is due: a frame of a move, the next tick, a reconnect, …
         let mut wake = now + 1_000_000;
@@ -2103,7 +2146,17 @@ fn main() -> anyhow::Result<()> {
                                 Ok(text) => Event::Text(g, t, text),
                                 Err(_) => continue,
                             },
-                            // The hub sends no binary kind (yet); a newer kind is ignored.
+                            // The binary kind: an image chunk (ADR 0015); another is ignored.
+                            Some(Kind::Binary) => {
+                                for m in ota.chunk(&frame, keys.pin.as_ref()) {
+                                    n.send(&m);
+                                }
+                                if ota.take_started() {
+                                    idle.news(News::Attention, now_us() / 1000);
+                                }
+                                continue;
+                            }
+                            // A newer kind is ignored.
                             Some(_) => continue,
                             None => {
                                 // A frame that does not verify closes the link for good.
@@ -2264,7 +2317,7 @@ fn main() -> anyhow::Result<()> {
                     let setup = link::Setup {
                         seed: *keys.identity.seed(),
                         device: DEVICE,
-                        firmware: format!("{VERSION}+{BUILD}"),
+                        firmware: firmware(),
                         hello: hello_v3,
                     };
                     link = Link::Handshake;
@@ -2332,6 +2385,35 @@ fn main() -> anyhow::Result<()> {
                                 log::info!("NUM|talk|listen_taken|n={k}");
                                 capture.go();
                             }
+                        }
+                        Effect::Update(offer) => {
+                            // Only from the pinned hub over the encrypted link (`NK`): the
+                            // device's own hub. The hub never offers on version 2.
+                            if g != LOCAL
+                                && n.encrypted()
+                                && n.asks == Attempt::Connect
+                                && keys.pin.is_some()
+                            {
+                                let b = pmic.battery().ok();
+                                // A gauge that does not read counts as USB (the power rule is
+                                // not to lock an update out on a reading error).
+                                let usb = b.as_ref().is_none_or(|b| b.usb);
+                                let pct = b.and_then(|b| b.percent);
+                                // An update waits for idle (ADR 0015): not mid-listen or
+                                // mid-talk (a new offer is refused `busy`).
+                                let idle = !talk.open() && capture.sink().is_none();
+                                for m in ota.offer(offer, keys.pin.as_ref(), usb, pct, idle) {
+                                    n.send(&m);
+                                }
+                            } else {
+                                log::warn!("hub: an update offer outside the encrypted link to the pinned hub; ignored");
+                            }
+                        }
+                        Effect::UpdateCancel(id) => {
+                            for m in ota.cancel(id, keys.pin.as_ref()) {
+                                n.send(&m);
+                            }
+                            dirty = true;
                         }
                         Effect::Pairing(open) => {
                             log::info!(
@@ -2496,6 +2578,14 @@ fn main() -> anyhow::Result<()> {
                             // revisions on answers.
                             answers_named = said.is_some();
                             talk.welcome(said, t / 1000, &FontMeasure);
+                            // Updates (ADR 0015): `welcome` over `NK` from the pinned hub is the
+                            // new image's proof's last part.
+                            if g != LOCAL {
+                                ota.welcomed(
+                                    n.encrypted(),
+                                    n.asks == Attempt::Connect && keys.pin.is_some(),
+                                );
+                            }
                             // What the hub never acknowledged, if it is still fresh: once more.
                             let again = outbox.resend(t / 1000);
                             if !again.is_empty() {
@@ -3316,6 +3406,8 @@ fn main() -> anyhow::Result<()> {
         let down_us = t_down.map_or(0, |d| now - d);
         let want = if let Some(asked) = safe_card {
             Showing::Safe(asked)
+        } else if let Some(c) = ota.card() {
+            Showing::Updating(c)
         } else if handover.is_some() {
             Showing::Handover
         } else if live {
@@ -3355,6 +3447,7 @@ fn main() -> anyhow::Result<()> {
             Showing::Boot => Some(Moment::Card(Card::Boot)),
             Showing::Safe(asked) => Some(Moment::Card(Card::Safe { asked: *asked })),
             Showing::Connected => Some(Moment::Card(Card::Connected)),
+            Showing::Updating(c) => Some(Moment::Card(c.clone())),
             Showing::Handover => Some(Moment::Pair(splash::Pair::Paired(
                 pinned_name.clone().unwrap_or_else(|| "your hub".into()),
             ))),
@@ -4007,6 +4100,20 @@ fn main() -> anyhow::Result<()> {
                     d.strips
                 );
             }
+        }
+
+        // An update is written and checked and `done` went out: "Restarting" is drawn (above),
+        // the link closes cleanly (the hub's echo of the close says `done` arrived before it),
+        // then the restart into the new image.
+        if ota.restart_due() {
+            let clean = net
+                .as_mut()
+                .is_some_and(|n| n.close_clean(RESTART_CLOSE_MS));
+            log::info!(
+                "NUM|ota|restart|closed_clean={clean}|since_boot_ms={}",
+                now_us() / 1000
+            );
+            boot::restart();
         }
 
         if now - t_battery >= BATTERY_US {

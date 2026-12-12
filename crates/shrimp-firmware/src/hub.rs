@@ -52,6 +52,10 @@ pub enum Effect {
     Stop(StopReason),
     /// A pairing window opened (true) or closed on the hub (#132; sent on version 2 only).
     Pairing(bool),
+    /// A firmware update offered (ADR 0015): the main loop hands it to `ota.rs`.
+    Update(shrimp_core::update::Offer),
+    /// The hub withdrew update `id`.
+    UpdateCancel(u32),
     /// A non-fatal `error` (the code): the link stays. A listen the hub has not taken yet ends
     /// on it (a hub that does not know voice answers `listen-start` this way).
     Error(String),
@@ -244,9 +248,8 @@ impl Hub {
             HubMessage::Talk(t) => Effect::Talk(t),
             HubMessage::Stop(r) => Effect::Stop(r),
             HubMessage::Pairing { open } => Effect::Pairing(open),
-            // Updates over the air (ADR 0015): the receiver on the board is epic #174's next
-            // task; until then an offer is ignored like a message this firmware does not know.
-            HubMessage::Update(_) | HubMessage::UpdateCancel { .. } => Effect::None,
+            HubMessage::Update(o) => Effect::Update(o),
+            HubMessage::UpdateCancel { id } => Effect::UpdateCancel(id),
             HubMessage::Unknown => Effect::None,
             HubMessage::Error {
                 code,

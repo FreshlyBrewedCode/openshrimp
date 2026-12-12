@@ -109,6 +109,13 @@ export const REPLY_LIMIT = TALK_TEXT_MAX;
  * `REPLY_LIMIT` is enforced.
  */
 export const REPLY_AIM = 80;
+/**
+ * A reply that awaits is one bubble (design round 8, W2): at most this many characters (four
+ * lines of 15), so the question and the microphone at its bar's end are read at once.
+ */
+export const QUESTION_LIMIT = 85;
+/** A reply with no text is a nod (design round 8, N1): the check, this long. */
+export const NOD_MS = 1200;
 /** A reply that ends stays this long after the turn ends, then the overlay closes. */
 export const REPLY_ENDS_MS = 4000;
 /**
@@ -221,6 +228,7 @@ export function pagesMs(text: string): number {
  * on the board before this (the device turns a page of four lines after 8.5 s).
  */
 export function replyEndsMs(text: string): number {
+  if (!text) return NOD_MS;
   const old = text.length <= BUBBLE_CHARS ? REPLY_ENDS_MS : Math.max(REPLY_ENDS_MS, pagesMs(text));
   // Firmware on its own clock says `shown` sooner; the timer is its backstop and the old rule.
   return Math.max(old, pacedMs(text));
@@ -255,7 +263,19 @@ export const BUBBLES = {
   elsewhere: "I'm talking on your other shrimp.",
   /** A sentence that could not be taken (before the first reply, or one waits already). */
   notNow: "I'm still on the last one. Say it again in a moment.",
+  /** The person pressed send and no words were found: it listens once more (design round 8). */
+  missed: "I didn't catch that.",
 } as const;
+
+/** The talk state of a reply: no text is a nod (design round 8, N1). */
+export function replyTalk(text: string, done: boolean): Talk {
+  return {
+    t: "talk",
+    state: "reply",
+    ...(text ? { text } : {}),
+    ...(done ? {} : { awaits: true }),
+  };
+}
 
 /** The approval on show (`TalkFlow.openApproval`). */
 export interface OpenApproval {
@@ -420,6 +440,8 @@ export class TalkFlow {
   private holdCap: number | null = null;
   /** A reply that awaits was read before its turn ended: it listens as soon as it does. */
   private shownEarly = false;
+  /** "I didn't catch that." was said in this exchange: a second miss closes quietly. */
+  private missedOnce = false;
   /** Bubbles the brain said by itself while the overlay was taken, in order. */
   private readonly waiting: Bubble[] = [];
   private readonly log: Log;
@@ -815,12 +837,22 @@ export class TalkFlow {
     this.log(`talk: ${from}'s voice becomes text`);
   }
 
-  /** Nothing was said (silence, noise, an empty transcript): the overlay closes quietly. */
-  quiet(from: string, why: string) {
+  /**
+   * Nothing was said (silence, noise, an empty transcript): the overlay closes quietly. With
+   * `missed` (the person pressed send and no words were found, design round 8's H2) the shrimp
+   * says "I didn't catch that." and listens once more, once: a second miss closes quietly.
+   */
+  quiet(from: string, why: string, missed = false) {
     this.log(`talk: nothing to send from ${from} (${why})`);
     if ((this.busy && !this.following) || this.closed) return;
     const s = this.view().state;
-    if (s === "listening" || s === "thinking") this.toIdle();
+    if (s !== "listening" && s !== "thinking") return;
+    if (missed && !this.missedOnce && !this.following) {
+      this.missedOnce = true;
+      this.log(`talk: ${from}: "${BUBBLES.missed}", it listens once more`);
+      return this.showSettled({ text: BUBBLES.missed, done: false });
+    }
+    this.toIdle();
   }
 
   /** A device wanted to talk, but voice is not set up on this hub: a short error bubble. */
@@ -1220,7 +1252,19 @@ export class TalkFlow {
     if (typeof rawText !== "string" || typeof done !== "boolean")
       return result(`${via} needs text (a string) and done (true or false).`, true);
     const text = rawText.trim();
-    if (!text) return result("The text is empty: say something.", true);
+    // An empty reply that ends is a nod (design round 8, N1): the result shows on screen.
+    if (!text && (via === "say" || !done))
+      return result(
+        via === "say"
+          ? "The text is empty: say something."
+          : "A question needs words: an empty reply is only for done true (a nod).",
+        true,
+      );
+    if (!done && text.length > QUESTION_LIMIT)
+      return result(
+        `Too long for a question: ${text.length} characters. A reply that waits for the user's answer is one bubble, at most ${QUESTION_LIMIT}; ask it shorter and call ${via} again.`,
+        true,
+      );
     if (text.length > REPLY_LIMIT)
       return result(
         `Too long: ${text.length} characters. The bubble holds ${REPLY_LIMIT}; say it shorter and call ${via} again.`,
@@ -1261,8 +1305,7 @@ export class TalkFlow {
     x.reply = bubble;
     this.viewOf(x);
     this.opts.brainLog?.append({ kind: "reply", text, done, ...(via === "say" ? { via } : {}) });
-    if (!x.approval)
-      this.show({ t: "talk", state: "reply", text, ...(done ? {} : { awaits: true }) });
+    if (!x.approval) this.show(replyTalk(text, done));
     return result(
       done
         ? "Shown. The bubble closes by itself; end your turn (or keep working and come back later)."
@@ -1501,14 +1544,7 @@ export class TalkFlow {
     this.opts.brainLog?.append({ kind: "answer", tool: a.tool, answer: yes ? "yes" : "no", by });
     this.log(`talk: ${a.tool} ${yes ? "allowed" : "refused"} (${by})`);
     this.show(
-      x.reply && !x.next
-        ? {
-            t: "talk",
-            state: "reply",
-            text: x.reply.text,
-            ...(x.reply.done ? {} : { awaits: true }),
-          }
-        : { t: "talk", state: "thinking" },
+      x.reply && !x.next ? replyTalk(x.reply.text, x.reply.done) : { t: "talk", state: "thinking" },
     );
   }
 
@@ -1619,23 +1655,19 @@ export class TalkFlow {
    */
   private showSettled(b: Bubble) {
     if (b.done) {
-      this.show({ t: "talk", state: "reply", text: b.text }, replyEndsMs(b.text));
+      this.show(replyTalk(b.text, true), replyEndsMs(b.text));
       return;
     }
-    this.show(
-      { t: "talk", state: "reply", text: b.text, awaits: true },
-      replyAwaitsMs(b.text),
-      () => {
-        // What the brain said by itself, with no device acting on it since: its listening is
-        // nobody's, so no microphone opens by itself; the first device to press takes it.
-        if (this.viewPicked && this.viewOwner !== null) {
-          this.log("talk: the brain asked by itself: nobody's microphone opens for the answer");
-          this.viewOwner = null;
-        }
-        this.viewPicked = false;
-        this.show({ t: "talk", state: "listening" }, LISTEN_MS);
-      },
-    );
+    this.show(replyTalk(b.text, false), replyAwaitsMs(b.text), () => {
+      // What the brain said by itself, with no device acting on it since: its listening is
+      // nobody's, so no microphone opens by itself; the first device to press takes it.
+      if (this.viewPicked && this.viewOwner !== null) {
+        this.log("talk: the brain asked by itself: nobody's microphone opens for the answer");
+        this.viewOwner = null;
+      }
+      this.viewPicked = false;
+      this.show({ t: "talk", state: "listening" }, LISTEN_MS);
+    });
   }
 
   /**
@@ -1693,6 +1725,7 @@ export class TalkFlow {
     }
     this.viewOwner = null;
     this.viewPicked = false;
+    this.missedOnce = false;
     this.opts.hub.setTalk({ t: "talk", state: "idle" });
     const next = this.closed || this.busy ? undefined : this.waiting.shift();
     if (next) {

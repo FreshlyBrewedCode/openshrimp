@@ -40,6 +40,13 @@ import {
   RISE_MS,
   SECOND_PRESS_MS,
   secondPress,
+  GROW_STEP_MS,
+  grow,
+  micPale,
+  nod,
+  NOD_MS,
+  PALE_MS,
+  STOPPED,
   shows,
   SILENCE_MS,
   upAt,
@@ -65,6 +72,7 @@ const approval: Talk = {
   no: "No",
   yes: "Yes",
 };
+const TRACK = OVERLAY_COLORS.TRACK;
 const showing = (t: Talk) => fromHub(createOverlay(), t, 0, M);
 const dismiss: OverlayEvent = { kind: "talk", answer: "dismiss" };
 const LONGEST =
@@ -163,7 +171,8 @@ describe("the device's timers", () => {
   test("no speech closes listening after 8 s on the device that opened it", () => {
     expect(SILENCE_MS).toBe(8000);
     const [o] = begin(createOverlay(), 1000);
-    expect(nextAt(o, 1000 + RISE_MS)).toBe(1000 + SILENCE_MS);
+    expect(nextAt(o, 1000 + RISE_MS)).toBe(1000 + PALE_MS);
+    expect(nextAt(o, 1000 + PALE_MS)).toBe(1000 + SILENCE_MS);
     expect(poll(o, 1000 + SILENCE_MS - 1)[1]).toBeNull();
     const [c, e] = poll(o, 1000 + SILENCE_MS);
     expect(e).toEqual(dismiss);
@@ -623,25 +632,102 @@ describe("after the spoken playtest (the core's tests of the same names)", () =>
     expect(press(h, "middle", 5200)[1]).toBeNull();
   });
 
-  test("the bars go pale one by one in the last 5 s before the cap", () => {
+  test("a bar fills under the waves in the last 5 s before the cap", () => {
     expect([CAP_MS, CAP_CUE_MS]).toEqual([30_000, 5000]);
     let o = begin(createOverlay(), 1000)[0];
     o = hear(o, true, 2000);
-    const bars = (now: number, fill: string) =>
-      overlayDraws(o, now).filter((d) => d.kind === "rect" && d.w === 6 && d.fill === fill).length;
+    const track = (now: number) =>
+      overlayDraws(o, now).filter((d) => d.kind === "rect" && d.h === 4 && d.fill === TRACK);
     expect(cue(o, 1000 + 25_000 - 1)).toBeNull();
-    expect(bars(1000 + 20_000, OVERLAY_COLORS.PALE)).toBe(0);
-    expect(cue(o, 1000 + 25_000)).toBe(10);
-    expect(nextAt(o, 1000 + 25_100)).toBe(1000 + 25_500);
-    expect(cue(o, 1000 + 25_500)).toBe(9);
-    expect(bars(1000 + 27_500, OVERLAY_COLORS.PALE)).toBe(5);
-    expect(bars(1000 + 27_500, OVERLAY_COLORS.K)).toBe(5);
-    expect(cue(o, 1000 + 29_999)).toBe(1);
-    // At the cap with no cut (the sim has no hub cutting): the bars come back, redrawn then.
-    expect(nextAt(o, 1000 + 29_600)).toBe(1000 + 30_000);
-    expect(cue(o, 1000 + 30_000)).toBeNull();
-    expect(bars(1000 + 31_000, OVERLAY_COLORS.PALE)).toBe(0);
+    expect(track(1000 + 20_000)).toHaveLength(0);
+    expect(cue(o, 1000 + 25_000)).toBe(0);
+    expect(track(1000 + 25_000)).toHaveLength(1);
+    expect(nextAt(o, 1000 + 25_000)).toBe(1000 + 25_100);
+    expect(cue(o, 1000 + 27_550)).toBe(0.5);
+    // All ten bars stay dark: the bar is the cue, not the waves.
+    const dark = overlayDraws(o, 1000 + 27_550).filter(
+      (d) => d.kind === "rect" && d.w === 6 && d.fill === OVERLAY_COLORS.K,
+    );
+    expect(dark).toHaveLength(10);
+    expect(cue(o, 1000 + 30_000)).toBe(1);
+    // Past the cap with no cut (the sim has no hub cutting): the bar goes.
+    expect(cue(o, 1000 + 30_100)).toBeNull();
     expect(cue(showing({ t: "talk", state: "listening" }), 28_000)).toBeNull();
+  });
+
+  test("the waves grow out of the microphone in three steps of 80 ms", () => {
+    expect(GROW_STEP_MS).toBe(80);
+    let o = begin(createOverlay(), 0)[0];
+    const up = RISE_MS + 10;
+    o = hear(o, true, up);
+    const hs = (now: number) =>
+      overlayDraws(o, now)
+        .filter((d) => d.kind === "rect" && d.w === 6 && d.fill === OVERLAY_COLORS.K)
+        .map((d) => (d.kind === "rect" ? d.h : 0));
+    expect(grow(o, up)).toBe(0);
+    expect(hs(up)).toEqual([16, 16]);
+    expect(nextAt(o, up)).toBe(up + 80);
+    expect(hs(up + 80)).toEqual([10, 16, 16, 10]);
+    expect(hs(up + 160)).toEqual([6, 10, 16, 16, 10, 6]);
+    expect(grow(o, up + 240)).toBeNull();
+    expect(hs(up + 240)).toHaveLength(10);
+  });
+
+  test("the microphone goes pale at 6 s without speech and closes at 8", () => {
+    const [o] = begin(createOverlay(), 0);
+    const mic = (now: number) =>
+      overlayDraws(o, now).find((d) => d.kind === "glyph" && d.glyph === "mic");
+    expect(micPale(o, PALE_MS - 1)).toBe(false);
+    expect(mic(PALE_MS - 1)).not.toHaveProperty("color");
+    expect(mic(PALE_MS)).toMatchObject({ color: OVERLAY_COLORS.PALE });
+    expect(poll(o, SILENCE_MS)[1]).toEqual(dismiss);
+    expect(micPale(showing({ t: "talk", state: "listening" }), PALE_MS + 100)).toBe(false);
+  });
+
+  test("a reply that awaits ends its bar in a small microphone", () => {
+    const o = showing(reply("Which city do you mean?", true));
+    const d = overlayDraws(o, RISE_MS + 10);
+    const mic = d.find((x) => x.kind === "glyph" && x.glyph === "mic");
+    expect(mic).toMatchObject({ size: 14 });
+    const t = d.find((x) => x.kind === "rect" && x.fill === TRACK);
+    if (mic?.kind !== "glyph" || t?.kind !== "rect") throw new Error("no bar");
+    expect(Math.abs(t.x + t.w - (mic.x - 7))).toBeLessThanOrEqual(1);
+    const ends = overlayDraws(showing(reply("Which city do you mean?")), RISE_MS + 10);
+    expect(ends.some((x) => x.kind === "glyph" && x.glyph === "mic")).toBe(false);
+  });
+
+  test("a reply with no text is a nod for 1200 ms", () => {
+    expect(NOD_MS).toBe(1200);
+    const t: Talk = { t: "talk", state: "reply", paced: true, rev: 3 };
+    const o = showing(t);
+    expect(nod(o)).toBe(true);
+    const d = overlayDraws(o, RISE_MS + 10);
+    expect(d.filter((x) => x.kind === "glyph").map((x) => x.kind === "glyph" && x.glyph)).toEqual([
+      "assistant",
+      "markCheck",
+    ]);
+    expect(bar(o, RISE_MS)).toBeNull();
+    expect(press(o, "middle", 100)[1]).toBeNull();
+    expect(poll(o, RISE_MS + NOD_MS - 1)[1]).toBeNull();
+    expect(poll(o, RISE_MS + NOD_MS)[1]).toEqual({ kind: "talk", answer: "shown", rev: 3 });
+    expect(press(o, "bottom", 100)[1]).toEqual({ kind: "talk", answer: "dismiss", rev: 3 });
+  });
+
+  test("a stop at the cap says Stopped at 30 s under the dots while it thinks", () => {
+    let o = begin(createOverlay(), 0)[0];
+    o = hear(o, true, 100);
+    o = stop(o, "cap", 30_000, M);
+    const texts = (x: OverlayState, now: number) =>
+      overlayDraws(x, now).flatMap((d) => (d.kind === "text" ? [d.text] : []));
+    expect(texts(o, 30_000)).toEqual([STOPPED]);
+    o = hubTalk(o, { t: "talk", state: "thinking", mine: true, rev: 4 }, 30_500, M)[0];
+    expect(texts(o, 31_000)).toEqual([STOPPED]);
+    o = hubTalk(o, { ...reply("Fine."), mine: true, rev: 5 }, 32_000, M)[0];
+    expect(texts(o, 32_000)).not.toContain(STOPPED);
+    let p = begin(createOverlay(), 0)[0];
+    p = hear(p, true, 100);
+    p = press(p, "middle", 5000)[0];
+    expect(texts(p, 5000)).toEqual([]);
   });
 
   test("a listening shown after a reconnect listens here on a press, never sends nothing", () => {
@@ -715,7 +801,7 @@ describe("the review of round 8", () => {
       approval: "q1",
     });
     const s = showing(ask);
-    const r = bubbleRect(s);
+    const r = bubbleRect(s, RISE_MS);
     const [t] = touch(s, { kind: "tap", x: r.x + r.w / 2, y: r.y + r.h / 2 }, RISE_MS + 10);
     expect(t.clock.part).toBe(1);
   });

@@ -5,7 +5,12 @@ import { canvasMeasure } from "../render/measure.ts";
 import { WidgetPane } from "../render/WidgetPane.tsx";
 import { Overlay } from "../sim/Overlay.tsx";
 import {
+  begin,
+  CAP_MS,
   createOverlay,
+  GROW_STEP_MS,
+  PALE_MS,
+  stop,
   fit,
   FRAME_MS,
   fromHub,
@@ -38,6 +43,8 @@ const REFUSED = "I can't talk over this link yet.";
 /** A question longer than one bubble, as a hub without round 8's header sends it. */
 const LONG_ASK =
   "Calendar asks (maybe for longer than once): \u201cAllow the hub to use createevent?\u201d For: add to Calendar: Dentist, Fri 15:00";
+/** `R8Reply`'s question that awaits an answer. */
+const AWAIT = "Which city are you in?";
 
 const pasta = widget(
   "calm",
@@ -92,6 +99,12 @@ interface Case {
   split?: boolean;
   /** The middle button holds the reply at this time. */
   held?: number;
+  /** This device's own listen (the double press at 0); speech from `speech` on, if given. */
+  own?: boolean;
+  /** The first speech comes at this time (with `own`). */
+  heardAt?: number;
+  /** The hub's cap stops this device's listen at this time (with `own`). */
+  capAt?: number;
 }
 
 function cases(): Case[] {
@@ -116,14 +129,47 @@ function cases(): Case[] {
       at: up,
       speech: true,
     },
+    {
+      name: "listening-pale",
+      caption: "No speech for 6 s: the microphone pale",
+      talk: { t: "talk", state: "listening" },
+      at: PALE_MS + 100,
+      own: true,
+    },
+    {
+      name: "listening-grow",
+      caption: "The waves grow out of it (the third step)",
+      talk: { t: "talk", state: "listening" },
+      at: up + 2 * GROW_STEP_MS,
+      own: true,
+      heardAt: up,
+    },
+    {
+      name: "listening-cap-bar",
+      caption: "2 s before the cap: the bar",
+      talk: { t: "talk", state: "listening" },
+      at: CAP_MS - 2000,
+      own: true,
+      heardAt: 0,
+    },
     { name: "thinking", caption: "Thinking", talk: { t: "talk", state: "thinking" }, at: 1500 },
+    {
+      name: "thinking-stopped",
+      caption: "Cut at the cap: Stopped at 30 s",
+      talk: { t: "talk", state: "thinking" },
+      at: CAP_MS + 500,
+      own: true,
+      heardAt: 0,
+      capAt: CAP_MS,
+    },
     { name: "reply-ends", caption: "A reply that ends", talk: reply(ANSWER), at: up },
     {
       name: "reply-awaits",
-      caption: "A reply that awaits",
-      talk: reply("For how long?", true),
-      at: up,
+      caption: "A reply that awaits: the bar runs into the microphone",
+      talk: reply(AWAIT, true),
+      at: up + Math.floor((showMs(AWAIT) * 3) / 5),
     },
+    { name: "nod", caption: "No text: the nod", talk: { t: "talk", state: "reply" }, at: up },
     { name: "reply-one-line", caption: "One line", talk: reply(TEXT1), at: up },
     { name: "reply-three-lines", caption: "Three lines of 17", talk: reply(TEXT3), at: up },
     { name: "reply-floor-15", caption: "Four lines of 15", talk: reply(FLOOR), at: up },
@@ -192,8 +238,10 @@ function cases(): Case[] {
 }
 
 function Screen({ c, scale }: { c: Case; scale: number }) {
-  let o = fromHub(createOverlay(), c.talk, 0, canvasMeasure);
+  let o = c.own ? begin(createOverlay(), 0)[0] : fromHub(createOverlay(), c.talk, 0, canvasMeasure);
   if (c.speech) o = hear(o, true, 0);
+  if (c.heardAt !== undefined) o = hear(o, true, c.heardAt);
+  if (c.capAt !== undefined) o = stop(o, "cap", c.capAt, canvasMeasure);
   // A reply's clock runs as the device polls it: each frame up to the drawn time.
   for (let t = 0; c.talk.state === "reply" && t < c.at; t += FRAME_MS) {
     if (c.held !== undefined && c.held >= t && c.held < t + FRAME_MS) o = press(o, "middle", t)[0];

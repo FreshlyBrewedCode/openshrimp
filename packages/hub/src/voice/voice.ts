@@ -240,7 +240,8 @@ export class Voice {
     }
     if (this.hearing.get(i.connection) !== ticket || this.closed) return; // dismissed meanwhile
     this.hearing.delete(i.connection);
-    if (!text) return this.opts.talk.quiet(by, "no speech");
+    // The person pressed send and no words were found: the shrimp asks once more (H2).
+    if (!text) return this.opts.talk.quiet(by, "no speech", true);
     const who = i.who ?? u.who;
     const party = who ? { device: i.device, who, connection: i.connection } : undefined;
     const apps = this.safe(() => this.opts.context?.() ?? "", "the context line", "");

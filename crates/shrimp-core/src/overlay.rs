@@ -17,7 +17,10 @@
 //!   sends (`listen-end`); thinking, left dismisses; a reply that ends goes on any press; a reply
 //!   that awaits goes on left, and middle listens at once; an approval takes left for No and
 //!   right for Yes (middle does nothing); an error goes on any press. Everything else does
-//!   nothing: the presses never reach the scene underneath.
+//!   nothing: the presses never reach the scene underneath. After the spoken playtest: a middle
+//!   press within [`SECOND_PRESS_MS`] of this device's listen opening is a double press's second
+//!   one and does nothing, and on a listening this device only shows (another device's, or the
+//!   hub's after a reconnect: [`Overlay::own`]) middle listens here, never sends nothing.
 //! - **Opening:** a double press of the middle button ([`DoublePress`]: the second press within
 //!   `doubleMs` of the first's release); the overlay opens listening at once and says
 //!   `listen-start`. The first press of a double press does nothing; a single middle press acts
@@ -73,6 +76,19 @@ pub const ERROR_MS: Ms = O.error_ms as Ms;
 /// 5 s later as the middle press does (`listen-end`, the dots). The microphone never streams
 /// longer than this, whatever the room sounds like.
 pub const LISTEN_CAP_MS: Ms = 35_000;
+/// The hub's cap on a listen (`stop` `cap` at 30 s of audio, protocol README, "The cap"). The
+/// device counts it from its own listen's start to show the cut coming ([`CAP_CUE_MS`]).
+pub const CAP_MS: Ms = O.cap_ms as Ms;
+/// The last stretch before the hub's cap: the level's bars go pale one by one from the right,
+/// so the person sees the microphone about to close before it cuts the sentence (the spoken
+/// playtest: a 30 s sentence was cut with no cue). Pale is the thinking dots' resting colour:
+/// no new visual language.
+pub const CAP_CUE_MS: Ms = O.cap_cue_ms as Ms;
+/// A middle press this soon after this device's listen began is the second press of a double
+/// press (the person's habit to talk), not a send: nothing that short is a sentence (the hub
+/// takes under 300 ms of audio as nothing said). The first press began the listen on a reply
+/// that awaits, the second one's release comes up to a press's length after the window.
+pub const SECOND_PRESS_MS: Ms = 2 * DOUBLE_MS;
 /// The bubble for a `stop` `refused` (the hub's `TALK_REFUSED`, `packages/hub/src/hub.ts`).
 pub const STOP_REFUSED: &str = "I can't talk over this link yet.";
 /// The bubble for a `stop` `unavailable` (the hub's `voiceOff`, `packages/hub/src/talk.ts`).
@@ -380,6 +396,11 @@ pub struct Overlay {
     /// When this device's listen began (its `listen-start`): [`LISTEN_CAP_MS`] counts from
     /// here, not from the last speech.
     listen_at: Ms,
+    /// The listening on show is this device's own listen (its double press, a press, or the
+    /// hub's turn to listening it followed): its microphone runs for it. False for a listening
+    /// it only shows (another device's, or one the hub says after a reconnect): a middle press
+    /// there starts a listen here rather than sending nothing (the playtest's "nothing heard").
+    own: bool,
     /// The revision of the hub's last `talk` (#100): answers name it. None from an older hub.
     hub_rev: Option<u32>,
 }
@@ -416,6 +437,44 @@ impl Overlay {
         self.mine
     }
 
+    /// This device's own listen is on show (its microphone runs for it; [`Overlay::own`]).
+    pub fn own(&self) -> bool {
+        self.talk.state == TalkState::Listening && self.own
+    }
+
+    /// The cap's cue at `now` ([`CAP_CUE_MS`]): how many of the level's bars are still dark
+    /// (the rest pale). None outside the cue: not this device's listen, no level yet, or more
+    /// than the cue's time before the hub's cap.
+    pub fn cue(&self, now: Ms) -> Option<usize> {
+        if !self.own() || !self.heard {
+            return None;
+        }
+        let into = now - self.listen_at - (CAP_MS - CAP_CUE_MS);
+        if into < 0 {
+            return None;
+        }
+        let n = O.level.len() as Ms;
+        let pale = (into / (CAP_CUE_MS / n)).min(n);
+        Some((n - pale) as usize)
+    }
+
+    /// When the cue's next bar goes pale after `now` (a redraw), if one does.
+    fn cue_step_after(&self, now: Ms) -> Option<Ms> {
+        if !self.own() || !self.heard {
+            return None;
+        }
+        let start = self.listen_at + CAP_MS - CAP_CUE_MS;
+        let step = CAP_CUE_MS / O.level.len() as Ms;
+        let end = self.listen_at + CAP_MS;
+        if now >= end {
+            return None;
+        }
+        if now < start {
+            return Some(start + step);
+        }
+        Some(start + ((now - start) / step + 1) * step)
+    }
+
     /// The revision of the hub's talk state this device shows (#100), None from an older hub.
     pub fn hub_rev(&self) -> Option<u32> {
         self.hub_rev
@@ -431,6 +490,7 @@ impl Overlay {
         self.level = None;
         if !(listened && t.state == TalkState::Listening) {
             self.heard = false;
+            self.own = false;
         }
         self.fit = match (&t.text, m) {
             (Some(s), Some(m))
@@ -503,9 +563,13 @@ impl Overlay {
         } else if !was_open && self.open() {
             self.mine = self.last;
         }
+        if !self.mine {
+            self.own = false;
+        }
         let starts = self.mine && follows;
         if starts {
             self.listen_at = now;
+            self.own = true;
         }
         starts.then_some(Event::ListenStart { audio: None })
     }
@@ -537,6 +601,7 @@ impl Overlay {
         self.mine = true;
         self.last = true;
         self.listen_at = now;
+        self.own = true;
         Event::ListenStart { audio: None }
     }
 
@@ -654,13 +719,15 @@ impl Overlay {
         match (self.talk.state, b) {
             (TalkState::Idle, _) => None,
             (TalkState::Listening, Top) | (TalkState::Thinking, Top) => self.dismiss(now),
-            // The hub's listening that is not this device's (#100): middle asks to listen here,
-            // as the double press does. Nobody's exchange becomes this device's; another
-            // device's is refused calmly (`stop busy`, the hub's bubble). Never `listen-end`,
-            // which would close it as "nothing heard".
-            (TalkState::Listening, Middle) if self.talk.mine == Some(false) => {
-                Some(self.begin(now))
-            }
+            // A listening this device only shows (another device's, #100, or the hub's after a
+            // reconnect): middle asks to listen here, as the double press does. Nobody's
+            // exchange becomes this device's; another device's is refused calmly (`stop busy`,
+            // the hub's bubble). Never `listen-end`, which would close it as "nothing heard":
+            // nothing was recorded here.
+            (TalkState::Listening, Middle) if !self.own => Some(self.begin(now)),
+            // The second press of a double press on a reply that awaits (or right after the
+            // listen opened): the listen goes on (it would end as "too short").
+            (TalkState::Listening, Middle) if now - self.listen_at < SECOND_PRESS_MS => None,
             (TalkState::Listening, Middle) => {
                 self.set(Talk::of(TalkState::Thinking), now, None);
                 self.mine = true;
@@ -696,7 +763,7 @@ impl Overlay {
     /// bubble closes (and says nothing).
     pub fn poll(&mut self, now: Ms) -> Option<Event> {
         match self.talk.state {
-            TalkState::Listening if self.mine && now - self.listen_at >= LISTEN_CAP_MS => {
+            TalkState::Listening if self.own && now - self.listen_at >= LISTEN_CAP_MS => {
                 self.press(Button::Middle, now)
             }
             TalkState::Listening if self.mine && !self.speech && now - self.since >= SILENCE_MS => {
@@ -719,11 +786,12 @@ impl Overlay {
         match self.talk.state {
             TalkState::Idle => None,
             TalkState::Thinking => Some(self.since + (t / DOT_STEP_MS + 1) * DOT_STEP_MS),
-            TalkState::Listening if self.mine && !self.speech => {
-                Some((self.since + SILENCE_MS).min(self.listen_at + LISTEN_CAP_MS))
+            TalkState::Listening => {
+                let silence = (self.mine && !self.speech).then_some(self.since + SILENCE_MS);
+                let cap = self.own.then_some(self.listen_at + LISTEN_CAP_MS);
+                let cue = self.cue_step_after(now);
+                [silence, cap, cue].into_iter().flatten().min()
             }
-            TalkState::Listening if self.mine => Some(self.listen_at + LISTEN_CAP_MS),
-            TalkState::Listening => None,
             TalkState::Error => Some(self.since + ERROR_MS),
             TalkState::Reply | TalkState::Approval => self
                 .fit
@@ -881,11 +949,21 @@ impl Overlay {
                     None if self.speech => 1.0,
                     None => 0.0,
                 };
+                // The cap coming: from the right, the bars go pale one by one (`cue`).
+                let dark = self.cue(now).unwrap_or(O.level.len());
                 for (i, bar) in O.level.iter().enumerate() {
                     let bh = round(O.level_bar + (bar - O.level_bar) * up);
                     let bx = ix + i as f32 * O.level_step;
                     let by = iy + (O.level_h - bh) / 2.0;
-                    fill(l, bx, by, O.level_bar, bh, O.level_bar / 2.0, K);
+                    fill(
+                        l,
+                        bx,
+                        by,
+                        O.level_bar,
+                        bh,
+                        O.level_bar / 2.0,
+                        if i < dark { K } else { PALE },
+                    );
                 }
             }
             TalkState::Thinking => push_dots(l, ix, iy, ((t / DOT_STEP_MS) % 4) as usize),

@@ -24,10 +24,24 @@ import {
   type Log,
   type TalkParty,
 } from "./hub.ts";
-import { localTimeZone, wallTime } from "./wallclock.ts";
+import { localTimeZone, timeLine, wallTime } from "./wallclock.ts";
 
-/** The context line after a spoken sentence, at most (characters). */
+/** The context line after a sentence, at most (characters). */
 export const CONTEXT_MAX = 300;
+
+/**
+ * The line the brain gets after every sentence: how it came (spoken or typed), the user's local
+ * time (`timeLine`: weekday, date, time, zone, offset) and, after a spoken one, the apps' names
+ * voice adds (`(spoken; apps: Pomodoro, Reminders)`, hotwords.ts). The time came after the
+ * spoken playtest: without it the brain asked to run `date` to set a timer.
+ */
+export function contextLine(time: string, spoken?: string): string {
+  const base =
+    spoken?.replace(/\s+/g, " ").trim() || (spoken === undefined ? "(typed)" : "(spoken)");
+  const m = /^\((spoken|typed)(?=[;)])/.exec(base);
+  const line = m ? `(${m[1]}; ${time}${base.slice(m[0].length)}` : `${base} (${time})`;
+  return line.slice(0, CONTEXT_MAX);
+}
 
 /**
  * The talk flow (#108, #115, epic #100): a sentence in, a bubble out.
@@ -282,6 +296,8 @@ interface Waiting {
   from: string;
   source?: "voice";
   party?: Party;
+  /** The apps' line voice added (the time is added when it goes). */
+  context?: string;
 }
 
 interface Exchange {
@@ -581,9 +597,10 @@ export class TalkFlow {
 
   /**
    * A sentence from the user (`POST /api/say`, `openshrimp say`, a device's `say` event, or a
-   * device's voice: `source: "voice"`, the transcript of what it heard). `context` is one short
-   * line the brain gets after a spoken sentence (`(spoken; apps: Pomodoro, Reminders)`), so it
-   * can read through a misheard name ("Pomodoro ab"); a typed sentence never has one.
+   * device's voice: `source: "voice"`, the transcript of what it heard). The brain gets it with
+   * one short line after it (`contextLine`): spoken or typed, the user's local time, and after a
+   * spoken one the apps' names voice gives as `context` (`(spoken; apps: Pomodoro, Reminders)`),
+   * so it can read through a misheard name ("Pomodoro ab").
    */
   async say(
     raw: string,
@@ -639,10 +656,10 @@ export class TalkFlow {
     this.spoke(opts.party);
     this.viewOwner = x.owner;
     this.viewPicked = false;
-    const context =
-      opts.source === "voice" && opts.context
-        ? opts.context.replace(/\s+/g, " ").trim().slice(0, CONTEXT_MAX)
-        : "";
+    const context = contextLine(
+      timeLine(this.opts.clock.now(), this.opts.timeZone ?? localTimeZone()),
+      opts.source === "voice" ? (opts.context ?? "") : undefined,
+    );
     this.opts.brainLog?.append({
       kind: "say",
       text,
@@ -655,7 +672,7 @@ export class TalkFlow {
     );
     this.show({ t: "talk", state: "thinking" });
     void (async () => {
-      const sentence = context ? `${text}\n${context}` : text;
+      const sentence = `${text}\n${context}`;
       const prompt = rotate ? await this.rotate(x, sentence) : sentence;
       if (x.dismissed || this.closed) return this.endExchange(x);
       await this.run(x, brain.send(prompt));
@@ -693,6 +710,7 @@ export class TalkFlow {
     this.log(`talk: the turn before it ended; the sentence from ${w.from} goes now`);
     void this.say(w.text, w.from, {
       ...(w.source ? { source: w.source } : {}),
+      ...(w.context ? { context: w.context } : {}),
       party: w.party,
     }).then((r) => {
       if (r.ok) return;

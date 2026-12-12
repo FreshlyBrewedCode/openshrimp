@@ -1,6 +1,6 @@
 //! `overlay <out-dir>`: the shrimp overlay (#118) as the device draws it, against the round-5
 //! boards `R5dStage` and `R5dTalkFlow`: every state over the boards' Pasta timer (listening:
-//! the microphone before the first speech, the waves with speech; thinking; a reply that ends, one that awaits, three lines, the floor
+//! the microphone before the first speech, the waves with speech, the cap coming; thinking; a reply that ends, one that awaits, three lines, the floor
 //! of 15, a paged one on both pages; an approval, a long one; an error; the shrimp half-way up),
 //! the link lost while listening; then over a split with an ask. One PNG per screen (`<name>.png`) and `board.png` (four
 //! across), drawn in 48-column strips as the firmware does.
@@ -97,6 +97,14 @@ fn main() {
             up,
             true,
         ),
+        // This device's own listen 2.5 s before the hub's cap: half the bars pale (the cue).
+        case(
+            "listening-cap-cue",
+            CALM,
+            Talk::of(TalkState::Listening),
+            overlay::CAP_MS - overlay::CAP_CUE_MS / 2,
+            true,
+        ),
         case("thinking", CALM, Talk::of(TalkState::Thinking), 1500, false),
         case("reply-ends", CALM, reply(ANSWER, false), up, false),
         case(
@@ -156,7 +164,11 @@ fn main() {
         let frame = frame_of(&scene);
         let mut l = compose(&frame, &|id| widgets.iter().find(|w| w.id == id), now, &m);
         let mut o = Overlay::default();
-        let _ = o.hub(c.talk.clone(), 0, &m);
+        if c.name == "listening-cap-cue" {
+            let _ = o.begin(0);
+        } else {
+            let _ = o.hub(c.talk.clone(), 0, &m);
+        }
         o.hear(c.speech, 0);
         if o.shows(c.at) {
             overlay::dim(&mut l);

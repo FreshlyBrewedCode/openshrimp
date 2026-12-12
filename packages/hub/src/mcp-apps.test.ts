@@ -379,7 +379,7 @@ describe("building apps", () => {
     await call("app_call", { app: "countdown", action: "set", params: { to: "7pm", label: "x" } });
     const listed = JSON.parse((await call("app_list")).text).apps[0];
     expect(listed.lastError).toContain(
-      'set: Error: tools.schedule.once failed: at is epoch ms, an ISO time, "+30m" or "19:00", not "7pm" (line 3',
+      'set: Error: tools.schedule.once failed: at is epoch ms, an ISO time, "+30m" / "+1h30m" or "19:00", not "7pm" (line 3',
     );
   });
 });

@@ -3,7 +3,10 @@ import type { Talk } from "@openshrimp/protocol";
 import { estimateMeasure as M } from "../render/measure.ts";
 import {
   begin,
+  CAP_CUE_MS,
+  CAP_MS,
   createOverlay,
+  cue,
   DOUBLE_MS,
   ERROR_MS,
   fit,
@@ -19,6 +22,7 @@ import {
   MORE,
   nextAt,
   nextTurn,
+  OVERLAY_COLORS,
   overlayDraws,
   pageAt,
   poll,
@@ -27,6 +31,7 @@ import {
   STOP_UNAVAILABLE,
   stop,
   RISE_MS,
+  SECOND_PRESS_MS,
   secondPress,
   shows,
   SILENCE_MS,
@@ -81,7 +86,7 @@ describe("the state machine and the buttons", () => {
   test("listening: middle sends, left dismisses, right does nothing", () => {
     const [o] = begin(createOverlay(), 0);
     expect(press(o, "bottom", 10)).toEqual([o, null]);
-    const [t, e] = press(o, "middle", 20);
+    const [t, e] = press(o, "middle", 2000);
     expect(e).toEqual({ kind: "listen-end" });
     expect(t.talk.state).toBe("thinking");
     const [c, d] = press(o, "top", 20);
@@ -457,5 +462,74 @@ describe("the link drops (the playtest)", () => {
   test("a reply or an approval just closes", () => {
     expect(isOpen(lost(showing(reply("Done.")), 10, M))).toBe(false);
     expect(isOpen(lost(showing(approval), 10, M))).toBe(false);
+  });
+});
+
+describe("after the spoken playtest (the core's tests of the same names)", () => {
+  const mine = (t: Talk): Talk => ({ ...t, mine: true, rev: 3 });
+
+  test("a double press on a reply that awaits listens, and its second press sends nothing", () => {
+    let o = showing(mine(reply("Which city are you in?", true)));
+    let e: OverlayEvent | null;
+    [o, e] = press(o, "middle", 1000);
+    expect(e).toEqual({ kind: "listen-start" });
+    [o, e] = press(o, "middle", 1140);
+    expect(e).toBeNull();
+    expect(o.talk.state).toBe("listening");
+    expect(press(o, "middle", 1000 + SECOND_PRESS_MS - 1)[1]).toBeNull();
+    o = hear(o, true, 1500);
+    expect(press(o, "middle", 4000)[1]).toEqual({ kind: "listen-end" });
+    // Right after the hub's own turn to listening, too.
+    let h = showing(mine(reply("Which city are you in?", true)));
+    [h, e] = hubTalk(h, mine({ t: "talk", state: "listening" }), 5000, M);
+    expect(e).toEqual({ kind: "listen-start" });
+    expect(press(h, "middle", 5200)[1]).toBeNull();
+  });
+
+  test("the bars go pale one by one in the last 5 s before the cap", () => {
+    expect([CAP_MS, CAP_CUE_MS]).toEqual([30_000, 5000]);
+    let o = begin(createOverlay(), 1000)[0];
+    o = hear(o, true, 2000);
+    const bars = (now: number, fill: string) =>
+      overlayDraws(o, now).filter((d) => d.kind === "rect" && d.w === 6 && d.fill === fill).length;
+    expect(cue(o, 1000 + 25_000 - 1)).toBeNull();
+    expect(bars(1000 + 20_000, OVERLAY_COLORS.PALE)).toBe(0);
+    expect(cue(o, 1000 + 25_000)).toBe(10);
+    expect(nextAt(o, 1000 + 25_100)).toBe(1000 + 25_500);
+    expect(cue(o, 1000 + 25_500)).toBe(9);
+    expect(bars(1000 + 27_500, OVERLAY_COLORS.PALE)).toBe(5);
+    expect(bars(1000 + 27_500, OVERLAY_COLORS.K)).toBe(5);
+    expect(cue(o, 1000 + 29_999)).toBe(1);
+    // At the cap with no cut (the sim has no hub cutting): the bars come back, redrawn then.
+    expect(nextAt(o, 1000 + 29_600)).toBe(1000 + 30_000);
+    expect(cue(o, 1000 + 30_000)).toBeNull();
+    expect(bars(1000 + 31_000, OVERLAY_COLORS.PALE)).toBe(0);
+    expect(cue(showing({ t: "talk", state: "listening" }), 28_000)).toBeNull();
+  });
+
+  test("a listening shown after a reconnect listens here on a press, never sends nothing", () => {
+    const o = welcome(createOverlay(), mine({ t: "talk", state: "listening" }), 7000, M);
+    expect(o.mine).toBe(true);
+    expect(o.own).toBe(false);
+    const [l, e] = press(o, "middle", 8000);
+    expect(e).toEqual({ kind: "listen-start" });
+    expect(l.own).toBe(true);
+  });
+});
+
+describe("the link drops during a listen and comes back (the spoken playtest)", () => {
+  test("the bubble says so, stays its 5 s over the hub's idle, and a double press listens again", () => {
+    let o = begin(createOverlay(), 0)[0];
+    o = hear(o, true, 1000);
+    o = lost(o, 2000, M);
+    expect(o.talk.text).toBe(LINK_LOST);
+    expect(o.own).toBe(false);
+    o = welcome(o, { t: "talk", state: "idle", mine: false, rev: 9 }, 3000, M);
+    expect(o.talk.text).toBe(LINK_LOST);
+    o = poll(o, 2000 + ERROR_MS)[0];
+    expect(isOpen(o)).toBe(false);
+    const [l, e] = begin(o, 8000);
+    expect(e).toEqual({ kind: "listen-start" });
+    expect(l.own).toBe(true);
   });
 });

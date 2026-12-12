@@ -98,7 +98,7 @@ fn listening_middle_sends_left_dismisses_right_does_nothing() {
     assert_eq!(o.press(Button::Bottom, 10), None);
     assert_eq!(o.talk().state, TalkState::Listening);
     assert_eq!(
-        o.press(Button::Middle, 20),
+        o.press(Button::Middle, 2000),
         Some(Event::ListenEnd { text: None })
     );
     assert_eq!(o.talk().state, TalkState::Thinking);
@@ -217,8 +217,11 @@ fn speech_holds_the_silence_and_it_counts_again_when_speech_stops() {
     o.begin(0);
     o.hear(true, 2000);
     assert_eq!(o.poll(20_000), None);
-    // Speech holds the silence, not the cap.
-    assert_eq!(o.next_at(20_000), Some(LISTEN_CAP_MS));
+    // Speech holds the silence, not the cap (the next change: the cap's cue begins).
+    assert_eq!(
+        o.next_at(20_000),
+        Some(CAP_MS - CAP_CUE_MS + CAP_CUE_MS / 10)
+    );
     o.hear(false, 20_000);
     assert_eq!(o.poll(20_000 + SILENCE_MS - 1), None);
     assert_eq!(o.poll(20_000 + SILENCE_MS), dismiss());
@@ -996,7 +999,7 @@ fn a_listen_ends_at_the_cap_even_while_speech_goes_on() {
     let mut o = Overlay::default();
     o.begin(1000);
     o.hear(true, 1500);
-    assert_eq!(o.next_at(2000), Some(1000 + LISTEN_CAP_MS));
+    assert_eq!(o.next_at(1000 + CAP_MS), Some(1000 + LISTEN_CAP_MS));
     assert_eq!(o.poll(1000 + LISTEN_CAP_MS - 1), None);
     assert_eq!(
         o.poll(1000 + LISTEN_CAP_MS),
@@ -1065,4 +1068,193 @@ fn hidden_ends_this_devices_listen_and_nothing_else() {
         assert_eq!(o.hidden(100), None);
         assert_eq!(o.talk(), &t);
     }
+}
+
+// ---------- after the spoken playtest: the double press on an open overlay, the link back ----------
+
+#[test]
+fn a_double_press_on_a_reply_that_awaits_listens_and_its_second_press_sends_nothing() {
+    // The board's trace: the person double presses (their habit to talk) on a reply that
+    // awaits; the first press listens at once, the second came 140 ms later and sent the listen
+    // (0.1 s of audio, "too short"): the overlay closed and nothing was heard.
+    let mut o = showing(owned(reply("Which city are you in?", true), true, 3));
+    assert_eq!(
+        o.press(Button::Middle, 1000),
+        Some(Event::ListenStart { audio: None })
+    );
+    assert_eq!(o.press(Button::Middle, 1140), None);
+    assert_eq!(o.talk().state, TalkState::Listening);
+    assert!(o.own());
+    // Its release may come a press's length after the window: still the double press.
+    assert_eq!(o.press(Button::Middle, 1000 + SECOND_PRESS_MS - 1), None);
+    // A press later sends what was said.
+    o.hear(true, 1500);
+    assert_eq!(
+        o.press(Button::Middle, 4000),
+        Some(Event::ListenEnd { text: None })
+    );
+    // The same right after the hub's own turn to listening (the device listened by itself).
+    let mut o = showing(owned(reply("Which city are you in?", true), true, 3));
+    assert_eq!(
+        o.hub(owned(Talk::of(TalkState::Listening), true, 4), 5000, &M),
+        Some(Event::ListenStart { audio: None })
+    );
+    assert_eq!(o.press(Button::Middle, 5200), None);
+    assert_eq!(o.talk().state, TalkState::Listening);
+}
+
+#[test]
+fn a_listening_shown_after_a_reconnect_listens_here_on_a_press_never_sends_nothing() {
+    // The link dropped while the reply awaited; the hub went on to listening meanwhile. The
+    // welcome shows it as this device's, but nothing records here: a press starts the listen
+    // (before: `listen-end` with no audio, "nothing heard", the overlay closed).
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 3000);
+    o.hub(owned(reply("For how long?", true), true, 5), 4000, &M);
+    o.lost(5000, &M);
+    assert!(!o.open());
+    o.welcome(
+        Some(owned(Talk::of(TalkState::Listening), true, 6)),
+        7000,
+        &M,
+    );
+    assert_eq!(o.talk().state, TalkState::Listening);
+    assert!(o.mine() && !o.own(), "shown, not recorded");
+    // Its silence closes it as before; no cap runs for a listen that is not this device's own.
+    assert_eq!(o.next_at(7000 + RISE_MS), Some(7000 + SILENCE_MS));
+    let mut o = Overlay::default();
+    o.welcome(
+        Some(owned(Talk::of(TalkState::Listening), true, 6)),
+        7000,
+        &M,
+    );
+    assert_eq!(
+        o.press(Button::Middle, 8000),
+        Some(Event::ListenStart { audio: None })
+    );
+    assert!(o.own());
+}
+
+#[test]
+fn an_approval_arriving_mid_listen_ends_the_listen_here_and_takes_the_buttons() {
+    // The work of an earlier sentence asks for approval while this device listens for the next
+    // one: the approval shows, the listen is over here (the firmware's capture runs only while
+    // listening), no timer of the listen fires later, and the buttons answer the approval.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.hear(true, 1000);
+    assert_eq!(o.cue(CAP_MS - 1000), Some(2));
+    assert_eq!(o.hub(owned(approval(), true, 5), 3000, &M), None);
+    assert_eq!(o.talk().state, TalkState::Approval);
+    assert!(o.mine() && !o.own());
+    assert_eq!(o.cue(CAP_MS - 1000), None, "no cue over an approval");
+    // Neither the silence nor the cap ends anything: no stray `listen-end`.
+    assert_eq!(o.poll(3000 + SILENCE_MS), None);
+    assert_eq!(o.poll(LISTEN_CAP_MS + 1), None);
+    assert!(o
+        .next_at(3000 + RISE_MS)
+        .is_none_or(|t| t > LISTEN_CAP_MS + 1));
+    // Middle does nothing on an approval (not even a listen); right says yes with its id.
+    assert_eq!(o.press(Button::Middle, LISTEN_CAP_MS + 2), None);
+    assert_eq!(
+        o.press(Button::Bottom, LISTEN_CAP_MS + 3),
+        Some(Event::Talk {
+            answer: "yes",
+            approval: Some("q1".into()),
+            rev: Some(5),
+        })
+    );
+    assert_eq!(o.talk().state, TalkState::Thinking);
+}
+
+#[test]
+fn a_press_on_a_listening_the_hub_returned_to_after_an_approval_listens_here() {
+    // The approval cut this device's listen; answered, the hub goes back to listening for the
+    // exchange (this device's). Nothing records here yet: a middle press starts the listen
+    // (never a `listen-end` with no audio), and the double press's second one sends nothing.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.hub(owned(approval(), true, 5), 3000, &M);
+    o.press(Button::Bottom, 4000);
+    assert_eq!(
+        o.hub(owned(Talk::of(TalkState::Listening), true, 6), 4500, &M),
+        None,
+        "the hub's listening after an approval is no reply that awaited: nothing starts by itself"
+    );
+    assert!(o.mine() && !o.own(), "shown, not recorded");
+    assert_eq!(o.cue(4500 + CAP_MS), None);
+    assert_eq!(
+        o.press(Button::Middle, 6000),
+        Some(Event::ListenStart { audio: None })
+    );
+    assert!(o.own());
+    assert_eq!(o.press(Button::Middle, 6000 + DOUBLE_MS), None);
+    assert_eq!(o.talk().state, TalkState::Listening);
+    // Its own listen now: speech, then a press sends it.
+    o.hear(true, 7000);
+    assert_eq!(
+        o.press(Button::Middle, 9000),
+        Some(Event::ListenEnd { text: None })
+    );
+    assert_eq!(o.talk().state, TalkState::Thinking);
+}
+
+#[test]
+fn the_link_lost_while_listening_says_so_and_a_double_press_listens_again_once_it_is_back() {
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.hear(true, 1000);
+    o.lost(2000, &M);
+    assert_eq!(o.talk().text.as_deref(), Some(LINK_LOST));
+    assert!(!o.own());
+    // Back: the hub says idle; the bubble stays its 5 s, then closes by itself.
+    o.welcome(Some(owned(Talk::idle(), false, 9)), 3000, &M);
+    assert_eq!(o.talk().text.as_deref(), Some(LINK_LOST));
+    assert_eq!(o.poll(2000 + ERROR_MS), None);
+    assert!(!o.open());
+    // The double press opens it again.
+    assert_eq!(o.begin(8000), Event::ListenStart { audio: None });
+    assert!(o.own());
+}
+
+fn pale_bars(o: &Overlay, now: Ms) -> usize {
+    drawn(o, now)
+        .cmds
+        .iter()
+        .filter(|c| {
+            matches!(c, Cmd::Fill { rect, color, .. }
+                if *color == PALE && rect.w == to_fx(O.level_bar, SCALE))
+        })
+        .count()
+}
+
+#[test]
+fn the_bars_go_pale_one_by_one_in_the_last_5_s_before_the_cap() {
+    assert_eq!((CAP_MS, CAP_CUE_MS), (30_000, 5000));
+    let n = O.level.len();
+    let mut o = Overlay::default();
+    o.begin(1000);
+    o.hear(true, 2000);
+    assert_eq!(o.cue(1000 + 25_000 - 1), None);
+    assert_eq!(pale_bars(&o, 1000 + 20_000), 0);
+    assert_eq!(o.cue(1000 + 25_000), Some(n));
+    assert_eq!(o.next_at(1000 + 25_000), Some(1000 + 25_500));
+    assert_eq!(o.cue(1000 + 25_500), Some(n - 1));
+    assert_eq!(pale_bars(&o, 1000 + 27_500), 5);
+    assert_eq!(bars(&o, 1000 + 27_500).len(), 5);
+    assert_eq!(o.cue(1000 + 29_999), Some(1));
+    assert_eq!(o.cue(1000 + 30_000), Some(0));
+    assert_eq!(pale_bars(&o, 1000 + 30_000), n);
+    // The hub's cap: the dots, as today; the cue is gone with the listen.
+    o.stop(StopReason::Cap, 1000 + 30_050, &M);
+    assert_eq!(o.talk().state, TalkState::Thinking);
+    assert_eq!(o.cue(1000 + 30_050), None);
+    // Only on this device's own listen, and only once the level shows.
+    let mut o = showing(Talk::of(TalkState::Listening));
+    o.hear(true, 100);
+    assert_eq!(o.cue(28_000), None);
+    let mut o = Overlay::default();
+    o.begin(0);
+    assert_eq!(o.cue(28_000), None, "the microphone, no bars yet");
 }

@@ -3,6 +3,7 @@ import { color } from "@openshrimp/schema";
 import type { Measure } from "../render/measure.ts";
 import { P } from "../render/tokens.ts";
 import { ease } from "./frame.ts";
+import type { Above, Cover } from "./screen.ts";
 import { pillAreas, type Gesture } from "./touch.ts";
 
 /**
@@ -381,6 +382,10 @@ export interface OverlayState {
   hubRev: number | null;
   /** A reply's clock (design round 8): its parts, its bar, the hold. */
   clock: Clock;
+  /** Whether it can be seen (`cover`, decided by `screen.ts`'s `screenCover`). */
+  cover: Cover;
+  /** The approval the hub was told this device cannot show (`unshown`); undefined: none. */
+  unshown?: string | null;
 }
 
 /** A bubble's own clock (`shrimp_core::overlay::Clock`). */
@@ -401,6 +406,11 @@ export interface Clock {
   said: boolean;
   /** An approval in parts: its last part has been on show (Yes answers from then on). */
   seen: boolean;
+  /**
+   * Something else is on screen instead (`cover`): it holds the clock for as long as it lasts
+   * (no 30 s run-on), and the bar runs on with at least `HOLD_LEFT_MS` once it shows again.
+   */
+  covered?: boolean;
 }
 
 const CLOCK: Clock = {
@@ -422,6 +432,13 @@ export type OverlayEvent =
       kind: "talk";
       answer: "yes" | "no" | "dismiss" | "shown" | "hold";
       approval?: string;
+      rev?: number;
+    }
+  | {
+      kind: "talk";
+      answer: "unshown";
+      approval?: string;
+      why: Above;
       rev?: number;
     };
 
@@ -454,6 +471,7 @@ export function createOverlay(): OverlayState {
     capped: null,
     hubRev: null,
     clock: CLOCK,
+    cover: "seen",
   };
 }
 
@@ -554,8 +572,60 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
   // A question takes an answer only from an input that began once it was on screen for a
   // moment (the bubble up, or the one it cut into).
   if (asks) next.askedAt = next.clock.at;
-  return next;
+  // New words while something else is on screen wait for it as the old ones did.
+  return next.cover !== "seen" ? waitCovered(next, now) : next;
 }
+
+/** Covered at `now`: a question counts as on screen once it shows again, a timed bubble holds. */
+function waitCovered(o: OverlayState, now: number): OverlayState {
+  let n = o.talk.state === "approval" ? { ...o, askedAt: Math.max(o.askedAt, now) } : o;
+  if (timed(n) && !n.clock.covered)
+    n = {
+      ...n,
+      clock: {
+        ...n.clock,
+        covered: true,
+        ...(n.clock.held === null ? { held: now, holdSaid: false } : {}),
+      },
+    };
+  return n;
+}
+
+/**
+ * Whether the overlay can be seen this round (`shrimp_core::overlay::Overlay::cover`; the
+ * decision is `screenCover`'s): covered, a listen of this device ends (`dismiss`), none starts,
+ * no press or touch reaches it, a timed bubble holds (`hold` once to a paced hub), a question
+ * counts from when it shows again, and under a card above approvals an approval says `unshown`.
+ */
+export function cover(o: OverlayState, c: Cover, now: number): [OverlayState, OverlayEvent | null] {
+  const was = o.cover;
+  o = { ...o, cover: c };
+  if (c === "seen") {
+    if (was !== "seen" && o.clock.covered)
+      return [holdOff({ ...o, clock: { ...o.clock, covered: false } }, now), null];
+    return [o, null];
+  }
+  if (o.talk.state === "listening" && o.mine) return dismiss(o, now);
+  o = waitCovered(o, now);
+  if (c !== "hidden" && o.talk.state === "approval" && o.unshown !== (o.talk.approval ?? null)) {
+    const approval = o.talk.approval;
+    return [
+      { ...o, unshown: approval ?? null },
+      {
+        kind: "talk",
+        answer: "unshown",
+        ...(approval !== undefined ? { approval } : {}),
+        why: c,
+        ...named(o),
+      },
+    ];
+  }
+  return [o, null];
+}
+
+/** The double press: a listen opens (`begin`), unless the overlay is covered: then nothing. */
+export const listen = (o: OverlayState, now: number): [OverlayState, OverlayEvent | null] =>
+  o.cover === "seen" ? begin(o, now) : [o, null];
 
 // ---------- a reply's clock (design round 8) ----------
 
@@ -656,7 +726,7 @@ const holdOn = (o: OverlayState, now: number): OverlayState =>
 /** Lets go unless something still holds it: the bar runs on with at least a second left. */
 function holdOff(o: OverlayState, now: number): OverlayState {
   const c = o.clock;
-  if (c.finger || c.button || c.held === null) return o;
+  if (c.finger || c.button || c.covered || c.held === null) return o;
   let at = c.at + now - c.held;
   if (partNow(o) - (now - at) < HOLD_LEFT_MS) at = now + HOLD_LEFT_MS - partNow(o);
   return { ...o, clock: { ...c, held: null, at } };
@@ -667,6 +737,7 @@ function holdOff(o: OverlayState, now: number): OverlayState {
  * that rests holds it (`shrimp_core::overlay::Overlay::finger`).
  */
 export function finger(o: OverlayState, down: boolean, now: number): OverlayState {
+  if (down && o.cover !== "seen") return o;
   if (down && timed(o) && !nod(o) && o.talk.state === "reply")
     return holdOn({ ...o, clock: { ...o.clock, finger: true } }, now);
   if (!down && o.clock.finger) return holdOff({ ...o, clock: { ...o.clock, finger: false } }, now);
@@ -689,7 +760,7 @@ const nextPart = (o: OverlayState, now: number): OverlayState => ({
 function tick(o: OverlayState, now: number): [OverlayState, OverlayEvent | null] {
   const h = o.clock.held;
   if (h !== null) {
-    if (now - h >= HOLD_MS)
+    if (now - h >= HOLD_MS && !o.clock.covered)
       o = holdOff({ ...o, clock: { ...o.clock, finger: false, button: false } }, now);
     else if (!o.clock.holdSaid && now - h >= HOLD_SAID_MS)
       return [{ ...o, clock: { ...o.clock, holdSaid: true } }, paced(o, "hold")];
@@ -715,6 +786,7 @@ function tick(o: OverlayState, now: number): [OverlayState, OverlayEvent | null]
 /** When the reply's clock changes the picture or the state next. */
 function tickAt(o: OverlayState, now: number): number | null {
   const h = o.clock.held;
+  if (h !== null && o.clock.covered) return o.clock.holdSaid ? null : h + HOLD_SAID_MS;
   if (h !== null) return o.clock.holdSaid ? h + HOLD_MS : Math.min(h + HOLD_SAID_MS, h + HOLD_MS);
   const d = partNow(o);
   const e = elapsed(o, now);
@@ -761,7 +833,8 @@ export function hubTalk(
     next.own = false;
     next.armed = false;
   }
-  const starts = next.mine && follows;
+  // Covered, no listen starts: the listening ends at the next `cover` (`dismiss`).
+  const starts = next.mine && follows && next.cover === "seen";
   if (starts) {
     next.own = true;
     next.listenAt = now;
@@ -948,6 +1021,8 @@ export function press(
   began: number | null = now,
 ): [OverlayState, OverlayEvent | null] {
   const { state, awaits, approval } = o.talk;
+  // Covered: nothing reaches it (a press there was meant for what covers it).
+  if (o.cover !== "seen") return [o, null];
   if (gotShows(o, now)) return [o, null];
   switch (state) {
     case "idle":
@@ -1051,6 +1126,7 @@ export function touch(
   now: number,
   began: number | null = now,
 ): [OverlayState, OverlayEvent | null] {
+  if (o.cover !== "seen") return [o, null];
   const down = g.kind === "flick" && g.dir === "down";
   const tap = g.kind === "tap" ? g : null;
   const inside = (r: { x: number; y: number; w: number; h: number }) =>

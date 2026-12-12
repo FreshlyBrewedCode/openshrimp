@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::font::EstimateMeasure;
+use crate::screen::{Above, Cover};
 use alloc::string::ToString;
 use alloc::vec;
 
@@ -2141,17 +2142,20 @@ fn a_question_takes_an_answer_only_from_an_input_that_began_once_it_was_on_scree
 
 // The OTA stack meets round 8: an approval that arrives while something else holds the screen
 // (the trust question in the control centre, the tiles, the "Updating" card) is open but not
-// drawn. A press or a touch begun on what covered it, released after it went, never answers the
-// approval; nor does one begun within the guard after the approval shows.
+// drawn. A press or a touch begun on what covered it never answers the approval; nor does one
+// begun within the guard after the approval shows.
 #[test]
 fn a_question_covered_by_another_screen_takes_no_input_begun_while_covered() {
     let mut o = showing(gmail());
     // Covered from long after it rose until 5000 (the firmware says so every round).
     for t in (1000..=5000).step_by(25) {
-        o.covered(t);
+        assert_eq!(o.cover(Cover::Hidden, t), None);
     }
-    // Right went down on the trust question at 4800; the question closed (it gave way), and the
-    // release at 5100 lands on the approval: nothing.
+    // While covered nothing reaches it at all.
+    assert_eq!(o.press_from(Button::Bottom, Some(4800), 4900), None);
+    assert_eq!(o.cover(Cover::Seen, 5000), None);
+    // Right went down on the trust question at 4800; the question closed, and the release at
+    // 5100 lands on the approval: nothing.
     assert_eq!(o.press_from(Button::Bottom, Some(4800), 5100), None);
     assert_eq!(o.press_from(Button::Top, Some(4800), 5100), None);
     // Begun once it shows, but within the guard: nothing either.
@@ -2170,21 +2174,24 @@ fn a_question_covered_by_another_screen_takes_no_input_begun_while_covered() {
     ));
     // The same with No (left), and by touch.
     let mut o = showing(gmail());
-    o.covered(3000);
+    o.cover(Cover::Hidden, 3000);
+    o.cover(Cover::Seen, 3000);
     assert_eq!(o.press_from(Button::Top, Some(2900), 3500), None);
     assert!(matches!(
         o.press_from(Button::Top, Some(3000 + QuestionGuard::MS), 3500),
         Some(Event::Talk { answer: "no", .. })
     ));
     let mut o = showing(gmail());
-    o.covered(3000);
+    o.cover(Cover::Hidden, 3000);
+    o.cover(Cover::Seen, 3000);
     assert!(matches!(
         o.touch_from(&yes, Some(3000 + QuestionGuard::MS), 3500),
         Some(Event::Talk { answer: "yes", .. })
     ));
     // Covering before it was on screen changes nothing: the rise still counts.
     let mut o = showing(gmail());
-    o.covered(10);
+    o.cover(Cover::Hidden, 10);
+    o.cover(Cover::Seen, 10);
     assert_eq!(
         o.press_from(Button::Bottom, Some(ASKED - 1), ASKED + 50),
         None
@@ -2193,11 +2200,218 @@ fn a_question_covered_by_another_screen_takes_no_input_begun_while_covered() {
         o.press_from(Button::Bottom, Some(ASKED), ASKED + 50),
         Some(Event::Talk { answer: "yes", .. })
     ));
-    // Only a question has a guard: a covered reply is as it was.
-    let mut a = showing(reply("Done.", false));
-    let b = a.clone();
-    a.covered(1000);
-    assert_eq!(a, b);
+    // A question that comes while covered counts from when it shows.
+    let mut o = Overlay::default();
+    o.cover(Cover::Hidden, 0);
+    o.hub(gmail(), 0, &M);
+    o.cover(Cover::Hidden, 8000);
+    o.cover(Cover::Seen, 8000);
+    assert_eq!(o.press_from(Button::Bottom, Some(8000), 8100), None);
+    assert!(matches!(
+        o.press_from(Button::Bottom, Some(8000 + QuestionGuard::MS), 8500),
+        Some(Event::Talk { answer: "yes", .. })
+    ));
+}
+
+// The privacy rule (the device review, extended to every screen that hides the overlay): a
+// listen never runs behind one. Covered, a listen of this device ends at once with `dismiss`,
+// and no listen starts: not the double press, not the hub's turn to listening after a reply
+// that awaits, not the automatic listen after a link drop.
+#[test]
+fn a_listen_never_runs_while_the_overlay_is_covered() {
+    for c in [
+        Cover::Hidden,
+        Cover::Above(Above::Update),
+        Cover::Above(Above::Safe),
+    ] {
+        // A listen under way ends, and says `dismiss` (what was said is thrown away).
+        let mut o = Overlay::default();
+        o.begin(0);
+        assert_eq!(o.cover(c, 100), dismiss(), "{c:?}");
+        assert!(!o.open());
+        // The double press while covered: nothing opens.
+        assert_eq!(o.listen(200), None);
+        assert!(!o.open());
+        // Seen again, it listens.
+        o.cover(Cover::Seen, 300);
+        assert_eq!(o.listen(300), Some(Event::ListenStart { audio: None }));
+        // The hub turns a reply that awaits to listening while covered: no `listen-start`, and
+        // the listening ends at the next round's cover.
+        let mut o = showing(owned(reply("For how long?", true), true, 3));
+        o.cover(c, 500);
+        assert_eq!(
+            o.hub(owned(Talk::of(TalkState::Listening), true, 4), 600, &M),
+            None,
+            "{c:?}"
+        );
+        assert_eq!(
+            o.cover(c, 600),
+            Some(Event::Talk {
+                answer: "dismiss",
+                approval: None,
+                rev: Some(4)
+            })
+        );
+        // The automatic listen after a link drop: the device's own "I'm back" waits while
+        // covered and listens only once it has been on show.
+        let mut o = Overlay::default();
+        o.begin(0);
+        o.lost(1000, &M);
+        o.welcome(Some(owned(Talk::idle(), false, 9)), 2000, &M);
+        assert_eq!(o.talk().text.as_deref(), Some(LINK_BACK));
+        o.cover(c, 2100);
+        for t in (2100..60_000).step_by(100) {
+            assert_eq!(o.poll(t), None, "{c:?} at {t}");
+        }
+        assert_eq!(o.talk().text.as_deref(), Some(LINK_BACK));
+        o.cover(Cover::Seen, 60_000);
+        let mut started = None;
+        for t in (60_000..70_000).step_by(50) {
+            if let Some(e) = o.poll(t) {
+                started = Some((t, e));
+                break;
+            }
+        }
+        let (t, e) = started.expect("it listens once it has shown");
+        assert_eq!(e, Event::ListenStart { audio: None });
+        assert!(t >= 60_000 + HOLD_LEFT_MS);
+    }
+    // Another device's listening that this one only shows: nothing to end here.
+    let mut o = Overlay::default();
+    o.hub(owned(Talk::of(TalkState::Listening), false, 3), 0, &M);
+    assert_eq!(o.cover(Cover::Hidden, 100), None);
+    assert_eq!(o.talk().state, TalkState::Listening);
+}
+
+// Covered, no press and no touch reaches the overlay (a press there was meant for what covers
+// it, such as the "Updating" card).
+#[test]
+fn no_input_reaches_a_covered_overlay() {
+    let mut o = showing(reply("Pasta timer set: 12 minutes.", false));
+    o.cover(Cover::Above(Above::Update), 1000);
+    for b in [Button::Top, Button::Middle, Button::Bottom] {
+        assert_eq!(o.press_from(b, Some(1100), 1200), None, "{b:?}");
+    }
+    let tap = Gesture::Tap { x: 120.0, y: 60.0 };
+    assert_eq!(o.touch_from(&tap, Some(1100), 1200), None);
+    o.finger(true, 1300);
+    o.finger(false, 1400);
+    assert_eq!(o.talk().state, TalkState::Reply);
+    assert!(!o.clock.button);
+    // Seen again: left sends it away.
+    o.cover(Cover::Seen, 2000);
+    assert_eq!(o.press(Button::Top, 2100), dismiss());
+}
+
+// A reply covered for its whole time waits, held as a finger holds it (`hold` once to a paced
+// hub, whose backstop still bounds it), and shows when the cover goes, its bar running on with
+// at least `HOLD_LEFT_MS` left. No 30 s run-on while covered: nobody would see it.
+#[test]
+fn a_reply_covered_for_its_whole_time_waits_and_shows_after() {
+    let t = Talk {
+        paced: true,
+        ..reply("Pasta timer set: 12 minutes.", false)
+    };
+    let d = show_ms("Pasta timer set: 12 minutes.");
+    let mut o = Overlay::default();
+    o.hub(t, 0, &M);
+    o.cover(Cover::Above(Above::Update), 100);
+    let mut said = vec![];
+    for t in (100..(HOLD_MS * 3)).step_by(100) {
+        if let Some(e) = o.poll(t) {
+            said.push((t, e));
+        }
+    }
+    assert_eq!(
+        said,
+        vec![(
+            100 + HOLD_SAID_MS,
+            Event::Talk {
+                answer: "hold",
+                approval: None,
+                rev: None
+            }
+        )],
+        "one hold, no `shown`, no run-on"
+    );
+    assert_eq!(o.talk().state, TalkState::Reply);
+    assert_eq!(o.bar(HOLD_MS * 3), Some(0.0));
+    // The card goes: the reply shows its whole time (it had not begun), then says `shown`.
+    let back = HOLD_MS * 3;
+    o.cover(Cover::Seen, back);
+    let end = RISE_MS + back - 100 + d;
+    assert_eq!(o.poll(end - 1), None);
+    assert!(o.open());
+    assert!(matches!(
+        o.poll(end),
+        Some(Event::Talk {
+            answer: "shown",
+            ..
+        })
+    ));
+    assert!(!o.open());
+    // Covered part-way: at least a second left after.
+    let mut o = Overlay::default();
+    o.hub(reply("Pasta timer set: 12 minutes.", false), 0, &M);
+    o.cover(Cover::Hidden, RISE_MS + d - 10);
+    o.cover(Cover::Seen, 50_000);
+    assert_eq!(o.poll(50_000 + HOLD_LEFT_MS - 1), None);
+    assert!(o.open());
+    o.poll(50_000 + HOLD_LEFT_MS);
+    assert!(!o.open());
+}
+
+// Safe mode and an update under way stand above approvals: an approval that comes then cannot be
+// shown, and the device tells the hub at once (`unshown`, with why), once per approval, so the
+// phone or the CLI can answer it. A cover below approvals says nothing.
+#[test]
+fn an_approval_under_a_card_above_approvals_says_unshown_once() {
+    let mut o = Overlay::default();
+    o.cover(Cover::Above(Above::Update), 0);
+    o.hub(owned(approval(), true, 5), 10, &M);
+    assert_eq!(
+        o.cover(Cover::Above(Above::Update), 20),
+        Some(Event::Unshown {
+            approval: Some("q1".into()),
+            why: "update",
+            rev: Some(5)
+        })
+    );
+    assert_eq!(o.cover(Cover::Above(Above::Update), 40), None);
+    assert_eq!(
+        Event::Unshown {
+            approval: Some("q1".into()),
+            why: "update",
+            rev: Some(5)
+        }
+        .to_json(None),
+        r#"{"answer":"unshown","approval":"q1","kind":"talk","rev":5,"t":"event","why":"update"}"#
+    );
+    // The next question says it again; safe mode says why.
+    let q2 = Talk {
+        approval: Some("q2".into()),
+        ..approval()
+    };
+    o.hub(q2, 100, &M);
+    assert!(matches!(
+        o.cover(Cover::Above(Above::Safe), 110),
+        Some(Event::Unshown { why: "safe", .. })
+    ));
+    // Hidden only (the control centre): it waits, says nothing.
+    let mut o = Overlay::default();
+    o.hub(approval(), 0, &M);
+    assert_eq!(o.cover(Cover::Hidden, 10), None);
+    // The card goes before the question's time: it shows, its guard counting from then.
+    let mut o = Overlay::default();
+    o.hub(approval(), 0, &M);
+    o.cover(Cover::Above(Above::Update), 10);
+    o.cover(Cover::Above(Above::Update), 9000);
+    o.cover(Cover::Seen, 9000);
+    assert_eq!(o.press_from(Button::Bottom, Some(9000), 9100), None);
+    assert!(matches!(
+        o.press_from(Button::Bottom, Some(9000 + QuestionGuard::MS), 9500),
+        Some(Event::Talk { answer: "yes", .. })
+    ));
 }
 
 #[test]
@@ -2355,6 +2569,16 @@ fn vector_step(o: &mut Overlay, s: &serde_json::Value) -> Option<Event> {
         o.poll(at)
     } else if s.get("begin").is_some() {
         Some(o.begin(at))
+    } else if s.get("listen").is_some() {
+        o.listen(at)
+    } else if let Some(c) = s.get("cover") {
+        let c = match c.as_str().unwrap() {
+            "seen" => Cover::Seen,
+            "hidden" => Cover::Hidden,
+            "safe" => Cover::Above(Above::Safe),
+            _ => Cover::Above(Above::Update),
+        };
+        o.cover(c, at)
     } else if let Some(h) = s.get("hear") {
         o.hear(h.as_bool().unwrap(), at);
         None
@@ -2518,6 +2742,47 @@ fn overlay_vectors() {
         json!({"name": "an error's time", "steps": (
             [vec![json!({"at": 0, "hub": {"t": "talk", "state": "error", "text": "My brain didn't answer. Try again?"}})],
              polls(0, 8000)].concat())}),
+        // Covered (`screen::cover`): a listen ends with `dismiss` and none starts.
+        json!({"name": "covered: a listen ends and none starts", "steps": [
+            {"at": 0, "begin": true},
+            {"at": 100, "cover": "hidden"},
+            {"at": 200, "listen": true},
+            {"at": 300, "cover": "seen"},
+            {"at": 300, "listen": true},
+            {"at": 400, "cover": "update"},
+            {"at": 500, "hub": {"t": "talk", "state": "reply", "text": "For how long?", "awaits": true, "mine": true, "rev": 3}},
+            {"at": 600, "hub": {"t": "talk", "state": "listening", "mine": true, "rev": 4}},
+            {"at": 600, "cover": "update"},
+        ]}),
+        // Covered: no press reaches it; a paced reply waits (`hold` once) and runs after.
+        json!({"name": "covered: no press, a reply waits", "steps": (
+            [vec![json!({"at": 0, "hub": {"t": "talk", "state": "reply", "text": "Pasta timer set: 12 minutes.", "paced": true}}),
+                  json!({"at": 100, "cover": "update"}),
+                  json!({"at": 200, "press": "top"})],
+             polls(100, 40_000),
+             vec![json!({"at": 40_000, "cover": "seen"})],
+             polls(40_000, 46_000)].concat())}),
+        // An approval under an update: `unshown` once; its guard counts from when it shows.
+        json!({"name": "covered: an approval under an update", "steps": [
+            {"at": 0, "cover": "update"},
+            {"at": 10, "hub": ask(json!({"rev": 5}))},
+            {"at": 20, "cover": "update"},
+            {"at": 40, "cover": "update"},
+            {"at": 50, "press": "bottom"},
+            {"at": 9000, "cover": "update"},
+            {"at": 9000, "cover": "seen"},
+            {"at": 9100, "press": "bottom", "began": 9000},
+            {"at": 9500, "press": "bottom", "began": 9000 + GOT_MS},
+        ]}),
+        // The link back waits while covered, and listens only after it has shown.
+        json!({"name": "covered: the link back waits", "steps": (
+            [vec![json!({"at": 0, "begin": true}),
+                  json!({"at": 1000, "lost": true}),
+                  json!({"at": 2000, "welcome": idle}),
+                  json!({"at": 2100, "cover": "hidden"})],
+             polls(2100, 10_000),
+             vec![json!({"at": 10_000, "cover": "seen"})],
+             polls(10_000, 16_000)].concat())}),
     ];
     for s in scenarios.iter_mut() {
         let mut o = Overlay::default();
@@ -2545,11 +2810,102 @@ fn overlay_vectors() {
         .iter()
         .map(|t| json!({"text": t, "showMs": show_ms(t), "errorMs": error_ms(t)}))
         .collect();
+    // Whether the overlay can be seen (`screen::cover`): every card, and the rest of the panel.
+    use crate::screen::{cover, Layer, Panel};
+    use crate::splash::Card;
+    let cards: [(&str, Card); 12] = [
+        ("boot", Card::Boot),
+        ("wifi", Card::Wifi),
+        ("connecting", Card::Connecting(None)),
+        ("connected", Card::Connected),
+        ("not_set_up", Card::NotSetUp),
+        ("ready_to_pair", Card::ReadyToPair),
+        ("asleep", Card::Asleep(None)),
+        ("too_old", Card::TooOld),
+        ("low_battery", Card::LowBattery),
+        ("safe", Card::Safe { asked: false }),
+        (
+            "updating",
+            Card::Updating {
+                percent: 1,
+                from_to: String::new(),
+            },
+        ),
+        (
+            "restarting",
+            Card::Restarting {
+                from_to: String::new(),
+            },
+        ),
+    ];
+    let mut covers = vec![];
+    for (name, card) in &cards {
+        for control in [false, true] {
+            let p = Panel {
+                card: Some(card),
+                control,
+                lit: true,
+                ..Panel::default()
+            };
+            covers.push(json!({"panel": {"card": name, "control": control, "lit": true}, "cover": cover(&p).name()}));
+        }
+    }
+    for (k, p) in [
+        (
+            "lit",
+            Panel {
+                lit: true,
+                ..Panel::default()
+            },
+        ),
+        ("dark", Panel::default()),
+        (
+            "pairing",
+            Panel {
+                pairing: true,
+                lit: true,
+                ..Panel::default()
+            },
+        ),
+        (
+            "control",
+            Panel {
+                control: true,
+                lit: true,
+                ..Panel::default()
+            },
+        ),
+        (
+            "hold",
+            Panel {
+                hold: true,
+                lit: true,
+                ..Panel::default()
+            },
+        ),
+        (
+            "preview",
+            Panel {
+                preview: true,
+                lit: true,
+                ..Panel::default()
+            },
+        ),
+    ] {
+        let mut panel = json!({"lit": p.lit});
+        if k != "lit" && k != "dark" {
+            panel[k] = json!(true);
+        }
+        covers.push(json!({"panel": panel, "cover": cover(&p).name()}));
+    }
+    let order: Vec<&str> = Layer::ORDER.iter().map(|l| l.name()).collect();
     let json = json!({
         "constants": {"riseMs": RISE_MS, "gotMs": GOT_MS, "guardMs": QuestionGuard::MS,
             "linkWaitMs": LINK_WAIT_MS, "listenCapMs": LISTEN_CAP_MS, "errorMinMs": ERROR_MIN_MS},
         "times": times,
         "scenarios": scenarios,
+        "covers": covers,
+        "order": order,
     });
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/overlay-vectors.json");
     if std::env::var_os("SHRIMP_WRITE_OVERLAY_VECTORS").is_some() {

@@ -104,8 +104,12 @@ export type TalkInput =
        * `shown` and `hold` (design round 8) only from firmware that a `paced` reply told: the
        * reply's bar ran out; the person holds the bubble.
        */
-      answer: "yes" | "no" | "dismiss" | "shown" | "hold";
+      answer: "yes" | "no" | "dismiss" | "shown" | "hold" | "unshown";
       approval?: string;
+      /** With `unshown`: what stands above the approval on the device (safe mode, an update). */
+      why?: "safe" | "update";
+      /** The device's name in the hub's list, if it has one (`unshown`: the phone's list). */
+      name?: string;
       /** The talk state's `rev` the device showed (absent: firmware before talk ownership). */
       rev?: number;
       /**
@@ -1409,7 +1413,10 @@ export class Hub {
       if (!this.talkListener) return this.error(d, "invalid", "this hub has no talk flow");
       // The reply's own clock (design round 8): `shown` and `hold` answer nothing and change no
       // listen; from a device that may not talk they are only dropped (it shows the bubble too).
-      const pacing = e.kind === "talk" && (e.answer === "shown" || e.answer === "hold");
+      // `unshown` (an approval under safe mode's card or an update's) likewise only informs.
+      const pacing =
+        e.kind === "talk" &&
+        (e.answer === "shown" || e.answer === "hold" || e.answer === "unshown");
       if (pacing && !mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) return;
       if (!mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) {
         const what = { say: "sentence", talk: "talk answer" }[e.kind as string] ?? e.kind;
@@ -1441,6 +1448,9 @@ export class Hub {
           kind: "answer",
           answer: e.answer,
           ...(e.rev !== undefined ? { rev: e.rev } : {}),
+          ...(e.approval !== undefined ? { approval: e.approval } : {}),
+          ...(e.why !== undefined ? { why: e.why } : {}),
+          ...(d.who!.name ? { name: d.who!.name } : {}),
           ...party,
           link: {
             lan: Boolean(d.link.lan),

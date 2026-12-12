@@ -243,6 +243,12 @@ by the spare. Signing in CI widens who can reach a release key: the guardrails a
   for updates now" is in the phone app and on the shrimp.
 - **What the shrimp shows** while updating: the percentage and, clearly, the version (from → to),
   then "Restarting". The question, the progress and "Your hub is older" need a design round.
+- **Who holds the screen** (written once, `shrimp_core::screen::Layer::ORDER`): safe mode >
+  an update under way ("Updating", "Restarting") > an overlay approval > the rest of the
+  overlay > the widgets. While "Updating", "Restarting" or safe mode shows, the shrimp overlay is
+  covered: a listen ends, none starts, nothing streams, no press reaches it, and an approval
+  that cannot show is answered `unshown` at once so the phone app or the CLI can answer it.
+  An update offer is still refused `busy` mid-listen or mid-talk.
 - **Releases:** semantic-release on GitHub, a **pre-release on every merge to main**, and an
   opt-in pre-release channel in the hub. **Release signing runs in CI**, with these guardrails to
   start with: a protected GitHub environment with a required approval holds the key; releases are

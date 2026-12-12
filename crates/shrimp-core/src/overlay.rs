@@ -76,6 +76,7 @@ use crate::frame::{ease, Rect};
 use crate::layout::TextLine;
 use crate::num::{round, to_fx};
 use crate::protocol::{Event, StopReason, Talk, TalkState};
+use crate::screen::Cover;
 use crate::time::Ms;
 use crate::tokens::{color, metrics::OVERLAY as O, profile, Color, GlyphId};
 use crate::touch::{Dir, Gesture};
@@ -228,6 +229,27 @@ impl QuestionGuard {
     pub fn covered(&mut self, at: Ms) {
         self.shown_at = self.shown_at.max(at);
     }
+}
+
+/// An approval `t` that cannot be shown under a card above approvals (`why`: safe mode, an
+/// update under way; [`crate::screen::Above`]): `unshown` for the hub, once per approval (`told`
+/// keeps which). [`Overlay::cover`] uses it; so does the firmware in safe mode, where the overlay
+/// stays closed (#105). Anything but an approval: nothing.
+pub fn unshown(
+    t: &Talk,
+    why: crate::screen::Above,
+    rev: Option<u32>,
+    told: &mut Option<Option<String>>,
+) -> Option<Event> {
+    if t.state != TalkState::Approval || told.as_ref() == Some(&t.approval) {
+        return None;
+    }
+    *told = Some(t.approval.clone());
+    Some(Event::Unshown {
+        approval: t.approval.clone(),
+        why: why.name(),
+        rev,
+    })
 }
 
 /// The double press of the middle button. Where a double press means something (the overlay is
@@ -499,6 +521,10 @@ struct Clock {
     said: bool,
     /// An approval in parts: its last part has been on show (Yes answers from then on).
     seen: bool,
+    /// Something else is on screen instead ([`crate::screen::Cover`]): it holds the clock as a
+    /// finger does, for as long as it lasts (no 30 s run-on: nobody sees the bar), and the bar
+    /// runs on with at least [`HOLD_LEFT_MS`] once the bubble shows again.
+    covered: bool,
 }
 
 /// The overlay as the device shows it: the hub's talk state, or the device's own step ahead of
@@ -576,6 +602,10 @@ pub struct Overlay {
     /// The hub's cap cut this device's listen: "Stopped at 30 s" under the dots while it thinks
     /// (the line's width).
     capped: Option<f32>,
+    /// Whether it can be seen ([`Overlay::cover`], decided by [`crate::screen::cover`]).
+    cover: Cover,
+    /// The approval the hub was told this device cannot show (`unshown`), once per approval.
+    unshown: Option<Option<String>>,
 }
 
 impl Overlay {
@@ -815,6 +845,25 @@ impl Overlay {
         if asks {
             self.guard = QuestionGuard::shown(start);
         }
+        // New words while something else is on screen: they wait for it as the old ones did.
+        if self.cover.covered() {
+            self.wait_covered(now);
+        }
+    }
+
+    /// Covered at `now`: a question counts as on screen only once it shows again, a bubble on
+    /// its clock holds.
+    fn wait_covered(&mut self, now: Ms) {
+        if self.talk.state == TalkState::Approval {
+            self.guard.covered(now);
+        }
+        if self.timed() && !self.clock.covered {
+            self.clock.covered = true;
+            if self.clock.held.is_none() {
+                self.clock.held = Some(now);
+                self.clock.hold_said = false;
+            }
+        }
     }
 
     // ---------- a reply's clock (design round 8) ----------
@@ -894,7 +943,7 @@ impl Overlay {
     /// Lets go unless something still holds it: the bar runs on with at least
     /// [`HOLD_LEFT_MS`] left.
     fn hold_off(&mut self, now: Ms) {
-        if self.clock.finger || self.clock.button {
+        if self.clock.finger || self.clock.button || self.clock.covered {
             return;
         }
         if let Some(h) = self.clock.held.take() {
@@ -910,6 +959,9 @@ impl Overlay {
     /// The firmware passes the contact's start and its lift; a tap holds for a moment, then
     /// acts as its gesture says ([`Overlay::touch`]).
     pub fn finger(&mut self, down: bool, now: Ms) {
+        if down && self.cover.covered() {
+            return;
+        }
         if down && self.timed() && !self.nod() && self.talk.state == TalkState::Reply {
             self.clock.finger = true;
             self.hold_on(now);
@@ -931,7 +983,7 @@ impl Overlay {
     /// end (a reply that ends closes; one that awaits says `shown` and waits for the hub).
     fn tick(&mut self, now: Ms) -> Option<Event> {
         if let Some(h) = self.clock.held {
-            if now - h >= HOLD_MS {
+            if now - h >= HOLD_MS && !self.clock.covered {
                 // Not held forever: it runs on by itself; the finger holds again only after it
                 // has lifted.
                 self.clock.finger = false;
@@ -981,6 +1033,9 @@ impl Overlay {
     fn tick_at(&self, now: Ms) -> Option<Ms> {
         if let Some(h) = self.clock.held {
             let said = (!self.clock.hold_said).then_some(h + HOLD_SAID_MS);
+            if self.clock.covered {
+                return said;
+            }
             return Some(said.map_or(h + HOLD_MS, |s| s.min(h + HOLD_MS)));
         }
         let d = self.part_ms();
@@ -1032,7 +1087,9 @@ impl Overlay {
             self.own = false;
             self.armed = false;
         }
-        let starts = self.mine && follows;
+        // Covered, no listen starts: the listening the hub turned to ends at the next
+        // [`Overlay::cover`] (`dismiss`), as one under way does.
+        let starts = self.mine && follows && !self.cover.covered();
         if starts {
             self.listen_at = now;
             self.own = true;
@@ -1105,15 +1162,54 @@ impl Overlay {
         }
     }
 
-    /// Something else is on screen instead of the overlay at `now` (the control centre and its
-    /// questions, the hold's screens, a dark panel, a preview, a card such as "Updating"): a
-    /// question's guard ([`QuestionGuard`]) counts from when it shows again, so an input begun
-    /// while it was covered (meant for what covered it) never answers it. The firmware calls
-    /// this on every round the overlay is open but not drawn.
-    pub fn covered(&mut self, now: Ms) {
-        if self.talk.state == TalkState::Approval {
-            self.guard.covered(now);
+    /// Whether the overlay can be seen this round ([`crate::screen::cover`], the one place that
+    /// decides it): the firmware and the simulator say so every round, before the round's
+    /// input. While it is covered (a card, the control centre and its questions, the hold's
+    /// screens, a preview, a dark panel):
+    ///
+    /// - a listen of this device ends at once and says `dismiss` (the device review: the
+    ///   microphone never streams while nobody can see that it listens; what was said is thrown
+    ///   away), and no listen starts ([`Overlay::listen`], the hub's turn to listening, the
+    ///   automatic listen after a link drop: none of them while covered);
+    /// - no press and no touch reaches it ([`Overlay::press_from`], [`Overlay::touch_from`],
+    ///   [`Overlay::finger`]);
+    /// - a bubble on its clock (a reply, the nod, an error) holds, as a held one does (`hold`
+    ///   once to a paced hub; the hub's backstop still bounds it), and runs on with at least
+    ///   [`HOLD_LEFT_MS`] once it shows again;
+    /// - a question counts as on screen only from when it shows again ([`QuestionGuard`]);
+    /// - under a card above approvals (safe mode, an update under way) an approval says
+    ///   `unshown` once, with why, so the hub lets the phone or the CLI answer it.
+    ///
+    /// Returns what goes to the hub: `dismiss`, `unshown`, or nothing.
+    pub fn cover(&mut self, c: Cover, now: Ms) -> Option<Event> {
+        let was = self.cover;
+        self.cover = c;
+        if !c.covered() {
+            if was.covered() && self.clock.covered {
+                self.clock.covered = false;
+                self.hold_off(now);
+            }
+            return None;
         }
+        if self.talk.state == TalkState::Listening && self.mine {
+            return self.dismiss(now);
+        }
+        self.wait_covered(now);
+        match c {
+            Cover::Above(why) => unshown(&self.talk, why, self.hub_rev, &mut self.unshown),
+            _ => None,
+        }
+    }
+
+    /// Covered now ([`Overlay::cover`]).
+    pub fn covered(&self) -> bool {
+        self.cover.covered()
+    }
+
+    /// The double press: a listen opens ([`Overlay::begin`]), unless the overlay is covered
+    /// ([`Overlay::cover`]): then nothing.
+    pub fn listen(&mut self, now: Ms) -> Option<Event> {
+        (!self.cover.covered()).then(|| self.begin(now))
     }
 
     /// Whether speech is heard now (the simulator: a sentence is typed; the board:
@@ -1242,6 +1338,10 @@ impl Overlay {
     /// on screen for a moment ([`QuestionGuard`]); while "got it" shows, no press acts.
     pub fn press_from(&mut self, b: Button, began: Option<Ms>, now: Ms) -> Option<Event> {
         use Button::{Bottom, Middle, Top};
+        // Covered: nothing reaches it (a press there was meant for what covers it).
+        if self.cover.covered() {
+            return None;
+        }
         // Got it: the answer is given; a second press (a habit's double press) does nothing
         // (the review of round 8: it would dismiss the turn).
         if self.got_shows(now) {
@@ -1568,6 +1668,9 @@ impl Overlay {
     /// for a moment, as [`Overlay::press_from`].
     pub fn touch_from(&mut self, g: &Gesture, began: Option<Ms>, now: Ms) -> Option<Event> {
         use Button::{Bottom, Middle, Top};
+        if self.cover.covered() {
+            return None;
+        }
         let down = matches!(g, Gesture::Flick { dir: Dir::Down, .. });
         let tap = match *g {
             Gesture::Tap { x, y } => Some((x, y)),

@@ -163,7 +163,7 @@ function start() {
       device.said.push(e);
       if (e.kind === "listen-start") return listenStart();
       if (e.kind === "listen-end") return raw({ kind: "listen-end" });
-      client.answerTalk(e.answer, e.approval, e.rev);
+      client.answerTalk(e.answer, e.approval, e.rev, "why" in e ? e.why : undefined);
     };
     let last = JSON.stringify(client.getState().talk);
     let stopped = client.getState().stopped;

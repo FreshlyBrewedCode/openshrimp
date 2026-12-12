@@ -7,9 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemorySecretStore } from "../secrets/index.ts";
 import type { OutsideAnswer, OutsideAsk } from "./approver.ts";
-import type { ElicitCall } from "./client.ts";
+import { Upstream, type ElicitCall } from "./client.ts";
 import { analyse, elicitQuestion, refusedWhy, type ElicitParams } from "./elicit.ts";
 import { Connections } from "./proxy.ts";
+import type { Connection } from "./store.ts";
 
 const kind = (x: ElicitParams) => {
   const a = analyse(x);
@@ -281,4 +282,57 @@ describe("the brain's note on a declined question goes to its own call only", ()
     expect(notes(synced)).toBe(1);
     expect(notes(sent)).toBe(0);
   }, 15_000);
+});
+
+describe("a malformed question is declined, never a failed call", () => {
+  for (const [what, p] of [
+    ["a field that is null", { mode: "form", requestedSchema: { properties: { a: null } } }],
+    ["a field that is a list", { mode: "form", requestedSchema: { properties: { a: [] } } }],
+    ["properties that are a list", { mode: "form", requestedSchema: { properties: [1] } }],
+    ["a message that is an object", { mode: "form", message: { x: 1 }, requestedSchema: {} }],
+    ["a mode that is a number", { mode: 1 }],
+    ["a schema that is text", { mode: "form", requestedSchema: "x" }],
+  ] as const)
+    test(what, () => {
+      const params = p as unknown as ElicitParams;
+      expect(analyse(params)).toEqual({ kind: "other" });
+      expect(() => refusedWhy("mail", params)).not.toThrow();
+    });
+});
+
+describe("quote marks inside a quote", () => {
+  test("every look-alike becomes ', so the server's words can't close the hub's quote", () => {
+    const a = analyse(empty('Go ″on‶ «now» „x‟ ＂y＂ ‘z’ ‹w› “v” "u"?'));
+    if (a.kind !== "confirm") throw new Error(a.kind);
+    const q = elicitQuestion("mail", empty('Go ″on‶ «now» „x‟ ＂y＂ ‘z’ ‹w› “v” "u"?'), a.confirm);
+    expect(q).toBe("mail asks: “Go 'on' 'now' 'x' 'y' 'z' 'w' 'v' 'u'?”");
+  });
+});
+
+describe("the answers to a round", () => {
+  test("a question keyed __proto__ keeps its answer", async () => {
+    const up = new Upstream("mail", {} as Connection, {
+      secrets: null,
+      elicit: async () => ({ action: "accept", content: { c: "ALLOW_ONCE" } }),
+    });
+    const answer = (
+      up as unknown as {
+        answer: (
+          tool: string,
+          id: string | null,
+          ir: { inputRequests?: Record<string, unknown>; requestState?: string },
+        ) => Promise<{ inputResponses?: Record<string, unknown> }>;
+      }
+    ).answer.bind(up);
+    const r = await answer("send_mail", "call-1", {
+      inputRequests: JSON.parse(
+        '{"__proto__": {"method": "elicitation/create", "params": {"mode": "form"}}}',
+      ),
+      requestState: "s",
+    });
+    expect(JSON.parse(JSON.stringify(r.inputResponses))).toEqual(
+      JSON.parse('{"__proto__": {"action": "accept", "content": {"c": "ALLOW_ONCE"}}}'),
+    );
+    expect(Object.keys(r.inputResponses ?? {})).toEqual(["__proto__"]);
+  });
 });

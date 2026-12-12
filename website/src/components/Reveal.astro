@@ -1,0 +1,58 @@
+---
+interface Props {
+  repository: string;
+}
+const { repository } = Astro.props;
+---
+
+<div class="finale" id="build">
+  <div id="meet"></div>
+  <div class="stage">
+    <div class="wipe"></div>
+    <div class="copy">
+      <h2>
+        and built
+        <br />
+        an app
+        <br />
+        <em>just for you!</em>
+      </h2>
+    </div>
+    <div class="intro" id="start">
+      <h2>
+        It exists.
+        <br />
+        Meet
+        <br />
+        <em>OpenShrimp.</em>
+      </h2>
+      <p>
+        A tiny AI assistant for your desk.
+        <br />
+        You choose the brain. You host it.
+      </p>
+      <a class="cta" href={`${repository}/blob/main/docs/agents/lab.md#run-it`}>
+        Get started{" "}
+        <svg>
+          <use href="#out" />
+        </svg>
+      </a>
+    </div>
+    <div class="art assembly">
+      <div class="app-icon"></div>
+      <canvas
+        width="1120"
+        height="1120"
+        role="img"
+        aria-label="Commute. Leave in 8 minutes for the 08:32 train."
+      ></canvas>
+      <div class="schedule">
+        <svg class="icon">
+          <use href="#clock" />
+        </svg>
+        Every weekday
+        <button role="switch" aria-label="Run every weekday" aria-checked="true"></button>
+      </div>
+    </div>
+  </div>
+</div>

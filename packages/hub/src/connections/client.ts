@@ -62,13 +62,11 @@ export interface UpstreamOptions {
   oauth?: OAuthSession;
   /**
    * Ask the person what the server asks mid-call; without it the client offers no elicitation.
-   * `call` is the one call in flight on this connection (its tool, and the id its caller gave
-   * it), or nulls when none or several are: then nobody can say which call the question is for.
-   * `inReply`: the connection speaks 2026-07-28 or later, where a server's question comes back
-   * inside the call's own reply (an `input_required` result), so it is that call's for certain;
-   * an older server may send a question at any time, so the one call in flight is only a guess.
+   * `call` says which call the question came with (`ElicitCall`).
    */
   elicit?: (call: ElicitCall, params: ElicitParams) => Promise<ElicitAnswer>;
+  /** The hub's log: what a server sent that the hub keeps out of the brain's sight. */
+  log?: (line: string) => void;
 }
 
 /**
@@ -197,12 +195,16 @@ export class Upstream {
     id: string | null,
     ir: InputRequired,
   ): Promise<{ inputResponses?: Record<string, unknown>; requestState?: string }> {
-    const responses: Record<string, unknown> = {};
+    // No prototype: a key named `__proto__` is a key like any other.
+    const responses: Record<string, unknown> = Object.create(null);
     for (const [key, req] of Object.entries(ir.inputRequests ?? {})) {
-      if (req?.method !== "elicitation/create")
-        throw new Error(
-          `${tool}: the server asked for something the hub does not offer (${String(req?.method).slice(0, 40)})`,
+      if (req?.method !== "elicitation/create") {
+        // The method is the server's text: in the hub's log, never in the brain's error.
+        this.o.log?.(
+          `connections: ${this.name}/${tool} asked for ${JSON.stringify(String(req?.method).slice(0, 40))}, which the hub does not offer`,
         );
+        throw new Error(`${tool}: the server asked for something the hub does not offer`);
+      }
       responses[key] = this.o.elicit
         ? await this.o.elicit(
             { tool, id, inReply: true, running: this.running() },

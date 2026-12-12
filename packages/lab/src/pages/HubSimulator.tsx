@@ -38,6 +38,7 @@ import {
   createOverlay,
   hear,
   hubTalk,
+  finger,
   isOpen,
   lost,
   poll,
@@ -455,6 +456,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       onButtonDown={onButtonDown}
       onTouch={onTouch}
       onGesture={onGesture}
+      onContact={(down) => step((o) => [finger(o, down, performance.now()), null])}
       contentMotion={contentMotion}
       bare={bare}
       overlay={overlay}

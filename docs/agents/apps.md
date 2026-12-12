@@ -181,7 +181,7 @@ show`, `AppRuntime.list()[i].missed`, `tools.schedule.get/list` (`missed`, `park
   twice). Device events and action calls are not retried: they are answered once.
 
 **No tight loops.** A one-off fires at least **1 s** after it was scheduled (`MIN_ONCE_MS`;
-`schedule.once("+0s", …)` from the function it runs is once a second, not ~110 times), and each
+`schedule.once(0, …)` (a past time) from the function it runs is once a second, not ~110 times), and each
 app starts at most **60 scheduled runs a minute** (`MAX_RUNS_PER_MINUTE`): the rest wait, none
 are dropped, and the app's run log and the hub log get one line ("more than 60 scheduled runs
 within a minute: the next ones wait"), again only after all its due firings have run. `every`
@@ -544,11 +544,11 @@ The first built-in app, a manifest in the repo
 ([`builtin/reminders.json`](../../packages/hub/src/apps/builtin/reminders.json), validated in a
 test with the same `validate` as any app). One app for every reminder.
 
-| Action   | Params                                                                                                                                                                           | Answers                                                                                                                                  |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `add`    | `text` (≤ 40, the Headline's limit), `at`: `"19:00"` (today, or tomorrow if past; `"7:00"` works), `"+30m"`, ISO 8601; `repeat?`: `daily` or `weekdays` (with `at` as `"hh:mm"`) | `{ id, text, fires: "today at 19:00 (in 60 minutes)", repeats?: "every day at 19:00" }`                                                  |
-| `remove` | `id`                                                                                                                                                                             | `{ removed, text }`: off the screen, its schedules cancelled; an unknown id is an error                                                  |
-| `list`   |                                                                                                                                                                                  | `{ now: "Monday 18:00", reminders: [{ id, text, next?: "tomorrow at 09:30", repeats?, status? }] }` (`status`: on the screen, or missed) |
+| Action   | Params                                                                                                                                                                                                                                     | Answers                                                                                                                                  |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `add`    | `text` (≤ 40, the Headline's limit), `at`: `"19:00"` (today, or tomorrow if past; `"7:00"` works), `"+30m"` / `"+1h30m"` (from now: "in 15 minutes" goes as `"+15m"`), ISO 8601; `repeat?`: `daily` or `weekdays` (with `at` as `"hh:mm"`) | `{ id, text, fires: "today at 19:00 (in 60 minutes)", repeats?: "every day at 19:00" }`                                                  |
+| `remove` | `id`                                                                                                                                                                                                                                       | `{ removed, text }`: off the screen, its schedules cancelled; an unknown id is an error                                                  |
+| `list`   |                                                                                                                                                                                                                                            | `{ now: "Monday 18:00", reminders: [{ id, text, next?: "tomorrow at 09:30", repeats?, status? }] }` (`status`: on the screen, or missed) |
 
 - **When it fires** (no model running): an orange needs-you card of kind `reminder` (the bell),
   Headline = the text, Choice Later / Done, Label "Reminders". Two due at once are two cards.

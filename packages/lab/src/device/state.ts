@@ -256,7 +256,12 @@ export type Action =
   | { kind: "dismiss"; widget: string }
   | { kind: "tap"; widget: string }
   | { kind: "say"; text: string }
-  | { kind: "talk"; answer: "yes" | "no" | "dismiss"; approval?: string; rev?: number }
+  | {
+      kind: "talk";
+      answer: "yes" | "no" | "dismiss" | "shown" | "hold";
+      approval?: string;
+      rev?: number;
+    }
   | { kind: "listen-start" }
   | { kind: "listen-end"; text?: string };
 

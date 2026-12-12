@@ -1,3 +1,4 @@
+import { errorMs, QUESTION_TAKES_MS } from "./bubble-time.ts";
 import { randomBytes } from "node:crypto";
 import {
   createState,
@@ -107,7 +108,11 @@ export type TalkInput =
   | ({ kind: "say"; text: string } & TalkParty)
   | ({
       kind: "answer";
-      answer: "yes" | "no" | "dismiss";
+      /**
+       * `shown` and `hold` (design round 8) only from firmware that a `paced` reply told: the
+       * reply's bar ran out; the person holds the bubble.
+       */
+      answer: "yes" | "no" | "dismiss" | "shown" | "hold";
       approval?: string;
       /** The talk state's `rev` the device showed (absent: firmware before talk ownership). */
       rev?: number;
@@ -153,12 +158,24 @@ export const STALE_REFUSED = "That changed. Look again.";
  */
 export const UNNAMED_YES_REFUSED = "Update this shrimp to say Yes here.";
 
-/** A note to one device (`talkNoteTo`) shows this long before that device sees the truth again. */
+/**
+ * A note to one device (`talkNoteTo`) shows at least this long before that device sees the
+ * truth again; a longer note its words' time on the device (`noteMs`).
+ */
 export const NOTE_MS = 2500;
 
 /** Why a shrimp the hub serves fully (or one older than it) may not ask for the hub's firmware:
  * the owner's Yes to going back exists only on the lifeline of a shrimp newer than its hub. */
 export const ONLY_NEWER = REFUSED.onlyNewer;
+
+/**
+ * How long a note to one device stays: the device's time for an error with these words
+ * (`errorMs`: the rise, then its words' time, at least 3 s; the review of round 8: 2.5 s cut the
+ * bar of "Update this shrimp to say Yes here." short).
+ */
+export function noteMs(text: string): number {
+  return Math.max(NOTE_MS, errorMs(text));
+}
 
 /** One connection to a device (a WebSocket now, a GATT link later). */
 export interface DeviceLink {
@@ -409,7 +426,21 @@ interface Session {
   refusedListen: boolean;
   /** A note to this device (`talkNoteTo`) waits to show the truth again. */
   cancelNote: (() => void) | null;
+  /** The last talk state sent to this device, as the device tells questions apart. */
+  talkSent: string;
+  /**
+   * When a new question was sent to this device (`questionKey` changed), or null: its Yes or
+   * No before `QUESTION_TAKES_MS` is refused (the second review of round 8).
+   */
+  askedAt: number | null;
 }
+
+/**
+ * A question as the device tells them apart (`shrimp_core::overlay`, the question guard): its
+ * id and its words; anything that is no question is "" (the next question is then new).
+ */
+const questionKey = (t: Talk): string =>
+  t.state === "approval" ? JSON.stringify([t.approval ?? null, t.text ?? null]) : "";
 
 /** Who a device is to the talk flow, across its connections (`TalkParty.who`). */
 const talkKey = (who: DeviceIdentity): string =>
@@ -425,7 +456,7 @@ const asks = (spec: WidgetSpec): boolean =>
 type ErrorCode = (typeof ERROR_CODES)[number];
 
 /** Whether talk revision `a` came before `b` (both from this run's counter, which wraps at 2³²). */
-const revBefore = (a: number, b: number): boolean => {
+export const revBefore = (a: number, b: number): boolean => {
   const ahead = (b - a) >>> 0;
   return ahead !== 0 && ahead < 0x8000_0000;
 };
@@ -848,6 +879,13 @@ export class Hub {
   }
 
   private send(d: Session, message: HubMessage) {
+    if (message.t === "talk") {
+      // A new question on this device: its answers count only once a person could have read it.
+      const key = questionKey(message);
+      if (key && key !== d.talkSent) d.askedAt = this.clock.now();
+      if (!key) d.askedAt = null;
+      d.talkSent = key;
+    }
     d.link.send(encode(message));
   }
 
@@ -935,7 +973,7 @@ export class Hub {
   }
 
   /**
-   * A calm bubble to one device (a refused answer or listen), then, `NOTE_MS` later, the talk
+   * A calm bubble to one device (a refused answer or listen), then, `noteMs` later, the talk
    * state as it is then: the ask it could not answer stays open, and it shows again.
    */
   talkNoteTo(connection: number, text: string) {
@@ -943,7 +981,7 @@ export class Hub {
       if (d.id === connection && d.hello) {
         d.cancelNote?.();
         this.send(d, { t: "talk", state: "error", text, mine: false, rev: this.talkRevision });
-        d.cancelNote = this.clock.later(NOTE_MS, () => {
+        d.cancelNote = this.clock.later(noteMs(text), () => {
           d.cancelNote = null;
           if (this.devices.has(d)) this.send(d, this.talkFor(d));
         });
@@ -1108,6 +1146,8 @@ export class Hub {
       talkRefusalsNoted: new Set(),
       refusedListen: false,
       cancelNote: null,
+      talkSent: "",
+      askedAt: null,
     };
     this.devices.add(d);
     if (c) this.send(d, c.message);
@@ -1615,6 +1655,10 @@ export class Hub {
     ) {
       const device = describeDevice(d.who!);
       if (!this.talkListener) return this.error(d, "invalid", "this hub has no talk flow");
+      // The reply's own clock (design round 8): `shown` and `hold` answer nothing and change no
+      // listen; from a device that may not talk they are only dropped (it shows the bubble too).
+      const pacing = e.kind === "talk" && (e.answer === "shown" || e.answer === "hold");
+      if (pacing && !mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) return;
       if (!mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) {
         const what = { say: "sentence", talk: "talk answer" }[e.kind as string] ?? e.kind;
         // Once per kind and connection: a refused board double-pressing again and again is not
@@ -1640,12 +1684,41 @@ export class Hub {
         );
       }
       const party: TalkParty = { device, who: talkKey(d.who!), connection: d.id };
+      if (pacing)
+        return this.talkListener({
+          kind: "answer",
+          answer: e.answer,
+          ...(e.rev !== undefined ? { rev: e.rev } : {}),
+          ...party,
+          link: {
+            lan: Boolean(d.link.lan),
+            proxied: Boolean(d.link.proxied),
+            encryptedAndPaired: false,
+            shrimp: false,
+          },
+        });
       // A listen this hub refused (`stop busy`: another device's exchange, or the shrimp is on
       // the last sentence) ends on the device; what it says about it next is about its own view
       // only (firmware before talk ownership closes it after 8 s of silence with `dismiss`, or
       // sends `listen-end` on the press): never someone's running turn (#100).
       // A dismiss that names a revision is deliberate (newer firmware ends a refused listen on
       // `stop` and sends nothing for it): only the rev-less one of older firmware is filtered.
+      // The hub's backstop for the device's question guard (the second review of round 8): a
+      // Yes or No sooner after the question reached this device than the shrimp rises and a
+      // person could read is a press meant for something else (or a device that does not
+      // guard). Refused, logged; the question stays open and shows again on that device.
+      if (
+        e.kind === "talk" &&
+        (e.answer === "yes" || e.answer === "no") &&
+        d.askedAt !== null &&
+        this.clock.now() - d.askedAt < QUESTION_TAKES_MS
+      ) {
+        this.log(
+          `talk: a ${e.answer} from device ${device} ${this.clock.now() - d.askedAt} ms after the question reached it (before ${QUESTION_TAKES_MS} ms): too soon to have been read; refused, the question stays`,
+        );
+        d.talkSent = "";
+        return this.talkTruthTo(d.id);
+      }
       if (e.kind === "listen-start" || (e.kind === "talk" && e.rev !== undefined))
         d.refusedListen = false;
       else if (

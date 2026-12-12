@@ -341,7 +341,9 @@
               "enum": [
                 "yes",
                 "no",
-                "dismiss"
+                "dismiss",
+                "shown",
+                "hold"
               ]
             },
             "approval": {

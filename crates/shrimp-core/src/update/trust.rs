@@ -918,17 +918,20 @@ mod tests {
             c.answer_from(1, 4000, 4000 + SIDE_MS, &st),
             Effect::Trust(true)
         );
-        // Not on the trust question, a second button is only ignored: the first hold goes on.
+        // Not on the trust question a second button cancels the first hold too, while nothing
+        // has acted (main's round 8 review, `Presses::down`: two buttons at once are no
+        // answer). Before main had that rule, this part said the first hold goes on; the merge
+        // keeps the stricter rule (see the merge commit).
         let mut c = Control::default();
         c.open(0);
         c.page = Page::Confirm;
         let mut p = Presses::new(6000, 800);
         assert!(c.button_down(&mut p, Button::Bottom, 100, true, false));
         assert!(!c.button_down(&mut p, Button::Top, 600, true, false));
-        assert_eq!(
-            poll(&mut p, 600, 1500),
-            vec![(100 + SIDE_MS, Act::Long(Button::Bottom))]
-        );
+        assert_eq!(poll(&mut p, 600, 1500), vec![]);
+        assert_eq!(p.up(Button::Top, 1600), None);
+        assert_eq!(p.up(Button::Bottom, 1700), None);
+        assert!(!p.busy());
     }
 
     // Second review of #194, finding 11 (the driver's decision, `control::QUESTION_YES_BY_TAP`): a

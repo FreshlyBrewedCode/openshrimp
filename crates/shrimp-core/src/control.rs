@@ -494,7 +494,9 @@ impl Control {
     /// A button went down at `at` (`acts`, `woke` as [`Presses::down`]); false if it is ignored
     /// (another button is down). On a question that matters a second button going down cancels the
     /// hold under way ([`Presses::void`]), so pressing a second button never completes, or
-    /// moves the start of, a hold that the question's guard refused.
+    /// moves the start of, a hold that the question's guard refused. Everywhere else
+    /// [`Presses::down`] itself cancels a hold that has not acted yet when a second button goes
+    /// down (design round 8's review); `void` on the trust question also hides its fill.
     ///
     /// [`Presses::down`]: crate::press::Presses::down
     /// [`Presses::void`]: crate::press::Presses::void

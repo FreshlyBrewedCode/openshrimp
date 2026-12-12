@@ -595,6 +595,11 @@ figure {
   text-align: center;
 }
 
+/* A key in the viewfinder (Use the camera) sits in the middle, under its centred text. */
+.viewfinder .inside > div {
+  display: flex;
+  justify-content: center;
+}
 .viewfinder .inside.over {
   background: rgb(0 0 0 / 0.55);
 }

@@ -271,6 +271,9 @@ pub enum Event {
     /// Serial command `press <button> double`: the console sent the first down edge; the main
     /// loop sends the rest.
     Double(Button),
+    /// The last finger left the glass (after the gesture it made, if any): a finger that rests
+    /// holds a reply (design round 8, `Overlay::finger`).
+    TouchLift(i64),
     /// A hub message made on the board (serial commands `talk`, `talk-stop`, `scene`; `bench`):
     /// handled as if the current connection had sent it.
     Local(String),
@@ -1831,6 +1834,8 @@ fn main() -> anyhow::Result<()> {
             }
         });
         let mut touches: Vec<(Touch, i64)> = Vec::new();
+        // When the last finger left the glass in this round, if it did.
+        let mut lifted: Option<i64> = None;
         // The audio task's readings (10 a second while capturing) are not news: they must not
         // clear the layouts a move's frames reuse, nor count as a change of the scene.
         events.retain(|e| match e {
@@ -1885,10 +1890,14 @@ fn main() -> anyhow::Result<()> {
                 false
             }
             // Safe mode: touch does nothing (#105).
-            Event::Touch(..) | Event::TouchSim(_) if leave.is_some() => false,
+            Event::Touch(..) | Event::TouchSim(_) | Event::TouchLift(_) if leave.is_some() => false,
             // Touch is handled below, after the hub's messages; it is not news for the layouts.
             Event::Touch(t, at) => {
                 touches.push((*t, *at));
+                false
+            }
+            Event::TouchLift(at) => {
+                lifted = Some(*at);
                 false
             }
             Event::TouchSim(g) => {
@@ -1896,6 +1905,7 @@ fn main() -> anyhow::Result<()> {
                 let at = now_us();
                 touches.push((Touch::Down { x, y }, at));
                 touches.push((Touch::Gesture(*g), at));
+                lifted = Some(at);
                 false
             }
             _ => true,
@@ -2771,9 +2781,9 @@ fn main() -> anyhow::Result<()> {
                                 talk_out.push(e);
                             }
                             log::info!(
-                                "NUM|talk|hub|state={}|pages={}|size={}",
+                                "NUM|talk|hub|state={}|parts={}|size={}",
                                 state.name(),
-                                talk.fit().map_or(0, |f| f.pages.len()),
+                                talk.fit().map_or(0, |f| f.parts.len()),
                                 talk.fit().map_or(0.0, |f| f.size)
                             );
                             // The shrimp addresses you: a dimmed or dark screen wakes.
@@ -3099,6 +3109,12 @@ fn main() -> anyhow::Result<()> {
                 Touch::Down { x, y } => {
                     touch_t0 = Some(at);
                     touch_woke = false;
+                    // A finger that rests on the glass holds a reply (design round 8); what it
+                    // does on release is the gesture's.
+                    if talk.open() {
+                        talk.finger(true, ms);
+                        dirty = true;
+                    }
                     if touch_fill.take().is_some() {
                         dirty = true;
                     }
@@ -3159,11 +3175,12 @@ fn main() -> anyhow::Result<()> {
                         dirty = true;
                     }
                     // A gesture whose finger-down was not seen (it cannot be told from one that
-                    // began before the trust question): nothing at all.
+                    // began before the trust question, or an overlay question): nothing at all.
                     let Some(t0) = touch_t0.take() else {
                         log::info!("input: touch ignored (its start is unknown)");
                         continue;
                     };
+                    let began = Some(t0);
                     log::info!(
                         "NUM|touch|gesture|{g:?}|contact_ms={}|uptime_ms={}",
                         (at - t0) / 1000,
@@ -3196,7 +3213,9 @@ fn main() -> anyhow::Result<()> {
                         what = "tiles";
                     } else if talk.open() {
                         let before = talk.talk().state;
-                        let e = talk.touch(&g, ms);
+                        // The contact's start: a question answers only a touch that began
+                        // once it was on screen (the review of round 8).
+                        let e = talk.touch_from(&g, began.map(|t| t / 1000), ms);
                         log::info!(
                             "talk: touch on {} -> {}",
                             before.name(),
@@ -3318,6 +3337,13 @@ fn main() -> anyhow::Result<()> {
                     touch_lat = Some((t0, at, what));
                 }
             }
+        }
+        // The finger left the glass: a reply it held goes on (with at least a second left).
+        if let Some(at) = lifted.take() {
+            if talk.held() {
+                dirty = true;
+            }
+            talk.finger(false, at / 1000);
         }
         // The Sleep tile puts the touch panel to sleep; any wake brings it back.
         if idle.slept() != touch_asleep {
@@ -3480,9 +3506,10 @@ fn main() -> anyhow::Result<()> {
                         effect!(eff, ms);
                         dirty = true;
                     } else if talk.open() {
-                        // The overlay takes every press while it is open.
+                        // The overlay takes every press while it is open. A question answers
+                        // only a press that began once it was on screen (the review of round 8).
                         let before = talk.talk().state;
-                        let e = talk.press(b, ms);
+                        let e = talk.press_from(b, presses.began(b), ms);
                         log::info!(
                             "talk: {} on {} -> {}",
                             b.name(),
@@ -3659,16 +3686,23 @@ fn main() -> anyhow::Result<()> {
                 log::info!("NUM|talk|listen_again|dropped|link={link:?}");
             }
         }
-        // The overlay's own timers: listening without speech closes, an error bubble closes.
+        // The overlay's own timers: listening without speech closes, an error bubble closes, a
+        // reply's clock runs (its parts, its end; design round 8).
         let was_open = talk.open();
         if let Some(e) = talk.poll(now_ms) {
-            if matches!(e, HubEvent::ListenEnd { .. }) {
-                log::info!(
+            match &e {
+                HubEvent::ListenEnd { .. } => log::info!(
                     "NUM|talk|listen_cap|ms={}; the listen ends as a press ends it",
                     ov::LISTEN_CAP_MS
-                );
-            } else {
-                log::info!("talk: closes (no speech for {} s)", ov::SILENCE_MS / 1000);
+                ),
+                HubEvent::Talk {
+                    answer: "shown", ..
+                } => log::info!("talk: the reply was shown (its bar ran out)"),
+                HubEvent::Talk { answer: "hold", .. } => log::info!("talk: the reply is held"),
+                HubEvent::ListenStart { .. } => {
+                    log::info!("talk: the link is back, it listens again (design round 8)")
+                }
+                _ => log::info!("talk: closes (no speech for {} s)", ov::SILENCE_MS / 1000),
             }
             to_talk!(e, now_ms);
         }

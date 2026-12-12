@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fromWallTime, nextWallTime, offsetAt, wallTime } from "./wallclock.ts";
+import { fromWallTime, nextWallTime, offsetAt, timeLine, wallTime } from "./wallclock.ts";
 
 const BERLIN = "Europe/Berlin";
 const utc = (iso: string) => Date.parse(iso);
@@ -46,4 +46,21 @@ test("nextWallTime: today if still ahead, else tomorrow; weekdays skip the weeke
   );
   // Across the year.
   expect(nextWallTime(utc("2026-12-31T22:00:00Z"), 8, 0, BERLIN)).toBe(utc("2027-01-01T07:00:00Z"));
+});
+
+test("timeLine: the weekday, the local date and time, the zone and its offset now", () => {
+  expect(timeLine(Date.UTC(2026, 11, 11, 19, 24, 59), "Europe/Berlin")).toBe(
+    "Friday 2026-12-11 20:24, Europe/Berlin, UTC+01:00",
+  );
+  // Summer time, and a day that is another one in UTC.
+  expect(timeLine(Date.UTC(2026, 5, 30, 23, 5), "Europe/Berlin")).toBe(
+    "Wednesday 2026-07-01 01:05, Europe/Berlin, UTC+02:00",
+  );
+  // West of UTC, and a half hour.
+  expect(timeLine(Date.UTC(2026, 11, 11, 2, 0), "America/St_Johns")).toBe(
+    "Thursday 2026-12-10 22:30, America/St_Johns, UTC-03:30",
+  );
+  expect(timeLine(Date.UTC(2026, 11, 11, 0, 0), "UTC")).toBe(
+    "Friday 2026-12-11 00:00, UTC, UTC+00:00",
+  );
 });

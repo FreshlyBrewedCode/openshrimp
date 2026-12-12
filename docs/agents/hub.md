@@ -82,7 +82,9 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   brain/say.key           the local key openshrimp say uses (new at every start, removed at stop)
   firmware.json           what each shrimp runs, as the hub last heard it (its hello, or an update it installed)
   firmware/<board>.bin    the hub's own firmware for a board, with <board>.manifest (signed by a release
-                          key or this hub's key): what a shrimp on the lifeline may go back to
+                          key or this hub's key): what a shrimp on the lifeline may go back to.
+                          Secret-free builds only (plain `cargo build --release`), never an image
+                          built with `with-env.sh`: any paired shrimp that says it is newer gets it
   voice/                  speech to text, fetched by openshrimp voice setup for the language setting (never by the hub itself):
     parakeet-tdt-0.6b-v3-int8/  the multilingual recognizer (CC-BY-4.0: NOTICE; auto, en, de,en; 671 MB),
     fastconformer-de-int8/      the German one (CC-BY-4.0; de, de,en; 137 MB), whisper-tiny-int8/ the
@@ -402,9 +404,16 @@ than this hub …`.
     trusts that key. The `lifeline` message comes again when that changes. The owner's Yes there
     sends `update-request`, and the hub offers that image as the owner's command (a downgrade
     allowed, never below the floor).
+  - "Newer than the hub" is the shrimp's own claim: anyone holding a paired device's key can make
+    it and receive the whole image. So `<data dir>/firmware/` holds secret-free builds only, never
+    one built with `with-env.sh` (it embeds Wi-Fi and the hub's address).
+  - A simulator (its `firmware` starts with `lab`) is offered no image and its request is
+    refused ("Not for a simulator"), unless the hub runs with `--dev`.
   - The hub takes `update-request` only on the lifeline of a paired shrimp newer than it. Every
     refusal goes to the shrimp as a non-fatal `error` `update` in a few words, which its screen
-    shows, and to the log as `device desk asks for the hub's firmware: refused, …`.
+    shows, and to the log as `device desk asks for the hub's firmware: refused, …`. The log line
+    comes at most once per 10 s per device, with "(N more left out of the log)"; the shrimp hears
+    every refusal.
     - An update already under way, or a request within 10 s of the last, is turned down before
       the image is read.
     - The folder is read through a cache by size and modification time.

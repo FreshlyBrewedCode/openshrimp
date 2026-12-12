@@ -1369,7 +1369,7 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
     use crate::buttons::Button;
     use crate::control::{Control, Effect, Link, Page, Status};
     use crate::protocol::{HubMessage, MESSAGES_VERSION};
-    use crate::update::lifeline::{older, request_json, Older};
+    use crate::update::lifeline::{older, request_json, OlderState};
     use serde_json::{json, Value};
     let st = Status {
         percent: Some(80),
@@ -1392,15 +1392,23 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
     let c = ctx(&k);
     let release = "0.3.0";
     let spoken = MESSAGES_VERSION;
-    let lifeline = |at: i64| {
+    let lifeline_of = |at: i64, firmware: Value| {
         json!({ "do": "lifeline", "at": at, "message": {
-            "t": "lifeline", "v": 1, "oldest": 0, "hub": "0.2.0+abc",
-            "firmware": [
-                { "board": "s3-box", "version": "0.2.0", "order": 25, "image": "22".repeat(32) },
-                { "board": BOARD_C6, "version": "0.2.0", "order": 25, "image": sha },
-            ],
+            "t": "lifeline", "v": 1, "oldest": 0, "hub": "0.2.0+abc", "firmware": firmware,
         }})
     };
+    let lifeline = |at: i64| {
+        lifeline_of(
+            at,
+            json!([
+                { "board": "s3-box", "version": "0.2.0", "order": 25, "image": "22".repeat(32) },
+                { "board": BOARD_C6, "version": "0.2.0", "order": 25, "image": sha },
+            ]),
+        )
+    };
+    // Another image of the hub's, as after it was given a newer build of its own.
+    let other =
+        json!([{ "board": BOARD_C6, "version": "0.2.1", "order": 24, "image": "33".repeat(32) }]);
     let input = |by: &str, yes: bool, began: i64, at: i64| json!({ "do": "input", "by": by, "yes": yes, "began": began, "at": at });
     let chunk = |at: u32| json!({ "do": "chunk", "id": 7, "at": at });
     let mut steps = vec![
@@ -1421,10 +1429,19 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
         input("hold", true, 10_800, 11_600),
         json!({ "do": "refused", "at": 11_700, "words": "Hub's key not trusted" }),
         input("tap", false, 12_000, 12_100), // the statement again: dismissed, nothing to ask
+        // A new `lifeline` while the screen shows (#197's re-check): first nothing to go back to
+        // (before the shrimp trusted the hub's key), then the hub's image arrives meanwhile.
+        lifeline_of(20_000, json!([])),
+        lifeline(20_500),                    // replaces the statement on screen
+        input("tap", false, 21_000, 21_000), // dismissed: the question, seen at 21 000
+        lifeline(21_200),                    // the same again: nothing changes, the guard runs on
+        lifeline_of(21_400, other.clone()),  // another image: from the statement again
+        input("hold", true, 21_000, 21_900), // on the statement: dismissed; guard from 21 900
+        input("hold", true, 21_500, 22_300), // begun before that: nothing
+        input("hold", true, 22_400, 23_200), // Yes: the image the question names (0.2.1)
     ];
     let mut cc = Control::default();
-    let mut shown: Option<Older> = None;
-    let mut asked: Option<Older> = None;
+    let mut state = OlderState::default();
     let mut current: Option<Receiver<&'static mut FakeFlash>> = None;
     let fresh = || alloc::boxed::Box::leak(alloc::boxed::Box::new(flash()));
     for step in steps.iter_mut() {
@@ -1438,9 +1455,10 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
                     panic!("{text}")
                 };
                 let o = older(&l, spoken, BOARD_C6, &c.running, Some(release), c.floor);
-                cc.ask_older(o.clone(), now);
-                shown = Some(o);
-                asked = None;
+                // A different screen closes the open one unanswered and shows from the start.
+                if state.heard(o.clone()) {
+                    cc.ask_older(o, now);
+                }
             }
             "input" => {
                 let yes = step["yes"].as_bool().unwrap();
@@ -1452,14 +1470,17 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
                     "leave" => cc.leave(began, now),
                     other => panic!("{other}"),
                 };
+                let shown = cc.older.clone();
                 match e {
                     Effect::GoBack(true) => {
-                        let o = shown.take().unwrap();
-                        says.push(request_json(&o.back.as_ref().unwrap().image));
-                        asked = Some(o);
+                        let image = state.yes(shown.as_ref()).expect("a way back");
+                        says.push(request_json(&image.image));
                     }
-                    Effect::GoBack(false) | Effect::OlderSeen => shown = None,
+                    Effect::GoBack(false) | Effect::OlderSeen => state.done(shown.as_ref()),
                     _ => {}
+                }
+                if cc.older_open() && cc.page == Page::GoBack {
+                    state.reached_question(cc.older.as_ref());
                 }
                 // Drawn at `now`: the question's guard counts from there.
                 if cc.guarded() {
@@ -1467,10 +1488,8 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
                 }
             }
             "refused" => {
-                if let Some(o) = asked.take() {
-                    let o = o.refused(step["words"].as_str().unwrap());
-                    cc.ask_older(o.clone(), now);
-                    shown = Some(o);
+                if state.refused(step["words"].as_str().unwrap()) {
+                    cc.ask_older(state.newest.clone().unwrap(), now);
                 }
             }
             "offer" => {
@@ -1479,6 +1498,7 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
                     manifest: man.clone(),
                     origin: Origin::from_wire(step["origin"].as_str().unwrap()),
                 };
+                state.offered();
                 says.extend(on_offer(&mut current, &o, &c, fresh).to_json());
             }
             "chunk" => {
@@ -1500,11 +1520,15 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
                 .map(|j| serde_json::from_str::<Value>(j).unwrap())
                 .collect::<Vec<_>>(),
         );
-        step["screen"] = match (&shown, cc.older_open()) {
-            (Some(o), true) if cc.page == Page::Older => {
-                json!({ "page": "older", "headline": o.headline(), "detail": o.detail() })
-            }
-            (Some(o), true) => json!({ "page": "go-back", "question": o.question() }),
+        step["screen"] = match (&cc.older, cc.older_open()) {
+            (Some(o), true) if cc.page == Page::Older => json!({
+                "page": "older", "headline": o.headline(), "detail": o.detail(),
+                "back": o.back.as_ref().map(|b| hex(&b.image)),
+            }),
+            (Some(o), true) => json!({
+                "page": "go-back", "question": o.question(),
+                "back": o.back.as_ref().map(|b| hex(&b.image)),
+            }),
             _ => Value::Null,
         };
     }

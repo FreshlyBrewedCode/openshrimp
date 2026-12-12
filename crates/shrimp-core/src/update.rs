@@ -1004,6 +1004,7 @@ pub fn report_at_boot(
 #[cfg(feature = "link")]
 pub mod device;
 pub mod lifeline;
+pub mod outgoing;
 pub mod trust;
 
 #[cfg(test)]

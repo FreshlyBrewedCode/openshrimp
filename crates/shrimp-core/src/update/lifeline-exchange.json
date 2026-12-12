@@ -38,6 +38,7 @@
       },
       "says": [],
       "screen": {
+        "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "detail": "Update the hub",
         "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
         "page": "older"
@@ -50,6 +51,7 @@
       "do": "input",
       "says": [],
       "screen": {
+        "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "page": "go-back",
         "question": "Go back to the hub's firmware (0.2.0)?"
       },
@@ -62,6 +64,7 @@
       "do": "input",
       "says": [],
       "screen": {
+        "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "page": "go-back",
         "question": "Go back to the hub's firmware (0.2.0)?"
       },
@@ -74,6 +77,7 @@
       "do": "input",
       "says": [],
       "screen": {
+        "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "page": "go-back",
         "question": "Go back to the hub's firmware (0.2.0)?"
       },
@@ -86,6 +90,7 @@
       "do": "input",
       "says": [],
       "screen": {
+        "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "page": "go-back",
         "question": "Go back to the hub's firmware (0.2.0)?"
       },
@@ -98,6 +103,7 @@
       "do": "input",
       "says": [],
       "screen": {
+        "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "page": "go-back",
         "question": "Go back to the hub's firmware (0.2.0)?"
       },
@@ -189,6 +195,7 @@
       },
       "says": [],
       "screen": {
+        "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "detail": "Update the hub",
         "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
         "page": "older"
@@ -201,6 +208,7 @@
       "do": "input",
       "says": [],
       "screen": {
+        "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "page": "go-back",
         "question": "Go back to the hub's firmware (0.2.0)?"
       },
@@ -225,6 +233,7 @@
       "do": "refused",
       "says": [],
       "screen": {
+        "back": null,
         "detail": "Hub's key not trusted",
         "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
         "page": "older"
@@ -239,6 +248,163 @@
       "says": [],
       "screen": null,
       "yes": false
+    },
+    {
+      "at": 20000,
+      "do": "lifeline",
+      "message": {
+        "firmware": [],
+        "hub": "0.2.0+abc",
+        "oldest": 0,
+        "t": "lifeline",
+        "v": 1
+      },
+      "says": [],
+      "screen": {
+        "back": null,
+        "detail": "Update the hub",
+        "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
+        "page": "older"
+      }
+    },
+    {
+      "at": 20500,
+      "do": "lifeline",
+      "message": {
+        "firmware": [
+          {
+            "board": "s3-box",
+            "image": "2222222222222222222222222222222222222222222222222222222222222222",
+            "order": 25,
+            "version": "0.2.0"
+          },
+          {
+            "board": "c6-amoled-2.16",
+            "image": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
+            "order": 25,
+            "version": "0.2.0"
+          }
+        ],
+        "hub": "0.2.0+abc",
+        "oldest": 0,
+        "t": "lifeline",
+        "v": 1
+      },
+      "says": [],
+      "screen": {
+        "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
+        "detail": "Update the hub",
+        "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
+        "page": "older"
+      }
+    },
+    {
+      "at": 21000,
+      "began": 21000,
+      "by": "tap",
+      "do": "input",
+      "says": [],
+      "screen": {
+        "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
+        "page": "go-back",
+        "question": "Go back to the hub's firmware (0.2.0)?"
+      },
+      "yes": false
+    },
+    {
+      "at": 21200,
+      "do": "lifeline",
+      "message": {
+        "firmware": [
+          {
+            "board": "s3-box",
+            "image": "2222222222222222222222222222222222222222222222222222222222222222",
+            "order": 25,
+            "version": "0.2.0"
+          },
+          {
+            "board": "c6-amoled-2.16",
+            "image": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
+            "order": 25,
+            "version": "0.2.0"
+          }
+        ],
+        "hub": "0.2.0+abc",
+        "oldest": 0,
+        "t": "lifeline",
+        "v": 1
+      },
+      "says": [],
+      "screen": {
+        "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
+        "page": "go-back",
+        "question": "Go back to the hub's firmware (0.2.0)?"
+      }
+    },
+    {
+      "at": 21400,
+      "do": "lifeline",
+      "message": {
+        "firmware": [
+          {
+            "board": "c6-amoled-2.16",
+            "image": "3333333333333333333333333333333333333333333333333333333333333333",
+            "order": 24,
+            "version": "0.2.1"
+          }
+        ],
+        "hub": "0.2.0+abc",
+        "oldest": 0,
+        "t": "lifeline",
+        "v": 1
+      },
+      "says": [],
+      "screen": {
+        "back": "3333333333333333333333333333333333333333333333333333333333333333",
+        "detail": "Update the hub",
+        "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
+        "page": "older"
+      }
+    },
+    {
+      "at": 21900,
+      "began": 21000,
+      "by": "hold",
+      "do": "input",
+      "says": [],
+      "screen": {
+        "back": "3333333333333333333333333333333333333333333333333333333333333333",
+        "page": "go-back",
+        "question": "Go back to the hub's firmware (0.2.1)?"
+      },
+      "yes": true
+    },
+    {
+      "at": 22300,
+      "began": 21500,
+      "by": "hold",
+      "do": "input",
+      "says": [],
+      "screen": {
+        "back": "3333333333333333333333333333333333333333333333333333333333333333",
+        "page": "go-back",
+        "question": "Go back to the hub's firmware (0.2.1)?"
+      },
+      "yes": true
+    },
+    {
+      "at": 23200,
+      "began": 22400,
+      "by": "hold",
+      "do": "input",
+      "says": [
+        {
+          "image": "3333333333333333333333333333333333333333333333333333333333333333",
+          "t": "update-request"
+        }
+      ],
+      "screen": null,
+      "yes": true
     }
   ]
 }

@@ -304,7 +304,7 @@ export class FakeReceiver {
           (i) => i.board === this.board && i.order >= this.floor && i.image !== this.running.sha256,
         ) ?? null)
       : null;
-    this.older = {
+    const next: OlderScreen = {
       page: "older",
       headline: hubBehind
         ? `Your hub is older (${hub}) than this shrimp${shrimp}`
@@ -314,7 +314,11 @@ export class FakeReceiver {
       back,
       shown: at,
     };
-    this.askedBack = null;
+    // A different screen replaces the one on display, from its statement (the core's
+    // `OlderState::heard`); the same again changes nothing.
+    const says = (o: OlderScreen) => JSON.stringify([o.headline, o.detail, o.question, o.back]);
+    if (this.older && says(this.older) === says(next)) return;
+    this.older = next;
   }
 
   /**

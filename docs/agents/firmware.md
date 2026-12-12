@@ -1414,6 +1414,15 @@ loop in `main.rs`):
     way, the trust question, then this one. One that is outranked closes unanswered
     (`Control::give_way`).
   - it also waits until no button is down and no finger is on the glass.
+- **A new `lifeline` while the screen is open** (`lifeline::OlderState`): when what the hub
+  says changes, the open screen closes unanswered and the new one shows, with the guard
+  restarted. The Yes asks for exactly the image the question showed (`OlderState::yes`), and
+  dismissing a screen that is no longer the newest keeps the newer news (`OlderState::done`).
+- **What may go out** (`shrimp_core::update::outgoing::gate`, called through `may_send` in
+  `main.rs`): trust answers and `update-report` wait until the pinned hub has answered (`welcome`
+  or `lifeline`); `update-state` is dropped before that; `update-request` goes out only on the
+  lifeline. So the trust answer reaches the hub on the lifeline too, which the hub needs before
+  it lists an image signed by its own key.
 - **Its Yes** sends `update-request`, and the hub's offer runs through every check as ever.
   When the hub turns it down (a non-fatal `error` `update`, `Effect::UpdateRefused`), the
   statement shows again with the hub's words in place of "Update the hub"
@@ -1481,6 +1490,10 @@ nix develop -c ./with-env.sh ./flash.sh --monitor $PORT 600   # log only (the mo
 nix develop -c ./with-env.sh ./flash.sh --send key $PORT 10   # a serial command, then 10 s of log (no reset)
 nix develop -c ./image.sh <out.bin>                           # the image for an update over the air, checked
 ```
+
+An image for the hub's `<data dir>/firmware/` (what a shrimp on the lifeline may go back to) is
+always a plain `cargo build --release`, never one built with `with-env.sh`: the hub hands it to
+any paired shrimp that says it is newer.
 
 **No secrets by default:** `cargo build --release` alone makes an image with no Wi-Fi and no hub
 URL in it; the board reads them from NVS ([Setup over USB](#setup-over-usb)). CI needs no dummy

@@ -178,6 +178,38 @@ export function answerOlder(
   };
 }
 
+/** Where the link to the hub stands (`outgoing::LinkState`). */
+export type LinkStanding = "down" | "opening" | "hello" | "lifeline" | "live";
+/** A message about updates the device wants to send (`outgoing::Outgoing`). */
+export type Outgoing = "trust-answer" | "update-request" | "update-state" | "update-report";
+/** What to do with it (`outgoing::Gate`): send it, keep it for a later link, or never. */
+export type Gate = "send" | "hold" | "drop";
+
+/**
+ * Whether `m` may go out now (the core's `outgoing::gate`; the tests check every case against
+ * `lifeline-vectors.json`, so the simulator and the board cannot drift). Only the encrypted link
+ * to the pinned hub carries them. A trust answer and the report wait for the hub's answer to
+ * `hello`, then go out welcomed or on the lifeline alike. An offer's answers go out then too.
+ * `update-request` goes out on the lifeline only.
+ */
+export function outgoing(
+  link: LinkStanding,
+  peer: { encrypted: boolean; pinned: boolean },
+  m: Outgoing,
+): Gate {
+  const toPin = peer.encrypted && peer.pinned;
+  const answered = link === "lifeline" || link === "live";
+  switch (m) {
+    case "trust-answer":
+    case "update-report":
+      return toPin && answered ? "send" : "hold";
+    case "update-state":
+      return toPin && answered ? "send" : "drop";
+    case "update-request":
+      return toPin && link === "lifeline" ? "send" : "drop";
+  }
+}
+
 /** The device's own full screens in the core's order (`control::FullScreen::ORDER`; the tests
  * check it against `lifeline-vectors.json`): an earlier one wins over a later one. */
 export const FULL_SCREENS = ["safe", "updating", "trust", "older"] as const;

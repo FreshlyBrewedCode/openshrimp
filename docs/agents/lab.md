@@ -207,8 +207,11 @@ overrides it. `?bare` shows just the screen.
   plus 500 ms counts. A long press of the right button (the whole hold) sends `update-request`.
   A tap may say No but never Yes. The long middle press or a flick up says No. The trust question
   comes first: the core's order of full screens (`FULL_SCREENS`). When the hub turns the Yes
-  down, the screen shows again with its words. The simulator takes no firmware: the offer that
-  follows is ignored. The rules are checked against the core's `lifeline-vectors.json`, and the
+  down, the screen shows again with its words. A new `lifeline` that says something else
+  replaces the open screen (the guard restarts). The simulator takes no firmware: the offer that
+  follows is ignored. The hub lists no way back to a simulator and refuses its ask unless it runs
+  with `--dev`. Trust answers and `update-request` go out only when the core's `outgoing` rule
+  says so (the same vectors). The rules are checked against the core's `lifeline-vectors.json`, and the
   core's recorded `lifeline-exchange.json` is played through them.
 - **Status line** (right side): _Connected to the hub · encrypted · n widgets_ (or _not
   encrypted_ on version 2), _Connecting …_, _Lost the hub,

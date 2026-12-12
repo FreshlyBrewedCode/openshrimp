@@ -192,6 +192,7 @@ export const REFUSED = {
   untrusted: "Hub's key not trusted",
   unreadable: "Image does not read",
   notOffered: "Hub can't offer it",
+  simulator: "Not for a simulator",
 } as const;
 
 /** The core's `lifeline::WORDS_CHARS`: what fits on the line (the tests check both). */
@@ -361,6 +362,8 @@ export class Updates {
 
   /** When each shrimp (by device key) last asked for the hub's firmware. */
   private asked = new Map<string, number>();
+  /** Shrimps told "not yet" in the log since their last request that counted: once each. */
+  private toldTooSoon = new Set<string>();
 
   /**
    * A shrimp asks for the hub's firmware (`update-request`): the owner said Yes on its panel to
@@ -382,12 +385,17 @@ export class Updates {
     const now = this.clock.now();
     const last = this.asked.get(peer.key);
     if (last !== undefined && now - last < REQUEST_MS) {
-      this.log(
-        `device ${name} asks for the hub's firmware again within ${REQUEST_MS / 1000} s: not yet`,
-      );
+      // One line until a request counts again: a shrimp that keeps asking does not flood the log.
+      if (!this.toldTooSoon.has(peer.key)) {
+        this.toldTooSoon.add(peer.key);
+        this.log(
+          `device ${name} asks for the hub's firmware again within ${REQUEST_MS / 1000} s: not yet (said once)`,
+        );
+      }
       return REFUSED.tooSoon;
     }
     this.asked.set(peer.key, now);
+    this.toldTooSoon.delete(peer.key);
     const found = this.hubFirmware?.find(m.image) ?? null;
     if (!found) {
       this.log(

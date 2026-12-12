@@ -437,6 +437,16 @@ field, a requirement or a constant changes. A decision changes that one place. D
 - **Pinned byte for byte too** (after #197's review): the Noise protocol names and the prologue,
   one sign-in payload, the manifest's context and signed length. A message that disappears from
   the file fails the test, it is never skipped.
+- **What going back gives away** (after #197's re-check): "newer than the hub" is the shrimp's
+  own claim. Anyone holding a paired device's key, a paired simulator included, can make it and
+  receive the whole image in `<data dir>/firmware/`. So that folder holds secret-free builds
+  only, never an image built with `with-env.sh`. A simulator (`firmware` starting with `lab`)
+  gets no image unless the hub runs with `--dev`.
+- **One rule for what may go out** (after #197's re-check): whether a trust answer,
+  `update-request`, `update-state` or `update-report` may go out in a link state is one pure
+  function, `shrimp_core::update::outgoing::gate` (send, hold or drop). The firmware calls it.
+  The lab mirrors it and checks every case against the core's shared vectors, so a gap like the
+  trust answer the board kept back on the lifeline fails the gate.
 - **Who may say Yes to going back** (after #197's review): "Go back to the hub's firmware?" is a
   question that matters, guarded like the trust question (`Page::matters`). A tap may say No but
   never Yes (`QUESTION_YES_BY_TAP`: **the driver's choice, awaiting the user's**). The hub takes

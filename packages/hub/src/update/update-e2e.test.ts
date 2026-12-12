@@ -1071,6 +1071,45 @@ describe("review #197", () => {
     );
   });
 
+  test("a simulator hears none of the hub's images, and its ask is refused, unless the hub runs with --dev", async () => {
+    // "Newer than the hub" is the device's own claim: the owner's builds do not go to a
+    // simulator (`firmware` `lab…`) that makes it.
+    const fw = hubFirmwareDir({ version: "0.2.0", order: 0 });
+    const e = await setup({
+      running: { order: 3, sha256: "11".repeat(32) },
+      helloExtra: {
+        v: PROTOCOL_VERSION + 2,
+        firmware: "lab-sim",
+        image: "11".repeat(32),
+        order: 3,
+      },
+      hubFirmware: (k) => {
+        fw.sign(k.seed);
+        return new HubFirmware(fw.dir, () => ({ release: [], hub: k.public }));
+      },
+    });
+    expect(lifelineOf(e.board).every((m) => m.firmware.length === 0)).toBe(true);
+    e.board.sayRaw({ t: "update-request", image: fw.sha256 });
+    await settle(5);
+    expect(errorsOf(e.board).at(-1)?.message).toBe(REFUSED.simulator);
+    expect(e.board.fromHub.some((m) => m.t === "update")).toBe(false);
+  });
+
+  test("a shrimp that keeps asking hears every refusal, the log says it once a while", async () => {
+    const { e, fw } = await newerShrimp();
+    const before = e.log.length;
+    for (let i = 0; i < 20; i++) e.board.sayRaw({ t: "update-request", image: fw.sha256 });
+    await settle(20);
+    expect(errorsOf(e.board).filter((m) => m.code === "update")).toHaveLength(20);
+    const lines = e.log.slice(before).filter((l) => l.includes("asks for the hub's firmware"));
+    expect(lines).toHaveLength(1);
+    // After the window: one more line, with how many it left out.
+    e.clock.advance(REQUEST_MS);
+    e.board.sayRaw({ t: "update-request", image: fw.sha256 });
+    await settle(5);
+    expect(e.log.at(-1)).toContain("(19 more left out of the log)");
+  });
+
   test("the phone app shows a shrimp on the lifeline as connected for updates only", async () => {
     const e = await setup({ trustHub: false, helloExtra: { v: PROTOCOL_VERSION + 2 } });
     const state = new OwnerState({ hub: e.hub } as unknown as StateSources);

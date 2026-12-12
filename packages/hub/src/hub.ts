@@ -66,7 +66,7 @@ import { AttentionOrder, DEFAULT_ORDER, type OrderSettings } from "./order.ts";
 import { RefusalLog } from "./refusal-log.ts";
 import { isSimulator } from "./devices.ts";
 import type { VoiceInput } from "./voice/voice.ts";
-import { REFUSED, type UpdatePeer } from "./update/updates.ts";
+import { REFUSED, REQUEST_MS, type UpdatePeer } from "./update/updates.ts";
 
 /** At most one patch per widget per this many ms (≤ 2/s); the last value wins. */
 export const PATCH_INTERVAL_MS = 500;
@@ -1291,7 +1291,7 @@ export class Hub {
   private sendLifeline(d: Session, always: boolean) {
     const peer = this.updatePeer(d);
     const firmware =
-      peer && d.lifeline && d.lifeline.v > PROTOCOL_VERSION
+      peer && d.lifeline && d.lifeline.v > PROTOCOL_VERSION && this.servesImages(d)
         ? (this.updateHooks?.lifelineImages?.(peer.key) ?? [])
         : [];
     const list = JSON.stringify(firmware);
@@ -1510,17 +1510,49 @@ export class Hub {
     if (!d.lifeline || d.lifeline.v <= PROTOCOL_VERSION)
       return this.refuseRequest(d, ONLY_NEWER, "it is not newer than the hub");
     if (!this.updatePeer(d)) return this.refuseRequest(d, REFUSED.notPaired, "it is not paired");
+    if (!this.servesImages(d))
+      return this.refuseRequest(
+        d,
+        REFUSED.simulator,
+        "a simulator gets the hub's firmware only from a hub run with --dev",
+      );
     if (!this.updateHooks?.request)
       return this.refuseRequest(d, REFUSED.none, "the hub offers none");
     const why = this.updateHooks.request(d.id, m);
     if (why) this.error(d, "update", why);
   }
 
-  /** An `update-request` the hub turns down: the shrimp hears `why`, the log `log`. */
+  /**
+   * Whether the hub's own images go to this device on the lifeline. "Newer than the hub" is the
+   * device's own claim, and the images are the owner's builds: a simulator (`firmware` `lab…`,
+   * devices.ts `isSimulator`) gets none unless the hub runs with `--dev`.
+   */
+  private servesImages(d: Session): boolean {
+    return this.signIn.dev || !isSimulator(d.lifeline ?? d.hello ?? {});
+  }
+
+  /** When the log last said a device's `update-request` was refused (by key, or connection),
+   * and how many it left out since. */
+  private refusalsLogged = new Map<string, { at: number; quiet: number }>();
+
+  /**
+   * An `update-request` the hub turns down: the shrimp hears `why` every time, the log `log` at
+   * most once per {@link REQUEST_MS} per device (with how many it left out).
+   */
   private refuseRequest(d: Session, why: string, log: string) {
-    this.log(
-      `device ${d.who ? describeDevice(d.who) : `#${d.id}`} asks for the hub's firmware: refused, ${log}`,
-    );
+    const key = d.who?.key ?? `#${d.id}`;
+    const now = this.clock.now();
+    const was = this.refusalsLogged.get(key);
+    if (!was || now - was.at >= REQUEST_MS) {
+      const more = was?.quiet ? ` (${was.quiet} more left out of the log)` : "";
+      this.log(
+        `device ${d.who ? describeDevice(d.who) : `#${d.id}`} asks for the hub's firmware: refused, ${log}${more}`,
+      );
+      if (this.refusalsLogged.size >= 256)
+        for (const [k, v] of this.refusalsLogged)
+          if (now - v.at >= REQUEST_MS) this.refusalsLogged.delete(k);
+      this.refusalsLogged.set(key, { at: now, quiet: 0 });
+    } else was.quiet++;
     this.error(d, "update", why);
   }
 

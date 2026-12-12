@@ -34,6 +34,7 @@ import {
   olderHeadline,
   olderOf,
   olderQuestion,
+  outgoing,
   plainVersion,
   plainWords,
   refusedOlder,
@@ -152,6 +153,16 @@ describe("the rules (the core's)", () => {
     for (const [hub, said] of v.helloVersion) expect([hub, helloVersion(hub)]).toEqual([hub, said]);
     for (const [x, y] of v.plainVersion) expect([x, plainVersion(x)]).toEqual([x, y]);
     for (const [x, y] of v.plainWords) expect([x, plainWords(x)]).toEqual([x, y]);
+    // What may go out in which link state: every case of the core's `outgoing::gate`.
+    expect(v.outgoing.length).toBe(5 * 3 * 4);
+    for (const [link, encrypted, pinned, m, gate] of v.outgoing)
+      expect([link, encrypted, pinned, m, outgoing(link, { encrypted, pinned }, m)]).toEqual([
+        link,
+        encrypted,
+        pinned,
+        m,
+        gate,
+      ]);
     expect(v.order).toEqual([...FULL_SCREENS]);
     for (const [wanted, first] of v.fullScreen)
       expect([wanted, fullScreen(wanted)]).toEqual([wanted, first]);
@@ -191,14 +202,14 @@ describe("the rules (the core's)", () => {
     for (const step of x.steps) {
       let says: unknown[] = [];
       switch (step.do) {
-        case "lifeline":
-          s = {
-            view: olderOf(step.message, x.device.spoken, running),
-            page: "older",
-            shown: step.at,
-          };
-          asked = null;
+        case "lifeline": {
+          // A different screen replaces the one on display, from its statement (the client's
+          // rule); the same again changes nothing.
+          const view = olderOf(step.message, x.device.spoken, running);
+          if (JSON.stringify(s?.view) !== JSON.stringify(view))
+            s = { view, page: "older", shown: step.at };
           break;
+        }
         case "input": {
           const r = answerOlder(s, { by: step.by, yes: step.yes, began: step.began }, step.at);
           if (r.request) {
@@ -225,8 +236,17 @@ describe("the rules (the core's)", () => {
         s === null
           ? null
           : s.page === "older"
-            ? { page: "older", headline: olderHeadline(s.view), detail: olderDetail(s.view) }
-            : { page: "go-back", question: olderQuestion(s.view) };
+            ? {
+                page: "older",
+                headline: olderHeadline(s.view),
+                detail: olderDetail(s.view),
+                back: s.view.back?.image ?? null,
+              }
+            : {
+                page: "go-back",
+                question: olderQuestion(s.view),
+                back: s.view.back?.image ?? null,
+              };
       expect({ step: step.do, at: step.at, screen, says }).toEqual({
         step: step.do,
         at: step.at,
@@ -261,7 +281,7 @@ function memoryStorage(): SeedStorage {
 
 /** A hub with its own firmware for the C6 board (signed with its firmware key), and a simulator
  * that speaks `protocol`, paired with it as a person pairs. */
-async function rig(protocol: number) {
+async function rig(protocol: number, o: { dev?: boolean } = {}) {
   const dirs = { config: temp("config"), data: temp("data") };
   const lines: string[] = [];
   const secrets = new MemorySecretStore();
@@ -289,6 +309,7 @@ async function rig(protocol: number) {
     log: (l) => lines.push(l),
     version: "0.2.0",
     signInFailDelayMs: 10,
+    ...(o.dev ? { dev: true } : {}),
   });
   cleanups.push(() => serving.stop());
   const url = `ws://127.0.0.1:${serving.port}/device`;
@@ -341,7 +362,8 @@ async function rig(protocol: number) {
 
 describe("the simulator against a real hub", () => {
   test("a newer shrimp is kept on the lifeline: 'Your hub is older', and Yes asks for the hub's firmware", async () => {
-    const r = await rig(PROTOCOL_VERSION + 2);
+    // A simulator gets the hub's images only from a hub run with --dev (see the next test).
+    const r = await rig(PROTOCOL_VERSION + 2, { dev: true });
     // Pairing brought the hub's firmware key: the trust question comes first (the core's order
     // of the full screens). Until the Yes the hub lists none of the images its key signed.
     const t = await r.until("the trust question", (x) => x.trust !== null && x.older !== null);
@@ -382,6 +404,19 @@ describe("the simulator against a real hub", () => {
     expect(r.lines.some((l) => l.includes("desk-sim asks for the hub's firmware 0.2.0"))).toBe(
       true,
     );
+  });
+
+  test("without --dev the hub sends a simulator none of its images: no way back, the ask refused", async () => {
+    const r = await rig(PROTOCOL_VERSION + 2);
+    const t = await r.until("the trust question", (x) => x.trust !== null && x.older !== null);
+    expect(r.client.answerTrust(true, t.trust!.shown + QUESTION_GUARD_MS, "hold")).toBe(true);
+    // Its Yes to the key is heard (the hub logs it); the list stays empty all the same.
+    const deadline = Date.now() + 3000;
+    while (!r.lines.some((l) => l.includes("desk-sim trusts key id")) && Date.now() < deadline)
+      await Bun.sleep(20);
+    expect(r.lines.some((l) => l.includes("desk-sim trusts key id"))).toBe(true);
+    await Bun.sleep(100);
+    expect(r.client.getState().older!.view.back).toBeNull();
   });
 
   test("a shrimp one version off (N−1) is served fully: no screen", async () => {

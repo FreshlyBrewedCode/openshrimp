@@ -113,6 +113,7 @@ use shrimp_core::touch::rules::{
 use shrimp_core::touch::target::{self as touch_target, Target as TouchTarget};
 use shrimp_core::touch::{live as touch_live, Gesture, Touch};
 use shrimp_core::update::lifeline::{self, Older};
+use shrimp_core::update::outgoing::{self, Outgoing};
 use shrimp_core::update::trust::{self as fw_trust, Bound, Trust, Via};
 use shrimp_core::widget::Widget;
 
@@ -286,6 +287,23 @@ pub enum Event {
     Touch(Touch, i64),
     /// Serial command `touch …`: a gesture as if a finger made it (a contact down first).
     TouchSim(Gesture),
+}
+
+/// Whether the core lets `m` out now (`outgoing::gate`, the lab checks its copy against the same
+/// rule): the link `n` as it stands, at `link`, on the lifeline or not, to the pinned hub or not.
+fn may_send(link: Link, on_lifeline: bool, n: &net::Net, pinned: bool, m: Outgoing) -> bool {
+    let state = match link {
+        Link::Down => outgoing::LinkState::Down,
+        Link::Challenge(_) | Link::Handshake => outgoing::LinkState::Opening,
+        Link::Hello if on_lifeline => outgoing::LinkState::Lifeline,
+        Link::Hello => outgoing::LinkState::Hello,
+        Link::Live => outgoing::LinkState::Live,
+    };
+    let peer = outgoing::Peer {
+        encrypted: n.encrypted(),
+        pinned: pinned && n.asks == Attempt::Connect,
+    };
+    outgoing::gate(state, peer, m) == outgoing::Gate::Send
 }
 
 /// The generation [`Event::Local`] messages pass as.
@@ -545,6 +563,9 @@ struct Locals {
     /// "Your hub is older …" or "Go back to the hub's firmware (x)?", as the control centre
     /// last asked it ([`Control::question`]).
     older: Option<Widget>,
+    /// What [`Locals::older`] was made from: the page and the screen it says (a new `lifeline`
+    /// or the hub's refusal changes the words under the same id).
+    older_of: Option<(Page, Option<Older>)>,
 }
 
 impl Locals {
@@ -588,8 +609,12 @@ impl Locals {
                 } else {
                     control::GO_BACK
                 };
-                if self.older.as_ref().is_none_or(|w| w.id != id) {
+                let of = (cc.page, cc.older.clone());
+                if self.older.as_ref().is_none_or(|w| w.id != id)
+                    || self.older_of.as_ref() != Some(&of)
+                {
                     self.older = cc.question(None);
+                    self.older_of = Some(of);
                 }
                 self.older.as_ref().unwrap_or(&self.confirm)
             }
@@ -800,6 +825,7 @@ fn main() -> anyhow::Result<()> {
             control::trust_widget("", false, &[0; 8]),
         ),
         older: None,
+        older_of: None,
     };
     // The title card (#147): the orange shrimp and the word, before anything is connected. In
     // safe mode its safe state (#105), for the whole boot.
@@ -1195,16 +1221,16 @@ fn main() -> anyhow::Result<()> {
     let mut spoken = MESSAGES_VERSION;
     // It stays until it is dismissed (no way back) or its question is answered; closed any other
     // way (the screen going off, something earlier in `control::FullScreen` taking the screen) it
-    // shows again, at the step it had reached.
-    let mut older: Option<Older> = None;
+    // shows again, at the step it had reached. The newest screen, the step, and the screen a Yes
+    // was said on are the core's (`lifeline::OlderState`): an answer is about what showed.
+    let mut olders = lifeline::OlderState::default();
     let mut older_shown = false;
-    let mut older_go_back = false;
     let mut older_told = false;
+    // On the lifeline (a `lifeline` heard on this link): what may go out is the core's
+    // (`outgoing::gate`), with the link at `Hello` for good there.
+    let mut on_lifeline = false;
     // The hub's image the owner said Yes to: `update-request` goes out after the presses.
     let mut go_back: Option<lifeline::HubImage> = None;
-    // The screen the owner said Yes on, until the hub offers the image or turns it down (then it
-    // shows again with the hub's words: a Yes never does nothing in silence).
-    let mut asked_back: Option<Older> = None;
     // The question's first showing woke the screen (news); a later one does not.
     let mut trust_told = false;
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
@@ -1631,20 +1657,21 @@ fn main() -> anyhow::Result<()> {
                 }
                 // "Go back to the hub's firmware?" answered on the device: Yes asks the hub for it
                 // (sent once the presses are handled); No changes nothing.
+                // The answer is about the screen it was given on (`cc.older`), not a newer one.
                 CcEffect::GoBack(yes) => {
                     log::info!("lifeline: go back: {}", if yes { "Yes" } else { "No" });
                     older_shown = false;
-                    let o = older.take();
                     if yes {
-                        asked_back = o.clone();
-                        go_back = o.and_then(|o| o.back);
+                        go_back = olders.yes(cc.older.as_ref());
                         deferred = Some(CcEffect::GoBack(true));
+                    } else {
+                        olders.done(cc.older.as_ref());
                     }
                 }
                 CcEffect::OlderSeen => {
                     log::info!("lifeline: \"Your hub is older\" dismissed");
                     older_shown = false;
-                    older = None;
+                    olders.done(cc.older.as_ref());
                 }
                 // Only the person on the device answers (a hold, a tap on No, or leaving on
                 // purpose): keep the key for the hub that asked, if it is still the pinned one.
@@ -1679,23 +1706,24 @@ fn main() -> anyhow::Result<()> {
         // Updates (ADR 0015): a transfer the hub left, this image's proof (it may restart into
         // the slot before here), and the report the hub is owed, on the encrypted link to the
         // pinned hub only.
+        let pinned = keys.pin.is_some();
         for m in ota.tick(redraws + os_frames, safe_card.is_some(), keys.pin.as_ref()) {
             if let Some(n) = net.as_mut() {
-                n.send(&m);
+                if may_send(link, on_lifeline, n, pinned, Outgoing::UpdateState) {
+                    n.send(&m);
+                }
             }
         }
         if let Some(n) = net.as_mut() {
-            let live = link == Link::Live
-                && n.encrypted()
-                && n.asks == Attempt::Connect
-                && keys.pin.is_some();
-            if let Some(r) = ota.report_due(live) {
+            let report = may_send(link, on_lifeline, n, pinned, Outgoing::UpdateReport);
+            if let Some(r) = ota.report_due(report) {
                 if n.send(&r) {
                     ota.reported(keys.pin.as_ref());
                 }
             }
-            // The trust question's answers, for the pinned hub only.
-            if live {
+            // The trust question's answers, for the pinned hub only: welcomed, or on the
+            // lifeline (where they bring the hub's own firmware into its list).
+            if may_send(link, on_lifeline, n, pinned, Outgoing::TrustAnswer) {
                 for r in trust.take_replies() {
                     n.send(&r.to_json());
                 }
@@ -2317,8 +2345,17 @@ fn main() -> anyhow::Result<()> {
                             },
                             // The binary kind: an image chunk (ADR 0015); another is ignored.
                             Some(Kind::Binary) => {
+                                let out = may_send(
+                                    link,
+                                    on_lifeline,
+                                    n,
+                                    keys.pin.is_some(),
+                                    Outgoing::UpdateState,
+                                );
                                 for m in ota.chunk(&frame, keys.pin.as_ref()) {
-                                    n.send(&m);
+                                    if out {
+                                        n.send(&m);
+                                    }
                                 }
                                 if ota.take_started() {
                                     idle.news(News::Attention, now_us() / 1000);
@@ -2360,10 +2397,9 @@ fn main() -> anyhow::Result<()> {
                     let done = *done;
                     spoken = hello_version(done.hub_v);
                     // A new link: what the last one said about versions no longer holds.
-                    older = None;
-                    older_go_back = false;
+                    olders = lifeline::OlderState::default();
                     older_told = false;
-                    asked_back = None;
+                    on_lifeline = false;
                     if cc.older_open() {
                         cc.close();
                     }
@@ -2577,7 +2613,7 @@ fn main() -> anyhow::Result<()> {
                         }
                         Effect::Update(offer) => {
                             // The Yes to going back was heard: the offer is the answer.
-                            asked_back = None;
+                            olders.offered();
                             // Only from the pinned hub over the encrypted link (`NK`): the
                             // device's own hub. The hub never offers on version 2.
                             if g != LOCAL
@@ -2593,8 +2629,17 @@ fn main() -> anyhow::Result<()> {
                                 // An update waits for idle (ADR 0015): not mid-listen or
                                 // mid-talk (a new offer is refused `busy`).
                                 let idle = !talk.open() && capture.sink().is_none();
+                                let out = may_send(
+                                    link,
+                                    on_lifeline,
+                                    n,
+                                    keys.pin.is_some(),
+                                    Outgoing::UpdateState,
+                                );
                                 for m in ota.offer(offer, keys.pin.as_ref(), usb, pct, idle) {
-                                    n.send(&m);
+                                    if out {
+                                        n.send(&m);
+                                    }
                                 }
                             } else {
                                 log::warn!("hub: an update offer outside the encrypted link to the pinned hub; ignored");
@@ -2629,9 +2674,12 @@ fn main() -> anyhow::Result<()> {
                                     ))
                                 );
                                 why = Why::Refused("version".into());
-                                if older.as_ref() != Some(&o) {
-                                    older = Some(o);
-                                    older_go_back = false;
+                                on_lifeline = true;
+                                // A different screen: one on display closes unanswered and shows
+                                // again from its statement (its guard starts again).
+                                if olders.heard(o) && cc.older_open() {
+                                    log::info!("lifeline: a new lifeline replaces the screen");
+                                    cc.close();
                                 }
                                 dirty = true;
                             } else {
@@ -2655,8 +2703,17 @@ fn main() -> anyhow::Result<()> {
                             dirty = true;
                         }
                         Effect::UpdateCancel(id) => {
+                            let out = may_send(
+                                link,
+                                on_lifeline,
+                                n,
+                                keys.pin.is_some(),
+                                Outgoing::UpdateState,
+                            );
                             for m in ota.cancel(id, keys.pin.as_ref()) {
-                                n.send(&m);
+                                if out {
+                                    n.send(&m);
+                                }
                             }
                             dirty = true;
                         }
@@ -2675,12 +2732,15 @@ fn main() -> anyhow::Result<()> {
                         }
                         Effect::UpdateRefused(words) => {
                             // The hub turned the Yes to going back down: the screen says why.
-                            if let Some(o) = asked_back.take() {
-                                let o = o.refused(&words);
-                                log::info!("lifeline: the hub turned the Yes down: {}", o.detail());
-                                older = Some(o);
+                            if olders.refused(&words) {
+                                log::info!(
+                                    "lifeline: the hub turned the Yes down: {}",
+                                    olders.newest.as_ref().map_or(String::new(), |o| o.detail())
+                                );
+                                if cc.older_open() {
+                                    cc.close();
+                                }
                                 older_shown = false;
-                                older_go_back = false;
                                 older_told = false;
                                 dirty = true;
                             }
@@ -3298,7 +3358,7 @@ fn main() -> anyhow::Result<()> {
             if trust.question().is_some() {
                 wanted.push(control::FullScreen::Trust);
             }
-            if older.is_some() {
+            if olders.newest.is_some() {
                 wanted.push(control::FullScreen::Older);
             }
             control::full_screen(&wanted)
@@ -3311,16 +3371,16 @@ fn main() -> anyhow::Result<()> {
         // "Your hub is older …" (ADR 0015, section 5): full screen when it is its turn, only while
         // no button is down and no finger is on the glass; at the question if it got that far.
         if older_shown && cc.older_open() && cc.page == Page::GoBack {
-            older_go_back = true;
+            olders.reached_question(cc.older.as_ref());
         }
         if older_shown && !cc.older_open() {
             older_shown = false;
-            if older.is_some() {
+            if olders.newest.is_some() {
                 log::info!("lifeline: the screen closed unanswered; it shows again");
             }
             dirty = true;
         }
-        if let Some(o) = older.as_ref() {
+        if let Some(o) = olders.newest.as_ref() {
             if !older_shown
                 && first == Some(control::FullScreen::Older)
                 && (!older_told || (panel_awake && idle.lit(now_ms)))
@@ -3333,7 +3393,7 @@ fn main() -> anyhow::Result<()> {
                 && touch_t0.is_none_or(|t| now - t > 5_000_000)
                 && !matches!(cc.page, Page::Confirm | Page::Forget)
             {
-                if older_go_back {
+                if olders.at_question {
                     log::info!("lifeline: asks again \"Go back to the hub's firmware?\"");
                     cc.ask_go_back(o.clone(), now_ms);
                 } else {
@@ -3729,7 +3789,15 @@ fn main() -> anyhow::Result<()> {
             Some(CcEffect::GoBack(_)) => {
                 let back = go_back.take();
                 match (back.as_ref(), net.as_mut()) {
-                    (Some(b), Some(n)) if n.encrypted() && link == Link::Hello => {
+                    (Some(b), Some(n))
+                        if may_send(
+                            link,
+                            on_lifeline,
+                            n,
+                            keys.pin.is_some(),
+                            Outgoing::UpdateRequest,
+                        ) =>
+                    {
                         let sent = n.send(&lifeline::request_json(&b.image));
                         log::info!(
                             "lifeline: update-request for the hub's {} (order {}) sent={sent}",

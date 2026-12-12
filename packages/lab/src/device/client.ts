@@ -31,6 +31,8 @@ import {
   answerOlder,
   helloVersion,
   olderOf,
+  outgoing,
+  type Outgoing,
   refusedOlder,
   SIM_BOARD,
   type OlderInput,
@@ -653,22 +655,34 @@ export class DeviceClient {
     this.set({ ...this.state, older: r.next });
     if (r.request) {
       this.askedBack = view;
-      this.transmit?.(encode(r.request));
+      if (this.mayOutgo("update-request") === "send") this.transmit?.(encode(r.request));
     }
     return true;
+  }
+
+  /** What the core's rule (`outgoing::gate`) says of `m` on this simulator's link now. */
+  private mayOutgo(m: Outgoing) {
+    const lifeline = this.lifelineSocket !== null && this.lifelineSocket === this.socket;
+    const link = lifeline
+      ? "lifeline"
+      : this.state.link === "connected"
+        ? "live"
+        : this.socket
+          ? "hello"
+          : "down";
+    const encrypted = lifeline || (this.state.link === "connected" && this.state.encrypted);
+    return outgoing(link, { encrypted, pinned: this.pinned !== null }, m);
   }
 
   private queueTrust(m: FirmwareTrust) {
     this.trustOutbox = [...this.trustOutbox.filter((r) => r.key !== m.key), m].slice(-4);
     // On the pinned hub's encrypted link: welcomed, or kept on the lifeline (where the key's
     // answers travel too, so a Yes there brings the hub's own firmware into its list).
-    const lifeline = this.lifelineSocket !== null && this.lifelineSocket === this.socket;
-    if (((this.state.link === "connected" && this.state.encrypted) || lifeline) && this.pinned)
-      this.flushTrust();
+    this.flushTrust();
   }
 
   private flushTrust() {
-    if (!this.transmit) return;
+    if (!this.transmit || this.mayOutgo("trust-answer") !== "send") return;
     for (const m of this.trustOutbox.splice(0)) this.transmit(encode(m));
   }
 

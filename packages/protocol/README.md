@@ -826,8 +826,9 @@ ADR 0015, section 5; epic #174's task 5; `src/lifeline.ts`, `crates/shrimp-core/
   `update`** (at most 24 plain characters are shown: one line), and the shrimp's screen says them: from a
   shrimp it serves fully or one older than it, an image it does not have, an update under way,
   a request within 10 s of the last (`REQUEST_MS`), an image signed by the hub's key that the
-  shrimp does not trust. The cheap checks come first: the image is read and hashed only after
-  them.
+  shrimp does not trust, a simulator (`firmware` starting with `lab`) unless the hub runs with
+  `--dev`. The cheap checks come first: the image is read and hashed only after them. "Newer"
+  is the shrimp's own claim, so the hub's firmware folder holds secret-free builds only.
 
 - **The hub never offers firmware newer than it understands.** A manifest whose `protocol` is
   above its N (or below N−1) is refused in words: update the hub first.
@@ -879,10 +880,11 @@ ADR 0015, section 5; epic #174's task 5; `src/lifeline.ts`, `crates/shrimp-core/
 
 - **Shared with the device core.** The lab and the hub's test double check their copies of the
   rules against the core's `crates/shrimp-core/src/update/lifeline-vectors.json`: the version
-  said in `hello`, versions and words for the screen, the order of the full screens, and the way
-  back per board. They also play the core's recorded `lifeline-exchange.json`: lifeline, the
+  said in `hello`, versions and words for the screen, the order of the full screens, the way
+  back per board, and which update message may go out in which link state (`outgoing`: send,
+  hold or drop). They also play the core's recorded `lifeline-exchange.json`: lifeline, the
   guarded question, Yes, `update-request`, the hub's offer and the install, then a refusal in
-  words. To rewrite both after a deliberate change:
+  words, and a newer `lifeline` that replaces the open screen. To rewrite both after a deliberate change:
   `SHRIMP_LIFELINE_WRITE=1 cargo test -p shrimp-core lifeline`.
 
 **These are the lifeline messages: they must stay stable** (ADR 0015, section 5). A shrimp the

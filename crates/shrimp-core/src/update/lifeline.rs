@@ -196,6 +196,83 @@ impl Older {
     }
 }
 
+/// What the device keeps about "Your hub is older" between the hub's `lifeline` messages and
+/// the panel (#197's re-check), so a screen on display never answers for information that
+/// changed under it:
+///
+/// - **The newest screen** the hub said ([`OlderState::heard`]): a different one closes an open
+///   screen unanswered and shows again from the statement (the question's guard starts again).
+/// - **The step it reached** (the question after the statement), for the same screen only.
+/// - **An answer is about the screen it was given on** (`shown`, what the control centre showed):
+///   the Yes requests exactly the image that question named, and a No or a dismissal of a screen
+///   that is no longer the newest keeps the newer one.
+/// - **The screen a Yes was said on**, until the hub offers ([`OlderState::offered`]) or turns it
+///   down in words ([`OlderState::refused`], the statement again with them).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OlderState {
+    /// The screen to show (the hub's newest), until it is dismissed or answered.
+    pub newest: Option<Older>,
+    /// The newest screen reached its question: it shows again there.
+    pub at_question: bool,
+    /// The screen the owner said Yes on, while the hub's answer is due.
+    pub asked: Option<Older>,
+}
+
+impl OlderState {
+    /// A `lifeline` from the device's own hub says `o`. True when that changes what shows: the
+    /// caller closes an open screen unanswered and shows the new one from its statement.
+    pub fn heard(&mut self, o: Older) -> bool {
+        if self.newest.as_ref() == Some(&o) {
+            return false;
+        }
+        self.newest = Some(o);
+        self.at_question = false;
+        true
+    }
+
+    /// The screen `shown` reached its question.
+    pub fn reached_question(&mut self, shown: Option<&Older>) {
+        if shown.is_some() && shown == self.newest.as_ref() {
+            self.at_question = true;
+        }
+    }
+
+    fn done_with(&mut self, shown: Option<&Older>) {
+        if shown == self.newest.as_ref() {
+            self.newest = None;
+            self.at_question = false;
+        }
+    }
+
+    /// Yes on the question of `shown`: the image it named, to request (none without one).
+    pub fn yes(&mut self, shown: Option<&Older>) -> Option<HubImage> {
+        let image = shown.and_then(|o| o.back.clone())?;
+        self.done_with(shown);
+        self.asked = shown.cloned();
+        Some(image)
+    }
+
+    /// No on the question of `shown`, or its statement dismissed with no question after it.
+    pub fn done(&mut self, shown: Option<&Older>) {
+        self.done_with(shown);
+    }
+
+    /// The hub turned the Yes down in `words`: true when the statement shows again with them.
+    pub fn refused(&mut self, words: &str) -> bool {
+        let Some(o) = self.asked.take() else {
+            return false;
+        };
+        self.newest = Some(o.refused(words));
+        self.at_question = false;
+        true
+    }
+
+    /// The hub offered an update: the Yes was heard.
+    pub fn offered(&mut self) {
+        self.asked = None;
+    }
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -285,6 +362,60 @@ mod tests {
         assert_eq!(plain_version("0.3.0-nightly.2026"), "0.3.0-nigh");
         assert_eq!(plain_version("<b>\"x\"</b>"), "bxb");
         assert_eq!(plain_version("  "), "?");
+    }
+
+    #[test]
+    fn a_new_lifeline_replaces_the_screen_and_an_answer_is_about_what_showed() {
+        let none = older(&lifeline(3, vec![]), 5, "c6-amoled-2.16", &RUNNING, None, 0);
+        let one = older(
+            &lifeline(3, vec![image(4, 1)]),
+            5,
+            "c6-amoled-2.16",
+            &RUNNING,
+            None,
+            0,
+        );
+        let two = older(
+            &lifeline(3, vec![image(6, 2)]),
+            5,
+            "c6-amoled-2.16",
+            &RUNNING,
+            None,
+            0,
+        );
+        let mut s = OlderState::default();
+        assert!(s.heard(one.clone()));
+        // The same again changes nothing, the step it reached included.
+        s.reached_question(Some(&one));
+        assert!(!s.heard(one.clone()));
+        assert!(s.at_question);
+        // Another: from the statement again.
+        assert!(s.heard(two.clone()));
+        assert!(!s.at_question);
+        // A Yes given on the question that showed `one` asks for `one`'s image, and keeps `two`.
+        assert_eq!(s.yes(Some(&one)), Some(image(4, 1)));
+        assert_eq!(s.newest, Some(two.clone()));
+        assert_eq!(s.asked, Some(one.clone()));
+        // A stale statement dismissed: the newer screen (with its way back) stays.
+        assert!(s.heard(none.clone()));
+        assert!(s.heard(two.clone()));
+        s.done(Some(&none));
+        assert_eq!(s.newest, Some(two.clone()));
+        // The newest answered: done with it. A step reached on a stale screen does not count.
+        s.reached_question(Some(&one));
+        assert!(!s.at_question);
+        assert_eq!(s.yes(Some(&two)), Some(image(6, 2)));
+        assert_eq!(s.newest, None);
+        // The hub turns it down: the statement again, in its words; an offer clears the ask.
+        assert!(s.refused("Hub's key not trusted"));
+        assert_eq!(
+            s.newest.as_ref().map(|o| o.detail()),
+            Some("Hub's key not trusted".into())
+        );
+        assert!(!s.refused("again"));
+        assert_eq!(s.yes(Some(&none)), None);
+        s.offered();
+        assert_eq!(s.asked, None);
     }
 
     #[test]
@@ -422,8 +553,19 @@ mod tests {
                 })
             })
             .collect();
+        use crate::update::outgoing::{gate, LinkState, Outgoing, Peer};
+        let mut outgoing = Vec::new();
+        for link in LinkState::ALL {
+            for (encrypted, pinned) in [(true, true), (true, false), (false, true)] {
+                for m in Outgoing::ALL {
+                    let g = gate(link, Peer { encrypted, pinned }, m);
+                    outgoing.push(json!([link.name(), encrypted, pinned, m.name(), g.name()]));
+                }
+            }
+        }
         let now = json!({
-            "_": "The device core's lifeline rules (crates/shrimp-core/src/update/lifeline.rs, control::full_screen): checked by the core and the lab (packages/lab/src/device/lifeline.test.ts).",
+            "outgoing": outgoing,
+            "_": "The device core's lifeline rules (crates/shrimp-core/src/update/lifeline.rs, control::full_screen, update::outgoing::gate as [link, encrypted, pinned, message, send|hold|drop]): checked by the core and the lab (packages/lab/src/device/lifeline.test.ts).",
             "messagesVersion": n,
             "wordsChars": WORDS_CHARS,
             "helloVersion": hello,

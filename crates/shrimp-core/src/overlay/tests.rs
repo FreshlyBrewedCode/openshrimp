@@ -2320,6 +2320,8 @@ fn vector_out(o: &Overlay, e: Option<Event>, at: Ms) -> serde_json::Value {
         "state": alloc::format!("{:?}", o.talk().state).to_lowercase(),
         "text": o.talk().text,
         "open": o.open(),
+        // Yes is on (it answers now): a question in parts, or one the bubble cut, waits.
+        "yes": o.talk().state == TalkState::Approval && o.seen_all(at),
         "texts": texts(&drawn(o, at)),
     })
 }
@@ -2399,6 +2401,35 @@ fn overlay_vectors() {
             {"at": up + 50, "hub": ask(json!({"approval": "q3", "server": "A mail server with a very long name indeed",
                 "tool": "send a message to everyone on the list at once", "text": "Send it?"}))},
             {"at": up + 60, "poll": true},
+        ]}),
+        // A cut question (the second review of round 8): Yes waits until the detail's last
+        // page has been on show (refused before it); No always answers; nothing cut, at once.
+        json!({"name": "a cut question waits for its detail", "steps": [
+            {"at": 0, "hub": ask(json!({"server": "Assistant", "tool": "bash",
+                "text": "Run ls and more? \u{201c}ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok\u{201d}",
+                "detail": [{"label": "command", "value": "ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok"}]}))},
+            {"at": asked, "press": "bottom"},
+            {"at": asked + 10, "press": "middle"},
+            {"at": asked + 20, "press": "bottom"},
+            {"at": asked + 30, "press": "middle"},
+            {"at": asked + 40, "press": "middle"},
+            {"at": asked + 50, "press": "bottom"},
+            {"at": 5000, "hub": ask(json!({"approval": "q2", "server": "Assistant", "tool": "bash",
+                "text": "Run ls and more? \u{201c}ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok\u{201d}",
+                "detail": [{"label": "command", "value": "ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok"}]}))},
+            {"at": 5000 + GOT_MS + 10, "press": "top", "began": 5000 + GOT_MS},
+            {"at": 8000, "hub": ask(json!({"approval": "q3", "server": "Assistant", "tool": "bash", "text": "Run ls?",
+                "detail": [{"label": "command", "value": "ls"}]}))},
+            {"at": 8000 + GOT_MS + 10, "press": "bottom", "began": 8000 + GOT_MS},
+        ]}),
+        // Questions without an id (a hub before #100): each one is new, and guarded.
+        json!({"name": "questions without an id", "steps": [
+            {"at": 0, "hub": {"t": "talk", "state": "approval", "text": "Send it to the list?"}},
+            {"at": asked + 10, "press": "bottom", "began": up - 1},
+            {"at": asked + 50, "press": "bottom", "began": asked},
+            {"at": 2000, "hub": {"t": "talk", "state": "approval", "text": "And the other list?"}},
+            {"at": 2060, "press": "bottom", "began": 1995},
+            {"at": 2500, "press": "bottom", "began": 2000 + GOT_MS},
         ]}),
         // An older hub's long question: parts turn by themselves; Yes only after the last.
         json!({"name": "a question in parts", "steps": (

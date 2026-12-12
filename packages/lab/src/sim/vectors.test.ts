@@ -24,6 +24,7 @@ import {
   press,
   QUESTION_GUARD_MS,
   RISE_MS,
+  seenAll,
   showMs,
   welcome,
   type OverlayEvent,
@@ -46,6 +47,7 @@ interface Out {
   state: string;
   text: string | null;
   open: boolean;
+  yes: boolean;
   texts: string[];
 }
 const vectors = JSON.parse(
@@ -95,6 +97,7 @@ describe("the core's overlay vectors", () => {
           state: o.talk.state,
           text: o.talk.text ?? null,
           open: isOpen(o),
+          yes: o.talk.state === "approval" && seenAll(o, s.at),
           texts,
         };
         expect({ step: i, ...got }).toEqual({ step: i, ...sc.out[i]! });

@@ -459,10 +459,11 @@ overlay.next_at(now)                                     // the next frame: rise
   waiting bubble when the hub is idle.
 - **The vectors** (`tests/overlay-vectors.json`): `overlay_vectors` runs round 8's rules as
   scenarios (the reply's clock and parts, the hold, the question guard and got it, a question
-  cut in, the header with its cutting and the detail's pages, a question in parts, the link
-  drop with its one automatic listen, an error's time) and the times (`show_ms`, `error_ms`).
-  The lab replays every step (`sim/vectors.test.ts`: the same event, state and drawn words) and
-  the hub checks the times (`bubble-time.test.ts`). A deliberate change:
+  cut in, the header with its cutting and the detail's pages, a cut question whose Yes waits
+  for the detail's last page, questions without an id, a question in parts, the link drop with
+  its one automatic listen, an error's time) and the times (`show_ms`, `error_ms`). The lab
+  replays every step (`sim/vectors.test.ts`: the same event, state, drawn words and whether Yes
+  is on) and the hub checks the times and its backstop's (`bubble-time.test.ts`). A deliberate change:
   `SHRIMP_WRITE_OVERLAY_VECTORS=1 cargo test -p shrimp-core vectors`, then make the lab follow.
 - **The question guard** (`QuestionGuard`, the review of round 8): an approval takes an answer
   only from an input that began `QuestionGuard::MS` (400) after the question was on screen (the

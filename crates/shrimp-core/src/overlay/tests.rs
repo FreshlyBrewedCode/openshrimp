@@ -217,8 +217,11 @@ fn speech_holds_the_silence_and_it_counts_again_when_speech_stops() {
     o.begin(0);
     o.hear(true, 2000);
     assert_eq!(o.poll(20_000), None);
-    // Speech holds the silence, not the cap.
-    assert_eq!(o.next_at(20_000), Some(LISTEN_CAP_MS));
+    // Speech holds the silence, not the cap (the next change: the cap's cue begins).
+    assert_eq!(
+        o.next_at(20_000),
+        Some(CAP_MS - CAP_CUE_MS + CAP_CUE_MS / 10)
+    );
     o.hear(false, 20_000);
     assert_eq!(o.poll(20_000 + SILENCE_MS - 1), None);
     assert_eq!(o.poll(20_000 + SILENCE_MS), dismiss());
@@ -996,7 +999,7 @@ fn a_listen_ends_at_the_cap_even_while_speech_goes_on() {
     let mut o = Overlay::default();
     o.begin(1000);
     o.hear(true, 1500);
-    assert_eq!(o.next_at(2000), Some(1000 + LISTEN_CAP_MS));
+    assert_eq!(o.next_at(1000 + CAP_MS), Some(1000 + LISTEN_CAP_MS));
     assert_eq!(o.poll(1000 + LISTEN_CAP_MS - 1), None);
     assert_eq!(
         o.poll(1000 + LISTEN_CAP_MS),
@@ -1149,4 +1152,45 @@ fn the_link_lost_while_listening_says_so_and_a_double_press_listens_again_once_i
     // The double press opens it again.
     assert_eq!(o.begin(8000), Event::ListenStart { audio: None });
     assert!(o.own());
+}
+
+fn pale_bars(o: &Overlay, now: Ms) -> usize {
+    drawn(o, now)
+        .cmds
+        .iter()
+        .filter(|c| {
+            matches!(c, Cmd::Fill { rect, color, .. }
+                if *color == PALE && rect.w == to_fx(O.level_bar, SCALE))
+        })
+        .count()
+}
+
+#[test]
+fn the_bars_go_pale_one_by_one_in_the_last_5_s_before_the_cap() {
+    assert_eq!((CAP_MS, CAP_CUE_MS), (30_000, 5000));
+    let n = O.level.len();
+    let mut o = Overlay::default();
+    o.begin(1000);
+    o.hear(true, 2000);
+    assert_eq!(o.cue(1000 + 25_000 - 1), None);
+    assert_eq!(pale_bars(&o, 1000 + 20_000), 0);
+    assert_eq!(o.cue(1000 + 25_000), Some(n));
+    assert_eq!(o.next_at(1000 + 25_000), Some(1000 + 25_500));
+    assert_eq!(o.cue(1000 + 25_500), Some(n - 1));
+    assert_eq!(pale_bars(&o, 1000 + 27_500), 5);
+    assert_eq!(bars(&o, 1000 + 27_500).len(), 5);
+    assert_eq!(o.cue(1000 + 29_999), Some(1));
+    assert_eq!(o.cue(1000 + 30_000), Some(0));
+    assert_eq!(pale_bars(&o, 1000 + 30_000), n);
+    // The hub's cap: the dots, as today; the cue is gone with the listen.
+    o.stop(StopReason::Cap, 1000 + 30_050, &M);
+    assert_eq!(o.talk().state, TalkState::Thinking);
+    assert_eq!(o.cue(1000 + 30_050), None);
+    // Only on this device's own listen, and only once the level shows.
+    let mut o = showing(Talk::of(TalkState::Listening));
+    o.hear(true, 100);
+    assert_eq!(o.cue(28_000), None);
+    let mut o = Overlay::default();
+    o.begin(0);
+    assert_eq!(o.cue(28_000), None, "the microphone, no bars yet");
 }

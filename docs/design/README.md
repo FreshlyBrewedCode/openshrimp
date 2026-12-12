@@ -231,7 +231,11 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   message's time), the device the exchange belongs to (it opened it or sent the last sentence)
   opens its microphone by itself, as after the double press (the microphone again, the same 8 s).
 - **The microphone closes:** after 30 s of listening (the hub's cap) the overlay shows the dots
-  at once, as after the middle press, so nobody talks on into a closed microphone. When the link
+  at once, as after the middle press, so nobody talks on into a closed microphone. **The cap
+  coming:** in its last 5 s the level's bars go pale one by one from the right (every 0.5 s, the
+  thinking dots' resting `pale`), all pale at the cap; the bars keep following the voice. Chosen
+  after the spoken playtest (a 30 s sentence was cut with no cue) as the smallest cue inside the
+  listening bubble: no countdown digits, no new element. When the link
   drops while it listens or thinks, the error bubble says "I lost the connection. Try again."
   and closes after 5 s; anything else just closes.
 - **Timing:** a listening overlay closes after 8 s without speech (on the device that opened it);

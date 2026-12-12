@@ -3,7 +3,10 @@ import type { Talk } from "@openshrimp/protocol";
 import { estimateMeasure as M } from "../render/measure.ts";
 import {
   begin,
+  CAP_CUE_MS,
+  CAP_MS,
   createOverlay,
+  cue,
   DOUBLE_MS,
   ERROR_MS,
   fit,
@@ -19,6 +22,7 @@ import {
   MORE,
   nextAt,
   nextTurn,
+  OVERLAY_COLORS,
   overlayDraws,
   pageAt,
   poll,
@@ -480,6 +484,23 @@ describe("after the spoken playtest (the core's tests of the same names)", () =>
     [h, e] = hubTalk(h, mine({ t: "talk", state: "listening" }), 5000, M);
     expect(e).toEqual({ kind: "listen-start" });
     expect(press(h, "middle", 5200)[1]).toBeNull();
+  });
+
+  test("the bars go pale one by one in the last 5 s before the cap", () => {
+    expect([CAP_MS, CAP_CUE_MS]).toEqual([30_000, 5000]);
+    let o = begin(createOverlay(), 1000)[0];
+    o = hear(o, true, 2000);
+    const bars = (now: number, fill: string) =>
+      overlayDraws(o, now).filter((d) => d.kind === "rect" && d.w === 6 && d.fill === fill).length;
+    expect(cue(o, 1000 + 25_000 - 1)).toBeNull();
+    expect(bars(1000 + 20_000, OVERLAY_COLORS.PALE)).toBe(0);
+    expect(cue(o, 1000 + 25_000)).toBe(10);
+    expect(nextAt(o, 1000 + 25_100)).toBe(1000 + 25_500);
+    expect(cue(o, 1000 + 25_500)).toBe(9);
+    expect(bars(1000 + 27_500, OVERLAY_COLORS.PALE)).toBe(5);
+    expect(bars(1000 + 27_500, OVERLAY_COLORS.K)).toBe(5);
+    expect(cue(o, 1000 + 30_000)).toBe(0);
+    expect(cue(showing({ t: "talk", state: "listening" }), 28_000)).toBeNull();
   });
 
   test("a listening shown after a reconnect listens here on a press, never sends nothing", () => {

@@ -76,6 +76,14 @@ pub const ERROR_MS: Ms = O.error_ms as Ms;
 /// 5 s later as the middle press does (`listen-end`, the dots). The microphone never streams
 /// longer than this, whatever the room sounds like.
 pub const LISTEN_CAP_MS: Ms = 35_000;
+/// The hub's cap on a listen (`stop` `cap` at 30 s of audio, protocol README, "The cap"). The
+/// device counts it from its own listen's start to show the cut coming ([`CAP_CUE_MS`]).
+pub const CAP_MS: Ms = O.cap_ms as Ms;
+/// The last stretch before the hub's cap: the level's bars go pale one by one from the right,
+/// so the person sees the microphone about to close before it cuts the sentence (the spoken
+/// playtest: a 30 s sentence was cut with no cue). Pale is the thinking dots' resting colour:
+/// no new visual language.
+pub const CAP_CUE_MS: Ms = O.cap_cue_ms as Ms;
 /// A middle press this soon after this device's listen began is the second press of a double
 /// press (the person's habit to talk), not a send: nothing that short is a sentence (the hub
 /// takes under 300 ms of audio as nothing said). The first press began the listen on a reply
@@ -434,6 +442,39 @@ impl Overlay {
         self.talk.state == TalkState::Listening && self.own
     }
 
+    /// The cap's cue at `now` ([`CAP_CUE_MS`]): how many of the level's bars are still dark
+    /// (the rest pale). None outside the cue: not this device's listen, no level yet, or more
+    /// than the cue's time before the hub's cap.
+    pub fn cue(&self, now: Ms) -> Option<usize> {
+        if !self.own() || !self.heard {
+            return None;
+        }
+        let into = now - self.listen_at - (CAP_MS - CAP_CUE_MS);
+        if into < 0 {
+            return None;
+        }
+        let n = O.level.len() as Ms;
+        let pale = (into / (CAP_CUE_MS / n)).min(n);
+        Some((n - pale) as usize)
+    }
+
+    /// When the cue's next bar goes pale after `now` (a redraw), if one does.
+    fn cue_step_after(&self, now: Ms) -> Option<Ms> {
+        if !self.own() || !self.heard {
+            return None;
+        }
+        let start = self.listen_at + CAP_MS - CAP_CUE_MS;
+        let step = CAP_CUE_MS / O.level.len() as Ms;
+        let end = self.listen_at + CAP_MS;
+        if now >= end {
+            return None;
+        }
+        if now < start {
+            return Some(start + step);
+        }
+        Some(start + ((now - start) / step + 1) * step)
+    }
+
     /// The revision of the hub's talk state this device shows (#100), None from an older hub.
     pub fn hub_rev(&self) -> Option<u32> {
         self.hub_rev
@@ -748,7 +789,8 @@ impl Overlay {
             TalkState::Listening => {
                 let silence = (self.mine && !self.speech).then_some(self.since + SILENCE_MS);
                 let cap = self.own.then_some(self.listen_at + LISTEN_CAP_MS);
-                [silence, cap].into_iter().flatten().min()
+                let cue = self.cue_step_after(now);
+                [silence, cap, cue].into_iter().flatten().min()
             }
             TalkState::Error => Some(self.since + ERROR_MS),
             TalkState::Reply | TalkState::Approval => self
@@ -907,11 +949,21 @@ impl Overlay {
                     None if self.speech => 1.0,
                     None => 0.0,
                 };
+                // The cap coming: from the right, the bars go pale one by one (`cue`).
+                let dark = self.cue(now).unwrap_or(O.level.len());
                 for (i, bar) in O.level.iter().enumerate() {
                     let bh = round(O.level_bar + (bar - O.level_bar) * up);
                     let bx = ix + i as f32 * O.level_step;
                     let by = iy + (O.level_h - bh) / 2.0;
-                    fill(l, bx, by, O.level_bar, bh, O.level_bar / 2.0, K);
+                    fill(
+                        l,
+                        bx,
+                        by,
+                        O.level_bar,
+                        bh,
+                        O.level_bar / 2.0,
+                        if i < dark { K } else { PALE },
+                    );
                 }
             }
             TalkState::Thinking => push_dots(l, ix, iy, ((t / DOT_STEP_MS) % 4) as usize),
